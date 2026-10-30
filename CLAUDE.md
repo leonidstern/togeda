@@ -206,6 +206,11 @@ follow, add one line here in the same PR.
   fold to 22 px strips with the name written bottom to top (a folded rack is
   46 px with its view column), the rack's preset line sits in its title bar,
   and only the macros in use show, in one column, plus "+ Macro".
+- Automation shows on the track (Leo 2026-10-29, "automation track should not
+  change height of tracks", option 1): A draws each track's first lane over its
+  own clips (Live, Logic), so no track changes height; its pickers sit under the
+  track name, the clips' name bars still move them, and another lane opens
+  under the track only from "Show Pan in Own Lane".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

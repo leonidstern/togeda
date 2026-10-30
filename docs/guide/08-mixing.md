@@ -74,9 +74,16 @@ them, and exports ignore them.
 ## Automation
 
 Automation changes a track's volume or pan, or Main's volume, over time.
-Press **A**, or click **Automation** above the track headers, to show a lane
-under each track and under Main. The pop-up on the left of a lane picks
-**Volume** or **Pan**; right-click a lane to show both.
+Press **A**, or click **Automation** above the track headers, to draw each
+track's automation line over its own clips, and Main's on Main, as in Live
+and Logic. No track changes height and nothing moves. The first pop-up under
+the track's name picks **Volume** or **Pan**. Right-click the line and pick
+**Show Pan in Own Lane** (or Volume) to see both at once: that lane opens
+under the track, and **Hide This Lane** in its own right-click menu closes it
+again (its points stay).
+
+On the track, a clip's name bar still moves and trims the clip; the rest of
+the track edits the line.
 
 - **Click the line** to add a point there. **Drag the line** between two
   points to move that stretch up or down; both points keep their time. The
@@ -96,10 +103,10 @@ under each track and under Main. The pop-up on the left of a lane picks
   down to raise or lower the whole stretch: points at the range's edges keep
   the line outside it where it was. Drag the range's left or right edge to
   change just that end.
-- **Write Current Volume to Selection** (right-click the lane) puts the value
+- **Write Current Volume to Selection** (right-click the line) puts the value
   you hear now flat across the range, as in Pro Tools.
 
-The second pop-up is the lane's mode:
+The second pop-up is the track's automation mode:
 
 - **Read** plays the lane. Moving the volume or pan while it plays is heard
   only until you let go.
@@ -120,7 +127,7 @@ The mix and **As Heard** stems include automation. **For Mixing** stems leave
 it out, so the engineer gets the raw tracks. DAWproject export and import
 keep volume, pan, Main and plug-in parameter lanes.
 
-![Automation lanes](images/automation.png)
+![Automation on the tracks, with Pan in its own lane under Bass](images/automation.png)
 
 ## Sends and returns
 

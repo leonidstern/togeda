@@ -14,7 +14,7 @@ import { autoValueAt, returnLetter, type AutoTarget, type Track } from "../model
 import { fmtAuto, targetName } from "../automation";
 import { useApp } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
-import { Inserts, insertLines, TailLine } from "./Inserts";
+import { INSERT_LINE, Inserts, insertLines, TailLine } from "./Inserts";
 import { RECORDING } from "../features";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
@@ -30,6 +30,8 @@ export function Headers() {
   const tracks = model.tracks();
   const byId = new Map(tracks.map((t) => [t.id, t]));
   const last = rows.at(-1);
+  // Automation shown on a track's own row (Live's A): its picker sits in the track's header, not a row of its own.
+  const onTrack = new Map(rows.filter((r) => r.over).map((r) => [r.trackId, r]));
   const [drop, setDrop] = useState<{ id: string; y: number } | null>(null);
   const rowsEl = useRef<HTMLDivElement>(null);
   // The timeline draws the same line across the lanes (canvas.ts trackDrop).
@@ -49,7 +51,7 @@ export function Headers() {
         <div className="flex items-center gap-1">
           <Button id="add-track" className={topButton} onPress={act.addTrack}>{lbl("+ Add Track")}</Button>
           <ToggleButton id="automation" className={cx(topButton, "max-[699px]:hidden")} isSelected={app.st.autoShow} onChange={act.toggleAuto}
-            data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
+            data-info={app.st.autoShow ? "Automation is drawn on the tracks (A hides it)" : "Show automation on the tracks; no track changes height (A)"}
             >{lbl("Automation")}</ToggleButton>
           {!model.video() && app.canEdit() ? <Button id="add-video" className={cx(topButton, "max-[699px]:hidden")} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
             : <span id="track-count" className="lbl ml-1 text-text3 text-xs whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
@@ -62,14 +64,15 @@ export function Headers() {
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
-          {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
+          {rows.map((r) => r.over ? null
+            : r.kind === "master" ? <MasterRow key="master" r={r} auto={onTrack.get("master")} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
-            : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} />)}
+            : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} auto={onTrack.get(r.trackId)} />)}
           {drop && <div id="track-drop" className="absolute inset-x-0 h-px -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
         </div>
       </div>
@@ -86,7 +89,7 @@ const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const pinned = { transform: "translateY(var(--pin, 0px))", zIndex: 1, boxShadow: "0 -1px 0 var(--pin-line, transparent)" };
 const strip = "strip w-1 my-1.5 ml-1 rounded-1 flex-none";
 
-function MasterRow({ r }: { r: Row }) {
+function MasterRow({ r, auto }: { r: Row; auto?: Row }) {
   const { model, st, act } = useApp();
   const db = st.liveVol.get("master") ?? model.master().volumeDb;
   const t = model.masterTrack();
@@ -102,7 +105,8 @@ function MasterRow({ r }: { r: Row }) {
         </div>
         {/* Its own line, so the numbers show in full next to Mono and Bypass (Leo 2026-10-28). */}
         <Loudness short className="-mt-0.5 self-start whitespace-nowrap" />
-        {t && <Inserts t={t} sel="master" lines={insertLines(r.h - 13)} />}
+        {auto && <AutoControls r={auto} />}
+        {t && <Inserts t={t} sel="master" lines={insertLines(r.h - 13 - (auto ? INSERT_LINE : 0))} />}
       </div>
       <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start max-[699px]:hidden">
         <MonoButton className="!px-0" />
@@ -150,26 +154,40 @@ const MODES = [
  * as in Pro Tools) and the value at my playhead.
  */
 function AutoRow({ r }: { r: Row }) {
+  const { model, act } = useApp();
+  const track = r.trackId, target = r.laneId as AutoTarget;
+  if (track !== "master" && !model.track(track)) return null; // deleted since the rows were built
+  return (
+    <div className={cx(th, "auto bg-side border-well items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h, ...(track === "master" && pinned) }}
+      data-auto={`${track}/${target}`}
+      onContextMenu={(e) => { e.preventDefault(); act.autoMenu(track, target, e.clientX, e.clientY); }}>
+      <div className={strip} style={{ background: r.color, opacity: 0.5 }} />
+      <AutoControls r={r} />
+      <AutoValue track={track} target={target} />
+    </div>
+  );
+}
+
+/** A lane's two pickers: what it automates and the track's mode. On the track's own row they sit in its header. */
+function AutoControls({ r }: { r: Row }) {
   const app = useApp();
   const { model, st, act, canEdit } = app;
   const target = r.laneId as AutoTarget, track = r.trackId, node = app.autoNode(track);
   const lane = node ? model.autoLane(node, target) : undefined;
   if (track !== "master" && !model.track(track)) return null; // deleted since the rows were built
   const mode = lane?.read === false ? "off" : st.autoMode.get(track) ?? "read";
-  const targets = track === "master" ? [{ id: "vol", label: "Main Volume" }] : model.track(track)?.vca ? [{ id: "vol", label: "Volume" }]
+  const targets = track === "master" ? [{ id: "vol", label: r.over ? "Volume" : "Main Volume" }] : model.track(track)?.vca ? [{ id: "vol", label: "Volume" }]
     : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
   return (
-    <div className={cx(th, "auto bg-side border-well items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h, ...(track === "master" && pinned) }}
-      data-auto={`${track}/${target}`}
-      onContextMenu={(e) => { e.preventDefault(); act.autoMenu(track, target, e.clientX, e.clientY); }}>
-      <div className={strip} style={{ background: r.color, opacity: 0.5 }} />
+    <div className={cx("flex items-center flex-none", r.over ? "gap-px h-[18px]" : "gap-1.5")} data-auto={r.over ? `${track}/${target}` : undefined} data-auto-on-track={r.over ? track : undefined}
+      onContextMenu={r.over ? (e) => { e.preventDefault(); e.stopPropagation(); act.autoMenu(track, target, e.clientX, e.clientY); } : undefined}>
       <Select small label={`Automation lane of ${track === "master" ? "Main" : model.track(track)?.name ?? ""}`} value={target}
-        className="w-[78px] flex-none" data-auto-target={`${track}/${target}`} options={targets}
-        onChange={(v) => act.autoTarget(track, target, v as AutoTarget)} />
-      <Select small label="Automation mode" value={mode} className={cx("w-[62px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-red")}
+        className={cx(r.over ? "w-[72px]" : "w-[78px]", "flex-none")} data-auto-target={`${track}/${target}`} options={targets}
+        onChange={(v) => act.autoTarget(track, target, v as AutoTarget)}
+        data-info={r.over ? "Automation drawn on this track: pick Volume or Pan · right-click the line for another lane under the track (A hides automation)" : undefined} />
+      <Select small label="Automation mode" value={mode} className={cx("w-[66px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-red")}
         data-auto-mode={track} isDisabled={!canEdit()} options={MODES} onChange={(v) => act.autoMode(track, v as never)}
         data-info="Off: the lanes don't play, for everyone · Read: they play · Touch and Latch: your moves while playing are recorded (only you are in Touch or Latch)" />
-      <AutoValue track={track} target={target} />
     </div>
   );
 }
@@ -219,7 +237,7 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
   // A track's block: its header row and its take rows.
   const blocks = tracks.map((t) => {
     const rs = rows.filter((r) => r.kind !== "master" && r.trackId === t.id);
-    return { id: t.id, top: rs[0]?.y ?? 0, bottom: rs.length ? rs.at(-1)!.y + rs.at(-1)!.h : 0 };
+    return { id: t.id, top: rs[0]?.y ?? 0, bottom: Math.max(0, ...rs.map((r) => r.y + r.h)) }; // its automation on the track ends where it does
   }).filter((b) => b.bottom > b.top);
   return {
     down(e, t) {
@@ -300,7 +318,7 @@ function ReviewMixRow({ r, t }: { r: Row; t: Track }) {
   );
 }
 
-function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; dragging: boolean }) {
+function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab; dragging: boolean; auto?: Row }) {
   const app = useApp();
   const { st, act, canEdit } = app;
   const [renamingHere, setRenaming] = useState(false);
@@ -401,7 +419,9 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             <Icon name="arm" />
           </ToggleButton>}
         </div>
-        <div className={cx("contents", t.off && "[&>*]:opacity-40")}><Inserts t={t} sel={t.id} lines={insertLines(r.h - (nameH - 18))} tail={tail} /></div>
+        {/* Automation on the track (A): what it shows and the mode, on the line under the name; the inserts move down one. */}
+        {auto && <AutoControls r={auto} />}
+        <div className={cx("contents", t.off && "[&>*]:opacity-40")}><Inserts t={t} sel={t.id} lines={insertLines(r.h - (nameH - 18) - (auto ? INSERT_LINE : 0))} tail={tail} /></div>
       </div>
       {/* Right: Live's compact controls in one block, as in the Session mixer: the number turns the track on and off (mute), S solos; volume and pan under them. */}
       <div className={cx("ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start max-[699px]:hidden", t.off && "opacity-40")}>

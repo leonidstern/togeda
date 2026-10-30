@@ -92,7 +92,7 @@ export type LocalState = {
   sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
   mono: boolean;                             // Main folded to mono, for me only (a mono check)
   bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
-  autoShow: boolean;                         // automation lanes shown under the tracks (A, as in Live)
+  autoShow: boolean;                         // automation shown on the tracks (A, as in Live), more lanes under them
   /** The tempo track shown (./tempoEdit.ts); null: shown when the song has tempo or signature changes. */
   tempoShow: boolean | null;
   /** The selected tempo change's id. */
