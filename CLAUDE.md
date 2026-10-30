@@ -271,11 +271,22 @@ follow, add one line here in the same PR.
   clips removed"); a knob drag or a run of plug-in window moves is one step;
   mixer moves stay undoable (no Pro Tools-style setting). History per tab,
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
-- Project loader (Leo 2026-10-29, pick 19 of the loader page): the Slab as a
-  stereo level meter (two halves, peak marks that hold and fall) and "Opening
-  the project", no progress line or made-up steps (`ui/ProjectLoader.tsx`).
-  The browser's Web Animations play it, no animation library (Leo
-  2026-10-29: motion was dropped as a dependency); still with reduced motion.
+- Project loader (Leo 2026-10-29, pick 19 of the loader page; R2 of the
+  moving logo page 2026-10-30): the Slab over "Opening the project", no
+  progress line or made-up steps (`ui/ProjectLoader.tsx`). While it's open the
+  logo's four motions take turns back to back: Together, Playhead, the stereo
+  meter with peak marks that hold and fall (one round), Speaker, again. The
+  browser's Web Animations play them, no animation library (Leo 2026-10-29:
+  motion was dropped as a dependency); with reduced motion the meter stands
+  still.
+- Moving logo in the guide (Leo 2026-10-30, picks 1, 2, 6, 7, 8, timing B+,
+  plan R2): the header's Slab plays Together when a page opens, then the next
+  in turn (Playhead, Meter without peak marks at 20 px, Speaker, Together...)
+  each time the mouse points at it or about every 2 minutes on its own, only
+  with the tab in front and never within 1.5 s of a scroll; one at a time;
+  nothing with reduced motion; the plain logo without script. The four
+  motions live once, in `web/src/ui/slabMotion.js` (plain JS): the loader
+  imports it and `docs/site/build.mjs` writes it into every page.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.

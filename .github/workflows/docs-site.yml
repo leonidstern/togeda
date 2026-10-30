@@ -1,13 +1,13 @@
 # The user guide (docs/guide) as a site at https://togeda.app/docs: built by
 # docs/site/build.mjs and put on the Cloudflare Pages project `togeda-site`
-# whenever the guide changes on main. togeda.app is attached to that project
+# whenever the guide (or the logo's motions, web/src/ui/slabMotion.js) changes on main. togeda.app is attached to that project
 # once, by hand (Workers & Pages -> togeda-site -> Custom domains).
 name: Docs site
 
 on:
   push:
     branches: [main]
-    paths: ["docs/guide/**", "docs/site/**", ".github/workflows/docs-site.yml"]
+    paths: ["docs/guide/**", "docs/site/**", "web/src/ui/slabMotion.js", ".github/workflows/docs-site.yml"]
   workflow_dispatch:
 
 concurrency:

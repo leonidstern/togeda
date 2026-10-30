@@ -29,7 +29,7 @@ header { display: flex; flex-direction: column; gap: 2px; }
 .names { display: flex; flex-direction: column; gap: 2px; }
 .names span { color: var(--text2); }
 .brand { text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
-.logo { width: 20px; height: 12px; fill: currentColor; flex: none; }
+.logo { width: 20px; height: 12px; fill: currentColor; flex: none; overflow: visible; } /* Together moves its halves out a little */
 .jump { display: none; }
 nav#contents { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 32px; }
 nav#contents .title { color: var(--text2); margin-bottom: 4px; }
