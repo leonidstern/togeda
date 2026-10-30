@@ -1,11 +1,11 @@
-// Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share,
+// Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share (and the link's preview card),
 // Comments, New Comment, Session View, Mixer, Undo History, Audio menu, Notes tab and version menu pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
 
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
@@ -110,11 +110,28 @@ await A.click("#export");
 await A.waitForTimeout(600);
 await A.screenshot({ path: `${OUT}export.png` });
 await A.click('#export-dialog [data-act="close"]');
+// The project link on, so Share shows it (/p/night-drive/<code>) and draws its preview card.
+await api("anna", `/v1/projects/${project}/link`, "PUT", { mode: "comment" });
+// A new role makes the relay rejoin everyone in the project: wait until it's saved again.
+await A.waitForTimeout(1000);
+await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await A.click("#share");
-await A.waitForFunction(() => /carl@dev\.local/.test(document.querySelector("[role=dialog]")?.textContent ?? ""), null, { timeout: 10000 });
+await A.waitForFunction(() => /carl@dev\.local/.test(document.querySelector("[role=dialog]")?.textContent ?? "")
+  && /\/p\/night-drive\//.test(document.querySelector("[role=dialog] [data-link-url]")?.textContent ?? ""), null, { timeout: 10000 });
+// The link as people get it from studio.togeda.app, not this test server.
+await A.evaluate(() => { const b = document.querySelector("[role=dialog] [data-link-url]"); b.textContent = b.textContent.replace(location.origin, "https://studio.togeda.app"); });
 await A.waitForTimeout(300);
 await A.screenshot({ path: `${OUT}share.png` });
 await A.keyboard.press("Escape");
+// The card a chat app shows for the link (needs the api with the media edge).
+{
+  const code = (await (await api("anna", `/v1/projects/${project}`)).json()).link?.code;
+  for (let i = 0; i < 40; i++) {
+    const card = await fetch(`${API}/v1/links/${code}/card.png`);
+    if (card.ok) { await writeFile(`${OUT}share-card.png`, Buffer.from(await card.arrayBuffer())); break; }
+    await A.waitForTimeout(250);
+  }
+}
 await A.waitForTimeout(300);
 
 // Comments: Ben drags across the Bass for a range and names Anna, adds a

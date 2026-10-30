@@ -92,7 +92,7 @@ export type LocalState = {
   sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
   mono: boolean;                             // Main folded to mono, for me only (a mono check)
   bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
-  autoShow: boolean;                         // automation lanes shown under the tracks (A, as in Live)
+  autoShow: boolean;                         // automation shown on the tracks (A, as in Live), more lanes under them
   /** The tempo track shown (./tempoEdit.ts); null: shown when the song has tempo or signature changes. */
   tempoShow: boolean | null;
   /** The selected tempo change's id. */
@@ -121,6 +121,10 @@ export type Ctx = {
   ui: PanelSignal;
   /** Bumped when the tempo or signature at the playhead changes (the toolbar's fields). */
   here: Signal;
+  /** Bumped while a time selection is dragged out (the info bar's Start, End and Length), without `ui`. */
+  selTime: Signal;
+  /** Bumped when track heights change (the headers, the comment pins), after the timeline's rows have. */
+  layout: Signal;
   model: Model;
   sync: SyncClient<Presence>;
   /** Undo and Redo, and named steps (../undo.ts). */
@@ -265,6 +269,8 @@ export type Ctx = {
     projectSettings(open: boolean): void;
     /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
     sendReview: ReviewSender["send"];
+    /** Draws the project link's preview card and keeps it with the link, when the song changed since the last one. */
+    shareCard: () => void;
         /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip, the selected track (Clip | Track), or Process for the clip (Alt+R). */

@@ -26,19 +26,29 @@ export async function addVideo(page, file) {
   await until(page, () => __arrange.model.videoCuts().length > 0, null, 90000);
 }
 
-/** The picture's cut list › Add New Cut… with a file (the earlier cut stays). */
+/**
+ * The picture's cut list › Add New Cut… with a file (the earlier cut stays).
+ * Once the cut's frames are read, Conform opens (#188); these scenarios re-fit
+ * by hand, so it gets Not Now, else it opens in the middle of their edits and
+ * takes their keys.
+ */
 export async function addCut(page, file, name) {
   await page.click("#picture-version");
   await page.locator("[role=menu]").first().waitFor();
   await choose(page, () => page.click('[role=menuitem]:has-text("Add New Cut")'), file);
   await page.waitForFunction((n) => __arrange.model.video()?.name === n && __arrange.pic.state === "linked", name, { timeout: 30000 });
   await until(page, () => __arrange.model.videoCuts().length > 0, null, 90000);
+  if (await page.waitForSelector("#conform-later", { timeout: 60000 }).then(() => true, () => false)) {
+    await page.click("#conform-later");
+    await page.waitForSelector("#conform", { state: "detached" });
+  }
 }
 
 /** + Guide Audio: the video's sound as a track; returns its track id once its audio is in. */
 export async function guide(page) {
   await page.click("#picture-guide");
-  await page.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.channels), null, { timeout: 30000 });
+  // Its audio is here once media knows it; at 30 s or more it streams from disk (#191), so no channels are held.
+  await page.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && !!__arrange.media.get(c.blob)), null, { timeout: 30000 });
   await sleep(1500); // its clip settles (the first export after it can come out silent otherwise)
   return page.evaluate(() => __arrange.model.videoGuide());
 }

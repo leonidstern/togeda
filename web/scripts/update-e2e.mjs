@@ -20,8 +20,8 @@ async function open({ version, relayClose, api426 } = {}) {
   page.on("pageerror", (e) => console.log(`pageerror: ${e}`));
   if (version) await page.route("**/version.json", (r) => r.fulfill({ json: version }));
   await page.routeWebSocket(/\/v1/, (ws) => { if (relayClose) ws.close({ code: relayClose, reason: "reload" }); });
-  if (api426) await page.route("http://localhost:8081/**", (r) => r.fulfill({ status: 426, json: { error: "reload" } }));
-  await page.goto(`${app}p/${randomUUID()}?dev_user=anna&relay=ws://localhost:8080/v1`);
+  if (api426) await page.route(`${process.env.API_URL ?? "http://localhost:8081"}/**`, (r) => r.fulfill({ status: 426, json: { error: "reload" } }));
+  await page.goto(`${app}p/${randomUUID()}?dev_user=anna&relay=${process.env.RELAY_URL ?? "ws://localhost:8080/v1"}`);
   await page.waitForSelector("#canvas");
   return page;
 }

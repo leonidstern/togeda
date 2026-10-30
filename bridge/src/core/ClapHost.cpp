@@ -186,11 +186,14 @@ public:
         if (active_) plugin_->reset(plugin_);
     }
 
-    void process(float* left, float* right, int frames, const BlockTime& t) override {
+    bool process(float* left, float* right, int frames, const BlockTime& t) override {
         tAudioThread = true;
         if (!processing_) {
             processing_ = plugin_->start_processing(plugin_);
-            if (!processing_) return;  // leave the dry audio
+            if (!processing_) {
+                std::snprintf(failure_, sizeof failure_, "it wouldn't start processing");
+                return false;
+            }
         }
         std::memcpy(in_[0].data(), left, size_t(frames) * sizeof(float));
         std::memcpy(in_[1].data(), right, size_t(frames) * sizeof(float));
@@ -261,9 +264,13 @@ public:
         p.out_events = &outEvents;
         const clap_process_status r = plugin_->process(plugin_, &p);
         steady_ += frames;
-        if (r == CLAP_PROCESS_ERROR) return;
+        if (r == CLAP_PROCESS_ERROR) {
+            std::snprintf(failure_, sizeof failure_, "an error from its process call");
+            return false;
+        }
         std::memcpy(left, out_[0].data(), size_t(frames) * sizeof(float));
         std::memcpy(right, out_[1].data(), size_t(frames) * sizeof(float));
+        return true;
     }
 
     std::vector<ParamInfo> params() override {

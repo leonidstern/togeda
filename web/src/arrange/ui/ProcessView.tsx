@@ -195,6 +195,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
   // One line says what's going on, the most important first (UX review 2026-10-28).
   const after = changing !== null && pv ? pv.steps.length - changing : 0;
   const [note, tone] = status?.status === "failed" ? [`Didn't load: ${status.error ?? ""}`, "text-red"]
+    : status?.status === "stopped" ? [`Stopped working: ${status.error ?? ""}`, "text-red"]
     : pick && !ok && ready ? ["Loading the plug-in…", ""]
     : mine ? ["", ""]
     : changing !== null ? [`Renders ${changing} again${after ? `, and the ${after === 1 ? "version" : `${after} versions`} after it` : ""}.`, ""]

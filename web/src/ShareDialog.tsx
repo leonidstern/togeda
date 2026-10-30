@@ -20,16 +20,20 @@ import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
+import { projectLink, reviewLink } from "./links";
 
 // "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
 const ROLES = ["editor", "commenter"] as const;
 const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", viewer: "Can view", link: "Via link" };
 const LINK_NAME = { off: "Off: only people you invite", view: "Anyone with the link can listen", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
 
-export function linkUrl(project: string, token: string): string {
-  return `${location.origin}/p/${project}?link=${token}`;
+/** The project's link: named after the song (./links.ts), or the older form while the api has no code. */
+export function linkUrl(project: string, name: string, link: { token: string | null; code?: string | null }): string {
+  return link.code ? projectLink(name, link.code) : `${location.origin}/p/${project}?link=${link.token}`;
 }
-export const reviewUrl = (token: string) => `${location.origin}/r/${token}`;
+/** A reviewer's link: named after the song and version, or the older form. */
+export const reviewUrl = (name: string, n: number, p: { token?: string; code?: string }) =>
+  p.code ? reviewLink(name, n, p.code) : `${location.origin}/r/${p.token ?? ""}`;
 /** The project's own address: it opens the project only for people in it or invited to it (no token, grants nothing). */
 export const inviteUrl = (project: string) => `${location.origin}/p/${project}`;
 
@@ -112,8 +116,10 @@ function Msg({ m }: { m: { text: string; err: boolean } | null }) {
 /** Last reply per project, so the sheet opens at once and refreshes behind. */
 const seen = new Map<string, ProjectInfo>();
 
-export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, review }: {
+export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, review, card }: {
   project: string; isOpen: boolean; onOpenChange: (open: boolean) => void; onChange?: () => void;
+  /** Draws and keeps the link's preview card (../shareCard.ts), when the song changed since the last one. */
+  card?: () => void;
   /** Info the page already has (the arranger loads it on start). */
   initial?: ProjectInfo | null;
   /** The Review tab: only for people who can edit. */
@@ -152,8 +158,8 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
           {review && <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
             options={[{ id: "people", label: "People" }, { id: "review", label: "Review" }]} />}
           {tab === "review" && review
-            ? <ReviewTab review={review} close={() => onOpenChange(false)} />
-            : <PeopleTab project={project} info={info} reload={async () => { await load(); onChange?.(); }} />}
+            ? <ReviewTab review={review} name={info.name} close={() => onOpenChange(false)} />
+            : <PeopleTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
           <div className="foot flex gap-2 justify-end items-center">
             {tab === "review" && review?.sent && <><Push data-sent-done onPress={() => review.clearSent()}>Send New Version…</Push><span className="flex-1" /></>}
             <Push slot="close">Done</Push>
@@ -166,7 +172,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 
 // ---------- People ----------
 
-function PeopleTab({ project, info, reload }: { project: string; info: ProjectInfo; reload: () => Promise<void> }) {
+function PeopleTab({ project, info, reload, card }: { project: string; info: ProjectInfo; reload: () => Promise<void>; card?: () => void }) {
   const [msg, setMsg] = useState<{ where: string; text: string; err: boolean } | null>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("editor");
@@ -178,6 +184,9 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
   const canInvite = owner || info.role === "editor";
   const link = info.link;
   const at = (where: string) => (msg?.where === where ? msg : null);
+  // The link's preview card is drawn while the link shows, so it's there before anyone pastes it.
+  const shown = link?.mode !== "off" && !!link?.token;
+  useEffect(() => { if (shown) card?.(); }, [shown, link?.code]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(where: string, fn: () => Promise<unknown>, ok = ""): Promise<boolean> {
     try {
@@ -272,11 +281,11 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
             options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
           {link.mode === "edit" && <p className="m-0 mt-1.5 text-sm text-red" data-link-warning>Anyone who gets this link can change the project.</p>}
           {link.token && <>
-            <p className="linkbox m-0 mt-2 text-sm text-text break-all select-all" data-link-url>{linkUrl(project, link.token)}</p>
+            <p className="linkbox m-0 mt-2 text-sm text-text break-all select-all" data-link-url>{linkUrl(project, info.name, link)}</p>
             <div className="flex gap-2 mt-1.5 items-center">
               <span className={cx(note, "flex-1")}>{link.mode === "view" ? "No account needed to listen." : "People sign in, then land in the project."}</span>
               <Push small primary data-copy
-                onPress={() => void navigator.clipboard?.writeText(linkUrl(project, link.token!)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
+                onPress={() => { card?.(); void navigator.clipboard?.writeText(linkUrl(project, info.name, link)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {}); }}>
                 {copied ? "Copied" : "Copy Link"}</Push>
               {owner && <Push small data-reset
                 onPress={() => void act("link", () => api(`/v1/projects/${project}/link/reset`, { method: "POST", project }), "New link made. The old link stopped working.")}>Make New Link</Push>}
@@ -294,7 +303,7 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
 type Row = { name: string; email: string };
 const blank = (): Row => ({ name: "", email: "" });
 
-function ReviewTab({ review, close }: { review: ReviewSender; close: () => void }) {
+function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: string; close: () => void }) {
   const open = review.reviews.filter((r) => r.expires * 1000 > Date.now());
   const [to, setTo] = useState<string>("new");
   const [name, setName] = useState("");
@@ -439,7 +448,7 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
                       <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro font-medium align-[1px]">New</span>}</span>
                       <small className={cx(muted, "break-words")}>{sub}</small>
                     </span>
-                    <Push small primary={isNew} data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token ?? ""))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
+                    <Push small primary={isNew} data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(song, r.n, p))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
                     <OnOff on={!p.off} label={`${p.name}'s link`} data-review-off={p.id}
                       onChange={(on) => void review.setOff(p.id, !on).catch(() => setMsg({ text: "Couldn't save the change. Try again.", err: true }))} />
                   </div>

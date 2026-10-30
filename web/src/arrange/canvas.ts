@@ -11,7 +11,7 @@ import CanvasKitInit, { type Canvas, type CanvasKit, type GrDirectContext, type 
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
-import { fadeGain, PPQ, type FadeShape } from "./model";
+import { fadeGain, PPQ, Sorted, type FadeShape } from "./model";
 import { fromPcm, fromPeaks, fromReads, peakIn, rmsIn, type Levels } from "./peaks";
 import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 
@@ -39,7 +39,12 @@ const curveMid = (a: number, b: number, top: number, bottom: number, rising: boo
   return [(a + b) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
 };
 
-export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo"; trackId: string; laneId?: string; y: number; h: number; color: string };
+/**
+ * `over`: an automation lane drawn on its track's own row (Live's and Logic's A, Leo 2026-10-29): same y and
+ * height as the track, so showing automation changes no track's height; it comes after the track in `rows`.
+ */
+export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo"; trackId: string; laneId?: string; y: number; h: number; color: string;
+  over?: boolean };
 /**
  * An automation lane row (./automation.ts): points at a tick and a height
  * (0 bottom, 1 top), the selected ones, a time selection, and Off lanes
@@ -47,8 +52,8 @@ export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "p
  */
 export type AutoDraw = { row: number; read: boolean; color: string; pts: { id: string; tick: number; f: number }[]; base: number;
   sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null; hoverLine?: boolean };
-/** The drawing area inside an automation row: points sit between these. */
-export const autoBox = (r: { y: number; h: number }) => ({ top: r.y + 6, bottom: r.y + r.h - 6 });
+/** The drawing area inside an automation row: points sit between these. On its track, under the clips' name bars (they still move the clips). */
+export const autoBox = (r: { y: number; h: number; over?: boolean }) => ({ top: r.y + (r.over ? 3 + CLIP_HEAD + 3 : 6), bottom: r.y + r.h - 6 });
 /**
  * The tempo track (./tempoEdit.ts): tempo changes (a step jumps, a ramp
  * glides from the change before), drawn between `lo` and `hi` BPM, and the
@@ -314,7 +319,22 @@ export class ArrangeCanvas {
 
   // ---------- Hit testing (ENG-107) ----------
 
-  hit(scene: Scene, view: View, x: number, y: number): Hit {
+  /**
+   * What is under the pointer. With automation shown on a track (Row.over) the lane takes the row, except a
+   * clip's name bar, which still moves and trims the clip (Live); `clips` skips the lane (drops, comments).
+   */
+  hit(scene: Scene, view: View, x: number, y: number, clips = false): Hit {
+    const h = this.hitRow(scene, view, x, y);
+    if (clips || h.area !== "lane" || h.row === null) return h;
+    const r = scene.rows[h.row];
+    if (r.kind !== "track" && r.kind !== "master") return h;
+    const over = scene.rows.findIndex((o, i) => i > h.row! && o.over && o.trackId === r.trackId);
+    if (over < 0) return h;
+    if (h.clip && y < rowTop(view, r) + 3 + CLIP_HEAD && h.part !== "select") return h;
+    return { area: "lane", tick: h.tick, row: over, clip: null, part: null };
+  }
+
+  private hitRow(scene: Scene, view: View, x: number, y: number): Hit {
     const tick = view.scrollTick + x / view.pxPerTick;
     if (y < MARKERS_H) return { area: "markers", tick };
     if (y < BARS_END) return { area: "bars", tick };
@@ -322,9 +342,10 @@ export class ArrangeCanvas {
     const ly = contentY(view, y);
     const row = scene.rows.findIndex((r) => ly >= r.y && ly < r.y + r.h);
     if (row < 0) return { area: "lane", tick, row: null, clip: null, part: null };
-    // Topmost first: later clips draw on top.
-    for (let i = scene.clips.length - 1; i >= 0; i--) {
-      const c = scene.clips[i];
+    // Topmost first: later clips draw on top. Only this row's clips at this tick (rowClips).
+    const at = this.rowClips(scene)[row]?.touching(tick, tick) ?? [];
+    for (let k = at.length - 1; k >= 0; k--) {
+      const c = scene.clips[at[k]];
       if (c.row !== row || tick < c.s || tick > c.e) continue;
       const x0 = (c.s - view.scrollTick) * view.pxPerTick, x1 = (c.e - view.scrollTick) * view.pxPerTick;
       const w = x1 - x0;
@@ -351,6 +372,32 @@ export class ArrangeCanvas {
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
+  }
+
+  /**
+   * Each row's clips (their places in scene.clips), sorted by time with the
+   * latest end so far (model.ts Sorted): drawing, building waveforms and hit tests
+   * visit only the clips on screen or under the pointer, not every clip of
+   * the song. Made once per scene; in scene order, so the topmost stays last.
+   */
+  private byRow = new WeakMap<DrawClip[], (Sorted<number> | undefined)[]>();
+  private rowClips(scene: Scene): (Sorted<number> | undefined)[] {
+    let r = this.byRow.get(scene.clips);
+    if (r) return r;
+    const lists: number[][] = [];
+    scene.clips.forEach((c, i) => (lists[c.row] ??= []).push(i));
+    r = Array.from(lists, (l) => l && new Sorted(l, (i) => scene.clips[i].s, (i) => scene.clips[i].e));
+    this.byRow.set(scene.clips, r);
+    return r;
+  }
+  /** The clips (places in scene.clips, in order) on rows that `rowShown` lets through, between ticks t0 and t1. */
+  private clipsIn(scene: Scene, t0: number, t1: number, rowShown: (r: Row) => boolean): number[] {
+    const by = this.rowClips(scene), out: number[] = [];
+    for (let i = 0; i < by.length; i++) {
+      const r = scene.rows[i], l = by[i];
+      if (l && r && rowShown(r)) for (const k of l.touching(t0, t1)) out.push(k);
+    }
+    return out.sort((a, b) => a - b);
   }
 
   // ---------- Drawing ----------
@@ -437,7 +484,7 @@ export class ArrangeCanvas {
     const shown: [number, Row, boolean][] = [];
     p.setStyle(ck.PaintStyle.Fill);
     for (const [i, r] of scene.rows.entries()) {
-      if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
+      if (r.y + r.h < visibleTop || r.y > visibleBottom || r.over) continue; // a lane on its track draws over the clips
       const sel = r.kind !== "lane" && r.kind !== "auto" && r.kind !== "tempo" && !!scene.selectedRows?.includes(r.key);
       p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.lane : sel ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
@@ -473,8 +520,10 @@ export class ArrangeCanvas {
 
     if (scene.picture) this.drawPicture(c, scene.picture, scene.rows[scene.picture.row], view);
 
-    // Dragged clips last, so they show over what they would cover (N3).
-    for (const clip of scene.clips.some((c) => c.top) ? [...scene.clips.filter((c) => !c.top), ...scene.clips.filter((c) => c.top)] : scene.clips) {
+    // Dragged clips last, so they show over what they would cover (N3). Only the rows and times on screen.
+    const t0 = view.scrollTick - 1, t1 = view.scrollTick + w / view.pxPerTick + 1; // a tick to spare: the pixel test below decides
+    const inView = this.clipsIn(scene, t0, t1, (r) => !(r.y + r.h < visibleTop || r.y > visibleBottom)).map((i) => scene.clips[i]);
+    for (const clip of inView.some((c) => c.top) ? [...inView.filter((c) => !c.top), ...inView.filter((c) => c.top)] : inView) {
       const r = scene.rows[clip.row];
       if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
@@ -595,8 +644,9 @@ export class ArrangeCanvas {
     this.budget = BUILD_MS;
     const fx = view.focusX ?? view.width / 2;
     const todo: { clip: DrawClip; x0: number; w: number; h: number; d: number }[] = [];
-    for (const clip of scene.clips) {
-      const r = scene.rows[clip.row];
+    const t0 = view.scrollTick - 1, t1 = view.scrollTick + view.width / view.pxPerTick + 1;
+    for (const i of this.clipsIn(scene, t0, t1, (r) => { const ty = rowTop(view, r); return !(ty + r.h < RULER_H || ty > view.height); })) {
+      const clip = scene.clips[i], r = scene.rows[clip.row];
       if (!clip.wave || !r) continue;
       const ty = rowTop(view, r);
       if (ty + r.h < RULER_H || ty > view.height) continue;
@@ -1026,7 +1076,8 @@ export class ArrangeCanvas {
     }
     // A lane with no points draws the control's own value, flat.
     const pts = a.pts.length ? a.pts : [{ id: "", tick: 0, f: a.base }];
-    const color = a.rec ? C.red : a.read ? a.color : C.tickBar;
+    // On its track the line is white over the clips (a line in the track's color would vanish on them), with a dark rim.
+    const color = a.rec ? C.red : !a.read ? C.tickBar : r.over ? C.white : a.color;
     const alpha = (a.read ? 1 : 0.6) * (a.pts.length ? 1 : 0.5);
     const y = (f: number) => bottom - f * (bottom - top);
     // Only the points in view, and one either side so the line reaches the edges.
@@ -1052,6 +1103,7 @@ export class ArrangeCanvas {
     p.setColor(hex(ck, color, 0.12 * alpha));
     c.drawPath(fill, p);
     p.setStyle(ck.PaintStyle.Stroke);
+    if (r.over) { p.setStrokeWidth(3.5); p.setColor(hex(ck, C.ink, 0.5 * alpha)); c.drawPath(stroke, p); }
     p.setStrokeWidth(a.hoverLine ? 2 : 1.5);
     p.setColor(hex(ck, color, alpha));
     c.drawPath(stroke, p);

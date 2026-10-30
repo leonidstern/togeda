@@ -10,6 +10,7 @@
 | `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
 | `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
 | `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs, the relay and the api | TypeScript, Cloudflare Worker |
+| `edge/pages/` | Pages Functions for the web app: a pasted `/p/…` or `/r/…` link gets preview tags (song name, who shared it, the card the sharer's page drew, `web/src/shareCard.ts`) from the api (`services/api/src/links.rs`) | TypeScript, Cloudflare Pages Functions |
 | `web/src/arrange/` | The project page: `main.tsx` (commands, drags, sync), `model.ts` (the shared document), `canvas.ts` (timeline) and `peaks.ts` (its waveform levels), `ui/` (panels), `session.ts` and `launcher.ts` (Session View), `warp.ts` and `warpmap.ts` (warping), `bridge/` (Togeda Bridge client) | TypeScript |
 | `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
 | `web/src/arrange/dawproject/` | DAWproject (.dawproject) import and export: reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
@@ -36,6 +37,17 @@ unload the room (`web/src/sync/client.ts`). Plug-in slots, racks, Session View
 slots and warp markers are stored as flat keys so that edits by two people at
 once merge instead of overwriting each other.
 
+The relay passes each change on as soon as it has checked it, and writes it
+to Postgres behind that: one writer task puts everything in flight (all rooms,
+and every change a busy room took meanwhile) into one statement. The sender's
+ack, and so its "Saved", comes only after the write; until then the change
+stays in its IndexedDB and goes again after a reconnect. Presence never waits
+for a write, and history packing runs off the room's task. Moves in a
+plug-in's own window (12-20 a second) are committed and stored locally as
+they come, but go out to the relay together at most every 250 ms, the last
+one 250 ms after the last move (`SyncClient.sendSlowly`, `bridge/panel.ts`
+saveParam).
+
 Delete Time and Insert Silence don't rewrite positions: they add to a root
 counter `dt:<id>` per clip, section and automation point, and a position is
 the stored value plus that counter (`model.ts` shifts). Two at once both apply,
@@ -46,13 +58,18 @@ the next edit of that lane deletes them.
 
 ### Keeping the database small
 
-- **Packed history (CD-58).** Every change is written to `update_log` before
-  anyone else sees it. After 1,000 changes, 10 minutes after the first new
-  one, or when the room closes, the relay writes the whole document with its
-  history to R2 (`doc/<project>/<doc>/<seq>`, through the edge's internal
-  routes), reads it back, and deletes the rows it covers in the same
-  transaction that records it in `snapshots`, under the room's lease. A room
-  loads the newest snapshot plus the rows after it. 1,200 small edits are
+- **Packed history (CD-58).** Every change is written to `update_log`.
+  After 1,000 changes, 10 minutes after the first new one, or when the room
+  closes, the relay writes the whole document with its history to R2
+  (`doc/<project>/<doc>/<seq>`, through the edge's internal routes), reads it
+  back, opens it in a fresh document and checks it holds every change, and
+  only then records it in `snapshots`, under the room's lease. Two
+  generations stay, as Ardour keeps a .bak: the new snapshot, the one before
+  it and every row after that one; older snapshots and rows go in the same
+  transaction. A room (and a version preview in the api) opens the newest
+  snapshot plus the rows after it; when that snapshot won't open, it opens
+  the one before plus its rows, logs "FELL BACK", and the room packs a good
+  one at once (`services/common/src/history.rs`). 1,200 small edits are
   about 290 KB as rows and 17 KB packed.
 - **Versions** are positions in that history: `versions.vv` is the version
   vector at the version (CD-69). The relay sets it for auto versions; named
@@ -83,20 +100,33 @@ Warped clips are rendered ahead in a worker (`web/src/arrange/warp.ts`,
 Signalsmith Stretch); Complex warps also stream live from two Wasm Workers
 while that render is made. Tracks with plug-ins send their audio to Togeda
 Bridge and play its processed audio a few blocks later, aligned to the
-sample.
+sample. Rendering ahead for Bridge is bounded per quantum: each lane renders
+its steady share, and the cue at Play or a locate (and catching up when a
+lane runs short) comes out of one shared budget of track-frames
+(`BridgeStreams::kCatchUp`), so a plug-in on Main no longer renders 0.5 s of
+the whole mix in one 2.67 ms quantum. A loop change starts a lane's stream
+again only when the audio already sent can't follow it.
 
 Files of 30 s or more stream from disk instead of sitting in the engine's
 heap (`web/src/arrange/streamer.ts`, `streamer-worker.ts`): the engine keeps
 a fixed page cache (1536 pages of 16384 stereo frames, 192 MB) and a page
-table per file; a worker reads the decoded OPFS copy a page at a time with
-async `File.slice` reads (no sync handle, so the media worker keeps its
-own), writes the samples into a free slot and only then publishes the slot
-in the table, which the audio thread reads with an acquire load. A page
-that isn't in plays silent and counts as a disk dropout. The page asks for
-the next 4 s while playing and the first second from the playhead (and the
-loop start) while stopped; Play waits up to 400 ms for those pages, and
-exports wait for each chunk's pages. A slot leaves its table and rests
-250 ms before it is filled again. Warped clips and Session View clips are
+table per file; a worker reads the decoded OPFS copy with async
+`File.slice` reads, 16 in flight across files and up to 4 pages of a file
+in one read (a read costs more than its bytes: 128 KB reads managed about
+100 MB/s from a cold SSD, 512 KB several times that), with no sync handle,
+so the media worker keeps its own. It writes the samples into a free slot
+and only then publishes the slot in the table, which the audio thread reads with an
+acquire load. A page that isn't in plays silent and counts as a disk
+dropout; in playback the clip fades out over the 64 frames before it (the
+audio thread looks one block ahead) and in where the audio comes back
+(`kPageFade`, fade marks kept with each page table). The page asks for the
+next 4 s while playing, shortened so the window stays within 60% of the
+cache (about 2.4 s at 128 files, 1.2 s at 256), and the first second from
+the playhead (and the loop start) while stopped; Play waits up to 400 ms for
+those pages, a locate while playing for its first 0.35 s (the old place
+plays on meanwhile), and exports wait for each chunk's pages. A slot leaves
+its table and rests 100 ms before it is filled again; pages just played give
+their slots back early to keep 96 in hand. Warped clips and Session View clips are
 kept in memory (`Media.keep`); tools that need a whole file (Strip Silence,
 Quantize, warp analysis, DAWproject and AAF export) read it with
 `Media.pcm` or hold it for the job with `Media.inMemory`. `?stream=0`
@@ -122,7 +152,11 @@ keeps everything in memory.
    original back through the edge). `blobs.proxy` says it was made.
 4. Cold open: peaks for visible clips, then proxies, then originals, nearest
    the playhead first, 6 at a time, with 1-hour per-hash tokens. A file with
-   no proxy yet just loads its original.
+   no proxy yet loads its original, and asks for the proxy again (5 s, then
+   less often, for about 6 minutes) while the original is still coming: the
+   first collaborator usually opens right after the share that queued it.
+   A stored proxy's meta takes the source's rate and length from its header,
+   so it plays (and draws its waveform) until the original replaces it.
 5. Scratch recording: the engine worklet copies one input channel into a
    ring; the take is shifted by the calibrated (or estimated) latency,
    stored as 24-bit FLAC and uploaded like a dropped file.

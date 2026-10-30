@@ -464,6 +464,100 @@ export function newId(): string {
 /** A track's id: the one kept in its data, else its tree id (see Model.node). */
 const nodeKey = (n: LoroTreeNode): string => peer.or(peer.str, n.data.get("id"), n.id);
 
+// ---------- Lanes by time ----------
+//
+// Things on one lane (a track's clips, a timeline row's clips) found by time:
+// sorted by start, with the latest end so far, so the ones that touch a
+// stretch of time come from a binary search instead of a walk over all of
+// them. The idea is Ardour's sorted playlists (ideas only: Ardour is GPL).
+// Results keep the order the things were given in (creation order for clips,
+// drawing order for a row), so "the topmost" stays the last one.
+
+export class Sorted<T> {
+  /** Positions in `items`, by start (ties keep their order). */
+  private by: Int32Array;
+  private s: Float64Array;
+  private e: Float64Array;
+  /** The latest end among the first i+1 by start. */
+  private reach: Float64Array;
+
+  constructor(readonly items: readonly T[], start: (x: T) => number, end: (x: T) => number) {
+    const n = items.length, s0 = new Float64Array(n);
+    for (let i = 0; i < n; i++) s0[i] = start(items[i]);
+    const by = Array.from({ length: n }, (_, i) => i).sort((a, b) => s0[a] - s0[b] || a - b);
+    this.by = Int32Array.from(by);
+    this.s = new Float64Array(n);
+    this.e = new Float64Array(n);
+    this.reach = new Float64Array(n);
+    let r = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const i = by[k];
+      this.s[k] = s0[i];
+      this.e[k] = end(items[i]);
+      this.reach[k] = r = Math.max(r, this.e[k]);
+    }
+  }
+
+  get length(): number { return this.items.length; }
+  /** The latest end of them all (-Infinity: none). */
+  get end(): number { return this.reach.length ? this.reach[this.reach.length - 1] : -Infinity; }
+
+  /** Positions (in `items`, ascending) of those that start at or before b and end at or after a. */
+  indexes(a: number, b: number): number[] {
+    const { s, e, reach, by } = this, n = s.length;
+    let lo = 0, hi = n;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] <= b) lo = m + 1; else hi = m; }
+    const end = lo; // s[k] <= b for k < end
+    lo = 0; hi = end;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (reach[m] < a) lo = m + 1; else hi = m; }
+    const out: number[] = [];
+    for (let k = lo; k < end; k++) if (e[k] >= a) out.push(by[k]);
+    return out.sort((x, y) => x - y);
+  }
+
+  /** Those that start at or before b and end at or after a, in their given order. */
+  touching(a: number, b: number): T[] { return this.indexes(a, b).map((i) => this.items[i]); }
+
+  /** The earliest start after t (Infinity: none). */
+  nextStart(t: number): number {
+    const s = this.s;
+    let lo = 0, hi = s.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] <= t) lo = m + 1; else hi = m; }
+    return lo < s.length ? s[lo] : Infinity;
+  }
+
+  /** The latest end among those that start before t (-Infinity: none). */
+  endBefore(t: number): number {
+    const s = this.s;
+    let lo = 0, hi = s.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] < t) lo = m + 1; else hi = m; }
+    return lo ? this.reach[lo - 1] : -Infinity;
+  }
+}
+
+/**
+ * Points on the timeline sorted once (a drag's snap targets, gathered when it
+ * starts): the nearest within reach of a tick by binary search.
+ */
+export class Points {
+  private t: Float64Array;
+  private ids: Int32Array;
+  constructor(ticks: number[]) {
+    const by = Array.from({ length: ticks.length }, (_, i) => i).sort((a, b) => ticks[a] - ticks[b] || a - b);
+    this.ids = Int32Array.from(by);
+    this.t = Float64Array.from(by, (i) => ticks[i]);
+  }
+  /** Indexes (as given) of the points within [a, b], earliest first. */
+  between(a: number, b: number): number[] {
+    const t = this.t;
+    let lo = 0, hi = t.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < a) lo = m + 1; else hi = m; }
+    const out: number[] = [];
+    for (let k = lo; k < t.length && t[k] <= b; k++) out.push(this.ids[k]);
+    return out;
+  }
+}
+
 export class Model {
   readonly tree: LoroTree;
   readonly clipMap: LoroMap;
@@ -559,6 +653,7 @@ export class Model {
     tracks: ["structure", "meta"], returns: ["structure", "meta"], masterTrack: ["structure", "meta"],
     routes: ["structure", "meta"],
     clips: ["clips", "dt"], clipIndex: ["clips", "dt"], files: ["files"], folders: ["folders"],
+    lanes: ["clips", "dt", "tempo", "sigs", "meta"],
     markers: ["markers", "dt", "meta"],
     autoLanes: ["autoPts", "autoWr", "structure", "meta", "dt"],
   };
@@ -814,6 +909,53 @@ export class Model {
   /** A clip as clips() has it, by id: drags ask on every pointer move. */
   clipById(id: string): Clip | undefined {
     return this.cached("clipIndex", () => [new Map(this.clips().map((c) => [c.id, c]))])[0].get(id);
+  }
+  /** A lane's key in lanes(): the track's id, or track/lane for a take lane. */
+  static laneKey(track: string, lane: string | null | undefined): string { return lane ? `${track}/${lane}` : track; }
+  /**
+   * Each lane's clips (Model.laneKey), sorted by start with the latest end so
+   * far (Sorted, Ardour's sorted playlists): which clips are near a time
+   * on one lane is a binary search, not a walk over the song. Results keep
+   * creation order (the later clip plays on top). After an edit only the
+   * lanes whose clips changed are sorted again.
+   */
+  lanes(): Map<string, Sorted<Clip>> { return this.cached("lanes", () => [this.readLanes()])[0]; }
+  /** One lane's clips (empty when it has none). */
+  lane(track: string, lane: string | null | undefined): Sorted<Clip> { return this.lanes().get(Model.laneKey(track, lane)) ?? Model.NO_LANE; }
+  private static readonly NO_LANE = new Sorted<Clip>([], () => 0, () => 0);
+  private laneObjs = new Map<string, Sorted<Clip>>();
+  private laneMap: unknown = null;
+  private readLanes(): Map<string, Sorted<Clip>> {
+    const map = this.tempoMap(), by = new Map<string, Clip[]>();
+    for (const c of this.clips()) {
+      const k = Model.laneKey(c.span.t, c.lane);
+      const l = by.get(k);
+      if (l) l.push(c); else by.set(k, [c]);
+    }
+    const same = this.mapKey(map) === this.laneMap, out = new Map<string, Sorted<Clip>>();
+    for (const [k, list] of by) {
+      const old = same ? this.laneObjs.get(k) : undefined;
+      out.set(k, old && old.items.length === list.length && old.items.every((c, i) => c === list[i]) ? old : new Sorted(list, (c) => c.span.s, (c) => this.clipEnd(c, map)));
+    }
+    this.laneObjs = out;
+    this.laneMap = this.mapKey(map);
+    return out;
+  }
+  /** A text per tempo map that changes when clip lengths in ticks may (tempo, signatures, rate). */
+  private mapKeys = new WeakMap<TempoMap, string>();
+  private mapKey(map: TempoMap): string {
+    let k = this.mapKeys.get(map);
+    if (k === undefined) this.mapKeys.set(map, (k = `${map.rate}|${map.sig()}`));
+    return k;
+  }
+  private ends = new WeakMap<Clip, { k: string; end: number }>();
+  /** Where a clip ends, in ticks: worked out once per clip object and tempo map. */
+  clipEnd(c: Clip, map = this.tempoMap()): number {
+    const k = this.mapKey(map), e = this.ends.get(c);
+    if (e && e.k === k) return e.end;
+    const end = c.span.s + this.lengthTicks(c);
+    this.ends.set(c, { k, end });
+    return end;
   }
   private readClips(): Clip[] {
     const out: Clip[] = [];
@@ -1175,7 +1317,7 @@ export class Model {
   }
   songEndTick(): number {
     let end = 0;
-    for (const c of this.clips()) end = Math.max(end, c.span.s + this.lengthTicks(c));
+    for (const l of this.lanes().values()) end = Math.max(end, l.end);
     return end;
   }
 
@@ -2025,6 +2167,10 @@ export class Model {
    * my clips underneath, as Live does (PUX-71). One commit.
    */
   placeClips(moves: { id: string; span: Span }[], copy = false): string[] {
+    // Reads the song as it was (the tempo map, clip lengths) while it writes: none of it changes here.
+    return this.reading(() => this.placeNow(moves, copy));
+  }
+  private placeNow(moves: { id: string; span: Span }[], copy: boolean): string[] {
     // Every unsaved write makes clips() read the doc again, so a mass edit
     // reads it once and keeps its own list (`work`) up to date as it writes:
     // 100 clips moved among 2,000 took 13 s (2026-10-29 undo audit).
@@ -2052,6 +2198,7 @@ export class Model {
       placed.push(id);
     }
     const keep = new Set(placed);
+    this.indexWork(work, keep);
     for (const id of placed) this.clearUnder(id, keep, work);
     this.doc.commit();
     return placed;
@@ -2059,6 +2206,28 @@ export class Model {
 
   /** The clips by id, for an edit that writes many of them (see placeClips). */
   private workingClips(): Map<string, Clip> { return new Map(this.clips().map((c) => [c.id, c])); }
+  /**
+   * The working clips by lane, sorted by start, for an edit that clears under
+   * many clips at once (placeClips, pasteClips): each clear asks only its
+   * lane's clips near it, not every clip (Select All and nudge was quadratic).
+   * Built before the clears write, leaving out `keep` (the placed clips);
+   * a clear only shortens or removes the clips it finds, and the pieces it
+   * splits off are listed in `extra`. `rank` keeps the clears in creation
+   * order, as the walk over all of them went.
+   */
+  private workLanes = new WeakMap<Map<string, Clip>, { lanes: Map<string, Sorted<Clip>>; extra: Map<string, Clip[]>; rank: Map<string, number> }>();
+  private indexWork(work: Map<string, Clip>, keep: Set<string>) {
+    const by = new Map<string, Clip[]>(), rank = new Map<string, number>();
+    for (const c of work.values()) {
+      rank.set(c.id, rank.size);
+      if (keep.has(c.id)) continue;
+      const k = Model.laneKey(c.span.t, c.lane), l = by.get(k);
+      if (l) l.push(c); else by.set(k, [c]);
+    }
+    const map = this.tempoMap(), lanes = new Map<string, Sorted<Clip>>();
+    for (const [k, l] of by) lanes.set(k, new Sorted(l, (c) => c.span.s, (c) => this.clipEnd(c, map)));
+    this.workLanes.set(work, { lanes, extra: new Map(), rank });
+  }
 
   /** Trims, splits or removes clips in the same lane under clip `id`. */
   private clearUnder(id: string, keep: Set<string>, work = this.workingClips()) {
@@ -2071,7 +2240,14 @@ export class Model {
    * s0 and s1, and writes the same into `work` when the caller keeps one.
    */
   private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: Set<string> = new Set(), work = this.workingClips()) {
-    for (const c of [...work.values()]) {
+    const idx = this.workLanes.get(work), key = Model.laneKey(track, lane);
+    let list: Clip[];
+    if (idx) { // only this lane's clips that reached here before the edit, as they are now, and the pieces split off
+      const at = new Set<Clip>();
+      for (const c of [...(idx.lanes.get(key)?.touching(s0, s1) ?? []), ...(idx.extra.get(key) ?? [])]) { const now = work.get(c.id); if (now) at.add(now); }
+      list = [...at].sort((a, b) => idx.rank.get(a.id)! - idx.rank.get(b.id)!);
+    } else list = [...work.values()];
+    for (const c of list) {
       if (keep.has(c.id) || c.span.t !== track || c.lane !== lane) continue;
       const c0 = c.span.s, c1 = c.span.s + this.lengthTicks(c);
       if (c1 <= s0 || c0 >= s1) continue;
@@ -2087,7 +2263,9 @@ export class Model {
         const tail = this.addClip({ track: c.span.t, tick: s1, blob: c.blob, frames: c.span.n - tailOffset,
           name: c.name, offset: c.span.o + tailOffset, lane: c.lane, ch: c.ch }, false);
         this.copySound(tail, { ...c, fades: null });
-        work.set(tail, { ...c, id: tail, span: { t: c.span.t, s: s1, o: c.span.o + tailOffset, n: c.span.n - tailOffset }, fades: null, lg: undefined });
+        const piece = { ...c, id: tail, span: { t: c.span.t, s: s1, o: c.span.o + tailOffset, n: c.span.n - tailOffset }, fades: null, lg: undefined };
+        work.set(tail, piece);
+        if (idx) { idx.rank.set(tail, idx.rank.size); idx.extra.set(key, [...(idx.extra.get(key) ?? []), piece]); }
       } else if (c0 < s0) { // overlaps the start: trim the end
         span({ ...c.span, n: this.ticksToSrc(c, s0 - c0) });
       } else { // overlaps the end: trim the start
@@ -2231,6 +2409,9 @@ export class Model {
 
   /** Cmd+V: new clips from copied ones at the given spans; clears what lies under them (PUX-71). */
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
+    return this.reading(() => this.pasteNow(items));
+  }
+  private pasteNow(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
     const work = this.workingClips();
     const placed = items.map(({ clip: c, span, lane }) => {
       const id = this.addClip({ track: span.t, tick: span.s, blob: c.blob, frames: span.n, name: c.name, offset: span.o, lane, ch: c.ch }, false);
@@ -2239,6 +2420,7 @@ export class Model {
       return id;
     });
     const keep = new Set(placed);
+    this.indexWork(work, keep);
     for (const id of placed) this.clearUnder(id, keep, work);
     this.doc.commit();
     return placed;
@@ -2346,6 +2528,7 @@ export class Model {
   /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
   clearRange(tracks: string[], s: number, e: number, commit = true) {
     const work = this.workingClips();
+    this.indexWork(work, new Set());
     for (const t of tracks) this.clearSpan(t, null, s, e, new Set(), work);
     if (commit) this.doc.commit();
   }
@@ -2360,6 +2543,7 @@ export class Model {
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
     const work = this.workingClips();
+    this.indexWork(work, new Set());
     for (const c of work.values()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
     for (const c of work.values()) if (c.span.s >= e) this.shiftBy(c.id, -len);
@@ -2421,6 +2605,7 @@ export class Model {
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
     const on = new Set(tracks), work = this.workingClips();
+    this.indexWork(work, new Set());
     for (const c of work.values()) if (on.has(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
     for (const c of work.values()) if (on.has(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
@@ -2506,8 +2691,8 @@ export class Model {
    * on both sides would add up louder with equal power).
    */
   crossfades(clips: Clip[], after: (c: Clip) => number): { a: Clip; b: Clip; s: number; e: number; lin: boolean }[] {
-    const ends = new Map<string, Clip>();
-    for (const c of clips) if (!c.lane) ends.set(`${c.span.t}:${Math.round(c.span.s + this.lengthTicks(c))}`, c);
+    const ends = new Map<string, Clip>(), map = this.tempoMap();
+    for (const c of clips) if (!c.lane) ends.set(`${c.span.t}:${Math.round(this.clipEnd(c, map))}`, c);
     const out: { a: Clip; b: Clip; s: number; e: number; lin: boolean }[] = [];
     for (const b of clips) {
       if (b.lane || b.xf === null || !b.fades) continue;

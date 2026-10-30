@@ -195,7 +195,7 @@ public:
         sampleTime_ = 0;
     }
 
-    void process(float* left, float* right, int frames, const BlockTime& t) override {
+    bool process(float* left, float* right, int frames, const BlockTime& t) override {
         time_ = t;
         in_[0] = left;
         in_[1] = right;
@@ -211,13 +211,15 @@ public:
         AudioUnitRenderActionFlags flags = 0;
         const OSStatus st = AudioUnitRender(unit_.audioUnit, &flags, &ts, 0, UInt32(frames), abl_);
         sampleTime_ += frames;
-        if (st != noErr) {  // leave the dry audio
+        if (st != noErr) {
             if (!renderFailed_.exchange(true)) std::fprintf(stderr, "AU render failed: %d\n", int(st));
-            return;
+            std::snprintf(failure_, sizeof failure_, "error %d from its render", int(st));
+            return false;
         }
         float* dst[2] = {left, right};
         for (int c = 0; c < 2; ++c)
             if (abl_->mBuffers[c].mData != dst[c]) memcpy(dst[c], abl_->mBuffers[c].mData, size_t(frames) * sizeof(float));
+        return true;
     }
 
     // The unit pulls the block being processed.

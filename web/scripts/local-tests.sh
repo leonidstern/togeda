@@ -5,12 +5,16 @@
 # scenarios (scripts/scenarios-e2e.mjs, perf-test scenarios.md). Builds what
 # it needs, starts its own services, stops them at the end, and writes
 # web/test-results/<date>/summary.txt (one line per test) and
-# scenarios/report.html (each scenario's checks and pictures).
+# scenarios/report.html (each scenario's checks and pictures). The nightly run
+# also measures performance (scripts/perf-stage.sh) into perf.json and
+# compares it with the night before's (perf.txt, and at the end of summary.txt).
 #
 #   web/scripts/local-tests.sh                 everything, about 15 to 20 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
-#   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac)
+#   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
+#   PERF=1 web/scripts/local-tests.sh          everything, then the performance numbers
+#   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac), with PERF=1
 #   web/scripts/local-tests.sh --nightly-off
 #
 # Needs (docs/dev/setup.md, "Tests on your computer"): Postgres 16, Rust,
@@ -36,10 +40,11 @@ IDS=()
 case "${1:-}" in
   --e2e) MODE=e2e; shift ;;
   --scenarios) MODE=scenarios; shift; IDS=("$@") ;;
+  --perf) MODE=perf; shift ;;
   --nightly) MODE=nightly; shift ;;
   --nightly-on|--nightly-off) MODE="${1#--}"; shift ;;
   "") ;;
-  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --nightly-on | --nightly-off]"; exit 2 ;;
+  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
 esac
 
 # ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
@@ -92,7 +97,7 @@ if [ "$MODE" = nightly ]; then
   COPY="$HOME/Library/Caches/togeda-nightly"
   [ "$(uname)" = Darwin ] || COPY="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-nightly"
   if [ -d "$COPY/.git" ] || [ -f "$COPY/.git" ]; then git -C "$COPY" checkout -q --detach "$SHA"; else git worktree add -q --detach "$COPY" "$SHA"; fi
-  OUT_ROOT="$WEB/test-results" "$COPY/web/scripts/local-tests.sh" && ok=1 || ok=0
+  OUT_ROOT="$WEB/test-results" PERF="${PERF:-1}" "$COPY/web/scripts/local-tests.sh" && ok=1 || ok=0
   echo "$SHA" > "$LAST"
   RES="$(ls -td "$WEB"/test-results/20* | head -1)"
   line="$(sed -n 2p "$RES/summary.txt" 2>/dev/null)"
@@ -173,7 +178,7 @@ wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && re
 # media-jobs on. With the lock held no other run is going, so a Togeda process
 # there (anything started from this repo) was left by a stopped run and is
 # stopped; another app's is reported.
-for p in 8080 8081 8082 4173 8120 8086 8089 8091 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105; do
+for p in 8080 8081 8082 4173 8120 8086 8089 8091 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
   up "$p" || continue
   for pid in $(lsof -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); do
     case "$(ps -o command= -p "$pid")" in *"$ROOT/"*) echo "Port $p: stopping a Togeda process left by an earlier run (PID $pid)"; kill "$pid" 2>/dev/null ;; esac
@@ -269,7 +274,7 @@ run_e2e() { # name, then env assignments
   [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^ *FAIL|Error|error' "$OUT/e2e/$name.log" | cut -c1-140)"
   E2E_RESULTS+=("$line"); say "  $line"
 }
-if [ "$MODE" != scenarios ]; then
+if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
   run_e2e arrange-e2e "$R" "$M" "$D"
@@ -292,13 +297,16 @@ if [ "$MODE" != scenarios ]; then
   run_e2e jam-e2e "$M" "$D"
   run_e2e collab-e2e
   run_e2e qol-together-e2e
+  run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   run_e2e solo-sync-e2e
   run_e2e browser-e2e
+  # A plug-in that stops working (needs the headless Bridge, built above unless the app holds 47800).
+  if [ -n "$BRIDGE_BIN" ]; then run_e2e plugin-stopped-e2e "$R" "BRIDGE_BIN=$BRIDGE_BIN" RELAY_PORT=8094; fi
 fi
 
 # ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------
 
-if [ "$MODE" != e2e ]; then
+if [ "$MODE" = all ] || [ "$MODE" = scenarios ]; then
   step "Scenarios"
   (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$RUN_TMP/r2" \
     --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >"$OUT/edge.log" 2>&1) & PIDS+=($!)
@@ -308,6 +316,13 @@ if [ "$MODE" != e2e ]; then
   RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" MEDIA_URL="http://localhost:$EDGE" OUT="$OUT/scenarios" FIXTURES="$WEB/scenario-fixtures" \
     BROWSER_CHANNEL="$([ "${CHROME:-}" = 1 ] && echo chrome)" \
     node scripts/scenarios-e2e.mjs "$APP" ${IDS[@]+"${IDS[@]}"} 2>&1 | tee "$OUT/scenarios.log" | grep -E '^[A-Z]{2}-[0-9]{2} |-> ' || true
+fi
+
+# ---------- Performance: numbers into perf.json, compared with the last run's ----------
+
+if [ "$MODE" = perf ] || { [ "$MODE" = all ] && [ "${PERF:-0}" = 1 ]; }; then
+  step "Performance"
+  RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" PERF_PORT=8106 "$WEB/scripts/perf-stage.sh" "$APP" "$OUT" 2>&1 | tee -a "$LOG" || true
 fi
 
 # ---------- One summary ----------
@@ -321,6 +336,7 @@ fi
     for l in "${E2E_RESULTS[@]}"; do echo "  $l"; done
   fi
   if [ -f "$OUT/scenarios/summary.txt" ]; then echo; cat "$OUT/scenarios/summary.txt"; echo "Report: $OUT/scenarios/report.html"; fi
+  if [ -f "$OUT/perf.txt" ]; then echo; cat "$OUT/perf.txt"; echo "Numbers: $OUT/perf.json"; fi
 } > "$OUT/summary.txt"
 echo; cat "$OUT/summary.txt"
 grep -q '^Fail\|^  Fail' "$OUT/summary.txt" && exit 1 || exit 0

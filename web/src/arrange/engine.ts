@@ -161,10 +161,10 @@ export class Engine {
     this.parkedAt = frame;
     this.wantPages();
   }
-  /** Before Play from `from`: waits (a moment at most) for the pages the start needs; null when nothing streams. */
-  cue(from: number): Promise<void> | null {
+  /** Before Play, or a locate while playing, from `from`: waits (a moment at most) for the first `seconds` there; null when nothing streams. */
+  cue(from: number, seconds = CUE_S): Promise<void> | null {
     if (!this.diskSpans.length) return null;
-    return Promise.race([this.streamer.want(this.diskSpans, from, CUE_S, RATE, null, true), new Promise<void>((ok) => setTimeout(ok, 400))]);
+    return Promise.race([this.streamer.want(this.diskSpans, from, seconds, RATE, null, true), new Promise<void>((ok) => setTimeout(ok, 400))]);
   }
   /** Export (./export.ts): waits for the pages of the next `frames` from `from` in the export snapshot. */
   async cueExport(from: number, frames: number): Promise<void> {

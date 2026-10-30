@@ -68,8 +68,14 @@ public:
     virtual double tailSeconds() = 0;
     // Chain thread only.
     virtual void reset() = 0;
-    // Processes stereo audio in place. frames <= the prepared maximum.
-    virtual void process(float* left, float* right, int frames, const BlockTime& t) = 0;
+    // Processes stereo audio in place. frames <= the prepared maximum. False
+    // when the plug-in failed this block (an error from its process call, or
+    // Apple's out-of-process AU service gone): its output isn't used, and
+    // after a few in a row the chain stops it (Slot::stopped). Then
+    // failure() says why, in words for the page ("error -66745 from its
+    // render"). Chain thread; no allocation.
+    virtual bool process(float* left, float* right, int frames, const BlockTime& t) = 0;
+    const char* failure() const { return failure_; }
     // Main thread.
     virtual std::vector<ParamInfo> params() = 0;
     virtual void setParam(int index, float normalised) = 0;
@@ -98,6 +104,10 @@ public:
     std::function<void(int index)> onParamChanged;
     std::function<void()> onLatencyChanged;
     std::function<void()> onEditorClosed;
+
+protected:
+    // Hosts write why a block failed here (snprintf: no allocation on the chain thread).
+    char failure_[120] = {};
 };
 
 // A read-only parameter that meters gain reduction, by its name.

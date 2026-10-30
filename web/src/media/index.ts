@@ -386,6 +386,7 @@ export class MediaPipeline extends EventTarget {
     this.life.abort();
     clearInterval(this.poller);
     this.poller = 0;
+    clearTimeout(this.proxyTimer);
     this.queue = [];
     this.deferred = [];
     const t0 = Date.now();
@@ -483,6 +484,8 @@ export class MediaPipeline extends EventTarget {
       tasks.push({ phase: 2, hash: it.hash, distance: it.distance });
     }
     this.deferred = [];
+    this.proxyTries = 0;
+    this.proxyWait = 5000;
     this.queue = tasks
       .filter((t) => !this.loaded.has(`${t.phase}:${t.hash}`))
       .sort((a, b) => a.phase - b.phase || a.distance - b.distance);
@@ -504,12 +507,36 @@ export class MediaPipeline extends EventTarget {
           // Retried when refresh() sees the blob ready, or on the next open().
           this.loaded.delete(key);
           this.deferred.push(t);
+          if (t.phase === 1) this.retryProxies();
         })
         .finally(() => {
           this.running--;
           this.kick();
         });
     }
+  }
+
+  // A file's proxy is made once its project is shared (media-jobs), so a
+  // collaborator opening it right after the invite finds none yet: it is
+  // asked for again, 5 s later and then less often (a minute apart, for
+  // about 6 minutes), while the original is still on its way. A proxy that
+  // comes first plays first.
+  private proxyTimer = 0;
+  private proxyWait = 5000;
+  private proxyTries = 0;
+  private retryProxies(): void {
+    if (this.proxyTimer || this.closed || this.proxyTries >= 9) return;
+    this.proxyTimer = window.setTimeout(() => {
+      this.proxyTimer = 0;
+      this.proxyTries++;
+      const again = this.deferred.filter((d) => d.phase === 1 && this.status.get(d.hash)?.state === "ready");
+      if (!again.length) return;
+      this.deferred = this.deferred.filter((d) => !again.includes(d));
+      this.proxyWait = Math.min(60_000, this.proxyWait * 2);
+      this.queue.push(...again);
+      this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+      this.kick();
+    }, this.proxyWait);
   }
 
   private async load(t: Task): Promise<void> {

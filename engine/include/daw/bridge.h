@@ -25,10 +25,22 @@
 // any two lanes' stream positions. A late return plays silence, not its dry
 // input: a reverb return playing dry would double the tracks.
 //
-// A new epoch restarts the stream: play, locate, loop change, or a latency
-// change the worker asks for (only with a Bridge older than the one that
-// realigns a running stream itself, bridge/src/core/Chain.h). Each epoch starts `preroll` before the play
-// position so reverbs and delays already ring at the first sample.
+// A new epoch restarts the stream: play, locate, a loop change that the
+// audio already sent can't follow (the new loop's end falls inside it, or it
+// had already wrapped at the old end), or a latency change the worker asks
+// for (only with a Bridge older than the one that realigns a running stream
+// itself, bridge/src/core/Chain.h). Any other loop change (a toggle, bounds
+// while the loop is off, an end beyond what was sent) keeps the stream, so
+// Togeda Bridge doesn't reset its plug-ins. Each epoch starts `preroll`
+// before the play position so reverbs and delays already ring at the first
+// sample.
+//
+// Rendering ahead is bounded per quantum (Ardour comparison 2026-10-29,
+// option 10): each lane renders its steady share (two quanta's worth) and
+// anything more (the cue at play or a locate, catching up when short of
+// time) comes out of one budget of track-frames shared by every lane, so a
+// Play with a plug-in on Main renders the 0.3 s it cues over a dozen quanta
+// instead of in one. Lanes short of time are served first, upstream first.
 //
 // BridgeLink is shared memory: the worker reads and writes it through
 // typed-array views at the offsets below. Keep them in step with worker.ts.
@@ -102,6 +114,13 @@ public:
 
     static constexpr int kPreroll = 12000;   // frames: 250 ms at 48 kHz
     static constexpr int kCueMax = 300 * 48; // frames: give up waiting after 300 ms
+    // Track-frames all lanes may render in one quantum past their steady
+    // share (Main's mix costs one per track per frame): about 0.4 ms of a
+    // 2.67 ms quantum at the measured 9 ns per track-frame.
+    static constexpr int kCatchUp = 48 * 1024;
+    // Lanes (re)started since the last play, for tests: a loop change that
+    // keeps the stream doesn't count.
+    int starts() const { return starts_; }
 
 private:
     struct Lane {
@@ -126,7 +145,15 @@ private:
         int32_t base = 0;       // the stream position playback starts at (after the pre-roll)
     };
     void start(int k, const Transport& t);
-    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);  // track -1: the master
+    // Starts lane k when it isn't running or must start again; else takes a
+    // loop change in place when the audio already sent stays right.
+    void keep(int k, const Transport& t, bool restart);
+    bool loopRestarts(int k, const Transport& t) const;
+    // urgent: only up to latency + 2 blocks ahead, all from the shared
+    // budget; else up to the horizon, the steady share plus what is left.
+    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo, bool urgent);  // track -1: the master
+    // Track-frames lane k renders per frame of its stream.
+    static int cost(const Snapshot& s, int track, bool input);
     bool ready(int k, int frames) const;
     int64_t returned(int k) const;  // frames back from the bridge in the lane's epoch, -1 if none
     // For a lane whose track others play or send into: notes in the lane's
@@ -142,6 +169,8 @@ private:
     Lane lanes_[kBridgeLinks];
     const float* master_ = nullptr;
     bool cueing_ = false;
+    int spare_ = 0;         // shared budget left this quantum (kCatchUp)
+    int starts_ = 0;
     bool playing_ = false;  // the transport played last quantum
     int plays_ = 0;         // plays so far: a link's counts start again in each
     int cued_ = 0;

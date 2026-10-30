@@ -156,6 +156,8 @@ export const scenarios = [
       await focusTimeline(page);
       await page.keyboard.press("Meta+z");
       await sleep(300);
+      const whole = (await clips(page)).filter((c) => c.t === cue.t).length;
+      r.ok("Cmd+Z puts the cue back in one piece", whole === 1, `${whole} pieces`);
       // The composer's edit: split the cue on the bar line before the change (bar 11) and move the rest 24 frames earlier.
       const split = 10 * BAR;
       await select(page, [cue.id]);

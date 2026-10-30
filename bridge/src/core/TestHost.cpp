@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -22,12 +23,17 @@ public:
         for (auto& b : buf_) std::fill(b.begin(), b.end(), 0.0f);
         w_ = 0;
     }
-    void process(float* left, float* right, int frames, const BlockTime&) override {
+    bool process(float* left, float* right, int frames, const BlockTime&) override {
         burn(frames);
+        if (breaks()) {
+            std::snprintf(failure_, sizeof failure_, "error -66745 from its render (test)");
+            for (int i = 0; i < frames; ++i) left[i] = right[i] = 0.5f;  // garbage the chain must not pass on
+            return false;
+        }
         const float g = gain_.load() * 2.0f;
         if (!delay_) {
             for (int i = 0; i < frames; ++i) left[i] *= g, right[i] *= g;
-            return;
+            return true;
         }
         const int d = latency();
         const size_t n = buf_[0].size();
@@ -41,6 +47,7 @@ public:
             }
         }
         w_ = (w_ + size_t(frames)) % n;
+        return true;
     }
     std::vector<ParamInfo> params() override {
         std::vector<ParamInfo> out;
@@ -133,6 +140,22 @@ private:
         sink_ = acc;
     }
     float sink_ = 0;
+    // DAW_BRIDGE_TEST_BREAK=n: the first Test Delay to process n blocks fails
+    // every block from then on (tests of a plug-in that stops working); one
+    // made later, by Reload, works. "n+": every Test Delay does.
+    bool breaks() {
+        static const char* v = std::getenv("DAW_BRIDGE_TEST_BREAK");
+        static const int after = v ? std::atoi(v) : 0;
+        static const bool every = v && std::strchr(v, '+');
+        static std::atomic<TestPlugin*> broken{nullptr};
+        if (!after || !delay_) return false;
+        if (broken.load() == this) return true;
+        if (++blocks_ < after) return false;
+        if (every) return true;
+        TestPlugin* none = nullptr;
+        return broken.compare_exchange_strong(none, this);
+    }
+    int blocks_ = 0;
     std::atomic<bool> long_{false};
     std::vector<float> buf_[2];
     size_t w_ = 0;

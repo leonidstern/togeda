@@ -6,6 +6,8 @@
 //!   only the updates after the newest one.
 //! - `fx/<project>/<sha256>`: a plug-in's saved settings, written once.
 //! - `preset/<user>/<sha256>`: the same for a person's presets (api presets.rs).
+//! - `card/<project>/<song|review id>`: a share link's preview card, a PNG
+//!   (api links.rs). Replaced when the song changes.
 //!
 //! `Store::memory()` stands in for the edge in tests.
 
@@ -33,6 +35,11 @@ pub fn fx_path(project: &str, hash: &str) -> String {
 
 pub fn preset_path(user: &str, hash: &str) -> String {
     format!("preset/{user}/{hash}")
+}
+
+/// A link's preview card: `which` is "song" or a review's id.
+pub fn card_path(project: &str, which: &str) -> String {
+    format!("card/{project}/{which}")
 }
 
 impl Store {

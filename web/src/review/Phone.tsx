@@ -13,27 +13,17 @@ import { ago, ApiError } from "../account";
 import { personColor } from "../palette";
 import { Icon } from "../ui/Icon";
 import { Avatar, cx, Faces, fieldClass, Push } from "../ui/kit";
-import { RecordButton, TakeBar, TakePlayer, useRecorder } from "../arrange/ui/VoiceNote";
+import { leaveVoice, RecordButton, TakeBar, TakePlayer, useRecorder } from "../arrange/ui/VoiceNote";
+import { AskHost } from "../ui/ask";
 import type { VoiceRecorder } from "../arrange/voice";
-import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, sendVoice, type ReviewComment, type ReviewView } from "./data";
+import { Ended } from "../ui/Ended";
+import { fmtTime, like, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sendVoice, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
 const small = "text-text2 text-sm";
 // 16 px: smaller text makes iOS zoom in on focus.
 const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
-
-/** A link that ended or can't open. */
-export function Ended({ text }: { text: string }) {
-  return (
-    <div className="h-full grid place-items-center bg-lane text-text px-6">
-      <div className="max-w-[420px] flex flex-col gap-3 text-center">
-        <b className="font-medium text-title">Togeda</b>
-        <p id="review-ended" className="m-0 text-text2 leading-[1.4]">{text}</p>
-      </div>
-    </div>
-  );
-}
 
 type Thread = ReviewComment & { replies: ReviewComment[]; n: number };
 type Note = NonNullable<ReviewComment["voice"]>;
@@ -57,7 +47,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   const [draft, setDraft] = useState<{ at: number; body: string } | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const rec = useRecorder();
+  const rec = useRecorder("draft", "for the new comment");
   const peaks = useMemo(() => peaksOf(initial), [initial]);
   const info = r.info ?? {};
   const at = Number(info.videoAt ?? 0);
@@ -115,7 +105,10 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   const seek = (s: number) => { const a = audio.current; if (a) { a.currentTime = Math.max(0, Math.min(r.duration, s)); setTime(a.currentTime); } };
   const toggle = () => { const a = audio.current; if (!a) return; if (a.paused) void a.play().catch(() => setProblem("The mix didn't start. Tap Play again.")); else a.pause(); };
   const pause = () => audio.current?.pause();
-  const go = (t: Thread) => { setOpen(t.id); if (t.at !== null) seek(t.at); };
+  // A voice note recording in the open thread's reply box: leaving it asks first (leaveVoice). The open thread shows twice, on top and in the list.
+  const inOpen = (o: string) => o === "top" || o === `t:${open}`;
+  const go = (t: Thread) => void leaveVoice(() => { setOpen(t.id); if (t.at !== null) seek(t.at); }, (o) => t.id !== open && inOpen(o));
+  const close = () => void leaveVoice(() => setOpen(null), inOpen);
   const near = threads.findIndex((t) => (t.at ?? 0) > time + 0.05);
   const prev = [...threads].reverse().find((t) => (t.at ?? 0) < time - 0.5);
   const next = near >= 0 ? threads[near] : undefined;
@@ -152,7 +145,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
           <span className="flex-1" />
           <span className={small}>for {r.me.name}</span>
         </div>
-        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-base no-underline" href={`/r/${r.newer.token}`}>A newer version is here: v{r.newer.n}. Open it</a>}
+        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-base no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
       </header>
       <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
         onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}
@@ -168,7 +161,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
           <span id="review-time" className="font-medium">{fmtTime(r, time)}</span>
           <span className={small}>{fmtTime(r, r.duration)}</span>
         </div>
-        {current && !draft && <ThreadCard t={current} r={r} token={token} voices={voices} open onToggle={() => setOpen(null)} onDone={refresh} />}
+        {current && !draft && <ThreadCard key={current.id} top t={current} r={r} token={token} voices={voices} open onToggle={close} onDone={refresh} />}
         {draft
           ? <div className="mx-3 mt-2 p-3 rounded-2 bg-panel flex flex-col gap-2">
               <div className={small}>At {fmtTime(r, draft.at)}</div>
@@ -179,20 +172,20 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
               <div className="flex gap-2">
                 <RecordButton rec={rec} big disabled={busy} />
                 <span className="flex-1" />
-                <Push touch onPress={() => { rec.discard(); setDraft(null); setProblem(""); }}>Cancel</Push>
+                <Push touch onPress={() => void leaveVoice(() => { rec.discard(); setDraft(null); setProblem(""); }, (o) => o === "draft")}>Cancel</Push>
                 <Push touch primary id="review-send" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
                   {busy ? "Sending…" : "Comment"}</Push>
               </div>
             </div>
           : <div className="flex gap-2 px-3 pt-2">
               <Push touch className="flex-1" isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
-              <Push touch primary id="review-comment" className="flex-1" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
+              <Push touch primary id="review-comment" className="flex-1" onPress={() => void leaveVoice(() => { pause(); setDraft({ at: time, body: "" }); }, (o) => o === "top")}>+ Comment</Push>
               <Push touch className="flex-1" isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
             </div>}
         {problem && <p role="alert" className="mx-4 my-2 text-base text-red">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
           <h2 className="m-0 px-1 text-base font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
-          {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} open={open === t.id} onToggle={() => (open === t.id ? setOpen(null) : go(t))} onDone={refresh} />)}
+          {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} open={open === t.id} onToggle={() => (open === t.id ? close() : go(t))} onDone={refresh} />)}
           {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and tap + Comment where something should change.</p>}
         </div>
       </div>
@@ -201,17 +194,20 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
           className="size-11 flex-none border-0 rounded-2 bg-ctl text-text grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
         <span className={cx(small, "flex-1 text-right")}>Your comments go to {r.by || "the team"}</span>
       </footer>
+      <AskHost />
     </div>
   );
 }
 
-function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
+function ThreadCard({ t, r, token, voices, open, top, onToggle, onDone }: {
   t: Thread; r: ReviewView; token: string; voices: Voices; open: boolean; onToggle: () => void; onDone: () => Promise<void>;
+  /** The open thread's card above the list. */
+  top?: boolean;
 }) {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
-  const rec = useRecorder();
+  const rec = useRecorder(top ? "top" : `t:${t.id}`, `on comment ${t.n}`, open);
   const hasTake = rec.state === "done" && !!rec.take;
   const thumb = async () => { await like(token, t.id).catch(() => {}); await onDone(); };
   // One tap opens or closes the thread; a double-tap gives a 👍 instead, so a

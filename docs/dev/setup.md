@@ -168,6 +168,13 @@ RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media
 #     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
 #   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
 
+# Share links: /p/<song-name>/<code>, its preview card, a visitor joining,
+# an older link, Make New Link. With API_BIN it starts its own media edge,
+# api (:8093) and the built app behind the Pages Functions (wrangler pages dev
+# web/dist --cwd edge/pages, :8798), so the preview tags are checked too.
+API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
+  node web/scripts/share-links-e2e.mjs http://localhost:4173/
+
 # Clip FX: a split clip rendered with Test Gain (2 s handles, both
 # pieces), the Version menu, Edit Settings with its undo, and Delete, with the headless
 # Bridge (relay on :8091). Optional screenshot folder (process-clip.png).
@@ -204,7 +211,9 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 | Address | What |
 |---|---|
 | `/` | Sign-in. Signed in, it opens the last project, or the newest; a first sign-in gets a new "Demo Song", opened with `?demo=1` so the arranger loads the demo |
-| `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens a share link, `&version=<id>` an earlier version read-only |
+| `/p/<song-name>/<code>` | A project's share link: only the 16-letter code counts (`GET /v1/links/<code>` finds the project) |
+| `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens an older share link, `&version=<id>` an earlier version read-only |
+| `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
 | `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in, a test tone through the Wasm mixer |
 | `/media.html` | Audio pipeline check: drop files, watch them upload and verify, record a scratch take, calibrate latency; `?open=<hash>,<hash>` cold-opens blobs as a collaborator would |
@@ -223,10 +232,12 @@ brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once; emsdk 4
 web/scripts/local-tests.sh                  # builds, starts its own stack, about 15 to 20 min
 web/scripts/local-tests.sh --e2e            # only the browser tests
 web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
-web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main changed (--nightly-off)
+web/scripts/local-tests.sh --perf           # only the performance numbers, about 10 min
+PERF=1 web/scripts/local-tests.sh           # everything, then the performance numbers
+web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main changed, with PERF=1 (--nightly-off)
 ```
 
-It needs the ports 8080, 8081, 8082, 4173 and 8120 free (stop a local stack
+It needs the ports 8080, 8081, 8082, 4173, 8120 and 8106 to 8111 free (stop a local stack
 first); the media edge takes the first free port from 8787. With the Togeda
 Bridge app open (port 47800), the scenarios that need Bridge are skipped: quit
 it to run them. It finds Homebrew, Postgres 16 (keg-only), cargo and nvm's node
@@ -257,6 +268,39 @@ persona does, with their habit keys, and measures the result on exports. They
 make their own audio and picture fixtures (`web/scenario-fixtures/`, once). A
 scenario is Pass, Gaps (works, with things Togeda doesn't have yet, listed as
 Missing), Fail or Skip (a service or Togeda Bridge wasn't there).
+
+### Performance numbers
+
+The nightly run (and `--perf`) ends with `scripts/perf-stage.sh`, about 10
+minutes. Each script writes its numbers to `perf.json` in the run's folder,
+with the load average and the busiest processes at that moment (Ableton Live
+or a browser left open slows everything; the summary names them):
+
+- `zoom-bench.mjs`, `timeline-bench.mjs`: draw time per frame (median, p95)
+  for scrolling and zooming 30 tracks.
+- `perf-streaming.mjs`: 64 and 128 different 3-minute stereo files streamed
+  from disk: frames the engine missed while playing, the disk and output
+  dropout lines the app shows, underruns, silence after a jump, a switch to
+  Safe. Its files are made once with ffmpeg in
+  `~/.cache/togeda-tests/perf-audio` (4.4 GB); the browser profiles (up to
+  13 GB while it runs) are deleted after each.
+- `perf-collab.mjs`: what Anna's edits cost Ben's page in a 1,920-clip song:
+  busy ms per remote mute, and a plug-in window sending 100 knob messages
+  (her commits a second, his busy %).
+- `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
+  second with Postgres 10 ms away (a TCP proxy that delays each packet).
+- `bridge-cpu.mjs`: the Bridge menu's Run Plug-in Stress Test (8 tracks x 2
+  test plug-ins) for 10 s: the Bridge's CPU, plug-in load, round trip and
+  dropouts. Skipped while the Togeda Bridge app holds port 47800.
+
+`perf-compare.mjs` then compares `perf.json` with the previous run's (normally
+last night's) and writes `perf.txt`, also the last part of `summary.txt`:
+numbers more than 20% worse are flagged (WORSE), small changes under each
+number's noise floor are not. A script that fails is a Fail line; a worse
+number is news, not a failure. `FULL=1 node scripts/perf-compare.mjs
+<perf.json> [<earlier perf.json>]` lists every number. Each script also runs
+on its own (its usage line is at its top); with `PERF_JSON=<file>` it adds its
+numbers to that file. A performance PR quotes its before and after from these.
 
 ## A quick stack for screenshots
 

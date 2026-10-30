@@ -205,7 +205,8 @@ Duplicate in every set where the DAW's own key can't be used.
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
 
-In the Session View, the arrows move between slots, **Return** launches the
+In the Session View, the arrows move between slots (the grid scrolls to keep
+the slot in view, above the mixer), **Return** launches the
 selected slot or scene, **Delete** removes the selected clips and **Esc**
 deselects.
 

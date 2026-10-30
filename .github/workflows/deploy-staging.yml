@@ -188,7 +188,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec wrangler pages project create "$PAGES_PROJECT" --production-branch main || true
-          pnpm exec wrangler pages deploy ../../web/dist --project-name "$PAGES_PROJECT" --branch main
+          # From edge/pages, so its functions/ (link previews) go with the page.
+          pnpm exec wrangler pages deploy "$GITHUB_WORKSPACE/web/dist" --cwd ../pages --project-name "$PAGES_PROJECT" --branch main
       - name: Deploy media edge worker
         working-directory: edge/media
         run: |

@@ -2,7 +2,7 @@
 // plays from its decoded copy in the browser's storage, not from memory.
 // Strip Silence reads it from there, its mix exports the same samples as
 // with everything in memory (?stream=0), Play from the middle starts with no
-// gap, a jump while playing sounds again within a moment, and the Audio menu
+// gap, a jump while playing waits for the new place and misses nothing, and the Audio menu
 // says it (the guide's audio-menu-disk.png). BIG=1 also loads 90 minutes of
 // stereo audio (more than the engine's 2 GB holds) in a profile on disk,
 // checks the engine stays small and plays from 12 minutes in.
@@ -105,11 +105,12 @@ await sleep(1500);
 const m1 = await misses(), p1 = await sounds();
 ok("Play from 50 s starts at once: no frames silent for want of the disk", m1 === 0, `${m1} frames missed`);
 ok("and it sounds", p1 > 0.05, `peak ${p1.toFixed(3)}`);
-// A jump while playing: the new place is read within a moment.
+// A jump while playing waits for the new place to be read (the old one plays on meanwhile), as Play does.
 await page.evaluate(() => { const a = __arrange; a.locate(a.model.framesToTicks(10 * 48000)); });
+const landed = await page.waitForFunction(() => Math.abs(__arrange.engine.position() / 48000 - 10) < 0.5, null, { timeout: 2000, polling: 5 }).then(() => true, () => false);
 await sleep(1000);
 const m2 = await misses(), p2 = await sounds();
-ok("a jump while playing sounds again within a moment", p2 > 0.05 && m2 < 0.5 * RATE, `${m2} frames missed, peak ${p2.toFixed(3)}`);
+ok("a jump while playing lands within a moment, with nothing silent for want of the disk", landed && p2 > 0.05 && m2 === 0, `${m2} frames missed, peak ${p2.toFixed(3)}`);
 await sleep(1500);
 const m3 = await misses();
 ok("then plays on from disk with nothing missed", m3 === 0, `${m3} frames missed`);

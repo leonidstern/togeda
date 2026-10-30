@@ -3,6 +3,7 @@
 #include "daw/bridge.h"
 #include "rt_alloc.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -447,6 +448,126 @@ int main() {
         const float x = audio[std::size_t(t.position - 1)];
         check(links[1].dropouts > 0 && std::fabs(out.back() - 0.5f * mix(x)) < 1e-5f,
               "a stalled master chain plays the mix as it is");
+    }
+    {
+        // Play with a plug-in on Main over 64 tracks (option 10): the cue is
+        // spread over quanta by the shared budget, not rendered in the first
+        // one, and the mix is then the processed one, aligned.
+        constexpr int kTracks = 64;
+        std::vector<float> audio(48000 * 4);
+        for (std::size_t i = 0; i < audio.size(); ++i) audio[i] = std::sin(float(i) * 0.012f) * 0.01f;
+        daw::Snapshot snap;
+        snap.sources.push_back({audio.data(), int64_t(audio.size()), 1});
+        snap.tracks.resize(kTracks);
+        for (int t = 0; t < kTracks; ++t) {
+            daw::ClipPlay c;
+            c.track = t;
+            c.length = int64_t(audio.size());
+            c.source = 0;
+            snap.clips.push_back(c);
+        }
+        snap.masterLink = 0;
+        snap.prepare();
+        std::unique_ptr<daw::BridgeLink> link = std::make_unique<daw::BridgeLink>();
+        link->on = 1;
+        link->horizon = 14400;
+        auto streams = std::make_unique<daw::BridgeStreams>(link.get());
+        daw::Player player;
+        daw::Transport t;
+        auto run = [&](int quanta, bool restartFirst, int& cue, int& maxFrames, double& maxUs, std::vector<float>* out) {
+            const float* ext[kTracks];
+            float peaks[kTracks], master;
+            for (int q = 0; q < quanta; ++q) {
+                fakeBridge(*link, 0.25f);
+                float l[128], r[128];
+                const int32_t before = link->sendPos;
+                const auto t0 = std::chrono::steady_clock::now();
+                const bool go = RT(streams->prepare(snap, t, restartFirst && q == 0, 128, {}, ext, kTracks));
+                maxUs = std::max(maxUs, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+                // At a restart sendPos goes back to 0 first.
+                maxFrames = std::max(maxFrames, link->sendPos - (restartFirst && q == 0 ? 0 : before));
+                if (!go) {
+                    ++cue;
+                    continue;
+                }
+                RT(player.process(snap, t, l, r, 128, peaks, master, ext, -1, nullptr, streams->master(), streams->masterPeaks()));
+                streams->advance(128);
+                if (out) out->insert(out->end(), l, l + 128);
+            }
+        };
+        t.playing = true;
+        t.position = 48000;
+        int cue = 0, maxFrames = 0;
+        double maxUs = 0;
+        std::vector<float> out;
+        run(400, true, cue, maxFrames, maxUs, &out);
+        // 64 tracks cost 64 track-frames a frame: the budget plus the steady share is 1,024 frames a quantum.
+        const int perQuantum = daw::BridgeStreams::kCatchUp / kTracks + 2 * 128;
+        std::fprintf(stderr, "  Main lane, %d tracks: cue %d quanta, at most %d frames rendered in a quantum, longest prepare %.0f us\n",
+                     kTracks, cue, maxFrames, maxUs);
+        check(maxFrames <= perQuantum + daw::kBridgeBlock, "a play with a plug-in on Main renders at most the shared budget per quantum");
+        check(cue > 5 && cue * 128 < daw::BridgeStreams::kCueMax, "so the cue takes a few quanta, well inside the cue's limit");
+        bool good = !out.empty();
+        for (std::size_t i = 0; i < out.size(); ++i)
+            if (std::fabs(out[i] - 0.25f * kTracks * audio[48000 + i]) > 1e-4f) good = false;
+        check(good && link->dropouts == 0 && link->warmup == 0, "and Main plays processed, aligned, from its first sample");
+        // A locate while playing: the same.
+        t.position = 96000;
+        cue = 0;
+        maxFrames = 0;
+        out.clear();
+        run(400, true, cue, maxFrames, maxUs, &out);
+        check(maxFrames <= perQuantum + daw::kBridgeBlock && cue > 5 && link->dropouts == 0,
+              "a locate while playing cues the same way, no dropout");
+    }
+    {
+        // Loop changes while playing (option 10): a toggle or a new end the
+        // stream hasn't reached keeps the stream; an end inside what was
+        // already sent, or a stream that wrapped at the old end, starts again.
+        Rig rig;
+        rig.t.playing = true;
+        rig.t.position = 48000;
+        rig.play(200, 1, true);  // about 0.3 s sent ahead of 1.53 s
+        const int32_t e = rig.link->epoch;
+        const int starts = rig.streams.starts();
+        auto playOn = [&](int quanta) {
+            const int64_t from = rig.t.position;
+            const auto out = rig.play(quanta, 1, false);
+            bool good = true;
+            for (std::size_t i = 0; i < out.size(); ++i)
+                if (std::fabs(out[i] - 0.5f * rig.audio[std::size_t(from) + i]) > 1e-6f) good = false;
+            return good;
+        };
+        rig.t.loopStart = 0;
+        rig.t.loopEnd = 48000 * 3;
+        check(playOn(20) && rig.streams.starts() == starts && rig.link->epoch == e, "loop bounds moved while the loop is off: the stream goes on");
+        rig.t.loop = true;
+        check(playOn(20) && rig.streams.starts() == starts && rig.link->epoch == e, "loop on with its end past what was sent: the stream goes on");
+        rig.t.loop = false;
+        check(playOn(20) && rig.streams.starts() == starts && rig.link->epoch == e, "loop off before the stream wrapped: the stream goes on");
+        rig.t.loop = true;
+        rig.t.loopStart = rig.t.position - 1000;
+        rig.t.loopEnd = rig.t.position + 6000;  // inside what was sent
+        rig.play(5, 1, false);
+        check(rig.streams.starts() == starts + 1 && rig.link->epoch == e + 1, "a loop end inside what was sent starts the stream again");
+        // The new stream has wrapped at the loop's end, playback not yet: loop off starts it again.
+        rig.play(5, 1, false);
+        check(rig.t.position < rig.t.loopEnd, "(playback hasn't reached the loop's end)");
+        rig.t.loop = false;
+        rig.play(5, 1, false);
+        check(rig.streams.starts() == starts + 2, "loop off after the stream wrapped at its end starts it again");
+        // A loop longer than what is sent ahead: once playback has wrapped
+        // too, the stream is one stretch again, and a later end keeps it.
+        rig.t.loop = true;
+        rig.t.loopStart = rig.t.position - 1000;
+        rig.t.loopEnd = rig.t.position + 20000;
+        rig.play(200, 1, false);
+        const int both = rig.streams.starts();
+        check(rig.t.position < rig.t.loopStart + 8000, "(playback went round the loop)");
+        rig.t.loopEnd += 48000;
+        rig.play(5, 1, false);
+        check(rig.streams.starts() == both, "after playback wrapped too, a later end keeps the stream");
+        check(rig.link->dropouts == 0, "and no dropouts throughout");
     }
     check(rt::allocs == 0, "the audio path never allocates or frees (prepare and process)");
     return failures ? 1 : 0;

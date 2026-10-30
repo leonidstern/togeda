@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::PgPool;
 
-use common::auth::{is_uuid, link_hash, AuthError, Role};
+use common::auth::{is_uuid, link_code, link_hash, AuthError, Role};
 
 use crate::blobs::ApiError;
 use crate::{waitlist, AppState};
@@ -154,6 +154,12 @@ pub(crate) fn link_token(secret: &str, project: &str, generation: i32) -> String
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("link:{project}:{generation}").as_bytes());
     hex::encode(&mac.finalize().into_bytes()[..16])
+}
+
+/// The link's short code for the same generation, as in /p/<song-name>/<code>
+/// (Leo 2026-10-29, prettier links). The token keeps working too.
+pub(crate) fn project_code(secret: &str, project: &str, generation: i32) -> String {
+    link_code(secret, &format!("code:{project}:{generation}"))
 }
 
 // ---------- Me ----------
@@ -353,18 +359,30 @@ pub async fn get(
             .into_iter()
             .map(|(email, role)| json!({ "email": email, "role": role }))
             .collect::<Vec<_>>());
-        let link: Option<(String, i32)> = sqlx::query_as(
-            "select mode::text, generation from share_links where project = $1::uuid",
+        let link: Option<(String, i32, bool)> = sqlx::query_as(
+            "select mode::text, generation, code_hash is not null from share_links where project = $1::uuid",
         )
         .bind(&project)
         .fetch_optional(db)
         .await?;
-        let (mode, generation) = link.unwrap_or(("off".into(), 0));
-        let token = match (mode.as_str(), state.media_secret.as_deref()) {
-            ("off", _) | (_, None) => None,
-            (_, Some(secret)) => Some(link_token(secret, &project, generation)),
+        let (mode, generation, has_code) = link.unwrap_or(("off".into(), 0, false));
+        let (token, code) = match (mode.as_str(), state.media_secret.as_deref()) {
+            ("off", _) | (_, None) => (None, None),
+            (_, Some(secret)) => (
+                Some(link_token(secret, &project, generation)),
+                Some(project_code(secret, &project, generation)),
+            ),
         };
-        out["link"] = json!({ "mode": mode, "token": token });
+        // A link made before codes: its code works from the first time it's shown.
+        if let (Some(code), false) = (&code, has_code) {
+            sqlx::query("update share_links set code_hash = $2 where project = $1::uuid and generation = $3")
+                .bind(&project)
+                .bind(link_hash(code))
+                .bind(generation)
+                .execute(db)
+                .await?;
+        }
+        out["link"] = json!({ "mode": mode, "token": token, "code": code });
     }
     Ok(Json(out))
 }
@@ -631,9 +649,11 @@ pub(crate) async fn set_link(
     .fetch_one(&mut *tx)
     .await?;
     let token = link_token(&secret, project, generation);
-    sqlx::query("update share_links set token_hash = $2 where project = $1::uuid")
+    let code = project_code(&secret, project, generation);
+    sqlx::query("update share_links set token_hash = $2, code_hash = $3 where project = $1::uuid")
         .bind(project)
         .bind(link_hash(&token))
+        .bind(link_hash(&code))
         .execute(&mut *tx)
         .await?;
     if reset {
@@ -655,8 +675,10 @@ pub(crate) async fn set_link(
             .await?;
     tx.commit().await?;
     notify_roles(db, project).await?;
-    let token = (mode != "off").then_some(token);
-    Ok(Json(json!({ "mode": mode, "token": token })))
+    let on = mode != "off";
+    Ok(Json(
+        json!({ "mode": mode, "token": on.then_some(token), "code": on.then_some(code) }),
+    ))
 }
 
 pub async fn put_link(
@@ -964,7 +986,8 @@ pub(crate) async fn new_version(
 /// State-only snapshot of the project doc as it was at the version (CD-71):
 /// the packed history (CD-58) plus the update rows after it, checked out at
 /// the version's version vector, or (for a version not yet placed) the rows
-/// up to its own.
+/// up to its own. A newest snapshot that won't open falls back to the one
+/// before it and its rows, as the relay does (common history.rs).
 pub async fn version_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -975,9 +998,10 @@ pub async fn version_snapshot(
         return Err(bad("bad version"));
     }
     let db = state.db()?;
-    // Packing (relay room.rs pack_to) holds this lock exclusively while it
-    // moves rows into a new snapshot and deletes the old one, so the version,
-    // the snapshot and the rows after it are read as one consistent set.
+    // Packing (relay room.rs) holds this lock exclusively while it places
+    // versions, records a snapshot and trims rows, so the version, the
+    // snapshots and the rows after them are read as one consistent set. (A
+    // pack waiting on it no longer holds up the room: it runs off the room.)
     let mut tx = db.begin().await?;
     sqlx::query("select pg_advisory_xact_lock_shared(4243, hashtext($1))")
         .bind(&project)
@@ -990,46 +1014,16 @@ pub async fn version_snapshot(
             .fetch_optional(&mut *tx)
             .await?;
     let (seq, vv) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
-    let snap: Option<(i64, String)> = sqlx::query_as(
-        "select seq, object_key from snapshots where project = $1::uuid and doc = 'project' order by seq desc limit 1",
-    )
-    .bind(&project)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let packed = match &snap {
-        Some((_, key)) => Some(
-            state
-                .store()?
-                .get(key)
-                .await
-                .map_err(|e| {
-                    tracing::error!("snapshot: {e}");
-                    ApiError(StatusCode::BAD_GATEWAY, "storage")
-                })?
-                .ok_or(ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot"))?,
-        ),
-        None => None,
-    };
-    let after = snap.as_ref().map_or(0, |(s, _)| *s);
     let upto = if vv.is_some() { i64::MAX } else { seq };
-    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-        "select bytes from update_log where project = $1::uuid and doc = 'project' and seq > $2 and seq <= $3
-         order by seq",
-    )
-    .bind(&project)
-    .bind(after)
-    .bind(upto)
-    .fetch_all(&mut *tx)
-    .await?;
+    let opened = common::history::open(db, state.store().ok(), &project, "project", upto)
+        .await
+        .map_err(|e| {
+            tracing::error!("snapshot: {e}");
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot")
+        })?;
     tx.commit().await?;
+    let doc = opened.doc;
     let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
-        let doc = loro::LoroDoc::new();
-        if let Some(p) = packed {
-            doc.import(&p).map_err(|e| e.to_string())?;
-        }
-        if !rows.is_empty() {
-            doc.import_batch(&rows).map_err(|e| e.to_string())?;
-        }
         let at = match vv {
             Some(v) => {
                 let v = loro::VersionVector::decode(&v).map_err(|e| e.to_string())?;

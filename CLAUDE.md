@@ -60,6 +60,9 @@ follow, add one line here in the same PR.
   the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml.
+- Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
+  `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
+  PR quotes its before and after from it (Leo 2026-10-29).
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short
@@ -154,7 +157,9 @@ follow, add one line here in the same PR.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
-  no Alt+M. Clip launches are personal (each person hears their own).
+  no Alt+M. Clip launches are personal (each person hears their own). The
+  arrows scroll the grid to the slot they select, clear of the column heads,
+  Stop row and mixer (Leo 2026-10-29).
 - **Recording is hidden** behind `?record=1` (`web/src/arrange/features.ts`
   RECORDING); the code stays. Don't re-add recording UI unless Leo asks.
 - **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
@@ -201,6 +206,11 @@ follow, add one line here in the same PR.
   fold to 22 px strips with the name written bottom to top (a folded rack is
   46 px with its view column), the rack's preset line sits in its title bar,
   and only the macros in use show, in one column, plus "+ Macro".
+- Automation shows on the track (Leo 2026-10-29, "automation track should not
+  change height of tracks", option 1): A draws each track's first lane over its
+  own clips (Live, Logic), so no track changes height; its pickers sit under the
+  track name, the clips' name bars still move them, and another lane opens
+  under the track only from "Show Pan in Own Lane".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
@@ -224,6 +234,11 @@ follow, add one line here in the same PR.
 - A file dropped from My Library (Leo 2026-10-29): its clip goes in at once,
   in the loading look, and the server's yes comes behind it; if the server
   refuses, the clip comes back out (Undo skips that) with "Couldn't add …".
+- Voice notes (Leo 2026-10-29, design 2 of the voice note page): any way out
+  of a comment box while its note records asks "Stop recording?" (Throw Away,
+  Keep Recording, Stop Recording keeps the take and stays), `leaveVoice` in
+  `ui/VoiceNote.tsx`; a box that closes some other way stops and keeps the
+  take, so the mic is never on out of sight.
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
   "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
@@ -233,7 +248,8 @@ follow, add one line here in the same PR.
 - Project loader (Leo 2026-10-29, pick 19 of the loader page): the Slab as a
   stereo level meter (two halves, peak marks that hold and fall) and "Opening
   the project", no progress line or made-up steps (`ui/ProjectLoader.tsx`).
-  Animation uses `motion` (motion/react, MIT); still with reduced motion.
+  The browser's Web Animations play it, no animation library (Leo
+  2026-10-29: motion was dropped as a dependency); still with reduced motion.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.
@@ -241,6 +257,11 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Share links (Leo 2026-10-29, "ok" on recs 1, 3, 6): `/p/<song-name>/<code>`
+  and `/r/<song-name>-v<n>/<code>` (16-letter code, only the code counts; old
+  links keep working). Chat previews show a card the sharer's page draws
+  (arrangement or mix waveform, never a picture frame), served by the Pages
+  Functions in `edge/pages`.
 - Picture tools (Leo 2026-10-29, "go with recs" on the Pro Tools picture
   comparison): Add New Cut compares the cuts frame by frame and offers
   Conform (moves clips, automation, sections, comments per shot, one undo; no
@@ -341,6 +362,16 @@ auto-numbered split names, and pencil waveform repair.
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Performance recs 10, 11 and 14 (Leo 2026-10-29, "do recs"): Bridge lanes
+  share one catch-up budget per quantum (`BridgeStreams::kCatchUp`) and a
+  loop change restarts a stream only when the audio sent can't follow; a
+  locate while playing waits (up to 400 ms) for its first pages with the old
+  place playing; a late page fades the clip (64 frames); the streamer reads
+  up to 4 pages a read; a plug-in that fails 3 blocks in a row is stopped
+  (delayed dry, card "Stopped working · Plays without it · Reload") and an
+  export or Commit that needs it fails naming it. Not built yet: 48 kHz PCM
+  played straight from the original (11d), raising cue caps for chains over
+  1 s, crash breadcrumbs/watchdog (14 step 2).
 - Timeline waveforms (2026-10-29, "zoom like native"): builds share a 4 ms
   budget per frame (stretched shapes stand in), copies of a file share one
   shape, and the fills under sample lines and lines with a few samples a
@@ -355,6 +386,10 @@ auto-numbered split names, and pencil waveform repair.
   (layout in `engine/include/daw/snapshot_io.h`), then
   `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
+- Comments are read through `collab.threads()`, which keeps its list until
+  the comments doc, the song or the reviews change (`pinTicks()` for the
+  overview); don't read the comments doc per frame. The overview draws its
+  tracks into a kept image and only the box, loop, pins and playhead on top.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
@@ -362,6 +397,11 @@ auto-numbered split names, and pencil waveform repair.
   write); writes Undo skips use `undo.quiet` or a `found`/`midi-map` origin.
   A mass edit reads `clips()` once (`workingClips`): every unsaved write makes
   `clips()` read the doc again.
+- Big sessions (5,000 clips): ask a lane by time (`model.lane(track, lane)`,
+  `lanes()`) and use `model.clipEnd(c)`, never a walk over `clips()` per
+  clip or per pointer move. A change only to what I see (a range or height
+  drag) goes through `viewChanged`, not `invalidate()` (the edit path:
+  engine, Bridge, every panel).
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
   changes on main (stale Wasm gives "_daw_* is not a function"). Let the api
   create schema `daw` itself (it runs the migrations; hand-applied ones land
@@ -369,6 +409,18 @@ auto-numbered split names, and pencil waveform repair.
 - Force pushes are often blocked: after a squash merge, restart the branch
   from origin/main and `git merge -s ours` the old branch tip before pushing.
 - Kill local services by PID; `pkill -f relay` can kill your own shell.
+- Relay (Leo 2026-10-29, performance picks 2 and 15): a room forwards an
+  update once it is checked and writes it behind (one batched statement per
+  writer round); the sender's ack waits for the write. Nothing in a room's
+  message path awaits Postgres or the bucket (presence, packing). Packing
+  checks the new snapshot opens before recording it and keeps two
+  generations (the previous snapshot and the rows after it); never trim
+  update_log up to the newest snapshot. Opening goes through
+  `services/common/src/history.rs` (falls back, logs "FELL BACK").
+- Moves in a plug-in's own window go out to the relay together at most
+  every 250 ms (`sync.sendSlowly`, performance pick 1): never one update per
+  Bridge `param` message. Keep committing each move locally: a pending
+  (uncommitted) write makes the model re-read the whole song on every read.
 
 ## Specs
 

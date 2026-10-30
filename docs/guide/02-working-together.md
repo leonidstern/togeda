@@ -157,6 +157,14 @@ to use the microphone.
 **Stop** ends the note (a minute ends it on its own). Play it back, choose
 **Record Again**, or remove it with **✕**. A line of text is optional.
 
+If you click away while a note is recording (another comment, a pin, the
+timeline, New Comment, or closing the panel), Togeda asks first. **Stop
+Recording** keeps the note in the comment so you can send it, **Throw Away**
+drops it and goes where you clicked, and **Keep Recording** (or Esc) goes
+back to it. A reviewer's phone asks the same.
+
+![Clicking away while a voice note records](images/voice-leave.png)
+
 ![A voice note before it's sent](images/voice-take.png)
 
 In the comment, the note shows under the text with its length. Playing it
@@ -235,7 +243,10 @@ the mix alone.
 
 When it's done, the Review tab says the version is ready to send: Togeda
 doesn't email reviewers yet, so you send each link yourself. The people you
-just added are marked **New**, with **Copy Link**. Every version
+just added are marked **New**, with **Copy Link**. A reviewer's link names
+the song and version (`/r/night-drive-v2/<code>`), and pasted in a chat it
+shows the mix's waveform with "For review", the length and the picture's
+start timecode. Every version
 sent is listed with its reviewers: whether and when they opened it, and how
 many comments they left. **Add Reviewer to v1** adds someone to that
 version, and the **On/Off** switch ends one person's link or brings it

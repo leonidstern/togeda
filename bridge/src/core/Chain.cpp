@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 
 #include "Realtime.h"
@@ -177,6 +178,7 @@ void Chain::process(std::vector<uint8_t>& block) {
 
     int latency = 0;
     bool realign = false;
+    bool stopped = false;  // a slot stopped working
     {
         std::lock_guard<std::mutex> lock(slotsMutex_);
         if (h.epoch != epoch_ || h.pos != nextIn_) {
@@ -207,6 +209,7 @@ void Chain::process(std::vector<uint8_t>& block) {
         const bool sleepy = sleepSilent.load(std::memory_order_relaxed);
         int upTo = 0;  // latency of the slots so far, this one included
         for (auto& s : slots_) {
+            stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
             const float target = s->bypass ? 0.0f : 1.0f;
             if (s->mix < 0) s->mix = target;
@@ -230,7 +233,7 @@ void Chain::process(std::vector<uint8_t>& block) {
             if (s->latency > 0) s->delayPos = (s->delayPos + size_t(h.frames)) % s->delay[0].size();
 
             float gr = NAN;
-            if (s->mix == 0 && target == 0) {  // off
+            if ((s->mix == 0 && target == 0) || s->stopped.load(std::memory_order_relaxed)) {  // off, or stopped working
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
             } else {
                 // Only a fully-on slot sleeps; a fade on or off always runs.
@@ -241,8 +244,20 @@ void Chain::process(std::vector<uint8_t>& block) {
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs();
-                    s->plugin->process(left, right, h.frames, time);
+                    const bool ok = s->plugin->process(left, right, h.frames, time);
                     s->busyMs = s->busyMs + (threadCpuMs() - p0);
+                    if (!ok) {
+                        // Its output isn't used: the dry signal, lined up as bypass has it.
+                        for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
+                        if (++s->fails >= Slot::kFailsToStop) {
+                            const char* f = s->plugin->failure();
+                            std::snprintf(s->why, sizeof s->why, "%s", f && *f ? f : "it reported an error while processing audio");
+                            s->stopped.store(true, std::memory_order_release);
+                            ++stops_;
+                        }
+                    } else {
+                        s->fails = 0;
+                    }
                     // A tail (reverb, delay) keeps it awake until it has died away.
                     s->quiet = silentIn && peak(left, right, h.frames) < kSilence ? s->quiet + h.frames : 0;
                 }
@@ -287,6 +302,10 @@ void Chain::process(std::vector<uint8_t>& block) {
         latency = epochLatency_;
     }
     nextIn_ += h.frames;
+    // A render chain (an export, Commit) with a plug-in that stopped working
+    // sends nothing more: the page fails it, naming the plug-in, rather than
+    // finish a file without it.
+    if (!live_ && stopped) return;
 
     // Output frame i belongs to stream position pos + i - latency. Frames
     // before the epoch's start are the chain filling up: dropped.

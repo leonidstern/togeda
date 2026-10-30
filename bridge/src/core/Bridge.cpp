@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include "Protocol.h"
@@ -114,6 +115,7 @@ struct Bridge::TrackState {
     std::set<std::string> creating;                      // slot keys
     std::map<std::string, std::string> errors;           // slot key -> error
     std::set<std::string> stateFailed;                   // slot keys
+    std::set<std::string> reload;                        // slot keys: Reload asked, a new one replaces it
 };
 
 struct Bridge::Session {
@@ -215,6 +217,7 @@ bool Bridge::start() {
             onMain([this] {
                 flushParams();
                 flushLevels();
+                flushStops();
             });
             if (++n % 20 == 0) onMain([this] { tick(); });
         }
@@ -587,6 +590,19 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return;
     }
 
+    if (t == "reload") {
+        // Reload on a card whose plug-in stopped working: a new one is made
+        // from the chain's settings (the page sends the project's first);
+        // the stopped one plays on, lined up, until it is ready.
+        auto it = s.tracks.find(track);
+        if (it == s.tracks.end()) return fail("no-chain");
+        const std::string key = str(msg, "key", 100);
+        it->second.reload.insert(key);
+        it->second.errors.erase(key);
+        it->second.stateFailed.erase(key);
+        return applyChain(sp, track);
+    }
+
     if (t == "meter") {
         // A device's meters on the page are on screen (or not any more): its
         // levels go out with "levels". Quiet when the slot has gone.
@@ -952,11 +968,16 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         const std::string key = str(sl, "key", 100), plugin = str(sl, "plugin", 300);
         const bool bypass = flag(sl, "bypass");
         json st = {{"key", key}, {"plugin", plugin}};
-        std::shared_ptr<Slot> slot;
+        std::shared_ptr<Slot> slot, stopped;
         if (auto c = current.find(key); c != current.end() && c->second->pluginId == plugin) slot = c->second;
+        if (slot && ts.reload.count(key)) {  // Reload: a new one in its place
+            stopped = slot;
+            slot = nullptr;
+        }
         if (auto r = ts.ready.find(key); !slot && r != ts.ready.end() && r->second->pluginId == plugin) {
             slot = r->second;
             ts.ready.erase(r);
+            ts.reload.erase(key);
         }
         const PluginDesc* desc = findPlugin(plugin);
         if (desc) st["name"] = desc->name;
@@ -967,6 +988,10 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             st["latency"] = slot->plugin->latency();
             st["editor"] = slot->plugin->hasEditor();
             if (ts.stateFailed.count(key)) st["warning"] = "Saved settings did not load; using defaults.";
+            if (slot->stopped.load(std::memory_order_acquire)) {
+                st["status"] = "stopped";
+                st["error"] = std::string(slot->why);
+            }
         } else if (!desc) {
             st["status"] = scanning_ ? "loading" : "missing";  // it may not be listed yet
         } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {
@@ -1054,6 +1079,9 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         } else {
             st["status"] = "missing";
         }
+        // While a new one loads (or if it doesn't), the stopped one stays in
+        // the chain: still the delayed dry signal, so the latency holds.
+        if (!slot && stopped) next.push_back(stopped);
         statuses.push_back(st);
     }
     // Plug-ins created for slots the page has since removed.
@@ -1094,6 +1122,22 @@ void Bridge::flushParams() {
                 }
                 send(*sp, {{"t", "dirty"}, {"track", tk.first}, {"key", tk.second}});
             }
+        }
+    }
+}
+
+// A slot that stopped working (Slot::stopped) since the last call: the page
+// gets its chain's status again, now "stopped" with why; a render chain's
+// export or Commit fails naming it.
+void Bridge::flushStops() {
+    for (auto& [id, sp] : sessions_) {
+        std::vector<std::string> tracks;
+        for (auto& [track, ts] : sp->tracks)
+            if (ts.chain && ts.chain->takeStops()) tracks.push_back(track);
+        for (const auto& track : tracks) {
+            for (const auto& x : sp->tracks[track].chain->slots())
+                if (x->stopped) std::fprintf(stderr, "plug-in stopped working on %s: %s (%s)\n", track.c_str(), x->name.c_str(), x->why);
+            applyChain(sp, track);
         }
     }
 }

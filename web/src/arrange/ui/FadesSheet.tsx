@@ -15,6 +15,7 @@ import { useApp } from "./ctx";
 export function FadesSheet() {
   const app = useApp();
   useSignal(app.ui);
+  useSignal(app.selTime); // a time selection being dragged out
   const info = app.fades.info();
   return (
     <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.fades.close(); }} id="fades" label="Fades" className="w-[min(480px,calc(100vw-32px))] px-5 pt-[18px] pb-4">

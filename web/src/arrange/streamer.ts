@@ -12,10 +12,20 @@ import type { DiskFile } from "./media";
 export const PAGE_FRAMES = 1 << 14;
 /** Page slots in the cache: 1536 stereo pages, 192 MB, about 8 minutes of stereo audio in all. */
 export const SLOTS = 1536;
-/** How far ahead of what plays the pages are read, in seconds. */
+/** How far ahead of what plays the pages are read, in seconds: less when many files play at once (WINDOW_PAGES). */
 export const AHEAD_S = 4;
 /** While stopped: how much of what would play from the playhead is read, in seconds. */
 export const CUE_S = 1;
+/** A locate while playing waits for this much at the new place (the rest follows as it plays): about a page of every file there. */
+export const LOCATE_CUE_S = 0.35;
+/**
+ * The most pages the playing window may ask for, so it fits the cache with
+ * room for a Play's or a locate's cue and the pages just played (Ardour
+ * comparison 2026-10-29, option 11): 4 s ahead for 64 stereo files, about
+ * 2.4 s for 128 and 1.2 s for 256 (at 4 s, 128 files wanted 2,400 pages of
+ * 1,536 and every track went silent 3.5 s in 30).
+ */
+export const WINDOW_PAGES = Math.round(SLOTS * 0.6);
 
 /** A stretch of the timeline that plays a source from disk: [source id, start frame, length, source frame at start]. */
 export type DiskSpan = [number, number, number, number];
@@ -88,7 +98,7 @@ export class Streamer {
    */
   want(spans: DiskSpan[], from: number, seconds: number, rate: number, alsoFrom: number | null = null, wait = false): Promise<void> {
     if (!this.worker) return Promise.resolve();
-    const runs = [...windowRuns(spans, from, from + seconds * rate), ...(alsoFrom === null ? [] : windowRuns(spans, alsoFrom, alsoFrom + seconds * rate))];
+    const runs = fitRuns(spans, from, seconds * rate, alsoFrom, wait ? Infinity : WINDOW_PAGES);
     if (!wait) { this.post({ t: "want", runs }); return Promise.resolve(); }
     const ready = ++this.seq;
     return new Promise((ok) => {
@@ -98,6 +108,25 @@ export class Streamer {
   }
 
   private post(m: StreamerIn) { this.worker?.postMessage(m); }
+}
+
+/** Pages in runs of [source id, first, last]. */
+export const pageCount = (runs: number[]) => { let n = 0; for (let i = 0; i + 2 < runs.length; i += 3) n += runs[i + 2] - runs[i + 1] + 1; return n; };
+
+/**
+ * windowRuns from `from` for `frames` (and from `alsoFrom`, the loop's
+ * start, as long), shortened until it asks for at most `max` pages; never
+ * below a page's length, so every file still gets its next page.
+ */
+export function fitRuns(spans: DiskSpan[], from: number, frames: number, alsoFrom: number | null, max: number): number[] {
+  const runs = (f: number) => [...windowRuns(spans, from, from + f), ...(alsoFrom === null ? [] : windowRuns(spans, alsoFrom, alsoFrom + f))];
+  let r = runs(frames), n = pageCount(r);
+  for (let f = frames; n > max && f > PAGE_FRAMES;) {
+    f = Math.max(PAGE_FRAMES, Math.floor(f * Math.min(0.9, max / n)));
+    r = runs(f);
+    n = pageCount(r);
+  }
+  return r;
 }
 
 /**

@@ -38,6 +38,20 @@ track's chain (track id `render:<n>:<track>`) and the page streams blocks
 through it on the live protocol, as fast as the plug-ins go, with the
 chain's latency taken out. Live playback keeps its own chain.
 
+A plug-in whose process call fails (VST3 `process()` error,
+`CLAP_PROCESS_ERROR` or a CLAP that won't start processing, an AU render
+error such as Apple's out-of-process AU service quitting) is stopped after
+3 failed blocks in a row (`Slot::stopped`, `core/Chain.cpp`): it is never
+called again and passes its latency-delayed dry signal, as bypass does, so
+the track stays aligned. Bridge sends the chain's status again with that
+slot `"stopped"` and why (`error`); the card offers Reload, which sends the
+chain from the project and `{"t":"reload","track","key"}`, and Bridge makes
+a new plug-in while the stopped one plays on. A render chain with a stopped
+slot sends no more audio, so the export or Commit fails naming it. The
+headless build's `DAW_BRIDGE_TEST_BREAK=n` makes its first Test Delay fail
+from its n-th block (`n+`: every Test Delay); `tests/stopped-e2e.mjs` and
+`web/scripts/plugin-stopped-e2e.mjs` use it.
+
 `web/src/arrange/prints.ts` builds on it for exports with **Plug-ins:
 Printed** and for Commit Track (`commit.ts`): it prints every chain that
 plays, in the engine's render order, feeding each one the input the engine

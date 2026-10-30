@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -236,10 +237,10 @@ public:
         sampleTime_ = 0;
     }
 
-    void process(float* left, float* right, int frames, const BlockTime& t) override {
+    bool process(float* left, float* right, int frames, const BlockTime& t) override {
         if (data_.numInputs < 1 || data_.numOutputs < 1 || data_.inputs[0].numChannels < 2 ||
             data_.outputs[0].numChannels < 2)
-            return;
+            return true;  // no stereo bus: it plays the dry audio, as it always has
         std::memcpy(data_.inputs[0].channelBuffers32[0], left, size_t(frames) * sizeof(float));
         std::memcpy(data_.inputs[0].channelBuffers32[1], right, size_t(frames) * sizeof(float));
         data_.inputs[0].silenceFlags = 0;
@@ -277,7 +278,10 @@ public:
         data_.numSamples = frames;
         const tresult r = processor_->process(data_);
         sampleTime_ += frames;
-        if (r != kResultOk) return;  // leave the dry audio
+        if (r != kResultOk) {
+            std::snprintf(failure_, sizeof failure_, "error %d from its process call", int(r));
+            return false;
+        }
         if (hasMeter_) {  // the meter's last value in this block, when it moved
             for (int32 i = 0, n = outChanges_.getParameterCount(); i < n; ++i) {
                 IParamValueQueue* q = outChanges_.getParameterData(i);
@@ -290,6 +294,7 @@ public:
         }
         std::memcpy(left, data_.outputs[0].channelBuffers32[0], size_t(frames) * sizeof(float));
         std::memcpy(right, data_.outputs[0].channelBuffers32[1], size_t(frames) * sizeof(float));
+        return true;
     }
 
     std::vector<ParamInfo> params() override {

@@ -169,6 +169,15 @@ each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
 - Togeda runs plug-ins on up to 64 tracks at once, Main and returns first.
   Past that, a track's plug-in cards say **Plays without it** and the track
   plays dry.
+- If a plug-in stops working while it plays (it reports an error, or Apple's
+  service that runs AU plug-ins quits), its card says **Stopped working ·
+  Plays without it · Reload**, and the text bar says why. The track plays on
+  without that plug-in, still in time with the others. **Reload** loads it
+  again with the project's settings. An export with **Plug-ins: Printed**,
+  a Commit Track or Render with Plug-in that needs it stops and names it, so
+  no file goes out without it.
+
+![A plug-in card that stopped working](images/plugin-stopped.png)
 - Bridge scans your plug-ins in small background helpers, so a plug-in that
   crashes or never finishes loading can't take Bridge down. Such plug-ins are
   skipped: the Plug-ins line says how many didn't load, and **Show** lists

@@ -94,9 +94,14 @@ ok("then it says what it did", new RegExp(`^Undo ${steps} steps`).test(await toa
 // Esc stops a jump where it is.
 const last = await page.evaluate(() => __arrange.undo.steps().redo.at(-1).id);
 // Esc right after the first frame's steps (a key press from here would come after the whole jump).
+// Redo is now fast enough that the whole jump can fit in one frame: each step
+// takes 4 ms here, so the first frame runs three and the Esc finds it going.
 await page.evaluate((id) => {
+  const u = __arrange.undo, toward = u.toward;
+  u.toward = (to) => { const t = performance.now(); while (performance.now() - t < 4); return toward.call(u, to); };
   document.querySelector(`#undo-list [data-step="${id}"]`)?.click();
   document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+  delete u.toward;
 }, last);
 await sleep(300);
 const part = await page.evaluate(() => [__arrange.undo.steps().undo.length, __arrange.undo.steps().redo.length]);

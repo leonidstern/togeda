@@ -15,8 +15,9 @@ import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
-import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
+import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
+import { newerUrl } from "../../review/data";
 
 const small = "text-text2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
@@ -57,7 +58,7 @@ export function CollabBanner() {
       {b.kind === "retry" && <span id="retry-banner">Can't reach Togeda, retrying. Your changes are kept in this browser.</span>}
       {b.kind === "review" && <>
         <span id="review-banner">{b.text}</span><span className="flex-1" />
-        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={`/r/${c.reviewer.newer.token}`}>Open v{c.reviewer.newer.n}</a>}
+        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={newerUrl(c.reviewer) ?? ""}>Open v{c.reviewer.newer.n}</a>}
       </>}
     </div>
   );
@@ -70,7 +71,7 @@ export function CollabSheets({ project }: { project: string }) {
   if (!c) return null;
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info}
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
           sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
           clearSent: () => c.setReviewSent(null), send: act.sendReview, setOff: c.setReviewerOff } : undefined} />
@@ -97,7 +98,7 @@ function SignInSheet({ c }: { c: Collab }) {
 function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
   const { keySet } = useApp();
   const [body, setBody] = useState("");
-  const rec = useRecorder();
+  const rec = useRecorder("new", "for the new comment");
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
   const post = () => { if (ready) void c.post(body, rec.take); };
   const voice = rec.state !== "idle" || !!rec.error;
@@ -278,7 +279,7 @@ function MentionBox({ c, value, onChange, onSend, onCancel, className, above, ..
 
 function Draft({ c }: { c: Collab }) {
   const [body, setBody] = useState("");
-  const rec = useRecorder();
+  const rec = useRecorder("draft", "for the new comment");
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
   const post = () => { if (ready) void c.post(body, rec.take); };
   return (
@@ -303,7 +304,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const open = c.openThread === t.id;
   const canResolve = c.canResolve(t);
   const [reply, setReply] = useState("");
-  const rec = useRecorder();
+  const rec = useRecorder(`t:${t.id}`, `on comment ${n}`, open);
   const ready = (!!reply.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
   const send = async () => {
     if (ready && (await c.reply(t.id, reply, rec.take))) { setReply(""); rec.discard(); }
@@ -341,7 +342,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       {open ? (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
         {c.canComment() && <MentionBox c={c} className={textarea} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
-          onSend={() => void send()} onCancel={() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />}
+          onSend={() => void send()} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />}
         <div className="acts flex items-center gap-1.5">
           {canResolve && <Push small data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Push>}
           <span className="flex-1" />
@@ -567,8 +568,9 @@ function Versions({ c }: { c: Collab }) {
 
 /** Comment pins on the ruler with a dot on the track (PUX-131). */
 export function Pins() {
-  const { ui, collab } = useApp();
+  const { ui, collab, layout } = useApp();
   useSignal(ui);
+  useSignal(layout); // a track height being dragged moves the dots
   const c = collab();
   useSignal(c?.view ?? ui);
   const v = c?.lastView();
