@@ -19,8 +19,11 @@ track.
   who else is here in the toolbar.
 - **Comments**: pinned to a moment and a track, with replies and **Resolve**.
 - **History**: your undo steps, newest on top, to click back to; versions
-  saved automatically as you work, named versions on demand, and **Restore
-  This Version** for everyone.
+  saved automatically as you work, named versions on demand, **Restore
+  This Version** for everyone, and **Bring Back Tracks…** for only the tracks
+  you want from a version.
+- **Tracks from another project**: **Import Tracks…** (**Option+Shift+I**)
+  and **Save as New Project…** from selected tracks, with no upload.
 - **Roles and links**: invite people as **Can comment** or **Can edit**, or
   turn on a project link that lets anyone with it listen, comment or edit.
 - **Send for review**: a director or client gets their own link to one
@@ -107,8 +110,8 @@ See [Add audio](01-getting-started.md#add-audio), [Export](09-export.md) and
   Position** (**Option+G**).
 - **Measure Loudness** of a range, a clip or the song: LUFS, true peak and
   loudness range.
-- **Duplicate Track**, **Make Inactive**, **Find Track** (**Cmd+Option+F**)
-  and **Center Playhead** (**Option+C**).
+- **Duplicate Track**, **Make Inactive**, **Protect Track**, **Find Track**
+  (**Cmd+Option+F**) and **Center Playhead** (**Option+C**).
 
 ## In this guide
 

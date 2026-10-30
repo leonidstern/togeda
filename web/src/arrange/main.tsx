@@ -4635,7 +4635,7 @@ async function createFromTracks() {
   saveAs = { ...s, busy: true, error: "" };
   ui.bump();
   try {
-    await sync.flush(); // the new project reads this song from the api
+    await Promise.all([sync.flush(), collab?.flushComments()]); // the new project reads this song and its comments from the api
     const made = await api("/v1/projects", { method: "POST", body: { name: s.name.trim() }, schema: createdReply });
     location.assign(projectUrl(made.id, { from: project, tracks: s.tracks.join(","),
       ...(s.range && s.onlyRange ? { range: `${Math.round(s.range[0])},${Math.round(s.range[1])}` } : {}), ...(s.comments ? { comments: "1" } : {}) }));

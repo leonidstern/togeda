@@ -203,8 +203,12 @@ await A.evaluate(({ d, k, bar }) => {
 await A.evaluate(({ k, bar }) => { const c = __arrange.collab(); c.draft = { k: "time", s: bar * 2, e: null, track: k }; return c.post("Keys note"); }, { k: (await tracksOf(A)).find((t) => t.name === "Keys")?.id, bar });
 await settled(A);
 await A.evaluate(({ d, b, bar }) => { const st = __arrange.st; st.selectedTrack = d; st.trackSel = [d, b]; st.range = { s: bar, e: bar * 4, tracks: [d, b] }; __arrange.act.invalidate(); }, { d: ids.Drums, b: ids.Bass, bar });
-await A.evaluate(() => __arrange.collab().flush?.());
-await sleep(1500);
+// The comments are on the server before the new project reads them.
+for (let i = 0; i < 40; i++) {
+  const r = await fetch(`${API}/v1/projects/${night}/snapshot?doc=comments`, { headers: { "X-Dev-User": "anna" } });
+  if (Buffer.from(await r.arrayBuffer()).includes("Kick too loud here")) break;
+  await sleep(250);
+}
 await A.click(`.th[data-track="${ids.Drums}"] .name`, { button: "right" });
 await A.click("[data-menu=save-as-project]");
 ok("the sheet names the tracks and the return they send to", await until(A, () => /Drums and Bass, with Return A they send to/.test(document.querySelector("#save-as-project")?.textContent ?? "")), await A.textContent("#save-as-project").catch(() => ""));

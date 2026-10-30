@@ -316,7 +316,46 @@ kept. A deleted version is gone for everyone; the song itself doesn't change.
 A version a review was sent from can't be deleted, because reviewers listen
 to it.
 
-![A version's menu: Rename… and Delete Version…](images/version-menu.png)
+![A version's menu: Bring Back Tracks…, Rename… and Delete Version…](images/version-menu.png)
+
+### Bring back tracks from a version
+
+When someone deleted the Keys yesterday and you've worked all day since,
+**Restore This Version** would bring the Keys back but throw away the day's
+work. **Bring Back Tracks…** in a version's **···** menu (or in the
+**Preview** banner) lists that version's tracks and what happened to each
+since: **deleted since**, **changed since** or **same as now**. The deleted
+ones are ticked. Tick the ones you want and choose **Bring Back**: they come
+back as they were then, with their clips, takes, plug-ins with their
+settings, sends and automation, as one **Cmd+Z**. The rest of the song stays
+as it is now. A track that's still here comes back as a second track next to
+it, named after the version ("Bass (Mix v3)"), so you can compare the two.
+
+![Bring Back Tracks from “Mix v3”: the Keys were deleted since](images/bring-back.png)
+
+## Tracks from another project
+
+**Import Tracks…** (**Option+Shift+I**, Pro Tools' Import Session Data key)
+brings tracks in from another project you're in. The key asks which project;
+right-clicking a project in the browser panel's **Projects** and choosing
+**Import Tracks…** goes straight to its tracks. Tick the tracks you want and
+choose where they go: **At Their Time** (where they are in the other
+project) or **At the Insert Line**. They come in as new tracks with their
+clips, takes, fades, clip gain, plug-ins with their settings and automation,
+as one **Cmd+Z**, and nothing uploads again: the audio is already on
+Togeda. A send goes to the return with the same name here, or to a new
+return copied from the other project while there's room (4 at most).
+
+![Import Tracks from “Night Drive”, at their time](images/import-tracks.png)
+
+**Save as New Project…** in a track header's right-click menu makes a new
+project from the selected tracks, with the returns they send to. With a
+range selected, **Only bars 33 to 49 (the selection)** keeps only that time.
+Comments stay behind unless you tick **Bring their comments**. The new
+project is yours and opens right away, with the same tempo, signature and
+markers; invite who you like.
+
+![New Project from 2 Tracks](images/save-as-project.png)
 
 ## Project Audio and folders
 

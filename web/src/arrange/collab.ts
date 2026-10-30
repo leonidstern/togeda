@@ -500,6 +500,8 @@ export async function mountCollab(h: CollabHooks) {
      * on the copied tracks and clips (inside `range` when there is one), with
      * their replies and 👍, pointing at the copies. Answers how many came.
      */
+    /** Sends the comments not yet sent (Save as New Project reads them from the api next). */
+    flushComments: () => comments?.flush() ?? Promise.resolve(),
     bringComments(from: LoroDoc, tracks: Map<string, string>, clips: Map<string, string>, range: [number, number] | null): number {
       if (!comments || !cmap) return 0;
       const src = from.getMap("comments"), inRange = (s: number) => !range || (s >= range[0] && s < range[1]);

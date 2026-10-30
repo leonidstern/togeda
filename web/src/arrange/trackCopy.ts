@@ -85,11 +85,11 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The other song's audio tracks; with `here` (this song, for a version of it), each says what happened since. */
 export function pickRows(src: Model, here?: Model): PickRow[] {
-  const clips = new Map<string, number>();
-  for (const c of src.clips()) if (!c.lane) clips.set(c.span.t, (clips.get(c.span.t) ?? 0) + 1);
+  const clips = new Map<string, number>(), takes = new Map<string, number>();
+  for (const c of src.clips()) { const m = c.lane ? takes : clips; m.set(c.span.t, (m.get(c.span.t) ?? 0) + 1); }
   return src.tracks().filter((t) => holdsClips(t)).map((t) => {
-    const n = clips.get(t.id) ?? 0;
-    const info = [plural(n, "clip"), ...(t.fx.length ? [plural(t.fx.length, "plug-in")] : [])].join(" · ");
+    const n = clips.get(t.id) ?? 0, k = takes.get(t.id) ?? 0;
+    const info = [...(n || !k ? [plural(n, "clip")] : []), ...(k ? [plural(k, "take")] : []), ...(t.fx.length ? [plural(t.fx.length, "plug-in")] : [])].join(" · ");
     const row: PickRow = { id: t.id, name: t.name, color: t.color, info };
     if (here) row.since = !here.track(t.id) ? "deleted" : print(here, t.id) === print(src, t.id) ? "same" : "changed";
     return row;
