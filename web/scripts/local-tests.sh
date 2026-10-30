@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Togeda's heavy tests on your own computer instead of GitHub Actions (Leo
 # 2026-10-29): the 17 browser end-to-end tests that used to run in CI's smoke
-# job (and newer ones, such as streaming from disk), then the 36 workflow
-# scenarios (scripts/scenarios-e2e.mjs, perf-test scenarios.md). Builds what
-# it needs, starts its own services, stops them at the end, and writes
-# web/test-results/<date>/summary.txt (one line per test) and
-# scenarios/report.html (each scenario's checks and pictures). The nightly run
-# also measures performance (scripts/perf-stage.sh) into perf.json and
+# job (and newer ones, such as streaming from disk; with the Togeda Bridge
+# app closed, the Bridge's: plug-ins, MIDI, presets, prints, Clip FX), then
+# the 36 workflow scenarios (scripts/scenarios-e2e.mjs, perf-test
+# scenarios.md). Builds what it needs, starts its own services, stops them at
+# the end, and writes web/test-results/<date>/summary.txt (one line per test)
+# and scenarios/report.html (each scenario's checks and pictures). The nightly
+# run also measures performance (scripts/perf-stage.sh) into perf.json and
 # compares it with the night before's (perf.txt, and at the end of summary.txt).
 #
 #   web/scripts/local-tests.sh                 everything, about 15 to 20 min
@@ -166,10 +167,12 @@ cleanup() {
   [ -n "$TEST_PID" ] && kill -- "-$TEST_PID" 2>/dev/null || true
   for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done
   sleep 1
-  rm -rf "$RUN_TMP" "$LOCK"
+  rm -rf "$RUN_TMP"
   # The test database goes too (made fresh at the start of each run).
   [ -n "$OWN_DB" ] && psql "$OWN_DB" -qc "drop database if exists togeda_tests with (force)" >/dev/null 2>&1 || true
-  [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"
+  # An if, not &&: a false test as the trap's last command made every run exit 1
+  # under set -e, so the nightly always said "found failures".
+  if [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ]; then rm -rf "$LOCK"; fi
 }
 trap cleanup EXIT INT TERM
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -178,7 +181,7 @@ wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && re
 # media-jobs on. With the lock held no other run is going, so a Togeda process
 # there (anything started from this repo) was left by a stopped run and is
 # stopped; another app's is reported.
-for p in 8080 8081 8082 4173 8120 8086 8089 8091 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
+for p in 8080 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
   up "$p" || continue
   for pid in $(lsof -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); do
     case "$(ps -o command= -p "$pid")" in *"$ROOT/"*) echo "Port $p: stopping a Togeda process left by an earlier run (PID $pid)"; kill "$pid" 2>/dev/null ;; esac
@@ -191,7 +194,8 @@ EDGE=8787
 while up "$EDGE"; do EDGE=$((EDGE + 1)); done
 export MEDIA_PORT="$EDGE"
 # Pages look for Togeda Bridge on 47800 only: with the Togeda Bridge app open
-# there, the scenarios that need Bridge are skipped (they never use your app).
+# there, the Bridge's browser tests and the scenarios that need Bridge are
+# skipped (they never use your app).
 BRIDGE_FREE=1
 up 47800 && BRIDGE_FREE=0
 
@@ -220,10 +224,10 @@ cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
 cmake --build build --target daw-media >>"$LOG" 2>&1
 BRIDGE_BIN=""
 if [ "$BRIDGE_FREE" = 0 ]; then
-  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge scenarios"
+  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge tests and scenarios"
 elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
-else say "  the Bridge didn't build: scenarios that need it are skipped (see run.log)"; fi
+else say "  the Bridge didn't build: its tests and the scenarios that need it are skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
 mkdir -p web/public/engine
@@ -246,8 +250,13 @@ say "web app"
 
 step "Stack"
 S="$ROOT/services/target/debug"
-PORT=8081 "$S/api" >"$OUT/api.log" 2>&1 & PIDS+=($!)
-wait_http http://localhost:8081/healthz 60
+API_PID=""
+api_up() { # env assignments for the api; stops the one going first
+  if [ -n "$API_PID" ]; then kill_tree "$API_PID"; for _ in $(seq 50); do up 8081 || break; sleep 0.2; done; fi
+  env PORT=8081 "$@" "$S/api" >>"$OUT/api.log" 2>&1 & API_PID=$!; PIDS+=($API_PID)
+  wait_http http://localhost:8081/healthz 60
+}
+api_up
 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f db/seeds/dev.sql >>"$LOG" 2>&1
 PORT=8080 SUPABASE_URL= "$S/relay" >"$OUT/relay.log" 2>&1 & PIDS+=($!)
 wait_http http://localhost:8080/healthz 30
@@ -259,7 +268,17 @@ say "up: api :8081, relay :8080, app :4173"
 
 # ---------- The browser tests (CI's smoke job runs only smoke, sync and media) ----------
 
+# The media edge, for the presets test and the scenarios (started once).
+EDGE_PID=""
+edge_up() {
+  [ -n "$EDGE_PID" ] && return 0
+  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$RUN_TMP/r2" \
+    --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >>"$OUT/edge.log" 2>&1) & EDGE_PID=$!; PIDS+=($EDGE_PID)
+  wait_http "http://localhost:$EDGE/healthz" 90 || true
+}
+
 E2E_RESULTS=()
+E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
   local t=$(date +%s)
@@ -269,6 +288,9 @@ run_e2e() { # name, then env assignments
   TEST_PID=$pid
   if wait "$pid"; then r=Pass; else r=Fail; fi
   kill -- "-$pid" 2>/dev/null || true
+  # Until they're gone: a Bridge still closing holds 47800, which the next test's needs.
+  for _ in $(seq 50); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.2; done
+  kill -9 -- "-$pid" 2>/dev/null || true
   TEST_PID=""
   local line="$r    $name ($(( $(date +%s) - t )) s)"
   [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^ *FAIL|Error|error' "$OUT/e2e/$name.log" | cut -c1-140)"
@@ -300,17 +322,31 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   run_e2e solo-sync-e2e
   run_e2e browser-e2e
-  # A plug-in that stops working (needs the headless Bridge, built above unless the app holds 47800).
-  if [ -n "$BRIDGE_BIN" ]; then run_e2e plugin-stopped-e2e "$R" "BRIDGE_BIN=$BRIDGE_BIN" RELAY_PORT=8094; fi
+  # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed
+  # plug-ins, Clip FX and presets (the headless Bridge, built above unless the app holds 47800).
+  if [ -n "$BRIDGE_BIN" ]; then
+    B="BRIDGE_BIN=$BRIDGE_BIN"
+    run_e2e plugin-stopped-e2e "$R" "$B" RELAY_PORT=8094
+    run_e2e midi-e2e "$R" "$B"
+    run_e2e bridge-e2e "$R" "$B"
+    run_e2e prints-e2e "$R" "$B"
+    run_e2e process-e2e "$R" "$B"
+    # The project keeps each plug-in's settings in storage: the api with the media edge for
+    # this one, then as before. Last, since share-links starts its own edge on $EDGE.
+    edge_up
+    api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
+    run_e2e presets-e2e "$R" "$B"
+    api_up || true
+  else
+    E2E_SKIPPED="the Bridge's 6 tests (port 47800 is in use or the Bridge didn't build)"
+  fi
 fi
 
 # ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------
 
 if [ "$MODE" = all ] || [ "$MODE" = scenarios ]; then
   step "Scenarios"
-  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$RUN_TMP/r2" \
-    --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >"$OUT/edge.log" 2>&1) & PIDS+=($!)
-  wait_http "http://localhost:$EDGE/healthz" 90 || true
+  edge_up
   PORT=8082 MEDIA_EDGE_URL="http://localhost:$EDGE" DAW_MEDIA="$ROOT/build/daw-media" "$S/media-jobs" >"$OUT/media-jobs.log" 2>&1 & PIDS+=($!)
   wait_http http://localhost:8082/healthz 30 || true
   RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" MEDIA_URL="http://localhost:$EDGE" OUT="$OUT/scenarios" FIXTURES="$WEB/scenario-fixtures" \
@@ -335,6 +371,7 @@ fi
     echo "Browser tests: $(( ${#E2E_RESULTS[@]} - fails )) of ${#E2E_RESULTS[@]} pass"
     for l in "${E2E_RESULTS[@]}"; do echo "  $l"; done
   fi
+  if [ -n "$E2E_SKIPPED" ]; then echo "  Skipped: $E2E_SKIPPED"; fi
   if [ -f "$OUT/scenarios/summary.txt" ]; then echo; cat "$OUT/scenarios/summary.txt"; echo "Report: $OUT/scenarios/report.html"; fi
   if [ -f "$OUT/perf.txt" ]; then echo; cat "$OUT/perf.txt"; echo "Numbers: $OUT/perf.json"; fi
 } > "$OUT/summary.txt"

@@ -59,7 +59,9 @@ follow, add one line here in the same PR.
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
-  goes into that script, not ci.yml.
+  goes into that script, not ci.yml. The Bridge's browser tests are in it
+  too and run when 47800 is free (Togeda Bridge app closed); the summary
+  says when they were skipped (Leo 2026-10-30).
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
