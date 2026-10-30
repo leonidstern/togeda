@@ -223,7 +223,7 @@ export const scenarios = [
       if (!(await pick("tail", "silent"))) r.note("Tail Until Silent is only there with Togeda Bridge printing plug-ins; these stems have none");
       if (await page.locator('#export-dialog [data-act="selected"]').isEnabled().catch(() => false)) await page.click('#export-dialog [data-act="selected"]');
       await page.fill("#export-name", "1M1");
-      await page.fill("#export-notes", NOTE);
+      await page.evaluate((t) => __arrange.collab().setNotes(t), NOTE); // the Notes tab goes into Session info.txt
       const got = page.waitForEvent("download", { timeout: 90000 });
       await page.click('#export-dialog [data-act="go"]');
       // Six full-level test tones sum past 0 dBFS in the reference mix: the dialog offers Turn Down and Export.

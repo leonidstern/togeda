@@ -1,5 +1,5 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share (and the link's preview card),
-// Comments, New Comment, Session View, Mixer, Undo History and Audio menu pictures
+// Comments, New Comment, Session View, Mixer, Undo History, Audio menu, Notes tab and version menu pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -209,6 +209,9 @@ await A.evaluate(() => {
   const { model, bridge, drops } = __arrange, by = (n) => model.tracks().find((t) => t.name === n);
   const bar = model.ticksPerBar(), vox = by("Vocals"), drums = by("Drums"), keys = by("Keys");
   bridge.state = "ready";
+  // Bridge has every plug-in the song uses, so nothing reads Missing (ui/MissingBar.tsx).
+  bridge.plugins = [...new Map(model.allTracks().concat(model.masterTrack() ?? []).flatMap((t) => t.fx).map((f) => [f.plugin, { id: f.plugin, format: f.format, name: f.name, vendor: f.vendor, version: "", category: "" }])).values()];
+  bridge.scanning = false;
   for (const t of [vox, drums, keys]) bridge.chains.set(t.id, { stream: 0, latency: 0, slots: t.fx.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, status: "ok" })) });
   const load = [[vox, 3, 0.212], [vox, 1, 0.064], [drums, 1, 0.047], [vox, 0, 0.021], [keys, 0, 0]];
   for (const [t, i, l] of load) bridge.slotLoad.set(`${t.id}|${t.fx[i].key}`, l);
@@ -222,5 +225,23 @@ await A.click("#audio-toggle");
 await A.waitForSelector("#audio-drops");
 await A.waitForTimeout(600);
 await A.screenshot({ path: `${OUT}audio-menu.png`, clip: await A.locator("#audio-menu").boundingBox() });
+
+// The Notes tab, and a version's ··· menu (QoL package 1, Leo 2026-10-29).
+await A.keyboard.press("Escape");
+await api("anna", `/v1/projects/${project}/versions`, "POST", { kind: "named", name: "Mix for Carl" });
+await A.evaluate(() => {
+  const c = __arrange.collab();
+  if (c.panel !== "comments") c.togglePanel("comments");
+  c.setCommentsTab("notes");
+  c.setNotes("Delivery: −14 LUFS, true peak −1 dBTP, 48 kHz 24-bit WAV\nMics: SM7B on the vocal, a pair of 414s on the guitar\nLyrics v3 are in the Vocals comment\n\nTo do\n- Ben: the bass at bar 13\n- Anna: comp the second verse");
+});
+await A.mouse.move(700, 820);
+await A.waitForTimeout(600);
+await A.screenshot({ path: `${OUT}notes-tab.png`, clip: await A.locator("#panel").boundingBox() });
+await A.evaluate(() => { const c = __arrange.collab(); c.setCommentsTab("comments"); c.togglePanel("history"); c.setHistoryTab("versions"); });
+await A.waitForSelector("[data-version-more]");
+await A.click("[data-version-more] >> nth=0");
+await A.waitForTimeout(500);
+await A.screenshot({ path: `${OUT}version-menu.png`, clip: await A.locator("#panel").boundingBox() });
 await browser.close();
 console.log("saved to", OUT);

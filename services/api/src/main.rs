@@ -238,6 +238,10 @@ async fn main() -> std::io::Result<()> {
             get(projects::versions).post(projects::create_version),
         )
         .route(
+            "/v1/projects/{id}/versions/{v}",
+            axum::routing::patch(projects::rename_version).delete(projects::delete_version),
+        )
+        .route(
             "/v1/projects/{id}/versions/{v}/snapshot",
             get(projects::version_snapshot),
         )

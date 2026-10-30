@@ -11,8 +11,9 @@ import { Checkbox, cx, popPanel, Seg, segItem, segOn, Tip } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
+import { missingPlugins, songPluginCount } from "../missingPlugins";
 import { RECORDING } from "../features";
-import { keyLabel } from "../keys";
+import { isMac, keyLabel } from "../keys";
 import { dropText } from "../dropouts";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
@@ -131,7 +132,16 @@ function DropList() {
 /** Togeda Bridge's plug-ins: the heaviest ones while playing (Ableton 12's Performance Impact, Ardour's DSP load) and sleeping on silence. */
 function PluginLoad() {
   const { bridge, model, act } = useApp();
-  if (bridge.state !== "ready") return null;
+  if (bridge.state !== "ready") {
+    const n = songPluginCount(model);
+    return n ? (
+      <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+        <span className="font-medium text-base">Plug-ins</span>
+        <p className="m-0 text-text2">This song uses {n === 1 ? "1 plug-in" : `${n} plug-ins`}. They play through Togeda Bridge, which isn't running here, so the song plays without them.</p>
+      </section>
+    ) : null;
+  }
+  const missing = missingPlugins(model, bridge) ?? [];
   const top = bridge.heaviestList(5).filter((x) => x.load >= 0.001 || bridge.asleep.has(`${x.track}|${x.key}`));
   return (
     <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
@@ -146,6 +156,17 @@ function PluginLoad() {
               <span className="tabular-nums text-text2">{bridge.asleep.has(`${x.track}|${x.key}`) ? "Asleep" : `${(x.load * 100).toFixed(x.load < 0.1 ? 1 : 0)}%`}</span>
             </Button>
           ))}
+        </div>
+      </>}
+      {missing.length > 0 && <>
+        <span className="text-text2">Not on {isMac ? "this Mac" : "this computer"}, so these tracks play without them. Click one to open its track.</span>
+        <div id="audio-missing" className="flex flex-col -mx-1">
+          {missing.flatMap((m) => m.tracks.map((t) => (
+            <Button key={`${m.name}|${t.id}`} data-missing={m.name} onPress={() => { act.selectTrack(t.id); act.setDetail("track"); }}
+              className="text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
+              <span className="text-yellow">Missing</span> {m.name}<span className="text-text3"> · {t.name}{m.by.length ? ` · added by ${m.by.join(", ")}` : ""}</span>
+            </Button>
+          )))}
         </div>
       </>}
       <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Plug-ins off for this song (safe mode)</Checkbox>

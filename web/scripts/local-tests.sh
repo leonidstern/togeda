@@ -296,6 +296,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e undo-e2e "$R"
   run_e2e jam-e2e "$M" "$D"
   run_e2e collab-e2e
+  run_e2e qol-together-e2e
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   run_e2e solo-sync-e2e
   run_e2e browser-e2e

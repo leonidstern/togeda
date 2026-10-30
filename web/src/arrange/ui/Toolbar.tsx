@@ -8,9 +8,9 @@
 
 import { fmtBpm } from "../tempo";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button, ToggleButton } from "react-aria-components";
+import { Button, Header, Menu, MenuItem, MenuTrigger, Popover, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
+import { Avatar, cx, menuItem, menuPop, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel, keyOf } from "../keys";
@@ -151,9 +151,9 @@ export function Toolbar() {
       <div className={cx(side, "justify-end")}>
       <span className="contents max-[699px]:hidden"><ToolbarFrameRate /></span>
       <span id="people" className="flex items-center max-[699px]:hidden">
-        {people.slice(0, shown).map(([k, p], i) => (
-          <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-panel)" className={i ? "-ml-1.5" : ""} />
-        ))}
+        {people.slice(0, shown).map(([k, p], i) => k === sync.me
+          ? <Avatar key={k} name={p.user} title={`${p.user} (you)`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-panel)" className={i ? "-ml-1.5" : ""} />
+          : <PersonMenu key={k} id={k} user={p.user} color={PEOPLE[p.colorIdx % 12]} className={i ? "-ml-1.5" : ""} />)}
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-xs font-medium bg-ctl text-white border-2 border-panel">+{people.length - shown}</span>}
       </span>
       {collab && !collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
@@ -320,4 +320,28 @@ function usePhone(): boolean {
     return () => q.removeEventListener("change", f);
   }, [q]);
   return on;
+}
+
+/** A collaborator's avatar: Follow them (Pro Tools' Satellite Link, Leo 2026-10-29) or go to their playhead. */
+function PersonMenu({ id, user, color, className }: { id: string; user: string; color: string; className?: string }) {
+  const app = useApp();
+  const p = app.others().find(([k]) => k === id)?.[1];
+  const playing = typeof p?.play === "number";
+  const on = app.following()?.key === id;
+  return (
+    <MenuTrigger>
+      <Button data-person={user} aria-label={user} className={cx("p-0 border-0 bg-transparent rounded-full outline-none cursor-default", className)}
+        data-info={`${user}${playing ? ", playing" : ""}: click to follow their playback or go to their playhead`}>
+        <Avatar name={user} title={user} color={color} ring={on ? "var(--color-accent)" : "var(--color-panel)"} />
+      </Button>
+      <Popover placement="bottom end" className={menuPop}>
+        <Menu className="outline-none" disabledKeys={playing ? [] : ["go"]}
+          onAction={(k) => { if (k === "follow") app.act.follow(on ? null : id); else app.act.goToPlayhead(id); }}>
+          <Header className="px-2 pt-0.5 pb-1 text-xs text-text2">{user}{playing && p ? ` · playing at ${app.fmtPos(p.play!)}` : ""}</Header>
+          <MenuItem id="follow" data-follow={user} className={menuItem}>{on ? `Stop Following ${user}` : `Follow ${user}`}</MenuItem>
+          <MenuItem id="go" data-go-playhead={user} className={menuItem}>Go to {user}'s Playhead</MenuItem>
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
 }

@@ -32,7 +32,7 @@ import { loadFxState, storeFxState } from "./fxstates";
 import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
-import { Media, RATE, type Audio } from "./media";
+import { audioLoad, Media, RATE, type Audio } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
@@ -56,7 +56,7 @@ import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
-import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
+import { ALT, COMMENT_NEXT, COMMENT_PREV, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import { askConfirm, askForm, askText } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
@@ -337,6 +337,9 @@ let markerDraft: { id: string; tick: number } | null = null;
 let fadeDraft: { clip: string; fades: Fades } | null = null;
 let hoverClip: string | null = null;
 let collab: Collab | null = null;
+// Whose playback this page follows (Follow, below at setFollowing).
+let following: { key: string; user: string } | null = null;
+let followDriving = false, leaderLast: number | null = null, leaderView = "";
 let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
 let importing = false;
@@ -757,7 +760,7 @@ const ctx: Ctx = {
   selectedTracks: () => selectedTracks(),
   inClosedGroup: (t) => inClosedGroup(t) || isHidden(t),
   parsePos: (text) => parsePos(text),
-  canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
+  canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
@@ -876,6 +879,8 @@ const ctx: Ctx = {
     },
     hideTracks: (ids, hide) => hideTracks(ids, hide),
     showTrack(id) { if (st.hidden.has(id)) hideTracks([id], false); selectTrack(id); reveal(id, null); },
+    follow: (key) => setFollowing(key),
+    goToPlayhead: (key) => { const p = others().find(([k]) => k === key)?.[1]; if (p && typeof p.play === "number") { locate(p.play); showTick(p.play); } },
     findTrack(open) { st.findTrack = open; ui.bump(); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
@@ -1817,7 +1822,7 @@ function wireProject() {
       // A rename or a recolor redraws, but leaves the engine and media alone (model.soundStamp).
       dirtyModel = true;
       invalidate(false);
-    } else if (w.presence) { dirtyPresence = true; invalidate(false); }
+    } else if (w.presence) { dirtyPresence = true; invalidate(false); followStep(); }
     if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
   });
   media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
@@ -1916,6 +1921,7 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
   return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
 }
 function stop() {
+  ownTransport();
   cueing = null;
   locating = null;
   autoStop();
@@ -3485,7 +3491,45 @@ function selectionRange(): [number, number] | null {
   return sel.length ? [Math.min(...sel.map((c) => c.s)), Math.max(...sel.map((c) => c.e))] : null;
 }
 
-function transport() { if (rec.on) void stopRecording(); else togglePlay(); }
+// ---------- Follow a collaborator (Pro Tools' Satellite Link, Leo 2026-10-29, 17a: playhead and view) ----------
+// Your playhead follows their play, stops and jumps; while they're stopped you see what they see. You hear
+// the song on your own computer, with your own solo and plug-ins. Your own Space or Stop ends it.
+function setFollowing(key: string | null) {
+  if (!key) {
+    if (following) toast(`Stopped following ${following.user}.`);
+    following = null; ui.bump(); return;
+  }
+  const p = others().find(([k]) => k === key)?.[1];
+  if (!p) return;
+  following = { key, user: p.user }; leaderLast = null; leaderView = "";
+  toast(`Following ${p.user}: their play, stops and jumps move your playhead and view. Space or Stop stops following.`);
+  followStep();
+  ui.bump();
+}
+function followStep() {
+  if (!following) return;
+  const p = others().find(([k]) => k === following!.key)?.[1];
+  if (!p) { toast(`${following.user} left, so you're no longer following.`); following = null; ui.bump(); return; }
+  followDriving = true;
+  try {
+    const here = engine.playing() || !!cueing;
+    if (typeof p.play === "number") {
+      if (!here) { locate(p.play); play(); }
+      // Presence comes about every 200 ms: a gap past that is a jump on their side.
+      else if (Math.abs(model.ticksToFrames(heardTick()) - model.ticksToFrames(p.play)) / RATE > 0.75) locate(p.play);
+      leaderLast = p.play;
+    } else {
+      if (here) togglePlay();
+      if (leaderLast !== null) { locate(leaderLast); leaderLast = null; }
+      const v = p.view;
+      if (v && v[1] > v[0] && `${v[0]}:${v[1]}` !== leaderView) { leaderView = `${v[0]}:${v[1]}`; zoomTo(v[0], v[1]); }
+    }
+  } finally { followDriving = false; }
+}
+/** Your own Play or Stop while following ends following first. */
+function ownTransport() { if (following && !followDriving) setFollowing(null); }
+
+function transport() { ownTransport(); if (rec.on) void stopRecording(); else togglePlay(); }
 /** Option+, and Option+. : the playhead to the section before or after it. */
 function jumpSection(dir: number) {
   const ph = playheadTick(), ms = model.markers();
@@ -4719,6 +4763,9 @@ commands.push(
   // Pro Tools' Tab to the next cut on a video track; Option+Shift so section and frame keys stay.
   { id: "cut-prev", label: "Go to Previous Cut Mark", group: "Transport", keys: ["Alt+Shift+,"], run: () => picEdit.goToCut(-1), enabled: () => !!model.video(), viewer: true },
   { id: "cut-next", label: "Go to Next Cut Mark", group: "Transport", keys: ["Alt+Shift+."], run: () => picEdit.goToCut(1), enabled: () => !!model.video(), viewer: true },
+  // Pro Tools' Memory Location recall for comments (Leo 2026-10-29): goes there, selects its bars, opens it.
+  { id: "comment-next", label: "Go to Next Comment", group: "Transport", keys: [COMMENT_NEXT], run: () => collab?.stepThread(1), viewer: true },
+  { id: "comment-prev", label: "Go to Previous Comment", group: "Transport", keys: [COMMENT_PREV], run: () => collab?.stepThread(-1), viewer: true },
   { id: "spot", label: "Spot Clip…", group: "Edit", keys: ["Alt+P"], run: () => void spot(), enabled: hasClips },
   { id: "rename-clip", label: "Rename Clip…", group: "Edit", keys: ["Alt+Shift+N"], run: () => { const id = clipIds()[0]; if (id) renameClip(id); }, enabled: hasClips },
   { id: "spot-stamp", label: "Spot to Original Time Stamp", group: "Edit", keys: [], run: () => spotToStamp(), enabled: () => selectedClips().some((c) => stampOf(c) !== null) },
@@ -5082,7 +5129,7 @@ addEventListener("blur", () => { space = null; setCursor(); });
 
 // A reviewer's keys: play, move, zoom and the picture; nothing that opens the project's tools.
 const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
-  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "cut-prev", "cut-next", "follow", "wave-up", "wave-down"]);
+  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "cut-prev", "cut-next", "comment-next", "comment-prev", "follow", "wave-up", "wave-down"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["center-playhead", "cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
@@ -6308,7 +6355,9 @@ function resize() {
 let canvasSized = false;
 new ResizeObserver(resize).observe(timeline);
 resize();
-addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefault(); }); // PUX-7
+// PUX-7: unsaved edits, or audio still on its way up (it resumes after a reload, but not if the tab closes for good).
+const uploading = () => audioLoad(media, model.files().filter((f) => !f.deleted).map((f) => f.hash), []).up > 0;
+addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading()) e.preventDefault(); });
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
@@ -6402,6 +6451,12 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
     return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
+  selectFor: (a) => {
+    if (a.k === "clip") { if (model.clip(a.clip)) select([a.clip]); return; }
+    if (a.k !== "time" || a.e === null || a.e <= a.s) { if (st.range || st.selection.length) select([]); return; } // a point: nothing selected
+    const tracks = a.track && model.track(a.track) ? [a.track] : model.tracks().filter((t) => !st.hidden.has(t.id)).map((t) => t.id);
+    select([], { s: a.s, e: a.e, tracks });
+  },
   here: () => {
     const sel = st.range ? [] : model.clips().filter((c) => st.selection.includes(c.id));
     return {

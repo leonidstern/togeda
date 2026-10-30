@@ -147,6 +147,8 @@ export type Ctx = {
   canEdit: () => boolean;
   myColor: () => string;
   others: () => [string, Presence][];
+  /** Whose playback you follow, if anyone's. */
+  following: () => { key: string; user: string } | null;
   trackColor: (t: { color: number }) => string;
   personColor: (name: string) => string;
   fmtPos: (tick: number) => string;
@@ -294,6 +296,10 @@ export type Ctx = {
     hideTracks(ids: string[], hide: boolean): void;
     /** Selects a track and scrolls it into view (Find Track, the Tracks list). */
     showTrack(track: string): void;
+    /** Follow a collaborator's playback (their presence key), or null to stop. */
+    follow(key: string | null): void;
+    /** Put your playhead where they are. */
+    goToPlayhead(key: string): void;
     findTrack(open: boolean): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string, how?: "toggle" | "extend"): void; foldGroup(track: string): void;
     rename(track: string, name: string): void;

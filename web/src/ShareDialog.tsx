@@ -34,6 +34,8 @@ export function linkUrl(project: string, name: string, link: { token: string | n
 /** A reviewer's link: named after the song and version, or the older form. */
 export const reviewUrl = (name: string, n: number, p: { token?: string; code?: string }) =>
   p.code ? reviewLink(name, n, p.code) : `${location.origin}/r/${p.token ?? ""}`;
+/** The project's own address: it opens the project only for people in it or invited to it (no token, grants nothing). */
+export const inviteUrl = (project: string) => `${location.origin}/p/${project}`;
 
 const muted = "text-text2 text-xs";
 const note = "text-xs text-text3";
@@ -176,6 +178,8 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
   const [role, setRole] = useState("editor");
   const [removing, setRemoving] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedAt, setCopiedAt] = useState("");
+  const [invited, setInvited] = useState("");
   const owner = info.role === "owner";
   const canInvite = owner || info.role === "editor";
   const link = info.link;
@@ -196,6 +200,10 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
     }
   }
 
+  function copy(at: string) {
+    void navigator.clipboard?.writeText(inviteUrl(project)).then(() => { setCopiedAt(at); setTimeout(() => setCopiedAt(""), 1500); }, () => {});
+  }
+
   async function invite() {
     const to = email.trim();
     if (!to.includes("@")) { setMsg({ where: "invite", text: "Enter an email address.", err: true }); return; }
@@ -204,7 +212,8 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
       status = (await api(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role }, project, schema: inviteReply })).status;
     });
     if (done) {
-      setMsg({ where: "invite", text: status === "added" ? `${to} can open the project now.` : `Invited ${to}. They join when they sign in with that email; send them the project link.`, err: false });
+      setMsg({ where: "invite", text: status === "added" ? `${to} can open the project now. Send them this link:` : `Invited ${to}. They join when they sign in with that address. Send them this link:`, err: false });
+      setInvited(to);
       setEmail("");
     }
   }
@@ -222,6 +231,12 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
             <Push primary type="submit" data-invite>Invite</Push>
           </form>
           <Msg m={at("invite")} />
+          {invited && at("invite") && !at("invite")!.err && (
+            <div className="flex gap-2 mt-1.5 items-center" data-invite-link>
+              <p className="linkbox m-0 flex-1 text-sm text-text break-all select-all">{inviteUrl(project)}</p>
+              <Push small primary data-copy-invite onPress={() => copy("invite")}>{copiedAt === "invite" ? "Copied" : "Copy Link"}</Push>
+            </div>
+          )}
         </div>
       )}
       <div>
@@ -251,6 +266,7 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
           ))}
         {(info.invites ?? []).map((i) => (
           <Person key={i.email} color="" initial="@" name={i.email} sub={`Invited · ${ROLE_NAME[i.role] ?? i.role} · joins when they sign in with this email`}>
+            {canInvite && <Push small data-copy-invite-row={i.email} onPress={() => copy(i.email)}>{copiedAt === i.email ? "Copied" : "Copy Link"}</Push>}
             {canInvite && <Push small data-uninvite={i.email}
               onPress={() => void act("people", () => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite canceled.")}>Cancel Invite</Push>}
           </Person>

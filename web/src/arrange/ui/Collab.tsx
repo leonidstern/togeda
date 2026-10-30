@@ -12,7 +12,7 @@ import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushC
 import { RULER_H } from "../canvas";
 import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
-import { keyLabel } from "../keys";
+import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -127,7 +127,7 @@ export function SidePanel() {
   if (!c || !c.panel) return null;
   return (
     <aside id="panel" className="w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0 max-[699px]:absolute max-[699px]:inset-0 max-[699px]:w-auto max-[699px]:z-30 max-[699px]:border-l-0">
-      {c.panel === "comments" ? <Comments c={c} /> : <History c={c} />}
+      {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>
   );
 }
@@ -169,7 +169,9 @@ function Comments({ c }: { c: Collab }) {
           <Tool dim small data-comments-more aria-label="More for comments"><Icon name="dots" /></Tool>
           <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
             <Menu className="outline-none" disabledKeys={[...(unread ? [] : ["read"]), ...(list.length ? [] : ["midi", "csv"])]}
-              onAction={(k) => { if (k === "read") c.markAllRead(); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
+              onAction={(k) => { if (k === "read") c.markAllRead(); else if (k === "next") c.stepThread(1); else if (k === "prev") c.stepThread(-1); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
+              <MenuItem id="next" data-comments-next className={menuItem}>Go to Next Comment<span className="flex-1" /><span className="text-text2">{keyLabel(COMMENT_NEXT)}</span></MenuItem>
+              <MenuItem id="prev" data-comments-prev className={menuItem}>Go to Previous Comment<span className="flex-1" /><span className="text-text2">{keyLabel(COMMENT_PREV)}</span></MenuItem>
               <MenuItem id="read" data-mark-read className={menuItem}>Mark All Read{unread ? ` (${unread} New)` : ""}</MenuItem>
               <Separator className="my-1 border-t border-white/10" />
               <MenuSection>
@@ -181,6 +183,7 @@ function Comments({ c }: { c: Collab }) {
           </Popover>
         </MenuTrigger>
       </PanelHead>
+      <CommentsTabs c={c} />
       {/* Which threads and from whom; Find sits in the header (Leo 2026-10-28). */}
       <div className="flex gap-1.5 mx-2.5 mb-1.5">
         <Select label="Show" data-cfilter="" className="w-[86px] flex-none" value={c.filter} onChange={(v) => c.setFilter(v as typeof c.filter)}
@@ -322,6 +325,19 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       </div>
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
+      {/* Previous and Next (Leo 2026-10-29), as on a reviewer's phone: go there, select its bars, open it. */}
+      {open && t.anchor.k !== "song" && (() => {
+        const [at, of] = c.threadPlace();
+        return (
+          <div className="steps flex items-center gap-1.5">
+            <Push small data-thread-prev isDisabled={at <= 1} onPress={() => c.stepThread(-1)}
+              data-info={`Go to Previous Comment (${keyLabel(COMMENT_PREV)}): goes there and selects its bars`}>‹ Previous</Push>
+            <span className={small}>{at} of {of}</span>
+            <Push small primary data-thread-next isDisabled={at >= of} onPress={() => c.stepThread(1)}
+              data-info={`Go to Next Comment (${keyLabel(COMMENT_NEXT)}): goes there and selects its bars`}>Next ›</Push>
+          </div>
+        );
+      })()}
       {/* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */}
       {open ? (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
@@ -400,6 +416,54 @@ function withMentions(body: string, names: string[], find = "") {
   if (!list.length) return hits(body, 0);
   const re = new RegExp(`(@(?:${list.map(escapeRe).join("|")}))`, "giu");
   return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
+}
+
+/** Comments | Notes under the panel's title (Leo 2026-10-29, Logic's Project Notes). */
+function CommentsTabs({ c }: { c: Collab }) {
+  return (
+    <Seg role="group" aria-label="Comments or Notes" className="mx-2.5 mb-1.5">
+      {(["comments", "notes"] as const).map((t) => (
+        <Button key={t} id={`comments-tab-${t}`} aria-pressed={c.commentsTab === t} onPress={() => c.setCommentsTab(t)} className={cx("flex-1", segItemSm, c.commentsTab === t && segOn)}
+          data-info={t === "comments" ? "Comments pinned to a moment or a track" : "One text for the whole project that everyone edits: lyrics, credits, mics, delivery specs, to-dos"}>
+          {t === "comments" ? "Comments" : "Notes"}
+        </Button>
+      ))}
+    </Seg>
+  );
+}
+
+/** One shared text for the project, edited live by everyone who can edit; Stems exports write it into Session info.txt. */
+function Notes({ c }: { c: Collab }) {
+  const { model } = useApp();
+  // The field keeps its own copy, so a keystroke shows at once; typing goes to the doc as the change from it,
+  // and a collaborator's typing comes back in through the doc (two people at once keep both).
+  const [text, setText] = useState(() => c.notes());
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    setText(c.notes());
+    const sub = model.doc.getText("notes").subscribe(() => {
+      const el = ref.current, at = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] as const : null;
+      const next = c.notes();
+      setText((cur) => (cur === next ? cur : next));
+      if (at && el) requestAnimationFrame(() => { if (el.value === next) el.setSelectionRange(Math.min(at[0], next.length), Math.min(at[1], next.length)); });
+    });
+    return () => sub();
+  }, [model, c]);
+  const edit = c.canEditProject();
+  return (
+    <>
+      <PanelHead c={c} title="Notes" />
+      <CommentsTabs c={c} />
+      <div className="flex-1 min-h-0 flex flex-col gap-1.5 px-2.5 pb-3">
+        <textarea ref={ref} id="project-notes" aria-label="Project notes" value={text} readOnly={!edit}
+          placeholder={edit ? "Lyrics, credits, the mic list, delivery specs, to-dos…" : "No notes yet."}
+          onChange={(e) => { const v = e.target.value; c.typeNotes(text, v); setText(v); }}
+          onKeyDown={(e) => e.stopPropagation()}
+          className={cx(fieldClass.replace("h-ctl ", ""), "flex-1 min-h-0 w-full resize-none px-2 py-1.5 leading-[1.45] overflow-y-auto")} />
+        <p className={cx(small, "m-0")}>{edit ? "Everyone in the project sees this as you type. Stems exports put it in Session info.txt." : "Only people who can edit the project change these notes."}</p>
+      </div>
+    </>
+  );
 }
 
 function History({ c }: { c: Collab }) {
@@ -482,6 +546,17 @@ function Versions({ c }: { c: Collab }) {
             <div className="acts flex gap-1.5 justify-end">
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
+              {c.canEditProject() && (
+                <MenuTrigger>
+                  <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Rename or delete this version"><Icon name="dots" /></Tool>
+                  <Popover placement="bottom end" className={menuPop}>
+                    <Menu className="outline-none" onAction={(k) => { if (k === "rename") c.renameVersion(v.id); else if (k === "delete") c.deleteVersion(v.id); }}>
+                      <MenuItem id="rename" data-version-rename={v.id} className={menuItem}>Rename…</MenuItem>
+                      <MenuItem id="delete" data-version-delete={v.id} className={menuItem}>Delete Version…</MenuItem>
+                    </Menu>
+                  </Popover>
+                </MenuTrigger>
+              )}
             </div>
           </div>
         ))}

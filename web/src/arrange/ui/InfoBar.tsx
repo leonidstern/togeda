@@ -16,6 +16,7 @@ import { FeedbackButton, MidiButton, ShortcutsButton } from "./Feedback";
 import { AudioMenu } from "./Audio";
 import { fmtBars, parseBars } from "../values";
 import { ViewSwitch } from "./Session";
+import { audioLoad } from "../media";
 import type { Model } from "../model";
 
 export function InfoBar() {
@@ -51,8 +52,10 @@ export function InfoBar() {
       {/* Where the pointer is on the timeline (Pro Tools' Cursor display), written by main.tsx as it moves. */}
       <span id="info-pointer" className="flex-none whitespace-nowrap tabular-nums" data-info="Where the pointer is on the timeline, snapped as a click there would be" />
       <SelectionInfo />
+      <FollowInfo />
       <BridgeState />
       <AudioMenu />
+      <AudioLoadInfo />
       <SyncStatus />
       <span className="flex items-center gap-1">
         {!REVIEW && <MidiButton />}
@@ -151,6 +154,39 @@ const SYNC_INFO: Record<string, string> = {
   problem: "Your changes can't be saved right now: they are kept in this browser. Reload the page to try again.",
 };
 
+/** Your audio still uploading, and the song's audio still coming in (Pro Tools' Upload All New Changes and
+ *  Download All Shared Tracks, Leo 2026-10-29): "Saved" alone said nothing about either. */
+function AudioLoadInfo() {
+  const { media, model } = useApp();
+  const [, tick] = useState(0);
+  useEffect(() => {
+    let queued = 0;
+    const stop = media.watch(() => { if (!queued) queued = window.setTimeout(() => { queued = 0; tick((n) => n + 1); }, 250); });
+    return () => { stop(); clearTimeout(queued); };
+  }, [media]);
+  const clips = model.clips();
+  const a = audioLoad(media, [...model.files().filter((f) => !f.deleted).map((f) => f.hash), ...clips.flatMap((c) => (c.blob ? [c.blob] : []))],
+    clips.flatMap((c) => (c.blob ? [c.blob] : [])));
+  const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+  const waiting = [...a.waiting].map(([who, n]) => (who ? `${n} waiting for ${who}` : `${n} waiting`)).join(", ");
+  return (
+    <>
+      {a.up > 0 && (
+        <span id="info-upload" className="flex-none whitespace-nowrap tabular-nums"
+          data-info="Your audio is still uploading: collaborators can't hear it until it's up. Keep this tab open until it's done.">
+          Uploading {files(a.up)}, {Math.round(a.upDone * 100)}%
+        </span>
+      )}
+      {a.here < a.total && (
+        <span id="info-loading" className="flex-none whitespace-nowrap tabular-nums"
+          data-info="The song's audio still coming to this browser. A file waiting for someone arrives once that person has the project open.">
+          Loading audio: {a.here} of {files(a.total)}{waiting ? `, ${waiting}` : ""}
+        </span>
+      )}
+    </>
+  );
+}
+
 function SyncStatus() {
   const { sync } = useApp();
   const state = sync.statusState();
@@ -158,6 +194,20 @@ function SyncStatus() {
   return (
     <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-1 whitespace-nowrap">
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
+    </span>
+  );
+}
+
+/** While you follow someone's playback: who, and a way out (Space or Stop also ends it). */
+function FollowInfo() {
+  const { following, act } = useApp();
+  const f = following();
+  if (!f) return null;
+  return (
+    <span id="info-follow" className="flex-none flex items-center gap-1.5 whitespace-nowrap text-text"
+      data-info={`Your playhead and view follow ${f.user}'s play, stops and jumps. Space or Stop also stops following.`}>
+      Following {f.user}
+      <Button data-stop-follow className="h-5 px-1.5 rounded-1 border-0 bg-ctl text-text text-xs cursor-default outline-none hover:brightness-110" onPress={() => act.follow(null)}>Stop Following</Button>
     </span>
   );
 }

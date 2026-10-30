@@ -40,6 +40,7 @@ person can check and audition on their own:
 - Your **picture offset** on a picture track.
 - Your **MIDI mappings**, which follow you, not the project.
 - Your **Places**, the folders on your computer.
+- **Following** someone (below): it moves your playhead, not theirs.
 
 Plug-ins run on the computer of the person listening, through their own
 Togeda Bridge; see [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
@@ -100,6 +101,36 @@ name someone in the project: pick them from the list, and the comment shows
 without being able to edit.
 
 ![Comments](images/comments.png)
+
+### Go from comment to comment
+
+An open comment has **‹ Previous** and **Next ›**, with where it is in the
+list ("2 of 14"). **Control+Option+.** and **Control+Option+,** do the same
+from anywhere (on Windows, Ctrl+Alt+. and Ctrl+Alt+,), and so do **Go to Next
+Comment** and **Go to Previous Comment** in the Comments panel's **···** menu.
+Each one goes to the comment, selects its bars on its track (or its clip),
+and opens it, so **Space** plays what it is about. They step through the
+comments the panel shows, so resolved ones are skipped and **From** or
+**Find** narrow the walk.
+
+### Notes
+
+The **Notes** tab beside **Comments** holds one text for the whole project:
+lyrics, credits, the mic list, delivery specs, to-dos. Everyone sees it as it
+is typed, and two people can write in it at once. People who can edit the
+project write in it; everyone else reads it. A Stems export puts it in
+`Session info.txt`. Typing here isn't a step of the song's Undo.
+
+![The Notes tab in the Comments panel](images/notes-tab.png)
+
+### Follow someone
+
+Click a person's picture in the toolbar and choose **Follow Ben**: when Ben
+plays, stops or jumps, your playhead does the same, and while he's stopped
+you see what he sees. You hear the song on your own computer, with your own
+solo and plug-ins. The info bar says **Following Ben** with **Stop
+Following**; your own Space or Stop also stops it. **Go to Ben's Playhead**
+puts your playhead where he is playing, once.
 
 ### On a phone
 
@@ -279,11 +310,25 @@ Named versions are kept for as long as the project exists. Automatic
 versions from the last 30 days are all kept; before that, the last one of
 each day stays.
 
+A version's **···** menu has **Rename…** and **Delete Version…** (for people
+who can edit). An automatic version you rename counts as named, so it is
+kept. A deleted version is gone for everyone; the song itself doesn't change.
+A version a review was sent from can't be deleted, because reviewers listen
+to it.
+
+![A version's menu: Rename… and Delete Version…](images/version-menu.png)
+
 ## Project Audio and folders
 
 The **Project Audio** section of the browser lists every file in the project,
 for everyone. Make folders with **New Folder…** and drag files into them.
-**Show Unused Only** finds files no clip uses. **Delete from Project**
+**Show Unused Only** finds files no clip uses.
+
+While audio you added is still uploading, the info bar says so (**Uploading
+2 files, 40%**): the others can't hear those files yet, and closing the tab
+asks first. While the song's audio is still coming to your browser it says
+how much has arrived and whom the rest waits for (**Loading audio: 12 of 40
+files, 3 waiting for Ben**). Both lines go away when they're done. **Delete from Project**
 removes one for everyone (Undo brings it back).
 
 ## My Library and Places

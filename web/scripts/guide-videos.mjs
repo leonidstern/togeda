@@ -476,6 +476,7 @@ const clips = {
     await A.fill("#ask [name=answer]", "Before the new chorus");
     await sleep(350);
     await A.click("#ask [data-ok]");
+    await A.click("#history-versions"); // History opens on its Undo tab (Leo 2026-10-29)
     await A.waitForFunction(() => document.querySelector("#panel .version.named"), null, { timeout: 10000 });
     await A.click("#history-toggle");
     // Ben's edit: the Keys clip out.
@@ -485,6 +486,8 @@ const clips = {
     const stop = await record(A);
     await sleep(600);
     await key(A, "Alt+h", "⌥H");
+    await sleep(400);
+    await tap(A, "#history-versions", 600);
     await A.waitForSelector("#panel .version.named [data-restore]");
     await sleep(500);
     await tap(A, "#panel .version.named [data-restore]", 900);

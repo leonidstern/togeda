@@ -56,6 +56,16 @@ export class Media {
   downloading(hash: string): number | undefined { return this.pipe.downloading(hash); }
 
   onReady(cb: (hash: string) => void) { this.listeners.push(cb); }
+  /** Calls `cb` when any file's state or download moves on; returns a stop function (the info bar's audio line). */
+  watch(cb: () => void): () => void {
+    const f = () => cb();
+    this.listeners.push(f);
+    this.progressListeners.push(f);
+    return () => {
+      this.listeners = this.listeners.filter((x) => x !== f);
+      this.progressListeners = this.progressListeners.filter((x) => x !== f);
+    };
+  }
   private notify(hash: string) { for (const cb of this.listeners) cb(hash); }
   /** Tells the page `hash` changed (the engine took a new copy of it). */
   refresh(hash: string) { this.notify(hash); }
@@ -354,4 +364,33 @@ export class Media {
   private addedListeners: ((m: MediaInfo) => void)[] = [];
   /** Each file this browser imports or records, once it is ready (Project Audio lists it for everyone). */
   onAdded(cb: (m: MediaInfo) => void) { this.addedListeners.push(cb); }
+}
+
+/** The project's audio in this browser (Pro Tools' Upload All New Changes and Download All Shared Tracks, Leo 2026-10-29). */
+export type AudioLoad = {
+  /** Files still on their way up from this browser, and how far they are together (0..1). */
+  up: number; upDone: number;
+  /** Files the song plays, and how many of them are here. */
+  total: number; here: number;
+  /** Files only a collaborator has, by who has them ("" when unknown). */
+  waiting: Map<string, number>;
+};
+
+/** `uploads`: every file of the project; `plays`: the files its clips play. */
+export function audioLoad(media: Media, uploads: Iterable<string>, plays: Iterable<string>): AudioLoad {
+  let up = 0, upDone = 0;
+  for (const h of new Set(uploads)) {
+    const s = media.state(h);
+    if (s?.state === "local" || s?.state === "uploading" || s?.state === "verifying") { up++; upDone += s.state === "uploading" ? s.progress ?? 0 : s.state === "verifying" ? 1 : 0; }
+  }
+  let total = 0, here = 0;
+  const waiting = new Map<string, number>();
+  for (const h of new Set(plays)) {
+    if (h.startsWith("gen:")) continue;
+    total++;
+    if (media.get(h)) { here++; continue; }
+    const s = media.state(h);
+    if (s?.state === "waiting") waiting.set(s.holderName ?? "", (waiting.get(s.holderName ?? "") ?? 0) + 1);
+  }
+  return { up, upDone: up ? upDone / up : 1, total, here, waiting };
 }
