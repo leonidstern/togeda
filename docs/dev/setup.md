@@ -239,8 +239,10 @@ web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main cha
 
 It needs the ports 8080, 8081, 8082, 4173, 8120 and 8106 to 8111 free (stop a local stack
 first); the media edge takes the first free port from 8787. With the Togeda
-Bridge app open (port 47800), the scenarios that need Bridge are skipped: quit
-it to run them. It finds Homebrew, Postgres 16 (keg-only), cargo and nvm's node
+Bridge app open (port 47800), the Bridge's browser tests (a plug-in that stops
+working, MIDI, plug-in tracks, printed plug-ins, Clip FX, presets) and the
+scenarios that need Bridge are skipped, and the summary says so: quit it to
+run them. It finds Homebrew, Postgres 16 (keg-only), cargo and nvm's node
 by itself, also when launchd runs it, and makes a `togeda_tests` database on
 the local Postgres (or set `DATABASE_URL`).
 
