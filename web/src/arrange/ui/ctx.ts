@@ -279,7 +279,9 @@ export type Ctx = {
     out(hash: string): string | null;
   };
   act: {
-    play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
+    play(): void; stop(): void; record(): void;
+    /** Clip FX Preview starting: stops the song only if it plays (never the second Stop that goes to the start). */
+    stopForPreview(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
     setSnap(v: string): void; setNudge(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
     warp(clip: string, on: boolean): void;
     /** Finds the clip's beats in its file and warps it to them, a marker on every bar (Live's Auto-Warp). */

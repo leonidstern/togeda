@@ -65,6 +65,7 @@ import { askAndSave } from "./ui/Presets";
 import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
+import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
@@ -828,7 +829,14 @@ const ctx: Ctx = {
   },
   act: {
     play() { if (!engine.playing()) play(); },
-    stop() { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = stopPlace(); stop(); },
+    stop() {
+      // Stop ends a Clip FX preview first, and only that: the playhead stays (Pro Tools' AudioSuite Preview).
+      if (stopClipPreview() && !engine.playing()) { invalidate(false); return; }
+      if (rec.on) { void stopRecording(); return; }
+      if (engine.playing()) st.stopTick = stopPlace();
+      stop();
+    },
+    stopForPreview() { if (engine.playing() && !rec.on) { st.stopTick = stopPlace(); stop(); } },
     record() { void (rec.on ? stopRecording() : startRecording()); },
     toggleLoop,
     setLoop(s, e) { if (e > s) { st.loop = { on: true, s: Math.max(0, s), e }; applyLoop(); ui.bump(); } },
@@ -1636,6 +1644,16 @@ function frame() {
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(heard) }); }
   }
   placeTag(heard);
+  // A Clip FX preview: a yellow line moves over the part of the clip it plays; my playhead stays.
+  const pvAt = clipPreviewAt();
+  scene.preview = null;
+  if (pvAt) {
+    const dc = scene.clips.find((x) => x.clipId === pvAt.clip);
+    if (dc) {
+      const f0 = model.ticksToFrames(pvAt.s);
+      scene.preview = { row: dc.row, s: model.framesToTicks(f0 + pvAt.o), e: model.framesToTicks(f0 + pvAt.o + pvAt.n), tick: model.framesToTicks(f0 + pvAt.at) };
+    }
+  }
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
   placeMark();
   if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(heard));
@@ -1654,7 +1672,7 @@ function frame() {
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
   hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
   if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
-  if (playing || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
+  if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
 }
 
@@ -1917,6 +1935,7 @@ const stopPlace = () => (stopReturns() && playStart !== null ? playStart : playh
 /** A Play waiting for the start of long files to be read from disk (Engine.cue); a Stop or a second Play drops it. */
 let cueing: object | null = null;
 function play() {
+  stopClipPreview(); // the transport takes over from a Clip FX preview
   if (!engine.ready || cueing) return;
   if (!engine.started) engine.start();
   engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);

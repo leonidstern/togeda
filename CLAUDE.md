@@ -350,6 +350,11 @@ follow, add one line here in the same PR.
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
   forever" button yet.
+- Clip FX Preview (Leo 2026-10-31, picks 1-4 and "playhead on clip"): as
+  Pro Tools' AudioSuite Preview, it never moves the playhead (it stops the
+  song only if it plays), Play, Space and Stop end it, turning it off always
+  stops it, a time selection inside the clip previews only that part, and a
+  yellow line moves over the clip where the preview plays.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

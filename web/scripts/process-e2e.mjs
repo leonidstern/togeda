@@ -79,10 +79,49 @@ ok("the plug-in loads in Bridge", await loaded());
 const inst = await page.evaluate(() => [...__arrange.bridge.chains.keys()].find((k) => k.startsWith("process:")));
 await page.evaluate((i) => __arrange.bridge.setParam(i, "p", 0, 0.25), inst); // gain 0.5: -6.02 dB
 await sleep(300);
+// Preview as Pro Tools' AudioSuite Preview (Leo 2026-10-31, picks 1-4 and a line on the clip).
+const pressed = () => page.evaluate(() => document.querySelector("#proc-preview")?.getAttribute("aria-pressed") === "true");
+const stopTick = () => page.evaluate(() => __arrange.st.stopTick);
+const lc = await clip(orig.left);
+const lStart = await page.evaluate((id) => __arrange.model.clips().find((x) => x.id === id).span.s, orig.left);
+const parked = lStart + 7 * 3840; // the playhead parked well away from the start
+await page.evaluate((t) => { __arrange.st.stopTick = t; __arrange.act.invalidate(); }, parked);
 await page.click("#proc-preview");
-ok("Preview runs", await until(() => document.querySelector("#proc-preview")?.getAttribute("aria-pressed") === "true"));
-await sleep(1500);
+ok("Preview runs", await until(() => !!__arrange.scene().preview, null, 15000));
+ok("1. Preview with the song stopped leaves the playhead where it was", (await stopTick()) === parked, `${await stopTick()} vs ${parked}`);
+const p1 = await page.evaluate(() => ({ ...__arrange.scene().preview }));
+await sleep(600);
+const p2 = await page.evaluate(() => ({ ...__arrange.scene().preview }));
+ok("a yellow line moves over the clip while it previews", p2.tick !== p1.tick && p2.tick >= p2.s && p2.tick <= p2.e && Math.abs(p1.s - lStart) < 2, JSON.stringify([p1, p2]));
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/process-preview.png` });
+// 3. Stop ends the preview, and only that.
+await page.evaluate(() => __arrange.act.stop());
+ok("3. Stop ends the preview, and the playhead stays", await until(() => !__arrange.scene().preview) && !(await pressed()) && (await stopTick()) === parked);
+// 4. A time selection inside the clip: only that part is previewed.
+const sel = await page.evaluate(({ id, t }) => {
+  const m = __arrange.model, c = m.clips().find((x) => x.id === id);
+  const s = c.span.s + 3840, e = s + 3840;
+  __arrange.st.range = { s, e, tracks: [t] };
+  __arrange.act.invalidate();
+  return { s, e };
+}, { id: orig.left, t: ids.Bass });
 await page.click("#proc-preview");
+ok("4. With a time selection in the clip, Preview plays only that part", await until(({ s, e }) => {
+  const p = __arrange.scene().preview;
+  return !!p && Math.abs(p.s - s) < 2 && Math.abs(p.e - e) < 2 && p.tick >= p.s && p.tick <= p.e;
+}, sel, 15000), JSON.stringify(await page.evaluate(() => __arrange.scene().preview)));
+// 3. Play (Space) ends the preview: the song plays, from the playhead.
+await page.keyboard.press("Space");
+ok("3. Space ends the preview and plays the song", await until(() => __arrange.engine.playing() && !__arrange.scene().preview) && !(await pressed()));
+await page.evaluate(() => __arrange.act.stop());
+await page.evaluate(() => { __arrange.st.range = null; __arrange.act.invalidate(); });
+// 2. Off before its sound is ready: it stays off.
+await page.click("#proc-preview");
+await page.click("#proc-preview");
+await sleep(2500);
+ok("2. Preview turned off while it renders stays off", !(await pressed()) && !(await page.evaluate(() => __arrange.scene().preview)));
+ok("...and nothing moved the playhead", (await page.evaluate(() => __arrange.engine.playing())) === false, `stopTick ${await stopTick()}`);
+void lc;
 
 await page.click("#proc-run");
 ok("Process adds a step to both clips", await until((ids) => ids.every((id) => __arrange.model.clips().find((x) => x.id === id).pv?.steps.length === 1), [orig.left, orig.right], 30000));
