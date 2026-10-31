@@ -13,6 +13,9 @@
 // and only the bar numbers move the playhead (Leo 2026-10-28, "clip edit why
 // its now just jumping on timeline instead of selecting it"). Drawn on a 2D
 // canvas, redrawn when the clip, the range, the playhead or someone's cursor moves.
+// A Clip FX preview shows here too (Leo 2026-10-31, "inside clip also should
+// be playhead"): the part it plays washed yellow and a yellow line, with a
+// head on the ruler, where it plays now.
 
 import { useEffect, useRef, useState } from "react";
 import { dark } from "../canvas";
@@ -23,6 +26,7 @@ import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
 import { info } from "../info";
 import { isMac } from "../keys";
 import { useApp } from "./ctx";
+import { clipPreviewAt } from "./ProcessView";
 
 const RULER = 24;
 const PAD_Y = 10;
@@ -304,6 +308,16 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     // My playhead, and collaborators' cursors on this track.
     const ph = app.playhead();
     if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
+    // A Clip FX preview of this clip (./ProcessView.tsx): its part washed yellow, and a yellow line where it plays, ruler included.
+    const pv = clipPreviewAt();
+    if (pv && pv.clip === clip.id) {
+      const f0 = model.ticksToFrames(pv.s);
+      const a = x(model.framesToTicks(f0 + pv.o)), b = x(model.framesToTicks(f0 + pv.o + pv.n)), at = Math.round(x(model.framesToTicks(f0 + pv.at)));
+      g.globalAlpha = 0.14; g.fillStyle = C.yellow; g.fillRect(a, RULER, b - a, h - RULER); g.globalAlpha = 1;
+      g.fillStyle = C.yellow;
+      g.fillRect(at, 0, 1, h);
+      g.beginPath(); g.moveTo(at - 4.5, 0); g.lineTo(at + 5.5, 0); g.lineTo(at + 0.5, 7); g.fill(); // its head on the ruler, as the playhead's
+    }
     const rowTrack = new Map(app.rows().map((r) => [r.key, r.trackId]));
     for (const [, p] of app.others()) {
       if (!p.cursor || rowTrack.get(p.cursor[1]) !== clip.span.t) continue;
@@ -325,7 +339,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   useEffect(() => {
     let raf = 0, last = "";
     const loop = () => {
-      const key = `${app.playhead()}|${JSON.stringify(app.st.range)}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
+      const pv = clipPreviewAt();
+      const key = `${app.playhead()}|${pv?.clip === clip.id ? Math.round(pv.at) : ""}|${JSON.stringify(app.st.range)}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
       if (key !== last) { last = key; draw(); }
       raf = requestAnimationFrame(loop);
     };
