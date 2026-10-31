@@ -11,6 +11,7 @@ import { DRAG } from "../browser";
 import { newId, type Track } from "../model";
 import { useApp } from "./ctx";
 import { PluginPicker, units } from "./TrackView";
+import { fmtLatency } from "../latency";
 import { chainDrag, dropOnChain, usePresetHost } from "./Presets";
 
 /**
@@ -97,7 +98,10 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         const s = u.slots[0], rack = u.rack;
         const unit = rack ? `rack:${rack.id}` : s.key;
         const off = rack ? rack.bypass : s.bypass;
-        const status = !rack && ready ? chain?.slots.find((x) => x.key === s.key)?.status : undefined;
+        const slot = !rack && ready ? chain?.slots.find((x) => x.key === s.key) : undefined;
+        const status = slot?.status;
+        // Its latency, as each device in Bitwig's mixer shows it (Leo 2026-10-31): which insert makes the track late.
+        const ms = status === "ok" && !off && (slot?.latency ?? 0) > 0 ? fmtLatency(slot!.latency!) : null;
         const word = status && status !== "ok" && status !== "loading" ? STATUS[status] ?? "Not running" : null;
         const name = rack ? rack.name : insertName(s.name, s.vendor);
         const picked = st.selectedTrack === sel && st.fxSel.includes(unit);
@@ -122,6 +126,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
             {/* Off is the outlined square and the grey name (Leo 2026-10-28: no "Off" word). */}
             {(rack || word) && <span className={cx("ml-auto pl-1.5 text-micro", word ? "text-yellow" : "text-text3")}>
               {word ?? u.slots.length}</span>}
+            {ms && !word && <span data-insert-latency={unit} className="ml-auto pl-1.5 text-micro text-text3 tabular-nums flex-none">{ms}</span>}
           </div>
         );
       })}

@@ -118,3 +118,44 @@ export class AutoRecorder {
       console.warn("Too many automation points on this lane");
   }
 }
+
+/**
+ * Hold (Bitwig's Toggle Hold, Leo 2026-10-31): a point keeps its value until
+ * the next point, then the line jumps. Written with what lanes already have
+ * for a jump: a second point at the next point's time (one `sub` before it),
+ * so nothing new reaches the engine or other people's pages.
+ */
+function nextOf(pts: readonly AutoPt[], id: string): { i: number; p: AutoPt; q: AutoPt } | null {
+  const i = pts.findIndex((x) => x.id === id);
+  const q = i >= 0 ? pts[i + 1] : undefined;
+  return q && q.tick > pts[i].tick ? { i, p: pts[i], q } : null;
+}
+/** Whether the point holds: the next point has its value and the line jumps right there. */
+export function isHeld(pts: readonly AutoPt[], id: string): boolean {
+  const n = nextOf(pts, id);
+  return !!n && Math.abs(n.q.v - n.p.v) < 1e-6 && pts[n.i + 2]?.tick === n.q.tick;
+}
+/** A point can hold when a later point follows it. */
+export const canHold = (pts: readonly AutoPt[], id: string) => !!nextOf(pts, id);
+/** Turns Hold on for the points that don't hold and off for those that do (all off when all hold), in one commit. */
+export function toggleHold(model: Model, node: string, target: string, ids: string[]): boolean {
+  const pts = lanePts(model, node, target);
+  const off = ids.every((id) => isHeld(pts, id));
+  const remove: string[] = [], put: { id?: string; tick: number; v: number; sub: number }[] = [];
+  for (const id of ids) {
+    const n = nextOf(pts, id);
+    if (!n) continue;
+    if (off) {
+      if (!isHeld(pts, id)) continue;
+      remove.push(n.q.id);
+      // the points after it at that time move back up a step
+      for (const x of pts) if (x.tick === n.q.tick && x.sub > n.q.sub) put.push({ id: x.id, tick: x.tick, v: x.v, sub: x.sub - 1 });
+      continue;
+    }
+    if (isHeld(pts, id) || n.q.sub >= 3) continue;
+    // the points at the jump's time move one step later, so the new one comes first
+    for (const x of pts) if (x.tick === n.q.tick && x.sub >= n.q.sub) put.push({ id: x.id, tick: x.tick, v: x.v, sub: Math.min(3, x.sub + 1) });
+    put.push({ tick: n.q.tick, v: n.p.v, sub: n.q.sub });
+  }
+  return remove.length + put.length > 0 && model.editAuto(node, target, { remove, put });
+}

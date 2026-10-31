@@ -194,6 +194,12 @@ follow, add one line here in the same PR.
   selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
   members' `vcaOf`) applied in the engine. Both are made from the track menu,
   no keys (Cmd+G stays group tracks).
+- Bitwig recs (Leo 2026-10-31, "do recs"): typed Time/Value/Hold for
+  selected automation points in the Clip View (Hold is a jump made of
+  existing `sub` points, no engine change; no curvature); Pro Tools'
+  Automation Follows Edit, off by default and per person (localStorage
+  `togeda.autoFollows`, main.tsx `placeFollowing`); each insert's latency in
+  ms on its header line and card; −6 −1 +1 +6 dB clip gain buttons.
 - Presets (Leo 2026-10-29): racks and single plug-ins save to the person's
   account (db `presets`, settings at `preset/<user>/<hash>`) and load in any
   project as a copy, so collaborators hear them. Design A: a preset line

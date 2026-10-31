@@ -427,7 +427,10 @@ The dashed line in Clip View is the clip's gain, as in Pro Tools. Use it to
 even out a part before any plug-in, for example a loud word in a vocal.
 
 - **Drag the line** up or down to change the whole clip. The **Gain** field
-  does the same.
+  does the same, and the **−6**, **−1**, **+1** and **+6** buttons beside it
+  change it by that many dB.
+
+![The Gain field with its step buttons](images/clip-gain-steps.png)
 - **Click the line** to put a point on it, then **drag the point** to shape
   the line. The level goes straight from one point to the next, and holds the
   first and last points' levels before and after them.
@@ -534,6 +537,11 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 - The square turns a plug-in on and off: filled is on, an outline with a grey
   name is off. **Missing** or **Failed** in yellow means it isn't running for
   you.
+- A plug-in that delays the sound shows its latency at the end of its line,
+  such as **50.0 ms**, so you can see which insert makes the track late.
+  Togeda lines the track up with the others for you either way.
+
+![An insert with its latency](images/insert-latency.png)
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
   **Swap…**, **Show in Track View**, **Load Preset**, **Save as New Preset…**

@@ -309,6 +309,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e inserts-e2e "$R"
   run_e2e collections-e2e "$R"
   run_e2e automation-e2e "$R"
+  run_e2e bitwig-recs-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-e2e "$R"
   run_e2e picture-tools-e2e "$R"

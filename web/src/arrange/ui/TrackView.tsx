@@ -23,6 +23,7 @@ import { DRAG } from "../browser";
 import { collectionsOf, useCollections } from "../collections";
 import { collectionEntries, collectionKey, CollectionDots } from "./Collections";
 import { chainDrag, dropOnChain, PresetLine, useCardPresets, usePresetHost } from "./Presets";
+import { fmtLatency } from "../latency";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -731,7 +732,8 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
         {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
         {ok && !s.bypass && bridge.asleep.has(pk) ? <span className="text-xs text-text3 whitespace-nowrap" data-fx-cpu={s.key}>Asleep: silent</span>
-        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
+        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>{(status?.latency ?? 0) > 0 ? `${fmtLatency(status!.latency!)} · ` : ""}CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
+        : ok && !s.bypass && (status?.latency ?? 0) > 0 ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-latency={s.key}>Latency {fmtLatency(status!.latency!)}</span>
         : <span className="text-xs text-text3 min-w-0 [overflow-wrap:anywhere]">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
       </div>
       </>}

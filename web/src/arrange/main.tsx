@@ -38,7 +38,7 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
-import { AutoRecorder, targetName } from "./automation";
+import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
 import { MAX_MARKERS, WarpMap, type WarpMarker } from "./warpmap";
@@ -228,6 +228,7 @@ const freshState = (): LocalState => ({
   tempoSel: null,
   autoMode: new Map(),
   autoSel: null,
+  autoFollows: savedFollows(),
 });
 const st: LocalState = freshState();
 if (REVIEW) {
@@ -256,6 +257,7 @@ const newAutoEdit = () => createAutoEdit({
   model, st, rec: autoRec, rows: () => rows, view: () => view(), snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
   invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
   staticValue: staticAuto, heardValue: heardAuto,
+  follows: () => st.autoFollows, toggleFollows: () => toggleFollows(),
 });
 let autoEdit = newAutoEdit();
 // The tempo track (./tempoEdit.ts): tempo and signature changes.
@@ -282,7 +284,7 @@ const newPicEdit = () => createPictureEdit({
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
   moveClips: (moves, spot) => {
     const all = model.clips();
-    const place = () => model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; }));
+    const place = () => placeFollowing(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; }));
     if (!spot) { select(undo.step("Move Clip", place)); return; }
     undo.step("Spot Clip", () => { const ids = place(); model.setSpotted(ids); select(ids); });
   },
@@ -1515,6 +1517,7 @@ function viewChanged(what: { rows?: boolean; panels?: boolean } = {}) {
   if (what.panels) dirtyPanels = true;
   sceneLater();
 }
+let autoSelSeen = "";
 function invalidate(model = true) {
   sayRefused();
   if (model) { dirtyModel = true; dirtyEngine = true; dirtyLocal = true; }
@@ -1600,6 +1603,8 @@ function frame() {
   if (dirtyLayout) { dirtyLayout = false; layout.bump(); }
   if (dirtyView) { dirtyView = false; selTime.bump(); }
   if (dirtyPanels) { dirtyPanels = false; ui.bump(); }
+  const ak = st.autoSel?.ids.length ? `${st.autoSel.node}/${st.autoSel.target}/${st.autoSel.ids.join(",")}` : "";
+  if (ak !== autoSelSeen) { autoSelSeen = ak; ui.bump(); } // the Detail View shows the selected points
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
     engine.sync(model, media, localPlay(), st.liveVol, st.livePan, linkFor);
@@ -3030,7 +3035,7 @@ canvasEl.addEventListener("pointerup", () => {
   if (d.moved) {
     const moves = [...d.preview.entries()].map(([id, span]) => ({ id, span }));
     if (d.mode === "move") {
-      const placed = model.placeClips(moves, d.copy); // one commit, one undo step (CD-39)
+      const placed = placeFollowing(moves, d.copy); // one undo step (CD-39)
       st.selection = placed;
       sync.setPresence({ sel: placed });
     } else {
@@ -3954,7 +3959,7 @@ function nudge(dir: number) {
   const free = movable(sel);
   if (!free.length) return;
   const d = Math.max(-Math.min(...free.map((c) => c.span.s)), dir * step);
-  if (d) select([...model.placeClips(free.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + d } }))), ...sel.filter((c) => c.lock).map((c) => c.id)]);
+  if (d) select([...placeFollowing(free.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + d } }))), ...sel.filter((c) => c.lock).map((c) => c.id)]);
 }
 function selectTrackBy(dir: number) {
   const order = model.tracks().map((t) => t.id);
@@ -4105,7 +4110,54 @@ function moveClipsBy(sel: Clip[], d: number) {
   sel = movable(sel);
   if (!sel.length) return;
   d = Math.max(d, -Math.min(...sel.map((c) => c.span.s)));
-  if (d && canEdit()) select(model.placeClips(sel.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + d } }))));
+  if (d && canEdit()) select(placeFollowing(sel.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + d } }))));
+}
+/**
+ * Pro Tools' Automation Follows Edit (Leo 2026-10-31, rec 2 of the Bitwig
+ * page): with it on, moving clips takes the volume and pan automation under
+ * them along, to the new time and track; a copy copies it. The line where
+ * they were joins its neighbours, and the line around where they land is
+ * kept (edge points). Off by default: automation stays on the timeline
+ * (Leo 2026-10-26). Mine only, as Snap.
+ */
+function placeFollowing(moves: { id: string; span: Span }[], copy = false): string[] {
+  if (!st.autoFollows) return model.placeClips(moves, copy);
+  const name = copy ? (moves.length > 1 ? "Copy Clips" : "Copy Clip") : moves.length > 1 ? "Move Clips" : "Move Clip";
+  return undo.step(name, () => {
+    // What each lane had before anything moved, so clips moved together don't pick up each other's automation.
+    type Part = { node: string; target: AutoTarget; to: string; s: number; e: number; dt: number; pts: { tick: number; v: number }[] };
+    const parts: Part[] = [];
+    for (const m of moves) {
+      const c = model.clipById(m.id);
+      if (!c || c.lane) continue;
+      const s = c.span.s, e = s + model.lengthTicks(c), dt = m.span.s - s;
+      if (!dt && m.span.t === c.span.t) continue;
+      for (const target of TARGETS) {
+        const pts = lanePts(model, c.span.t, target);
+        if (!pts.length || (target === "pan" && model.track(m.span.t)?.vca)) continue;
+        parts.push({ node: c.span.t, target, to: m.span.t, s, e, dt, pts: [{ tick: s, v: autoValueAt(pts, target, s) },
+          ...pts.filter((p) => p.tick > s && p.tick < e).map((p) => ({ tick: p.tick, v: p.v })), { tick: e, v: autoValueAt(pts, target, e) }] });
+      }
+    }
+    const placed = model.placeClips(moves, copy);
+    if (!copy) for (const p of parts) replaceRange(model, p.node, p.target, p.s, p.e, [], true, staticAuto(p.node, p.target));
+    for (const p of parts) {
+      const s = Math.max(0, p.s + p.dt);
+      replaceRange(model, p.to, p.target, s, s + (p.e - p.s), p.pts.map((q) => ({ tick: Math.max(0, q.tick + p.dt), v: q.v })), true, staticAuto(p.to, p.target));
+    }
+    return placed;
+  });
+}
+// A literal, not a const: freshState() reads it before this part of the module runs.
+function savedFollows(): boolean {
+  try { return localStorage.getItem("togeda.autoFollows") === "1"; } catch { return false; }
+}
+function toggleFollows() {
+  st.autoFollows = !st.autoFollows;
+  try { localStorage.setItem("togeda.autoFollows", st.autoFollows ? "1" : "0"); } catch { /* private window: lasts until reload */ }
+  toast(st.autoFollows ? "Automation Follows Edit is on: moving clips takes their volume and pan automation along."
+    : "Automation Follows Edit is off: automation stays on the timeline when clips move.");
+  ui.bump();
 }
 /** Pro Tools' Spot (Option+P): the selected clips move to a typed start; with a picture, to a timecode. */
 async function spot() {
@@ -4201,7 +4253,7 @@ function quantizeStarts() {
   const grid = (t: number) => (snapTicks() ? snap(t) : Math.max(0, Math.round(t / model.beatTicksAt(t)) * model.beatTicksAt(t)));
   const moves = sel.flatMap((c) => { const s = grid(c.span.s); return s !== c.span.s ? [{ id: c.id, span: { ...c.span, s } }] : []; });
   if (!moves.length) { toast("The clips already start on the grid."); return; }
-  select([...model.placeClips(moves), ...sel.filter((c) => !moves.some((m) => m.id === c.id)).map((c) => c.id)]);
+  select([...placeFollowing(moves), ...sel.filter((c) => !moves.some((m) => m.id === c.id)).map((c) => c.id)]);
   toast(`Moved ${plural(moves.length, "clip start")} to the ${snapTicks() ? "grid" : "nearest beat"}.`);
 }
 /** Ardour's Normalize: clip gain so each clip (or the loudest of them) peaks at a target. One undo step. */
@@ -4901,6 +4953,7 @@ commands.push(
   { id: "go-section", label: "Go to Section 1 to 9", group: "Transport", keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], keyText: "1 to 9",
     run: () => { const m = model.markers()[Number(lastKey.slice(-1)) - 1]; if (m) locate(m.tick); }, viewer: true },
   { id: "automation", label: "Show or Hide Automation", group: "View", keys: ["A"], run: () => ctx.act.toggleAuto(), viewer: true },
+  { id: "auto-follows", label: "Automation Follows Edit", group: "Edit", keys: [], run: () => toggleFollows() },
   { id: "tempo-track", label: "Show or Hide Tempo Track", group: "View", keys: [], run: () => tempoEdit.toggle(), viewer: true },
   { id: "write-sel", label: "Write Current Value to Selection", group: "Edit", keys: [], run: () => { autoEdit.writeToSelection(); },
     enabled: () => !!st.autoSel && st.autoSel.e > st.autoSel.s },
