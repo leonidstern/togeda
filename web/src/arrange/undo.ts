@@ -110,6 +110,11 @@ export class Undo {
   private touched = new Map<string, number>();
   /** While a quick undo or redo runs: the step whose values its own writes update. */
   private tracking: Meta | null = null;
+  /** When the open step began (performance.now()), and the step count then. */
+  private openAt = 0;
+  private seqOpen = 0;
+  /** Each outermost step as it closes: its name, the root containers it wrote (none: it changed nothing) and how long it took. The feedback trace listens. */
+  onStep: ((s: { name: string | null; roots: string[]; ms: number }) => void) | null = null;
 
   constructor(private doc: LoroDoc, private um: UndoManager, private peerName: (peer: string) => string | null = () => null,
     private selection: () => unknown = () => null) {
@@ -228,6 +233,8 @@ export class Undo {
     // came in (main.tsx media.onAdded) belongs to the step that places it.
     this.name = name;
     this.openId = null;
+    this.openAt = performance.now();
+    this.seqOpen = this.seq;
     this.selOpen = this.selection();
     this.um.groupStart();
   }
@@ -237,6 +244,12 @@ export class Undo {
     this.um.groupEnd();
     // A step with no commit of its own can still be named by one made in it.
     if (this.openId !== null) this.metas.get(this.openId)!.name ??= this.name;
+    if (this.onStep) {
+      // Writes still pending at the end make their step in the commit above, outside openId.
+      const id = this.openId ?? (this.seq > this.seqOpen ? this.seq : null);
+      const meta = id !== null ? this.metas.get(id) : undefined;
+      try { this.onStep({ name: meta?.name ?? this.name, roots: meta ? [...meta.roots] : [], ms: performance.now() - this.openAt }); } catch { /* a listener mustn't break Undo */ }
+    }
     this.name = null;
     this.openId = null;
   }

@@ -6,7 +6,9 @@
 // 2026-10-28, "complete feedback as a tasks"). Togeda sends no
 // emails yet, so the page says to write to people yourself. Nothing in the
 // app links here (Leo 2026-10-28: "just give me a link"): admins open
-// studio.togeda.app/waitlist.
+// studio.togeda.app/waitlist. Each item can unfold what the person was
+// doing when they sent it (issue #218), and says when other reports share
+// its fingerprint (the same problem).
 
 import "../theme.css";
 import { useEffect, useState } from "react";
@@ -17,9 +19,41 @@ import { feedbackReply, meReply, waitlistReply } from "../replies";
 import { AskHost, askConfirm } from "../ui/ask";
 import { Checkbox, cx, fieldClass, Push } from "../ui/kit";
 
-type Note = { id: number; at: number; body: string; name: string; email: string; project: string | null; doneAt: number | null };
+type Note = { id: number; at: number; body: string; name: string; email: string; project: string | null; doneAt: number | null;
+  context: Record<string, unknown> | null; fingerprint: string | null; same: number };
+
+const lines = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const mono = "m-0 max-h-[260px] overflow-auto rounded-2 bg-lane px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text";
+
+/** What they were doing when they sent it (web/src/trace/trace.ts, issue #218): folded under the item. */
+function Context({ c }: { c: Record<string, unknown> }) {
+  const [session, setSession] = useState(false);
+  const env = (c.env ?? {}) as Record<string, unknown>;
+  const s = c.session as { from?: number; to?: number; events?: number; lines?: unknown } | undefined;
+  const flags = lines(c.flags), events = lines(c.events);
+  const h = "m-0 text-xs font-medium text-text2";
+  return (
+    <div className="flex flex-col gap-2 mt-1" data-context="">
+      <span className="text-sm text-text2">Togeda {String(c.build ?? "?")} · {String(env.browser ?? "?")} · {String(env.os ?? "?")} · {String(env.screen ?? "")}{env.memoryGB ? ` · ${String(env.memoryGB)} GB` : ""}</span>
+      {flags.length > 0 && (<><h4 className={h}>Look here first</h4><pre className={cx(mono, "text-red")} data-flags="">{flags.join("\n")}</pre></>)}
+      <h4 className={h}>Where they were</h4>
+      <pre className={mono}>{JSON.stringify(c.state ?? {}, null, 1)}</pre>
+      <h4 className={h}>What they did last</h4>
+      <pre className={mono} data-events="">{events.join("\n") || "Nothing yet."}</pre>
+      {(c.pointer as { now?: string } | undefined)?.now && <span className="text-sm text-text2">Pointer over: {String((c.pointer as { now: string }).now)}</span>}
+      {s && (
+        <div className="flex flex-col gap-2">
+          <div><Push small onPress={() => setSession(!session)}>{session ? "Hide Their Session" : `Show Their Session (${s.events ?? 0} events)`}</Push></div>
+          {session && <pre className={mono} data-session="">{lines(s.lines).join("\n")}</pre>}
+        </div>
+      )}
+      {c.names != null && (<><h4 className={h}>Names</h4><pre className={mono}>{JSON.stringify(c.names, null, 1)}</pre></>)}
+    </div>
+  );
+}
 
 function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
+  const [open, setOpen] = useState(false);
   return (
     <li className={cx("py-2.5 border-b border-line flex gap-3 items-start", n.doneAt != null && "text-text2")} data-feedback={n.id}>
       <span className="flex-1 min-w-0 flex flex-col gap-1">
@@ -28,6 +62,13 @@ function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
           {n.doneAt != null ? `. Done ${ago(n.doneAt)}` : ""}
         </span>
         <p className="m-0 whitespace-pre-wrap break-words">{n.body}</p>
+        {(n.same > 1 || n.context) && (
+          <span className="flex flex-wrap items-center gap-2">
+            {n.same > 1 && <span className="text-sm text-text2" data-same={n.same}>Same problem in {n.same - 1} other {n.same === 2 ? "report" : "reports"} ({n.fingerprint})</span>}
+            {n.context && <Push small onPress={() => setOpen(!open)}>{open ? "Hide What They Did" : "Show What They Did"}</Push>}
+          </span>
+        )}
+        {open && n.context && <Context c={n.context} />}
       </span>
       <Checkbox className="flex-none mt-0.5" isSelected={n.doneAt != null} onChange={onDone} data-done-box="">Done</Checkbox>
     </li>

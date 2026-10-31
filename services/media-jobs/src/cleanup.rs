@@ -7,6 +7,8 @@
 //!   files. Refs are per project and trashed projects keep theirs, so a file
 //!   another project uses always stays.
 //! - Staged uploads that never verified are deleted once they expire (7 days).
+//! - Feedback context (what someone was doing when they sent feedback, issue
+//!   #218) is emptied 180 days after it came; the feedback itself stays.
 //!
 //! Every step re-checks its condition under a row lock and deletes the files
 //! before committing, so a failed delete is retried the next day and a
@@ -28,6 +30,7 @@ pub struct Counts {
     pub projects: usize,
     pub blobs: usize,
     pub uploads: usize,
+    pub contexts: usize,
 }
 
 #[derive(Deserialize)]
@@ -69,7 +72,19 @@ impl Jobs {
             projects: self.purge_projects().await?,
             blobs: self.purge_blobs().await?,
             uploads: self.purge_uploads().await?,
+            contexts: self.forget_contexts().await?,
         })
+    }
+
+    async fn forget_contexts(&self) -> Result<usize, String> {
+        let r = sqlx::query(
+            "update feedback set context = null, context_expires_at = null
+             where context is not null and context_expires_at < now()",
+        )
+        .execute(&self.db)
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(r.rows_affected() as usize)
     }
 
     async fn purge_projects(&self) -> Result<usize, String> {

@@ -1,7 +1,9 @@
 // The waitlist end to end (services/api/src/waitlist.rs): the signed-out home
 // page (Continue with Google only), the gate on new projects, "You're on the
 // waitlist", invites letting people in, the admins' Waitlist page, and Send
-// Feedback in the info bar (needs the relay on :8080 for the arranger). Starts and kills its own api on
+// Feedback in the info bar with what's sent with it (the feedback trace,
+// issue #218: a session kept over a reload, the stored context, Show What
+// They Did) (needs the relay on :8080 for the arranger). Starts and kills its own api on
 // :8091 with the waitlist on and anna as admin; the page's own api (the CI
 // one, waitlist off) is swapped for it where a test needs the gate.
 // Usage: API_BIN=../services/target/debug/api DATABASE_URL=... \
@@ -121,20 +123,47 @@ try {
   await R.keyboard.press("Escape");
   await R.locator("#shortcuts").waitFor({ state: "detached" });
   if (SHOTS) await R.screenshot({ path: `${SHOTS}/infobar.png`, clip: { x: 760, y: 820, width: 680, height: 40 } });
+  // The feedback trace (issue #218): a command from a key, then a reload; the
+  // session before the reload stays in this browser's store.
+  await R.keyboard.press("Meta+Slash");
+  await R.locator("#shortcuts").waitFor();
+  await R.keyboard.press("Escape");
+  await R.locator("#shortcuts").waitFor({ state: "detached" });
+  await R.waitForTimeout(2500); // the store writes every 2 s
+  await R.reload();
+  await R.waitForFunction(() => window.__arrange?.status().joined, null, { timeout: 30000 });
   await R.click("#send-feedback");
   ok("Send stays off until there are words", await R.locator("#feedback [data-send]").isDisabled());
+  ok("What's sent: where you are ticked, session and names not",
+    await R.locator("#feedback-where").isChecked() && !(await R.locator("#feedback-session").isChecked()) && !(await R.locator("#feedback-names").isChecked()));
   await R.fill("#feedback-body", "I'd like MIDI tracks, and a way to export only the selected section.");
   if (SHOTS) await R.locator("#feedback").screenshot({ path: `${SHOTS}/feedback.png` });
   await R.fill("#feedback-body", `I'd like MIDI tracks. ${run}`);
+  await R.getByText("Include my last session").click();
+  await R.locator("#feedback-session-pick").click();
+  await R.locator("[role=option]").nth(1).click(); // the session before the reload
+  await R.click("#feedback-show");
+  const shown = await R.locator("#feedback-preview").textContent();
+  ok("the session before the reload has the key command", /cmd shortcuts key \d+w view/.test(shown), shown.slice(0, 200));
+  ok("no names unless ticked", !shown.includes("Waitlist test") && !shown.includes("anna"));
   await R.click("#feedback [data-send]");
   await R.waitForSelector("#feedback [data-done]");
   ok("feedback sent", /Thank you/.test(await R.locator("#feedback-msg").textContent()));
+  const stored = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(run));
+  ok("the stored context has where they were and their last actions",
+    stored?.context?.state?.view === "arrange" && stored.context.events.some((l) => / open /.test(l)) && stored.context.build !== undefined,
+    JSON.stringify(stored?.context?.events ?? []).slice(0, 200));
+  ok("the stored context has the earlier session", stored?.context?.session?.lines.some((l) => /cmd shortcuts key/.test(l)));
+  ok("a context too big is refused", (await call("anna", "/v1/feedback", "POST", { body: "x", context: { pad: "x".repeat(200 * 1024) } })).status === 413);
+  ok("a context must be an object", (await call("anna", "/v1/feedback", "POST", { body: "x", context: [1] })).status === 400);
   ok("empty feedback is refused", (await call("anna", "/v1/feedback", "POST", { body: " " })).status === 400);
   ok("feedback: admins only", (await call(dora, "/v1/feedback")).status === 403);
   await W.reload();
   await W.waitForSelector("#feedback li");
   const note = W.locator("#feedback li", { hasText: run });
   ok("Waitlist page shows the feedback, who and where", /anna.*Waitlist test[\s\S]*MIDI tracks/.test(await note.textContent()));
+  await note.getByText("Show What They Did").click();
+  ok("Show What They Did unfolds their last actions", /cmd|open/.test(await note.locator("[data-events]").textContent()));
   // Feedback as tasks: Done moves an item to Done, and unticking brings it back.
   const id = await note.getAttribute("data-feedback");
   ok("feedback: only admins mark it done", (await call(dora, "/v1/feedback/done", "POST", { id: Number(id), done: true })).status === 403);

@@ -66,6 +66,7 @@ import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
+import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
@@ -144,8 +145,20 @@ let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
 let model = new Model(doc, sync.user);
 // Undo and Redo: named steps, and collaborators' newer values spared (./undo.ts).
-const newUndo = () => new Undo(doc, sync.undo, (peer) => (sync.presence.get(peer) as Presence | undefined)?.user || null, // presence carries display names
-  (): PastSel => ({ selection: st.selection, range: st.range })); // each step keeps the selection (Ardour)
+const newUndo = () => {
+  const u = new Undo(doc, sync.undo, (peer) => (sync.presence.get(peer) as Presence | undefined)?.user || null, // presence carries display names
+    (): PastSel => ({ selection: st.selection, range: st.range })); // each step keeps the selection (Ardour)
+  // Steps go in the feedback trace; a command's own step goes on its cmd line instead (cmdRun, under "Commands").
+  u.onStep = (x) => {
+    if (cmdRun) { cmdRun.w = x.roots.length; return; }
+    trace.event("step", { name: x.name ?? "", w: x.roots.length, ms: Math.round(x.ms) });
+  };
+  return u;
+};
+/** The command running now, for its cmd line in the feedback trace: the parts of the project its step wrote. */
+let cmdRun: { w: number } | null = null;
+/** Where the next command run comes from: the key handler and act.command say; menus and buttons are the rest. */
+let cmdFrom: "key" | "menu" | "panel" = "menu";
 let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
@@ -171,6 +184,10 @@ const engine = new Engine();
 const bridge = new BridgeClient();
 /** Dropouts heard while playing, with where and why (./dropouts.ts): the Audio menu and the ruler show them. */
 const drops = new DropoutLog();
+{ // each dropout goes in the feedback trace too
+  const add = drops.add.bind(drops);
+  drops.add = (d, now) => { trace.event("dropout", { cause: d.cause, track: d.track, n: d.n }); add(d, now); };
+}
 const linkDrops = new LinkDropWatch();
 
 // ---------- Local state (PUX 1.1: never shared) ----------
@@ -1589,6 +1606,8 @@ function afterFrame() {
   if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
   pic.findCuts(canEdit() && !version);
 }
+/** Playing or not, as last put in the feedback trace. */
+let tracedPlay = false;
 function frame() {
   frameQueued = false;
   if (!canvas) return;
@@ -1627,6 +1646,7 @@ function frame() {
     engine.sync(model, media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
+  if (playing !== tracedPlay) { tracedPlay = playing; trace.event("play", { to: playing ? "start" : "stop" }); }
   const ph = playheadTick(), heard = playing ? heardTick() : ph;
   frameLaunches(playing);
   if (!playing) engine.parked(model.ticksToFrames(st.stopTick));
@@ -1853,6 +1873,16 @@ let switched = false;                    // another project opened in this page 
 /** Listens to the project's sync and media (again for each project opened here). */
 function wireProject() {
   sync.onBlob((json) => pipe.onBlobFrame(json));
+  // The feedback trace (../traced.ts): this project's session in this browser,
+  // and the save connection's trouble (not each Saving… and Saved).
+  traceProject(project);
+  let syncSeen = "saved";
+  sync.onChange((w) => {
+    if (!w.status) return;
+    const s = sync.statusState(), quiet = (x: string) => x === "saved" || x === "online";
+    if (s !== syncSeen && !(quiet(s) && quiet(syncSeen))) trace.event("sync", { state: s, why: s === "problem" ? sync.statusText() : undefined });
+    syncSeen = s;
+  });
   sync.onChange(() => {
     if (arrived || version || REVIEW || !sync.joined() || !model.masterId()) return;
     arrived = true;
@@ -1900,6 +1930,62 @@ function wireProject() {
   });
 }
 wireProject();
+
+// ---------- Feedback trace (issue #218; ../trace/, ../traced.ts) ----------
+// Where the person is, read only when Send Feedback makes a bundle: ids,
+// counts and positions in bars, no names. Names go only when they tick
+// "Include names"; otherwise free text (toasts, the info bar's words) has
+// them swapped for ids.
+
+trace.state(() => {
+  const range = st.range;
+  return {
+    view: st.view, detail: st.detailHidden ? "hidden" : st.fx ? "track" : "clip", project, version: version ?? null, review: !!REVIEW,
+    role: collab?.info?.role ?? null, canEdit: canEdit(), save: sync.statusState(),
+    selection: { clips: st.selection.length, clipIds: st.selection.slice(0, 20), track: st.selectedTrack, tracks: st.trackSel.slice(0, 20),
+      range: range ? { from: model.barsText(range.s), to: model.barsText(range.e), tracks: range.tracks.length } : null,
+      automation: st.autoSel ? { node: st.autoSel.node, points: st.autoSel.ids.length } : null },
+    playhead: model.barsText(playheadTick()), playing: engine.playing(),
+    loop: st.loop.on ? { from: model.barsText(st.loop.s), to: model.barsText(st.loop.e) } : null,
+    tracks: model.tracks().length, clips: model.clips().length, hiddenTracks: st.hidden.size,
+    bpm: model.bpm(), tempoMap: model.tempoMap().points.length > 0 || model.tempoMap().sigs.length > 0, picture: !!model.video(),
+    bridge: { state: bridge.state, version: bridge.version || null, safe: bridge.safe, plugins: [...bridge.chains.values()].reduce((n, c) => n + c.slots.length, 0) },
+    engine: { ready: engine.ready, started: engine.started }, dropouts: drops.total(),
+    people: others().length, keySet, snap: st.snap, nudge: st.nudge, clock: st.clock, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
+  };
+});
+trace.pointer(() => info.text());
+info.sig.subscribe(() => trace.pointed(info.text()));
+/** The names in this song (project, tracks, clips, people), longest first, as one search; made at most every 2 s. */
+let namesSeen: { at: number; re: RegExp | null; to: Map<string, string> } = { at: 0, re: null, to: new Map() };
+function songNames() {
+  if (Date.now() - namesSeen.at < 2000) return namesSeen;
+  const to = new Map<string, string>([[projectName(), "<project>"]]);
+  for (const t of model.tracks()) if (t.name) to.set(t.name, `<track ${t.id}>`);
+  for (const c of model.clips()) if (c.name && !to.has(c.name)) to.set(c.name, `<clip ${c.id}>`);
+  for (const [, p] of others()) if (p.user) to.set(p.user, "<person>");
+  for (const p of collab?.info?.people ?? []) if (p.name) to.set(p.name, "<person>");
+  const names = [...to.keys()].filter((n) => n.trim().length >= 2).sort((a, b) => b.length - a.length);
+  const re = names.length ? new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
+  namesSeen = { at: Date.now(), re, to };
+  return namesSeen;
+}
+trace.redact((text) => { const { re, to } = songNames(); return re ? text.replace(re, (m) => to.get(m) ?? m) : text; });
+trace.names(() => {
+  const out: Record<string, string> = { project: projectName() };
+  for (const t of model.tracks()) out[t.id] = t.name;
+  for (const id of st.selection.slice(0, 20)) { const c = model.clip(id.split("@")[0]); const n = c?.get("name"); if (typeof n === "string") out[id] = n; }
+  return out;
+});
+// What's on screen: the view, Detail View, the browser panel, automation, a right-click menu.
+const viewOf = (): Record<string, string> => ({ view: st.view, detail: st.detailHidden ? "hidden" : st.fx ? "track" : "clip",
+  browser: st.sidebar ? "open" : "closed", automation: st.autoShow ? "shown" : "hidden", menu: st.menu ? "open" : "closed" });
+let viewSeen = viewOf();
+ui.subscribe(() => {
+  const v = viewOf();
+  for (const k of Object.keys(v)) if (v[k] !== viewSeen[k]) trace.event("view", { what: k, to: v[k] });
+  viewSeen = v;
+});
 // Join the room as soon as something listens: the relay's catch-up downloads while the page builds and signs in to comments.
 sync.connect();
 // The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
@@ -2060,7 +2146,7 @@ function applyLoop() {
 // ---------- Scratch recording (MVP: one mono take over playback, PUX takes) ----------
 
 let recorder: ScratchRecorder | null = null;
-function toast(text: string) { toastListeners.forEach((f) => f(text)); }
+function toast(text: string) { trace.event("toast", { text }); toastListeners.forEach((f) => f(text)); }
 catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole, except long files, which stream from disk (./streamer.ts).
@@ -2304,7 +2390,11 @@ function undoRedo(what: "Undo" | "Redo") {
   jumping?.();
   // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
   if (!(what === "Undo" ? undo.canUndo() : undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
-  runUndo(what, () => { const d = what === "Undo" ? undo.undo() : undo.redo(); return d ? [d] : []; }, () => { if (what === "Undo") undo.redo(); else undo.undo(); });
+  runUndo(what, () => {
+    const d = what === "Undo" ? undo.undo() : undo.redo();
+    if (d) trace.event(what === "Undo" ? "undo" : "redo", { name: d.name ?? "", kept: d.kept || undefined });
+    return d ? [d] : [];
+  }, () => { if (what === "Undo") undo.redo(); else undo.undo(); });
 }
 /** A click in the Undo History list: back (or forward) to just after step `id`, or to the start with null. */
 function undoTo(id: number | null) {
@@ -3466,6 +3556,7 @@ function sayRefused() {
   const r = model.refused;
   if (!r) return;
   model.refused = null;
+  trace.event("refused", { track: r.id });
   const text = `${r.track} is protected by ${r.by}: no edits on it until it's unprotected.`;
   if (text === refused.text && Date.now() - refused.at < 1000) return;
   refused = { text, at: Date.now() };
@@ -5197,6 +5288,21 @@ for (const c of commands) {
   const run = c.run, name = c.step ?? (/ or |\/|…$/.test(c.label) ? null : c.label);
   c.run = () => undo.step(name, run);
 }
+// Every command run goes in the feedback trace (../traced.ts): which, from
+// where, and how many parts of the project its step wrote (0: nothing).
+for (const c of commands) {
+  const run = c.run;
+  c.run = () => {
+    const from = cmdFrom, at = Date.now(), outer = cmdRun, mine = { w: -1 };
+    cmdFrom = "menu";
+    cmdRun = mine;
+    let r: unknown;
+    try { r = (run as () => unknown)(); } finally {
+      cmdRun = outer;
+      trace.event("cmd", { id: c.id, from, w: mine.w < 0 ? undefined : mine.w, view: !!c.viewer, async: r instanceof Promise }, at);
+    }
+  };
+}
 
 // The Live key set (Leo 2026-10-28, chosen in the shortcut sheet): Live's
 // keys where they differ from Pro Tools'; every other command keeps its keys.
@@ -5528,8 +5634,9 @@ addEventListener("keydown", (ev) => {
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) { if (!tab) ev.preventDefault(); return; }
   ev.preventDefault();
   if (dragging()) return; // no undo or edits in the middle of a drag (N4)
-  if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
+  if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) { trace.event("cmd", { id: c.id, from: "key", off: true }); return; }
   if (REVIEW && !REVIEW_KEYS.has(c.id)) return;
+  cmdFrom = "key";
   c.run();
 });
 
@@ -6676,10 +6783,24 @@ bridge.onParam = (track, key, id, v) => {
   if (rack === st.macroMap.rack) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
 };
 let lastBridge = "";
+/** Togeda Bridge's state and each plug-in's, as last put in the feedback trace. */
+let tracedBridge = "";
+const tracedSlots = new Map<string, string>();
+function traceBridge() {
+  if (bridge.state !== tracedBridge) { tracedBridge = bridge.state; trace.event("bridge", { state: bridge.state, version: bridge.version || undefined }); }
+  for (const [track, c] of bridge.chains) {
+    for (const x of c.slots) {
+      const k = `${track}|${x.key}`, was = tracedSlots.get(k);
+      if (was === x.status) continue;
+      if (was !== undefined || x.status !== "ok") trace.event("plugin", { track, key: x.key, status: x.status });
+      tracedSlots.set(k, x.status);
+    }
+  }
+}
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.
   const now = `${bridge.state}|${[...bridge.chains.values()].map((c) => c.slots.map((s) => s.status).join()).join()}`;
-  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(model, project, projectName()); }
+  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(model, project, projectName()); traceBridge(); }
   ui.bump();
   invalidate(false);
 };
@@ -6735,7 +6856,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
   /** Tests: scrolls a track's row into view, out from behind a pinned Main. */
   revealTrack: (id: string) => reveal(id, null),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
-  command: (id: string) => commands.find((c) => c.id === id)?.run(),
+  command: (id: string) => { const c = commands.find((x) => x.id === id); if (c) { cmdFrom = "panel"; c.run(); } },
   rulerH: RULER_H,
   /** Tests: the play strip's hold before a new loop draws (ms), so a slow runner's quick drag stays quick. */
   loopHold: (ms: number) => { loopHold = ms; },

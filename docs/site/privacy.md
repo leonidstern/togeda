@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 28 October 2026
+Last updated 31 October 2026
 
 This policy covers the Togeda studio at https://studio.togeda.app, this site
 (https://togeda.app, including the user guide), the Togeda Bridge app for Mac
@@ -31,6 +31,15 @@ address and when you joined, only to let you in later.
 
 When you send feedback from a project we keep what you wrote with your
 account and the project you were in, to improve Togeda.
+
+Unless you untick it, your feedback also carries what you were doing: your
+view and selection, your last actions in the project (as commands, ids and
+error messages) and your browser, operating system and screen size. Your last
+session in the project and the names of tracks, clips and people go only
+when you tick them. No audio, pictures of your screen or text you typed are
+included. While you work, your browser keeps a record of your sessions in
+each project for 7 days; it stays on your computer and is sent only with
+feedback you choose to send.
 
 ### Your projects
 
@@ -116,7 +125,9 @@ device's IP address.
 - **Invites**: expire after 14 days.
 - **Waitlist**: until you are let in and for as long as you have access, or
   until you ask us to remove you.
-- **Feedback**: until you ask us to delete it, or with your account.
+- **Feedback**: until you ask us to delete it, or with your account. What
+  you were doing when you sent it is deleted after 180 days, or with your
+  account.
 - **Server logs**: only as long as needed for security and troubleshooting.
 
 ## Your rights

@@ -9,6 +9,7 @@ import {
   type ButtonProps, type CheckboxProps, type RadioGroupProps, type RadioProps, type ToggleButtonProps,
 } from "react-aria-components";
 import { Icon } from "./Icon";
+import { trace } from "../traced";
 
 // Focus rings show only after Tab or an arrow key, until the next click or
 // tap (theme.css, html[data-kbd]).
@@ -116,6 +117,13 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
   /** At the bottom right with the page undimmed, for a sheet whose result shows on the timeline (Quantize Audio's preview). */
   side?: boolean;
 }) {
+  // Dialogs opening and closing go in the feedback trace (../traced.ts), by id.
+  const was = useRef(false);
+  useEffect(() => {
+    if (isOpen === was.current) return;
+    was.current = isOpen;
+    trace.event("sheet", { id: id ?? label, open: isOpen });
+  }, [isOpen, id, label]);
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={dismissable}
       className={cx("fixed inset-0 z-40 grid", side ? "place-items-end p-3 pb-12" : "place-items-center bg-black/45")}>

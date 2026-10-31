@@ -130,6 +130,9 @@ jobs:
       - name: Dropout log (lines, counts per Play)
         run: node scripts/dropouts-test.mjs
         working-directory: web
+      - name: Feedback trace (lines, flags, compaction, fingerprint)
+        run: node scripts/trace-test.mjs
+        working-directory: web
       - name: Streaming from disk (which pages are read first)
         run: node scripts/streamer-test.mjs
         working-directory: web

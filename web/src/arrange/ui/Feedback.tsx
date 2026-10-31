@@ -6,12 +6,20 @@
 // doesn't see the button. Next to it, a keyboard button opens Keyboard
 // Shortcuts (Leo 2026-10-28), and before them MIDI Map Mode. They name
 // themselves in the info bar.
+//
+// With the words goes what the person was doing (issue #218, "What's sent
+// with it"): a bundle of the feedback trace (../../trace/, ../../traced.ts),
+// made only at Send, with their consent ticked in the sheet. "Show What's
+// Sent" shows exactly that bundle.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { api, ApiError } from "../../account";
 import { Icon } from "../../ui/Icon";
-import { cx, fieldClass, Push, Sheet, sheetBody, sheetH2 } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "../../ui/kit";
+import { lengthText, type SessionInfo } from "../../trace/browser";
+import type { Bundle } from "../../trace/trace";
+import { sessionStore, trace } from "../../traced";
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
 
@@ -35,27 +43,66 @@ export function MidiButton() {
   );
 }
 
+/** "Today 13:02", "Tue 09:40": when a session in the picker began. */
+function whenText(t: number): string {
+  const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return today ? `Today ${hm}` : `${d.toLocaleDateString([], { weekday: "short" })} ${hm}`;
+}
+
 export function FeedbackButton() {
   const { collab, projectId } = useApp();
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ text: "", err: false });
+  // What's sent with it (issue #218): where you are and what you just did
+  // (ticked), your last session and names (not ticked). Nothing leaves the
+  // browser before Send.
+  const [where, setWhere] = useState(true);
+  const [withSession, setWithSession] = useState(false);
+  const [names, setNames] = useState(false);
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [pick, setPick] = useState("");
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    void sessionStore()?.sessions().then((list) => { setSessions(list); setPick((p) => (list.some((x) => x.id === p) ? p : list[0]?.id ?? "")); });
+  }, [open]);
   if (!collab()?.signed) return null;
   const sent = Boolean(msg.text) && !msg.err;
-  const close = (o: boolean) => { setOpen(o); if (!o && sent) { setBody(""); setMsg({ text: "", err: false }); } };
+  const close = (o: boolean) => {
+    setOpen(o);
+    if (!o) setShown(null);
+    if (!o && sent) { setBody(""); setMsg({ text: "", err: false }); setWithSession(false); setNames(false); setWhere(true); }
+  };
+  const chosen = sessions.find((x) => x.id === pick) ?? sessions[0];
+  /** The context as it will be sent, or null without consent. */
+  const context = async (): Promise<Bundle | null> => {
+    if (!where) return null;
+    const evs = withSession && chosen ? await sessionStore()?.events(chosen.id) ?? [] : [];
+    return trace.bundle({ names, session: evs.length && chosen ? { from: chosen.from, to: chosen.to, events: evs } : null });
+  };
+  const show = async () => {
+    if (shown !== null) { setShown(null); return; }
+    const c = await context();
+    setShown(c ? JSON.stringify(c, null, 1) : "Only your words are sent.");
+  };
   const send = async () => {
     setBusy(true);
     try {
-      await api("/v1/feedback", { method: "POST", body: { body: body.trim(), project: projectId() } });
+      await api("/v1/feedback", { method: "POST", body: { body: body.trim(), project: projectId(), context: await context() } });
       setMsg({ text: "Thank you! Your feedback was sent to the Togeda team.", err: false });
+      setShown(null);
     } catch (e) {
-      setMsg({ err: true, text: e instanceof ApiError && e.status === 429
-        ? "You've sent a lot of feedback today. Try again tomorrow."
+      const status = e instanceof ApiError ? e.status : 0;
+      setMsg({ err: true, text: status === 429 ? "You've sent a lot of feedback today. Try again tomorrow."
+        : status === 413 ? "That's too much to send at once. Untick Include my last session, then press Send again."
         : "Couldn't send your feedback. Check your connection and try again." });
     }
     setBusy(false);
   };
+  const note = "pl-[22px] -mt-1.5 text-sm text-text2";
   return (
     <>
       <Button id="send-feedback" aria-label="Send Feedback" data-info="Send Feedback: tell the Togeda team which features you'd like and what should work better."
@@ -66,6 +113,32 @@ export function FeedbackButton() {
           <p className="m-0 text-text2">Togeda is in beta. Which features would you like, and what should work better?</p>
           <textarea id="feedback-body" rows={6} maxLength={4000} placeholder="I'd like…" aria-label="Your feedback" value={body} disabled={sent}
             onChange={(e) => setBody(e.target.value)} className={cx(fieldClass.replace("h-ctl ", ""), "w-full resize-none px-2 py-1.5 leading-[1.35]")} />
+          {!sent && (
+            <div className="flex flex-col gap-2" id="feedback-sent-with">
+              <h3 className={sheetH3}>What's sent with it</h3>
+              <Checkbox id="feedback-where" isSelected={where} onChange={(v) => { setWhere(v); setShown(null); }}>Where you are and what you just did</Checkbox>
+              <p className={cx("m-0", note)}>Your view, selection and last 200 actions and errors, so we can find the problem. No audio, no pictures of your screen, no text you typed.</p>
+              {where && (
+                <>
+                  <Checkbox id="feedback-session" isSelected={withSession} isDisabled={!chosen} onChange={(v) => { setWithSession(v); setShown(null); }}>
+                    {chosen ? `Include my last session (${lengthText(chosen.to - chosen.from)})` : "Include my last session (none yet in this browser)"}
+                  </Checkbox>
+                  {withSession && sessions.length > 1 && (
+                    <div className="pl-[22px]">
+                      <Select id="feedback-session-pick" label="Session" value={chosen?.id ?? ""} onChange={(v) => { setPick(v); setShown(null); }}
+                        options={sessions.map((x) => ({ id: x.id, label: `${whenText(x.from)} · ${lengthText(x.to - x.from)}` }))} />
+                    </div>
+                  )}
+                  <p className={cx("m-0", note)}>Everything you did in this project since you opened it, summed up. Kept in this browser for 7 days.</p>
+                  <Checkbox id="feedback-names" isSelected={names} onChange={(v) => { setNames(v); setShown(null); }}>Include names of tracks, clips and people</Checkbox>
+                </>
+              )}
+              <div><Push small id="feedback-show" onPress={() => void show()}>{shown === null ? "Show What's Sent" : "Hide What's Sent"}</Push></div>
+              {shown !== null && (
+                <pre id="feedback-preview" className="m-0 max-h-[200px] overflow-auto rounded-2 bg-lane px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text">{shown}</pre>
+              )}
+            </div>
+          )}
           <p className={cx("m-0", msg.err ? "text-red" : "text-text2")} role="status" id="feedback-msg">{msg.text}</p>
           <div className="flex justify-end gap-2">
             {sent ? <Push primary data-done onPress={() => close(false)}>Done</Push> : (

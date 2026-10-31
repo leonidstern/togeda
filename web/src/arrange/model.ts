@@ -1389,11 +1389,11 @@ export class Model {
    * edit there does nothing (nothing is written), so the guards below run
    * before any write. The page reads and clears it.
    */
-  refused: { track: string; by: string } | null = null;
+  refused: { track: string; by: string; id: string } | null = null;
   /** True (and noted) when `id` is protected: the edit must not happen. */
   shut(id: string | null | undefined): boolean {
     const p = this.protectedBy(id);
-    if (p) this.refused = { track: id === "tempo" ? "The tempo track" : this.track(id!)?.name ?? "That track", by: p.name };
+    if (p) this.refused = { track: id === "tempo" ? "The tempo track" : this.track(id!)?.name ?? "That track", by: p.name, id: id ?? "" };
     return !!p;
   }
   private clipTrack(id: string): string | null {

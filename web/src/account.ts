@@ -13,6 +13,7 @@ import { PROTOCOL } from "./protocol";
 import { codeIn } from "./links";
 import { checked, linkOpenReply } from "./replies";
 import { needReload } from "./update";
+import { pathTemplate, trace } from "./traced";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -126,9 +127,15 @@ export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType
   // or no reply), and a 401 with a token gets one fresh token: a database
   // blip once showed a signed-in user "Sign in" until a reload (2026-10-28).
   let res: Response | null = null;
+  // Failed and slow calls go in the feedback trace (traced.ts): method, path template, status, time.
+  const t0 = performance.now();
+  const note = (status: number) => {
+    const ms = Math.round(performance.now() - t0);
+    if (status === 0 || status >= 400 || ms > 2000) trace.event("api", { method, path: pathTemplate(path), status, ms });
+  };
   for (let i = 0; ; i++) {
     const last = method !== "GET" || i === RETRIES.length;
-    try { res = await send(); } catch (e) { if (last) throw e; }
+    try { res = await send(); } catch (e) { if (last) { note(0); throw e; } }
     if (res && res.status === 401 && token && i === 0) {
       const fresh = await refreshedToken();
       if (fresh) { headers.Authorization = `Bearer ${fresh}`; continue; }
@@ -136,6 +143,7 @@ export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType
     if (last || (res && res.status < 500)) break;
     await new Promise((r) => setTimeout(r, RETRIES[i] * (0.8 + Math.random() * 0.4)));
   }
+  note(res?.status ?? 0);
   if (!res) throw new ApiError(0, {});
   if (res.status === 426) needReload(); // the api is newer than this page
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));

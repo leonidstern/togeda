@@ -1,0 +1,346 @@
+// The feedback trace (issue #218, Leo 2026-10-31: "no screenshots, i want it
+// to be on low level code"): what the person did, from Togeda's own code,
+// kept in the browser and sent only when they press Send in Send Feedback.
+// No pictures, no recordings, no audio, no text they typed; ids instead of
+// names unless they tick "Include names".
+//
+// Built as a product seam: nothing here imports from arrange/ (or any other
+// Togeda page), so it can become a package for other apps later. The page
+// tells it what happens (trace.event), how to read where the person is
+// (trace.state, trace.pointer) and how to hide names (trace.redact).
+//
+// - KINDS: every event kind with its fields and one line of meaning. It is
+//   the dictionary a reader (the triage session, later Claude) gets once, so
+//   events travel as short lines ("13:02:15 cmd crossfade key 0w !noop"),
+//   not JSON.
+// - flagsOf(): marks what a reader should look at first, in the browser:
+//   noop, quick-undo, retry, off, error, refused, dropout.
+// - compact(): full lines within 30 s of a flag (or of a time the person
+//   points at) and for the last 5 minutes; repeats merged ("×14"); the rest
+//   as one summary line per 5 minutes; then a size cap.
+// - fingerprint(): the same problem gives the same short hash, so reports
+//   group on /waitlist before anyone reads them.
+
+/** A field of an event kind: its name, and how a line writes it. */
+type Field = { name: string; unit?: string; flag?: boolean };
+const f = (name: string, unit?: string): Field => ({ name, unit });
+const yes = (name: string): Field => ({ name, flag: true });
+
+/** The event dictionary. Fields print in this order; a unit follows the number ("2w"); a yes-field prints its name when true. */
+export const KINDS: Record<string, { fields: Field[]; means: string }> = {
+  open: { fields: [f("project")], means: "the project opened in this tab: a session starts" },
+  cmd: { fields: [f("id"), f("from"), f("w", "w"), yes("view"), yes("async"), yes("off")],
+    means: "a command ran from a key, a menu or a panel; w = parts of the project it wrote (0w: it changed nothing); view: a command that only changes what's shown; async: it asks or loads first, so its writes come later; off: it was greyed out, so nothing ran" },
+  step: { fields: [f("name"), f("w", "w"), f("ms", "ms")], means: "an undo step was made (the name Undo says); w = parts of the project it wrote" },
+  undo: { fields: [f("name"), f("kept", "kept")], means: "Undo ran; kept = values a collaborator changed since, left as they are" },
+  redo: { fields: [f("name"), f("kept", "kept")], means: "Redo ran" },
+  refused: { fields: [f("track")], means: "an edit was turned away: the track is protected by someone" },
+  toast: { fields: [f("text")], means: "a message the page showed at the bottom" },
+  api: { fields: [f("method"), f("path"), f("status"), f("ms", "ms")], means: "a call to the Togeda api that failed (status 0: no answer) or took over 2 s" },
+  sync: { fields: [f("state"), f("why")], means: "the connection that saves edits changed state (saved, connecting, offline, problem)" },
+  dropout: { fields: [f("cause"), f("track"), f("n", "x")], means: "the sound dropped out while playing (output, disk, memory or plug-ins)" },
+  bridge: { fields: [f("state"), f("version")], means: "Togeda Bridge (the plug-in host app) connected, was lost or changed state" },
+  plugin: { fields: [f("track"), f("key"), f("status")], means: "a plug-in's state changed in Togeda Bridge (failed, stopped, missing, limit, ok)" },
+  view: { fields: [f("what"), f("to")], means: "what's on screen changed: the view (arrange, session), Detail View, a panel" },
+  sheet: { fields: [f("id"), yes("open")], means: "a dialog opened (open) or closed" },
+  play: { fields: [f("to")], means: "playback started (start) or stopped (stop)" },
+  error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
+  slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
+};
+
+export type Data = Record<string, string | number | boolean | null | undefined>;
+/** One event: when (ms since 1970), its kind, its fields. */
+export type Ev = { t: number; k: string; d: Data };
+export type Flag = "noop" | "quick-undo" | "retry" | "off" | "error" | "refused" | "dropout";
+
+const RING = 200;
+const QUICK_UNDO_MS = 5000;
+const RETRY_MS = 10_000;
+const AROUND_MS = 30_000;
+const LAST_MS = 5 * 60_000;
+const BUCKET_MS = 5 * 60_000;
+
+// ---------- Lines ----------
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** HH:MM:SS in the person's own time (the bundle says the offset). */
+export function clock(t: number): string {
+  const d = new Date(t);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+const word = (v: string) => (v === "" || /[\s"]/.test(v) ? JSON.stringify(v) : v);
+
+/** An event's fields as words, without the time. */
+export function body(e: Ev, redact: (s: string) => string = (s) => s): string {
+  const kind = KINDS[e.k];
+  const out = [e.k];
+  const fields = kind ? kind.fields : Object.keys(e.d).map((name) => f(name));
+  for (const fd of fields) {
+    const v = e.d[fd.name];
+    if (v === undefined || v === null || v === false) continue;
+    if (fd.flag) { if (v) out.push(fd.name); continue; }
+    out.push(typeof v === "number" ? `${Math.round(v * 100) / 100}${fd.unit ?? ""}` : word(redact(String(v))));
+  }
+  return out.join(" ");
+}
+
+/** One line: time, kind, fields, then its flags ("!noop"). */
+export function line(e: Ev, flags: Flag[] = [], redact?: (s: string) => string): string {
+  return `${clock(e.t)} ${body(e, redact)}${flags.map((x) => ` !${x}`).join("")}`;
+}
+
+// ---------- Flags ----------
+
+/** What a reader should look at first, per event (same order as `evs`). */
+export function flagsOf(evs: Ev[]): Flag[][] {
+  const out: Flag[][] = evs.map(() => []);
+  const add = (i: number, x: Flag) => { if (!out[i].includes(x)) out[i].push(x); };
+  const runs = new Map<string, number[]>(); // command id → times it ran lately
+  let lastEdit = -1; // the last step or command that wrote
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i], d = e.d;
+    if (e.k === "error") add(i, "error");
+    else if (e.k === "refused") add(i, "refused");
+    else if (e.k === "dropout") add(i, "dropout");
+    else if (e.k === "api" || (e.k === "sync" && d.state === "problem")) add(i, "error");
+    else if (e.k === "plugin" && (d.status === "failed" || d.status === "stopped")) add(i, "error");
+    else if (e.k === "cmd") {
+      if (d.off) add(i, "off");
+      // a dialog opening right after it is where its work goes on
+      else if (d.w === 0 && !d.view && !d.async && !(evs[i + 1]?.k === "sheet" && evs[i + 1].d.open && evs[i + 1].t - e.t < 1000)) add(i, "noop");
+      const id = String(d.id);
+      const times = (runs.get(id) ?? []).filter((t) => e.t - t <= RETRY_MS);
+      times.push(e.t);
+      runs.set(id, times);
+      if (times.length >= 3 && !d.view) add(i, "retry");
+    }
+    if ((e.k === "step" || e.k === "cmd") && Number(d.w) > 0) lastEdit = i;
+    if (e.k === "undo" && lastEdit >= 0 && e.t - evs[lastEdit].t <= QUICK_UNDO_MS) {
+      add(i, "quick-undo");
+      add(lastEdit, "quick-undo");
+      lastEdit = -1;
+    }
+  }
+  return out;
+}
+
+// ---------- Compaction ----------
+
+export type CompactOpts = {
+  /** The time the bundle is made: the last 5 minutes before it stay whole. */
+  now: number;
+  /** Times the person points at (words like "this" in what they said); full detail around them too. */
+  focus?: number[];
+  /** Most characters for all lines together; the oldest go first. */
+  cap?: number;
+  redact?: (s: string) => string;
+};
+
+/**
+ * The events as lines a reader can take in: whole within 30 s of a flag or a
+ * focus time and in the last 5 minutes, the same line in a row merged
+ * ("×14 to 13:02:40"), anything else one summary line per 5 minutes.
+ */
+export function compact(evs: Ev[], o: CompactOpts): string[] {
+  const flags = flagsOf(evs);
+  const hot = [...evs.flatMap((e, i) => (flags[i].length ? [e.t] : [])), ...(o.focus ?? [])].sort((a, b) => a - b);
+  const near = (t: number) => {
+    // hot is sorted: find the nearest with a binary search
+    let lo = 0, hi = hot.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (Math.abs(hot[mid] - t) <= AROUND_MS) return true;
+      if (hot[mid] < t) lo = mid + 1; else hi = mid - 1;
+    }
+    return false;
+  };
+  const keep = (e: Ev) => o.now - e.t <= LAST_MS || near(e.t);
+  const lines: string[] = [];
+  let i = 0;
+  while (i < evs.length) {
+    if (keep(evs[i])) {
+      // whole lines, the same one in a row merged
+      const text = body(evs[i], o.redact), fl = flags[i];
+      let j = i + 1;
+      while (j < evs.length && keep(evs[j]) && !flags[j].length && !fl.length && body(evs[j], o.redact) === text) j++;
+      const n = j - i;
+      lines.push(line(evs[i], fl, o.redact) + (n > 1 ? ` ×${n} to ${clock(evs[j - 1].t)}` : ""));
+      i = j;
+      continue;
+    }
+    // a summary line for the quiet stretch, one per 5 minutes
+    const start = evs[i].t, end = start - (start % BUCKET_MS) + BUCKET_MS;
+    const counts = new Map<string, number>();
+    let j = i;
+    for (; j < evs.length && !keep(evs[j]) && evs[j].t < end; j++) {
+      const e = evs[j];
+      const what = e.k === "cmd" ? `cmd ${e.d.id}` : e.k === "step" || e.k === "undo" || e.k === "redo" ? `${e.k} ${word(String(e.d.name ?? ""))}` : e.k;
+      counts.set(what, (counts.get(what) ?? 0) + 1);
+    }
+    const top = [...counts].sort((a, b) => b[1] - a[1]);
+    const shown = top.slice(0, 5).map(([w, n]) => (n > 1 ? `${w} ×${n}` : w));
+    if (top.length > 5) shown.push(`${top.length - 5} more kinds`);
+    lines.push(`${clock(start)}-${clock(evs[j - 1].t)} ${j - i} events: ${shown.join(", ")}`);
+    i = j;
+  }
+  return capLines(lines, o.cap ?? Infinity);
+}
+
+/** Drops the oldest lines past `cap` characters and says how many went. */
+export function capLines(lines: string[], cap: number): string[] {
+  let size = 0, from = lines.length;
+  while (from > 0 && size + lines[from - 1].length + 1 <= cap) size += lines[--from].length + 1;
+  return from === 0 ? lines : [`… ${from} earlier lines left out`, ...lines.slice(from)];
+}
+
+// ---------- Fingerprint ----------
+
+/** FNV-1a, 32 bits, as 8 hex digits. */
+export function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+const ORDER: Flag[] = ["error", "refused", "dropout", "off", "retry", "noop", "quick-undo"];
+
+/**
+ * The same problem, the same hash: the most telling flagged event's kind,
+ * command or cause, flag and top stack frames, plus the view. "" when
+ * nothing is flagged (a wish, not a problem).
+ */
+export function fingerprint(evs: Ev[], view: string): string {
+  const flags = flagsOf(evs);
+  for (const x of ORDER) {
+    for (let i = evs.length - 1; i >= 0; i--) {
+      if (!flags[i].includes(x)) continue;
+      const e = evs[i];
+      const what = e.k === "cmd" ? e.d.id : e.k === "dropout" ? e.d.cause : e.k === "api" ? `${e.d.method} ${e.d.path} ${e.d.status}`
+        : e.k === "error" ? e.d.at : e.k === "plugin" ? e.d.status : e.k === "step" ? e.d.name : e.k === "sync" ? e.d.why : "";
+      return hash(`${e.k}|${what ?? ""}|${x}|${view}`);
+    }
+  }
+  return "";
+}
+
+/** The top frames of a stack as "function@file", without hosts, hashes or positions (they change with each build). */
+export function frames(stack: string | undefined, n = 3): string {
+  if (!stack) return "";
+  const out: string[] = [];
+  for (const raw of stack.split("\n")) {
+    // Chrome: "    at fn (https://host/assets/main-abc123.js:1:2)"; Firefox and Safari: "fn@https://host/…:1:2"
+    const m = raw.match(/^\s*at (?:(.+?) \()?(.+?)(?::\d+)?(?::\d+)?\)?$/) ?? raw.match(/^(.*?)@(.+?)(?::\d+)?(?::\d+)?$/);
+    if (!m) continue;
+    const file = (m[2].split(/[?#]/)[0].split("/").pop() ?? "").replace(/-[\w-]{6,}(?=\.\w+$)/, "");
+    out.push(`${m[1] || "?"}@${file}`);
+    if (out.length === n) break;
+  }
+  return out.join(" ");
+}
+
+// ---------- The trace ----------
+
+export type Env = Record<string, string | number | boolean>;
+export type Bundle = {
+  v: 1;
+  /** When it was made, and the person's offset from UTC in minutes (times in lines are theirs). */
+  at: number; tz: number;
+  build: string;
+  env: Env;
+  state: Record<string, unknown>;
+  /** What the pointer was over (the info bar's words): now and the last changes. */
+  pointer: { now: string; recent: string[] };
+  /** The flagged lines first, for a reader in a hurry. */
+  flags: string[];
+  events: string[];
+  session?: { from: number; to: number; events: number; lines: string[] };
+  /** Names for the ids in the lines, only when the person ticked "Include names". */
+  names?: Record<string, string>;
+  fingerprint: string;
+};
+
+export type BundleOpts = {
+  /** "Include names": names stay in the text and a names table comes along. */
+  names?: boolean;
+  /** "Include my last session": its events, compacted. */
+  session?: { from: number; to: number; events: Ev[] } | null;
+  now?: number;
+};
+
+const LIMIT = 32_000; // characters for the lines without the session
+const SESSION_LIMIT = 120_000; // a 2-hour session in about 20 to 40k tokens
+
+export function createTrace(env: () => Env = () => ({}), build = "dev") {
+  const ring: Ev[] = [];
+  const pointers: { t: number; text: string }[] = [];
+  let stateFn: () => Record<string, unknown> = () => ({});
+  let pointerFn: () => string = () => "";
+  let redactFn: (s: string) => string = (s) => s;
+  let namesFn: () => Record<string, string> = () => ({});
+  const sinks = new Set<(e: Ev) => void>();
+  let lastPointer = "";
+
+  const t = {
+    /** Something happened: kept in memory (the last 200) and handed to the session store. */
+    event(k: string, d: Data = {}, at = Date.now()) {
+      const e: Ev = { t: at, k, d };
+      ring.push(e);
+      if (ring.length > RING) ring.splice(0, ring.length - RING);
+      for (const s of sinks) { try { s(e); } catch { /* a store that fails mustn't break the page */ } }
+    },
+    /** Where the person is: called only when a bundle is made. Ids and kinds, no names. */
+    state(fn: () => Record<string, unknown>) { stateFn = fn; },
+    /** The words for what's under the pointer (the info bar's). */
+    pointer(fn: () => string) { pointerFn = fn; },
+    /** The pointer moved to something else: kept (last 30) to match words like "this button" later. */
+    pointed(text: string, at = Date.now()) {
+      if (!text || text === lastPointer) return;
+      lastPointer = text;
+      pointers.push({ t: at, text });
+      if (pointers.length > 30) pointers.shift();
+    },
+    /** Replaces names in free text (toasts, the info bar's words, errors) with ids. */
+    redact(fn: (s: string) => string) { redactFn = fn; },
+    /** Names for ids (tracks, the selected clips, the project), when the person ticks "Include names". */
+    names(fn: () => Record<string, string>) { namesFn = fn; },
+    /** Each new event goes here too (the session store). */
+    sink(fn: (e: Ev) => void) { sinks.add(fn); return () => { sinks.delete(fn); }; },
+    recent: (): readonly Ev[] => ring,
+    clear() { ring.length = 0; pointers.length = 0; lastPointer = ""; },
+
+    bundle(o: BundleOpts = {}): Bundle {
+      const now = o.now ?? Date.now();
+      const redact = o.names ? (s: string) => s : (s: string) => { try { return redactFn(s); } catch { return s; } };
+      let state: Record<string, unknown> = {};
+      try { state = stateFn(); } catch (e) { state = { error: String(e) }; }
+      let here = "";
+      try { here = pointerFn(); } catch { /* none */ }
+      const evs = [...ring].sort((a, b) => a.t - b.t); // a freeze is stamped when it began, and arrives after
+      const fl = flagsOf(evs);
+      const b: Bundle = {
+        v: 1, at: now, tz: -new Date(now).getTimezoneOffset(), build, env: env(), state,
+        pointer: { now: redact(here), recent: pointers.slice(-10).map((p) => `${clock(p.t)} ${redact(p.text)}`) },
+        flags: capLines(evs.flatMap((e, i) => (fl[i].length ? [line(e, fl[i], redact)] : [])), 4000),
+        events: compact(evs, { now, cap: LIMIT, redact }),
+        fingerprint: fingerprint(evs, String(state.view ?? "")),
+      };
+      if (o.session && o.session.events.length) {
+        b.session = { from: o.session.from, to: o.session.to, events: o.session.events.length,
+          lines: compact([...o.session.events].sort((a, c) => a.t - c.t), { now: o.session.to, cap: SESSION_LIMIT, redact }) };
+      }
+      if (o.names) { try { b.names = namesFn(); } catch { /* none */ } }
+      return b;
+    },
+  };
+  return t;
+}
+
+export type Trace = ReturnType<typeof createTrace>;
+
+/** The words a reader gets once with every report: each kind and its fields (the cached part of a prompt). */
+export function dictionary(): string {
+  return Object.entries(KINDS).map(([k, v]) => `${k} ${v.fields.map((x) => (x.flag ? `[${x.name}]` : `<${x.name}${x.unit ? `>${x.unit}` : ">"}`)).join(" ")}: ${v.means}`).join("\n")
+    + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s), !retry (the same command 3 times in 10 s),"
+    + " !off (pressed while greyed out), !error, !refused, !dropout. A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
+    + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch.";
+}
