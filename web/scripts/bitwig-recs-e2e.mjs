@@ -1,7 +1,8 @@
 // Bitwig picks end to end (Leo 2026-10-31, "do recs" on the Bitwig page):
 // typed automation point values and Hold (1), Automation Follows Edit (2),
 // each insert's latency on its line and card (3), and the clip gain step
-// buttons (4).
+// buttons (4); slipping the audio inside a clip (8) and stretching a clip
+// from its edge, Pro Tools' TCE Trim (9).
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/bitwig-recs-e2e.mjs http://localhost:4173/ [screenshot dir]
 
@@ -140,6 +141,63 @@ const line = await page.locator(`[data-insert-latency="${fx[0]}"]`).first().text
 ok("latency: the insert line shows 2400 samples as 50.0 ms", line === "50.0 ms", line);
 const hdr = await page.locator(`[data-insert="${fx[0]}"]`).first().boundingBox();
 if (hdr) await shot("insert-latency.png", { x: Math.max(0, hdr.x - 160), y: hdr.y - 40, width: 420, height: 110 });
+
+// ---------- 8. Slip the audio inside a clip ----------
+const xy = (track, tick, f) => page.evaluate(({ track, tick, f }) => {
+  const { st } = __arrange, r = __arrange.rows().find((x) => x.kind === "track" && x.trackId === track);
+  const cv = document.querySelector("#canvas").getBoundingClientRect();
+  return { x: cv.left + (tick - st.scrollTick) * st.pxPerTick, y: cv.top + __arrange.rulerH + r.y - st.scrollY + 3 + (r.h - 6) * f };
+}, { track, tick, f });
+const slipDown = async () => { await page.keyboard.down("Control"); await page.keyboard.down(process.platform === "darwin" ? "Meta" : "Shift"); };
+const slipUp = async () => { await page.keyboard.up(process.platform === "darwin" ? "Meta" : "Shift"); await page.keyboard.up("Control"); };
+const clipNow = (id) => page.evaluate((id) => { const m = __arrange.model, c = m.clipById(id); return { ...c.span, len: m.lengthTicks(c), wb: c.wb, on: !!c.warp?.on }; }, id);
+await page.evaluate(() => { const a = __arrange; a.st.selection = []; a.st.scrollY = 0; a.st.scrollTick = 0; a.act.invalidate(); });
+// A clip cut from the middle of its file (4 bars from bar 2 of the audio), so the audio can slide both ways.
+await page.evaluate(({ id, b }) => { const m = __arrange.model, c = m.clipById(id), f = Math.round(m.srcPerTick(c) * b); m.setSpan(id, { ...c.span, o: f, n: 4 * f }); }, { id: c0.id, b: bar });
+await page.evaluate((id) => __arrange.revealTrack(id), bass);
+await sleep(300);
+const s0 = await clipNow(c0.id);
+const mid = s0.s + s0.len / 2, dir = s0.o > 0 ? 1 : -1; // audio later needs audio before the clip's start
+const p1 = await xy(bass, mid, 0.6), p2 = await xy(bass, mid + dir * bar / 2, 0.6);
+await slipDown();
+await page.mouse.move(p1.x, p1.y); await page.mouse.down(); await page.mouse.move(p2.x, p2.y, { steps: 8 });
+const slipText = await page.evaluate(() => document.querySelector("#info-text")?.textContent ?? "");
+await page.mouse.up();
+await slipUp();
+await sleep(200);
+const s1 = await clipNow(c0.id);
+ok("slip: the audio moves inside the clip", s1.o !== s0.o && Math.sign(s0.o - s1.o) === dir, `${s0.o} -> ${s1.o}`);
+ok("slip: the clip's place and length stay", s1.s === s0.s && s1.n === s0.n && s1.t === s0.t, JSON.stringify([s0, s1]));
+ok("slip: no right-click menu opened", !(await page.locator("[role=menu]").count()));
+ok("slip: the info bar says what it does", /inside the clip/.test(slipText), slipText);
+await undo();
+ok("slip: one Cmd+Z puts the audio back", (await clipNow(c0.id)).o === s0.o);
+
+// ---------- 9. Stretch from an edge (TCE Trim) ----------
+const e1 = await xy(bass, s0.s + s0.len, 0.6), e2 = await xy(bass, s0.s + s0.len + bar, 0.6);
+await slipDown();
+await page.mouse.move(e1.x - 2, e1.y); await page.mouse.down(); await page.mouse.move(e2.x - 2, e2.y, { steps: 8 });
+const stretchText = await page.evaluate(() => document.querySelector("#info-text")?.textContent ?? "");
+await shot("clip-stretch.png", await page.evaluate(({ a, b }) => ({ x: Math.max(0, a.x - 420), y: a.y - 70, width: b.x - a.x + 600, height: 140 }), { a: e1, b: e2 }));
+await page.mouse.up();
+await slipUp();
+await sleep(200);
+const s2 = await clipNow(c0.id);
+ok("stretch: the end goes a bar later, the start stays", Math.abs(s2.len - (s0.len + bar)) <= bar / 32 && s2.s === s0.s, `${s0.len} -> ${s2.len}`);
+ok("stretch: the same audio, warped to fit", s2.o === s0.o && s2.n === s0.n && s2.on, JSON.stringify(s2));
+ok("stretch: the info bar shows the percentage", /Stretch to \d/.test(stretchText), stretchText);
+await undo();
+const s3 = await clipNow(c0.id);
+ok("stretch: one Cmd+Z puts it back", Math.abs(s3.len - s0.len) < 1 && s3.on === s0.on && s3.wb === s0.wb, JSON.stringify(s3));
+// The left edge: the end stays and the start moves.
+const l1 = await xy(bass, s0.s, 0.6), l2 = await xy(bass, s0.s + bar, 0.6);
+await slipDown();
+await page.mouse.move(l1.x + 2, l1.y); await page.mouse.down(); await page.mouse.move(l2.x + 2, l2.y, { steps: 8 }); await page.mouse.up();
+await slipUp();
+await sleep(200);
+const s4 = await clipNow(c0.id);
+ok("stretch from the start: the end stays, a bar shorter", Math.abs(s4.s + s4.len - (s0.s + s0.len)) <= bar / 32 && Math.abs(s4.len - (s0.len - bar)) <= bar / 32, JSON.stringify([s0, s4]));
+await undo();
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

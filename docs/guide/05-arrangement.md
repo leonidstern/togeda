@@ -146,6 +146,20 @@ A clip has two zones, as in Live:
   pointer on a fade handle. Where the audio file itself starts or ends, the
   info bar says so ("the file starts here: it can only get shorter"), and a
   trim that reaches it says it can't go further.
+- **Slide the audio** (Pro Tools' slip inside a clip): **Control+Cmd**-drag
+  anywhere in a clip (**Ctrl+Shift**-drag on Windows). The audio moves under
+  the clip while its place, length and fades stay, so you can pick a
+  different take of a loop or line up a hit without trimming. It stops at
+  the file's start and end, and the info bar says how far it went.
+- **Stretch** (Pro Tools' TCE Trim): **Control+Cmd**-drag a clip's edge
+  (**Ctrl+Shift**-drag on Windows). The other edge stays and the same audio
+  plays faster or slower to fill the new length, so a music cue fits a
+  picture hit in one drag. It works by [warping](07-warping.md): a clip that
+  wasn't warped turns Warp on in Complex, which keeps the pitch, and its
+  Seg. BPM shows the new speed. Snaps unless you hold Shift; one Cmd+Z puts
+  it back.
+
+  ![A clip stretched from its end to 125%](images/clip-stretch.png)
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** or **B** at the insert line (or the playhead), or
   right-click and choose **Split Here**. **Cmd+D** duplicates, **Delete**

@@ -223,6 +223,8 @@ deselects.
 | Copy while dragging | Option+drag |
 | Drag without snapping | Shift+drag |
 | Roll the edit where two clips meet | Option+drag the edge |
+| Slide the audio inside a clip | Control+Cmd+drag in the clip (Windows: Ctrl+Shift+drag) |
+| Stretch a clip (TCE Trim) | Control+Cmd+drag its edge (Windows: Ctrl+Shift+drag) |
 | Zoom | Cmd+scroll, Option+scroll or pinch |
 | Scroll sideways | Shift+scroll |
 | Zoom the waveforms | Option+Shift+scroll |

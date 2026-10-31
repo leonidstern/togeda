@@ -306,10 +306,12 @@ const lockedToast = (n: number) => toast(`${n === 1 ? "That clip is" : `${n} cli
 /** Live's insert marker: where a click on the tracks landed, as a thin line on that row (Leo 2026-10-28). */
 let mark: { tick: number; row: string } | null = null;
 let drag: null | {
-  kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
+  kind: "clips"; mode: "move" | "left" | "right" | "slip" | "stretch-l" | "stretch-r"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
   roll?: string; // Option-drag on an edit between two clips: the other clip's edge moves with it (Pro Tools' rolling edit)
   locked?: number; // selected clips left behind because they're locked (Lock Clips): said once the drag moves
+  /** A stretch's preview (Pro Tools' TCE Trim): the clip's Seg. BPM and markers as they'll be. */
+  stretch?: { wb: number; wm: WarpMarker[]; warp: Warp; pct: number };
 } | {
   kind: "marker"; id: string; x0: number; tick0: number; at: number; moved: boolean; // a section's pill on the ruler
 } | {
@@ -1328,7 +1330,8 @@ function sceneNow(): Scene {
     if (!t) continue; // CD-37: unknown or deleted track
     if (looping && c0.lg === looping.root) continue; // drawn below as they'll be
     const span = preview?.get(c0.id) ?? c0.span;
-    const c = span === c0.span ? c0 : { ...c0, span }; // the same object while it isn't dragged: its end and warp map stay worked out
+    const sw = drag?.kind === "clips" && drag.stretch && drag.primary === c0.id ? drag.stretch : null;
+    const c = span === c0.span && !sw ? c0 : { ...c0, span, ...(sw ? { warp: sw.warp, wb: sw.wb, wm: sw.wm } : {}) }; // the same object while it isn't dragged: its end and warp map stay worked out
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
     if (row === undefined) {
       const g = c.lane ? undefined : foldedInto.get(span.t);
@@ -1416,9 +1419,15 @@ function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   const p = d.preview.get(d.primary), c = clips.find((x) => x.clipId === d.primary && x.editable);
   if (!p || !c) return null;
   const pc = model.clipById(d.primary);
-  const s = p.s, e = p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.ticksFor(p.s, p.n));
+  const sw = d.stretch ? { warp: d.stretch.warp, wb: d.stretch.wb, wm: d.stretch.wm } : {};
+  const s = p.s, e = p.s + (pc ? model.srcToTicks({ ...pc, span: p, ...sw }, p.n) : model.ticksFor(p.s, p.n));
   const at = magnetHit ? ` · ${magnetHit}` : "";
   if (d.mode === "move") return { tick: s, row: c.row, text: `${fmtPos(s)}${at}` };
+  if (d.mode === "slip") return null; // nothing moves on the timeline
+  if (d.mode === "stretch-l" || d.mode === "stretch-r") {
+    const tick = d.mode === "stretch-l" ? s : e;
+    return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)} · ${d.stretch?.pct ?? 100}%` };
+  }
   const tick = d.mode === "left" ? s : e;
   const edge = pc ? fileEdge(pc, p, d.mode) : "";
   return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)}${at}${edge ? ` · ${edge}` : ""}` };
@@ -2419,7 +2428,9 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     setCursor();
     return;
   }
-  if (ev.button !== 0 || (isMac && ev.ctrlKey)) return; // right button or Ctrl-click: the context menu
+  // Pro Tools' Control+Cmd+drag (Ctrl+Shift+drag off a Mac): inside a clip it slips the audio, on an edge it stretches it.
+  const slipKeys = ev.button === 0 && !ev.altKey && ev.ctrlKey && (isMac ? ev.metaKey : ev.shiftKey);
+  if (ev.button !== 0 || (isMac && ev.ctrlKey && !slipKeys)) return; // right button or Ctrl-click: the context menu
   const edge = heightEdge(y);
   if (edge) {
     ev.preventDefault();
@@ -2484,14 +2495,15 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
   if (row && row.kind !== "master") { st.selectedTrack = row.trackId; if (!ev.shiftKey && !st.trackSel.includes(row.trackId)) st.trackSel = []; }
   const onTracks = !!row && (row.kind === "track" || row.kind === "lane");
+  const inner = slipKeys && row?.kind === "track" && !!h.clip?.editable;
   // Shift+click extends the range, or the insert line, to here: in time and across tracks (Pro Tools).
-  if (onTracks && ev.shiftKey && (st.range || mark) && (!h.clip || h.part === "select")) {
+  if (onTracks && !inner && ev.shiftKey && (st.range || mark) && (!h.clip || h.part === "select")) {
     if (extendRange(h.tick, x, y)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(cancelDrag); }
     return;
   }
   // A range's edge: drag it to change the range (Pro Tools' Selector at the selection's edge).
   const re = onTracks ? rangeEdge(x, h.row) : null;
-  if (re && st.range && (!h.clip || h.part === "select" || h.part === "body")) {
+  if (re && !inner && st.range && (!h.clip || h.part === "select" || h.part === "body")) {
     const [a, b] = rangeRows();
     drag = { kind: "range", tick0: re === "s" ? st.range.e : st.range.s, row0: a, x0: x, y0: y, moved: true, free: ev.shiftKey, onClip: false, keep: [a, b] };
     canvasEl.setPointerCapture(ev.pointerId);
@@ -2519,7 +2531,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     return;
   }
   const clip = h.clip;
-  if ((h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
+  if (!inner && (h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
     const c = model.clipById(clip.clipId);
     if (c?.blob) {
       const fades = fadesOf(c, media.get(c.blob)?.frames), which = h.part === "curve-in" ? "in" : "out";
@@ -2529,7 +2541,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
       return;
     }
   }
-  if ((h.part === "fade-in" || h.part === "fade-out") && canEdit()) {
+  if (!inner && (h.part === "fade-in" || h.part === "fade-out") && canEdit()) {
     const c = model.clipById(clip.clipId);
     if (c?.blob) {
       drag = { kind: "fade", clip: c.id, which: h.part === "fade-in" ? "in" : "out", fades: fadesOf(c, media.get(c.blob)?.frames), moved: false };
@@ -2540,7 +2552,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   if (row && (row.kind === "lane" || !clip.editable)) focusSection(row.trackId, h.tick);
   keepPrev([clip.key], null);
-  if (ev.shiftKey || ev.metaKey || (!isMac && ev.ctrlKey)) { // Cmd-click on a Mac, Ctrl-click elsewhere (F5)
+  if (!inner && (ev.shiftKey || ev.metaKey || (!isMac && ev.ctrlKey))) { // Cmd-click on a Mac, Ctrl-click elsewhere (F5)
     st.selection = st.selection.includes(clip.key) ? st.selection.filter((k) => k !== clip.key) : [...st.selection, clip.key];
   } else if (!st.selection.includes(clip.key)) {
     st.selection = [clip.key];
@@ -2550,7 +2562,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   mark = null;
   sync.setPresence({ sel: st.selection });
   invalidate();
-  if (h.part === "select") {
+  if (h.part === "select" && !inner) {
     // Below the title bar a clip selects time, as in Live; the title bar moves it.
     drag = { kind: "range", tick0: h.tick, row0: h.row!, x0: x, y0: y, moved: false, free: ev.shiftKey, onClip: true };
     canvasEl.setPointerCapture(ev.pointerId);
@@ -2558,7 +2570,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     return;
   }
   if (!clip.editable || !canEdit()) return;
-  if (h.part === "loop") {
+  if (h.part === "loop" && !inner) {
     // The loop corner repeats the clip end to end, as Logic's loop pointer. On a repeat it carries on the clip it repeats.
     const all = model.clips(), c = all.find((x) => x.id === clip.clipId);
     const root = c?.lg ? all.find((x) => x.id === c.lg) ?? c : c;
@@ -2575,11 +2587,14 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   const orig = new Map<string, Span>();
   for (const k of st.selection) { const c = all.find((x) => x.id === k); if (c) orig.set(c.id, c.span); }
   if (!orig.size) return;
-  const mode = h.part === "left" ? "left" : h.part === "right" ? "right" : "move";
+  const mode = inner ? (h.part === "left" ? "stretch-l" : h.part === "right" ? "stretch-r" : "slip")
+    : h.part === "left" ? "left" : h.part === "right" ? "right" : "move";
+  if (mode === "stretch-l" || mode === "stretch-r") { const sp = orig.get(clip.clipId); orig.clear(); if (sp) orig.set(clip.clipId, sp); } // one clip at a time
+  if (inner && !model.clipById(clip.clipId)?.blob) return;
   // Option on an edge where two clips meet: both edges move together (Pro Tools' rolling edit, Leo 2026-10-29).
   let roll: string | undefined;
   const c = all.find((x) => x.id === clip.clipId);
-  if (mode !== "move" && ev.altKey && c) {
+  if ((mode === "left" || mode === "right") && ev.altKey && c) {
     const edge = mode === "left" ? c.span.s : c.span.s + model.lengthTicks(c);
     const n = all.find((x) => x.id !== c.id && x.span.t === c.span.t && (x.lane ?? null) === (c.lane ?? null)
       && Math.abs((mode === "left" ? x.span.s + model.lengthTicks(x) : x.span.s) - edge) <= 1);
@@ -2670,7 +2685,7 @@ function loopEdge(x: number): "s" | "e" | null {
 }
 function setCursor() {
   const d = drag;
-  const clipDrag = d?.kind === "clips" ? (d.mode === "left" ? TRIM_L : d.mode === "right" ? TRIM_R : d.copy ? "copy" : "grabbing") : null;
+  const clipDrag = d?.kind === "clips" ? (d.mode === "left" ? TRIM_L : d.mode === "right" ? TRIM_R : d.mode === "slip" ? "ew-resize" : d.mode !== "move" ? "col-resize" : d.copy ? "copy" : "grabbing") : null;
   const part = !d && hoverPart ? (hoverPart === "left" ? TRIM_L : hoverPart === "right" ? TRIM_R : hoverPart === "fade-in" || hoverPart === "fade-out" ? FADE_CURSOR
     : hoverPart === "body" ? (altHeld ? "copy" : "grab") : null) : null;
   canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize"
@@ -2812,6 +2827,15 @@ function onMove(ev: PointerEvent) {
         if (target) t = target.trackId;
       }
       d.preview.set(id, { ...o, t, s: Math.max(0, o.s + (leadS - lead.s)) });
+    } else if (d.mode === "slip") {
+      // The audio slides under the clip (Pro Tools' Control+Cmd+drag): edges, fades and place stay; never past the file's ends.
+      const a = c.blob ? media.get(c.blob) : undefined;
+      const max = a ? Math.max(0, a.frames - o.n) : Infinity;
+      d.preview.set(id, { ...o, o: Math.max(0, Math.min(max, o.o - model.ticksToSrc(c, dt))) });
+    } else if (d.mode === "stretch-l" || d.mode === "stretch-r") {
+      const st1 = stretchTo(c, o, d.mode, dt, free, skip);
+      d.preview.set(id, st1.span);
+      d.stretch = st1.warp;
     } else if (d.mode === "left") {
       const end = o.s + model.srcToTicks(c, o.n);
       const minS = o.s - model.srcToTicks(c, o.o, 0); // no audio before sample 0 (PUX-65)
@@ -2843,6 +2867,29 @@ function onMove(ev: PointerEvent) {
   sync.setPresence({ drag: { target: d.primary, value: d.preview.get(d.primary)! } });
   scene = buildScene();
   invalidate(false);
+}
+
+/**
+ * Pro Tools' TCE Trim (Bitwig's Alt+drag on an edge, Leo 2026-10-31): the
+ * dragged edge goes to the pointer (snapped unless free), the other stays,
+ * and the audio is warped to fit by a new Seg. BPM, its markers scaled with
+ * it (Model.setWarp). An unwarped clip turns Warp on in Complex, which keeps
+ * the pitch. The Seg. BPM's 20 to 999 limits how far it goes.
+ */
+function stretchTo(c: Clip, o: Span, mode: "stretch-l" | "stretch-r", dt: number, free: boolean, skip: Set<string>) {
+  const L0 = model.srcToTicks(c, o.n), end0 = o.s + L0;
+  const want = mode === "stretch-r"
+    ? Math.max(PPQ / 8, snapTo(end0 + dt, free, skip) - o.s)
+    : Math.max(PPQ / 8, end0 - Math.max(0, snapTo(o.s + dt, free, skip)));
+  // Length grows in step with the Seg. BPM (markers scale with it), so one measure at a known tempo tells the tempo for any length.
+  const old = c.wb, w0 = isWarped(c) ? c.wb! : (old ?? model.clipBpm(c));
+  const scaled = (wb: number) => (old ? c.wm.map((m) => ({ f: m.f, b: (m.b * wb) / old })) : c.wm);
+  const warp: Warp = { ...(c.warp ?? WARP_ON), on: true, mode: isWarped(c) ? c.warp!.mode : c.warp?.mode ?? "complex" };
+  const base = model.srcToTicks({ ...c, warp, wb: w0, wm: scaled(w0) }, o.n);
+  const wb = Math.min(999, Math.max(20, (w0 * want) / base));
+  const L = model.srcToTicks({ ...c, warp, wb, wm: scaled(wb) }, o.n);
+  const span = mode === "stretch-r" ? o : { ...o, s: Math.max(0, Math.round(end0 - L)) };
+  return { span, warp: { wb, wm: scaled(wb), warp, pct: Math.round((L / L0) * 1000) / 10 } };
 }
 
 /** A fade handle follows the pointer: the fade ends where it is, snapped unless Shift, never past the other fade. */
@@ -3038,6 +3085,11 @@ canvasEl.addEventListener("pointerup", () => {
       const placed = placeFollowing(moves, d.copy); // one undo step (CD-39)
       st.selection = placed;
       sync.setPresence({ sel: placed });
+    } else if (d.mode === "slip") {
+      undo.step(moves.length === 1 ? "Slip Clip" : "Slip Clips", () => { for (const m of moves) model.setSpan(m.id, m.span, false); doc.commit(); });
+    } else if (d.stretch) {
+      const sw = d.stretch, m = moves.find((x) => x.id === d.primary);
+      if (m) undo.step("Stretch Clip", () => { model.setWarp(m.id, sw.warp, sw.wb); model.setSpan(m.id, m.span, false); doc.commit(); });
     } else {
       for (const m of moves) model.setSpan(m.id, m.span, false);
       doc.commit();
@@ -3049,6 +3101,8 @@ canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null 
 
 // The info bar's words for the timeline (Live's Info View): the drag in progress, else what is under the pointer.
 const shiftFree = " · Shift: no snap";
+/** Slip inside a clip, stretch on its edge: Pro Tools' Control+Cmd (Control+Win elsewhere, which a page can't see). */
+const SLIP_KEYS = isMac ? "Control+Cmd" : "Ctrl+Shift";
 /** The snap target the drag went to, for the info bar (Ardour's snap targets). */
 const atHit = () => (magnetHit ? ` · at the ${magnetHit}` : "");
 function dragText(): string {
@@ -3062,6 +3116,17 @@ function dragText(): string {
       const at = magnetHit ? ` at the ${magnetHit}` : "";
       if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${at}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
       const pc = model.clipById(d.primary);
+      if (d.mode === "slip") {
+        const o = d.orig.get(d.primary), ms = o ? ((o.o - p.o) / model.rate()) * 1000 : 0;
+        const a = pc?.blob ? media.get(pc.blob) : undefined, stop = p.o === 0 ? "the file starts here" : a && p.o + p.n >= a.frames ? "the file ends here" : "";
+        return `Audio ${ms >= 0 ? "later" : "earlier"} by ${Math.abs(ms).toFixed(1)} ms inside the clip: its edges and fades stay${stop ? ` · ${stop}, so it can't go further` : ""}`;
+      }
+      if (d.stretch) {
+        const len = fmtBars(model.srcToTicks({ ...pc!, span: p, warp: d.stretch.warp, wb: d.stretch.wb, wm: d.stretch.wm }, p.n), tpb, beat, true);
+        const cap = d.stretch.wb >= 999 || d.stretch.wb <= 20 ? " · as far as it goes" : "";
+        return `Stretch to ${d.stretch.pct}%, ${len} long (Seg. BPM ${Math.round(d.stretch.wb * 100) / 100})${cap}${shiftFree}`;
+      }
+      if (d.mode !== "left" && d.mode !== "right") return "";
       const edge = pc ? fileEdge(pc, p, d.mode) : "";
       if (edge) return `${d.mode === "left" ? "Clip starts" : "Clip ends"} at ${fmtPos(d.mode === "left" ? p.s : p.s + model.srcToTicks({ ...pc!, span: p }, p.n))}: ${edge}, so it can't go further out${shiftFree}`;
       const roll = d.roll ? " · rolling the edit: the clip next to it follows" : ` · ${ALT}: roll the edit with the clip next to it`;
@@ -3127,13 +3192,13 @@ function hoverText(h: Hit, x: number, y: number): string {
     case "left": case "right": {
       // At the file's start or end a trim only goes inward (Ardour's one-way trim cursor), in words.
       const mc = model.clipById(c.clipId), edge = mc ? fileEdge(mc, mc.span, h.part) : "";
-      return `${where} · drag to trim the ${h.part === "left" ? "start" : "end"}${edge ? ` (${edge}: it can only get shorter)` : ""} · ${ALT}-drag: roll the edit`;
+      return `${where} · drag to trim the ${h.part === "left" ? "start" : "end"}${edge ? ` (${edge}: it can only get shorter)` : ""} · ${ALT}-drag: roll the edit · ${SLIP_KEYS}-drag: stretch`;
     }
     case "fade-in": case "fade-out": return `${fadeWords(c.clipId, h.part === "fade-in" ? "in" : "out")}: drag to change its length`;
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
     case "loop": return `${where} · loop corner: drag right to repeat the clip, back to remove repeats`;
-    case "select": return `${where} · drag to select time · the name bar moves the clip`;
-    default: return `${where} · name bar: drag to move · ${ALT}-drag to copy · below it: select time · ${RIGHT_CLICK} for more`;
+    case "select": return `${where} · drag to select time · the name bar moves the clip · ${SLIP_KEYS}-drag: slide the audio inside`;
+    default: return `${where} · name bar: drag to move · ${ALT}-drag to copy · below it: select time · ${SLIP_KEYS}-drag: slide the audio inside · ${RIGHT_CLICK} for more`;
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -3206,7 +3271,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
 
 canvasEl.addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
-  if (drag) return;
+  if (drag || (isMac && ev.ctrlKey && ev.metaKey)) return; // Control+Cmd+drag slips or stretches, it isn't a right-click
   const { x, y } = local(ev);
   const h = canvas.hit(scene, view(), x, y);
   if (REVIEW) { // a reviewer's page: comment or play here, nothing of the project's

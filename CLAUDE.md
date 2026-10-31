@@ -199,7 +199,11 @@ follow, add one line here in the same PR.
   existing `sub` points, no engine change; no curvature); Pro Tools'
   Automation Follows Edit, off by default and per person (localStorage
   `togeda.autoFollows`, main.tsx `placeFollowing`); each insert's latency in
-  ms on its header line and card; −6 −1 +1 +6 dB clip gain buttons.
+  ms on its header line and card; −6 −1 +1 +6 dB clip gain buttons. Bitwig arrangement recs 8 and 9 (Leo
+  2026-10-31, "do recs"): Control+Cmd+drag (Ctrl+Shift off a Mac; Cmd+Option
+  stays the hand) slips the audio inside a clip, and on an edge stretches the
+  clip like Pro Tools' TCE Trim via its Seg. BPM (unwarped clips turn Warp on
+  in Complex).
 - Presets (Leo 2026-10-29): racks and single plug-ins save to the person's
   account (db `presets`, settings at `preset/<user>/<hash>`) and load in any
   project as a copy, so collaborators hear them. Design A: a preset line
