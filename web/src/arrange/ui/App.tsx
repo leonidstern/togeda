@@ -102,7 +102,8 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
 function Loading() {
   const { ui, st } = useApp();
   useSignal(ui);
-  return st.loading ? <ProjectLoader /> : null;
+  // On a page load the page's own loader (#boot, arrange.html) covers the window: one at a time.
+  return st.loading && !document.getElementById("boot") ? <ProjectLoader /> : null;
 }
 
 /** A section or clip name typed in place on the timeline: Enter or clicking away saves, Esc cancels. */

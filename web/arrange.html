@@ -12,6 +12,11 @@
   </head>
   <body class="h-full overflow-hidden select-none leading-[1.3] tabular-nums">
     <div id="root" class="h-full flex flex-col"></div>
-    <script type="module" src="/src/arrange/main.tsx"></script>
+    <!-- Shown from the first moment until the canvas and engine are ready (src/arrange/boot.ts loads the app; main.tsx removes it). -->
+    <div id="boot" role="status" class="fixed inset-0 z-[100] grid place-content-center justify-items-center gap-2.5 bg-lane">
+      <svg viewBox="-4 0 28 20" width="104" height="74.2857" aria-hidden="true"></svg>
+      <span class="text-sm text-text3">Opening the project</span>
+    </div>
+    <script type="module" src="/src/arrange/boot.ts"></script>
   </body>
 </html>
