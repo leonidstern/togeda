@@ -20,6 +20,8 @@ const GESTURES: [string, string][] = [
   ["Copy while dragging", `${alt}drag`],
   ["Drag without snapping", `${shift}drag`],
   ["Roll the edit where two clips meet", `${alt}drag the edge`],
+  ["Slide the audio inside a clip", isMac ? "⌃⌘drag in the clip" : "Ctrl+Shift+drag in the clip"],
+  ["Stretch a clip (TCE Trim)", isMac ? "⌃⌘drag its edge" : "Ctrl+Shift+drag its edge"],
   ["Zoom", `${mod}scroll, ${alt}scroll or pinch`],
   ["Scroll sideways", `${shift}scroll`],
   ["Zoom the waveforms", `${alt}${shift}scroll`],

@@ -101,6 +101,8 @@ export type LocalState = {
   autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
   autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
+  /** Pro Tools' Automation Follows Edit, mine only (main.tsx placeFollowing). */
+  autoFollows: boolean;
   /** Project Settings is open (ui/ProjectSettings.tsx). */
   settings: boolean;
   /** Find Track is open (Pro Tools' Scroll to Track, Cmd+Option+F). */

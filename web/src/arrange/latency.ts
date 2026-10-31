@@ -83,3 +83,6 @@ export class DropoutWatch {
     return this.events.length >= BACKOFF_EVENTS;
   }
 }
+
+/** A plug-in's latency in samples at the engine rate, as "2.9 ms" (Leo 2026-10-31: on insert lines and cards). */
+export const fmtLatency = (samples: number) => `${((samples / ENGINE_RATE) * 1000).toFixed(1)} ms`;

@@ -10,7 +10,8 @@ import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
 import { cx, fieldClass, nameBreaks, pushClass, Seg, segItem, segItemSm, segOn, Select } from "../../ui/kit";
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
-import { fmtBars, parseBars } from "../values";
+import { fmtBars, fmtDb, fmtPan, parseBars } from "../values";
+import { canHold, isHeld, lanePts, targetName, toggleHold } from "../automation";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
@@ -54,6 +55,8 @@ function Detail() {
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
   const color = view === "clip" && clip?.color !== undefined ? TRACK[clip.color] : track ? trackColor(track) : C.text2;
+  // Selected automation points take the Clip View (Bitwig's Inspector, Leo 2026-10-31): their time and value typed.
+  const pts = view === "clip" && st.view !== "session" && st.autoSel?.ids.length ? st.autoSel : null;
   const run = (id: string) => commands.find((c) => c.id === id)?.run();
   const chain = track && bridge.chains.get(track.id);
   const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
@@ -82,7 +85,12 @@ function Detail() {
             <span className="text-text2 text-sm font-normal whitespace-nowrap">Session clip on {model.track(sclip.track)?.name ?? "?"}, scene {(() => { const i = session.data.scenes().findIndex((x) => x.id === sclip.scene); const n = session.data.scenes()[i]?.name; return n || String(i + 1); })()}</span>
           </span>
         )}
-        {view === "clip" && !sclip && st.view !== "session" && clip && (
+        {pts && (() => {
+          const owner = pts.node === model.masterId() ? "Main" : model.track(pts.node)?.name ?? "?";
+          return <span className="flex items-center gap-2 min-w-0"><span className="font-medium text-base whitespace-nowrap">{targetName(pts.target)} Automation</span>
+            <span className="text-text2 text-sm whitespace-nowrap">on {owner} · {pts.ids.length === 1 ? "1 point" : `${pts.ids.length} points`}</span></span>;
+        })()}
+        {view === "clip" && !pts && !sclip && st.view !== "session" && clip && (
           <>
             <span className="flex items-center gap-2 min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
             <span className="text-text2 text-sm whitespace-nowrap">on {track?.name ?? "?"}</span>
@@ -117,6 +125,7 @@ function Detail() {
         : track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
         : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
           : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
+        : pts ? <PointProps sel={pts} />
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
     </>
@@ -135,7 +144,7 @@ function MasterView() {
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead, toast } = useApp();
+  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead, toast, undo } = useApp();
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
   const lane = c.lane ? t?.lanes.find((l) => l.id === c.lane) : undefined;
@@ -195,8 +204,14 @@ function ClipProps({ c }: { c: Clip }) {
           <label htmlFor="clip-length" className={rowLabel}>Length</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-length" length label="Length, bars.beats.sixteenths: trims the clip" value={len} disabled={!edit} onSet={trimTo} /> bars</span>
           <label htmlFor="clip-gain" className={rowLabel}>Gain</label>
-          <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
-            onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
+          <span className="flex items-center gap-1"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
+            onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB
+            {/* Bitwig's step buttons (Leo 2026-10-31): a quick nudge without a drag. */}
+            <span className="flex ml-auto" role="group" aria-label="Change clip gain">
+              {[-6, -1, 1, 6].map((n) => <button key={n} type="button" data-gain-step={n} className={stepBtn} disabled={!edit || c.gainDb + n < -70 || c.gainDb + n > 24}
+                aria-label={`${n > 0 ? "Raise" : "Lower"} clip gain by ${Math.abs(n)} dB`}
+                onClick={() => undo.step(n > 0 ? "Raise Clip Gain" : "Lower Clip Gain", () => model.setClip(c.id, { gainDb: Math.round((c.gainDb + n) * 10) / 10 }))}>{n > 0 ? `+${n}` : `−${-n}`}</button>)}
+            </span></span>
           <label htmlFor="fade-in" className={rowLabel}>Fade In</label>
           <span className="flex items-center gap-1.5"><NumberField id="fade-in" label="Fade in, ms" value={fadeMs(fades[0])} digits={0} step={10} fine={1} min={0} max={fadeMs(maxFrames - fades[1])} disabled={!edit}
             onSet={(v) => setFades([fadeFrames(v), fades[1], fades[2], fades[3]])} /> ms</span>
@@ -275,6 +290,67 @@ const rowLabel = "text-text2 whitespace-nowrap";
 // The kit's small push button (one small-button look across the app).
 const halfDouble = pushClass({ small: true });
 const setBtn = pushClass({ small: true });
+// Four in a row beside the Gain field: the small push button, narrower.
+const stepBtn = cx(pushClass({ small: true }), "!px-1 min-w-[23px] tabular-nums -ml-px first:ml-0");
+
+/**
+ * The selected automation points, typed (Bitwig's point Inspector, rec 1 of
+ * the Bitwig page, Leo 2026-10-31): Time moves them (several keep their
+ * spacing), Value sets them all, Hold keeps each one's value until the next
+ * point. Curvature isn't here: lanes are straight lines in the engine.
+ */
+function PointProps({ sel }: { sel: { node: string; target: "vol" | "pan"; ids: string[] } }) {
+  const { model, canEdit, undo } = useApp();
+  const edit = canEdit();
+  const all = lanePts(model, sel.node, sel.target);
+  const picked = all.filter((p) => sel.ids.includes(p.id));
+  if (!picked.length) return <div className={emptyCls}>Select automation points to see their time and value.</div>;
+  const first = picked[0], vol = sel.target === "vol";
+  const same = picked.every((p) => Math.abs(p.v - first.v) < 1e-6);
+  const holdable = picked.some((p) => canHold(all, p.id)), held = picked.every((p) => isHeld(all, p.id));
+  const moveTo = (tick: number) => {
+    const dt = Math.max(Math.round(tick) - first.tick, -Math.min(...picked.map((p) => p.tick)));
+    if (dt) undo.step(picked.length > 1 ? "Move Automation Points" : "Move Automation Point",
+      () => model.editAuto(sel.node, sel.target, { put: picked.map((p) => ({ id: p.id, tick: p.tick + dt, v: p.v, sub: p.sub })) }));
+  };
+  const setValue = (v: number) => undo.step(picked.length > 1 ? "Set Automation Points" : "Set Automation Point",
+    () => model.editAuto(sel.node, sel.target, { put: picked.map((p) => ({ id: p.id, tick: p.tick, v, sub: p.sub })) }));
+  const field = "h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40";
+  return (
+    <div className="inspector flex-1 min-h-0 flex text-sm">
+      <div className="w-[300px] px-2.5 py-2.5 flex flex-col gap-1.5 border-r border-line">
+        <div className={grid}>
+          <label htmlFor="point-time" className={rowLabel}>Time</label>
+          <BarsField id="point-time" label={picked.length > 1 ? "Time of the first selected point, bar.beat.sixteenth: moves them all" : "Time, bar.beat.sixteenth"}
+            value={first.tick} disabled={!edit} onSet={moveTo} />
+          <label htmlFor="point-value" className={rowLabel}>Value</label>
+          <span className="flex items-center gap-1.5">
+            {vol
+              ? <><ScrubField id="point-value" label="Value in dB" value={first.v} digits={1} min={-60} max={6} step={0.5} fine={0.1} reset={0} format={(v) => fmtDb(v).replace(" dB", "")}
+                  parse={(t) => (/^-?inf/i.test(t.trim()) ? -60 : Number.parseFloat(t.replace(",", ".")))} disabled={!edit} onSet={setValue} className={cx("w-[60px]", field)} /> dB</>
+              : <ScrubField id="point-value" label="Pan, L50 to R50" value={first.v} digits={2} min={-1} max={1} step={0.02} fine={0.02} reset={0} format={fmtPan}
+                  parse={(t) => { const m = /^\s*([LRC])?\s*(\d*)/i.exec(t)!; const n = Number(m[2] || 0) / 50; return /^c/i.test(m[1] ?? "") ? 0 : /^l/i.test(m[1] ?? "") ? -n : n; }}
+                  disabled={!edit} onSet={setValue} className={cx("w-[60px]", field)} />}
+            {!same && <span className="text-text2 text-xs">first point; typing sets all</span>}
+          </span>
+          <span className={rowLabel}>Hold</span>
+          <span className="flex items-center gap-1.5">
+            <ToggleButton id="point-hold" isSelected={held} isDisabled={!edit || !holdable} aria-label="Hold until the next point"
+              onChange={() => undo.step("Hold Automation", () => toggleHold(model, sel.node, sel.target, picked.map((p) => p.id)))}
+              className={cx("h-ctl-sm px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", held ? "bg-accent text-white" : "bg-ctl text-text")}>
+              {held ? "On" : "Off"}
+            </ToggleButton>
+            <span className="text-text2 text-xs leading-[1.35]">{holdable ? "Keeps the value until the next point, then jumps." : "The last point holds already."}</span>
+          </span>
+        </div>
+      </div>
+      <p className="m-0 px-3 py-2.5 text-text2 text-xs leading-[1.4] max-w-[360px]">
+        Drag points on the lane to move them, or type here. Several points move together and keep their spacing.
+        Hold is also in the lane's right-click menu.
+      </p>
+    </div>
+  );
+}
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {

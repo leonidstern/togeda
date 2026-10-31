@@ -3,7 +3,7 @@
 // them, and editing points with the pointer and keys. Recording (Touch, Latch) is in ./automation.ts; main.tsx
 // passes what this needs and routes the lane rows' events here.
 
-import { AUTO_H, AutoRecorder, fmtAuto, fromFrac, lanePts, replaceRange, TARGETS, targetName, toFrac, type AutoMode } from "./automation";
+import { AUTO_H, AutoRecorder, canHold, fmtAuto, fromFrac, isHeld, lanePts, replaceRange, TARGETS, targetName, toFrac, toggleHold, type AutoMode } from "./automation";
 import { autoBox, contentY, pinShift, RULER_H, type AutoDraw, type Row, type View } from "./canvas";
 import { autoValueAt, type AutoPt, type AutoTarget, type Model } from "./model";
 import type { LocalState, MenuEntry } from "./ui/ctx";
@@ -18,6 +18,8 @@ export type AutoDeps = {
   staticValue: (track: string, target: AutoTarget) => number;
   /** The value I hear from a control now: a held control's, else its lane's or its static one. */
   heardValue: (track: string, target: AutoTarget) => number;
+  /** Pro Tools' Automation Follows Edit: moving clips takes their automation along (main.tsx). */
+  follows: () => boolean; toggleFollows: () => void;
 };
 
 type Drag = {
@@ -479,6 +481,9 @@ export function createAutoEdit(d: AutoDeps) {
       { id: "auto-write-sel", label: `Write Current ${targetName(target)} to Selection`, disabled: !edit || !sel || sel.e <= sel.s, run: () => { st.autoSel = sel; writeToSelection(); } },
       { id: "auto-delete", label: "Delete Selected Points", disabled: !edit || !sel || (!sel.ids.length && sel.e <= sel.s), run: () => { st.autoSel = sel; deleteSelected(); } },
       { id: "auto-clear", label: "Clear Lane", danger: true, disabled: !edit || !lane?.pts.length, run: () => { model.editAuto(node, target, { remove: lane!.pts.map((p) => p.id) }); clearSel(); } },
+      { id: "auto-hold", label: "Hold Until Next Point", checked: !!sel?.ids.length && sel.ids.every((id) => isHeld(lanePts(model, node, target), id)),
+        disabled: !edit || !sel?.ids.length || !sel.ids.some((id) => canHold(lanePts(model, node, target), id)), run: () => { toggleHold(model, node, target, sel!.ids); } },
+      { id: "auto-follows", label: "Automation Follows Edit", checked: d.follows(), run: () => d.toggleFollows() },
       "-",
       { id: "auto-mode", label: "Automation Mode", items: (["off", "read", "touch", "latch"] as const).map((m) => ({
         id: `auto-mode-${m}`, label: modeLabel(m), checked: m === "off" ? lane?.read === false : lane?.read !== false && mode === m,

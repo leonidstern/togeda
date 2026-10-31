@@ -146,6 +146,20 @@ A clip has two zones, as in Live:
   pointer on a fade handle. Where the audio file itself starts or ends, the
   info bar says so ("the file starts here: it can only get shorter"), and a
   trim that reaches it says it can't go further.
+- **Slide the audio** (Pro Tools' slip inside a clip): **Control+Cmd**-drag
+  anywhere in a clip (**Ctrl+Shift**-drag on Windows). The audio moves under
+  the clip while its place, length and fades stay, so you can pick a
+  different take of a loop or line up a hit without trimming. It stops at
+  the file's start and end, and the info bar says how far it went.
+- **Stretch** (Pro Tools' TCE Trim): **Control+Cmd**-drag a clip's edge
+  (**Ctrl+Shift**-drag on Windows). The other edge stays and the same audio
+  plays faster or slower to fill the new length, so a music cue fits a
+  picture hit in one drag. It works by [warping](07-warping.md): a clip that
+  wasn't warped turns Warp on in Complex, which keeps the pitch, and its
+  Seg. BPM shows the new speed. Snaps unless you hold Shift; one Cmd+Z puts
+  it back.
+
+  ![A clip stretched from its end to 125%](images/clip-stretch.png)
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** or **B** at the insert line (or the playhead), or
   right-click and choose **Split Here**. **Cmd+D** duplicates, **Delete**
@@ -427,7 +441,10 @@ The dashed line in Clip View is the clip's gain, as in Pro Tools. Use it to
 even out a part before any plug-in, for example a loud word in a vocal.
 
 - **Drag the line** up or down to change the whole clip. The **Gain** field
-  does the same.
+  does the same, and the **−6**, **−1**, **+1** and **+6** buttons beside it
+  change it by that many dB.
+
+![The Gain field with its step buttons](images/clip-gain-steps.png)
 - **Click the line** to put a point on it, then **drag the point** to shape
   the line. The level goes straight from one point to the next, and holds the
   first and last points' levels before and after them.
@@ -534,6 +551,11 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 - The square turns a plug-in on and off: filled is on, an outline with a grey
   name is off. **Missing** or **Failed** in yellow means it isn't running for
   you.
+- A plug-in that delays the sound shows its latency at the end of its line,
+  such as **50.0 ms**, so you can see which insert makes the track late.
+  Togeda lines the track up with the others for you either way.
+
+![An insert with its latency](images/insert-latency.png)
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
   **Swap…**, **Show in Track View**, **Load Preset**, **Save as New Preset…**

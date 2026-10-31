@@ -105,6 +105,19 @@ the track edits the line.
   change just that end.
 - **Write Current Volume to Selection** (right-click the line) puts the value
   you hear now flat across the range, as in Pro Tools.
+- **Click a point** (Shift-click for more) and the Clip View shows its
+  **Time** and **Value**, to type them. With several points, a new time moves
+  them all and keeps their spacing; a new value sets them all.
+- **Hold** keeps a point's value until the next point, then the line jumps
+  there, as a step. Turn it on in the Clip View or with **Hold Until Next
+  Point** in the lane's right-click menu.
+- **Automation Follows Edit** (the lane's right-click menu), as in Pro Tools:
+  when it's on, moving or copying clips, by dragging or nudging, takes the
+  volume and pan automation under them along, to their new time and track.
+  It's off at first, so automation stays on the timeline when clips move. It
+  is your own setting and Togeda remembers it.
+
+![A point's Time, Value and Hold in the Clip View](images/automation-point.png)
 
 The second pop-up is the track's automation mode:
 
