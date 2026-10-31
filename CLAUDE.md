@@ -364,7 +364,11 @@ follow, add one line here in the same PR.
   session stays in IndexedDB 7 days; context kept 180 days. Build order: 1
   trace (this), 2 Claude conversation + morning triage, 3 Hold to Talk with
   on-device Whisper, 4 backend join. Open picks in #218 (P1, Opus 5.5, ids
-  only, frontend first) taken as the defaults.
+  only, frontend first) taken as the defaults. Voice (Leo 2026-10-31): no
+  speech to text for now ("remove voice model"; the whisper.cpp WebAssembly
+  build is parked on local branch park/whisper-wasm), but a voice note of up
+  to a minute goes with feedback ("record voice"), the comments' recorder,
+  kept in the feedback row 180 days, played on /waitlist.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

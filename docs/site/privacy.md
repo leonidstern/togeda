@@ -37,7 +37,8 @@ view and selection, your last actions in the project (as commands, ids and
 error messages) and your browser, operating system and screen size. Your last
 session in the project and the names of tracks, clips and people go only
 when you tick them. No audio, pictures of your screen or text you typed are
-included. While you work, your browser keeps a record of your sessions in
+included, except a voice note you choose to record with your feedback,
+which we keep with it. While you work, your browser keeps a record of your sessions in
 each project for 7 days; it stays on your computer and is sent only with
 feedback you choose to send.
 
@@ -126,8 +127,8 @@ device's IP address.
 - **Waitlist**: until you are let in and for as long as you have access, or
   until you ask us to remove you.
 - **Feedback**: until you ask us to delete it, or with your account. What
-  you were doing when you sent it is deleted after 180 days, or with your
-  account.
+  you were doing when you sent it, and a voice note you recorded with it,
+  are deleted after 180 days, or with your account.
 - **Server logs**: only as long as needed for security and troubleshooting.
 
 ## Your rights
