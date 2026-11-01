@@ -357,7 +357,10 @@ start from it. Below the line:
 1. Pick a plug-in. **Plug-in Window** opens it to set it up.
 2. **Preview** (lit yellow while on) loops the clip through it while you
    change its settings; only you hear it. It plays again a moment after each
-   change.
+   change. With a time selection inside the clip, it loops only that part.
+   A yellow line moves over the clip where the preview plays, and your
+   playhead stays where it was. Play, Space or Stop end the preview, as in
+   Pro Tools.
 3. **Render** prints it as a new version. The clip's name now says which
    plug-ins play, such as "Bass (Test Gain)".
 

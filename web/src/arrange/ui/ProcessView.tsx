@@ -1,10 +1,17 @@
 // Clip FX (Leo 2026-10-28, as Pro Tools' AudioSuite and Studio One's
 // Event FX, its words): one small column in the Clip View, design
 // https://claude.ai/artifact/KaTHNXzckn1y5i8qrRo5Hc. Pick a plug-in, set it in
-// its Plug-in Window, Preview loops the clip through it, then Render renders
+// its Plug-in Window, Preview loops the clip through it (or the time
+// selection inside it), then Render renders
 // it onto the clip (../process.ts). The Version menu picks the version, and
 // edits or deletes one. A render keeps going when the clip is deselected;
 // its bar and Cancel are here.
+//
+// Preview as Pro Tools' AudioSuite Preview (Leo 2026-10-31, picks 1-4 and a
+// line on the clip): it never moves the playhead (it stops the song only if
+// it plays), Play, Space and Stop end it, turning it off always stops it,
+// and a yellow line moves over the part of the clip it plays (main.tsx
+// draws clipPreviewAt()).
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
@@ -73,6 +80,37 @@ function loop(chs: Float32Array[]) {
   src.start(0, Math.min(at, buf.duration));
   playing = { src, start: out.currentTime - Math.min(at, buf.duration), len: buf.duration };
 }
+/** The clip being previewed: its start (ticks) and the part playing (frames from the clip's start). */
+let previewPart: { clip: string; s: number; o: number; n: number } | null = null;
+/** Turns the open column's Preview off; set while one is on. */
+let endPreview: (() => void) | null = null;
+
+/** Where the Clip FX preview plays now, for the timeline's yellow line; null when none plays. */
+export function clipPreviewAt(): { clip: string; s: number; o: number; n: number; at: number } | null {
+  if (!playing || !previewPart || !out) return null;
+  const t = Math.max(0, out.currentTime - (out.outputLatency || 0) - playing.start);
+  const at = Math.min(previewPart.n, (t % playing.len) * RATE);
+  return { ...previewPart, at: previewPart.o + at };
+}
+
+/** The transport takes over (Play, Space, Stop, as in Pro Tools): a preview ends. True when one was on. */
+export function stopClipPreview(): boolean {
+  if (!endPreview) return false;
+  endPreview();
+  return true;
+}
+
+/** The part of the clip to preview: a time selection inside it on its track, else the whole clip (frames from its start). */
+function partOf(app: Ctx, c: Clip): { o: number; n: number } {
+  const r = app.st.range;
+  if (r && r.tracks.includes(c.span.t)) {
+    const f0 = app.model.ticksToFrames(c.span.s);
+    const a = Math.max(0, app.model.ticksToFrames(r.s) - f0), b = Math.min(c.span.n, app.model.ticksToFrames(r.e) - f0);
+    if (b - a >= RATE * 0.05) return { o: Math.round(a), n: Math.round(b - a) };
+  }
+  return { o: 0, n: c.span.n };
+}
+
 function stopLoop() {
   if (!playing) return;
   try { playing.src.stop(); } catch { /* not started */ }
@@ -126,6 +164,9 @@ export function ProcessColumn({ c }: { c: Clip }) {
 
   const status = inst ? bridge.chains.get(inst)?.slots[0] : undefined;
   const ok = status?.status === "ok";
+  const part = partOf(app, c), partKey = `${c.span.s}:${part.o}:${part.n}`;
+  const previewingNow = useRef(previewing);
+  previewingNow.current = previewing;
 
   // Preview: renders the clip through the plug-in and loops it; again a moment after its settings change.
   const busy = useRef<{ running: boolean; again: boolean }>({ running: false, again: false });
@@ -140,8 +181,14 @@ export function ProcessColumn({ c }: { c: Clip }) {
           b.again = false;
           const d = deps(app);
           const s = await settingsOf(bridge, inst, pick);
-          const sound = await previewRender(d, await previewInput(d, c, changing), s);
-          if (busy.current === b) loop(sound);
+          const p = partOf(app, c), max = 30 * RATE;
+          const sound = await previewRender(d, await previewInput(d, c, changing, max, p), s);
+          // Turned off (or the transport took over) while it rendered: it stays off.
+          if (busy.current === b && previewingNow.current) {
+            previewPart = { clip: c.id, s: c.span.s, o: p.o, n: Math.min(p.n, max) };
+            loop(sound);
+            act.invalidate(); // the timeline draws the preview's line from now on
+          }
         } while (b.again);
       } catch (e) {
         toast(`Preview stopped: ${(e as Error).message}`);
@@ -149,9 +196,14 @@ export function ProcessColumn({ c }: { c: Clip }) {
       } finally { b.running = false; }
     }, 350);
     return () => clearTimeout(timer);
-  }, [previewing, inst, ok, bridge.processRev]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!previewing) stopLoop(); }, [previewing]);
-  useEffect(() => () => { stopLoop(); busy.current = { running: false, again: false }; }, []);
+  }, [previewing, inst, ok, bridge.processRev, partKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!previewing) { stopLoop(); previewPart = null; act.invalidate(); return; }
+    const end = () => { stopLoop(); previewPart = null; setPreviewing(false); };
+    endPreview = end;
+    return () => { if (endPreview === end) endPreview = null; };
+  }, [previewing]);
+  useEffect(() => () => { stopLoop(); previewPart = null; busy.current = { running: false, again: false }; }, []);
 
   const choose = (p: ProcPlugin | null, k: number | null = null) => { setPreviewing(false); setChanging(k); setPick(p); };
   const mine = job && job.clips.includes(c.id) ? job : null;
@@ -274,7 +326,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
       <span className="flex items-center gap-1.5">
         <Button id="proc-window" isDisabled={!ok || !!mine} onPress={() => inst && bridge.openEditor(inst, "p")} className={small}>Plug-in Window</Button>
         {/* Lit while on, as Warp; its label stays, so nothing moves. */}
-        <Button id="proc-preview" aria-pressed={previewing} isDisabled={!ok || !!mine} onPress={() => { if (!previewing) act.stop(); setPreviewing(!previewing); }}
+        <Button id="proc-preview" aria-pressed={previewing} isDisabled={!ok || !!mine} onPress={() => { if (!previewing) act.stopForPreview(); setPreviewing(!previewing); }}
           className={cx(small, previewing && "!bg-yellow !text-ink")}>Preview</Button>
         <span className="flex-1" />
         <span className="text-text2 text-xs whitespace-nowrap">Handles {HANDLE / RATE} s</span>

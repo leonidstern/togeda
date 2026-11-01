@@ -182,13 +182,15 @@ export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, 
  * version playing) or into step `k` when it is changed, at most `max` frames:
  * what Preview plays through the plug-in.
  */
-export async function previewInput(d: ProcDeps, c: Clip, k: number | null, max = 30 * RATE): Promise<Float32Array[]> {
+export async function previewInput(d: ProcDeps, c: Clip, k: number | null, max = 30 * RATE,
+  part: { o: number; n: number } = { o: 0, n: c.span.n }): Promise<Float32Array[]> {
   const pv = c.pv, under = k === null ? pv?.on ?? 0 : k - 1;
   const file = !pv || under === 0 ? { b: pv?.ob ?? c.blob!, at: 0, ch: pv ? pv.ch ?? null : c.ch }
     : { b: pv.steps[under - 1].b, at: pv.steps[under - 1].at, ch: null };
   const all = await channels(d, file.b, file.ch);
-  const from = Math.max(0, Math.min(all[0].length, c.span.o + procAt(pv) - file.at));
-  return all.map((x) => x.subarray(from, Math.min(x.length, from + Math.min(c.span.n, max))));
+  // `part`: frames from the clip's start (a time selection inside it), else the whole clip.
+  const from = Math.max(0, Math.min(all[0].length, c.span.o + part.o + procAt(pv) - file.at));
+  return all.map((x) => x.subarray(from, Math.min(x.length, from + Math.min(part.n, max))));
 }
 /** That audio through the plug-in. */
 export const previewRender = (d: ProcDeps, input: Float32Array[], s: ProcSettings) => run(d, input, s, [0, 1]);

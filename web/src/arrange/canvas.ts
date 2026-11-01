@@ -131,6 +131,8 @@ export type Scene = {
   tempo?: TempoDraw | null;
   picture: PictureDraw | null;
   rulerTc: RulerTc | null;
+  /** A Clip FX preview (ui/ProcessView.tsx): the part of the clip it loops (ticks), its row, and where it plays now. */
+  preview?: { row: number; s: number; e: number; tick: number } | null;
   /** My range selection: ticks and the rows it covers. */
   range?: { s: number; e: number; rows: number[] } | null;
   /** Crossfades where clips meet (model.ts Clip.xf), in ticks. */
@@ -1641,6 +1643,21 @@ export class ArrangeCanvas {
       c.restore();
     }
     // My range selection is drawn under the clips (drawLanes), as Live's light blue.
+    // A Clip FX preview: the part it loops washed yellow on the clip, and a yellow line where it plays (the Preview button's color).
+    const pv = scene.preview, pvr = pv && scene.rows[pv.row];
+    if (pv && pvr) {
+      const top = Math.max(RULER_H, rowTop(view, pvr)), bottom = Math.min(view.height, rowTop(view, pvr) + pvr.h);
+      if (bottom > top) {
+        p.setStyle(ck.PaintStyle.Fill);
+        p.setColor(hex(ck, C.yellow, 0.14));
+        c.drawRect(ck.LTRBRect(Math.max(0, this.x(view, pv.s)), top, Math.min(view.width, this.x(view, pv.e)), bottom), p);
+        const x = Math.round(this.x(view, pv.tick)) + 0.5;
+        if (x >= 0 && x <= view.width) {
+          p.setColor(hex(ck, C.yellow));
+          c.drawRect(ck.LTRBRect(x - 0.5, top, x + 0.5, bottom), p);
+        }
+      }
+    }
     // My playhead.
     const px = Math.round(this.x(view, scene.playhead)) + 0.5;
     if (px >= 0 && px <= view.width) {
