@@ -8,7 +8,8 @@
 //!   another project uses always stays.
 //! - Staged uploads that never verified are deleted once they expire (7 days).
 //! - Feedback context (what someone was doing when they sent feedback, issue
-//!   #218) is emptied 180 days after it came; the feedback itself stays.
+//!   #218) and its voice note are emptied 180 days after they came; the
+//!   feedback itself stays.
 //!
 //! Every step re-checks its condition under a row lock and deletes the files
 //! before committing, so a failed delete is retried the next day and a
@@ -78,8 +79,9 @@ impl Jobs {
 
     async fn forget_contexts(&self) -> Result<usize, String> {
         let r = sqlx::query(
-            "update feedback set context = null, context_expires_at = null
-             where context is not null and context_expires_at < now()",
+            "update feedback set context = null, context_expires_at = null,
+                    voice = null, voice_type = null, voice_secs = null, voice_wave = null
+             where (context is not null or voice is not null) and context_expires_at < now()",
         )
         .execute(&self.db)
         .await

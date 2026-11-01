@@ -44,6 +44,7 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   view: { fields: [f("what"), f("to")], means: "what's on screen changed: the view (arrange, session), Detail View, a panel" },
   sheet: { fields: [f("id"), yes("open")], means: "a dialog opened (open) or closed" },
   play: { fields: [f("to")], means: "playback started (start) or stopped (stop)" },
+  voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
 };

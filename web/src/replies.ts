@@ -32,6 +32,8 @@ export const feedbackReply = z.object({
     fingerprint: z._default(z.nullable(z.string()), null),
     /** Reports with the same fingerprint, this one included. */
     same: z._default(z.number(), 1),
+    /** A voice note they recorded: its length and wave (the audio from /v1/feedback/{id}/voice). */
+    voice: z._default(z.nullable(z.object({ secs: z.number(), wave: z.string() })), null),
   })),
 });
 

@@ -65,7 +65,7 @@ try {
   ok("a guest's invite doesn't let people in", !(await listed(`guest-${run}@example.com`))?.letInAt);
 
   // 3. The pages.
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] }); // a test tone for the voice note
   const page = async (user, gated) => {
     // The guide's size (docs/guide/images: waitlist.png, review.png), with Mac key names.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
@@ -146,9 +146,24 @@ try {
   const shown = await R.locator("#feedback-preview").textContent();
   ok("the session before the reload has the key command", /cmd shortcuts key \d+w view/.test(shown), shown.slice(0, 200));
   ok("no names unless ticked", !shown.includes("Waitlist test") && !shown.includes("anna"));
+  // A voice note (Leo 2026-10-31, "record voice"): the comments' recorder, about 2 s of Chrome's test tone.
+  await R.context().grantPermissions(["microphone"]);
+  await R.click("#feedback [data-voice-record]");
+  await R.waitForSelector("#feedback [data-voice-recording]");
+  ok("Send waits while a note records", await R.locator("#feedback [data-send]").isDisabled());
+  await R.waitForTimeout(2000);
+  await R.click("#feedback [data-voice-stop]");
+  await R.waitForSelector("#feedback [data-voice-take]");
+  if (SHOTS) await R.locator("#feedback").screenshot({ path: `${SHOTS}/feedback-voice.png` });
   await R.click("#feedback [data-send]");
   await R.waitForSelector("#feedback [data-done]");
   ok("feedback sent", /Thank you/.test(await R.locator("#feedback-msg").textContent()));
+  const withVoice = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(run));
+  ok("the voice note is stored with its length and wave", withVoice?.voice?.secs > 1 && /^[0-9]{40}$/.test(withVoice.voice.wave), JSON.stringify(withVoice?.voice));
+  const audio = await fetch(`${GATED}/v1/feedback/${withVoice.id}/voice`, { headers: { "X-Dev-User": "anna" } });
+  ok("admins get the audio", audio.ok && /^audio\//.test(audio.headers.get("content-type")) && (await audio.arrayBuffer()).byteLength > 1000);
+  ok("...and only admins", (await fetch(`${GATED}/v1/feedback/${withVoice.id}/voice`, { headers: { "X-Dev-User": dora } })).status === 403);
+  ok("a voice note of an unknown type is refused", (await call("anna", "/v1/feedback", "POST", { body: "x", voice: { data: "AAAA", type: "video/mp4", secs: 1, wave: "" } })).status === 400);
   const stored = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(run));
   ok("the stored context has where they were and their last actions",
     stored?.context?.state?.view === "arrange" && stored.context.events.some((l) => / open /.test(l)) && stored.context.build !== undefined,
@@ -162,6 +177,7 @@ try {
   await W.waitForSelector("#feedback li");
   const note = W.locator("#feedback li", { hasText: run });
   ok("Waitlist page shows the feedback, who and where", /anna.*Waitlist test[\s\S]*MIDI tracks/.test(await note.textContent()));
+  ok("the Waitlist page plays the voice note", await note.locator("[data-voice-note]").count() === 1 || (await note.locator("[data-voice-note]").waitFor({ timeout: 5000 }).then(() => true, () => false)));
   await note.getByText("Show What They Did").click();
   ok("Show What They Did unfolds their last actions", /cmd|open/.test(await note.locator("[data-events]").textContent()));
   // Feedback as tasks: Done moves an item to Done, and unticking brings it back.

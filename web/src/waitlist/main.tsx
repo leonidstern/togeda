@@ -18,9 +18,24 @@ import { Bar, SignIn } from "../home/Home";
 import { feedbackReply, meReply, waitlistReply } from "../replies";
 import { AskHost, askConfirm } from "../ui/ask";
 import { Checkbox, cx, fieldClass, Push } from "../ui/kit";
+import { TakePlayer } from "../arrange/ui/VoiceNote";
 
 type Note = { id: number; at: number; body: string; name: string; email: string; project: string | null; doneAt: number | null;
-  context: Record<string, unknown> | null; fingerprint: string | null; same: number };
+  context: Record<string, unknown> | null; fingerprint: string | null; same: number; voice: { secs: number; wave: string } | null };
+
+/** Their voice note: the audio is fetched once the page shows it (it needs an admin's sign-in, so no plain src). */
+function NoteVoice({ id, secs, wave }: { id: number; secs: number; wave: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [problem, setProblem] = useState(false);
+  useEffect(() => {
+    let made: string | null = null;
+    api(`/v1/feedback/${id}/voice`, { raw: true })
+      .then((b) => { made = URL.createObjectURL(new Blob([b])); setUrl(made); }, () => setProblem(true));
+    return () => { if (made) URL.revokeObjectURL(made); };
+  }, [id]);
+  if (problem) return <span className="text-sm text-red">Can't load the voice note. Reload to try again.</span>;
+  return url ? <div className="max-w-[360px]"><TakePlayer url={url} secs={secs} wave={wave} /></div> : <span className="text-sm text-text2">Loading the voice note…</span>;
+}
 
 const lines = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const mono = "m-0 max-h-[260px] overflow-auto rounded-2 bg-lane px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text";
@@ -62,6 +77,7 @@ function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
           {n.doneAt != null ? `. Done ${ago(n.doneAt)}` : ""}
         </span>
         <p className="m-0 whitespace-pre-wrap break-words">{n.body}</p>
+        {n.voice && <NoteVoice id={n.id} secs={n.voice.secs} wave={n.voice.wave} />}
         {(n.same > 1 || n.context) && (
           <span className="flex flex-wrap items-center gap-2">
             {n.same > 1 && <span className="text-sm text-text2" data-same={n.same}>Same problem in {n.same - 1} other {n.same === 2 ? "report" : "reports"} ({n.fingerprint})</span>}

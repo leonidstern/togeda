@@ -100,6 +100,11 @@ While Togeda is in beta, the bug button at the right of the info bar opens
 better, then choose **Send**. Your name and email go with it, so we can
 write back.
 
+You can also say it: choose **Record** under the box and speak for up to a
+minute, then **Stop**. Play the take back before you send, or remove it with
+the ✕. The team hears your voice note with your feedback. A note can go on
+its own, without typed words.
+
 Under **What's sent with it** you choose what else goes along:
 
 - **Where you are and what you just did** (ticked): your view, what's
