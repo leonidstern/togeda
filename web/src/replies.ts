@@ -27,6 +27,11 @@ export const feedbackReply = z.object({
   feedback: z.array(z.object({
     id: z.number(), at: z.number(), body: z.string(), name: z.string(), email: z.string(), project: z.nullable(z.string()),
     doneAt: z._default(z.nullable(z.number()), null),
+    /** What they were doing (trace/trace.ts Bundle), read loosely: the page only shows it. */
+    context: z._default(z.nullable(z.record(z.string(), z.unknown())), null),
+    fingerprint: z._default(z.nullable(z.string()), null),
+    /** Reports with the same fingerprint, this one included. */
+    same: z._default(z.number(), 1),
   })),
 });
 

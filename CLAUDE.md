@@ -355,6 +355,16 @@ follow, add one line here in the same PR.
   song only if it plays), Play, Space and Stop end it, turning it off always
   stops it, a time selection inside the clip previews only that part, and a
   yellow line moves over the clip where the preview plays.
+- Feedback trace (issue #218, Leo 2026-10-31): Send Feedback carries what
+  the person was doing from Togeda's own code, never screenshots, screen
+  recordings or session replay ("low level code"). Built as its own package
+  (`web/src/trace/`, no imports from Togeda pages; `web/src/traced.ts` wires
+  Togeda in) so it can become a product later. Ids, not names, unless they
+  tick "Include names"; nothing leaves the browser before Send; the last
+  session stays in IndexedDB 7 days; context kept 180 days. Build order: 1
+  trace (this), 2 Claude conversation + morning triage, 3 Hold to Talk with
+  on-device Whisper, 4 backend join. Open picks in #218 (P1, Opus 5.5, ids
+  only, frontend first) taken as the defaults.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

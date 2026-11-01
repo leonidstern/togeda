@@ -100,6 +100,23 @@ While Togeda is in beta, the bug button at the right of the info bar opens
 better, then choose **Send**. Your name and email go with it, so we can
 write back.
 
+Under **What's sent with it** you choose what else goes along:
+
+- **Where you are and what you just did** (ticked): your view, what's
+  selected, and your last 200 actions and errors in this project, so we can
+  find the problem without asking you for steps. Tracks and clips appear as
+  ids, not names. No audio, no pictures of your screen and no text you
+  typed go with it.
+- **Include my last session**: everything you did in this project since you
+  opened it, summed up. If the problem came before a reload, pick the
+  earlier session from the list. Sessions stay in your browser for 7 days
+  and are only sent when you tick this.
+- **Include names of tracks, clips and people**: the names as you see them,
+  instead of ids.
+
+**Show What's Sent** shows exactly what goes with your words before you
+send it.
+
 ![Send Feedback](images/feedback.png)
 
 ## When Togeda updates

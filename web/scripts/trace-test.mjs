@@ -1,0 +1,140 @@
+// The feedback trace (src/trace/trace.ts, issue #218): event lines, the
+// flags a reader looks at first, compaction (whole near flags and in the last
+// 5 minutes, repeats merged, quiet stretches summed up, size caps), the
+// fingerprint, stack frames, the bundle's ring of 200 and name hiding; and
+// api paths kept without ids (src/apiPath.ts).
+// Usage: node web/scripts/trace-test.mjs
+
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { transformWithEsbuild } from "vite";
+
+const load = async (name, out) => {
+  const src = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+  const { code } = await transformWithEsbuild(src, name, { loader: "ts", format: "esm" });
+  const tmp = new URL(out, import.meta.url);
+  writeFileSync(tmp, code);
+  const mod = await import(tmp.href);
+  rmSync(tmp);
+  return mod;
+};
+process.env.TZ = "UTC";
+const T = await load("trace/trace.ts", "./.trace-test.mjs");
+const { pathTemplate } = await load("apiPath.ts", "./.trace-test-path.mjs");
+
+let fails = 0;
+const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) fails++; };
+
+const t0 = Date.UTC(2026, 9, 31, 13, 0, 0);
+const ev = (s, k, d = {}) => ({ t: t0 + s * 1000, k, d });
+
+// ---------- Lines ----------
+check(T.line(ev(15, "cmd", { id: "crossfade", from: "key", w: 0 }), ["noop"]) === "13:00:15 cmd crossfade key 0w !noop", T.line(ev(15, "cmd", { id: "crossfade", from: "key", w: 0 }), ["noop"]));
+check(T.line(ev(0, "step", { name: "Trim Clip End", w: 1, ms: 3.4 })) === '13:00:00 step "Trim Clip End" 1w 3.4ms', "names with spaces are quoted, units follow numbers");
+check(T.line(ev(0, "sheet", { id: "export", open: false })) === "13:00:00 sheet export", "a false yes-field prints nothing");
+check(T.line(ev(0, "toast", { text: "Gtr is protected by Anna" }), [], (s) => s.replace("Gtr", "<track t1>").replace("Anna", "<person>"))
+  === '13:00:00 toast "<track t1> is protected by <person>"', "redact runs on text");
+check(Object.keys(T.KINDS).every((k) => T.dictionary().includes(`${k} `)), "the dictionary names every kind");
+
+// ---------- Flags ----------
+{
+  const evs = [
+    ev(0, "cmd", { id: "split", from: "key", w: 1 }),
+    ev(2, "undo", { name: "Split" }),
+    ev(20, "cmd", { id: "crossfade", from: "key", w: 0 }),
+    ev(21, "cmd", { id: "crossfade", from: "key", w: 0 }),
+    ev(22, "cmd", { id: "crossfade", from: "key", w: 0 }),
+    ev(30, "cmd", { id: "zoom-in", from: "key", w: 0, view: true }),
+    ev(31, "cmd", { id: "zoom-in", from: "key", w: 0, view: true }),
+    ev(32, "cmd", { id: "zoom-in", from: "key", w: 0, view: true }),
+    ev(40, "cmd", { id: "paste", from: "key", off: true }),
+    ev(50, "cmd", { id: "export", from: "menu", w: 0 }),
+    ev(50.3, "sheet", { id: "export", open: true }),
+    ev(60, "api", { method: "POST", path: "/v1/blobs/:id/complete", status: 500, ms: 120 }),
+    ev(70, "plugin", { track: "t1", key: "a", status: "stopped" }),
+    ev(80, "cmd", { id: "duplicate", from: "key", w: 2 }),
+    ev(90, "undo", { name: "Duplicate" }),
+  ];
+  const f = T.flagsOf(evs);
+  check(f[0].includes("quick-undo") && f[1].includes("quick-undo"), "an undo within 5 s marks it and the step it took back");
+  check(f[2].includes("noop") && !f[2].includes("retry") && f[4].includes("retry"), "a command that changed nothing; the third in 10 s is a retry");
+  check(f[5].length === 0 && f[7].length === 0, "view commands are never noop or retry");
+  check(JSON.stringify(f[8]) === '["off"]', "pressed while greyed out");
+  check(f[9].length === 0, "a command that opens a dialog isn't a noop");
+  check(f[11].includes("error") && f[12].includes("error"), "failed api calls and stopped plug-ins are errors");
+  check(!f[14].includes("quick-undo"), "an undo 10 s later isn't quick");
+}
+
+// ---------- Compaction ----------
+{
+  const now = t0 + 60 * 60_000;
+  const evs = [];
+  // an hour ago: 40 quiet steps over 10 minutes, then an error, then quiet again, then the last minutes
+  for (let i = 0; i < 40; i++) evs.push(ev(i * 15, "step", { name: i % 2 ? "Move Clip" : "Trim Clip End", w: 1 }));
+  evs.push(ev(20 * 60, "error", { msg: "TypeError: x is undefined", at: "split@main.js" }));
+  for (let i = 0; i < 14; i++) evs.push(ev(20 * 60 + 5 + i, "step", { name: "Nudge", w: 1 }));
+  for (let i = 0; i < 30; i++) evs.push(ev(30 * 60 + i * 20, "cmd", { id: "zoom-in", from: "key", w: 0, view: true }));
+  for (let i = 0; i < 3; i++) evs.push(ev(57 * 60 + i, "cmd", { id: "play", from: "key", view: true }));
+  const out = T.compact(evs, { now });
+  check(out[0].startsWith("13:00:00-13:04:45 20 events: ") && out[0].includes('step "Trim Clip End" ×10'), out[0]);
+  check(out.some((l) => l === "13:20:00 error \"TypeError: x is undefined\" split@main.js !error"), "the error line is whole");
+  check(out.some((l) => l === '13:20:05 step Nudge 1w ×14 to 13:20:18'), "the same line in a row is merged near a flag");
+  check(out.some((l) => /^13:30:00-13:34:40 15 events: cmd zoom-in ×15$/.test(l)), "quiet stretches: one line per 5 minutes");
+  check(out.at(-1) === "13:57:00 cmd play key view ×3 to 13:57:02", `the last 5 minutes are whole: ${out.at(-1)}`);
+  check(out.length < 15, `${evs.length} events in ${out.length} lines`);
+  const capped = T.capLines(Array.from({ length: 100 }, (_, i) => `line ${i}`), 100);
+  check(capped[0] === "… 88 earlier lines left out" && capped.at(-1) === "line 99", capped[0]);
+}
+
+// ---------- Fingerprint and frames ----------
+{
+  const a = [ev(0, "cmd", { id: "crossfade", from: "key", w: 0 })];
+  const b = [ev(500, "cmd", { id: "split", from: "menu", w: 1 }), ev(510, "cmd", { id: "crossfade", from: "menu", w: 0 })];
+  check(T.fingerprint(a, "arrange") === T.fingerprint(b, "arrange") && /^[0-9a-f]{8}$/.test(T.fingerprint(a, "arrange")), "the same problem, the same hash");
+  check(T.fingerprint(a, "arrange") !== T.fingerprint(a, "session"), "another view, another hash");
+  check(T.fingerprint([ev(0, "cmd", { id: "split", w: 1 })], "arrange") === "", "nothing flagged: no fingerprint");
+  const err = [...a, ev(9, "error", { msg: "x", at: "f@a" })];
+  check(T.fingerprint(err, "arrange") === T.hash("error|f@a|error|arrange"), "an error comes before a noop");
+  const chrome = "TypeError: x\n    at splitAt (https://studio.togeda.app/assets/main-Ab3dE9xY.js:1:2345)\n    at https://studio.togeda.app/assets/main-Ab3dE9xY.js:1:99\n    at run (https://studio.togeda.app/assets/undo-QQ12aa_b.js:3:4)\n    at four (x.js:1:1)";
+  check(T.frames(chrome) === "splitAt@main.js ?@main.js run@undo.js", T.frames(chrome));
+  check(T.frames("splitAt@https://studio.togeda.app/assets/main-Ab3dE9xY.js:1:2345\nrun@https://studio.togeda.app/assets/undo-QQ12aa_b.js:3:4") === "splitAt@main.js run@undo.js", "Safari and Firefox stacks");
+}
+
+// ---------- The bundle ----------
+{
+  const tr = T.createTrace(() => ({ browser: "Chrome 141" }), "abc1234");
+  for (let i = 0; i < 260; i++) tr.event("step", { name: "Move Clip", w: 1 }, t0 + i * 1000);
+  check(tr.recent().length === 200 && tr.recent()[0].t === t0 + 60_000, "the ring keeps the last 200");
+  tr.event("toast", { text: "Gtr 1 is protected by Anna" }, t0 + 300_000);
+  tr.state(() => ({ view: "arrange", selection: { clips: 2 } }));
+  tr.pointer(() => "Gtr 1: Volume");
+  tr.pointed("Gtr 1: Volume", t0 + 299_000);
+  tr.redact((s) => s.replaceAll("Gtr 1", "<track t1>").replaceAll("Anna", "<person>"));
+  tr.names(() => ({ t1: "Gtr 1" }));
+  const b = tr.bundle({ now: t0 + 301_000 });
+  const text = JSON.stringify(b);
+  check(!text.includes("Gtr 1") && !text.includes("Anna") && text.includes("<track t1>"), "without names: names swapped for ids");
+  check(b.names === undefined && b.build === "abc1234" && b.env.browser === "Chrome 141" && b.state.view === "arrange", "build, env, state");
+  check(b.pointer.now === "<track t1>: Volume" && b.pointer.recent.length === 1, "the pointer's words, redacted");
+  const n = tr.bundle({ now: t0 + 301_000, names: true });
+  check(JSON.stringify(n).includes("Gtr 1 is protected by Anna") && n.names.t1 === "Gtr 1", "with names: as written, plus the names table");
+  check(b.fingerprint === "", "a wish has no fingerprint");
+  // a 2-hour session, busy all the way
+  const sess = [];
+  for (let i = 0; i < 2 * 3600; i += 2) sess.push({ t: t0 + i * 1000, k: i % 7 ? "step" : "cmd", d: i % 7 ? { name: `Move Clip ${i % 13}`, w: 1 } : { id: `zoom-${i % 5}`, from: "key", w: 0, view: true } });
+  sess.push({ t: t0 + 3600_000, k: "dropout", d: { cause: "plugins", track: "t2", n: 3 } });
+  sess.sort((x, y) => x.t - y.t);
+  const withS = tr.bundle({ now: t0 + 2 * 3600_000, session: { from: t0, to: t0 + 2 * 3600_000, events: sess } });
+  const size = withS.session.lines.join("\n").length;
+  check(withS.session.events === sess.length && size <= 120_000, `${sess.length} session events in ${withS.session.lines.length} lines, ${size} characters`);
+  check(withS.session.lines.some((l) => l.includes("dropout plugins t2 3x !dropout")), "the session keeps its dropout whole");
+  check(JSON.stringify(withS).length < 192 * 1024, "the whole bundle fits the api's cap");
+}
+
+// ---------- Api paths ----------
+check(pathTemplate("/v1/projects/0b3c6f0e-1a2b-4c3d-8e9f-001122334455/invites/anna%40example.com") === "/v1/projects/:id/invites/:id", "ids and emails go");
+check(pathTemplate("/v1/review/abcdefghijklmnop/voice/9f86d081884c7d65/complete") === "/v1/review/:id/voice/:id/complete", "tokens and hashes go");
+check(pathTemplate("/v1/projects?filter=mine") === "/v1/projects", "the query goes");
+check(pathTemplate("/v1/links/my-song") === "/v1/links/:id", "a song name in a link goes");
+
+console.log(fails ? `${fails} failed` : "all passed");
+process.exit(fails ? 1 : 0);
