@@ -109,9 +109,16 @@ const bt = big.addTrack("Drums");
 for (let i = 0; i < 300; i++) big.addClip({ track: bt, tick: i * 960, blob: null, frames: 24000, name: `c${i}` });
 const fresh = () => { big.clipObjs.clear(); return big.readClips(); }; // uncached (clips() keeps each clip until it changes)
 for (let i = 0; i < 20; i++) fresh();
-const t0 = performance.now();
-for (let i = 0; i < 100; i++) fresh();
-const ms = (performance.now() - t0) / 100;
+// The median of 10 rounds of 10 reads: one GC pause or a busy shared CI
+// runner can't fail the check (the mean of 100 once read 11.4 ms on CI).
+const rounds = [];
+for (let r = 0; r < 10; r++) {
+  const t0 = performance.now();
+  for (let i = 0; i < 10; i++) fresh();
+  rounds.push((performance.now() - t0) / 10);
+}
+rounds.sort((x, y) => x - y);
+const ms = (rounds[4] + rounds[5]) / 2;
 ok("reading 300 clips stays under 10 ms (2.3 ms before the checks, on a dev machine)", ms < 10, `${ms.toFixed(2)} ms`);
 
 // The kept read follows every change: own edits, uncommitted ones and a peer's.
