@@ -6817,6 +6817,7 @@ if (engine.module()) bridge.attach(engine.module()!);
 if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
+document.getElementById("boot")?.remove(); // the page's own loader (arrange.html, ./boot.ts): the arrangement shows at once
 if (st.loop.e > st.loop.s) applyLoop(); // a loop kept from before the reload
 
 function resize() {
