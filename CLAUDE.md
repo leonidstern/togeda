@@ -83,6 +83,9 @@ follow, add one line here in the same PR.
   documented defaults, note each call, and leave a morning summary.
 - The Claude GitHub App isn't installed on this repo, so PR events (CI,
   reviews, merges) don't reach sessions: check PRs and CI by hand.
+- Claude in Actions (Leo 2026-11-02): `@claude` in a comment runs
+  `claude.yml`; the Claude Code Review runs only when asked (`/review` on a
+  PR, or by hand from Actions), never on every push.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
   keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
