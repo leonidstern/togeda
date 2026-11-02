@@ -74,7 +74,8 @@ line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
 This line is the **insert line**, Pro Tools' edit cursor: while the song is
 stopped, the edits that work at one point use it instead of the playhead.
-**Cmd+E** (or **B**) splits the clip under it, **Cmd+V** pastes there, **D**
+**Cmd+E** (or **B**) splits the clip under it, **Cmd+V** pastes there (on the
+track under the mouse, if it's over one), **D**
 and **G** fade to and from it, and **Option+Shift+[** and **Option+Shift+]**
 trim a clip's start or end to it. Without one, or while the song plays, they
 use the playhead.

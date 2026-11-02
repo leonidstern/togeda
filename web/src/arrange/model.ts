@@ -2754,6 +2754,15 @@ export class Model {
   }
 
   /** Cmd+V: new clips from copied ones at the given spans; clears what lies under them (PUX-71). */
+  /** Paste's overwrite for clips just added (Paste Audio, Leo 2026-11-02): the audio under them in their lanes goes, as with pasteClips. */
+  clearUnderClips(ids: string[], commit = true) {
+    this.reading(() => {
+      const work = this.workingClips(), keep = new Set(ids);
+      this.indexWork(work, keep);
+      for (const id of ids) this.clearUnder(id, keep, work);
+    });
+    if (commit) this.doc.commit();
+  }
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
     items = items.filter((x) => !this.shut(x.span.t));
     return this.reading(() => this.pasteNow(items));

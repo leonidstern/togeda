@@ -119,7 +119,7 @@ Duplicate in every set where the DAW's own key can't be used.
 |---|---|
 | Undo | Cmd+Z |
 | Redo | Cmd+Shift+Z (Windows: also Ctrl+Y) |
-| Cut, Copy, Paste at Insert Line | Cmd+X, Cmd+C, Cmd+V |
+| Cut, Copy, Paste at Insert Line (onto the track under the mouse; also pastes audio files copied in Finder or Explorer) | Cmd+X, Cmd+C, Cmd+V |
 | Paste to Fill Selection | Cmd+Option+V |
 | Repeat… (repeat the clips or selection N times) | Option+R |
 | Duplicate | Cmd+D |
