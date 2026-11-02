@@ -111,6 +111,12 @@ RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http:/
 # export (relay on :8100). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/range-e2e.mjs http://localhost:4173/
 
+# Cmd+V: audio files (a synthetic paste event, as from Finder) and copied
+# clips land on the track under the mouse, else the insert line's or the
+# selected track; the copy marker on the real clipboard; the no-paste-event
+# fallback (relay on :8101). With docs/guide/images it takes paste-audio.png.
+RELAY_BIN=services/target/debug/relay node web/scripts/paste-e2e.mjs http://localhost:4173/
+
 # Undo: the selection coming back with Undo and Redo, a long Undo History
 # jump running a few steps per frame (frame gaps, progress, Esc stops it)
 # (relay on :8121). Optional screenshot folder.

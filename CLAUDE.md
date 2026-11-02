@@ -228,6 +228,12 @@ follow, add one line here in the same PR.
   under the track only from "Show Pan in Own Lane".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
+- Cmd+V (Leo 2026-11-02, "one rule for both"): clips and audio files copied
+  in Finder/Explorer paste on the track under the mouse (lane or header),
+  else the insert line's track, else the selected track; the time is the
+  insert line, else the playhead; a range wins (its start, first track).
+  Pasted files clear the audio under them, as Paste does; the last copy wins
+  (a clip copy writes a private marker to the system clipboard).
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
   time. Clicking a track never moves the playhead (only bar numbers, the play
   strip and the filmstrip do).

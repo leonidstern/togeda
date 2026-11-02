@@ -105,7 +105,9 @@ await drag(await at(ids.Bass, S + bar / 64, 0.35), await at(ids.Bass, E - bar / 
 await page.keyboard.press(`${mod}+c`);
 // With the range still selected, Cmd+V pastes at its start (Pro Tools): clear it, as a click on Guitar would.
 await page.evaluate(({ t, at }) => { __arrange.st.range = null; __arrange.st.selection = []; __arrange.st.selectedTrack = t; __arrange.locate(at); }, { t: ids.Guitar, at: 12 * bar });
+await page.mouse.move(700, 15); // off the tracks: Cmd+V goes to the track under the mouse, else the selected one (Leo 2026-11-02)
 await page.keyboard.press(`${mod}+v`);
+await sleep(300); // the paste waits for the browser's paste event (files copied in Finder)
 const pasted = await page.evaluate((t) => __arrange.model.clips().filter((c) => c.span.t === t && c.span.s === 12 * __arrange.model.ticksPerBar())
   .map((c) => Math.round(__arrange.model.lengthTicks(c))), ids.Guitar);
 ok("Copy and Paste put just the range's audio at the playhead", pasted.length === 1 && Math.abs(pasted[0] - (E - S)) <= 1, JSON.stringify(pasted));

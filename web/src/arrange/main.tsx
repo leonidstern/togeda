@@ -70,7 +70,7 @@ import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
-import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
+import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
 import { pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
 import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
@@ -3293,7 +3293,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (row?.kind === "tempo") return tempoEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
   const c = h.clip;
-  if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop audio files here · right-click for more" : "";
+  if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop or paste audio files here · right-click for more" : "";
   if (c.dim) return `Take “${c.name}”: double-click to use it here · drag across sections to swipe it in`;
   const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
   if (!c.editable || !edit) return where;
@@ -3787,7 +3787,7 @@ function jumpBars(dir: number) {
 }
 function copySelection() {
   const sel = st.range ? model.rangePieces(st.range.tracks, st.range.s, st.range.e) : selectedClips();
-  if (sel.length) clipboard = sel;
+  if (sel.length) { clipboard = sel; markClipboard(); }
 }
 const tracksText = (n: number) => (n === 1 ? "1 track" : `${n} tracks`);
 /** Delete on a range: the audio in it goes, clips are cut at its edges. */
@@ -4109,8 +4109,8 @@ function deleteSelection() {
     toast(`Deleted ${one ?? `${ids.length} clips`}. ${keyLabel("Mod+Z")} brings ${ids.length === 1 ? "it" : "them"} back.`);
   }
 }
-/** Pastes at `at` (the insert line, else the playhead) on `track`, keeping the copied clips' track layout below it (Logic, Live). */
-function paste(at = st.range ? st.range.s : editPoint(), track = st.range ? st.range.tracks[0] : editTrack()) {
+/** Pastes at `at` (the insert line, else the playhead) on `track` (the mouse's, see pasteTarget), keeping the copied clips' track layout below it (Logic, Live). */
+function paste(at = pasteTarget().tick, track = pasteTarget().track) {
   if (!clipboard.length || !canEdit()) return;
   const items = pasteItems(at, track);
   if (items.length) select(model.pasteClips(items));
@@ -5618,6 +5618,12 @@ addEventListener("keydown", (ev) => {
   if (st.view === "session" && !t.closest("[role=slider], [role=separator]") && !dragging()
     && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
   const c = commands.find((x) => (x.id !== "play" || ev.code !== "Space") && x.keys.some((k) => matches(ev, k)));
+  // Cmd+V: the browser's paste event comes first, with any files copied in Finder (pasteFiles); else Togeda's clips.
+  if (c?.id === "paste") {
+    lastKey = ev.code;
+    if (ev.repeat) ev.preventDefault(); else startPaste();
+    return;
+  }
   const plain = !ev.metaKey && !ev.ctrlKey && !ev.altKey;
   if (!c) {
     if ((plain && (ev.code === "Quote" || ev.code === "Slash")) || BROWSER_KEYS.some((k) => matches(ev, k))) ev.preventDefault(); // Firefox's Quick Find
@@ -6061,14 +6067,19 @@ function importProgress(of = "") {
   };
 }
 
-async function importAt(files: File[], trackId: string | null, tick: number) {
+/**
+ * Files onto `trackId` (else new tracks) at `tick`. A paste (Paste Audio,
+ * Leo 2026-11-02) names its own undo step, clears the audio under what it
+ * puts down as Paste does, and says where it went.
+ */
+async function importAt(files: File[], trackId: string | null, tick: number, how: { paste?: boolean } = {}) {
   if (!canEdit() || !files.length) return;
   const before = new Set(model.tracks().map((t) => t.id));
   const projects = files.filter((f) => PROJECT_FILE.test(f.name));
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
-  const place = await stampedPlaces(files, tick);
+  const place = await stampedPlaces(files, tick, how.paste ? "pasted" : "dropped");
   // The toast counts "3 of 30" while the files are read (stress X4: a batch
   // showed nothing for up to 45 s). The whole drop is one undo step
   // (scenario run: 13 stems took 13 undos), written once every file is in:
@@ -6086,10 +6097,14 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
     if (info) got.push({ i, info });
     if (!canEdit()) break;
   }
-  if (got.length && canEdit()) undo.step(got.length === 1 ? "Import Audio" : `Import ${got.length} Files`, () => {
+  const verb = how.paste ? "Paste" : "Import";
+  // The other files' new tracks go right under the target, in order (Logic); with no target, at the end.
+  let after = trackId && model.track(trackId) ? trackId : null;
+  if (got.length && canEdit()) undo.step(got.length === 1 ? `${verb} Audio` : `${verb} ${got.length} Files`, () => {
     for (const { i, info } of got) {
       const name = info.name.slice(0, 64);
-      const t = added.length === 0 && trackId && model.track(trackId) ? trackId : model.addTrack(name);
+      const t = added.length === 0 && trackId && model.track(trackId) ? trackId : model.addTrack(name, undefined, after);
+      after = t;
       // An empty track nobody named takes the file's name, as a new track would.
       const into = model.track(t);
       if (t === trackId && into && /^Audio \d+$/.test(into.name) && !model.clips().some((c) => c.span.t === t)) model.setTrack(t, { name });
@@ -6097,9 +6112,11 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
       const stamp = place.stamps[i];
       if (stamp !== null) model.setFileStamp(info.hash, stamp, false);
     }
+    if (how.paste && added.length) model.clearUnderClips(added, false);
   });
   autoWarp(added, acid);
   if (place.note && added.length) toast(place.note);
+  else if (how.paste && added.length) toast(pastedText(added));
   else if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
   // What came in is selected and on screen (C6).
   const fresh = model.tracks().find((t) => !before.has(t.id));
@@ -6117,7 +6134,7 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
  * note says how to place them at their time. Files without a stamp land at
  * the drop position.
  */
-async function stampedPlaces(files: File[], tick: number): Promise<{ at: number[]; stamps: (number | null)[]; note: string }> {
+async function stampedPlaces(files: File[], tick: number, verb = "dropped"): Promise<{ at: number[]; stamps: (number | null)[]; note: string }> {
   const stamps = await Promise.all(files.map((f) => (/\.(wav|wave|bwf)$/i.test(f.name) ? stampFromFile(f) : Promise.resolve(null))));
   const known = stamps.filter((x): x is number => x !== null);
   if (!known.length) return { at: files.map(() => tick), stamps, note: "" };
@@ -6129,7 +6146,7 @@ async function stampedPlaces(files: File[], tick: number): Promise<{ at: number[
   const n = known.length, them = n === 1 ? "It" : "They", files_ = n === 1 ? "The file is" : `${n} files are`;
   const note = inSong
     ? `${n === 1 ? "Placed the file" : `Placed ${n} files`} at ${n === 1 ? "its time stamp" : "their time stamps"}, from ${tc(first)}.`
-    : `${files_} stamped from ${tc(first)}, ${first < start ? "before" : "an hour or more after"} the song's start (${tc(start)}). ${them} keep${n === 1 ? "s its" : " their"} spacing from where you dropped ${n === 1 ? "it" : "them"}. To place ${n === 1 ? "it" : "them"} at ${n === 1 ? "its" : "their"} time, set Start Timecode in Project Settings to ${tc(Math.floor(first / 3600) * 3600)}, then choose Spot to Original Time Stamp.`;
+    : `${files_} stamped from ${tc(first)}, ${first < start ? "before" : "an hour or more after"} the song's start (${tc(start)}). ${them} keep${n === 1 ? "s its" : " their"} spacing from where you ${verb} ${n === 1 ? "it" : "them"}. To place ${n === 1 ? "it" : "them"} at ${n === 1 ? "its" : "their"} time, set Start Timecode in Project Settings to ${tc(Math.floor(first / 3600) * 3600)}, then choose Spot to Original Time Stamp.`;
   return { at, stamps, note };
 }
 /** The picture's guide track (pictureEdit addGuide): first in the song, unwarped, its clip on the picture's first frame. */
@@ -6639,6 +6656,146 @@ function dropItem(dt: DataTransfer, track: string | null, tick: number | null): 
   void importAt(files, track, tick);
   return true;
 }
+
+// ---------- Paste (Cmd+V): Togeda's clips or files from the system clipboard (Leo 2026-11-02) ----------
+// One rule for both (Leo 2026-11-02, "one rule for both"): the track under
+// the mouse, else the insert line's track, else the selected track; the time
+// is the insert line, else the playhead (Pro Tools' edit point). With a range:
+// its start, on its first track. Files go through importAt as a drop does
+// (time stamps, warp, progress), named "Paste Audio", and clear the audio
+// under them as Paste does. Whichever was copied last wins: copying clips
+// writes a private marker to the system clipboard, so a file copied in Finder
+// before it no longer pastes.
+
+/** Where the pointer is over the page; null once it left the window, or the window lost or got the focus (back with Cmd+Tab, the last place is stale). */
+let pointerAt: { x: number; y: number } | null = null;
+for (const t of ["pointermove", "pointerdown"] as const) addEventListener(t, (ev) => { pointerAt = { x: ev.clientX, y: ev.clientY }; }, { capture: true, passive: true });
+addEventListener("pointerout", (ev) => { if (!ev.relatedTarget) pointerAt = null; });
+for (const t of ["blur", "focus"] as const) addEventListener(t, (ev) => { if (ev.target === window) pointerAt = null; });
+
+/** The clip track under a point on the page: a lane on the timeline or a header beside it (a take lane or automation counts as its track). */
+function trackAt(x: number, y: number): string | null {
+  const el = document.elementFromPoint(x, y);
+  if (!el || el.closest("[role=dialog], [role=menu], [role=listbox]") || !el.closest("#timeline, #header-viewport")) return null;
+  const r = canvasEl.getBoundingClientRect();
+  if (y < r.top + RULER_H || y >= r.bottom) return null;
+  const lx = el.closest("#timeline") ? x - r.left : 1;
+  const h = canvas.hit(scene, view(), Math.max(0, lx), y - r.top, true);
+  const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
+  const t = row && row.kind !== "master" && row.kind !== "picture" && row.kind !== "tempo" ? model.track(row.trackId) : undefined;
+  return holdsClips(t) ? t!.id : null;
+}
+/** Where Cmd+V puts things: see above. */
+function pasteTarget(): { track: string | null; tick: number } {
+  if (st.range) return { track: st.range.tracks[0] ?? null, tick: st.range.s };
+  const t = (pointerAt && st.view !== "session" ? trackAt(pointerAt.x, pointerAt.y) : null) ?? editTrack();
+  return { track: holdsClips(model.track(t)) ? t : null, tick: editPoint() };
+}
+/** The toast after files are pasted: where they went. */
+function pastedText(ids: string[]): string {
+  const cs = ids.map((id) => model.clipById(id)).filter((c): c is Clip => !!c);
+  if (!cs.length) return "";
+  const first = cs[0], on = model.track(first.span.t)?.name ?? "a track";
+  const back = `${keyLabel("Mod+Z")} takes ${cs.length === 1 ? "it" : "them"} back.`;
+  return cs.length === 1 ? `Pasted ${first.name} on ${on} at ${fmtPos(first.span.s)}. ${back}`
+    : `Pasted ${cs.length} files at ${fmtPos(first.span.s)}: ${first.name} on ${on}, the others on new tracks under it. ${back}`;
+}
+
+/**
+ * A hidden field that has the keyboard for a moment around Cmd+V and Copy:
+ * Safari hands a paste (and a copy) only to something editable, and the
+ * browser reads the clipboard's files only inside a real paste event.
+ */
+const clipField = document.createElement("div");
+clipField.contentEditable = "true";
+clipField.tabIndex = -1;
+clipField.setAttribute("aria-hidden", "true");
+clipField.id = "clip-field";
+clipField.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none";
+document.body.append(clipField);
+/** The marker type Togeda's copies write, with this tab's id: a paste that finds it pastes the clips. */
+const CLIP_MARK = "application/x-togeda-clips";
+const clipTab = crypto.randomUUID();
+let marking = false;
+/** The element that had the keyboard before the hidden field took it. */
+let fieldFrom: HTMLElement | null = null;
+function takeKeys() {
+  const a = document.activeElement as HTMLElement | null;
+  fieldFrom = a && a !== clipField && a !== document.body ? a : null;
+  clipField.focus({ preventScroll: true });
+}
+function giveKeysBack() {
+  getSelection()?.removeAllRanges();
+  clipField.textContent = "";
+  if (document.activeElement === clipField) { if (fieldFrom?.isConnected) fieldFrom.focus({ preventScroll: true }); else clipField.blur(); }
+  fieldFrom = null;
+}
+/** After a copy of clips: the system clipboard holds only our marker (no text), so a file copied before it won't paste instead. */
+function markClipboard() {
+  try {
+    takeKeys();
+    clipField.textContent = "Togeda clips";
+    getSelection()?.selectAllChildren(clipField);
+    marking = true;
+    document.execCommand("copy");
+  } catch { /* the clips are still copied in this tab */ }
+  marking = false;
+  giveKeysBack();
+}
+clipField.addEventListener("copy", (ev) => {
+  if (!marking || !ev.clipboardData) return;
+  ev.preventDefault();
+  ev.clipboardData.setData(CLIP_MARK, clipTab);
+});
+
+/** A Cmd+V waiting for the browser's paste event; the timer pastes clips if none comes. Exactly one of the two runs. */
+let pending: { timer: ReturnType<typeof setTimeout> } | null = null;
+function startPaste() {
+  if (pending) return;
+  takeKeys();
+  pending = { timer: setTimeout(() => { if (!pending) return; pending = null; giveKeysBack(); pasteClips(); }, 300) };
+}
+/** Cmd+V for clips copied in this tab, as the command (one "Paste" step, the trace). */
+function pasteClips() {
+  const c = commands.find((x) => x.id === "paste");
+  if (!c || dragging() || REVIEW || st.view === "session" || !canEdit() || !clipboard.length) return;
+  cmdFrom = "key";
+  c.run();
+}
+clipField.addEventListener("paste", (ev) => {
+  ev.preventDefault();
+  const p = pending;
+  if (!p) return; // not a Cmd+V Togeda asked for
+  pending = null;
+  clearTimeout(p.timer);
+  const dt = ev.clipboardData;
+  const files = Array.from(dt?.files ?? []), mark = dt?.getData(CLIP_MARK) ?? "", text = dt?.getData("text/plain") ?? "";
+  giveKeysBack();
+  if (!files.length) {
+    if (mark && mark !== clipTab) { toast(`Clips copied in another tab can't be pasted here. To bring tracks over, use Import Tracks… (${keyLabel(IMPORT_TRACKS)}).`); return; }
+    pasteClips();
+    return;
+  }
+  void pasteFiles(files, text);
+});
+async function pasteFiles(files: File[], text: string) {
+  if (REVIEW || !canEdit()) { toast("Only editors can add audio."); return; }
+  if (st.view === "session") { const v = keyOfId("view"); toast(`Paste audio files in the Arrangement: ${v ? `press ${v}, then ` : "go back to it, then "}${keyLabel("Mod+V")} over a track.`); return; }
+  if (dragging()) return;
+  const usable = files.filter((f) => AUDIO_FILE.test(f.name) || PROJECT_FILE.test(f.name) || f.type.startsWith("audio/"));
+  if (!usable.length) {
+    // Chrome on a Mac used to paste a Finder file as its icon (image.png), the name as text.
+    toast(files.every((f) => f.type.startsWith("image/")) && AUDIO_NAME.test(text)
+      ? "This browser pasted the file's icon, not the file. Drag the file onto a track instead."
+      : `Togeda pastes audio files (WAV, AIFF, FLAC, MP3, OGG, M4A). The clipboard has ${files.map((f) => f.name).join(", ")}.`);
+    return;
+  }
+  const { track, tick } = pasteTarget();
+  if (track && model.shut(track)) { sayRefused(); return; }
+  await importAt(usable, track, tick, { paste: true });
+}
+/** An audio file's name in pasted text (the name Chrome gives with a file's icon). */
+const AUDIO_NAME = /\.(wav|wave|aif|aiff|mp3|flac|ogg|opus|m4a)\s*$/im;
 
 // Every file this browser imports or records is listed in Project Audio for
 // everyone in the project (Leo 2026-10-27). Not committed here: the clip that

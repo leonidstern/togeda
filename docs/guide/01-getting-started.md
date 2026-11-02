@@ -143,6 +143,8 @@ after the reload.
 
 - Drag audio files (WAV, AIFF, FLAC, MP3, OGG, M4A) from the desktop onto a
   track or onto empty space, or use **Import** (the arrow into a page) in the toolbar.
+- Or copy them in Finder (or Explorer) and press **Cmd+V** in Togeda: see
+  [Paste audio files](#paste-audio-files).
 - Drag from the browser on the left: files already in the project, **My
   Library** (audio from all your projects, with no second upload), or
   **Places** (folders on your computer).
@@ -153,6 +155,33 @@ a time, each on its own track, and the message at the bottom counts them
 ("Importing 2 of 5"). Files play at once, before they finish uploading. Short
 loops come in warped to the project tempo; see [Warping](07-warping.md).
 
+### Paste audio files
+
+Copy audio files in Finder or Explorer, point at a track in Togeda and press
+**Cmd+V**. The file lands on the track under the mouse, on its lane or its
+header.
+
+![A file pasted on Bass, and the message that says where it went](images/paste-audio.png)
+
+If the mouse isn't over a track, it goes on the track with the
+insert line, else on the selected track, else on a new track. It lands at the
+insert line, else at the playhead, as **Cmd+V** pastes clips (the mouse sets
+the track, not the time). With a time selection, it lands at the
+selection's start on its first track.
+
+- Several files: the first goes on that track and each of the others on a
+  new track right under it, in order.
+- The pasted audio replaces what was under it on that track, as Paste does.
+- The message at the bottom says where it went ("Pasted Kick.wav on Bass at
+  9.1.1"), and **Cmd+Z** takes it all back in one step.
+- The last thing you copied is what pastes: once you copy clips in Togeda, a
+  file copied earlier in Finder no longer does.
+- If you come back to the window with **Cmd+Tab** and don't move the mouse,
+  Togeda doesn't use the mouse's old place. It uses the insert line's track
+  or the selected track instead.
+- Some browsers paste only a file's icon, not the file. The message at the
+  bottom says so: drag the file in instead.
+
 ### Files with a time stamp
 
 WAVs from Pro Tools, field recorders and most DAWs carry a time stamp (BWF):
@@ -160,7 +189,7 @@ the time of day they were recorded, or where they sat in the session. Such
 files land at that time, counted from the song's **Start Timecode**
 ([Start timecode and time stamps](04-picture.md#start-timecode-and-time-stamps)),
 so stems from another session line up on their own. Files without one land
-where you drop them.
+where you drop or paste them. Pasted files with a time stamp land at it too.
 
 If the time stamps are before the song's start, or an hour or more after it
 (a Pro Tools session at 01:00:00:00 dropped on a song that starts at
