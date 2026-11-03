@@ -142,7 +142,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Delete and Close Gap (only on the selected tracks) | Shift+Delete |
 | Insert Silence (whole song) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+Shift+P |
-| Delete (clips, automation points, or selected plug-ins) | Delete or Cmd+B |
+| Delete (clips, automation points, a selection on a take lane, or selected plug-ins) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
 | Restore Last Selection (again: further back) | Cmd+Option+Z |

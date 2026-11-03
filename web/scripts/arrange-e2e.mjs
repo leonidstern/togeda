@@ -177,6 +177,22 @@ const laneSel = await A.page.evaluate(() => __arrange.st.laneSel);
 ok("a drag on a take lane selects a range on that take", laneSel?.lane === lanePick.lane && laneSel.e > laneSel.s, JSON.stringify(laneSel));
 await A.page.keyboard.press("Alt+Shift+ArrowUp");
 ok("Option+Shift+Up copies it to the main track", await until(A, playsAt, lanePick));
+// Delete from the keyboard: the range on the take, then a whole take double-clicked (Leo 2026-11-03).
+const undoKey = `${(await A.page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control"}+z`;
+await A.page.keyboard.press("Delete");
+ok("Delete takes the selected range out of the take", await until(A, (p) => __arrange.model.lane(p.track, p.lane).touching(p.at, p.at).every((c) => !(c.span.s <= p.at && __arrange.model.clipEnd(c) > p.at)), lanePick),
+  await A.page.textContent("#toast"));
+await A.page.keyboard.press(undoKey);
+ok("one undo brings it back", await until(A, (p) => __arrange.model.lane(p.track, p.lane).touching(p.at, p.at).some((c) => c.span.s <= p.at && __arrange.model.clipEnd(c) > p.at), lanePick));
+const takeClips = (p) => __arrange.model.clips().filter((c) => c.span.t === p.track && c.lane === p.lane).length;
+const takesBefore = await A.page.evaluate(takeClips, lanePick);
+await A.page.mouse.dblclick(lx(lanePick.at), canvasBox.y + laneRow.y);
+const whole = await A.page.evaluate(() => __arrange.st.laneSel);
+await A.page.keyboard.press("Backspace");
+ok("double-click a take, then Backspace deletes that take", await until(A, (a) => __arrange.model.clips().filter((c) => c.span.t === a.p.track && c.lane === a.p.lane).length === a.n - 1, { p: lanePick, n: takesBefore }),
+  `${JSON.stringify(whole)} ${await A.page.textContent("#toast")}`);
+await A.page.keyboard.press(undoKey);
+ok("and undo brings the take back", await until(A, (a) => __arrange.model.clips().filter((c) => c.span.t === a.p.track && c.lane === a.p.lane).length === a.n, { p: lanePick, n: takesBefore }));
 await A.page.evaluate((id) => __arrange.act.fold(id), lanePick.track);
 
 // 6. Audio pipeline: an imported file and a scratch take reach the other user.

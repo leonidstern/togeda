@@ -590,6 +590,11 @@ is tagged **Used** on its lane. Copy to Main with nothing selected uses the
 whole take, and double-clicking a take lane selects the take under the
 pointer. Use the play button on a lane to hear just that take.
 
+To get rid of a take, double-click it on its lane and press **Delete**. With
+a range dragged on a take lane, **Delete** takes only that part out of the
+take. Right-click inside the selection for the same **Delete**. **Cmd+Z**
+brings it back.
+
 ![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 
 ## Moving around
