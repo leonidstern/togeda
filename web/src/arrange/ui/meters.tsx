@@ -73,14 +73,14 @@ function bar(cv: HTMLCanvasElement, db: number, c: { bg: string; ok: string; war
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-/** In and out levels, two thin bars down a device's right edge. */
-export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: string; slot: string }) {
+/** In and out levels, two thin bars down a device's right edge; dark while the device is off. */
+export function IoMeter({ bridge, track, slot, off = false }: { bridge: BridgeClient; track: string; slot: string; off?: boolean }) {
   const inRef = useRef<HTMLCanvasElement>(null), outRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = { bg: token("--color-lane"), ok: token("--color-green"), warn: token("--color-yellow"), over: token("--color-red") };
     let i = FLOOR - 1, o = FLOOR - 1, drawn = "";
     return onFrame((dt) => {
-      const l = bridge.levelNow(track, slot);
+      const l = off ? null : bridge.levelNow(track, slot);
       i = follow(i, l?.in ?? null, dt);
       o = follow(o, l?.out ?? null, dt);
       const key = `${i.toFixed(1)}|${o.toFixed(1)}`;
@@ -89,9 +89,9 @@ export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: 
       bar(inRef.current, i, c);
       bar(outRef.current, o, c);
     });
-  }, [bridge, track, slot]);
+  }, [bridge, track, slot, off]);
   return (
-    <div className="fx-io w-[9px] flex-none flex gap-px py-1.5 pr-[3px]" role="img" aria-label="Levels in and out" data-fx-io={slot}>
+    <div className="fx-io w-[9px] flex-none flex gap-px py-1.5 pr-[3px]" role="img" aria-label={off ? "Levels in and out: off" : "Levels in and out"} data-fx-io={slot} data-off={off || undefined}>
       <canvas ref={inRef} className="block w-[3px] h-full" />
       <canvas ref={outRef} className="block w-[3px] h-full" />
     </div>

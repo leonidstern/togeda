@@ -164,6 +164,38 @@ if (SHOTS) { // the user guide's picture (docs/guide/images/device-meters.png), 
   await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 }
 
+// A device that is off shows no level (Leo 2026-11-03): its bars stay dark
+// while the sound still passes through it to the next one.
+{
+  const delayKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[0].key, drums);
+  await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0.4), { id: drums, key: gainKey });
+  // Lit pixels (green, yellow or red) in a device's two bars.
+  const lit = (k) => page.evaluate((key) => {
+    let n = 0;
+    for (const cv of document.querySelectorAll(`[data-fx-io="${key}"] canvas`)) {
+      const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+      for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1]) > 120) n++;
+    }
+    return n;
+  }, k);
+  await sleep(900);
+  ok("a device that is on lights its meters", (await lit(delayKey)) > 0);
+  await page.click(`[data-fx-bypass="${delayKey}"]`);
+  ok("turning a device off keeps its meter column, dark", await until((k) => !!document.querySelector(`[data-fx-io="${k}"][data-off]`), delayKey));
+  await sleep(900);
+  const dark = await lit(delayKey), next = await lit(gainKey);
+  ok("a device that is off shows no level; the next one still does", dark === 0 && next > 0, `off ${dark} px lit, next ${next} px lit`);
+  if (SHOTS) {
+    const a = await page.locator(`[data-fx-slot="${delayKey}"]`).boundingBox(), b = await page.locator(`[data-fx-slot="${gainKey}"]`).boundingBox();
+    await page.screenshot({ path: join(SHOTS, "device-meters-off.png"), clip: { x: 0, y: a.y - 44, width: Math.min(1440, Math.max(b.x + b.width + 12, 460)), height: a.height + 52 } });
+  }
+  await page.click(`[data-fx-bypass="${delayKey}"]`);
+  await until((k) => !document.querySelector(`[data-fx-io="${k}"][data-off]`), delayKey);
+  await sleep(900);
+  ok("turning it on again lights it", (await lit(delayKey)) > 0);
+  await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
+}
+
 // The settings are saved: in the bucket with their hash in the project when
 // the api can store them, else inline as before.
 ok("saves the plug-in's settings in the project", await until(async (args) => {

@@ -430,7 +430,7 @@ Your choice is saved in the project, so everyone sees the same card.
 While a plug-in runs in your Bridge and its card is on screen:
 
 - Two thin bars at the card's right edge show the level going in and coming
-  out.
+  out. They stay dark while the plug-in, or the rack it sits in, is off.
 - A dot on a compressor's or gate's curve shows where the signal sits now. On
   a gate the dot turns green while the gate is open; the line marks its
   threshold.
@@ -450,6 +450,8 @@ While a plug-in runs in your Bridge and its card is on screen:
   levels in and out, for plug-ins that don't report it.
 
 ![Device meters while playing](images/device-meters.png)
+
+![A plug-in that is off shows no level](images/device-meters-off.png)
 
 Plug-ins need Togeda Bridge on each listener's computer; without it, a track
 plays dry.

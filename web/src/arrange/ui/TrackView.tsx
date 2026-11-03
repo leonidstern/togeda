@@ -584,8 +584,10 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const cols = pic || configuring ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
   // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
+  // A plug-in that is off (or sits in a rack that is off) shows no level: its bars stay dark, as in Live.
   const cardRef = useRef<HTMLDivElement>(null);
-  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq" || pic?.kind === "filter" || pic?.kind === "denoise" || pic?.kind === "deess", pic?.kind === "width");
+  const off = s.bypass || !!rack?.bypass;
+  const metered = useMeterOn(bridge, t.id, s.key, ok && !off, cardRef, pic?.kind === "eq" || pic?.kind === "filter" || pic?.kind === "denoise" || pic?.kind === "deess", pic?.kind === "width");
   const dyn = pic?.kind === "dyn" ? pic : null;
   const live = metered && pic && pic.kind !== "delay" && pic.kind !== "reverb" && pic.kind !== "crush" ? () => {
     const l = bridge.levelNow(t.id, s.key);
@@ -601,7 +603,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       onSwitch={() => model.setFxBypass(t.id, s.key, !s.bypass)} onOpen={() => model.setFxFolded(t.id, s.key, false)} />
   );
   return (
-    <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered ? 15 : 12) }} onClick={selectOnClick(act, s.key)}
+    <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered || (ok && off) ? 15 : 12) }} onClick={selectOnClick(act, s.key)}
       className={cx("bg-panel flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]", picked && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}>
       <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-seg")} data-info={`${s.name} · ${s.vendor} · ${s.format}. Double-click to fold it.`} draggable={edit}
         onDoubleClick={(e) => { if (edit && !(e.target as HTMLElement).closest("button")) model.setFxFolded(t.id, s.key, true); }}
@@ -721,7 +723,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           </div>
         ) : <p className="m-0 text-xs text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state || s.stateHash ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
       </div>
-      {metered && <IoMeter bridge={bridge} track={t.id} slot={s.key} />}
+      {(metered || (ok && off)) && <IoMeter bridge={bridge} track={t.id} slot={s.key} off={!metered} />}
       </div>
       <div className="h-ctl-sm flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
