@@ -3811,6 +3811,20 @@ function clearRange() {
   invalidate();
   toast(`Deleted ${fmtPos(r.s)} to ${fmtPos(r.e)} on ${tracksText(r.tracks.length)}. ${keyLabel("Mod+Z")} brings it back.`);
 }
+/** Delete on a take lane's selection (a dragged range, or a take double-clicked whole): that take's audio in it goes. */
+function clearTakeSel() {
+  const r = st.laneSel;
+  if (!r || !canEdit()) return;
+  const t = model.track(r.track), lane = t?.lanes.find((l) => l.id === r.lane);
+  if (!t || !lane) return;
+  if (model.shut(t.id)) { sayRefused(); return; }
+  const whole = model.lane(r.track, r.lane).touching(r.s, r.e).filter((c) => c.span.s >= r.s && model.clipEnd(c) <= r.e);
+  const cut = model.lane(r.track, r.lane).touching(r.s, r.e).some((c) => c.span.s < r.e && model.clipEnd(c) > r.s && !whole.includes(c));
+  model.clearTake(r.track, r.lane, r.s, r.e);
+  invalidate();
+  const what = whole.length === 1 && !cut ? `${whole[0].name} from ${lane.name}` : `${fmtPos(r.s)} to ${fmtPos(r.e)} on ${lane.name}`;
+  toast(`Deleted ${what}. ${keyLabel("Mod+Z")} brings it back.`);
+}
 /** Cmd+D on a range: a copy of its audio right after it, and the range moves onto the copy (Live). */
 function duplicateRange() {
   const r = st.range!, len = r.e - r.s;
@@ -4114,6 +4128,7 @@ function deleteSelection() {
   // nothing to delete there, and not the clip that may be off screen (Live).
   if (t && clickedDetail) return;
   if (st.range) { clearRange(); return; }
+  if (st.laneSel) { clearTakeSel(); return; }
   const ids = clipIds();
   if (ids.length) {
     const one = ids.length === 1 ? model.clipById(ids[0])?.name : null;
@@ -5195,7 +5210,7 @@ commands.push(
   { id: "shuffle-delete", label: "Delete and Close Gap", group: "Edit", keys: ["Shift+Delete"], run: shuffleDelete, enabled: () => !!st.range },
   { id: "insert-time-here", label: "Insert Silence on These Tracks", group: "Edit", keys: [], run: insertSilenceHere, enabled: () => !!st.range },
   { id: "insert-time", label: "Insert Silence", group: "Edit", keys: ["Mod+Shift+E", "Mod+I"], run: () => shiftTime(false), enabled: () => !!st.range },
-  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete", "Mod+B"], run: deleteSelection, enabled: () => !!st.tempoSel || autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
+  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete", "Mod+B"], run: deleteSelection, enabled: () => !!st.tempoSel || autoEdit.hasSelection() || hasSel() || !!st.laneSel || (!!fxTrack() && st.fxSel.length > 0) },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => { scene = buildScene(); select(scene.clips.filter((c) => c.editable).map((c) => c.key)); }, viewer: true }, // fresh: a split just before has new clips
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => { autoEdit.clearSel(); select([]); }, viewer: true },
   { id: "restore-sel", label: "Restore Last Selection", group: "Edit", keys: ["Mod+Alt+Z"], run: () => restoreSelection(-1), viewer: true },
@@ -5693,6 +5708,8 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       const sel = st.laneSel?.track === t.id && st.laneSel.lane === lane.id;
       takeItems.push(
         cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: ro, run: () => copyToMain(t.id, lane.id) }), "-");
+      // Inside the take's selection its menu, and the selection stays: Delete takes that part of the take out.
+      if (sel && h.tick >= st.laneSel!.s && h.tick < st.laneSel!.e) return [...takeItems, cmd("delete")];
     }
   }
   const tick = snap(h.tick);

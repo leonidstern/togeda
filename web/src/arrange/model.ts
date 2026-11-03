@@ -2891,6 +2891,15 @@ export class Model {
     if (commit) this.doc.commit();
   }
 
+  /** Delete on a take lane's selection: the audio of that one take between ticks s and e goes, clips cut at its edges. */
+  clearTake(track: string, lane: string, s: number, e: number, commit = true) {
+    if (this.shut(track)) return;
+    const work = this.workingClips();
+    this.indexWork(work, new Set());
+    this.clearSpan(track, lane, s, e, new Set(), work);
+    if (commit) this.doc.commit();
+  }
+
   /**
    * Live's Delete Time: takes ticks [s, e) out of the whole song. Audio in it
    * goes from every track and take lane, and clips, automation points and
