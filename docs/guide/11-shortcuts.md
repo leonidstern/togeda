@@ -96,7 +96,7 @@ Duplicate in every set where the DAW's own key can't be used.
 
 | Action | Keys |
 |---|---|
-| Play / Stop | Space or Keypad 0 |
+| Play / Stop (play starts at the insert line or the selected time, else the playhead) | Space or Keypad 0 |
 | Go to Start | Return or Home, or click Stop twice |
 | Go to End | Option+Return or End (Windows: Ctrl+Enter or End) |
 | Back One Bar | , or Keypad 1 |
