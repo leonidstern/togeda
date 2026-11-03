@@ -845,7 +845,7 @@ const ctx: Ctx = {
     out: (hash) => outFiles.get(hash) ?? null,
   },
   act: {
-    play() { if (!engine.playing()) play(); },
+    play() { if (!engine.playing()) playFromCursor(); },
     stop() {
       // Stop ends a Clip FX preview first, and only that: the playhead stays (Pro Tools' AudioSuite Preview).
       if (stopClipPreview() && !engine.playing()) { invalidate(false); return; }
@@ -2078,14 +2078,26 @@ function stop() {
   dirtyEngine = true;
   stopAt = null;
   if (engine.playing()) { engine.stop(); showTick(st.stopTick); }
-  else { st.stopTick = 0; st.scrollTick = 0; } // a second Stop (or a double-click) returns to the start, as in Live, and shows it
+  else { st.stopTick = 0; st.scrollTick = 0; playheadWins = { mark, range: st.range }; } // a second Stop (or a double-click) returns to the start, as in Live, and shows it
   sync.setPresence({ play: null });
   invalidate(false);
+}
+/**
+ * Play while stopped starts at the start of the selected time, else at the insert line, as in Live
+ * (Leo 2026-11-03, picks 1 and 2): Space, the Play button and a mapped Play key. A playhead moved
+ * after them (bar numbers, a section, Go to Position, a second Stop) wins until the next click.
+ */
+let playheadWins: { mark: { tick: number; row: string } | null; range: typeof st.range } | null = null;
+function playFromCursor() {
+  const from = st.range ? Math.min(st.range.s, st.range.e) : mark?.tick;
+  const moved = playheadWins && playheadWins.mark === mark && playheadWins.range === st.range;
+  if (from !== undefined && !moved && !cueing) { locate(from); playheadWins = null; }
+  play();
 }
 function togglePlay() {
   if (cueing) { cueing = null; return; }
   locating = null;
-  if (!engine.playing()) { play(); return; }
+  if (!engine.playing()) { playFromCursor(); return; }
   autoStop(); st.stopTick = stopPlace(); stopAt = null; launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
   showTick(st.stopTick);
   invalidate(false);
@@ -2116,7 +2128,7 @@ function locate(tick: number) {
   st.stopTick = Math.max(0, tick);
   stopAt = null;
   locating = null;
-  if (!engine.playing()) showTick(st.stopTick);
+  if (!engine.playing()) { showTick(st.stopTick); playheadWins = { mark, range: st.range }; }
   else playStart = st.stopTick;
   if (engine.playing()) {
     autoStop();
@@ -3809,7 +3821,7 @@ function duplicateRange() {
 /**
  * Where an edit goes, as Pro Tools' insertion point: the insert line a click
  * on the tracks left, else the playhead; while playing, the playhead.
- * Space still plays from the playhead (Leo 2026-10-28).
+ * Space plays from it too (playFromCursor, Leo 2026-11-03).
  */
 const editPoint = () => (mark && !engine.playing() ? mark.tick : playheadTick());
 /** The insert line's row (a track or a take lane). */

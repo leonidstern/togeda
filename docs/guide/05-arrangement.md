@@ -80,6 +80,14 @@ and **G** fade to and from it, and **Option+Shift+[** and **Option+Shift+]**
 trim a clip's start or end to it. Without one, or while the song plays, they
 use the playhead.
 
+**Space** (and the **Play** button) starts there too, as in Live: the
+playhead jumps to the insert line and plays on. The line stays, so the next
+**Space** starts at it again. With time selected, play starts where the
+selection starts. Moving the playhead after the click (the bar numbers, a
+section, a typed position, a second **Stop**) plays from the playhead until
+you click the tracks again; **Esc** clears the line and the playhead plays as
+before.
+
 The right end of the info bar shows where the pointer is on the timeline, as
 Pro Tools' Cursor display does, snapped as a click there would be. Over the
 tracks a faint line under the pointer shows the same place: where a click or
@@ -596,7 +604,7 @@ pointer. Use the play button on a lane to hear just that take.
 
 | | |
 |---|---|
-| Play or stop | **Space** |
+| Play or stop (from the insert line or selection, else the playhead) | **Space** |
 | Play the selection once | **Option+[** |
 | Type a position to go to | **Option+G**, **/** or **Keypad \*** |
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
@@ -610,8 +618,8 @@ pointer. Use the play button on a lane to hear just that take.
 
 All of them are in [Keyboard shortcuts](11-shortcuts.md).
 
-With **Pro Tools** keys, **Stop** puts the playhead back where play started,
-as in Pro Tools; **Control+N**, or **Stop Returns to Play Start** in the
+With **Pro Tools** keys, **Stop** puts the playhead back where play started
+(the insert line, if play started there), as in Pro Tools; **Control+N**, or **Stop Returns to Play Start** in the
 ruler's right-click menu, turns that off. Going somewhere off screen while
 stopped (a section key, a typed position) scrolls the view there.
 
