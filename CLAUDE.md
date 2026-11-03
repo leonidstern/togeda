@@ -236,7 +236,10 @@ follow, add one line here in the same PR.
   (a clip copy writes a private marker to the system clipboard).
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
   time. Clicking a track never moves the playhead (only bar numbers, the play
-  strip and the filmstrip do).
+  strip and the filmstrip do). Play while stopped starts at the selected
+  time's start, else the insert line, else the playhead, as in Live (Leo
+  2026-11-03, picks 1 and 2); a playhead moved after the click wins until
+  the next click (`playFromCursor`).
 - Version History shows name and time only, no per-edit summaries. A version's
   ··· menu has Rename… (an auto version renamed counts as named, so it's kept)
   and Delete Version… for editors; a version a review was sent from can't be
