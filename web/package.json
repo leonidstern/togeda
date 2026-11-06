@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/engine-check.mjs && vite",
     "dev:staging": "node scripts/engine-from-staging.mjs && vite --mode staging --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
@@ -31,6 +31,5 @@
     "tailwindcss": "^4.3.3",
     "typescript": "~5.6.0",
     "vite": "^6.0.0"
-  },
-  "packageManager": "pnpm@9.15.0"
+  }
 }

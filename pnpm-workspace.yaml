@@ -1,0 +1,5 @@
+# The JavaScript packages: one lockfile, one install at the root.
+packages:
+  - web
+  - edge/media
+  - edge/pages

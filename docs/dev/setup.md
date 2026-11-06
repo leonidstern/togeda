@@ -3,6 +3,10 @@
 Needs CMake, Ninja, Rust stable, Node 22 with pnpm, Postgres 16, and
 emsdk 4.0.10 for the browser engine.
 
+The JavaScript packages (web, edge/media, edge/pages) are one pnpm
+workspace with one lockfile: `pnpm install` anywhere in the repo installs
+them all.
+
 ```sh
 # Engine tests
 cmake -S engine -B build -G Ninja && cmake --build build && ctest --test-dir build
@@ -21,7 +25,9 @@ psql "$DATABASE_URL" -f ../db/seeds/dev.sql
 PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
 cargo test                     # relay tests use DATABASE_URL when set
 
-# Web app (dev server sends COOP/COEP, so SharedArrayBuffer works)
+# Web app (dev server sends COOP/COEP, so SharedArrayBuffer works). pnpm dev
+# first checks web/public/engine against the engine's sources and rebuilds the
+# Wasm when they changed (scripts/engine-check.mjs; warns without emsdk).
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
 # Or only the frontend, against the staging servers (no Postgres, Rust or

@@ -480,8 +480,16 @@ auto-numbered split names, and pencil waveform repair.
   clip or per pointer move. A change only to what I see (a range or height
   drag) goes through `viewChanged`, not `invalidate()` (the edit path:
   engine, Bridge, every panel).
-- Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
-  changes on main (stale Wasm gives "_daw_* is not a function"). Let the api
+- Repo tooling (Leo 2026-11-06, the lean option, not Turborepo): one pnpm
+  workspace at the root for web, edge/media and edge/pages (one lockfile);
+  CI's `changes` job runs each job only when its part changed; the engine's
+  native build and Wasm come from the Actions cache while `engine/` is
+  unchanged (key = hash of engine/), shared with Deploy staging. Code that
+  reads a file in another folder needs that path in the job's filter in
+  ci.yml; `.github/ci-filters-check.mjs` fails CI when it's missing.
+- Local stack: docs/dev/setup.md. `pnpm dev` rebuilds the engine Wasm when
+  the engine changed (web/scripts/engine-check.mjs, needs emsdk); without
+  emsdk a stale one gives "_daw_* is not a function". Let the api
   create schema `daw` itself (it runs the migrations; hand-applied ones land
   in `public` and the api then panics).
 - Force pushes are often blocked: after a squash merge, restart the branch

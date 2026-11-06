@@ -1,0 +1,13 @@
+{
+  "name": "daw-pages-edge",
+  "private": true,
+  "description": "The Pages Functions deployed with the web app (link previews).",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "typescript": "~5.6.0"
+  }
+}
