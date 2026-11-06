@@ -83,6 +83,8 @@ await page.waitForSelector("#ask [name=answer]");
 const asked = await page.evaluate(() => ({ label: document.querySelector("#ask label span")?.textContent, value: document.querySelector("#ask [name=answer]").value }));
 ok("Set Picture Timecode asks about the frame at the playhead", asked.label?.includes("frame 73") && asked.value === "01:00:00:00", JSON.stringify(asked));
 await answer({ answer: "02:00:00:00" });
+// The timecode display redraws on the next frame: wait for it rather than read it at once (flaked 2 of 3 runs on 2026-11-06).
+await page.waitForFunction(() => document.querySelector("#timecode")?.textContent === "02:00:00:00", null, { timeout: 2000 }).catch(() => {});
 const set = await page.evaluate(() => ({ tc: __arrange.model.video().tc, at: __arrange.model.videoAt(), shown: document.querySelector("#timecode").textContent }));
 ok("the picture's frames take the new timecode, nothing moves", set.tc === 24 * 7200 - 72 && set.at === at0 && set.shown === "02:00:00:00", JSON.stringify(set));
 await undo();

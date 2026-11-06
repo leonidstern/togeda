@@ -3564,12 +3564,17 @@ function protectItem(ids: string[]): MenuEntry {
 }
 /** An edit a protected track turned away (Model.refused) says so; the same words once a second at most (a fader drag). */
 let refused = { text: "", at: 0 };
-function sayRefused() {
+/** Model.refused's words, and clears it (null when nothing was turned away). */
+function refusedText(): string | null {
   const r = model.refused;
-  if (!r) return;
+  if (!r) return null;
   model.refused = null;
   trace.event("refused", { track: r.id });
-  const text = `${r.track} is protected by ${r.by}: no edits on it until it's unprotected.`;
+  return `${r.track} is protected by ${r.by}: no edits on it until it's unprotected.`;
+}
+function sayRefused() {
+  const text = refusedText();
+  if (!text) return;
   if (text === refused.text && Date.now() - refused.at < 1000) return;
   refused = { text, at: Date.now() };
   toast(text);
@@ -3820,16 +3825,28 @@ function clearTakeSel() {
   if (model.shut(t.id)) { sayRefused(); return; }
   const whole = model.lane(r.track, r.lane).touching(r.s, r.e).filter((c) => c.span.s >= r.s && model.clipEnd(c) <= r.e);
   const cut = model.lane(r.track, r.lane).touching(r.s, r.e).some((c) => c.span.s < r.e && model.clipEnd(c) > r.s && !whole.includes(c));
-  model.clearTake(r.track, r.lane, r.s, r.e);
+  const kept = model.clearTake(r.track, r.lane, r.s, r.e);
   invalidate();
   const what = whole.length === 1 && !cut ? `${whole[0].name} from ${lane.name}` : `${fmtPos(r.s)} to ${fmtPos(r.e)} on ${lane.name}`;
-  toast(`Deleted ${what}. ${keyLabel("Mod+Z")} brings it back.`);
+  const comp = kept.length ? ` The comp's ${kept.length === 1 ? `part from it (${fmtPos(kept[0].s)} to ${fmtPos(kept[0].e)}) stays` : "parts from it stay"} on ${t.name}.` : "";
+  toast(`Deleted ${what}.${comp} ${keyLabel("Mod+Z")} brings it back.`);
 }
 /** Cmd+D on a range: a copy of its audio right after it, and the range moves onto the copy (Live). */
 function duplicateRange() {
   const r = st.range!, len = r.e - r.s;
   const pieces = model.rangePieces(r.tracks, r.s, r.e);
-  const ids = pieces.length ? model.pasteClips(pieces.map((c) => ({ clip: c, span: { ...c.span, s: c.span.s + len }, lane: null }))) : [];
+  const copy = () => (pieces.length ? model.pasteClips(pieces.map((c) => ({ clip: c, span: { ...c.span, s: c.span.s + len }, lane: null }))) : []);
+  // Automation Follows Edit on (placeFollowing): the range's volume and pan lines are copied with it (Pro Tools), one undo step.
+  const ids = !st.autoFollows ? copy() : undo.step("Duplicate", () => {
+    const out = copy();
+    for (const t of r.tracks) for (const target of TARGETS) {
+      const pts = lanePts(model, t, target);
+      if (!pts.length || (target === "pan" && model.track(t)?.vca)) continue;
+      const line = [{ tick: r.s, v: autoValueAt(pts, target, r.s) }, ...pts.filter((p) => p.tick > r.s && p.tick < r.e), { tick: r.e, v: autoValueAt(pts, target, r.e) }];
+      replaceRange(model, t, target, r.e, r.e + len, line.map((p) => ({ tick: p.tick + len, v: p.v })), true, staticAuto(t, target));
+    }
+    return out;
+  });
   select(ids, { ...r, s: r.e, e: r.e + len });
 }
 /**
@@ -4130,11 +4147,15 @@ function deleteSelection() {
   if (st.range) { clearRange(); return; }
   if (st.laneSel) { clearTakeSel(); return; }
   const ids = clipIds();
-  if (ids.length) {
-    const one = ids.length === 1 ? model.clipById(ids[0])?.name : null;
-    model.softDelete(ids); select([]);
-    toast(`Deleted ${one ?? `${ids.length} clips`}. ${keyLabel("Mod+Z")} brings ${ids.length === 1 ? "it" : "them"} back.`);
-  }
+  if (!ids.length) return;
+  const names = new Map(ids.map((id) => [id, model.clipById(id)?.name]));
+  const gone = model.softDelete(ids);
+  const refused = refusedText();
+  // Clips on a protected track stay, and stay selected; the toast says why (stress PO-07).
+  select(ids.filter((id) => !gone.includes(id)));
+  if (!gone.length) { if (refused) toast(refused); return; }
+  const one = gone.length === 1 ? names.get(gone[0]) : null;
+  toast(`Deleted ${one ?? `${gone.length} clips`}. ${keyLabel("Mod+Z")} brings ${gone.length === 1 ? "it" : "them"} back.${refused ? ` ${refused}` : ""}`);
 }
 /** Pastes at `at` (the insert line, else the playhead) on `track` (the mouse's, see pasteTarget), keeping the copied clips' track layout below it (Logic, Live). */
 function paste(at = pasteTarget().tick, track = pasteTarget().track) {

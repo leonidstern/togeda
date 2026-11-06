@@ -2891,13 +2891,33 @@ export class Model {
     if (commit) this.doc.commit();
   }
 
-  /** Delete on a take lane's selection: the audio of that one take between ticks s and e goes, clips cut at its edges. */
-  clearTake(track: string, lane: string, s: number, e: number, commit = true) {
-    if (this.shut(track)) return;
+  /**
+   * Delete on a take lane's selection: the audio of that one take between
+   * ticks s and e goes, clips cut at its edges. Where the comp plays that take,
+   * the main track keeps a copy as its own clip (Pro Tools: deleting an
+   * alternate playlist leaves the main one as it was), so the comp sounds the
+   * same. Returns the stretches kept that way.
+   */
+  clearTake(track: string, lane: string, s: number, e: number, commit = true): { s: number; e: number }[] {
+    if (this.shut(track)) return [];
+    const t = this.track(track);
+    const used = t ? this.compPlan(t).filter((p) => p.lane === lane && p.e > s && p.s < e).map((p) => ({ s: Math.max(p.s, s), e: Math.min(p.e, e) })) : [];
+    const kept: { s: number; e: number }[] = [];
+    for (const u of used) {
+      for (const c of this.lane(track, lane).touching(u.s, u.e)) {
+        const c0 = c.span.s, a = Math.max(c0, u.s), b = Math.min(c0 + this.lengthTicks(c), u.e);
+        if (!(b > a)) continue;
+        const from = this.ticksToSrc(c, a - c0), to = this.ticksToSrc(c, b - c0);
+        const id = this.addClip({ track, tick: a, blob: c.blob, frames: to - from, name: c.name, offset: c.span.o + from, lane: null, ch: c.ch }, false);
+        this.copySound(id, { ...c, fades: null });
+        kept.push({ s: a, e: b });
+      }
+    }
     const work = this.workingClips();
     this.indexWork(work, new Set());
     this.clearSpan(track, lane, s, e, new Set(), work);
     if (commit) this.doc.commit();
+    return kept;
   }
 
   /**
@@ -3184,10 +3204,12 @@ export class Model {
     return out;
   }
 
-  softDelete(ids: string[]) {
+  /** Returns the clips that went: those on a protected track stay (Model.refused says so). */
+  softDelete(ids: string[]): string[] {
     ids = this.free(ids);
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
+    return ids;
   }
 
   /**

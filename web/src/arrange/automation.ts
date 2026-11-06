@@ -86,8 +86,14 @@ export class AutoRecorder {
     if (!p) return;
     p.held = false;
     if (p.mode === "touch") this.finish(key, tick, true);
+    else this.hold(p, tick); // a Stop right after the release ends the pass here, not at the last move
   }
-  /** Each frame while playing: a latched pass that wrapped round the loop. */
+  /** The value goes on to `tick` (a held control that isn't moving still writes, as in Pro Tools). */
+  private hold(p: Pass, tick: number) {
+    const last = p.pts.at(-1);
+    if (last && tick > last.tick) p.pts.push({ tick, v: last.v });
+  }
+  /** Each frame while playing: held controls and latched passes write on; a pass that wrapped round the loop. */
   tick(tick: number) {
     for (const [key, p] of this.passes) {
       const last = p.pts.at(-1)?.tick ?? p.t0;
@@ -95,8 +101,11 @@ export class AutoRecorder {
         const v = p.pts.at(-1)?.v ?? p.base;
         this.finish(key, last, false);
         if (p.mode === "latch") this.passes.set(key, { ...p, t0: tick, pts: [{ tick, v }] });
-      } else if (p.mode === "latch" && !p.held && p.pts.length) {
-        p.pts.push({ tick, v: p.pts.at(-1)!.v });
+      } else if (p.held || p.mode === "latch") {
+        // Only moves wrote points while a control was held still, so a ride held from one
+        // move to Stop ended at that move, unless a frame came between release and Stop
+        // (scenarios LP-08 and MX-07, about half the runs).
+        this.hold(p, tick);
       }
     }
   }
