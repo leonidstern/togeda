@@ -1,9 +1,9 @@
-// Mix engineer scenarios (MX-01 to MX-10), with Togeda's Pro Tools key set.
+// Mix engineer scenarios (MX-01 to MX-12), with Togeda's Pro Tools key set.
 
 import { pair, insert, setGain } from "./bridge.mjs";
 import { drumKit, heard, quantizeDrums, TPS } from "./drums.mjs";
 import { takes } from "./lp.mjs";
-import { clips, command, db2, demo, drag, exp, focusTimeline, habit, heads, importFiles, locate, measure, open, range, select, sleep, typeInto, until } from "./lib.mjs";
+import { api, at, clips, command, db2, demo, drag, exp, focusTimeline, habit, heads, importFiles, locate, measure, open, project, range, saved, select, sleep, typeInto, until } from "./lib.mjs";
 
 const BAR = 3840;
 const sec120 = (tick) => tick / 1920; // 120 BPM
@@ -93,6 +93,21 @@ export const scenarios = [
       const cl = [];
       for (const s of [4, 6, 7]) cl.push(await measure(page, "click", k, s));
       r.ok("no clicks at the comp boundaries", cl.every((x) => x < 3), cl.map((x) => x.toFixed(1)).join(", "));
+      // The second take is no good: double-click it, Delete (Leo 2026-11-03). Main keeps its copies, so the comp plays on.
+      const onLane = (lane) => page.evaluate(({ t, lane }) => __arrange.model.clips().filter((c) => c.span.t === t && c.lane === lane).length, { t: track, lane });
+      const n1 = await onLane(lanes[1]);
+      const p = await at(page, BAR / 2, `${track}/${lanes[1]}`, 0.6);
+      await page.mouse.dblclick(p.x, p.y);
+      await sleep(200);
+      await page.keyboard.press("Delete");
+      const takeGone = await until(page, ({ t, lane, n }) => __arrange.model.clips().filter((c) => c.span.t === t && c.lane === lane).length === n - 1, { t: track, lane: lanes[1], n: n1 });
+      r.ok("double-click a take, Delete: the take goes", takeGone, `${n1} -> ${await onLane(lanes[1])} clips on take 2`);
+      await exp(page, { kind: "stems", tracks: [track] }, "d");
+      const still = [];
+      for (const [a, b] of [[0.2, 1.4], [2.2, 3.4], [4.2, 5.4], [7.05, 7.45]]) still.push(await measure(page, "which", `d:${track}`, a, b, hz));
+      r.ok("the comp still plays take 3, 1, 2, 3 without it", JSON.stringify(still) === "[2,0,1,2]", still.map((x) => x + 1).join(", "));
+      await page.keyboard.press("Meta+z");
+      r.ok("Cmd+Z brings the take back", await until(page, ({ t, lane, n }) => __arrange.model.clips().filter((c) => c.span.t === t && c.lane === lane).length === n, { t: track, lane: lanes[1], n: n1 }));
       // Pro Tools: select the comp, Cmd+F (Batch Fades); then Ctrl+Cmd+\ (Duplicate Playlist "Comp v1").
       await range(page, 0, 4 * BAR, [track]);
       await habit(page, r, { key: "Meta+f", app: "Pro Tools", means: "Batch Fades on the comp", does: () => page.locator("[role=dialog]").count() });
@@ -154,6 +169,20 @@ export const scenarios = [
       const inst = await page.evaluate(() => [...__arrange.bridge.chains.keys()].find((k) => k.startsWith("process:")));
       await page.evaluate((i) => __arrange.bridge.setParam(i, "p", 0, 0.25), inst);
       await sleep(300);
+      // Preview first, as AudioSuite's Preview: the song's playhead stays where it is (Leo 2026-10-31).
+      const parked = 20 * BAR;
+      await page.evaluate((t) => { __arrange.st.stopTick = t; __arrange.act.invalidate(); }, parked);
+      await page.click("#proc-preview");
+      const previewing = await until(page, () => !!__arrange.scene().preview, null, 15000);
+      const pv1 = await page.evaluate(() => ({ ...__arrange.scene().preview }));
+      await sleep(700);
+      const pv2 = await page.evaluate(() => ({ ...__arrange.scene().preview }));
+      r.ok("Preview plays verse 2 through the plug-in and leaves the playhead", previewing && Math.abs(pv1.s - v2.s) < 2 && (await page.evaluate(() => __arrange.st.stopTick)) === parked, JSON.stringify(pv1));
+      r.ok("a line moves over the clip where the preview plays", pv2.tick > pv1.tick && pv2.tick >= pv2.s && pv2.tick <= pv2.e, `${pv1.tick} -> ${pv2.tick}`);
+      await page.keyboard.press("Space");
+      r.ok("Space ends the preview and plays the song", await until(page, () => __arrange.engine.playing() && !__arrange.scene().preview));
+      await page.evaluate(() => __arrange.stop());
+      await until(page, () => !__arrange.engine.playing());
       // Pro Tools processes the selected clip; Togeda offers all copies of the recording first.
       if (await page.locator("[data-proc-one]").count()) { r.note("Render with Plug-in starts on All Copies of the recording; This Clip is one click."); await page.click("[data-proc-one]"); }
       await page.click("#proc-run");
@@ -303,6 +332,13 @@ export const scenarios = [
       r.missing("A send set on all selected tracks at once (Pro Tools' Option+Shift)", "one track at a time");
       r.ok("the paired Bridge", await pair(page, env, ret));
       r.ok("a compressor (Test Delay, then Test Gain) runs on the return", await insert(page, ret, ["Test Delay", "Test Gain"]));
+      // Each insert's latency on its line (Leo 2026-10-31): Test Delay's 1000 samples are 20.8 ms at 48 kHz, Test Gain has none.
+      // On each plug-in's card in the Track View (open from insert()), and on the header's insert lines when the track is tall enough for them.
+      // Stopped, the card says "Latency 20.8 ms"; while playing, before its CPU.
+      const latOf = (id) => __arrange.model.track(id).fx.map((f) => (document.querySelector(`[data-fx-latency="${f.key}"], [data-fx-cpu="${f.key}"]`)?.textContent ?? "").match(/([\d.]+ ms)/)?.[1] ?? null);
+      await until(page, (id) => !!(__arrange.model.track(id).fx[0] && document.querySelector(`[data-fx-latency="${__arrange.model.track(id).fx[0].key}"], [data-fx-cpu="${__arrange.model.track(id).fx[0].key}"]`)?.textContent.includes("ms")), ret, 5000);
+      const lat = await page.evaluate(`(${latOf})(${JSON.stringify(ret)})`);
+      r.ok("the return's plug-in cards show their latency (20.8 ms, then none)", lat[0] === "20.8 ms" && !lat[1], JSON.stringify(lat));
       // Gain reduction on the card while playing.
       await setGain(page, ret, 0.1, 1);
       await locate(page, 12 * BAR);
@@ -341,8 +377,11 @@ export const scenarios = [
       await page.evaluate(() => __arrange.play());
       await until(page, () => __arrange.scene().playhead >= 12 * 3840, null, 6000);
       await page.evaluate((id) => __arrange.act.volume(id, 2, false), t.Vocals);
-      await until(page, () => __arrange.scene().playhead >= 14.5 * 3840, null, 8000);
+      const through = await until(page, () => __arrange.scene().playhead >= 14.5 * 3840, null, 8000);
+      const stoppedAt = await page.evaluate(() => __arrange.scene().playhead / 3840);
       await page.evaluate((id) => __arrange.act.volume(id, 2, true), t.Vocals);
+      // Said on its own, so a run where the playhead stops moving doesn't read as a ride that isn't heard.
+      r.ok("playback runs on through the ride (bar 12 to 14.5)", through, through ? "" : `the playhead stopped moving at bar ${(stoppedAt + 1).toFixed(2)}`);
       await page.evaluate(() => __arrange.stop());
       await page.evaluate((id) => __arrange.act.autoMode(id, "read"), t.Vocals);
       await sleep(300);
@@ -533,6 +572,105 @@ export const scenarios = [
       if (info !== null) r.ok("Session info.txt lists the loudness", /LUFS/.test(info ?? ""));
       else r.skip("Session info.txt lists the plug-ins", "the zip's info file isn't in the test export");
       await r.shot(page, "delivered");
+    },
+  },
+  {
+    id: "MX-11", title: "Bring back a track deleted after Mix v3 (Bring Back Tracks)", needs: ["api"], minutes: 4,
+    async run(env, r) {
+      const id = await project(env, "Night Drive");
+      const { page } = await open(env, { keys: "pt", project: id });
+      const t = await demo(page);
+      await saved(page);
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [t.Keys] }, "v3");
+      const keysLv = await measure(page, "rms", `v3:${t.Keys}`);
+      const keysClips = await page.evaluate((k) => __arrange.model.clips().filter((c) => c.span.t === k && !c.lane).length, t.Keys);
+      // Mix v3 goes to the client (a named version, as History's Save Version does).
+      const v3 = (await api(env, "anna", `/v1/projects/${id}/versions`, "POST", { kind: "named", name: "Mix v3" }))?.id;
+      r.ok("Mix v3 is saved as a version", !!v3);
+      // Later the Keys go and the Bass comes down; then the client wants the Keys back.
+      await page.evaluate(({ k, b }) => { __arrange.model.deleteTrack(k); __arrange.model.setTrack(b, { volumeDb: -9 }); }, { k: t.Keys, b: t.Bass });
+      await saved(page);
+      await page.evaluate(() => { const c = __arrange.collab(); if (c.panel !== "history") c.togglePanel("history"); c.setHistoryTab("versions"); });
+      await page.click(`[data-version-more="${v3}"]`);
+      await page.click(`[data-version-bring="${v3}"]`);
+      const listed = await until(page, () => document.querySelectorAll("#track-pick [data-pick]").length >= 3, null, 15000);
+      r.ok("the version's ··· menu offers Bring Back Tracks…, with its tracks", listed);
+      if (!listed) { await r.shot(page, "picker"); return; }
+      const since = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("#track-pick [data-pick]")].map((e) => [e.textContent.replace(/(deleted since|changed since|same as now).*/, "").trim(), e.textContent.match(/deleted since|changed since|same as now/)?.[0]])));
+      r.ok("it says what changed since: Keys deleted, Bass changed", since.Keys === "deleted since" && since.Bass === "changed since", JSON.stringify(since));
+      r.ok("and ticks only the deleted one", (await page.textContent("#track-pick [data-act=go]")).trim() === "Bring Back 1 Track", await page.textContent("#track-pick [data-act=go]"));
+      await r.shot(page, "picker");
+      await page.click("#track-pick [data-act=go]");
+      const back = await until(page, (n) => __arrange.model.tracks().some((x) => x.name === "Keys" && __arrange.model.clips().filter((c) => c.span.t === x.id && !c.lane).length === n), keysClips, 15000);
+      r.ok("the Keys come back with their clips", back);
+      r.ok("the rest stays as it is now (Bass at -9 dB)", (await page.evaluate((b) => __arrange.model.track(b).volumeDb, t.Bass)) === -9);
+      const keys = await page.evaluate(() => __arrange.model.tracks().find((x) => x.name === "Keys")?.id);
+      await until(page, () => __arrange.model.clips().every((c) => !c.blob || __arrange.media.get(c.blob)), null, 30000);
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [keys] }, "back");
+      const backLv = await measure(page, "rms", `back:${keys}`);
+      r.ok("and sound as in Mix v3 (±0.1 dB)", Math.abs(backLv - keysLv) <= 0.1, `${db2(backLv)} vs ${db2(keysLv)} dBFS`);
+      await r.shot(page, "back");
+      await page.mouse.move(5, 5);
+      await page.keyboard.press("Meta+z");
+      r.ok("one Cmd+Z takes them away again", await until(page, () => !__arrange.model.tracks().some((x) => x.name === "Keys")));
+    },
+  },
+  {
+    id: "MX-12", title: "Typed automation values, a Hold, and automation that follows the clips", minutes: 4,
+    async run(env, r) {
+      const { page } = await open(env, { keys: "pt" });
+      const t = await demo(page);
+      const bar = BAR, bass = t.Bass;
+      const c0 = await page.evaluate((b) => { const m = __arrange.model, c = m.clips().filter((x) => x.span.t === b && !x.lane).sort((x, y) => x.span.s - y.span.s)[0]; return { id: c.id, s: c.span.s, len: m.lengthTicks(c) }; }, bass);
+      const pts = () => page.evaluate((b) => (__arrange.model.autoLane(b, "vol")?.pts ?? []).map((p) => [p.tick, Math.round(p.v * 10) / 10, p.sub]), bass);
+      // Exports as heard (For Mixing stems leave the fader and its automation out).
+      await exp(page, { kind: "stems", tracks: [bass] }, "a");
+      // Two volume points drawn over the clip (a dip into the next phrase).
+      const s1 = c0.s + Math.round(c0.len * 0.2), s2 = c0.s + Math.round(c0.len * 0.8);
+      await page.evaluate(({ b, s1, s2 }) => __arrange.model.editAuto(b, "vol", { put: [{ tick: s1, v: -6 }, { tick: s2, v: -18 }] }), { b: bass, s1, s2 });
+      await page.evaluate(() => { if (!__arrange.st.autoShow) __arrange.act.toggleAuto(); });
+      await page.evaluate((b) => __arrange.revealTrack(b), bass);
+      // Pro Tools: select the point and type its value; here the Detail View's point fields (Leo 2026-10-31).
+      const first = await page.evaluate((b) => __arrange.model.autoLane(b, "vol").pts.find((p) => p.v === -6).id, bass);
+      await page.evaluate(({ b, id }) => { __arrange.st.autoSel = { node: b, target: "vol", s: 0, e: 0, ids: [id] }; __arrange.act.invalidate(false); }, { b: bass, id: first });
+      const panel = await until(page, () => !!document.querySelector("#point-value"));
+      r.ok("the selected point's Time and Value show in the Detail View", panel && (await page.inputValue("#point-value")).includes("-6.0"));
+      await page.fill("#point-value", "-9");
+      await page.press("#point-value", "Enter");
+      await sleep(200);
+      const b1 = Math.ceil(s1 / bar); // the next bar line after the point
+      await page.fill("#point-time", `${b1 + 1}.1.1`);
+      await page.press("#point-time", "Enter");
+      await sleep(200);
+      const typed = await pts();
+      r.ok("typed: -9 dB on bar " + (b1 + 1), typed.some(([tk, v]) => tk === b1 * bar && v === -9), JSON.stringify(typed));
+      await page.click("#point-hold");
+      await sleep(300);
+      // Measured: with Hold the level stays at -9 dB until the next point, instead of ramping to -18.
+      await exp(page, { kind: "stems", tracks: [bass] }, "h");
+      const from = sec120(b1 * bar) + 0.1, to = sec120(s2) - 0.1;
+      const vol0 = await page.evaluate((b) => __arrange.model.track(b).volumeDb ?? 0, bass); // the fader before the points
+      const held = (await measure(page, "rms", `h:${bass}`, from, to)) - (await measure(page, "rms", `a:${bass}`, from, to));
+      r.ok("Hold keeps -9 dB until the next point (±0.3 dB, measured)", Math.abs(held - (-9 - vol0)) <= 0.3, `${db2(held)} dB against the fader at ${vol0} dB, over ${(to - from).toFixed(1)} s`);
+      // Pro Tools' Automation Follows Edit is on there by default; here it is off until turned on (Leo's pick).
+      const followsOff = !(await page.evaluate(() => __arrange.st.autoFollows));
+      r.note(followsOff ? "Automation Follows Edit is off by default (Pro Tools has it on)" : "Automation Follows Edit was already on");
+      await command(page, "auto-follows");
+      r.ok("Options › Automation Follows Edit turns on", await page.evaluate(() => __arrange.st.autoFollows));
+      const before = await pts();
+      await select(page, [c0.id]);
+      await page.evaluate(() => { __arrange.st.autoSel = null; __arrange.st.nudge = "1"; });
+      await command(page, "nudge-right");
+      await sleep(300);
+      const after = await pts();
+      // Every point over the clip goes a bar later (Pro Tools also leaves anchor points where the clip was).
+      const movedAll = before.every(([tk, v, sub]) => after.some(([t2, v2, s2]) => t2 === tk + bar && v2 === v && s2 === sub));
+      r.ok("nudging the clip a bar moves its points a bar too", movedAll, `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+      await page.mouse.move(5, 5);
+      await page.keyboard.press("Meta+z");
+      await sleep(300);
+      r.ok("one Cmd+Z puts clip and points back", JSON.stringify(await pts()) === JSON.stringify(before) && (await page.evaluate((id) => __arrange.model.clipById(id).span.s, c0.id)) === c0.s);
+      await r.shot(page, "automation");
     },
   },
 ];

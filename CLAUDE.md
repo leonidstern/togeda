@@ -57,7 +57,7 @@ follow, add one line here in the same PR.
   limited: avoid pushes that start CI nobody needs.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
-  the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
+  the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml. The Bridge's browser tests are in it
   too and run when 47800 is free (Togeda Bridge app closed); the summary

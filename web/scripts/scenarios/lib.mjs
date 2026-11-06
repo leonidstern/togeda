@@ -8,6 +8,7 @@
 
 import { inflateRawSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,6 +77,21 @@ export async function open(env, { user = "anna", keys = "pt", project = randomUU
   await page.waitForFunction(() => window.__arrange?.status().text === "Saved" && window.__arrange.status().engine, null, { timeout: 30000 });
   return { ctx, page, project };
 }
+
+// The page's protocol (src/protocol.ts): an older X-Daw gets 426 from the api.
+const PROTOCOL = readFileSync(new URL("../../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
+/** The api as a dev user (needs env.api): the reply's JSON, or null. */
+export const api = (env, user, path, method = "GET", body) => fetch(`${env.api}${path}`, {
+  method, headers: { "Content-Type": "application/json", "X-Daw": PROTOCOL, "X-Dev-User": user }, body: body ? JSON.stringify(body) : undefined,
+}).then((r) => r.json().catch(() => null));
+/** A named project on the server (as Projects' New Project makes it), for what needs one: versions, Import Tracks, Save as New Project. */
+export const project = async (env, name, user = "anna") => {
+  const id = (await api(env, user, "/v1/projects", "POST", { name }))?.id;
+  if (!id) throw new Error(`the api made no project "${name}"`);
+  return id;
+};
+/** Until everything is on the server (Saved, nothing waiting for the relay's ack). */
+export const saved = (page, ms = 60000) => until(page, () => __arrange.status().text === "Saved" && !__arrange.status().unacked, null, ms);
 
 /** The Demo Song (F5 stands in for it): five tracks, sections, vocal takes, rendered audio in the page. */
 export async function demo(page) {

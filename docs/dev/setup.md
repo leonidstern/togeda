@@ -277,7 +277,9 @@ The browser tests are the `*-e2e.mjs` scripts the smoke job used to run, plus
 newer ones such as `streaming-e2e.mjs` (long files from disk; `BIG=1` adds
 90 minutes of audio, more than the engine's memory holds).
 The scenarios (`scripts/scenarios-e2e.mjs`, `scripts/scenarios/`) are the 36
-Pro Tools and Logic workflows from the perf-test personas: each does what the
+Pro Tools and Logic workflows from the perf-test personas, plus 7 for later
+features (Import Tracks, Bring Back Tracks, Save as New Project, Protect
+Track, typed automation and Follows Edit, slip and stretch, Cmd+V of files): each does what the
 persona does, with their habit keys, and measures the result on exports. They
 make their own audio and picture fixtures (`web/scenario-fixtures/`, once). A
 scenario is Pass, Gaps (works, with things Togeda doesn't have yet, listed as
