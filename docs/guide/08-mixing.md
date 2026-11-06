@@ -114,7 +114,8 @@ the track edits the line.
 - **Automation Follows Edit** (the lane's right-click menu), as in Pro Tools:
   when it's on, moving or copying clips, by dragging or nudging, takes the
   volume and pan automation under them along, to their new time and track.
-  It's off at first, so automation stays on the timeline when clips move. It
+  **Cmd+D** on a selected range copies the range's automation with it. It's
+  off at first, so automation stays on the timeline when clips move. It
   is your own setting and Togeda remembers it.
 
 ![A point's Time, Value and Hold in the Clip View](images/automation-point.png)

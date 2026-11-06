@@ -600,8 +600,9 @@ pointer. Use the play button on a lane to hear just that take.
 
 To get rid of a take, double-click it on its lane and press **Delete**. With
 a range dragged on a take lane, **Delete** takes only that part out of the
-take. Right-click inside the selection for the same **Delete**. **Cmd+Z**
-brings it back.
+take. Right-click inside the selection for the same **Delete**. Where the
+comp plays that take, the track keeps a copy as its own clip, so the comp
+sounds the same (as Pro Tools' main playlist). **Cmd+Z** brings it back.
 
 ![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 
