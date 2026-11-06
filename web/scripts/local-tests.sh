@@ -144,10 +144,9 @@ PIDS=()
 # Short, under /tmp: Chrome's socket paths in it must stay under 104 characters on a Mac.
 RUN_TMP="$(mktemp -d /tmp/togeda-tests.XXXXXX)"
 export TMPDIR="$RUN_TMP"
-# pnpm as CI runs it: the version web/package.json pins, and never a
-# pnpm-workspace.yaml above the repo (one in the home folder breaks every pnpm
-# command). Through PATH, so the tests' own `pnpm exec wrangler` get it too.
-PNPM_V="$(sed -n 's/.*"packageManager": *"pnpm@\([0-9.]*\)".*/\1/p' "$WEB/package.json")"
+# pnpm as CI runs it: the version the root package.json pins. Through PATH,
+# so the tests' own `pnpm exec wrangler` get it too.
+PNPM_V="$(sed -n 's/.*"packageManager": *"pnpm@\([0-9.]*\)".*/\1/p' "$ROOT/package.json")"
 REAL_PNPM="$(command -v pnpm || true)"
 if [ -z "$REAL_PNPM" ] || [ "$(cd / && "$REAL_PNPM" --ignore-workspace -v 2>/dev/null)" != "$PNPM_V" ]; then
   PNPM_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-tests/pnpm-$PNPM_V"
@@ -155,7 +154,7 @@ if [ -z "$REAL_PNPM" ] || [ "$(cd / && "$REAL_PNPM" --ignore-workspace -v 2>/dev
   REAL_PNPM="$PNPM_DIR/node_modules/.bin/pnpm"
 fi
 mkdir -p "$RUN_TMP/bin"
-printf '#!/bin/sh\nexec "%s" --ignore-workspace "$@"\n' "$REAL_PNPM" > "$RUN_TMP/bin/pnpm"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$REAL_PNPM" > "$RUN_TMP/bin/pnpm"
 chmod +x "$RUN_TMP/bin/pnpm"
 export PATH="$RUN_TMP/bin:$PATH"
 OWN_DB=""
@@ -241,10 +240,10 @@ else
   (cd web && node scripts/engine-from-staging.mjs --force >>"$LOG" 2>&1)
 fi
 say "web app"
+# The workspace (web, edge/media, edge/pages) in one install.
 (cd web && pnpm install --frozen-lockfile >>"$LOG" 2>&1 \
   && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:8080/v1 VITE_MEDIA_URL=http://localhost:$EDGE pnpm build >>"$LOG" 2>&1 \
   && pnpm exec playwright install chromium >>"$LOG" 2>&1)
-(cd edge/media && pnpm install --frozen-lockfile >>"$LOG" 2>&1)
 
 # ---------- The stack: api (migrations), dev users, relay, the built app ----------
 

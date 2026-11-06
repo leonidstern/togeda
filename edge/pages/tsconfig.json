@@ -6,7 +6,7 @@
     "lib": ["ES2022"],
     "strict": true,
     "skipLibCheck": true,
-    "typeRoots": ["../media/node_modules/@cloudflare"],
+    "typeRoots": ["node_modules/@cloudflare"],
     "types": ["workers-types"]
   },
   "include": ["cards.ts", "functions"]

@@ -1,0 +1,10 @@
+{
+  "name": "togeda",
+  "private": true,
+  "description": "One pnpm workspace for the repo's JavaScript packages (pnpm-workspace.yaml): pnpm install once, here.",
+  "scripts": {
+    "dev": "pnpm --filter daw-web dev",
+    "dev:staging": "pnpm --filter daw-web dev:staging"
+  },
+  "packageManager": "pnpm@9.15.0"
+}

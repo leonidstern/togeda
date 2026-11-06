@@ -17,31 +17,101 @@ env:
   EMSDK_VERSION: 4.0.10
 
 jobs:
+  # Which parts this change touches. Each job below runs only for its part; a
+  # change to this file or to the workspace (root package.json, lockfile)
+  # runs everything, and so does a manual run.
+  changes:
+    runs-on: ubuntu-latest
+    # A pull request's changed files come from the API.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      services: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.services == 'true' }}
+      web: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.web == 'true' }}
+      smoke: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.smoke == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            all: &all
+              - .github/workflows/ci.yml
+              - package.json
+              - pnpm-lock.yaml
+              - pnpm-workspace.yaml
+            services:
+              - *all
+              - services/**
+              - db/**
+            web:
+              - *all
+              - web/**
+              - edge/**
+              - engine/tests/snapshot_v1.bin
+            smoke:
+              - *all
+              - engine/**
+              - services/**
+              - db/**
+              - web/**
+              - edge/**
+
+  # The engine's tests, and daw-media for the smoke job. A build of this exact
+  # engine that passed before comes from the cache instead (saved only when
+  # the tests pass), so an unchanged engine isn't built or tested again.
   engine-native:
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get install -y ninja-build
-      - run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/daw-media
+          key: engine-native-${{ hashFiles('engine/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y ninja-build
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cmake --build build
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: ctest --test-dir build --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
           name: daw-media
           path: build/daw-media
           retention-days: 7
 
+  # The engine for the browser, from the cache while engine/ (but its tests
+  # and tools) is unchanged. Deploy staging uses the same cache.
   engine-wasm:
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: mymindstorm/setup-emsdk@v14
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-wasm/daw_*.js
+            build-wasm/daw_*.wasm
+          key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ env.EMSDK_VERSION }}
           actions-cache-folder: emsdk-cache
-      - run: sudo apt-get install -y ninja-build
-      - run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build-wasm
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y ninja-build
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cmake --build build-wasm
       - uses: actions/upload-artifact@v4
         with:
           name: engine-wasm
@@ -55,6 +125,8 @@ jobs:
           retention-days: 7
 
   services:
+    needs: changes
+    if: needs.changes.outputs.services == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -83,21 +155,18 @@ jobs:
       - run: cargo test --locked
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: |
-            web/pnpm-lock.yaml
-            edge/media/pnpm-lock.yaml
+      # The whole workspace: web, edge/media, edge/pages.
       - run: pnpm install --frozen-lockfile
-        working-directory: web
       - run: pnpm build
         working-directory: web
       - name: Plug-in slots merge (two people editing one chain)
@@ -171,18 +240,17 @@ jobs:
       - name: Keyboard shortcuts (no clashes, Mac Control, keypad, labels)
         run: node scripts/keys-test.mjs
         working-directory: web
-      - run: pnpm install --frozen-lockfile
-        working-directory: edge/media
       - run: pnpm typecheck
         working-directory: edge/media
-      # The Pages Functions behind link previews (edge/pages), with the edge's Workers types.
-      - run: ../media/node_modules/.bin/tsc --noEmit -p .
+      # The Pages Functions behind link previews (edge/pages).
+      - run: pnpm typecheck
         working-directory: edge/pages
 
   # Whole stack on one runner: Postgres, relay, api, the built web app and
   # engine, checked in headless Chromium by the same script staging uses.
   smoke:
-    needs: [engine-wasm, engine-native]
+    needs: [changes, engine-wasm, engine-native]
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -199,15 +267,10 @@ jobs:
         with:
           workspaces: services
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: |
-            web/pnpm-lock.yaml
-            edge/media/pnpm-lock.yaml
       - uses: actions/download-artifact@v4
         with:
           name: engine-wasm
@@ -235,8 +298,6 @@ jobs:
           VITE_API_URL: http://localhost:8081
           VITE_RELAY_URL: ws://localhost:8080/v1
           VITE_MEDIA_URL: http://localhost:8787
-      - run: pnpm install --frozen-lockfile
-        working-directory: edge/media
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: web
       - name: Smoke test
