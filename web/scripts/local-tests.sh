@@ -3,7 +3,7 @@
 # 2026-10-29): the 17 browser end-to-end tests that used to run in CI's smoke
 # job (and newer ones, such as streaming from disk; with the Togeda Bridge
 # app closed, the Bridge's: plug-ins, MIDI, presets, prints, Clip FX), then
-# the 36 workflow scenarios (scripts/scenarios-e2e.mjs, perf-test
+# the 43 workflow scenarios (scripts/scenarios-e2e.mjs, perf-test
 # scenarios.md). Builds what it needs, starts its own services, stops them at
 # the end, and writes web/test-results/<date>/summary.txt (one line per test)
 # and scenarios/report.html (each scenario's checks and pictures). The nightly
@@ -23,7 +23,8 @@
 # 4.0.10 to build the engine (else it comes from staging, which can be
 # behind this branch). Settings: DATABASE_URL (default: a togeda_tests
 # database on the local Postgres as you), CHROME=1 runs the scenarios in
-# Google Chrome (AAC and M4A work there, not in Chromium).
+# Google Chrome (AAC and M4A work there, not in Chromium), STACK_RELAY_PORT
+# moves the stack's relay off 8080 (another app's dev server there).
 
 # launchd and bash don't load zsh's Homebrew and nvm setup: find the tools here.
 for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && { eval "$("$b" shellenv)"; break; }; done
@@ -176,11 +177,13 @@ cleanup() {
 trap cleanup EXIT INT TERM
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && return 0; sleep 1; done; say "not up: $1"; return 1; }
+# The stack's relay: 8080, or STACK_RELAY_PORT when another app has 8080.
+RELAY="${STACK_RELAY_PORT:-8080}"
 # The stack's ports and the ones the browser tests start their own relays and
 # media-jobs on. With the lock held no other run is going, so a Togeda process
 # there (anything started from this repo) was left by a stopped run and is
 # stopped; another app's is reported.
-for p in 8080 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
+for p in "$RELAY" 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
   up "$p" || continue
   for pid in $(lsof -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); do
     case "$(ps -o command= -p "$pid")" in *"$ROOT/"*) echo "Port $p: stopping a Togeda process left by an earlier run (PID $pid)"; kill "$pid" 2>/dev/null ;; esac
@@ -242,7 +245,7 @@ fi
 say "web app"
 # The workspace (web, edge/media, edge/pages) in one install.
 (cd web && pnpm install --frozen-lockfile >>"$LOG" 2>&1 \
-  && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:8080/v1 VITE_MEDIA_URL=http://localhost:$EDGE pnpm build >>"$LOG" 2>&1 \
+  && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:$RELAY/v1 VITE_MEDIA_URL=http://localhost:$EDGE pnpm build >>"$LOG" 2>&1 \
   && pnpm exec playwright install chromium >>"$LOG" 2>&1)
 
 # ---------- The stack: api (migrations), dev users, relay, the built app ----------
@@ -257,13 +260,13 @@ api_up() { # env assignments for the api; stops the one going first
 }
 api_up
 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f db/seeds/dev.sql >>"$LOG" 2>&1
-PORT=8080 SUPABASE_URL= "$S/relay" >"$OUT/relay.log" 2>&1 & PIDS+=($!)
-wait_http http://localhost:8080/healthz 30
+PORT="$RELAY" SUPABASE_URL= "$S/relay" >"$OUT/relay.log" 2>&1 & PIDS+=($!)
+wait_http "http://localhost:$RELAY/healthz" 30
 cd "$WEB"
 npx vite preview --port 4173 --strictPort >"$OUT/preview.log" 2>&1 & PIDS+=($!)
 wait_http http://localhost:4173/ 30
 APP=http://localhost:4173/
-say "up: api :8081, relay :8080, app :4173"
+say "up: api :8081, relay :$RELAY, app :4173"
 
 # ---------- The browser tests (CI's smoke job runs only smoke, sync and media) ----------
 

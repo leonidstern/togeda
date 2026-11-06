@@ -1,8 +1,9 @@
-// Session importer scenarios (SI-01, SI-02), with Togeda's Pro Tools key set:
-// opening stems someone sent, and bringing a mix template into a song.
+// Session importer scenarios (SI-01 to SI-03), with Togeda's Pro Tools key set:
+// opening stems someone sent, bringing a mix template into a song, and
+// importing tracks from another song (Import Tracks, Leo 2026-10-29).
 
 import { vstpreset, zip } from "../dawproject-fixtures.mjs";
-import { demo, exp, heads, ids, measure, open, sleep, typeInto, until } from "./lib.mjs";
+import { db2, demo, exp, heads, ids, measure, open, project, saved, sleep, typeInto, until } from "./lib.mjs";
 
 const STEMS = ["01_Kick", "02_Snare", "03_Hats", "04_Toms", "05_OH", "06_Room", "07_Bass", "08_Gtr_L", "09_Gtr_R", "10_Keys", "11_Pad", "12_Vox", "13_FX_Riser"];
 
@@ -150,9 +151,53 @@ export const scenarios = [
         const routed = await page.evaluate(({ into, bus }) => { const m = __arrange.model, rt = m.routes(); return into.map((x) => rt.get(x)?.to === bus || m.tree?.parentOf?.(x) === bus); }, { into, bus });
         r.ok("Drums and Bass go to the imported Drum Bus in one Audio To (3 actions)", routed.every(Boolean), `${routed.filter(Boolean).length} of ${into.length}`);
       }
-      r.missing("Track presets, or copying tracks from another project", "the template comes in as a whole .dawproject");
+      r.note("Copying tracks from another project: Import Tracks (SI-03)");
+      r.missing("Track presets (a track's chain, routing and color saved by name)", "the template comes in as a whole .dawproject; racks and plug-ins have presets");
       await r.shot(page, "template");
       void ids;
+    },
+  },
+  {
+    id: "SI-03", title: "Bring the rhythm section in from another song (Import Tracks)", needs: ["api"], minutes: 4,
+    async run(env, r) {
+      // The band's earlier song, on the server: the Demo Song as "Night Drive".
+      const night = await project(env, "Night Drive");
+      const src = (await open(env, { keys: "pt", project: night })).page;
+      const t = await demo(src);
+      r.ok("the earlier song is saved", await saved(src));
+      const want = await src.evaluate((list) => list.map((id) => ({ name: __arrange.model.track(id).name,
+        starts: __arrange.model.clips().filter((c) => c.span.t === id && !c.lane).map((c) => c.span.s).sort((a, b) => a - b) })), [t.Drums, t.Bass]);
+      await exp(src, { kind: "stems", mode: "mixing", tracks: [t.Drums, t.Bass] }, "src");
+      const srcLv = [await measure(src, "rms", `src:${t.Drums}`), await measure(src, "rms", `src:${t.Bass}`)];
+      // The new song; Pro Tools' Import Session Data is Option+Shift+I, and so is Import Tracks.
+      const { page } = await open(env, { keys: "pt", project: await project(env, "Night Drive (Remix)") });
+      await page.keyboard.press("Alt+Shift+I");
+      const asked = await until(page, (p) => !!document.querySelector(`#track-pick [data-pick-project="${p}"]`), night, 15000);
+      r.ok("Option+Shift+I (Pro Tools' Import Session Data) asks which song, and lists the earlier one", asked);
+      if (!asked) { await r.shot(page, "picker"); return; }
+      await page.click(`#track-pick [data-pick-project="${night}"]`);
+      r.ok("then lists its tracks with what's on them", await until(page, () => /\d+ clips?/.test(document.querySelector("#track-pick [data-pick-rows]")?.textContent ?? ""), null, 15000));
+      for (const n of ["Drums", "Bass"]) await page.click(`#track-pick [data-pick]:has-text('${n}')`);
+      await page.click("#track-pick [data-place=time]");
+      r.ok("the button counts them", (await page.textContent("#track-pick [data-act=go]")).trim() === "Import 2 Tracks", await page.textContent("#track-pick [data-act=go]"));
+      await r.shot(page, "picker");
+      const t0 = Date.now();
+      await page.click("#track-pick [data-act=go]");
+      const came = await until(page, (want) => want.every((w) => __arrange.model.tracks().some((x) => x.name === w.name && __arrange.model.clips().filter((c) => c.span.t === x.id && !c.lane).length === w.starts.length)), want, 20000);
+      const got = await page.evaluate((names) => names.map((n) => { const m = __arrange.model, x = m.tracks().find((y) => y.name === n);
+        return { name: n, starts: x ? m.clips().filter((c) => c.span.t === x.id && !c.lane).map((c) => c.span.s).sort((a, b) => a - b) : [] }; }), want.map((w) => w.name));
+      r.ok("Drums and Bass come in with all their clips", came, got.map((g) => `${g.name}: ${g.starts.length}`).join(", "));
+      r.ok("At Their Time: every clip on the same tick as in the earlier song", JSON.stringify(got) === JSON.stringify(want));
+      const ready = await until(page, () => __arrange.model.clips().every((c) => !c.blob || __arrange.media.get(c.blob)) && __arrange.scene().clips.every((c) => !c.pending && c.wave), null, 60000);
+      r.ok("their audio plays here, nothing uploaded again", ready, `ready after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      const here = await page.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((x) => [x.name, x.id])));
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [here.Drums, here.Bass] }, "dst");
+      const dstLv = [await measure(page, "rms", `dst:${here.Drums}`), await measure(page, "rms", `dst:${here.Bass}`)];
+      r.ok("they sound as they did in the other song (±0.1 dB)", dstLv.every((x, i) => Math.abs(x - srcLv[i]) <= 0.1), dstLv.map((x, i) => `${db2(x)} vs ${db2(srcLv[i])}`).join(", "));
+      await r.shot(page, "imported");
+      await page.mouse.move(5, 5);
+      await page.keyboard.press("Meta+z");
+      r.ok("one Cmd+Z takes the import away", await until(page, () => !__arrange.model.tracks().some((x) => x.name === "Drums" || x.name === "Bass")));
     },
   },
 ];

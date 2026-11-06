@@ -1,8 +1,9 @@
-// Podcast and dialog editor scenarios (DE-01 to DE-04), with Togeda's Pro
+// Podcast and dialog editor scenarios (DE-01 to DE-05), with Togeda's Pro
 // Tools key set, on the F8 podcast: Host and Guest mics, 60 s, each with the
 // other's bleed at -30 dB, four "um"s and a 6 s flub on the host.
 
-import { clips, db2, exp, focusTimeline, habit, importFiles, measure, open, range, sec2tick, select, sleep, tick2sec, until } from "./lib.mjs";
+import { at, clips, db2, exp, focusTimeline, habit, importFiles, locate, measure, open, range, sec2tick, select, sleep, tick2sec, until } from "./lib.mjs";
+import { readFileSync } from "node:fs";
 
 /** The two mics on two tracks from 0. Returns { host, guest } track ids and the truth. */
 async function podcast(env, page) {
@@ -140,6 +141,20 @@ export const scenarios = [
       }
       const fixed = await clicks("e");
       r.ok("no edit clicks (after one F on all the clips if needed)", fixed.every((x) => x <= 2), fixed.map((x) => x.toFixed(1)).join(", "));
+      // Listen across the first edit: select a second either side of it, Space (Leo 2026-11-03: play starts at the selected time's start).
+      const from = await sec2tick(page, Math.max(0, edits[0] - 1));
+      await page.evaluate(() => __arrange.locate(0));
+      await range(page, from, await sec2tick(page, edits[0] + 1), tracks);
+      await focusTimeline(page);
+      await page.keyboard.press("Space");
+      const played = await until(page, () => __arrange.engine.playing());
+      const startedAt = await page.evaluate(() => __arrange.st.stopTick);
+      await sleep(500);
+      const pos = await page.evaluate(() => __arrange.model.framesToTicks(__arrange.engine.position()));
+      r.ok("Space plays from the selected time's start, not the playhead", played && startedAt === from && pos > from, `started at ${(await tick2sec(page, startedAt)).toFixed(2)} s, edit at ${edits[0].toFixed(2)} s`);
+      await page.keyboard.press("Space");
+      await until(page, () => !__arrange.engine.playing());
+      r.ok("Stop goes back to where play started", (await page.evaluate(() => __arrange.st.stopTick)) === from);
       r.note(`${cuts.length} edits took ${T.toFixed(1)} s, 2 actions each (Pro Tools: about 4 each)`);
       r.missing("Play around the edit (Pro Tools' 7 and 9: play from the edit's start or end)", "click the play strip");
       await r.shot(page, "cut");
@@ -197,6 +212,17 @@ export const scenarios = [
       const faded = await page.evaluate(() => __arrange.model.clips().filter((c) => !c.lane).map((c) => c.fades ? [c.fades[0], c.fades[1]] : [0, 0]));
       const five = faded.filter(([a, b]) => Math.abs(a - 240) <= 1 && Math.abs(b - 240) <= 1).length;
       r.ok("Cmd+A, Cmd+F: every clip edge has a 5 ms fade", five === faded.length, `${five} of ${faded.length} clips`);
+      // The sting is too hot: its Clip View's −6 then +1 buttons (Leo 2026-10-31), 5 dB down, measured on its own export.
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [sting.t] }, "s0");
+      await select(page, [sting.id]);
+      await page.waitForSelector("[data-gain-step='-6']");
+      await page.click("[data-gain-step='-6']");
+      await page.click("[data-gain-step='1']");
+      await sleep(300);
+      const sg = await page.evaluate((id) => __arrange.model.clipById(id).gainDb, sting.id);
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [sting.t] }, "s1");
+      const sd = (await measure(page, "peak", `s1:${sting.t}`)) - (await measure(page, "peak", `s0:${sting.t}`));
+      r.ok("−6 and +1: the sting is 5 dB down (±0.1), measured", Math.abs(sd + 5) <= 0.1, `gain ${sg} dB, export ${db2(sd)} dB`);
       r.note(`Gain, nudge and fades took ${T.toFixed(1)} s and about 30 key presses (Pro Tools: about 15 actions)`);
       await r.shot(page, "levelled");
     },
@@ -259,6 +285,45 @@ export const scenarios = [
       r.missing("Export the section list with times (Pro Tools' Export Session Info as Text)", "only comments export as .csv or .mid");
       void host;
       await r.shot(page, "marked");
+    },
+  },
+  {
+    id: "DE-05", title: "Paste a riser copied in the Finder onto the track under the mouse (Cmd+V)", minutes: 3,
+    async run(env, r) {
+      const { page } = await open(env, { keys: "pt" });
+      const { host, guest } = await podcast(env, page);
+      const sfx = await page.evaluate(() => __arrange.model.addTrack("SFX"));
+      await sleep(300);
+      const before = await page.evaluate((ts) => ts.map((t) => __arrange.model.clips().filter((c) => c.span.t === t).length), [host, guest]);
+      // The playhead at 30 s, the mouse resting on the SFX track; the file was copied in the Finder (Cmd+C).
+      const at30 = await sec2tick(page, 30);
+      await locate(page, at30);
+      const p = await at(page, at30 + 3840, sfx, 0.6);
+      await page.mouse.move(p.x, p.y);
+      // A test can't put a file on the real clipboard: Cmd+V, then the paste event the browser sends with the file in it.
+      const bytes = readFileSync(env.fix.path("13_FX_Riser.wav")).toString("base64");
+      const field = await page.evaluate(async (b64) => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", metaKey: true, bubbles: true }));
+        const el = document.activeElement, dt = new DataTransfer();
+        dt.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "Riser.wav", { type: "audio/wav" }));
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+        return el?.id ?? "";
+      }, bytes);
+      r.note(`Cmd+V took the keyboard to #${field}`);
+      const landed = await until(page, () => __arrange.model.clips().some((c) => c.name === "Riser"), null, 15000);
+      const k = await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Riser"); return c && { t: c.span.t, s: c.span.s }; });
+      r.ok("the file lands on the track under the mouse", landed && k?.t === sfx, JSON.stringify(k));
+      r.ok("at the playhead (30 s), not where the mouse is", k?.s === at30, k ? `${(await tick2sec(page, k.s)).toFixed(3)} s` : "");
+      r.ok("the toast says where it went", /Pasted Riser on SFX at /.test(await page.textContent("#toast").catch(() => "")), await page.textContent("#toast").catch(() => ""));
+      const after = await page.evaluate((ts) => ts.map((t) => __arrange.model.clips().filter((c) => c.span.t === t).length), [host, guest]);
+      r.ok("the mics are untouched", JSON.stringify(after) === JSON.stringify(before));
+      await until(page, () => __arrange.model.clips().every((c) => !c.blob || __arrange.media.get(c.blob)), null, 20000);
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [sfx] }, "s");
+      const hit = await measure(page, "peak", `s:${sfx}`, 30, 30.3), quiet = await measure(page, "peak", `s:${sfx}`, 28, 29.9);
+      r.ok("the export has the riser at 30 s and nothing before it", hit > -12 && quiet < -80, `${db2(hit)} dBFS at 30 s, ${db2(quiet)} before`);
+      const steps = await page.evaluate(() => __arrange.undo.steps().undo.map((x) => x.name));
+      r.ok("one undo step, Paste Audio", steps.filter((x) => x === "Paste Audio").length === 1, steps.slice(-3).join(", "));
+      await r.shot(page, "pasted");
     },
   },
 ];

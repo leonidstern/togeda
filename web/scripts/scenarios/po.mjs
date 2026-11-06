@@ -1,9 +1,10 @@
-// Film/TV re-recording and dialog mixer scenarios (PO-01 to PO-06), Pro Tools
-// key set, on the F6 picture (23.976 fps from 00:59:58:00).
+// Film/TV re-recording and dialog mixer scenarios (PO-01 to PO-07), Pro Tools
+// key set, on the F6 picture (23.976 fps from 00:59:58:00); PO-07 on the Demo
+// Song, with a second person.
 
 import { pair } from "./bridge.mjs";
 import { addCut, addVideo, beepAt, FPS, fsec, goTc, guide, spot, startSec, tc } from "./picture.mjs";
-import { at, clips, command, comment, db2, exp, focusTimeline, habit, importFiles, locate, measure, open, range, sec2tick, select, sleep, tick2sec, until } from "./lib.mjs";
+import { at, clips, command, comment, db2, demo, exp, focusTimeline, habit, importFiles, locate, measure, open, range, sec2tick, select, sleep, tick2sec, until } from "./lib.mjs";
 
 const frames = (s) => s * FPS;
 const off = (a, b) => (a - b) * FPS; // seconds apart, in frames
@@ -312,6 +313,57 @@ export const scenarios = [
       r.note(`stem names: ${stems.map((f) => f.name).join(", ")}`);
       r.missing("Stem names from a template (Show_Ep3_DX_v1.wav)", "NN Track.wav");
       await r.shot(page, "delivery");
+    },
+  },
+  {
+    id: "PO-07", title: "Lock the dialog while the FX editor works in the same session (Protect Track)", minutes: 4,
+    async run(env, r) {
+      // The re-recording mixer (Anna) has the dialog where the director wants it; the FX editor (Ben) works on in the same project.
+      const { page, project } = await open(env, { keys: "pt" });
+      const t = await demo(page);
+      await page.evaluate(({ dx, fx }) => { __arrange.model.setTrack(dx, { name: "DX 1" }); __arrange.model.setTrack(fx, { name: "FX 1" }); }, { dx: t.Keys, fx: t.Guitar });
+      const dx = t.Keys, fx = t.Guitar;
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [dx] }, "a");
+      // Pro Tools has no shared lock (Inactive or Hide only); Togeda's is on the track header's menu.
+      await page.evaluate((id) => __arrange.revealTrack(id), dx);
+      await page.click(`.th[data-track="${dx}"] .name`, { button: "right" });
+      await page.click("[data-menu=protect-track]");
+      const ben = (await open(env, { user: "ben", keys: "pt", project })).page;
+      const tagged = await until(ben, (d) => /Protected by/.test(document.querySelector(`[data-protect-tag="${d}"]`)?.textContent ?? ""), dx, 15000);
+      r.ok("Ben sees DX 1 marked Protected by Anna", tagged, await ben.evaluate((d) => document.querySelector(`[data-protect-tag="${d}"]`)?.textContent ?? "", dx));
+      await r.shot(ben, "protected");
+      // Ben's habit: select the dialog clip and press Delete; then a fader move and a nudge.
+      const dxClip = await ben.evaluate((d) => __arrange.model.clips().find((c) => c.span.t === d && !c.lane)?.id, dx);
+      const state = (p) => p.evaluate((d) => JSON.stringify([__arrange.model.clips().filter((c) => c.span.t === d).map((c) => [c.span, c.gainDb]), __arrange.model.track(d).volumeDb, __arrange.model.track(d).mute]), dx);
+      const was = await state(ben);
+      await select(ben, [dxClip]);
+      await focusTimeline(ben);
+      await ben.keyboard.press("Delete");
+      await sleep(300);
+      const why = await until(ben, () => /DX 1 is protected by .+: no edits on it/.test(document.body.textContent));
+      const said = await ben.textContent("#toast").catch(() => "");
+      await ben.evaluate((d) => { __arrange.model.setTrack(d, { volumeDb: -20, mute: true }); __arrange.act.invalidate(); }, dx);
+      await select(ben, [dxClip]);
+      await command(ben, "nudge-right");
+      await sleep(300);
+      r.ok("Delete, the fader, mute and a nudge change nothing on DX 1", (await state(ben)) === was);
+      r.ok("and Delete says why", why, said ? `the toast: "${said}"` : "no toast");
+      // The FX track is his to cut.
+      const fxClip = await ben.evaluate((f) => { const c = __arrange.model.clips().find((x) => x.span.t === f && !x.lane); return { id: c.id, s: c.span.s }; }, fx);
+      await ben.evaluate(() => { __arrange.st.nudge = "1"; });
+      await select(ben, [fxClip.id]);
+      await command(ben, "nudge-right");
+      const fxMoved = await until(page, ({ id, s }) => __arrange.model.clipById(id)?.span.s > s, fxClip, 10000);
+      r.ok("Ben's nudge on FX 1 goes through, and Anna gets it", fxMoved);
+      await sleep(500);
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [dx] }, "b");
+      const dd = (await measure(page, "rms", `b:${dx}`)) - (await measure(page, "rms", `a:${dx}`));
+      r.ok("the dialog sounds exactly as Anna left it", Math.abs(dd) < 0.01, `${db2(dd)} dB`);
+      // At the end of the day Ben unprotects it: anyone who can edit may, and is told who protected it.
+      await ben.click(`.th[data-track="${dx}"] .name`, { button: "right" });
+      await ben.click("[data-menu=protect-track]");
+      r.ok("Ben can unprotect it, and is told Anna protected it", await until(ben, () => /DX 1 is unprotected \(.+ protected it\)/.test(document.body.textContent)));
+      r.ok("Anna sees it unprotected", await until(page, (d) => !__arrange.model.protectedBy(d), dx, 10000));
     },
   },
 ];

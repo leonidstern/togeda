@@ -1,5 +1,6 @@
 // The workflow scenarios as tests (perf-test scenarios.md: 36 Pro Tools and
-// Logic tasks by seven personas). Each scenario opens a fresh project as its
+// Logic tasks by seven personas, and 7 more for later features: SI-03, MX-11,
+// MX-12, PO-07, LP-09, LP-10, DE-05). Each scenario opens a fresh project as its
 // persona, with the persona's key set, presses the keys that persona would
 // press from habit (logged, never failed), does the task the Togeda way and
 // checks the scenario's result with numbers: positions in ticks and frames,

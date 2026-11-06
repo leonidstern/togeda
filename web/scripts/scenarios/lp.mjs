@@ -1,8 +1,8 @@
-// Logic producer scenarios (LP-01 to LP-08), with Togeda's Logic key set.
+// Logic producer scenarios (LP-01 to LP-10), with Togeda's Logic key set.
 
 import { pair, insert, setGain } from "./bridge.mjs";
 import { quantizeDrums } from "./drums.mjs";
-import { at, clips, command, db2, demo, drag, exp, focusTimeline, habit, heads, ids, importFiles, locate, measure, open, range, select, settle, sleep, typeInto, until } from "./lib.mjs";
+import { at, clips, command, db2, demo, drag, exp, focusTimeline, habit, heads, ids, importFiles, locate, measure, open, project, range, saved, select, settle, sleep, typeInto, until } from "./lib.mjs";
 
 const BAR = 3840; // 4/4, 960 per quarter
 
@@ -144,6 +144,8 @@ export const scenarios = [
       r.ok("Option+' adds a section at the playhead and its name can be typed", (await names()).includes("Chorus 2@24"), (await names()).join(" "));
       const all = Object.values(await ids(page)).filter((id) => id !== (t.Main ?? ""));
       const tracks = await page.evaluate(() => __arrange.model.tracks().map((x) => x.id));
+      // Logic moves automation with its regions; Togeda's Automation Follows Edit is off until turned on (Leo 2026-10-31).
+      if (!(await page.evaluate(() => __arrange.st.autoFollows))) { await command(page, "auto-follows"); r.note("Turned on Automation Follows Edit (Logic moves automation with regions by default)"); }
       // A third chorus: make room after Chorus 2 (Insert Silence over the Outro's first 4 bars), then Cmd+D on Chorus 2.
       await range(page, 28 * BAR, 32 * BAR, tracks);
       await focusTimeline(page);
@@ -327,8 +329,11 @@ export const scenarios = [
       await page.waitForFunction(() => __arrange.engine.position?.() >= 0 || true);
       await until(page, () => __arrange.st && __arrange.scene().playhead >= 12 * 3840, null, 6000);
       await page.evaluate((id) => __arrange.act.volume(id, 2, false), t.Vocals);
-      await until(page, () => __arrange.scene().playhead >= 14.5 * 3840, null, 8000);
+      const through = await until(page, () => __arrange.scene().playhead >= 14.5 * 3840, null, 8000);
+      const stoppedAt = await page.evaluate(() => __arrange.scene().playhead / 3840);
       await page.evaluate((id) => __arrange.act.volume(id, 2, true), t.Vocals);
+      // Said on its own, so a run where the playhead stops moving doesn't read as a ride that isn't heard.
+      r.ok("playback runs on through the ride (bar 12 to 14.5)", through, through ? "" : `the playhead stopped moving at bar ${(stoppedAt + 1).toFixed(2)}`);
       await page.evaluate(() => __arrange.stop());
       await page.evaluate((id) => __arrange.act.autoMode(id, "read"), t.Vocals);
       await sleep(300);
@@ -337,7 +342,7 @@ export const scenarios = [
       await exp(page, { kind: "stems", tracks: [t.Vocals] }, "b");
       const sec = (b) => (b * BAR) / 1920;
       const d = (await measure(page, "rms", `b:${t.Vocals}`, sec(13), sec(14))) - (await measure(page, "rms", `a:${t.Vocals}`, sec(13), sec(14)));
-      r.ok("the ride is heard in the export (+2 dB in the chorus)", Math.abs(d - 2) <= 0.3, `${db2(d)} dB`);
+      r.ok("the ride is heard in the export (+2 dB in the chorus)", Math.abs(d - 2) <= 0.3, `${db2(d)} dB; points ${JSON.stringify(pts.map(([tk, v]) => [+(tk / BAR).toFixed(2), v]))}`);
       r.missing("Write mode", "Latch and Touch only");
       // Loudness: Main's readout while playing 8 s vs the export of the same bars.
       await page.evaluate(() => __arrange.engine.loudness(true));
@@ -361,6 +366,103 @@ export const scenarios = [
       if (/AudioEncoder|codec/i.test(m4a)) r.skip("an M4A copy comes with it", "this browser has no AAC encoder (run with Chrome)");
       else r.ok("an M4A copy comes with it", m4a === "ok", m4a);
       if (tp <= -1) r.ok("true peak at or under -1 dBTP", true, `${db2(tp)} dBTP`); else r.missing("A limiter on Main for -1 dBTP (needs a Bridge plug-in)", `${db2(tp)} dBTP without one`);
+    },
+  },
+  {
+    id: "LP-09", title: "Send the chorus drums and bass as their own project for a remix (Save as New Project)", needs: ["api"], minutes: 4,
+    async run(env, r) {
+      const night = await project(env, "Night Drive");
+      const { page } = await open(env, { keys: "logic", project: night });
+      const t = await demo(page);
+      await saved(page);
+      // The chorus is bars 13 to 20 (ticks 12 to 20 bars in).
+      const s = 12 * BAR, e = 20 * BAR, from = s / 1920 + 0.1, to = e / 1920 - 0.1;
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [t.Drums, t.Bass] }, "src");
+      const srcLv = [await measure(page, "rms", `src:${t.Drums}`, from, to), await measure(page, "rms", `src:${t.Bass}`, from, to)];
+      await page.evaluate(({ d, b, s, e }) => { const st = __arrange.st; st.selectedTrack = d; st.trackSel = [d, b]; st.range = { s, e, tracks: [d, b] }; __arrange.act.invalidate(); }, { d: t.Drums, b: t.Bass, s, e });
+      await page.click(`.th[data-track="${t.Drums}"] .name`, { button: "right" });
+      await page.click("[data-menu=save-as-project]");
+      const sheet = await until(page, () => /Drums and Bass/.test(document.querySelector("#save-as-project")?.textContent ?? ""));
+      r.ok("the track menu's Save as New Project… names the two tracks", sheet, (await page.textContent("#save-as-project").catch(() => "")).slice(0, 120));
+      if (!sheet) { await r.shot(page, "sheet"); return; }
+      r.ok("Only the selection is ticked, named in bars", await page.isChecked("#save-as-project [data-only-range] input") && /bars 13 to 20/.test(await page.textContent("#save-as-project [data-only-range]")), await page.textContent("#save-as-project [data-only-range]"));
+      await page.fill("#save-as-name", "Night Drive chorus (remix)");
+      await r.shot(page, "sheet");
+      await page.click("#save-as-project [data-act=create]");
+      const opened = await until(page, (n) => !location.href.includes(n), night, 30000);
+      await until(page, () => window.__arrange?.status().joined, null, 30000);
+      r.ok("it opens the new project", opened);
+      const cut = await until(page, ({ s, e }) => { const m = __arrange.model; return m.tracks().map((x) => x.name).sort().join(",") === "Bass,Drums" && m.clips().length > 0 && m.clips().every((c) => c.span.s >= s && c.span.s + m.lengthTicks(c) <= e + 1); }, { s, e }, 30000);
+      r.ok("with only Drums and Bass, cut to the chorus at its own bars", cut, JSON.stringify(await page.evaluate(() => __arrange.model.tracks().map((x) => x.name))));
+      const here = await page.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((x) => [x.name, x.id])));
+      await until(page, () => __arrange.scene().clips.every((c) => !c.pending && c.wave), null, 30000);
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [here.Drums, here.Bass] }, "dst");
+      const dstLv = [await measure(page, "rms", `dst:${here.Drums}`, from, to), await measure(page, "rms", `dst:${here.Bass}`, from, to)];
+      r.ok("the chorus sounds as in the song (±0.1 dB)", dstLv.every((x, i) => Math.abs(x - srcLv[i]) <= 0.1), dstLv.map((x, i) => `${db2(x)} vs ${db2(srcLv[i])}`).join(", "));
+      await r.shot(page, "remix");
+    },
+  },
+  {
+    id: "LP-10", title: "Slip the bass inside its region and stretch it to fill a bar", minutes: 3,
+    async run(env, r) {
+      const { page } = await open(env, { keys: "logic" });
+      const t = await demo(page);
+      const bass = t.Bass;
+      const c0 = await page.evaluate((b) => __arrange.model.clips().find((c) => c.span.t === b && !c.lane).id, bass);
+      // A 4-bar bass region cut from bar 2 of its audio, so the audio can slide both ways.
+      await page.evaluate(({ id, b }) => { const m = __arrange.model, c = m.clipById(id), f = Math.round(m.srcPerTick(c) * b); m.setSpan(id, { ...c.span, o: f, n: 4 * f }); }, { id: c0, b: BAR });
+      await page.evaluate((id) => __arrange.revealTrack(id), bass);
+      await sleep(300);
+      const now = () => page.evaluate((id) => { const m = __arrange.model, c = m.clipById(id); return { ...c.span, len: m.lengthTicks(c), on: !!c.warp?.on, wb: c.wb }; }, c0);
+      const s0 = await now();
+      const mid = s0.s + s0.len / 2;
+      const dragWith = async (mods, a, b) => {
+        for (const k of mods) await page.keyboard.down(k);
+        await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 8 });
+        const info = await page.evaluate(() => document.querySelector("#info-text")?.textContent ?? "");
+        await page.mouse.up();
+        for (const k of [...mods].reverse()) await page.keyboard.up(k);
+        await sleep(200);
+        return info;
+      };
+      // Logic's slip is Option+Cmd-drag: what does it do here?
+      const count = () => page.evaluate(() => __arrange.model.clips().length);
+      const n0 = await count();
+      const habitSlip = await dragWith(["Alt", "Meta"], await at(page, mid, bass, 0.6), await at(page, mid + BAR / 2, bass, 0.6));
+      const h = await now(), n1 = await count();
+      r.note(`Logic's Option+Cmd-drag: ${h.o !== s0.o ? "slipped the audio" : n1 !== n0 ? "copied the region" : h.s !== s0.s ? "moved the region" : "no edit"}${habitSlip ? ` ("${habitSlip.slice(0, 60)}")` : ""}`);
+      if (h.s !== s0.s || h.o !== s0.o || h.t !== s0.t || n1 !== n0) { await page.mouse.move(5, 5); await page.keyboard.press("Meta+z"); await sleep(300); }
+      await page.evaluate((id) => __arrange.revealTrack(id), bass);
+      // Togeda: Control+Cmd-drag inside the clip slips the audio (Leo 2026-10-31).
+      const slipInfo = await dragWith(["Control", "Meta"], await at(page, mid, bass, 0.6), await at(page, mid - BAR / 2, bass, 0.6));
+      const s1 = await now();
+      r.ok("Control+Cmd-drag slips the audio inside the region", s1.o !== s0.o, `offset ${s0.o} -> ${s1.o} frames`);
+      r.ok("the region keeps its place and length", s1.s === s0.s && s1.n === s0.n && s1.t === s0.t);
+      r.ok("the info bar says what the drag does", /inside the clip/.test(slipInfo), slipInfo);
+      await page.mouse.move(5, 5);
+      await page.keyboard.press("Meta+z");
+      await sleep(300);
+      r.ok("one Cmd+Z puts the audio back", (await now()).o === s0.o);
+      // The bar after the region is silent; stretch the region's end into it (Logic: Option-drag the end; Togeda: Control+Cmd on the edge).
+      const end = s0.s + s0.len;
+      await exp(page, { kind: "stems", mode: "mixing", tracks: [bass] }, "a");
+      const e1 = await at(page, end, bass, 0.6), e2 = await at(page, end + BAR, bass, 0.6);
+      const stretchInfo = await dragWith(["Control", "Meta"], { x: e1.x - 2, y: e1.y }, { x: e2.x - 2, y: e2.y });
+      const s2 = await now();
+      r.ok("Control+Cmd on the end stretches the region a bar longer, the start stays", Math.abs(s2.len - (s0.len + BAR)) <= BAR / 32 && s2.s === s0.s, `${(s0.len / BAR).toFixed(2)} -> ${(s2.len / BAR).toFixed(2)} bars`);
+      r.ok("the same audio, warped to fit, and the info bar shows the stretch", s2.o === s0.o && s2.n === s0.n && s2.on && /Stretch to \d/.test(stretchInfo), stretchInfo);
+      const gap = [end / 1920 + 0.1, (end + BAR) / 1920 - 0.1];
+      const was = await measure(page, "rms", `a:${bass}`, ...gap);
+      // The stretched audio is rendered in the background: up to 15 s for it.
+      let is = -Infinity, waited = 0;
+      for (; waited < 15 && is <= -40; waited++) {
+        await until(page, () => !__arrange.engine.warps.working(), null, 30000);
+        await exp(page, { kind: "stems", mode: "mixing", tracks: [bass] }, "b");
+        is = await measure(page, "rms", `b:${bass}`, ...gap);
+        if (is <= -40) await sleep(1000);
+      }
+      r.ok("the bar after it now plays the bass (measured)", was < -80 && is > -40, `${db2(was)} -> ${db2(is)} dBFS${waited > 1 ? `, after ${waited} exports` : ""}`);
+      await r.shot(page, "stretched");
     },
   },
 ];
