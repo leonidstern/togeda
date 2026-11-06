@@ -32,6 +32,9 @@ jobs:
       smoke: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.smoke == 'true' }}
     steps:
       - uses: actions/checkout@v4
+      # Fails when a job's code reads a file in another folder that its
+      # filter below doesn't list (so a change there would skip the job).
+      - run: node .github/ci-filters-check.mjs
       - uses: dorny/paths-filter@v3
         id: f
         with:

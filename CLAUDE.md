@@ -484,7 +484,9 @@ auto-numbered split names, and pencil waveform repair.
   workspace at the root for web, edge/media and edge/pages (one lockfile);
   CI's `changes` job runs each job only when its part changed; the engine's
   native build and Wasm come from the Actions cache while `engine/` is
-  unchanged (key = hash of engine/), shared with Deploy staging.
+  unchanged (key = hash of engine/), shared with Deploy staging. Code that
+  reads a file in another folder needs that path in the job's filter in
+  ci.yml; `.github/ci-filters-check.mjs` fails CI when it's missing.
 - Local stack: docs/dev/setup.md. `pnpm dev` rebuilds the engine Wasm when
   the engine changed (web/scripts/engine-check.mjs, needs emsdk); without
   emsdk a stale one gives "_daw_* is not a function". Let the api
