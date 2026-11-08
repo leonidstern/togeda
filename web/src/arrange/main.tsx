@@ -308,6 +308,7 @@ function newPic() {
 }
 let pic = newPic();
 const newPicEdit = () => createPictureEdit({
+  commentHere: () => collab?.commentAt(heardTick()), canComment: () => !!collab?.canComment(), inApp,
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
