@@ -59,15 +59,18 @@ export function ButtonMenu({ label, items, children, placement, className, data 
     <MenuTrigger>
       {children}
       <Popover placement={placement} offset={4} className={cx(pop, className)}>
-        <MenuList items={items} label={label} data={data} />
+        {/* At once, as React Aria's menus ran their actions (a test reads the state right after the click). */}
+        <MenuList items={items} label={label} data={data} now />
       </Popover>
     </MenuTrigger>
   );
 }
 
 /** The rows of a menu, from its entries. */
-export function MenuList({ items, label, done, autoFocus, onMount, data }: {
+export function MenuList({ items, label, done, autoFocus, onMount, data, now }: {
   items: MenuEntry[]; label: string; done?: () => void; autoFocus?: boolean | "first";
+  /** Runs an item at once instead of after focus has gone back (a button's menu: focus goes back to the button). */
+  now?: boolean;
   /** The list is in the page: the menu measures it to fit the window. */
   onMount?: (list: HTMLElement) => void;
   /** data-* attributes on the menu, for tests. */
@@ -92,14 +95,14 @@ export function MenuList({ items, label, done, autoFocus, onMount, data }: {
               <MenuItem id={e.id} textValue={e.label} className={item}>
                 <MenuCheck /><span className="flex-1">{e.label}</span><Icon name="chevron" className="-rotate-90" />
               </MenuItem>
-              <Popover className={cx(pop, "min-w-[160px]")} offset={-4}><MenuList items={e.items} label={e.label} done={done} /></Popover>
+              <Popover className={cx(pop, "min-w-[160px]")} offset={-4}><MenuList items={e.items} label={e.label} done={done} now={now} /></Popover>
             </SubmenuTrigger>
           );
         }
         if (e.header) return <Header key={e.id} className="px-2 pt-0.5 pb-1 text-xs text-text2">{e.label}</Header>;
         return (
           <MenuItem key={e.id} id={e.id} data-menu={e.id} {...attrs(e.data)} textValue={e.label} isDisabled={e.disabled}
-            onAction={() => { done?.(); if (e.gesture) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
+            onAction={() => { done?.(); if (e.gesture || now) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
             <MenuCheck on={e.checked} />
             {e.swatch && <span className="size-2.5 rounded-1 flex-none shadow-[inset_0_0_0_1px_rgba(0,0,0,0.25)]" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>
