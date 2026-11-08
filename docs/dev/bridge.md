@@ -101,6 +101,26 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
+- The song file (`web/src/arrange/songFile.ts`): `<Song>.togeda` is a zip
+  (the DAWproject exporter's writer, stored) of `togeda.json` (format,
+  project id, name), `song.loro` (the song with its history), `comments.loro`
+  and `plugins/<sha256>` (each plug-in setting the song uses, as Togeda keeps
+  it); its audio is in Audio Files. Backups are copies of it. The first
+  version's `.togeda` (a bare song snapshot) still opens. DAWproject is for
+  importing only (Leo 2026-11-08): nothing in the folder is a DAWproject.
+- Opening files (`Bridge::offerFile`, `web/src/arrange/openFile.ts`): the
+  Mac app's document types (`.togeda` Owner, `.dawproject` Viewer, rank
+  Default; Info.plist), `application:openFiles:` and File › Open… (Cmd+O; the
+  page has no Cmd+O) offer the file; the window's connection takes the list
+  (`opens`, pushed `opensWaiting`) and reads the file and, for a `.togeda`,
+  the files directly in the `Audio Files` beside it in pieces (`openRead`),
+  nothing else. A `.togeda` of a song this Mac has or can open online opens
+  it; any other becomes a new local song (its docs seeded into IndexedDB with
+  the authors' peers as retired peers, so all of them go up when it's
+  shared; plug-in settings into `kept` and, through `storeFxState`, the
+  outbox). A `.dawproject` becomes a new local song through the importer.
+  `tests/open-file-e2e.mjs` (Linux CI, headless `DAW_BRIDGE_OFFER`) and
+  `web/scripts/song-file-test.mjs` (CI).
 - Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself

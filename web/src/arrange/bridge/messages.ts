@@ -72,6 +72,17 @@ const message = z.discriminatedUnion("t", [
     have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
   }),
   z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
+  // Song files opened from the Finder (bridge Bridge::offerFile): some wait;
+  // the list (and each one's Audio Files beside it); a piece of one.
+  z.object({ t: z.literal("opensWaiting") }),
+  z.object({
+    t: z.literal("opens"), req: z.int(),
+    files: z.array(z.object({
+      token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), kind: z.enum(["togeda", "dawproject"]), name: str, size: num, project: z.string().check(z.maxLength(100)),
+      audio: z.array(z.object({ name: str, size: num })).check(z.maxLength(5000)),
+    })).check(z.maxLength(100)),
+  }),
+  z.object({ t: z.literal("openFile"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
   // The native engine (bridge core/NativeEngine.h): Native on or off, and
   // 20 times a second while it plays: the playhead, peaks (tracks, then Main),
   // files not in the song's folder (said once each).

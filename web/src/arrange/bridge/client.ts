@@ -440,10 +440,15 @@ export class BridgeClient {
         if (msg.loud) this.nativeLoud = msg.loud.map((v) => v ?? -Infinity);
         if (msg.missing.length) this.onNativeMissing(msg.missing);
         return;
+      case "opensWaiting":
+        this.onOpensWaiting();
+        return;
       case "listing":
       case "file":
       case "song":
       case "songWritten":
+      case "opens":
+      case "openFile":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;
@@ -530,6 +535,36 @@ export class BridgeClient {
     if (m.t !== "songWritten") throw new Error("Togeda Bridge sent something else.");
     return { done: !!m.done, skipped: !!m.skipped };
   }
+
+  // ---------- Song files opened from the Finder (../openFile.ts) ----------
+
+  /** Song files waiting to open (they're then taken). */
+  async opens(): Promise<Extract<BridgeMessage, { t: "opens" }>["files"]> {
+    const m = await this.request({ t: "opens" }, 10_000);
+    return m.t === "opens" ? m.files : [];
+  }
+  /** An opened file (or one of the sounds in Audio Files beside a .togeda), a piece at a time. */
+  async openRead(token: string, audio?: string): Promise<Uint8Array> {
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    for (let offset = 0, size = 1; offset < size;) {
+      const m = await this.request({ t: "openRead", token, ...(audio ? { audio } : {}), offset }, 30_000);
+      if (m.t !== "openFile" || m.offset !== offset) throw new Error(`${BRIDGE_START} sent the wrong part of the file.`);
+      const bin = atob(m.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      parts.push(bytes);
+      total += bytes.length;
+      size = m.size;
+      offset += bytes.length;
+      if (!bytes.length && offset < size) throw new Error(`${BRIDGE_START} stopped reading the file.`);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  }
+  /** Song files were opened from the Finder: the page asks for them (opens). */
+  onOpensWaiting: () => void = () => {};
   songReveal(project: string) { this.send({ t: "songReveal", project }); }
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------

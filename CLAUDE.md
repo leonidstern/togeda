@@ -362,9 +362,16 @@ follow, add one line here in the same PR.
   web build inside it served from 127.0.0.1:47801, paired by itself, Google
   sign-in in Apple's sheet, updates through Sparkle with the bar's Restart,
   the browser engine. Songs in a folder (rec 3, first version): the window
-  copies the open song to ~/Music/Togeda/<Song name>/ (.togeda with history,
+  copies the open song to ~/Music/Togeda/<Song name>/ (the song file,
   Audio Files, Bounced Files, Backups: newest 10, one per 5 min); a copy only,
-  browser storage stays the working copy and the server the backup.
+  browser storage stays the working copy. The song file `<Song>.togeda` is
+  one zip with the song (history), its comments and every plug-in setting it
+  uses (`web/src/arrange/songFile.ts`); audio stays in Audio Files.
+  DAWproject is import only (Leo 2026-11-08, "let dawproject be extra on
+  import only"): nothing in the folder is a DAWproject. Double-click, Dock
+  drop or File › Open… (Cmd+O) opens a .togeda (the song itself, or a new
+  local song with its history from another Mac) and imports a .dawproject
+  as a new local song.
   The window's Togeda follows studio.togeda.app without an app release: the
   app downloads each new web build (`/app-files.json`, checked by SHA-256)
   and the bar's Restart reloads the window on it (Leo 2026-11-08, "do next

@@ -70,6 +70,7 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { startSongFolder } from "./songFolder";
+import { runPendingOpen, takeOpens } from "./openFile";
 import { BridgePlayback } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
@@ -7227,10 +7228,36 @@ if (inApp && isMac && !REVIEW && (() => { try { return localStorage.getItem(PLAY
   }, 500);
 }
 
+// Song files opened from the Finder (./openFile.ts): the window opens them,
+// and a new song made from one gets its tracks or sounds once it's open.
+if (inApp && !REVIEW) {
+  let opening = false;
+  const take = async () => {
+    if (opening || bridge.state !== "ready") return;
+    opening = true;
+    try { await takeOpens(bridge, (id) => { if (id !== project) location.assign(projectUrl(id)); }, toast); } finally { opening = false; }
+  };
+  bridge.onOpensWaiting = () => void take();
+  let pendingRan = false;
+  const ready = setInterval(() => {
+    if (bridge.state !== "ready" || !sync) return;
+    clearInterval(ready);
+    void take();
+    if (!pendingRan) {
+      pendingRan = true;
+      void runPendingOpen(project, bridge, {
+        importProject: importProjectFile,
+        importAudio: (f) => media.importFile(f),
+        say: toast,
+      });
+    }
+  }, 500);
+}
+
 // The Togeda window copies the open song to ~/Music/Togeda (./songFolder.ts); not a version or a review.
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
-  return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, model, media };
+  return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
 });
 
 // ---------- Another project in this page ----------

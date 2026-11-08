@@ -44,6 +44,9 @@ struct Platform {
     // Bounced Files the window's save sheet starts in.
     std::function<void(const std::string& path)> reveal;
     std::function<void(const std::string& path)> songFolder;
+    // A file was opened (offerFile) with no Togeda window connected to tell:
+    // the window opens and asks for it ("opens") once its page is up.
+    std::function<void()> opened;
 };
 
 struct BridgeOptions {
@@ -134,6 +137,10 @@ public:
     const std::vector<Place>& places() const { return places_; }
     std::string addPlace(const fs::path& folder);  // its id ("" if not a folder)
     void removePlace(const std::string& id);
+    // A file opened from the Finder (double-click, Open With, File > Open…):
+    // a song's .togeda, or a .dawproject to import as a new song. The Togeda
+    // window opens it ("opens"). Main thread.
+    void offerFile(const fs::path& file);
 
 private:
     struct TrackState;
@@ -202,6 +209,15 @@ private:
     std::unique_ptr<SongFolders> songs_;
     int songConn_ = 0;  // the connection whose song is the window's now
     bool handleSongs(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // Files opened from the Finder (offerFile): waiting for the window, then
+    // readable by token until the app quits.
+    struct Offer {
+        std::string token, kind, name;
+        fs::path file;
+    };
+    std::vector<std::string> offersWaiting_;
+    std::map<std::string, Offer> offers_;
+    bool handleOpens(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

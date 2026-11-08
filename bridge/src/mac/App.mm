@@ -13,6 +13,7 @@
 // Togeda itself opens in a window of this app too (Studio.h, Leo 2026-11-08):
 // opening the app shows it, and while it's open the app has a Dock icon.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <Sparkle/Sparkle.h>
 
@@ -407,6 +408,7 @@ static CGFloat panelHeight(CGFloat top) {
     TBWebUpdater* _webUpdater;              // newer Togeda from studio.togeda.app (WebUpdate.h)
     NSString* _webPending;                  // a downloaded build waiting for the window's Restart
     BOOL _loginLaunch;
+    NSMutableArray<NSString*>* _pendingOpens;  // song files opened before the bridge was up
     NSString* _songFolder;  // the song open in the Togeda window (SongFolders.h), nil when none
     NSWindow* _window;
     TBPanelView* _windowPanel;
@@ -516,6 +518,8 @@ static CGFloat panelHeight(CGFloat top) {
     p.songFolder = [weakSelf](const std::string& path) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
     };
+    // A song file opened with no Togeda window to tell: open the window; its page asks for it.
+    p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
     _bridge = std::make_unique<Bridge>(o, p);
     _bridge->addHost(makeAuHost());
     _bridge->addHost(makeVst3Host(o.dataDir, {}));
@@ -543,6 +547,7 @@ static CGFloat panelHeight(CGFloat top) {
             [_webUpdater serving:web];  // older downloads go
         }
     }
+    [self offerPendingOpens];  // song files that opened the app
 
     // A plug-in window makes this a regular app while it's open (see the top).
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification
@@ -588,6 +593,40 @@ static CGFloat panelHeight(CGFloat top) {
 - (void)applicationWillTerminate:(NSNotification*)n {
     _bridge.reset();
     _appServer.reset();
+}
+
+// ---------- Song files from the Finder (Bridge::offerFile) ----------
+
+// Double-click, Open With, a drop on the Dock icon: .togeda and .dawproject.
+- (void)application:(NSApplication*)app openFiles:(NSArray<NSString*>*)files {
+    _pendingOpens = _pendingOpens ?: [NSMutableArray new];
+    [_pendingOpens addObjectsFromArray:files];
+    [self offerPendingOpens];
+    [app replyToOpenOrPrint:NSApplicationDelegateReplySuccess];
+}
+
+- (void)offerPendingOpens {
+    if (!_bridge || !_studio || !_pendingOpens.count) return;
+    [self showStudio:nil];
+    for (NSString* f in _pendingOpens) _bridge->offerFile(fs::path(f.UTF8String));
+    [_pendingOpens removeAllObjects];
+}
+
+// File > Open… (Cmd+O; Togeda in the page has no Cmd+O).
+- (void)openDocument:(id)sender {
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = NO;
+    panel.message = @"Open a Togeda song (.togeda) or a DAWproject (.dawproject).";
+    if (@available(macOS 11.0, *)) {
+        NSMutableArray* types = [NSMutableArray new];
+        for (NSString* ext in @[ @"togeda", @"dawproject" ])
+            if (UTType* t = [UTType typeWithFilenameExtension:ext]) [types addObject:t];
+        if (types.count) panel.allowedContentTypes = types;
+    }
+    [panel beginWithCompletionHandler:^(NSModalResponse r) {
+      if (r != NSModalResponseOK || !panel.URL) return;
+      [self application:NSApp openFiles:@[ panel.URL.path ]];
+    }];
 }
 
 // ---------- The Togeda window (Studio.h) ----------
@@ -657,6 +696,10 @@ static CGFloat panelHeight(CGFloat top) {
     [app addItemWithTitle:@"Quit Togeda" action:@selector(terminate:) keyEquivalent:@"q"];
     [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = app;
 
+    NSMenu* file = [[NSMenu alloc] initWithTitle:@"File"];
+    [self add:file title:@"Open…" action:@selector(openDocument:) key:@"o"];
+    [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
+
     NSMenu* bridgeMenu = [[NSMenu alloc] initWithTitle:@"Bridge"];
     [self fillBridgeMenu:bridgeMenu];
     [bar addItemWithTitle:@"Bridge" action:nil keyEquivalent:@""].submenu = bridgeMenu;
@@ -709,7 +752,8 @@ static CGFloat panelHeight(CGFloat top) {
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
     // A plug-in window's own keys, and Togeda's: ⌘N and ⌘R don't reach the bridge while one is in front.
     if (item.action == @selector(newCode:) || item.action == @selector(rescan:))
-        return item.menu != NSApp.mainMenu.itemArray[1].submenu || !(self.pluginWindowIsKey || _studio.key);
+        return item.menu != [NSApp.mainMenu itemWithTitle:@"Bridge"].submenu || !(self.pluginWindowIsKey || _studio.key);
+    if (item.action == @selector(openDocument:)) return _studio != nil;
     if (item.action == @selector(trust:)) return !_trusted;
     if (item.action == @selector(forget:)) return !_bridge->pairings().empty();
     if (item.action == @selector(toggleInFront:)) item.state = _bridge->pluginWindowsInFront() ? NSControlStateValueOn : NSControlStateValueOff;

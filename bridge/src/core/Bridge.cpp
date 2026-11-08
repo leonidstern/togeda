@@ -6,6 +6,7 @@
 #endif
 
 #include <algorithm>
+#include <fstream>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -595,6 +596,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (handlePlaces(sp, t, msg)) return;
     if (handleSongs(sp, t, msg)) return;
+    if (handleOpens(sp, t, msg)) return;
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
 
@@ -1047,6 +1049,109 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (done) r["done"] = true;
     if (skipped) r["skipped"] = true;
     return send(s, r), true;
+}
+
+// ---------- Song files opened from the Finder ----------
+//
+//   opens                       the files waiting: {token, kind ("togeda", a
+//                               song file, or "dawproject", to import), name,
+//                               size, project (this Mac's song in that folder,
+//                               or ""), audio: [{name, size}] (a .togeda's
+//                               Audio Files beside it)}
+//   openRead {token, audio?, offset}   one piece: openFile {offset, size, data}
+// Only the window's own connection; only the offered file and the files
+// directly in its folder's Audio Files are ever read.
+
+namespace {
+// One piece of an opened song file or a file of its Audio Files (any kind: Places' reader takes audio only).
+bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>& out, uint64_t& size) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) return false;
+    size = fs::file_size(file, ec);
+    if (ec || size > kMaxSongFile || offset > size) return false;
+    std::ifstream f(file, std::ios::binary);
+    if (!f) return false;
+    f.seekg(std::streamoff(offset));
+    out.resize(size_t(std::min<uint64_t>(kSongChunk, size - offset)));
+    f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
+    return f.gcount() == std::streamsize(out.size());
+}
+}  // namespace
+
+void Bridge::offerFile(const fs::path& given) {
+    std::error_code ec;
+    fs::path file = fs::weakly_canonical(given, ec);
+    if (ec || !fs::is_regular_file(file, ec)) return;
+    std::string ext = file.extension().string();
+    for (auto& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+    if (ext != ".togeda" && ext != ".dawproject") return;
+    Offer o{randomHex(12), ext.substr(1), file.stem().string(), file};
+    offers_[o.token] = o;
+    offersWaiting_.push_back(o.token);
+    bool told = false;
+    for (auto& [id, sp] : sessions_)
+        if (sp->authed && !options_.appOrigin.empty() && sp->conn->origin == options_.appOrigin) {
+            send(*sp, {{"t", "opensWaiting"}});
+            told = true;
+        }
+    if (!told && platform_.opened) platform_.opened();
+}
+
+bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "opens" && t != "openRead") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}, {"req", req}});
+        return true;
+    };
+    if (options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
+        return fail("unsupported", "Only the Togeda app opens song files.");
+    std::error_code ec;
+    if (t == "opens") {
+        json files = json::array();
+        for (const auto& token : offersWaiting_) {
+            const auto it = offers_.find(token);
+            if (it == offers_.end()) continue;
+            const Offer& o = it->second;
+            json audio = json::array();
+            if (o.kind == "togeda") {
+                const fs::path dir = o.file.parent_path() / "Audio Files";
+                size_t n = 0;
+                for (const auto& e : fs::directory_iterator(dir, ec)) {
+                    std::error_code e2;
+                    const std::string name = e.path().filename().string();
+                    if (!e.is_regular_file(e2) || name.empty() || name[0] == '.' || ++n > 5000) continue;
+                    audio.push_back({{"name", name}, {"size", uint64_t(e.file_size(e2))}});
+                }
+            }
+            files.push_back({{"token", o.token}, {"kind", o.kind}, {"name", o.name},
+                             {"size", uint64_t(fs::file_size(o.file, ec))},
+                             {"project", songs_ && o.kind == "togeda" ? songs_->projectAt(o.file.parent_path()) : ""},
+                             {"audio", audio}});
+        }
+        offersWaiting_.clear();
+        return send(s, {{"t", "opens"}, {"req", req}, {"files", files}}), true;
+    }
+    const auto it = offers_.find(str(msg, "token", 64));
+    if (it == offers_.end()) return fail("unknown", "That file isn't open any more. Open it again.");
+    fs::path file = it->second.file;
+    const std::string audio = str(msg, "audio", 500);
+    if (!audio.empty()) {
+        // Only a file directly in Audio Files, by its own name.
+        if (audio.find('/') != std::string::npos || audio.find('\\') != std::string::npos || audio == "." || audio == ".." ||
+            audio[0] == '.' || it->second.kind != "togeda")
+            return fail("unreadable", "Togeda can't read that file.");
+        file = file.parent_path() / "Audio Files" / audio;
+        if (!fs::is_regular_file(file, ec)) return fail("unreadable", "That audio file isn't there.");
+    }
+    const double offset = num(msg, "offset", 0);
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    if (offset < 0 || offset > double(kMaxSongFile) || !readOpenedChunk(file, uint64_t(offset), data, size))
+        return fail("unreadable", "Togeda can't read that file.");
+    return send(s, {{"t", "openFile"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
+           true;
 }
 
 // ---------- MIDI controllers ----------
