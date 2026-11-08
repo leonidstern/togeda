@@ -590,7 +590,8 @@ Takes work like playlists in Pro Tools. When a track has several takes, the
 track plays the first one and the others stay hidden. **U**, or **Show Takes**
 in the track's right-click menu, shows them as lanes under the track.
 
-To build a comp, drag across any range on a take lane, then press
+To build a comp, drag across any range on a take lane, below the takes'
+names, then press
 **Shift+Option+↑** or click **Copy to Main** on that lane. That part of the
 take now plays on the track, over what played there before. Repeat on other
 takes and ranges until the comp sounds right. Each part of a take that plays
@@ -603,6 +604,13 @@ a range dragged on a take lane, **Delete** takes only that part out of the
 take. Right-click inside the selection for the same **Delete**. Where the
 comp plays that take, the track keeps a copy as its own clip, so the comp
 sounds the same (as Pro Tools' main playlist). **Cmd+Z** brings it back.
+
+Takes edit like clips, as in Live and Pro Tools. A take's name bar moves it
+(**Option** copies it), onto another take lane or onto the track itself,
+where it plays in place of what was there. Its edges trim it, its corners
+set fades, and Clip View works on it too. The comp keeps sounding the same:
+whatever it played from the take before the edit stays on the track as the
+track's own clip, as Pro Tools' main playlist keeps copies.
 
 ![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 

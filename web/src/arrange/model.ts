@@ -10,6 +10,11 @@
 // {s, e, lane, at} and a later copy wins where they overlap. Projects from
 // before that chose a lane per section (`comp:<sectionKey>`); those still play,
 // under any range copied since. Flat keys keep concurrent choices conflict-free.
+// Takes edit like Live's and Pro Tools' (Leo 2026-11-08, "make takes like in
+// live/protools"): moved, trimmed, faded or dragged to another lane or onto
+// the track, and the comp sounds the same, as a main playlist of copies does:
+// what the edit takes out of the comp first becomes the track's own clips,
+// and a copy whose lane is "" plays no take there (keepComp).
 
 import { LoroDoc, LoroMap, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
@@ -1253,7 +1258,7 @@ export class Model {
     const ids = new Set(t.lanes.map((l) => l.id));
     let plan = [{ s: 0, e: Infinity, lane: t.lanes[0].id }];
     const over = (s: number, e: number, lane: string) => {
-      if (!(e > s) || !ids.has(lane)) return;
+      if (!(e > s) || (lane !== "" && !ids.has(lane))) return; // "": no take plays there (keepComp)
       const next: typeof plan = [];
       for (const p of plan) {
         if (p.e <= s || p.s >= e) { next.push(p); continue; }
@@ -2406,7 +2411,50 @@ export class Model {
     if (!node || !t || !(e > s)) return;
     for (const c of t.comps) if (c.s >= s && c.e <= e) node.data.delete(`cmp:${c.id}`);
     node.data.set(`cmp:${newId()}`, { s: Math.max(0, Math.round(s)), e: Math.round(e), lane: laneId, at: Date.now() });
+    // The copy replaces what the track played there, its own clips too (copies a take edit kept), as Pro Tools' main playlist.
+    if (laneId) { const work = this.workingClips(); this.indexWork(work, new Set()); this.clearSpan(trackId, null, s, e, new Set(), work); }
     if (commit) this.doc.commit();
+  }
+
+  /**
+   * Before a take changes (moved, trimmed, faded, deleted, or another take put
+   * there): where the comp plays `lane` between s and e, that audio becomes
+   * the track's own clips, and no take plays there any more, so the comp
+   * sounds the same (Pro Tools' main playlist holds copies). No commit.
+   */
+  keepComp(track: string, lane: string, s: number, e: number): { s: number; e: number }[] {
+    const t = this.track(track), node = this.trackNode(track);
+    if (!t || !node || !(e > s)) return [];
+    const used = this.compPlan(t).filter((p) => p.lane === lane && p.e > s && p.s < e).map((p) => ({ s: Math.max(p.s, s), e: Math.min(p.e, e) }));
+    for (const u of this.copyUsed(track, lane, used)) node.data.set(`cmp:${newId()}`, { s: Math.round(u.s), e: Math.round(u.e), lane: "", at: Date.now() });
+    return used;
+  }
+  /** The track's own copies of a lane's audio in these ranges (fades off: the comp had none there). */
+  private copyUsed(track: string, lane: string, used: { s: number; e: number }[]): { s: number; e: number }[] {
+    const kept: { s: number; e: number }[] = [];
+    for (const u of used) {
+      for (const c of this.lane(track, lane).touching(u.s, u.e)) {
+        const c0 = c.span.s, a = Math.max(c0, u.s), b = Math.min(c0 + this.lengthTicks(c), u.e);
+        if (!(b > a)) continue;
+        const from = this.ticksToSrc(c, a - c0), to = this.ticksToSrc(c, b - c0);
+        const id = this.addClip({ track, tick: a, blob: c.blob, frames: to - from, name: c.name, offset: c.span.o + from, lane: null, ch: c.ch }, false);
+        this.copySound(id, { ...c, fades: null });
+        kept.push({ s: a, e: b });
+      }
+    }
+    return kept;
+  }
+  /** Before these clips change: the takes among them keep the comp as it sounds (keepComp). No commit. */
+  private keepTakes(ids: Iterable<string>) {
+    for (const id of ids) {
+      const c = this.clipById(id);
+      if (c?.lane) this.keepComp(c.span.t, c.lane, c.span.s, this.clipEnd(c));
+    }
+  }
+  /** No take plays between s and e: what the track has there of its own plays alone (a take dropped onto it). No commit. */
+  silenceTakes(track: string, s: number, e: number) {
+    const node = this.trackNode(track), t = this.track(track);
+    if (node && t?.lanes.length && e > s) node.data.set(`cmp:${newId()}`, { s: Math.round(s), e: Math.round(e), lane: "", at: Date.now() });
   }
 
   addClip(c: { track: string; tick: number; blob: string | null; frames: number; name: string;
@@ -2452,6 +2500,7 @@ export class Model {
    */
   setWarp(id: string, warp: Warp, wb: number | null) {
     if (!this.free([id]).length) return;
+    this.keepTakes([id]);
     const m = this.clip(id);
     if (!m) return;
     m.set("warp", warpValue(warp));
@@ -2489,6 +2538,7 @@ export class Model {
    */
   setWarpMarkers(id: string, next: readonly WarpMarker[], srcFrames?: number) {
     if (!this.free([id]).length) return;
+    this.keepTakes([id]);
     const c = this.clipById(id), m = this.clip(id);
     if (!c || !m || !isWarped(c)) return;
     const e = this.warpEdit(c, next, srcFrames);
@@ -2503,12 +2553,14 @@ export class Model {
    * Moves (or, with copy, duplicates) clips to new spans, and trims or splits
    * my clips underneath, as Live does (PUX-71). One commit.
    */
-  placeClips(moves: { id: string; span: Span }[], copy = false): string[] {
+  /** `lane` on a move: a take dragged to another lane, or onto the track itself (null). */
+  placeClips(moves: { id: string; span: Span; lane?: string | null }[], copy = false): string[] {
     moves = moves.filter((m) => (copy || this.free([m.id]).length) && !this.shut(m.span.t));
     // Reads the song as it was (the tempo map, clip lengths) while it writes: none of it changes here.
     return this.reading(() => this.placeNow(moves, copy));
   }
-  private placeNow(moves: { id: string; span: Span }[], copy: boolean): string[] {
+  private placeNow(moves: { id: string; span: Span; lane?: string | null }[], copy: boolean): string[] {
+    if (!copy) this.keepTakes(moves.map((m) => m.id)); // a take moved: the comp keeps what it played from it
     // Every unsaved write makes clips() read the doc again, so a mass edit
     // reads it once and keeps its own list (`work`) up to date as it writes:
     // 100 clips moved among 2,000 took 13 s (2026-10-29 undo audit).
@@ -2519,19 +2571,21 @@ export class Model {
       const src = work.get(mv.id);
       if (!src) continue;
       let id = mv.id;
+      const lane = mv.lane !== undefined ? mv.lane : src.lane;
       if (copy) {
         id = this.addClip({ track: mv.span.t, tick: mv.span.s, blob: src.blob, frames: mv.span.n, name: src.name,
-          offset: mv.span.o, lane: src.lane, ch: src.ch }, false);
+          offset: mv.span.o, lane, ch: src.ch }, false);
         this.copySound(id, src);
-        work.set(id, { ...src, id, span: { ...mv.span }, lg: undefined });
+        work.set(id, { ...src, id, lane, span: { ...mv.span }, lg: undefined });
       } else {
         const m = this.clip(id)!;
         m.set("span", this.stored(id, mv.span));
+        if (lane !== src.lane) { if (lane) m.set("lane", lane); else m.delete("lane"); }
         m.set("ct", this.nextCt()); // the dropped clip plays on top
         // A repeat moved on its own leaves its loop; moved with the clip it repeats, it stays in it.
         const leaves = !!src.lg && !moving.has(src.lg);
         if (leaves) m.delete("lg");
-        work.set(id, { ...src, span: { ...mv.span }, ...(leaves ? { lg: undefined } : {}) });
+        work.set(id, { ...src, lane, span: { ...mv.span }, ...(leaves ? { lg: undefined } : {}) });
       }
       placed.push(id);
     }
@@ -2615,11 +2669,13 @@ export class Model {
 
   setSpan(id: string, span: Span, commit = true) {
     if (!this.free([id]).length || this.shut(span.t)) return;
+    this.keepTakes([id]);
     this.clip(id)?.set("span", this.stored(id, span));
     if (commit) this.doc.commit();
   }
   setClip(id: string, fields: { gainDb?: number; name?: string; fades?: Fades; gp?: GainPt[] }) {
     if (!this.free([id]).length) return;
+    if (Object.keys(fields).some((k) => k !== "name")) this.keepTakes([id]); // a take's sound changes
     const m = this.clip(id);
     if (!m) return;
     for (const [k, v] of Object.entries(fields)) m.set(k, v as never);
@@ -2902,17 +2958,7 @@ export class Model {
     if (this.shut(track)) return [];
     const t = this.track(track);
     const used = t ? this.compPlan(t).filter((p) => p.lane === lane && p.e > s && p.s < e).map((p) => ({ s: Math.max(p.s, s), e: Math.min(p.e, e) })) : [];
-    const kept: { s: number; e: number }[] = [];
-    for (const u of used) {
-      for (const c of this.lane(track, lane).touching(u.s, u.e)) {
-        const c0 = c.span.s, a = Math.max(c0, u.s), b = Math.min(c0 + this.lengthTicks(c), u.e);
-        if (!(b > a)) continue;
-        const from = this.ticksToSrc(c, a - c0), to = this.ticksToSrc(c, b - c0);
-        const id = this.addClip({ track, tick: a, blob: c.blob, frames: to - from, name: c.name, offset: c.span.o + from, lane: null, ch: c.ch }, false);
-        this.copySound(id, { ...c, fades: null });
-        kept.push({ s: a, e: b });
-      }
-    }
+    const kept = this.copyUsed(track, lane, used);
     const work = this.workingClips();
     this.indexWork(work, new Set());
     this.clearSpan(track, lane, s, e, new Set(), work);
@@ -3207,6 +3253,7 @@ export class Model {
   /** Returns the clips that went: those on a protected track stay (Model.refused says so). */
   softDelete(ids: string[]): string[] {
     ids = this.free(ids);
+    this.keepTakes(ids);
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
     return ids;

@@ -367,10 +367,11 @@ export class ArrangeCanvas {
       }
       const edge = Math.min(EDGE_PX, w / 4);
       // As in Live (Leo 2026-10-28, "make dragging clip on header and selecting on other zone"):
-      // the clip's title bar moves it, the rest of it selects time. Take lanes comp instead.
+      // the clip's title bar moves it, the rest of it selects time. On a take lane too (Leo 2026-11-08,
+      // "make takes like in live/protools"), where the selected time is what Copy to Main copies.
       const r = scene.rows[row], top = rowTop(view, r) + 3;
       if (c.loop && r.kind === "track" && w >= LOOP_MIN && y < top + CLIP_HEAD && x1 - x < LOOP_GRAB) return { area: "lane", tick, row, clip: c, part: "loop" };
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD ? "select" : "body";
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : (r.kind === "track" || r.kind === "lane") && y >= top + CLIP_HEAD ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
