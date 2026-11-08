@@ -108,12 +108,23 @@ bool sendAll(int fd, const char* data, size_t n) {
 
 }  // namespace
 
+void AppServer::setRoot(fs::path root) {
+    std::lock_guard<std::mutex> l(rootMutex_);
+    root_ = std::move(root);
+}
+
+fs::path AppServer::root() const {
+    std::lock_guard<std::mutex> l(rootMutex_);
+    return root_;
+}
+
 fs::path AppServer::resolve(const std::string& target) const {
     const std::string path = cleanPath(target);
     if (path.empty()) return {};
+    const fs::path base = root();
     const auto file = [&](const std::string& rel) -> fs::path {
         std::error_code ec;
-        const fs::path p = root_ / fs::path(rel).relative_path();
+        const fs::path p = base / fs::path(rel).relative_path();
         return fs::is_regular_file(p, ec) ? p : fs::path();
     };
     // web/public/_redirects: a project page and a reviewer's link show their pages.
@@ -128,7 +139,7 @@ fs::path AppServer::resolve(const std::string& target) const {
 bool AppServer::start() {
     if (running_) return true;
     std::error_code ec;
-    if (!fs::is_regular_file(root_ / "index.html", ec)) return false;
+    if (!fs::is_regular_file(root() / "index.html", ec)) return false;
     listenFd_ = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listenFd_ < 0) return false;
     int on = 1;
@@ -282,6 +293,8 @@ void AppServer::serve(int fd) {
 #else  // Windows: the Togeda window is Mac only for now.
 
 namespace bridge {
+void AppServer::setRoot(fs::path root) { root_ = std::move(root); }
+fs::path AppServer::root() const { return root_; }
 fs::path AppServer::resolve(const std::string&) const { return {}; }
 bool AppServer::start() { return false; }
 void AppServer::stop() {}

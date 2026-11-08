@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -75,8 +75,35 @@ const offlinePlugin: Plugin = {
   },
 };
 
+// The Togeda window in the Mac app (bridge/src/mac/WebUpdate.mm) keeps its
+// Togeda up to date from studio.togeda.app: /app-files.json lists every file
+// of the build with its size and SHA-256, so the app downloads only what
+// changed and checks each file. `time` orders builds (the app's own copy
+// against a downloaded one). Written last, once the public files are there.
+const appFilesPlugin: Plugin = {
+  name: "app-files",
+  apply: "build",
+  closeBundle() {
+    const out = new URL("dist/", import.meta.url).pathname;
+    const files: { p: string; n: number; h: string }[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(out + dir)) {
+        const rel = dir + name;
+        if (statSync(out + rel).isDirectory()) walk(rel + "/");
+        else if (rel !== "app-files.json") {
+          const data = readFileSync(out + rel);
+          files.push({ p: rel, n: data.length, h: createHash("sha256").update(data).digest("hex") });
+        }
+      }
+    };
+    walk("");
+    const { build } = JSON.parse(readFileSync(out + "version.json", "utf8")) as { build: string };
+    writeFileSync(out + "app-files.json", JSON.stringify({ build, time: new Date().toISOString(), protocol: PROTOCOL, files }));
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin],
+  plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin, appFilesPlugin],
   define: { __ENGINE__: JSON.stringify(hash ? `/engine/${hash}/` : "/engine/") },
   server: { headers: isolation },
   preview: { headers: isolation },

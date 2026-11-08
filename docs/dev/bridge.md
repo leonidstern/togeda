@@ -101,6 +101,17 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
+- Newer Togeda without an app release (`src/mac/WebUpdate.mm`): every web
+  build writes `/app-files.json` (every file with size and SHA-256, the build
+  time; `web/vite.config.ts`). While online the app checks
+  studio.togeda.app's a little after start, every hour and when the window
+  opens; files the served build has are copied, the rest downloaded and
+  checked, into `<data>/Web/<build>/` (`current.json` names it). The newest
+  by build time wins against the app's own copy. With the window closed the
+  app switches at once; with it open the bar says New version is ready and
+  Restart reloads the window on the new build (`AppServer::setRoot`). An app
+  update (Sparkle) still restarts the app. `DAW_BRIDGE_WEB_SOURCE` points the
+  check elsewhere (tests).
 - `DAW_BRIDGE_WEB_DIR` (CMake and the app's environment) points at a web
   build; `DAW_BRIDGE_STUDIO_PATH=/check` opens another page first;
   `DAW_BRIDGE_STUDIO_SHOT=<png>` writes a picture of the page and a `.json` of

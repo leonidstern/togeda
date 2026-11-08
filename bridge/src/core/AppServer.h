@@ -32,6 +32,10 @@ public:
     bool start();
     void stop();
     std::string origin() const { return "http://127.0.0.1:" + std::to_string(port_); }
+    // Serves another build from now on (a newer Togeda the app downloaded,
+    // mac/WebUpdate.h); the page picks it up when it loads again.
+    void setRoot(fs::path root);
+    fs::path root() const;
     int port() const { return port_; }
 
     // The file a request path is served from, "" for none (exposed for tests).
@@ -40,6 +44,7 @@ public:
 private:
     void acceptLoop();
     void serve(int fd);
+    mutable std::mutex rootMutex_;
     fs::path root_;
     int port_;
     int listenFd_ = -1;

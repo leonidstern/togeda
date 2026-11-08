@@ -118,6 +118,10 @@ bool outsideScheme(NSURL* u) {
            completionHandler:nil];
 }
 
+- (void)reloadPage {
+    [_web reload];
+}
+
 - (void)updateReady:(NSString*)version {
     if (!_web) return;
     [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)",
