@@ -49,6 +49,8 @@ public:
     // Hashes of the song's audio already in Audio Files (and still there).
     std::vector<std::string> have(const std::string& project) const;
     fs::path folder(const std::string& project) const;
+    // A sound of the song in Audio Files, by its SHA-256; empty when it isn't there.
+    fs::path audioFile(const std::string& project, const std::string& hash) const;
     const fs::path& root() const { return root_; }
 
     // One piece of a file, in order: the song file ("song") or a sound

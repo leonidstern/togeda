@@ -220,6 +220,7 @@ bool Bridge::start() {
                 flushParams();
                 flushLevels();
                 flushStops();
+                flushNative();
             });
             if (++n % 20 == 0) onMain([this] { tick(); });
         }
@@ -229,6 +230,7 @@ bool Bridge::start() {
 }
 
 void Bridge::stop() {
+    nativeOff();
     quit_ = true;
     scanCancel_ = true;  // helpers are killed; the scan thread ends within ~20 ms
     if (scanner_.joinable()) scanner_.join();
@@ -485,6 +487,7 @@ void Bridge::onClose(Connection::Ptr c) {
         songConn_ = 0;
         if (platform_.songFolder) platform_.songFolder("");
     }
+    if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
     if (midiOwner_ == c->id) {
         midiOwner_ = 0;
         for (const auto& [id, s] : sessions_)
@@ -592,6 +595,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (handlePlaces(sp, t, msg)) return;
     if (handleSongs(sp, t, msg)) return;
+    if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
 
     const std::string track = str(msg, "track", 100);
@@ -831,6 +835,113 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 }
 
 // ---------- Songs in a folder (SongFolders.h) ----------
+
+// ---------- The native engine (NativeEngine.h) ----------
+//
+// The Togeda window's Playback Engine switch (Mac, phase 1): the page sends the
+// engine snapshot and transport here instead of to its own Wasm engine, and
+// gets the playhead, meters and missing files back 20 times a second.
+//   nativeOn {project}            starts the output; answers native {on, rate}
+//   nativeOff                     stops it
+//   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
+//   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
+//   nativeLive {i, what, v}       a fader (0), pan (1) or send (2 + r) dragged; i -1 Main
+// to the page: nativeState {playing, pos, peaks: [tracks..., Main], missing: [sha256...]}
+
+#if !DAW_BRIDGE_NATIVE
+bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json&) {
+    if (t.rfind("native", 0) != 0) return false;
+    send(*sp, {{"t", "error"}, {"code", "unsupported"}, {"for", t}, {"message", "Native playback is on the Mac only for now."}});
+    return true;
+}
+void Bridge::nativeOff() {}
+void Bridge::flushNative() {}
+#else
+bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t.rfind("native", 0) != 0) return false;
+    Session& s = *sp;
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}});
+        return true;
+    };
+    // Only the Togeda window plays through the app: never a browser, whatever it pairs as.
+    if (options_.appOrigin.empty() || s.conn->origin != options_.appOrigin || !songs_)
+        return fail("unsupported", "Only the Togeda window plays in the app's own engine.");
+    if (t == "nativeOn") {
+        const std::string project = str(msg, "project", 100);
+        if (project.empty() || safeName(project, "") != project) return fail("native", "That isn't a song Togeda knows.");
+        nativeOff();
+        nativeProject_ = project;
+        native_ = std::make_unique<NativeEngine>([this](const std::string& hash) {
+            return songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
+        });
+        nativeOut_ = NativeOut::make(options_.nativeNullOut);
+        std::string error;
+        NativeEngine* engine = native_.get();
+        if (!nativeOut_->start([engine](float* l, float* r, int n) { engine->render(l, r, n); }, error)) {
+            nativeOff();
+            return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
+        }
+        nativeConn_ = s.conn->id;
+        return send(s, {{"t", "native"}, {"on", true}, {"rate", NativeEngine::kRate}}), true;
+    }
+    if (t == "nativeOff") {
+        if (nativeConn_ == s.conn->id) nativeOff();
+        return send(s, {{"t", "native"}, {"on", false}, {"rate", NativeEngine::kRate}}), true;
+    }
+    if (!native_ || nativeConn_ != s.conn->id) return fail("native", "Native playback isn't on.");
+    if (t == "nativeSong") {
+        std::vector<uint8_t> bytes;
+        if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The song didn't arrive whole.");
+        std::vector<std::pair<int, std::string>> sources;
+        if (msg.contains("sources") && msg["sources"].is_array())
+            for (const auto& e : msg["sources"]) {
+                if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) continue;
+                const int id = e[0].get<int>();
+                const std::string hash = e[1].get<std::string>();
+                if (id < 0 || id >= 4096 || hash.size() != 64) continue;
+                sources.emplace_back(id, hash);
+            }
+        if (!native_->setSong(bytes, sources)) return fail("native", "The song didn't arrive whole.");
+        return true;
+    }
+    if (t == "nativePlay") return native_->play(int64_t(std::max(0.0, num(msg, "from", 0)))), true;
+    if (t == "nativeStop") return native_->stop(), true;
+    if (t == "nativeLoop") {
+        const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
+        native_->setLoop(on, int64_t(num(msg, "start", 0)), int64_t(num(msg, "end", 0)));
+        return true;
+    }
+    if (t == "nativeLive") {
+        native_->live(int(num(msg, "i", -1)), int(num(msg, "what", 0)), float(num(msg, "v", 0)));
+        return true;
+    }
+    return fail("unsupported", "Togeda Bridge doesn't know " + t + ".");
+}
+
+void Bridge::nativeOff() {
+    if (nativeOut_) nativeOut_->stop();  // nothing renders after this
+    nativeOut_.reset();
+    native_.reset();
+    nativeConn_ = 0;
+    nativeProject_.clear();
+    nativeMissing_.clear();
+}
+
+void Bridge::flushNative() {
+    if (!native_) return;
+    auto st = native_->take();
+    const auto it = sessions_.find(nativeConn_);
+    if (it == sessions_.end()) return;
+    json missing = json::array();
+    for (auto& h : st.missing)
+        if (nativeMissing_.insert(h).second) missing.push_back(h);
+    // Quiet while stopped: one state when it stops, then only news.
+    if (!st.playing && !nativePlayed_ && missing.empty()) return;
+    nativePlayed_ = st.playing;
+    send(*it->second, {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks}, {"missing", missing}});
+}
+#endif
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose") return false;

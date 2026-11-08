@@ -1,0 +1,144 @@
+// The native engine (core/NativeEngine.h), phase 1: daw-bridge-headless with
+// a window origin, a songs folder and its silent real-time output. The window
+// puts a sine in the song's Audio Files, turns Native on, sends the
+// engine snapshot (ESN1, as web/src/arrange/snapshot.ts writes it) with its
+// source table, plays: the playhead moves, the track's and Main's meters read
+// the sine's level, a source that isn't in the folder is reported missing
+// once, Stop stops. A browser can't turn it on.
+//
+//   node bridge/tests/native-e2e.mjs <path to daw-bridge-headless>
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { connect as wsConnect } from "./ws.mjs";
+
+const bin = process.argv[2];
+const PORT = 47917;  // its own: other tests have 47911-47916
+const APP = "http://127.0.0.1:47801";
+const BROWSER = "http://localhost:5173";
+const CODE = "636363";
+
+let failures = 0;
+const ok = (cond, what, detail = "") => {
+  console.log(`${cond ? "ok  " : "FAIL"} ${what}${detail ? ` (${detail})` : ""}`);
+  if (!cond) failures++;
+};
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-native-"));
+const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
+fs.mkdirSync(data, { recursive: true });
+const proc = spawn(bin, [], {
+  env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let log = "";
+proc.stdout.on("data", (d) => { log += d; });
+proc.stderr.on("data", (d) => { log += d; });
+const deadline = Date.now() + 15000;
+while (!log.includes("listening") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+
+async function paired(origin) {
+  const ws = await wsConnect({ port: PORT, data, origin });
+  await ws.msg("hello");
+  ws.send({ t: "pair", code: CODE, name: origin });
+  await ws.msg("paired");
+  await ws.msg("ready");
+  return ws;
+}
+let req = 1;
+async function ask(ws, m) {
+  const r = req++;
+  ws.send({ ...m, req: r });
+  return ws.next((x) => x.req === r, false, 5000);
+}
+
+/** 16-bit stereo WAV at 44.1 kHz (the engine resamples to 48 kHz): a sine at `amp`. */
+function wav(seconds, amp) {
+  const rate = 44100, frames = Math.round(seconds * rate), b = Buffer.alloc(44 + frames * 4);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + frames * 4, 4); b.write("WAVE", 8); b.write("fmt ", 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(frames * 4, 40);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.round(amp * 32767 * Math.sin((2 * Math.PI * 440 * i) / rate));
+    b.writeInt16LE(v, 44 + i * 4); b.writeInt16LE(v, 46 + i * 4);
+  }
+  return b;
+}
+
+/** An ESN1 snapshot (engine/include/daw/snapshot_io.h): one track, `clips` = [[source, start, length]]. */
+function snapshot(clips) {
+  const recs = [];
+  const rec = (op, write, n) => { const b = Buffer.alloc(5 + n); b[0] = op; b.writeUInt32LE(n, 1); write(b, 5); recs.push(b); };
+  rec(1, (b, o) => { b.writeUInt32LE(1, o); b.writeUInt32LE(clips.length, o + 4); }, 8);
+  rec(2, (b, o) => { b.writeUInt32LE(0, o); b.writeFloatLE(1, o + 4); b.writeFloatLE(0, o + 8); b[o + 12] = 0; b[o + 13] = 0; b.writeInt32LE(-1, o + 14); }, 18);
+  rec(8, (b, o) => b.writeFloatLE(1, o), 4);
+  for (const [source, start, length] of clips)
+    rec(11, (b, o) => {
+      b.writeInt32LE(0, o); b.writeDoubleLE(start, o + 4); b.writeDoubleLE(length, o + 12); b.writeInt32LE(source, o + 20);
+      b.writeDoubleLE(0, o + 24); b.writeInt32LE(-1, o + 32); b.writeFloatLE(1, o + 36); b.writeInt32LE(0, o + 40); b.writeInt32LE(0, o + 44);
+      b.writeFloatLE(0, o + 48); b.writeFloatLE(0, o + 52); b.writeDoubleLE(0, o + 56); b.writeInt32LE(-1, o + 64); b[o + 68] = 0;
+      b.writeInt32LE(-1, o + 69); b.writeDoubleLE(0, o + 73);
+    }, 81);
+  const head = Buffer.alloc(8);
+  head.write("ESN1", 0); head.writeUInt16LE(1, 4); head.writeUInt16LE(0, 6);
+  return Buffer.concat([head, ...recs]);
+}
+
+try {
+  const app = await paired(APP);
+  const browser = await paired(BROWSER);
+
+  const refused = await (browser.send({ t: "nativeOn", project: "p1" }), browser.msg("error"));
+  ok(refused.code === "unsupported", "a browser can't turn Native on");
+
+  const sine = wav(2, 0.5), sum = crypto.createHash("sha256").update(sine).digest("hex");
+  await ask(app, { t: "songOpen", project: "p1", name: "Native Song" });
+  const w = await ask(app, { t: "songWrite", project: "p1", kind: "audio", hash: sum, name: "Sine.wav", offset: 0, size: sine.length, data: sine.toString("base64") });
+  ok(w.done, "the sine is in the song's Audio Files");
+
+  app.send({ t: "nativeOn", project: "p1" });
+  const on = await app.msg("native");
+  ok(on.on === true && on.rate === 48000, "Native turns on at 48 kHz");
+
+  const absent = "f".repeat(64);
+  app.send({ t: "nativeSong", snap: snapshot([[0, 0, 96000], [1, 96000, 48000]]).toString("base64"), sources: [[0, sum], [1, absent]] });
+  await new Promise((r) => setTimeout(r, 300));  // the sine decodes on the loader thread
+  app.send({ t: "nativePlay", from: 0 });
+  let first = null, last = null, peak = 0, master = 0, missing = [];
+  const until = Date.now() + 1500;
+  while (Date.now() < until) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    if (s.playing) first ??= s;
+    last = s;
+    peak = Math.max(peak, s.peaks[0] ?? 0);
+    master = Math.max(master, s.peaks[s.peaks.length - 1] ?? 0);
+    missing.push(...s.missing);
+  }
+  const secs = (last.pos - first.pos) / 48000;
+  ok(first && last.playing && secs > 1.0 && secs < 1.7, "it plays: the playhead moves in real time", `${secs.toFixed(2)} s of song in about 1.4 s`);
+  ok(Math.abs(peak - 0.5) < 0.02, "the track's meter reads the sine (0.5)", peak.toFixed(4));
+  ok(Math.abs(master - 0.5) < 0.02, "and Main's", master.toFixed(4));
+  ok(missing.length === 1 && missing[0] === absent, "a file not in the folder is reported once", missing.join(","));
+
+  app.send({ t: "nativeStop" });
+  const stopped = await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
+  ok(!stopped.playing, "Stop stops");
+
+  app.send({ t: "nativeOff" });
+  const off = await app.msg("native");
+  ok(off.on === false, "Native turns off");
+  app.close();
+  browser.close();
+} catch (e) {
+  ok(false, `threw: ${e.message}`);
+  console.log(log);
+} finally {
+  proc.kill();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);

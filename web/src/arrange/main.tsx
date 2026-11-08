@@ -70,6 +70,9 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { startSongFolder } from "./songFolder";
+import { BridgePlayback } from "./native";
+import { inApp } from "../app";
+import { songPluginCount } from "./missingPlugins";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
@@ -982,6 +985,8 @@ const ctx: Ctx = {
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
+    setPlaybackEngine: (which) => void setPlaybackEngine(which),
+    playbackEngine: () => (inApp && isMac && !REVIEW ? (engine.nativeOn ? "native" : "browser") : null),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, insertMenu(sel, track, unit)); invalidate(); },
@@ -7189,6 +7194,39 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
 collab = await mountCollab(collabHooks());
 invalidate();
 sweepExportFiles();
+// ---------- Playback Engine (./native.ts) ----------
+// The Togeda window on a Mac can play the song through the app's own engine
+// (Pro Tools' Playback Engine; Leo 2026-11-08 "do 6", phase 1). Per person,
+// remembered; Browser stays the default.
+const PLAYBACK_KEY = "togeda.playbackEngine";
+async function setPlaybackEngine(which: "browser" | "native") {
+  if (which === "native") {
+    if (!inApp || !isMac || REVIEW || engine.nativeOn) return;
+    if (!(await bridge.nativeOn(project))) return;
+    engine.setNative(new BridgePlayback(bridge));
+    if (songPluginCount(model) > 0) toast("Native plays tracks with plug-ins without them for now.");
+  } else {
+    if (!engine.nativeOn) return;
+    engine.setNative(null);
+    bridge.nativeOff();
+  }
+  try { localStorage.setItem(PLAYBACK_KEY, which); } catch { /* storage blocked: this visit only */ }
+  ui.bump();
+}
+bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this song isn't" : `${hashes.length} files of this song aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);
+bridge.onNativeError = (text) => {
+  toast(text);
+  if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); ui.bump(); }
+};
+// Native again on the next visit, once the window is paired with its Bridge.
+if (inApp && isMac && !REVIEW && (() => { try { return localStorage.getItem(PLAYBACK_KEY) === "native"; } catch { return false; } })()) {
+  const again = setInterval(() => {
+    if (bridge.state !== "ready") return;
+    clearInterval(again);
+    void setPlaybackEngine("native");
+  }, 500);
+}
+
 // The Togeda window copies the open song to ~/Music/Togeda (./songFolder.ts); not a version or a review.
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
@@ -7212,6 +7250,10 @@ async function switchProject(id: string, push = true) {
   try {
     saveView();
     if (engine.playing()) stop();
+    // Native plays one song's folder: off for the switch, on again for the new song.
+    const wasNative = engine.nativeOn;
+    if (wasNative) { engine.setNative(null); bridge.nativeOff(); }
+    if (wasNative) setTimeout(() => void setPlaybackEngine("native"), 1500);
     preview.stop();
     st.menu = null; st.inlineEdit = null;
     // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before.

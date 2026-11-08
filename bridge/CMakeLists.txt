@@ -157,6 +157,15 @@ add_library(daw_bridge_core STATIC
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json monocypher)
+# The native engine (src/core/NativeEngine.h, the Togeda window's Playback
+# Engine, Mac first): Togeda's own C++ engine and media code (engine/), built
+# natively; only what the bridge links is built. Not on Windows yet.
+if(NOT WIN32)
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
+  target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp)
+  target_link_libraries(daw_bridge_core PUBLIC daw_core daw_media)
+  target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_NATIVE=1)
+endif()
 target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
 # Updates (Sparkle on macOS, win/Updater.cpp on Windows) are checked only by
 # builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY secret.
@@ -174,6 +183,10 @@ target_link_libraries(panel-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
   add_executable(app-server-test tests/app-server-test.cpp)
   target_link_libraries(app-server-test PRIVATE daw_bridge_core)
+endif()
+if(NOT WIN32)
+  add_executable(native-engine-test tests/native-engine-test.cpp)
+  target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
 endif()
 if(WIN32)
   target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)

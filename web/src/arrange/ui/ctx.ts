@@ -356,6 +356,10 @@ export type Ctx = {
     autoMenu(track: string, target: AutoTarget, x: number, y: number): void;
     closeExport(): void;
     setLatency(mode: LatencyMode): void;
+    /** The Togeda window on a Mac: play through the web view's engine or the app's own (../native.ts). */
+    setPlaybackEngine(which: "browser" | "native"): void;
+    /** Which plays now; null where there's no choice (a browser, not a Mac, a review). */
+    playbackEngine(): "browser" | "native" | null;
     closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
     /** An insert's right-click menu in a track header: `sel` selects the track ("master" for Main), `track` holds the chain. */

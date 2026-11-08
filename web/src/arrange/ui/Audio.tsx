@@ -38,6 +38,34 @@ export function AudioMenu() {
   );
 }
 
+/**
+ * The Togeda window on a Mac: Pro Tools' Playback Engine. Browser is the web
+ * view's engine (the default); Native the app's own (../native.ts, phase 1).
+ */
+function PlaybackEngine() {
+  const app = useApp();
+  const pe = app.act.playbackEngine();
+  if (pe === null) return null;
+  return (
+    <section id="audio-engine" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 font-medium">Playback Engine</span>
+        <Seg role="group" aria-label="Playback Engine">
+          {(["browser", "native"] as const).map((e) => (
+            <Button key={e} data-engine={e} aria-pressed={pe === e} className={cx(segItem, pe === e && segOn)} onPress={() => app.act.setPlaybackEngine(e)}>
+              <span className="lbl">{e === "browser" ? "Browser" : "Native"}</span>
+            </Button>
+          ))}
+        </Seg>
+      </div>
+      <p className="m-0 text-text2">
+        Native plays the song in the Togeda app itself, straight to the Mac's sound output, outside the web view.
+        For now tracks with plug-ins play without them, warped clips play unwarped, and Session View clips, recording and the loudness meter need Browser.
+      </p>
+    </section>
+  );
+}
+
 function AudioBody() {
   const app = useApp();
   useSignal(app.ui);
@@ -63,6 +91,7 @@ function AudioBody() {
         Low uses the smallest buffer your browser allows. Safe uses a larger one: pick it if you hear clicks.
         {a.dropouts !== null && " Togeda switches to Safe by itself after repeated dropouts while playing."}
       </p>
+      <PlaybackEngine />
       {a.backedOff !== null && a.mode === "safe" && (
         <p id="audio-backed-off" className="m-0 text-sm text-yellow">
           Switched to Safe at {new Date(a.backedOff).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} after

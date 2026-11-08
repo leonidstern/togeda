@@ -10,6 +10,7 @@ import { STREAMING } from "./features";
 import { Warps, type LiveWarp } from "./warp";
 import { AHEAD_S, CUE_S, SLOTS, Streamer, type DiskSpan } from "./streamer";
 import { SnapshotWriter } from "./snapshot";
+import type { NativeOut } from "./native";
 import type { EngineHandle } from "../media/recorder";
 import { uncut, type Piece } from "./launcher";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -96,6 +97,35 @@ export type LocalPlayState = {
 
 export class Engine {
   private mod: DawArrange | null = null;
+  /**
+   * The Playback Engine switch at Native (./native.ts): the song plays in the
+   * app's own engine; this one stays stopped and only writes the snapshots.
+   */
+  private native: NativeOut | null = null;
+  private lastSong: Uint8Array | null = null;
+  private sentSong: Uint8Array | null = null;
+  private loopNow: [boolean, number, number] = [false, 0, 0];
+  /** Native on (an adapter) or off (null): the transport stops either way. */
+  setNative(n: NativeOut | null) {
+    if (this.playing()) this.stop();
+    this.native?.stop();
+    this.native = n;
+    this.sentSong = null;
+    if (n) {
+      this.mod?._daw_stop();
+      n.loop(...this.loopNow);
+      this.sendSong();
+    }
+  }
+  get nativeOn(): boolean { return !!this.native; }
+  /** The last snapshot and which engine source is which file, to the app's engine (when it changed). */
+  private sendSong() {
+    const b = this.lastSong;
+    if (!this.native || !b) return;
+    if (this.sentSong && this.sentSong.length === b.length && this.sentSong.every((x, i) => x === b[i])) return;
+    this.sentSong = b;
+    this.native.song(b, [...this.sources].map(([hash, v]): [number, string] => [v.id, hash]));
+  }
   private trackIndex = new Map<string, number>();
   private returnIndex = new Map<string, number>();
   started = false;
@@ -456,8 +486,10 @@ export class Engine {
    * sync instead (an older engine, or a track the engine doesn't have yet).
    */
   live(id: string, what: "vol" | "pan" | { ret: string }, v: number): boolean {
-    const m = this.mod;
-    if (!m) return false;
+    const mod = this.mod;
+    if (!mod) return false;
+    // The app's engine hears the drag too when it plays (./native.ts).
+    const m = { _daw_live_set: (i: number, w: number, x: number) => { mod._daw_live_set(i, w, x); this.native?.live(i, w, x); } };
     if (id === "master") {
       if (what !== "vol") return false;
       m._daw_live_set(-1, 0, dbToGain(v));
@@ -746,6 +778,10 @@ export class Engine {
     }
     m.HEAPU8.set(b, this.loadBuf.ptr);
     if (m._daw_project_load(this.loadBuf.ptr, b.length, mode) < 0) console.error("engine: bad snapshot");
+    if (mode === 0) {
+      this.lastSong = b.slice();
+      this.sendSong();
+    }
   }
 
   // Commands take effect on the next audio quantum; until the worklet has
@@ -760,6 +796,7 @@ export class Engine {
   play(fromFrame: number) {
     if (!this.mod) return;
     this.from = fromFrame;
+    if (this.native) { this.native.play(fromFrame); this.playedAt = performance.now(); return; }
     this.cmd = { playing: true, from: fromFrame, quanta: this.quanta() };
     this.mod._daw_play(fromFrame);
     this.playedAt = performance.now();
@@ -767,21 +804,30 @@ export class Engine {
   }
   stop() {
     if (!this.mod) return;
+    if (this.native) { this.native.stop(); return; }
     this.cmd = { playing: false, from: this.position(), quanta: this.quanta() };
     this.mod._daw_stop();
   }
   setLoop(on: boolean, start: number, end: number) {
     this.loopStart = on ? start : null;
+    this.loopNow = [on, start, end];
+    this.native?.loop(on, start, end);
     this.mod?._daw_set_loop(on ? 1 : 0, start, end);
   }
-  playing(): boolean { return this.settled() ? !!this.mod?._daw_playing() : this.cmd!.playing; }
-  position(): number { return this.settled() ? this.mod?._daw_position() ?? 0 : this.cmd!.from; }
+  playing(): boolean {
+    if (this.native) return this.native.playing();
+    return this.settled() ? !!this.mod?._daw_playing() : this.cmd!.playing;
+  }
+  position(): number {
+    if (this.native) return this.native.position();
+    return this.settled() ? this.mod?._daw_position() ?? 0 : this.cmd!.from;
+  }
   quanta(): number { return this.mod?._daw_quanta() ?? 0; }
   private loudBuf = 0;
   /** Main's loudness while playing (LUFS; true peak in dBTP), -Infinity before there is any. reset: integrated and true peak start again. */
   loudness(reset = false): { momentary: number; shortTerm: number; integrated: number; truePeak: number } | null {
     const m = this.mod;
-    if (!m) return null;
+    if (!m || this.native) return null; // the app's engine has no live loudness yet (phase 1)
     if (!this.loudBuf) this.loudBuf = m._malloc(32);
     m._daw_loudness(this.loudBuf, reset ? 1 : 0);
     const v = m.HEAPF64.subarray(this.loudBuf >> 3, (this.loudBuf >> 3) + 4);
@@ -792,8 +838,9 @@ export class Engine {
   /** Peak since the last call, linear. null id is the master. */
   peak(trackId: string | null): number {
     if (!this.mod) return 0;
-    if (trackId === null) return this.mod._daw_take_peak(-1);
+    const take = (i: number) => (this.native ? this.native.peak(i) : this.mod!._daw_take_peak(i));
+    if (trackId === null) return take(-1);
     const i = this.trackIndex.get(trackId);
-    return i === undefined ? 0 : this.mod._daw_take_peak(i);
+    return i === undefined ? 0 : take(i);
   }
 }

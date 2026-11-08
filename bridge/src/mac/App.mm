@@ -498,6 +498,8 @@ static CGFloat panelHeight(CGFloat top) {
             // The window's songs, like Pro Tools sessions (core/SongFolders.h).
             NSURL* music = [NSFileManager.defaultManager URLsForDirectory:NSMusicDirectory inDomains:NSUserDomainMask].firstObject;
             if (music) o.songsDir = fs::path(music.path.UTF8String) / "Togeda";
+            // The native engine plays through the Mac's output; DAW_BRIDGE_NATIVE_OUT=null for a silent clock.
+            if (const char* out = getenv("DAW_BRIDGE_NATIVE_OUT")) o.nativeNullOut = strcmp(out, "null") == 0;
         } else {
             _appServer.reset();
         }

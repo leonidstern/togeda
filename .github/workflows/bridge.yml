@@ -50,6 +50,7 @@ jobs:
       - run: build/update-test
       - run: build/panel-test
       - run: build/app-server-test
+      - run: build/native-engine-test
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
@@ -57,6 +58,7 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,

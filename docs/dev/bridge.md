@@ -146,6 +146,42 @@ cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_D
 cmake --build build --target DawBridge && open build/Togeda.app
 ```
 
+## The native engine (Mac, phase 1)
+
+The Togeda window's Playback Engine switch (Audio menu: Browser, Native; Leo
+2026-11-08 "do 6"). Native plays the song in the app's process with the same
+C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
+`-ffp-contract=off` as for the engine tests), through Apple's default output
+unit at 48 kHz float (Core Audio converts to the device's rate):
+
+- `core/NativeEngine.h`: takes the page's ESN1 snapshot (as
+  `daw_project_load` does) and `[engine source id, sha256]` pairs; a loader
+  thread decodes each file from the song's Audio Files
+  (`SongFolders::audioFile`, engine media decoders, resampled to 48 kHz,
+  whole in memory) and publishes a new snapshot as files arrive. Snapshot
+  hand-over and transport as in `engine/src/arrange_main.cpp`. A file that
+  isn't in the folder plays silent and is reported once; Play looks again.
+- `core/NativeOut.h`: the Mac output, or a real-time null clock
+  (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
+- Messages (only from the window's own connection): `nativeOn {project}`,
+  `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
+  `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
+  back `native {on, rate}` and, 20 times a second while it plays,
+  `nativeState {playing, pos, peaks, missing}`.
+- The page (`web/src/arrange/native.ts`): `Engine.setNative` keeps writing
+  snapshots and hands them over (when they change) with its source table;
+  transport, fader drags and meters go to the app; the Wasm engine stays
+  stopped. The playhead moves on at 48 kHz between states.
+- Phase 1 limits: tracks with plug-ins play dry (their chains aren't run in
+  the native path yet), warped clips unwarped, no Session View clips,
+  recording, picture sound or live loudness. Not on Windows (CMake leaves it
+  out there).
+- Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
+  NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
+  its own blocks (every sample equal), `tests/native-e2e.mjs` drives it over
+  the window's connection (headless, null output).
+  `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
+
 ## Build
 
 ```sh

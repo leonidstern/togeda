@@ -383,9 +383,13 @@ follow, add one line here in the same PR.
   upload"; presets are kept on the computer (`web/src/kept.ts`). Restoring an
   old version offline was not taken (pick 4).
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
-  load meters, safe mode, disk streaming). A native engine in Togeda Bridge
-  (Mac playback first, behind a switch, browser engine stays the default) is
-  specced but waits for Leo's go; don't build it before he says so.
+  load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
+  "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback
+  Engine (Pro Tools' word) switches between Browser (default) and Native, the
+  same C++ engine in the app's process through Core Audio, fed the page's
+  snapshot and the song folder's Audio Files (docs/dev/bridge.md). Phase 1
+  plays tracks with plug-ins dry and warped clips unwarped; phase 2 runs the
+  chains in-process.
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
