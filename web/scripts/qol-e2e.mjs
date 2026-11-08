@@ -151,7 +151,7 @@ const peakOf = (id) => page.evaluate(async ([id, t]) => {
 const before = await peakOf(dr);
 await page.evaluate((id) => { __arrange.st.selection = []; __arrange.act.selectTrack(id); }, dr);
 await page.click(`[data-track="${dr}"] [data-rename]`, { button: "right" });
-await page.click('[data-menu="inactive"]');
+await page.click('[data-menu="make-inactive"]');
 await sleep(300);
 const after = await peakOf(dr);
 ok("Make Inactive silences the track", before > 0.01 && after < 1e-4, `${before} -> ${after}`);

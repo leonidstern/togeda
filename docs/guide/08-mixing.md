@@ -111,7 +111,8 @@ the track edits the line.
 - **Hold** keeps a point's value until the next point, then the line jumps
   there, as a step. Turn it on in the Clip View or with **Hold Until Next
   Point** in the lane's right-click menu.
-- **Automation Follows Edit** (the lane's right-click menu), as in Pro Tools:
+- **Automation Follows Edit** (**Edit** › **Automation** in the menu bar, or
+  **More** › **Edit** in a browser), as in Pro Tools:
   when it's on, moving or copying clips, by dragging or nudging, takes the
   volume and pan automation under them along, to their new time and track.
   **Cmd+D** on a selected range copies the range's automation with it. It's
@@ -225,7 +226,7 @@ ones.
 ## Plug-ins and racks
 
 Select a track and choose **Track** at the top left of the Detail View for
-**Track View** (or **Show Plug-ins** in the header's right-click menu): its plug-ins as
+**Track View** (or **Show in Track View** in the header's right-click menu): its plug-ins as
 cards with knobs, left to right. The track's header lists the same plug-ins
 by name ([Inserts](05-arrangement.md#inserts)).
 
@@ -307,8 +308,8 @@ settings the same way.
   track, into Track View or onto the inserts, or double-click it to add it to
   the selected track. Right-click one to put it in a collection, rename or
   delete it; keys **1** to **5** and **0** work as for plug-ins.
-- An insert's right-click menu has **Load Preset** and **Save as New
-  Preset…** too.
+- An insert's right-click menu has **Load Preset** and **Save Preset…** too,
+  as the card's **···** does.
 - Loading a preset copies it into the project, so everyone in the project
   hears it, with or without your presets. Deleting a preset leaves tracks
   that use it as they are.
@@ -343,7 +344,7 @@ same plug-ins, or to save CPU.
 
 ### Render a plug-in onto a clip
 
-**Render with Plug-in…** in a clip's right-click menu (or **Option+Shift+P**; **Option+R** with the other key sets)
+**Render with Plug-in…** in a clip's right-click menu, under **Process** (or **Option+Shift+P**; **Option+R** with the other key sets)
 opens the plug-in list in the **Clip FX** column of the Clip View, as
 AudioSuite in Pro Tools: a plug-in is rendered onto the clip's audio, so
 everyone hears it, with or without the plug-in or Togeda Bridge. Use it for

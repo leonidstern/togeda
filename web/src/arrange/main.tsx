@@ -6137,8 +6137,8 @@ function selectTrackClips(id: string | null) {
 /**
  * A track header's menu (Pro Tools' track name menu). It acts on the clicked track, or on every selected track
  * when the clicked one is among them (the menu selects it as it opens); check marks show the clicked track.
- * Order: name and color, state, routing and views, grouping, then the big ones last. Height, Timebase, moving
- * tracks and Save as New Project are in the menu bar's Track and View menus (the toolbar's More in a browser).
+ * Order: name and color, state, routing and views, grouping, then the big ones last. Height, moving tracks and
+ * New Track are in the menu bar's Track and View menus (the toolbar's More in a browser).
  */
 function trackMenu(id: string): MenuEntry[] {
   const t = model.track(id);
@@ -6209,6 +6209,8 @@ function trackMenu(id: string): MenuEntry[] {
     ...state,
     "-",
     ...ioMenu(id),
+    // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
+    { id: "timebase", label: "Timebase", items: [cmd("timebase-bars"), cmd("timebase-time"), "-", cmd("timebase-all-bars"), cmd("timebase-all-time")] },
     showFx,
     // Takes are the arrangement's: not on a Session View column head.
     ...(t.lanes.length && st.view !== "session" ? [cmd("fold")] : []),
@@ -6226,6 +6228,8 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
     ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),
+    // Tracks between projects (CLAUDE.md, package 2): from the track headers.
+    ...(t.group ? [] : [cmd("save-as-project")]),
     { id: "hide-here", label: `Hide${many}`, run: () => hideTracks(sel, true) },
     { ...deleteOne, label: sel.length > 1 ? `Delete ${sel.length} Tracks` : t.group ? "Delete Group and Its Tracks" : "Delete Track", run: () => deleteTracks(sel) },
   ];

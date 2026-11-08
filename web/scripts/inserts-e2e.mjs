@@ -81,7 +81,7 @@ await page.click(`[data-insert-bypass="d1"]`);
 // Right-click: the menu, and Delete from it.
 await page.click(`[data-insert="b3"] .nm`, { button: "right" });
 const items = await page.$$eval("[role=menu] [role=menuitem]", (els) => els.map((e) => e.textContent.trim()));
-ok("right-click: Plug-in Window, Turn Off, Swap, Show in Track View, Delete", ["Plug-in Window", "Turn Off", "Swap…", "Show in Track View"].every((w) => items.some((x) => x.startsWith(w)))
+ok("right-click: Show Plug-in Window, Turn Off, Swap, Show in Track View, Delete", ["Show Plug-in Window", "Turn Off", "Swap…", "Show in Track View"].every((w) => items.some((x) => x.startsWith(w)))
   && items.some((x) => x.startsWith("Delete Delay")), JSON.stringify(items));
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/inserts-menu.png` });
 await page.locator("[role=menu] [role=menuitem]", { hasText: "Delete Delay" }).click();

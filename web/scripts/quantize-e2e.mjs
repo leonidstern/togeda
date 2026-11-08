@@ -96,6 +96,8 @@ const cv = await page.locator("#canvas").boundingBox();
 const row = await page.evaluate((t) => { const r = __arrange.rows().find((x) => x.trackId === t); return r.y + r.h / 2 - __arrange.st.scrollY + __arrange.rulerH; }, ids[0]);
 const xOf = (tick) => page.evaluate((t) => (t - __arrange.st.scrollTick) * __arrange.st.pxPerTick, tick);
 await page.mouse.click(cv.x + (await xOf(BAR)), cv.y + row, { button: "right" });
+// In the clip's Process ▸ (Pro Tools' AudioSuite family).
+await page.getByRole("menuitem", { name: "Process", exact: true }).hover();
 await page.getByRole("menuitem", { name: "Quantize Audio…" }).click();
 await page.waitForSelector("#quantize-ok");
 await page.click("#quantize-grid");

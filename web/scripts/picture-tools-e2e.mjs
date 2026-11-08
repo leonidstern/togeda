@@ -126,7 +126,7 @@ await sleep(300);
 await page.click("#picture-window [data-picture-host]", { button: "right" });
 await page.locator("[role=menu]").last().waitFor();
 const items = await page.evaluate(() => [...document.querySelectorAll("[role=menuitem]")].map((x) => x.textContent));
-ok("a right-click on the picture opens its menu", ["Quarter Size", "Actual Size", "Full Screen", "Pop Out to Another Display", "Timecode Overlay"].every((l) => items.some((x) => x?.startsWith(l))) && items.some((x) => x?.startsWith("Keep on Top")), JSON.stringify(items));
+ok("a right-click on the picture opens its menu", ["Quarter Size", "Actual Size", "Enter Full Screen", "Add Comment Here", "Pop Out to Another Display", "Timecode Overlay", "Overlay Style"].every((l) => items.some((x) => x?.startsWith(l))) && items.some((x) => x?.startsWith("Keep on Top")), JSON.stringify(items));
 await page.keyboard.press("Escape");
 // 5. The overlay: at the top, with the song position under it, saved for this person.
 await page.evaluate(() => __arrange.pic.setOverlay({ top: true, bars: true, size: "large" }));
@@ -144,7 +144,7 @@ if (SHOTS) {
   const b = await page.locator("#picture-window").boundingBox();
   await page.click("#picture-window [data-picture-host]", { button: "right", position: { x: 40, y: 40 } });
   await page.locator("[role=menu]").last().waitFor();
-  await page.hover('[role=menuitem]:has-text("Timecode Overlay")');
+  await page.hover('[role=menuitem]:has-text("Overlay Style")');
   await sleep(600);
   const menus = await page.evaluate(() => [...document.querySelectorAll("[role=menu]")].map((m) => { const r = m.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom }; }));
   const x0 = Math.min(b.x, ...menus.map((m) => m.x)) - 8, y0 = Math.min(b.y, ...menus.map((m) => m.y)) - 8;

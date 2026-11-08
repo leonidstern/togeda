@@ -195,7 +195,7 @@ A clip has two zones, as in Live:
   trimmed until **Unlock Clip**, and a note says so if you try. A locked clip
   says **Locked** before its name. The lock is for everyone in the project;
   an **Option**-drag still copies a locked clip.
-- **Normalize…** (right-click menu) sets clip gain so each selected clip
+- **Normalize…** (right-click menu, under **Process**) sets clip gain so each selected clip
   peaks at the level you type (−1 dBFS to start with), or so the loudest of
   them does and the others keep their balance. The audio file doesn't change.
 - **Quantize Clip Starts to Grid** moves the selected clips' starts to the
@@ -487,9 +487,9 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   level meter.
 - **Option+=** and **Option+-** make all tracks taller or shorter. Drag a
   header's bottom edge for one track, or **Option+Shift**-drag it to resize
-  every selected track. **Cmd+Option+=** and **Cmd+Option+-**, or **Height**
-  in the header's menu (Taller, Shorter, Standard, Fit in Window), change the
-  selected tracks.
+  every selected track. **Cmd+Option+=** and **Cmd+Option+-**, or **View** ›
+  **Track Height** (Taller, Shorter, Standard, Fit Track in Window; in a
+  browser, the toolbar's **More** › **View**), change the selected tracks.
 - **Option**-click a track's number or **S** to mute or solo every track.
   **Cmd**-click **S** makes a track **Solo Safe** (also in the header's
   menu): soloing other tracks never mutes it, handy for a reverb return or a
@@ -566,9 +566,11 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 
 ![An insert with its latency](images/insert-latency.png)
 - Click a name to see that plug-in in **Track View**; double-click it to open
-  its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
-  **Swap…**, **Show in Track View**, **Load Preset**, **Save as New Preset…**
-  and **Delete** (see [Presets](08-mixing.md#presets)).
+  its **Plug-in Window**. Right-click for the same menu as the plug-in's
+  **···** in Track View: **Show Plug-in Window**, **Turn Off**, **Swap…**,
+  **Show in Track View**, **Load Preset**, **Save Preset…**, **Fold**,
+  **Move Left** and **Right**, **Group Plug-ins** and **Delete** (see
+  [Presets](08-mixing.md#presets)).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
   on/off (it needs Togeda Bridge, which lists your plug-ins).
 - Drag an insert up or down to reorder it, or onto another track's header to

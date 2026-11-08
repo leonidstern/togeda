@@ -12,6 +12,7 @@
 #
 #   web/scripts/local-tests.sh                 everything, about 15 to 20 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
+#   E2E_ONLY="menus-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
 #   web/scripts/local-tests.sh --app           only the Togeda window tests (Mac: a local build of the app,
 #                                              on its own ports beside your own Togeda; part of --e2e too)
@@ -282,6 +283,8 @@ E2E_RESULTS=()
 E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
+  # E2E_ONLY="menus-e2e presets-e2e": only the browser tests named (a change that touches a few).
+  if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
   local t=$(date +%s)
   # In a process group of its own: what a test leaves behind (wrangler's
   # workerd outlives pnpm) is stopped with it, so the next test gets the port.
