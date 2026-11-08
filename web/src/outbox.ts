@@ -54,6 +54,7 @@ async function store(mode: IDBTransactionMode, f: (s: IDBObjectStore) => void): 
 }
 
 const loaded: Promise<void> = (async () => {
+  if (typeof indexedDB === "undefined") return; // node tests
   try {
     const tx = (await db()).transaction("items");
     const all = await new Promise<OutItem[]>((ok, err) => {
@@ -129,7 +130,10 @@ export function onOutboxSent(f: (i: OutItem) => void): () => void {
   return () => sent.delete(f);
 }
 
-addEventListener("online", () => void flushOutbox());
-addEventListener("togeda:online", () => void flushOutbox());
-setInterval(() => void flushOutbox(), 30_000);
-void loaded.then(flushOutbox);
+// Only in a page: node tests load these modules too.
+if (typeof window !== "undefined") {
+  addEventListener("online", () => void flushOutbox());
+  addEventListener("togeda:online", () => void flushOutbox());
+  setInterval(() => void flushOutbox(), 30_000);
+  void loaded.then(flushOutbox);
+}
