@@ -246,6 +246,12 @@ export async function mountCollab(h: CollabHooks) {
       const e = c.endOf(a);
       return e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
     },
+    /** The song section a comment is in ("Chorus 2"), when the song has sections. */
+    sectionOf(a: Anchor): string {
+      if (a.k === "song") return "";
+      const tick = c.tickOf(a), sec = model.sections().find((x) => x.key !== "all" && x.key !== "start" && tick >= x.start && tick < x.end);
+      return sec?.name ?? "";
+    },
     trackOf(a: Anchor): string | null {
       if (a.k === "song") return null;
       if (a.k === "time") return a.track;

@@ -6,6 +6,11 @@
 // so a 20 minute mix needs no decoded copy in memory, and the timeline
 // renderer isn't loaded. Comments and replies can be voice notes, as on a
 // computer (../arrange/voice.ts).
+//
+// A song with no picture gets this page on a computer too (Leo 2026-11-08,
+// song and album reviews, option 1), laid out wide: the cover and name, one
+// big waveform with the song's sections under it, and the comments beside
+// it. The project page in review mode stays for picture work.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
@@ -17,7 +22,7 @@ import { leaveVoice, RecordButton, TakeBar, TakePlayer, useRecorder } from "../a
 import { AskHost } from "../ui/ask";
 import type { VoiceRecorder } from "../arrange/voice";
 import { Ended } from "../ui/Ended";
-import { fmtTime, like, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sendVoice, type ReviewComment, type ReviewView } from "./data";
+import { coverSrc, fmtTime, like, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sectionAt, sectionsOf, sendVoice, whereIn, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
@@ -37,7 +42,10 @@ async function withVoice(token: string, rec: VoiceRecorder, post: (voice: Note |
   rec.discard();
 }
 
-export function Phone({ token, initial }: { token: string; initial: ReviewView }) {
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** `wide`: the computer's layout for a song (no picture), with the comments beside the waveform. */
+export function Phone({ token, initial, wide = false }: { token: string; initial: ReviewView; wide?: boolean }) {
   const [r, setR] = useState(initial);
   const audio = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -49,6 +57,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   const [busy, setBusy] = useState(false);
   const rec = useRecorder("draft", "for the new comment");
   const peaks = useMemo(() => peaksOf(initial), [initial]);
+  const sections = useMemo(() => sectionsOf(r), [r]);
   const info = r.info ?? {};
   const at = Number(info.videoAt ?? 0);
 
@@ -107,7 +116,12 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   const pause = () => audio.current?.pause();
   // A voice note recording in the open thread's reply box: leaving it asks first (leaveVoice). The open thread shows twice, on top and in the list.
   const inOpen = (o: string) => o === "top" || o === `t:${open}`;
-  const go = (t: Thread) => void leaveVoice(() => { setOpen(t.id); if (t.at !== null) seek(t.at); }, (o) => t.id !== open && inOpen(o));
+  const go = (t: Thread) => void leaveVoice(() => {
+    setOpen(t.id);
+    if (t.at !== null) seek(t.at);
+    // Wide: the list is beside the waveform, so bring the thread into view there.
+    if (wide) requestAnimationFrame(() => document.querySelector(`[data-review-thread="${t.id}"]`)?.scrollIntoView({ block: "nearest" }));
+  }, (o) => t.id !== open && inOpen(o));
   const close = () => void leaveVoice(() => setOpen(null), inOpen);
   const near = threads.findIndex((t) => (t.at ?? 0) > time + 0.05);
   const prev = [...threads].reverse().find((t) => (t.at ?? 0) < time - 0.5);
@@ -135,58 +149,133 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
     src: (v) => (r.media.voices?.[v.h] ? mediaSrc(MEDIA, v.h, r.media.voices[v.h]) : null),
     pauseMix: () => audio.current?.pause(),
   };
+  const startComment = () => void leaveVoice(() => { pause(); setDraft({ at: time, body: "" }); }, (o) => o === "top");
+  // On a computer: Space plays and stops, C comments at the playhead (as on the project page).
+  const keys = useRef({ toggle, startComment });
+  keys.current = { toggle, startComment };
+  useEffect(() => {
+    if (!wide) return;
+    const down = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || el.closest("input, textarea, [contenteditable]")) return;
+      if (e.key === " ") { e.preventDefault(); keys.current.toggle(); }
+      else if (e.key === "c" || e.key === "C") { e.preventDefault(); keys.current.startComment(); }
+    };
+    addEventListener("keydown", down);
+    return () => removeEventListener("keydown", down);
+  }, [wide]);
+
+  const audioEl = (
+    <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
+      onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}
+      onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+  );
+  const draftBox = draft && (
+    <div className={cx("p-3 rounded-2 bg-panel flex flex-col gap-2", !wide && "mx-3 mt-2")}>
+      <div className={small}>At {whereIn(r, draft.at)}</div>
+      <TakeBar rec={rec} />
+      <textarea id="review-draft" className={textarea} rows={rec.state === "idle" ? 3 : 1} autoFocus maxLength={4000}
+        placeholder={rec.state === "idle" ? "What should change here? Or record it." : "Add a line (optional)…"}
+        value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+        onKeyDown={(e) => { if (wide && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
+      <div className="flex gap-2">
+        <RecordButton rec={rec} big={!wide} disabled={busy} />
+        <span className="flex-1" />
+        <Push touch={!wide} onPress={() => void leaveVoice(() => { rec.discard(); setDraft(null); setProblem(""); }, (o) => o === "draft")}>Cancel</Push>
+        <Push touch={!wide} primary id="review-send" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
+          {busy ? "Sending…" : "Comment"}</Push>
+      </div>
+    </div>
+  );
+  const commentButtons = (
+    <div className={cx("flex gap-2", !wide && "px-3 pt-2")}>
+      <Push touch={!wide} className={wide ? "" : "flex-1"} isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
+      <Push touch={!wide} primary id="review-comment" className={wide ? "" : "flex-1"} onPress={startComment}>+ Comment</Push>
+      <Push touch={!wide} className={wide ? "" : "flex-1"} isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
+    </div>
+  );
+  const list = (
+    <>
+      <h2 className="m-0 px-1 text-base font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
+      {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} touch={!wide} open={open === t.id} onToggle={() => (open === t.id ? close() : go(t))} onDone={refresh} />)}
+      {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and {wide ? "click" : "tap"} + Comment where something should change.</p>}
+    </>
+  );
+  const here = sectionAt(sections, time);
+
   if (ended) return <Ended text={ended} />;
+  if (wide) return (
+    <div id="review-song" className="h-full flex flex-col bg-lane text-text text-base select-text">
+      <header id="toolbar" className="h-toolbar flex-none flex items-center gap-2 px-3 bg-panel border-b border-line">
+        <Button id="review-play" aria-label={playing ? "Pause" : "Play"} onPress={toggle}
+          className="h-ctl w-10 flex-none border-0 rounded-2 bg-seg text-text grid place-items-center hover:brightness-110"><Icon name={playing ? "pause" : "play"} /></Button>
+        <span id="review-time" className="h-ctl px-2 rounded-2 bg-well inline-flex items-center text-title tabular-nums">{fmtTime(r, time)}</span>
+        <span id="review-section" className="min-w-[120px] text-sm text-text2">{here}</span>
+        <span className="flex-1" />
+        <span className={small}>for {r.me.name} · Your comments go to {r.by || "the team"}</span>
+      </header>
+      {audioEl}
+      <div className="flex-1 min-h-0 flex">
+        <main className="flex-1 min-w-0 overflow-y-auto px-8 py-6 flex flex-col gap-4">
+          <div className="flex items-center gap-4">
+            {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-24 flex-none rounded-2 object-cover bg-well" />}
+            <div className="min-w-0">
+              {/* The song's name first, as a music player shows it; the version under it. */}
+              <h1 id="review-title" className="m-0 text-display font-medium [overflow-wrap:anywhere]">{r.project}</h1>
+              <div className={small}>{reviewTitle(r)} · Sent by {r.by || "the team"} · {clock(r.duration)}</div>
+            </div>
+          </div>
+          {r.newer && <a id="review-newer" className="text-accent no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
+          <div>
+            <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={112} />
+            <div className="flex items-center justify-between pt-1 text-sm text-text3 tabular-nums">
+              <span>{fmtTime(r, 0)}</span><span>{fmtTime(r, r.duration)}</span>
+            </div>
+          </div>
+          {draft ? draftBox : commentButtons}
+          {problem && <p role="alert" className="m-0 text-base text-red">{problem}</p>}
+          <p className="m-0 text-xs text-text3">Space plays and stops. C comments at the playhead. Click the waveform to move.</p>
+        </main>
+        <aside id="review-comments" className="w-[340px] flex-none bg-side border-l border-line overflow-y-auto px-3 pt-3 pb-4 flex flex-col gap-2">
+          {list}
+        </aside>
+      </div>
+      <AskHost />
+    </div>
+  );
   return (
     <div id="review-phone" className="h-full flex flex-col bg-lane text-text text-[14px] select-text">
-      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-panel border-b border-line">
-        <div className={small}>{r.project}</div>
-        <div className="flex items-baseline gap-2">
-          <b id="review-title" className="font-medium text-title">{reviewTitle(r)}</b>
-          <span className="flex-1" />
-          <span className={small}>for {r.me.name}</span>
+      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-panel border-b border-line flex flex-col">
+        <div className="flex items-center gap-3">
+          {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-11 flex-none rounded-2 object-cover bg-well" />}
+          <div className="flex-1 min-w-0">
+            <div className={small}>{r.project}</div>
+            <div className="flex items-baseline gap-2">
+              <b id="review-title" className="font-medium text-title">{reviewTitle(r)}</b>
+              <span className="flex-1" />
+              <span className={small}>for {r.me.name}</span>
+            </div>
+          </div>
         </div>
         {r.newer && <a id="review-newer" className="block mt-1 text-accent text-base no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
       </header>
-      <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
-        onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}
-        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+      {audioEl}
       <div className="flex-1 min-h-0 overflow-y-auto">
         {r.picture && media.picture && (
           <div className="bg-black aspect-video w-full">
             <video ref={video} id="review-video" className="w-full h-full object-contain" src={mediaSrc(MEDIA, r.picture, media.picture)} muted playsInline preload="auto" crossOrigin="anonymous" />
           </div>
         )}
-        <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} />
+        <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={56} />
         <div className="flex items-center justify-between px-4 pt-1 tabular-nums">
-          <span id="review-time" className="font-medium">{fmtTime(r, time)}</span>
+          <span id="review-time" className="font-medium">{fmtTime(r, time)}{here && <span className="font-normal text-text2"> · {here}</span>}</span>
           <span className={small}>{fmtTime(r, r.duration)}</span>
         </div>
-        {current && !draft && <ThreadCard key={current.id} top t={current} r={r} token={token} voices={voices} open onToggle={close} onDone={refresh} />}
-        {draft
-          ? <div className="mx-3 mt-2 p-3 rounded-2 bg-panel flex flex-col gap-2">
-              <div className={small}>At {fmtTime(r, draft.at)}</div>
-              <TakeBar rec={rec} />
-              <textarea id="review-draft" className={textarea} rows={rec.state === "idle" ? 3 : 1} autoFocus maxLength={4000}
-                placeholder={rec.state === "idle" ? "What should change here? Or record it." : "Add a line (optional)…"}
-                value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
-              <div className="flex gap-2">
-                <RecordButton rec={rec} big disabled={busy} />
-                <span className="flex-1" />
-                <Push touch onPress={() => void leaveVoice(() => { rec.discard(); setDraft(null); setProblem(""); }, (o) => o === "draft")}>Cancel</Push>
-                <Push touch primary id="review-send" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
-                  {busy ? "Sending…" : "Comment"}</Push>
-              </div>
-            </div>
-          : <div className="flex gap-2 px-3 pt-2">
-              <Push touch className="flex-1" isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
-              <Push touch primary id="review-comment" className="flex-1" onPress={() => void leaveVoice(() => { pause(); setDraft({ at: time, body: "" }); }, (o) => o === "top")}>+ Comment</Push>
-              <Push touch className="flex-1" isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
-            </div>}
+        {current && !draft && <ThreadCard key={current.id} top t={current} r={r} token={token} voices={voices} touch open onToggle={close} onDone={refresh} />}
+        {draft ? draftBox : commentButtons}
         {problem && <p role="alert" className="mx-4 my-2 text-base text-red">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
-          <h2 className="m-0 px-1 text-base font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
-          {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} open={open === t.id} onToggle={() => (open === t.id ? close() : go(t))} onDone={refresh} />)}
-          {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and tap + Comment where something should change.</p>}
+          {list}
         </div>
       </div>
       <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-panel border-t border-line">
@@ -199,8 +288,10 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   );
 }
 
-function ThreadCard({ t, r, token, voices, open, top, onToggle, onDone }: {
+function ThreadCard({ t, r, token, voices, open, top, touch, onToggle, onDone }: {
   t: Thread; r: ReviewView; token: string; voices: Voices; open: boolean; onToggle: () => void; onDone: () => Promise<void>;
+  /** The phone's big buttons; a computer's are the usual size. */
+  touch: boolean;
   /** The open thread's card above the list. */
   top?: boolean;
 }) {
@@ -235,7 +326,7 @@ function ThreadCard({ t, r, token, voices, open, top, onToggle, onDone }: {
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) tap(); }}>
       <div className={cx("flex items-center gap-1.5", small)}>
         <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
-        {t.at !== null ? fmtTime(r, t.at) : "General"}
+        {t.at !== null ? whereIn(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
       </div>
       <Message name={t.name} at={t.created} body={t.body} voice={t.voice} voices={voices}>
@@ -261,9 +352,9 @@ function ThreadCard({ t, r, token, voices, open, top, onToggle, onDone }: {
           <TakeBar rec={rec} />
           <textarea className={textarea} rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} maxLength={4000} value={reply} onChange={(e) => setReply(e.target.value)} />
           <div className="flex gap-1.5">
-            <RecordButton rec={rec} big disabled={busy} />
+            <RecordButton rec={rec} big={touch} disabled={busy} />
             <span className="flex-1" />
-            <Push touch primary data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
+            <Push touch={touch} primary data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
               {busy ? "Sending…" : "Reply"}</Push>
           </div>
           {failed && <p role="alert" className="m-0 text-base text-red">{failed}</p>}
@@ -291,8 +382,11 @@ function Message({ name, at, body, team, voice, voices, children }: {
 }
 
 /** The mix as a scrub bar: its waveform, the comment pins above it and the playhead. Drag or tap to move. */
-function Scrub({ r, peaks, time, threads, open, onSeek, onPin }: {
+function Scrub({ r, peaks, time, threads, open, onSeek, onPin, sections, height: H }: {
   r: ReviewView; peaks: Float32Array; time: number; threads: Thread[]; open: string | null; onSeek: (s: number) => void; onPin: (t: Thread) => void;
+  /** The song's sections, named under the waveform. */
+  sections: { s: number; name: string }[];
+  height: number;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -304,7 +398,6 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin }: {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const H = 56;
   useEffect(() => {
     const c = canvas.current;
     if (!c || !w) return;
@@ -323,13 +416,13 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin }: {
       g.fillStyle = x / w < played ? css.getPropertyValue("--color-track-7") : css.getPropertyValue("--color-sel");
       g.fillRect(x, (H - h) / 2, 1.5, h);
     }
-  }, [w, time, peaks, r.duration]);
+  }, [w, time, peaks, r.duration, H]);
   const toTime = (clientX: number) => {
     const rect = box.current!.getBoundingClientRect();
     return ((clientX - rect.left) / rect.width) * r.duration;
   };
   return (
-    <div className="px-4 pt-6 pb-1">
+    <div className={H > 60 ? "pt-6" : "px-4 pt-6 pb-1"}>
       <div ref={box} id="review-scrub" className="relative touch-none" style={{ height: H }}
         onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); onSeek(toTime(e.clientX)); }}
         onPointerMove={(e) => { if (e.buttons) onSeek(toTime(e.clientX)); }}>
@@ -342,6 +435,18 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin }: {
             style={{ left: `${((t.at ?? 0) / r.duration) * 100}%`, background: personColor(t.name) }}>{t.n}</Button>
         ))}
       </div>
+      {sections.length > 0 && (
+        // Each name gets its section's width, on up to two lines; one too narrow for a word shows only its line.
+        <div id="review-sections" className="relative h-[30px] mt-1 overflow-hidden">
+          {sections.map((x, i) => {
+            const a = x.s / r.duration, b = (sections[i + 1]?.s ?? r.duration) / r.duration;
+            return (
+              <span key={i} data-section={x.name} className="absolute top-0 h-full pl-1 border-l border-sel text-micro leading-[13px] text-text2 overflow-hidden break-words"
+                style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }}>{(b - a) * w >= 28 ? x.name : ""}</span>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

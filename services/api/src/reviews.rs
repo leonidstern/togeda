@@ -383,7 +383,7 @@ pub async fn list(
     let text: String = sqlx::query_scalar(&format!(
         "select coalesce(json_agg(x order by x.n desc), '[]')::text from (
            select r.id, r.n, r.label, r.version, encode(r.mix, 'hex') as mix, encode(r.picture, 'hex') as picture,
-                  r.info, r.start_sec as start, r.duration, r.times,
+                  r.info, r.start_sec as start, r.duration, r.times, r.cover is not null as cover,
                   extract(epoch from r.expires_at)::float8 as expires, extract(epoch from r.created_at)::float8 as at,
                   (select {DISPLAY} from users u where u.id = r.created_by) as by,
                   (select coalesce(json_agg(json_build_object(
@@ -627,6 +627,7 @@ pub async fn view(
            'by', (select {DISPLAY} from users u where u.id = r.created_by),
            'mix', encode(r.mix, 'hex'), 'picture', encode(r.picture, 'hex'), 'info', r.info,
            'start', r.start_sec, 'duration', r.duration, 'times', r.times, 'peaks', encode(r.peaks, 'base64'),
+           'cover', r.cover is not null,
            'expires', extract(epoch from r.expires_at)::float8,
            'me', (select json_build_object('id', v.id, 'name', v.name) from reviewers v where v.id = $2::uuid),
            'people', (select coalesce(json_agg(json_build_object('id', v.id, 'name', v.name) order by v.position), '[]')

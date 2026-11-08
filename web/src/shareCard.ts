@@ -36,7 +36,20 @@ export type ReviewCard = {
   facts: string[];
   /** The mix's peaks, 0-255 (the review's own, as reviewers see them). */
   peaks: number[];
+  /** The review's cover picture (square), drawn on the right. */
+  cover?: Blob | null;
 };
+
+/** A picked cover as the review keeps it: the middle square, at most 1,000 px, as a JPEG. */
+export async function squareCover(file: Blob): Promise<Blob> {
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height), out = Math.min(1000, side);
+  const el = document.createElement("canvas");
+  el.width = el.height = out;
+  el.getContext("2d")!.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, out, out);
+  bmp.close();
+  return new Promise((ok, err) => el.toBlob((b) => (b ? ok(b) : err(new Error("couldn't read the picture"))), "image/jpeg", 0.86));
+}
 
 /** "4:12", or "1:02:03" past an hour. */
 export function clock(secs: number): string {
@@ -103,11 +116,11 @@ function title(g: CanvasRenderingContext2D, text: string, right: number): number
   return rest ? 232 : 170;
 }
 
-function facts(g: CanvasRenderingContext2D, parts: string[], y: number) {
+function facts(g: CanvasRenderingContext2D, parts: string[], y: number, right = CARD_W - PAD) {
   g.fillStyle = C.text2;
   g.font = `500 34px ${FONT}`;
   let line = parts.join(" · ");
-  while (line.length > 1 && g.measureText(line).width > CARD_W - 2 * PAD) line = `${line.slice(0, -2).trimEnd()}…`;
+  while (line.length > 1 && g.measureText(line).width > right - PAD) line = `${line.slice(0, -2).trimEnd()}…`;
   g.fillText(line, PAD, y + 58);
 }
 
@@ -188,10 +201,18 @@ export async function reviewCard(c: ReviewCard): Promise<Blob> {
   g.fillRect(CARD_W - PAD - tw, 56, tw, 40);
   g.fillStyle = C.white;
   g.fillText(tag, CARD_W - PAD - tw + 14, 85);
-  const y = title(g, `${c.name}  ${c.version}`, CARD_W - PAD);
-  facts(g, ["For review", ...c.facts], y);
+  // With a cover: the picture on the right, the words and the waveform beside it.
+  const art = c.cover ? await createImageBitmap(c.cover).catch(() => null) : null;
+  const S = 400, artX = CARD_W - PAD - S, right = art ? artX - 40 : CARD_W - PAD;
+  if (art) {
+    const side = Math.min(art.width, art.height);
+    g.drawImage(art, (art.width - side) / 2, (art.height - side) / 2, side, side, artX, 136, S, S);
+    art.close();
+  }
+  const y = title(g, `${c.name}  ${c.version}`, right);
+  facts(g, ["For review", ...c.facts], y, right);
   // The mix as Logic draws it: the peak, and a brighter inside.
-  const x0 = PAD, w = CARD_W - 2 * PAD, mid = Math.round((y + 102 + CARD_H - 24) / 2), half = Math.min(120, (CARD_H - 24 - (y + 102)) / 2);
+  const x0 = PAD, w = right - PAD, mid = Math.round((y + 102 + CARD_H - 24) / 2), half = Math.min(120, (CARD_H - 24 - (y + 102)) / 2);
   const p = c.peaks.length ? c.peaks : [0];
   for (let x = 0; x < w; x += 2) {
     const v = (p[Math.min(p.length - 1, Math.floor((x / w) * p.length))] ?? 0) / 255;

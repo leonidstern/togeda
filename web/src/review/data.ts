@@ -5,7 +5,7 @@
 // account: the token in the address is who they are.
 
 import type * as z from "zod/mini";
-import { api } from "../account";
+import { api, API_URL } from "../account";
 import { codeIn, reviewLink } from "../links";
 import { reviewViewReply, reviewVoiceReply, reviewVoiceState } from "../replies";
 import { uploadBlob } from "../media/upload";
@@ -100,3 +100,26 @@ export function fmtTime(r: ReviewView, s: number): string {
   s = Math.max(0, s);
   return s >= 3600 ? `${Math.floor(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
 }
+
+/** The song's sections as the sender's project had them (Intro, Verse 1…), seconds into the mix, in order. */
+export function sectionsOf(r: Pick<ReviewView, "info">): { s: number; name: string }[] {
+  const list = (r.info ?? {}).sections;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((x) => (x && typeof x.s === "number" && typeof x.name === "string" ? [{ s: x.s, name: x.name }] : [])).sort((a, b) => a.s - b.s);
+}
+
+/** The section playing at `s` seconds, if the song has sections. */
+export function sectionAt(sections: { s: number; name: string }[], s: number): string {
+  let name = "";
+  for (const x of sections) if (x.s <= s + 0.001) name = x.name; else break;
+  return name;
+}
+
+/** A comment's place: its time, and the section it's in ("1:42 · Chorus 2"). */
+export function whereIn(r: ReviewView, s: number): string {
+  const sec = sectionAt(sectionsOf(r), s);
+  return sec ? `${fmtTime(r, s)} · ${sec}` : fmtTime(r, s);
+}
+
+/** The review's cover picture, read with the reviewer's own link. */
+export const coverSrc = (token: string) => `${API_URL}/v1/review/${token}/cover`;

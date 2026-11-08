@@ -16,6 +16,10 @@
 //! - `GET /v1/review/{token}/card.png`: the review's card.
 //! - `PUT /v1/projects/{id}/reviews/{rv}/card` (editors): the PNG, drawn when
 //!   the review is sent.
+//! - `PUT /v1/projects/{id}/reviews/{rv}/cover[?from=<rv>]` (editors): the
+//!   review's cover picture, a JPEG or PNG; `from` copies another review's.
+//!   `GET` the same address (the team) or `GET /v1/review/{token}/cover`
+//!   (its reviewers) reads it.
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -252,4 +256,181 @@ pub async fn put_review_card(
         .execute(state.db()?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- A review's cover picture ----------
+
+/// A cover is a square JPEG the page made at most 1,000 px wide: well under this.
+pub const COVER_MAX: usize = 1 << 20;
+
+fn cover_path(project: &str, review: &str) -> String {
+    card_path(project, &format!("{review}.cover"))
+}
+
+fn image(kind: String, bytes: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "private, max-age=300".to_string()),
+            // The review page is cross-origin isolated (COEP): an <img> from here needs this.
+            (
+                header::HeaderName::from_static("cross-origin-resource-policy"),
+                "cross-origin".to_string(),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn read_cover(state: &AppState, project: &str, review: &str) -> Result<Response> {
+    let kind: Option<String> =
+        sqlx::query_scalar("select cover from reviews where id = $1::uuid and project = $2::uuid")
+            .bind(review)
+            .bind(project)
+            .fetch_optional(state.db()?)
+            .await?
+            .flatten();
+    let kind = kind.ok_or(ApiError(StatusCode::NOT_FOUND, "no cover"))?;
+    let bytes = state
+        .store()?
+        .get(&cover_path(project, review))
+        .await
+        .map_err(|e| {
+            tracing::error!("cover get: {e}");
+            ApiError(StatusCode::BAD_GATEWAY, "storage")
+        })?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "no cover"))?;
+    Ok(image(kind, bytes))
+}
+
+/// The review's cover, for its reviewers.
+pub async fn review_cover(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Response> {
+    let (_, review) = crate::reviews::reviewer(&state, &token).await?;
+    let project: String =
+        sqlx::query_scalar("select project::text from reviews where id = $1::uuid")
+            .bind(&review)
+            .fetch_one(state.db()?)
+            .await?;
+    read_cover(&state, &project, &review).await
+}
+
+/// The review's cover, for the team (the Review tab's picture).
+pub async fn team_cover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, review)): Path<(String, String)>,
+) -> Result<Response> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if !role.comments() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "no access"));
+    }
+    if !is_uuid(&review) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad review"));
+    }
+    read_cover(&state, &project, &review).await
+}
+
+#[derive(Deserialize)]
+pub struct CoverFrom {
+    from: Option<String>,
+}
+
+/// The media type of a cover's bytes, if they're a JPEG or a PNG.
+fn cover_kind(body: &[u8]) -> Option<&'static str> {
+    if body.starts_with(PNG) {
+        Some("image/png")
+    } else if body.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
+pub async fn put_review_cover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, review)): Path<(String, String)>,
+    Query(q): Query<CoverFrom>,
+    body: Bytes,
+) -> Result<StatusCode> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "editors only"));
+    }
+    if !is_uuid(&review) || q.from.as_deref().is_some_and(|f| !is_uuid(f)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad review"));
+    }
+    let db = state.db()?;
+    let found: Option<i32> =
+        sqlx::query_scalar("select 1 from reviews where id = $2::uuid and project = $1::uuid")
+            .bind(&project)
+            .bind(&review)
+            .fetch_optional(db)
+            .await?;
+    if found.is_none() {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such review"));
+    }
+    // Another review's cover of the same project (a new version keeps the song's cover), or the bytes sent.
+    let (kind, bytes) = match q.from {
+        Some(from) => {
+            let kind: Option<String> = sqlx::query_scalar(
+                "select cover from reviews where id = $1::uuid and project = $2::uuid",
+            )
+            .bind(&from)
+            .bind(&project)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+            let kind = kind.ok_or(ApiError(StatusCode::NOT_FOUND, "no cover"))?;
+            let bytes = state
+                .store()?
+                .get(&cover_path(&project, &from))
+                .await
+                .map_err(|e| {
+                    tracing::error!("cover get: {e}");
+                    ApiError(StatusCode::BAD_GATEWAY, "storage")
+                })?
+                .ok_or(ApiError(StatusCode::NOT_FOUND, "no cover"))?;
+            (kind, bytes)
+        }
+        None => {
+            if body.len() > COVER_MAX {
+                return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "too big"));
+            }
+            let kind =
+                cover_kind(&body).ok_or(ApiError(StatusCode::BAD_REQUEST, "not a jpeg or png"))?;
+            (kind.to_string(), body.to_vec())
+        }
+    };
+    state
+        .store()?
+        .put(&cover_path(&project, &review), bytes)
+        .await
+        .map_err(|e| {
+            tracing::error!("cover put: {e}");
+            ApiError(StatusCode::BAD_GATEWAY, "storage")
+        })?;
+    sqlx::query("update reviews set cover = $2 where id = $1::uuid")
+        .bind(&review)
+        .bind(&kind)
+        .execute(db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover_kind;
+
+    #[test]
+    fn covers_are_jpeg_or_png() {
+        assert_eq!(cover_kind(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(cover_kind(&[0xff, 0xd8, 0xff, 0xe0, 0]), Some("image/jpeg"));
+        assert_eq!(cover_kind(b"GIF89a"), None);
+        assert_eq!(cover_kind(b"<svg"), None);
+    }
 }

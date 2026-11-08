@@ -2,7 +2,10 @@
 // the viewer page in a simpler mode). Reads the review, then opens the
 // project page in review mode on a computer, or the lighter phone layout
 // (./Phone.tsx) below 700 px or on a touch screen: the project page holds the whole mix decoded
-// (about 460 MB for 20 minutes), more than a phone lets a page keep.
+// (about 460 MB for 20 minutes), more than a phone lets a page keep. A song
+// with no picture gets the lighter page on a computer too, laid out wide
+// (Leo 2026-11-08, song reviews): the project page's tracks and timecode are
+// for picture work.
 
 import "../theme.css";
 import { createRoot } from "react-dom/client";
@@ -25,9 +28,9 @@ else {
     else {
       document.title = `${reviewTitle(r)} · ${r.project} · Togeda`;
       setReview({ token, data: r });
-      if (phone) {
+      if (phone || !r.picture) {
         const { Phone } = await import("./Phone");
-        createRoot(root).render(<Phone token={token} initial={r} />);
+        createRoot(root).render(<Phone token={token} initial={r} wide={!phone} />);
       } else await import("../arrange/main");
     }
   } catch (e) {
