@@ -41,6 +41,11 @@ marker on every bar so a live performance stays on the grid.
 - **Auto-Warp** (in the Beats row) finds the clip's tempo and bars again.
 - If a clip can't be stretched to the project tempo, a line under Speed says
   so and the clip plays at its own speed.
+- To look closer, **Cmd+scroll** or pinch over the waveform zooms at the
+  pointer, and scroll moves along. Dragging down on the bar numbers zooms in
+  and dragging up zooms out (as in Live); dragging sideways moves along.
+  Double-click the bar numbers to see the whole clip again. A click on them
+  still moves the playhead.
 
 ## Warp markers
 

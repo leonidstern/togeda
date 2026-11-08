@@ -148,6 +148,38 @@ if (eb) {
   await page.mouse.dblclick(lx, ly);
   const removed = await page.waitForFunction((id) => __arrange.model.clips().find((c) => c.id === id)?.gp.length === 1, clip.id, { timeout: 3000 }).then(() => true, () => false);
   ok("double-click on a point removes it", removed);
+
+  // Zoom (Leo 2026-11-08, Z1 Z2 Z4): Cmd+scroll at the pointer, scroll moves along, the bar numbers
+  // zoom when dragged up or down and show the whole clip on a double-click.
+  const span = async () => { const [a, b] = (await editor.getAttribute("data-view")).split(":").map(Number); return { a, b, len: b - a }; };
+  const whole = await span();
+  await page.mouse.move(eb.x + eb.width * 0.3, eb.y + eb.height / 2);
+  await page.keyboard.down(process.platform === "darwin" ? "Meta" : "Control");
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+  await page.keyboard.up(process.platform === "darwin" ? "Meta" : "Control");
+  await sleep(200);
+  const z = await span();
+  ok("Cmd+scroll zooms Clip View in at the pointer", z.len < whole.len / 1.8 && z.a > whole.a, JSON.stringify({ whole, z }));
+  ok("and the page itself doesn't zoom", await page.evaluate(() => Math.abs(visualViewport.scale - 1) < 0.01));
+  await page.mouse.wheel(0, 120);
+  await sleep(200);
+  const moved = await span();
+  ok("scroll moves along the zoomed clip", moved.a > z.a && Math.abs(moved.len - z.len) < 2, JSON.stringify({ z, moved }));
+  await page.mouse.dblclick(eb.x + eb.width * 0.5, eb.y + 12);
+  await sleep(200);
+  const back = await span();
+  ok("double-clicking the bar numbers shows the whole clip", back.a === whole.a && back.b === whole.b, JSON.stringify(back));
+  const playhead = await page.evaluate(() => __arrange.engine.position());
+  await page.mouse.move(eb.x + eb.width * 0.5, eb.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(eb.x + eb.width * 0.5, eb.y + 60, { steps: 6 });
+  await page.mouse.move(eb.x + eb.width * 0.5, eb.y + 92, { steps: 6 });
+  await page.mouse.up();
+  await sleep(200);
+  const dragged2 = await span();
+  ok("dragging down on the bar numbers zooms in (Live)", dragged2.len < whole.len / 1.5, JSON.stringify(dragged2));
+  ok("and doesn't move the playhead", await page.evaluate((p) => __arrange.engine.position() === p, playhead));
+  if (SHOTS) await editor.screenshot({ path: `${SHOTS}/clip-zoom.png` });
 }
 
 await browser.close();
