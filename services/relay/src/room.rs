@@ -343,7 +343,18 @@ impl Room {
             pack_fails: 0,
         };
         if opened.newest == 0 && opened.rows == 0 && kind == DocKind::Project {
-            room.genesis().await?;
+            // A song the Togeda window made with no network brings its own start
+            // (web/src/localProjects.ts startSong); making ours too would give it two Mains.
+            let client_genesis: bool =
+                sqlx::query_scalar("select client_genesis from projects where id = $1::uuid")
+                    .bind(&room.project)
+                    .fetch_optional(&room.db)
+                    .await
+                    .map_err(err)?
+                    .unwrap_or(false);
+            if !client_genesis {
+                room.genesis().await?;
+            }
         }
         tracing::info!(project = %room.project, packed = opened.base, updates = opened.rows, epoch, "room loaded");
         Ok(room)

@@ -29,6 +29,12 @@ export type SyncOptions = {
   doc?: "project" | "comments";
   /** Whether nobody else has the project open, for a client without presence: the project's own client knows. */
   alone?: () => boolean;
+  /**
+   * A song made on this computer and not on the server yet (../localProjects.ts):
+   * `start` makes the empty song when there's none here, and nothing goes to
+   * the relay until `publish` says the server has the project.
+   */
+  local?: { start?: (doc: LoroDoc) => void; publish: () => Promise<boolean> };
 };
 
 export type NetState = "connecting" | "online" | "offline";
@@ -267,7 +273,8 @@ export async function openProject<P extends { colorIdx: number }>(
   const ownCounter = () => doc.oplogVersion().get(me) ?? 0;
   // Made before any edit, so it sees all of this tab's; the song page sets it
   // up (steps, names, what it skips) in arrange/undo.ts.
-  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0 });
+  // sys: commits (the empty song made here, localProjects.ts) aren't steps.
+  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0, excludeOriginPrefixes: ["sys:"] });
 
   // ---------- Change notification ----------
   const listeners: ((what: Changes) => void)[] = [];
@@ -404,8 +411,23 @@ export async function openProject<P extends { colorIdx: number }>(
     saveMeta();
   }
 
+  // A song made here goes up first (SyncOptions.local); tried again every 30 s and when back online.
+  let published = !opts.local;
+  let publishing = false;
   function connect() {
     if (stale || (asleep && document.hidden)) return;
+    if (!published) {
+      if (!navigator.onLine) { netState = "offline"; changed(); return; }
+      if (publishing) return;
+      publishing = true;
+      void opts.local!.publish().then((ok) => {
+        publishing = false;
+        if (ok) { published = true; connect(); return; }
+        changed();
+        if (retryTimer === null) retryTimer = window.setTimeout(() => { retryTimer = null; connect(); }, 30_000);
+      });
+      return;
+    }
     asleep = false;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
@@ -549,11 +571,14 @@ export async function openProject<P extends { colorIdx: number }>(
     changed("doc");
   });
   doc.subscribe(() => changed("doc"));
+  // A song made here with nothing on this computer yet: its empty start, as the relay makes one.
+  if (opts.local?.start && doc.getMap("meta").get("masterId") === undefined) opts.local.start(doc);
 
   const unacked = () => pendingEnds.length;
   function statusText(): string {
     const n = unacked();
     if (syncProblem) return syncProblem;
+    if (!published) return "Only on this computer";
     // Short enough to show in full under the project name.
     // Offline stays said after an edit (I6): the changes wait in this browser.
     // After two failed tries the server is down rather than slow: say so, and that edits stay here (Leo 2026-10-28).

@@ -28,6 +28,7 @@ import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
 import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } from "../../replies";
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
+import { addLocalProject, isLocalProject, localProjects, renameLocalProject } from "../../localProjects";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
 import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
@@ -862,6 +863,11 @@ function PreviewBar({ current }: { current: Item | null }) {
 type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: number | null; owner: string; role: string };
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
+/** Songs made on this computer that aren't on the server yet (../../localProjects.ts), as rows of My Projects. */
+const localRows = (mine: ProjectRow[]): ProjectRow[] => localProjects()
+  .filter((p) => !mine.some((m) => m.id === p.id))
+  .map((p) => ({ id: p.id, name: p.name, editedAt: p.at, trashedAt: null, owner: "", role: "owner" }));
+
 function useProjects(current: string, openHere: (id: string) => void) {
   const { act, copy, canEdit } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
@@ -888,6 +894,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
       setMessage(me.allowed ? "No other projects yet." : "You're on the waitlist, so you can't make projects yet. Projects shared with you show here.");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { setList(null); keep(PROJECTS_KEY, null); }
+      // Offline with nothing kept: songs made on this computer still show.
+      else setList((l) => l ?? { mine: [], shared: [], trash: [] });
       setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
     }
   };
@@ -908,7 +916,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const rename = (p: ProjectRow) => run(async () => {
     const name = (await askText({ title: "Rename Project", label: "Project name", value: p.name, ok: "Rename" }))?.trim();
     if (!name || name === p.name) return;
-    await patch(p.id, { name });
+    if (isLocalProject(p.id)) renameLocalProject(p.id, name); // goes up with this name
+    else await patch(p.id, { name });
     if (p.id === current) location.reload(); // the toolbar and Togeda Bridge show the new name
   });
   const leave = (p: ProjectRow) => run(async () => {
@@ -922,7 +931,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     // The Togeda window: the song's folder in ~/Music/Togeda (../songFolder.ts).
     ...(p.id === current && songFolderShown(p.id) ? [{ id: "b-show-in-finder", label: "Show in Finder", run: () => showSongInFinder(p.id) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
-    ...(p.id === current ? [] : p.role === "owner"
+    ...(p.id === current || isLocalProject(p.id) ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]
       : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
   ];
@@ -934,7 +943,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
     ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
-      key: `p:${p.id}`, title: p.name, sub: `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
+      key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? "Only on this computer, goes up when online" : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
       menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) },
         // Tracks from it into the song open here (../trackCopy.ts).
         ...(canEdit() ? [{ id: "b-import-tracks", label: "Import Tracks…", keys: keyLabel(IMPORT_TRACKS), run: () => copy.importFrom(p.id, p.name) }] : []),
@@ -1002,7 +1011,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
       ...albumItems(isOpen, toggle),
       // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
       ...group("Pinned", pins.flatMap((id) => [...list.mine, ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
-      ...group("My Projects", byEdit(list.mine.filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
+      ...group("My Projects", byEdit([...localRows(list.mine), ...list.mine].filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
       ...group("Shared with Me", byEdit(list.shared.filter((p) => !pins.includes(p.id))), (p) => row(p, true)),
       ...(list.trash.length ? [
         { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },
@@ -1016,6 +1025,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
       try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
       catch (e) {
+        // The Togeda window with no network: the song starts on this computer and goes up when it's back (../../localProjects.ts).
+        if (inApp && allowed && !(e instanceof ApiError)) { open(addLocalProject(name).id); return; }
         setMessage(e instanceof ApiError && e.message === "waitlist"
           ? "You're on the waitlist, so you can't make projects yet. Projects shared with you show here."
           : "Couldn't make a project. Check your connection and try again.");

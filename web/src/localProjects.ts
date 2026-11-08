@@ -1,0 +1,106 @@
+// New songs made on this Mac (Togeda for Mac, plan item 8, Leo 2026-11-08
+// "go next"): in the Togeda window, New Project works with no network. The
+// song gets its id here and starts in this computer's storage (the sync
+// client makes the empty song itself, sync/client.ts `local`); once online,
+// the api makes the project with that id and no server-made start
+// (`genesis: "client"`, services/api/src/projects.rs), and the edits go out
+// as they do after any time offline. Only people let in may: the api checks
+// again when the song goes up.
+
+import { api, ApiError } from "./account";
+import { createdReply } from "./replies";
+
+export type LocalProject = { id: string; name: string; at: number };
+
+const KEY = "togeda.localProjects";
+
+export function localProjects(): LocalProject[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((p): p is LocalProject => typeof p?.id === "string" && typeof p?.name === "string") : [];
+  } catch { return []; }
+}
+
+function save(list: LocalProject[]): void {
+  try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage blocked: the song still opens this time */ }
+  window.dispatchEvent(new Event("togeda:projects"));
+}
+
+/** Made on this computer and not on the server yet. */
+export function isLocalProject(id: string): boolean {
+  return localProjects().some((p) => p.id === id);
+}
+
+export function addLocalProject(name: string): LocalProject {
+  const p = { id: crypto.randomUUID(), name, at: Date.now() };
+  save([...localProjects(), p]);
+  return p;
+}
+
+export function renameLocalProject(id: string, name: string): void {
+  save(localProjects().map((p) => (p.id === id ? { ...p, name } : p)));
+}
+
+const pending = new Map<string, Promise<boolean>>();
+/**
+ * Makes the project on the server with this computer's id. True once it's
+ * there (also when an earlier try already made it); false while offline or
+ * when the server can't be reached, so the caller tries again later.
+ */
+export function publishLocalProject(id: string): Promise<boolean> {
+  const p = localProjects().find((x) => x.id === id);
+  if (!p) return Promise.resolve(true);
+  if (!navigator.onLine) return Promise.resolve(false);
+  const running = pending.get(id);
+  if (running) return running;
+  const req = api("/v1/projects", { method: "POST", body: { name: p.name, id: p.id, genesis: "client" }, schema: createdReply })
+    .then(() => { save(localProjects().filter((x) => x.id !== id)); return true; })
+    .catch((e: unknown) => {
+      // Refused for good (waitlist, someone else's id): stays on this computer; said in the status.
+      if (e instanceof ApiError && e.status !== 401 && e.status < 500) refused.set(id, e.message);
+      return false;
+    })
+    .finally(() => { pending.delete(id); });
+  pending.set(id, req);
+  return req;
+}
+
+const refused = new Map<string, string>();
+/** Why the server turned the song away, if it did ("waitlist"). */
+export function localProjectRefused(id: string): string | null {
+  return refused.get(id) ?? null;
+}
+
+/**
+ * The empty song, as the relay makes one (services/relay/src/room.rs
+ * genesis, CD-15): Main and one empty "Audio 1", 120 BPM, 4/4, 48 kHz.
+ * Committed with a sys: origin, which Undo leaves out.
+ */
+export function startSong(doc: import("loro-crdt/web").LoroDoc): void {
+  const meta = doc.getMap("meta");
+  meta.set("schema", 1);
+  meta.set("ppq", 960);
+  meta.set("rate", 48000);
+  meta.set("bpm", 120);
+  meta.set("sig", [4, 4]);
+  const tree = doc.getTree("structure");
+  const master = tree.createNode();
+  master.data.set("kind", "master");
+  master.data.set("name", "Master");
+  meta.set("masterId", master.id);
+  const track = tree.createNode();
+  track.data.set("kind", "audio");
+  track.data.set("name", "Audio 1");
+  track.data.set("color", 0);
+  track.data.set("volumeDb", 0);
+  track.data.set("pan", 0);
+  track.data.set("mute", false);
+  doc.setNextCommitOrigin("sys:genesis");
+  doc.commit();
+}
+
+/** SyncOptions.local for a song made here (the song doc makes its start; the comments doc only waits). */
+export function localSync(id: string, song = true): { start?: (doc: import("loro-crdt/web").LoroDoc) => void; publish: () => Promise<boolean> } | undefined {
+  if (!isLocalProject(id)) return undefined;
+  return { ...(song ? { start: startSong } : {}), publish: () => publishLocalProject(id) };
+}

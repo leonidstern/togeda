@@ -101,6 +101,15 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
+- New Project with no network (`web/src/localProjects.ts`): in the window,
+  when the api can't be reached, the song gets its id on this computer and
+  the sync client makes the empty song itself (`SyncOptions.local`, the
+  relay's genesis in TS, a `sys:` commit Undo leaves out). Nothing goes to
+  the relay until `POST /v1/projects {id, name, genesis: "client"}` has
+  made the project with that id and `client_genesis` set, so the relay
+  doesn't make its own start. The name and role of songs opened offline come
+  from the last visit (`daw.info.<id>`). `web/scripts/offline-project-e2e.mjs`
+  (local-tests).
 - Newer Togeda without an app release (`src/mac/WebUpdate.mm`): every web
   build writes `/app-files.json` (every file with size and SHA-256, the build
   time; `web/vite.config.ts`). While online the app checks

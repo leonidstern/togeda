@@ -273,6 +273,13 @@ pub async fn list(
 pub struct NewProject {
     #[serde(default)]
     name: String,
+    /// A song the Togeda window made with no network (web/src/localProjects.ts):
+    /// its own id, and `genesis: "client"` (the window made the empty song, so
+    /// the relay doesn't).
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    genesis: Option<String>,
 }
 
 pub async fn create(
@@ -291,15 +298,55 @@ pub async fn create(
     if name.chars().count() > NAME_MAX {
         return Err(bad("name too long"));
     }
+    let client_genesis = match req.genesis.as_deref() {
+        None => false,
+        Some("client") => true,
+        Some(_) => return Err(bad("genesis")),
+    };
+    let want = match req.id.as_deref() {
+        None => None,
+        Some(v) if is_uuid(v) => Some(v.to_ascii_lowercase()),
+        Some(_) => return Err(bad("id")),
+    };
+    if client_genesis != want.is_some() {
+        return Err(bad("id and genesis go together"));
+    }
     let db = state.db()?;
     let mut tx = db.begin().await?;
-    let project: String = sqlx::query_scalar(
-        "insert into projects (owner, name) values ($1::uuid, $2) returning id::text",
+    let made: Option<String> = sqlx::query_scalar(
+        "insert into projects (id, owner, name, client_genesis)
+         values (coalesce($3::uuid, gen_random_uuid()), $1::uuid, $2, $4)
+         on conflict (id) do nothing returning id::text",
     )
     .bind(&id)
     .bind(name)
-    .fetch_one(&mut *tx)
+    .bind(&want)
+    .bind(client_genesis)
+    .fetch_optional(&mut *tx)
     .await?;
+    let Some(project) = made else {
+        // The window tried before and the answer got lost: the same owner's song is fine.
+        let owner: Option<String> =
+            sqlx::query_scalar("select owner::text from projects where id = $1::uuid")
+                .bind(&want)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if owner.as_deref() != Some(id.as_str()) {
+            return Err(ApiError(StatusCode::CONFLICT, "id taken"));
+        }
+        // Made already but with nothing in it yet (dev sign-in makes a
+        // project on first sight): the window's start is still the only one.
+        sqlx::query(
+            "update projects set client_genesis = true where id = $1::uuid and not exists
+               (select 1 from update_log where project = $1::uuid and doc = 'project')
+             and not exists (select 1 from snapshots where project = $1::uuid and doc = 'project')",
+        )
+        .bind(&want)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(Json(json!({ "id": want, "name": name })));
+    };
     sqlx::query(
         "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, 'owner')",
     )

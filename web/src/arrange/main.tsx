@@ -95,6 +95,7 @@ import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
+import { isLocalProject, localSync, renameLocalProject } from "../localProjects";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -142,7 +143,7 @@ let sync = REVIEW
   ? await openSnapshot<Presence>(project, null, (d) => buildReviewDoc(d, REVIEW!.data, reviewFrames), initial, reviewTitle(REVIEW.data))
   : version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
-  : await openProject<Presence>({ project, relayUrl, devUser }, initial);
+  : await openProject<Presence>({ project, relayUrl, devUser, local: localSync(project) }, initial);
 let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
 let model = new Model(doc, sync.user);
@@ -881,7 +882,8 @@ const ctx: Ctx = {
       const n = name.trim(), info = collab?.info;
       if (!n || !info || n === info.name) return;
       try {
-        await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
+        if (isLocalProject(project)) renameLocalProject(project, n); // not on the server yet: it goes up with this name
+        else await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
         info.name = n;
         document.title = `${n} · Togeda`;
         bridge.sync(model, project, n);
@@ -7212,7 +7214,7 @@ async function switchProject(id: string, push = true) {
     if (sync.unacked() > 0) { switching = false; load(); return; }
     st.loading = true;
     ui.bump();
-    const next = await openProject<Presence>({ project: id, relayUrl, devUser }, initialOf());
+    const next = await openProject<Presence>({ project: id, relayUrl, devUser, local: localSync(id) }, initialOf());
     // The project that goes.
     collab?.close();
     collab = null;

@@ -46,6 +46,9 @@ studio.togeda.app, and:
   itself; there is no code to type.
 - **No internet needed to keep working.** Your edits are saved on this Mac
   first and go out to everyone when you're back online.
+- **New Project works offline too.** With no internet, a new song starts on
+  this Mac ("Only on this computer" under its name and in Projects) and goes
+  up to Togeda by itself when you're back online.
 - **New versions** download quietly. When one is ready the bar under the
   toolbar says **New version is ready**; **Restart** saves everything and
   opens Togeda again.
