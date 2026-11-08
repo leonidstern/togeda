@@ -405,10 +405,25 @@ follow, add one line here in the same PR.
   menus"): no separate title bar, Togeda's toolbar is it (transparent title
   bar, the window buttons centered in its 52 px, `html.in-app` pads #toolbar
   and #bar; its empty space drags and double-click zooms). The Mac menu bar
-  has File, Edit, View, Track, Transport built from the page's commands
-  (`setMenus` in web/src/app.ts); items show the page's shortcut but don't
-  take keys (the page keeps them); Edit's Undo/Cut/Copy/Paste/Select All go
-  to Togeda unless a text field or a plug-in window has the keyboard.
+  (Leo 2026-11-08, "run ux agents and critics on menu bars and reorganize
+  it") has ten menus, Pro Tools' places first: Togeda, File (New Project,
+  Open, Close Window, Save Version, Import ▸, Picture ▸, Export, Share, Send
+  for Review, New Album, Project Settings, Show in Finder), Edit (with Trim
+  Clip ▸, Fades ▸, Time ▸, Select ▸, Automation ▸), Clip, Track, View (panels
+  incl. Comments, Notes, Version and Undo History; Zoom, Grid, Position),
+  Transport (sections, comments, cut marks, Loop Playback), Audio (Playback
+  Engine, Latency, plug-ins, MIDI), Window, Help (Send Feedback); no Share
+  or Picture menu (a 13" notch fits ten). The page sends it (`setMenus`,
+  web/src/app.ts; `MENU_WORDS` in main.tsx) with submenus, check marks and
+  what can run now (`canRun`, the keys' checks); the same shape updates in
+  place. A check mark goes on property words (Mute Clip, Lock Clip, Snap to
+  Grid) and one-of-N picks; only verb pairs flip their label (Show/Hide,
+  Play/Stop). Cmd chords sit in the shortcut column but the page keeps the
+  keys (pageCommand: skips a key from the window); other keys are grey text,
+  so a letter never takes typing. Edit's Undo (named: "Undo Split"),
+  Cut/Copy/Paste/Select All go to Togeda unless a text field or a plug-in
+  window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S still only says
+  Togeda saves by itself (PUX-2).
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›

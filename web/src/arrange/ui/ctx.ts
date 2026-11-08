@@ -112,6 +112,9 @@ export type LocalState = {
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
+/** What a panel owns that the Mac's menu bar also runs (File › New Album…): set while the panel is mounted. */
+export const lifted: { newAlbum?: () => Promise<void> } = {};
+
 /** A right-click menu entry; "-" is a separator. */
 export type MenuEntry = "-"
   | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string;
