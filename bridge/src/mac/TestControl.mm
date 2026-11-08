@@ -2,6 +2,7 @@
 
 #import <WebKit/WebKit.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -442,20 +443,30 @@ const std::map<std::string, std::pair<NSEventModifierFlags, uint16_t>>& modifier
     } else if (op == "menu") {
         NSMenuItem* item = [self menuItem:ns(j.value("path", ""))];
         if (!item) return fail("no menu item " + j.value("path", ""));
+        [item.menu update];  // enabled as the menu would show it now (validateMenuItem:)
         if (!item.enabled && item.action) return fail("menu item is off");
         [item.menu performActionForItemAtIndex:[item.menu indexOfItem:item]];
         ok(nullptr);
     } else if (op == "menus") {
         // The menu bar as titles (with each item's title and whether it's on).
-        json out = json::array();
-        for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
+        // Submenus inside ("items"), each item's key equivalent with its modifiers and check mark.
+        std::function<json(NSMenu*)> list = [&](NSMenu* m) {
+            [m update];
             json items = json::array();
-            for (NSMenuItem* i in top.submenu.itemArray) {
+            for (NSMenuItem* i in m.itemArray) {
                 if (i.separatorItem) { items.push_back("-"); continue; }
-                items.push_back({{"title", str(i.attributedTitle.string ?: i.title)}, {"key", str(i.keyEquivalent)}, {"enabled", (bool)i.enabled}});
+                NSEventModifierFlags f = i.keyEquivalentModifierMask;
+                std::string mods = std::string(f & NSEventModifierFlagControl ? "ctrl+" : "") + (f & NSEventModifierFlagOption ? "alt+" : "") +
+                                   (f & NSEventModifierFlagShift ? "shift+" : "") + (f & NSEventModifierFlagCommand ? "cmd+" : "");
+                json e = {{"title", str(i.attributedTitle.string ?: i.title)}, {"key", str(i.keyEquivalent)}, {"mods", i.keyEquivalent.length ? mods : ""},
+                          {"enabled", (bool)i.enabled}, {"checked", i.state == NSControlStateValueOn}};
+                if (i.submenu) e["items"] = list(i.submenu);
+                items.push_back(e);
             }
-            out.push_back({{"title", str(top.submenu.title)}, {"items", items}});
-        }
+            return items;
+        };
+        json out = json::array();
+        for (NSMenuItem* top in NSApp.mainMenu.itemArray) out.push_back({{"title", str(top.submenu.title)}, {"items", list(top.submenu)}});
         ok(out);
     } else if (op == "openFiles") {
         NSMutableArray* paths = [NSMutableArray new];
