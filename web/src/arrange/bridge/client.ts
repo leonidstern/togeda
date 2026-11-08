@@ -18,6 +18,7 @@ import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "..
 import { catalogSeen } from "./catalog";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
+import { BRIDGE, BRIDGE_START } from "./name";
 
 const PORT = 47800;
 const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
@@ -201,8 +202,8 @@ export class BridgeClient {
       if (this.access === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
       if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
-        ? "Safari can't reach Togeda Bridge. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again."
-        : "Can't reach Togeda Bridge. Is it running?");
+        ? `Safari can't reach ${BRIDGE}. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again.`
+        : `Can't reach ${BRIDGE}. Is it running?`);
     }
     this.url = url;
     if (!this.worker) {
@@ -220,7 +221,7 @@ export class BridgeClient {
   async open() {
     if ((await this.watchAccess())?.state === "denied") return this.change("unreachable", blockedText());
     if (!(await reachable())) {
-      this.change("connecting", this.access === "prompt" ? `Opening Togeda Bridge… ${askingText()}` : "Opening Togeda Bridge…");
+      this.change("connecting", this.access === "prompt" ? `Opening ${BRIDGE}… ${askingText()}` : `Opening ${BRIDGE}…`);
       const a = document.createElement("a");
       a.href = "togeda-bridge://open";
       a.click();
@@ -231,7 +232,7 @@ export class BridgeClient {
     }
     await this.connect();
     if (this.state === "unreachable" && !isSafari())
-      this.change(undefined, "Togeda Bridge didn't open. If it isn't on this computer yet, download it, open it once, then try again.");
+      this.change(undefined, `${BRIDGE_START} didn't open. If it isn't on this computer yet, download it, open it once, then try again.`);
   }
 
   private watching = false;
@@ -282,13 +283,13 @@ export class BridgeClient {
       this.midiOuts = [];
       this.midiMine = false;
       this.onMidiChange();
-      for (const w of this.waiting.values()) w.fail(new Error("Togeda Bridge closed the connection."));
+      for (const w of this.waiting.values()) w.fail(new Error(`${BRIDGE_START} closed the connection.`));
       this.waiting.clear();
       this.adding?.(null);
       this.adding = null;
-      for (const r of [...this.renders.values()]) r.fail(new Error("Togeda Bridge closed the connection."));
+      for (const r of [...this.renders.values()]) r.fail(new Error(`${BRIDGE_START} closed the connection.`));
       this.syncLinks();
-      return this.change(undefined, was === "off" ? "" : "Togeda Bridge closed the connection. Tracks play without their plug-ins.");
+      return this.change(undefined, was === "off" ? "" : `${BRIDGE_START} closed the connection. Tracks play without their plug-ins.`);
     }
     if (m.type === "rendered") {
       for (const r of this.renders.values()) r.block(m.data); // each render takes only its own stream
@@ -324,7 +325,7 @@ export class BridgeClient {
         // The bridge proves it holds our token: not some other app on the port (security critique 9).
         if (this.pending && msg.mac !== await hmac(this.pending.token, `bridge|${this.pending.nonce}|${this.nonce}`)) {
           this.disconnect();
-          return this.change("unreachable", "Another app is using Togeda Bridge's port. Quit that app, then open Togeda Bridge again.");
+          return this.change("unreachable", `Another app is using the port ${BRIDGE} needs. Quit that app, then open ${BRIDGE} again.`);
         }
         this.pending = null;
         this.change("ready", "");
@@ -436,18 +437,18 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.req !== undefined && this.waiting.has(msg.req)) {
-          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "Togeda Bridge refused the connection. Pair again."));
+          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? `${BRIDGE_START} refused the connection. Pair again.`));
           this.waiting.delete(msg.req);
           return;
         }
         if (msg.for === "addPlace" && this.adding) { this.adding(null); this.adding = null; }
         if (msg.code === "unpaired") {
           localStorage.removeItem(STORE);
-          return this.change("pairing", "Togeda Bridge doesn't know this browser any more. Pair again.");
+          return this.change("pairing", `${BRIDGE_START} doesn't know this browser any more. Pair again.`);
         }
-        if (msg.code === "bad-code" || msg.code === "code-changed") return this.change("pairing", msg.message ?? "That code doesn't match. Check the code in Togeda Bridge and try again.");
+        if (msg.code === "bad-code" || msg.code === "code-changed") return this.change("pairing", msg.message ?? `That code doesn't match. Check the code ${BRIDGE} shows and try again.`);
         // After 3 wrong codes Bridge stops pairing until a new code is made in its window.
-        if (msg.code === "pairing-paused") return this.change("pairing", msg.message ?? "Togeda Bridge stopped pairing after 3 wrong codes. Choose New Code in Togeda Bridge, then type the new code.");
+        if (msg.code === "pairing-paused") return this.change("pairing", msg.message ?? `${BRIDGE_START} stopped pairing after 3 wrong codes. Choose New Pairing Code in ${BRIDGE}, then type the new code.`);
         if (msg.message) this.change(undefined, msg.message);
         return;
     }
@@ -458,7 +459,7 @@ export class BridgeClient {
     const req = this.nextReq++;
     return new Promise((ok, fail) => {
       // An older Togeda Bridge doesn't know newer requests: they time out.
-      const timer = timeoutMs ? setTimeout(() => { this.waiting.delete(req); fail(new Error("Togeda Bridge didn't answer. Update it from its menu.")); }, timeoutMs) : 0;
+      const timer = timeoutMs ? setTimeout(() => { this.waiting.delete(req); fail(new Error(`${BRIDGE_START} didn't answer. Update it from its menu.`)); }, timeoutMs) : 0;
       this.waiting.set(req, { ok: (m) => { clearTimeout(timer); ok(m); }, fail: (e) => { clearTimeout(timer); fail(e); } });
       this.send({ ...msg, req });
     });
@@ -466,7 +467,7 @@ export class BridgeClient {
   /** A running slot's settings now, and all its parameter values (saving a preset). */
   async slotState(track: string, key: string): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
     const m = await this.request({ t: "state", track, key }, 10_000);
-    if (m.t !== "state") throw new Error("Togeda Bridge sent something else.");
+    if (m.t !== "state") throw new Error(`${BRIDGE_START} sent something else.`);
     return { data: m.data, params: m.params ?? [] };
   }
   /** Shows Togeda Bridge's folder dialog; the new place's id, or null if cancelled. */
@@ -485,13 +486,13 @@ export class BridgeClient {
     const parts: Uint8Array[] = [];
     for (let offset = 0, size = 1; offset < size;) {
       const m = await this.request({ t: "read", place, path, offset });
-      if (m.t !== "file" || m.offset !== offset) throw new Error("Togeda Bridge sent the wrong part of the file.");
+      if (m.t !== "file" || m.offset !== offset) throw new Error(`${BRIDGE_START} sent the wrong part of the file.`);
       const bin = atob(m.data), bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       parts.push(bytes);
       size = m.size;
       offset += bytes.length;
-      if (!bytes.length && offset < size) throw new Error("Togeda Bridge stopped reading the file.");
+      if (!bytes.length && offset < size) throw new Error(`${BRIDGE_START} stopped reading the file.`);
     }
     return new File(parts, name);
   }
@@ -609,7 +610,7 @@ export class BridgeClient {
       }
       return { latency: 0 };
     }
-    if (this.state !== "ready") throw new Error("Togeda Bridge isn't connected, so these plug-ins can't render.");
+    if (this.state !== "ready") throw new Error(`${BRIDGE_START} isn't connected, so these plug-ins can't render.`);
 
     const id = `${RENDER}${this.nextRender++}:${trackId}`;
     const inbox: ArrayBuffer[] = [];
@@ -634,7 +635,7 @@ export class BridgeClient {
         key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params,
         state: s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state })));
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
-        const timer = setTimeout(() => no(new Error("Togeda Bridge took too long to load the plug-ins.")), 120_000);
+        const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
         if (failed) return loaded.no(failed);
         this.send({ t: "chain", track: id, trackName: `${o.chain?.name ?? t!.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
@@ -649,7 +650,7 @@ export class BridgeClient {
           if (failed) return no(failed);
           const d = inbox.shift();
           if (d) return ok(d);
-          const timer = setTimeout(() => fail(new Error("Togeda Bridge stopped sending audio back.")), 30_000);
+          const timer = setTimeout(() => fail(new Error(`${BRIDGE_START} stopped sending audio back.`)), 30_000);
           wake = () => { clearTimeout(timer); wake = null; take(); };
         };
         take();
@@ -671,7 +672,7 @@ export class BridgeClient {
         }
         const d = await next(), dv = new DataView(d);
         const pos = dv.getInt32(8, true), n = dv.getInt32(12, true);
-        if (pos !== got) throw new Error("Togeda Bridge sent audio out of order.");
+        if (pos !== got) throw new Error(`${BRIDGE_START} sent audio out of order.`);
         const audio = new Float32Array(d, 64, n * 2), keep = Math.min(n, total - pos);
         if (keep > 0) await o.write(pos, audio.slice(0, keep), audio.slice(n, n + keep));
         got = pos + n;
@@ -702,7 +703,7 @@ export class BridgeClient {
   /** The process plug-in's settings now: base64 and its parameter values. */
   processState(id: string): Promise<{ data: string; params: { id: string; v: number }[] }> {
     return new Promise((ok, no) => {
-      const timer = setTimeout(() => { this.stateWaiting.delete(id); no(new Error("Togeda Bridge didn't send the plug-in's settings.")); }, 15_000);
+      const timer = setTimeout(() => { this.stateWaiting.delete(id); no(new Error(`${BRIDGE_START} didn't send the plug-in's settings.`)); }, 15_000);
       this.stateWaiting.set(id, (s) => { clearTimeout(timer); ok(s); });
       this.send({ t: "state", track: id, key: "p" });
     });
@@ -908,9 +909,9 @@ export class BridgeClient {
       `Dropouts ${s.dropouts} (gaps since Play), start-up ${s.warmup}`,
     ];
     if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
-    if (s.cpu !== null) lines.push(`Togeda Bridge CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
+    if (s.cpu !== null) lines.push(`${BRIDGE_START} CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
     if (s.cpu !== null && s.net !== null) lines.push(`Of that: streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load! * 100 - s.net).toFixed(1)}%`);
-    if (s.late) lines.push(`Togeda Bridge fell behind: skipped ${s.late} late block${s.late === 1 ? "" : "s"} in the last second to catch up`);
+    if (s.late) lines.push(`${BRIDGE_START} fell behind: skipped ${s.late} late block${s.late === 1 ? "" : "s"} in the last second to catch up`);
     if (s.resets) lines.push(`Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
     lines.push(`Traffic ${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`);
     return lines;
@@ -948,13 +949,13 @@ function probe(url: string, access: PermissionStatus | null): Promise<boolean> {
 /** While Chrome may still ask: what the prompt is and what to choose. */
 export function askingText(): string {
   const b = /Edg\//.test(navigator.userAgent) ? "Edge" : "Chrome";
-  return `If ${b} asks whether Togeda may find apps on this device, choose Allow: that's how it reaches Togeda Bridge.`;
+  return `If ${b} asks whether Togeda may find apps on this device, choose Allow: that's how it reaches ${BRIDGE}.`;
 }
 
 /** What to do when Chrome blocks the site from reaching apps on this device. */
 export function blockedText(): string {
   const b = /Edg\//.test(navigator.userAgent) ? "Edge" : "Chrome";
-  return `${b} blocks Togeda from finding apps on this device, so it can't reach Togeda Bridge. To allow it, click the icon left of the address bar, choose Site settings, and set “Apps on device” (in older versions “Local network access”) to Allow.`;
+  return `${b} blocks Togeda from finding apps on this device, so it can't reach ${BRIDGE}. To allow it, click the icon left of the address bar, choose Site settings, and set “Apps on device” (in older versions “Local network access”) to Allow.`;
 }
 
 function loadPairing(): { id: string; token: string } | null {

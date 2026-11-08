@@ -95,7 +95,7 @@ const menuPick = async (unit, label) => {
 // Swap… without Togeda Bridge says what it needs (the picker lists Bridge's plug-ins).
 await menuPick("b1", "Swap…");
 await sleep(150);
-ok("Swap… without Togeda Bridge says it needs it", /Swapping needs Togeda Bridge/.test(await page.textContent("body") ?? ""));
+ok("Swap… without Togeda Bridge says it needs it", /Swapping needs (Togeda Bridge|the Togeda app)/.test(await page.textContent("body") ?? ""));
 
 // Drops: build the drag's data as the browser does, onto the place before an insert.
 const drop = (target, before, data, alt) => page.evaluate(({ target, before, data, alt }) => {
@@ -121,7 +121,7 @@ ok("one undo takes the copy back", JSON.stringify(await page.evaluate(() => __ar
 // + Add plug-in without Togeda Bridge: says what it needs.
 await page.click(`.th[data-track="${ids.keys}"] [data-insert-add]`);
 await sleep(200);
-ok("+ without Togeda Bridge says it needs it", /needs Togeda Bridge/.test(await page.textContent("body") ?? ""));
+ok("+ without Togeda Bridge says it needs it", /needs (Togeda Bridge|the Togeda app)/.test(await page.textContent("body") ?? ""));
 if (SHOTS) await page.locator("#headers").screenshot({ path: `${SHOTS}/inserts-headers.png` });
 
 // More tracks than fit: Main stays at the bottom of the view and the tracks scroll behind it.

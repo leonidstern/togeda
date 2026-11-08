@@ -27,6 +27,7 @@ import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
 import { exportJob } from "../prints";
 import { holdReload } from "../../update";
+import { BRIDGE } from "../bridge/name";
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -454,8 +455,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       {!asFile && fx.length > 0 && <>
         <span className={label}>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
         <span className={subRow}>{opts.plugins === "printed"
-          ? `Through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
-          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</span>
+          ? `Through ${BRIDGE} first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
+          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : ` Connect ${BRIDGE} to print them.`}`}</span>
       </>}
       <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf
         ? segOf("format", [["int24", "24-bit WAV"]], "int24", () => {})

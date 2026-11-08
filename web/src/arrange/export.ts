@@ -17,6 +17,7 @@ import type { BridgeClient } from "./bridge/client";
 import { writeMov, type MovSource } from "./movwrite";
 import { bextChunk, withChunk } from "./bwf";
 import type { Rate } from "./timecode";
+import { BRIDGE } from "./bridge/name";
 
 export { crc32, zip };
 
@@ -354,7 +355,7 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   let feed: PrintFeed | null = null;
   let tail = 0;
   if (printing) {
-    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error("Connect Togeda Bridge to print the plug-ins, or choose Plug-ins: Left Out.");
+    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error(`Connect ${BRIDGE} to print the plug-ins, or choose Plug-ins: Left Out.`);
     // A video ends with the picture.
     const most = video ? 0 : opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
     try {
@@ -541,7 +542,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   if (fx.length) {
     h("Plug-ins");
     if (opts.plugins === "printed") {
-      L.push("Printed through Togeda Bridge, as they play in Togeda:");
+      L.push(`Printed through ${BRIDGE}, as they play in Togeda:`);
       for (const n of fx) L.push(n);
       if (fx.includes("Main")) L.push("Main's plug-ins are in the reference mix only; the stems leave them out.");
     } else {

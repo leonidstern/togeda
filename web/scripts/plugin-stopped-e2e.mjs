@@ -78,7 +78,7 @@ const card = page.locator(`[data-fx-badge="${key}"]`);
 const text = (await card.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
 ok("the card reads Stopped working · Plays without it · Reload", text === "Stopped working · Plays without it · Reload", JSON.stringify(text));
 const info = await card.getAttribute("data-info");
-ok("the info bar says why", /stopped working in Togeda Bridge \(error -66745 from its render \(test\)\)/.test(info ?? ""), info ?? "");
+ok("the info bar says why", /stopped working in (Togeda Bridge|the Togeda app) \(error -66745 from its render \(test\)\)/.test(info ?? ""), info ?? "");
 // It plays through Bridge (the slot passes its delayed dry sound): the track's link stays on, no dropouts.
 await sleep(1500);
 const l = await link();

@@ -24,6 +24,8 @@ import { collectionsOf, useCollections } from "../collections";
 import { collectionEntries, collectionKey, CollectionDots } from "./Collections";
 import { chainDrag, dropOnChain, PresetLine, useCardPresets, usePresetHost } from "./Presets";
 import { fmtLatency } from "../latency";
+import { BRIDGE, BRIDGE_DOWNLOAD, BRIDGE_GET, BRIDGE_START, BRIDGE_TITLE, BRIDGE_ZIP } from "../bridge/name";
+import { inApp } from "../../app";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -33,12 +35,12 @@ const STATUS: Record<string, string> = {
 const dot = (on: boolean, warn = false) => <span className={cx("size-2 rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
 /** Togeda Bridge's state and what to do about it: the Track View header and Places. */
-// Where to get Togeda Bridge (docs/guide/03-togeda-bridge.md): said on the
-// page, not only in the guide (I1).
-const BRIDGE_ZIP = `https://bridge.togeda.app/Togeda-Bridge-${isMac ? "macos" : "windows"}.zip`;
+// Where to get it (docs/guide/03-togeda-bridge.md): said on the page, not
+// only in the guide (I1). Never in the Togeda window: it is the app.
 const linkCls = "text-accent hover:underline whitespace-nowrap";
 function GetBridge({ short = false }: { short?: boolean }) {
-  return <a href={BRIDGE_ZIP} target="_blank" rel="noopener" className={linkCls}>{short ? "Get Togeda Bridge" : `Download Togeda Bridge for ${isMac ? "Mac" : "Windows"}`}</a>;
+  if (inApp) return null;
+  return <a href={BRIDGE_ZIP} target="_blank" rel="noopener" className={linkCls}>{short ? BRIDGE_GET : BRIDGE_DOWNLOAD}</a>;
 }
 
 /**
@@ -51,11 +53,11 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
   const [code, setCode] = useState("");
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
   if (b.state === "ready") return <BridgeMenu />;
-  if (b.state === "connecting") return <span className="flex items-center gap-2 text-sm text-text2">{dot(false)}{b.message || "Looking for Togeda Bridge…"}</span>;
+  if (b.state === "connecting") return <span className="flex items-center gap-2 text-sm text-text2">{dot(false)}{b.message || `Looking for ${BRIDGE}…`}</span>;
   if (b.state === "pairing") {
     return (
       <span className="flex items-center gap-2 text-sm text-text2">
-        Enter the code shown in Togeda Bridge:
+        Enter the code {BRIDGE} shows:
         <input id="fx-code" inputMode="numeric" maxLength={7} placeholder="123 456" autoComplete="off" aria-label="Pairing code"
           value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") pair(); }}
           className={cx(fieldClass, "h-6 w-[90px] tracking-[1px]")} />
@@ -64,12 +66,15 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
       </span>
     );
   }
-  const status = <span className="flex items-center gap-2 min-w-0">{dot(false)}<span className="min-w-0" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span></span>;
-  const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void b.open()}>Open Togeda Bridge</Push>;
+  const status = <span className="flex items-center gap-2 min-w-0">{dot(false)}<span className="min-w-0" data-info={b.message}>{b.message || `${BRIDGE_START} isn't running`}</span></span>;
+  // In the Togeda window Bridge is this app: try again instead of opening it.
+  const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void (inApp ? b.connect() : b.open())}>{inApp ? "Try Again" : `Open ${BRIDGE_TITLE}`}</Push>;
   if (stacked) {
     return (
       <span className="flex flex-col items-start gap-2 text-sm text-text2">
-        <span className="leading-[1.4]">Togeda Bridge is a small app that runs your Audio Unit, VST3 and CLAP plug-ins next to the browser.</span>
+        {!inApp && <span className="leading-[1.4]">{isMac
+          ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins for Togeda in the browser, and opens Togeda in its own window."
+          : "Togeda Bridge is a small app that runs your VST3 and CLAP plug-ins next to the browser."}</span>}
         {status}{connect}<GetBridge />
       </span>
     );
@@ -94,13 +99,13 @@ function BridgeMenu() {
     <DialogTrigger>
       <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-sm whitespace-nowrap rounded-2 bg-ctl data-hovered:bg-sel data-pressed:bg-sel",
         warn ? "text-yellow" : "text-text")}>
-        {dot(true, warn)}Togeda Bridge{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
+        {dot(true, warn)}{BRIDGE_TITLE}{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
       </Button>
       <Popover placement="bottom end" offset={6} containerPadding={8}
         className={cx("w-[300px] text-sm leading-[1.35]", popPanel)}>
-        <Dialog id="bridge-menu" aria-label="Togeda Bridge" className="outline-none p-3.5 flex flex-col gap-3">
+        <Dialog id="bridge-menu" aria-label={BRIDGE_TITLE} className="outline-none p-3.5 flex flex-col gap-3">
           {({ close }) => <>
-            <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}Togeda Bridge {b.version} · connected</div>
+            <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}{BRIDGE_TITLE} {b.version} · connected</div>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
               {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
               {!b.url.startsWith("wss") && row("Connection", "Unencrypted, on this computer")}
@@ -116,7 +121,7 @@ function BridgeMenu() {
                 {row("Traffic", `${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`)}
               </> : row("Performance", "Shown while plug-in tracks play")}
             </dl>
-            <p className="m-0 text-text3">Collaborators without Togeda Bridge or these plug-ins hear tracks without them for now.</p>
+            <p className="m-0 text-text3">Collaborators who don't have these plug-ins running hear tracks without them for now.</p>
             <div className="flex flex-col gap-1">
               <Checkbox data-fx="catalog" isSelected={share} onChange={(on) => { setCatalogOn(on); setShare(on); }}>Share plug-in control names</Checkbox>
               <p className="m-0 pl-5 text-text3">Sends each plug-in's name and the names of its controls once, so Togeda can draw better device pictures. Never audio, settings or who you are.</p>
@@ -549,7 +554,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const ready = bridge.state === "ready";
   const ok = ready && status?.status === "ok";
   const warn = ready && (bridge.noLink(t.id) || (!!status && status.status !== "ok" && status.status !== "loading"));
-  const badge = !ready ? "Plays without it: Togeda Bridge isn't running"
+  const badge = !ready ? `Plays without it: ${BRIDGE} isn't running`
     : bridge.safe ? "Plays without it: plug-ins are off for this song (safe mode, in the Audio menu)"
     : bridge.noLink(t.id) ? `Plays without it: Togeda runs plug-ins on ${LINKS} tracks at most`
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
@@ -624,7 +629,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="nm text-xs leading-[13px] font-medium line-clamp-2 [overflow-wrap:anywhere] flex-1 min-w-0">{nameBreaks(s.name)}</span>
         {s.bypass && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
-        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View."); }}
+        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`); }}
           className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
@@ -673,11 +678,11 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       </div>
       {badge && (
         <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}
-          data-info={stopped ? `${s.name} stopped working in Togeda Bridge (${status?.error ?? "an error while processing"}). The track plays without it, in time. Reload makes it again from the project's settings.` : undefined}>
+          data-info={stopped ? `${s.name} stopped working in ${BRIDGE} (${status?.error ?? "an error while processing"}). The track plays without it, in time. Reload makes it again from the project's settings.` : undefined}>
           <Icon name="info" />
           <span className="min-w-0">{badge}</span>
           {stopped && <Button data-fx-reload={s.key} aria-label={`Reload ${s.name}`} onPress={() => bridge.reload(t.id, s.key)}
-            data-info={`Reload: Togeda Bridge makes ${s.name} again from the project's settings`}
+            data-info={`Reload: ${BRIDGE_START} makes ${s.name} again from the project's settings`}
             className="text-xs leading-[14px] p-0 border-0 bg-transparent text-orange underline underline-offset-2 cursor-default flex-none">Reload</Button>}
         </div>
       )}
@@ -785,7 +790,7 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
       <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => setOpen(true)}
         className="w-[180px] flex-none rounded-2 border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-sm data-disabled:opacity-40 data-hovered:bg-white/6">
         <Icon name="plus" />
-        Add Plug-in{!ready && <span className="text-micro text-text3">Needs Togeda Bridge</span>}
+        Add Plug-in{!ready && <span className="text-micro text-text3">Needs {BRIDGE}</span>}
       </Button>
     );
   }

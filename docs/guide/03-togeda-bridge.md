@@ -1,15 +1,16 @@
 # Togeda Bridge
 
-On a Mac, Togeda is also an app: open **Togeda** and it opens in its own
-window, with your plug-ins ready and no pairing code. It works without a
-browser and keeps working when the internet drops. See [Togeda on your
-Mac](#togeda-on-your-mac). Togeda Bridge is the part of that app that runs
-plug-ins, for its own window and for Togeda in your browser.
+Browsers can't load plug-ins. Togeda Bridge hosts the plug-ins you already
+own, **Audio Units** (Mac), **VST3** and **CLAP**, for Togeda. Their audio
+goes to and from Togeda; their windows open on your desktop as usual.
 
-Browsers can't load plug-ins. Togeda Bridge is a small free app for Mac and
-Windows that runs next to your browser and hosts the plug-ins you already
-own: **Audio Units** (Mac), **VST3** and **CLAP**. Their audio goes to and
-from Togeda; their windows open on your desktop as usual.
+- **Mac:** Togeda Bridge is inside the **Togeda app**. Open **Togeda** and it
+  opens Togeda in its own window, with your plug-ins ready and no pairing
+  code, even when the internet drops (see [Togeda on your
+  Mac](#togeda-on-your-mac)). The same app runs your plug-ins for Togeda in
+  any browser. In the browser, Togeda calls it the **Togeda app**.
+- **Windows:** Togeda Bridge is a small free app that runs next to your
+  browser.
 
 Bridge also brings in your [MIDI controllers](10-midi-controllers.md), prints
 plug-ins into [exports](09-export.md) and [Commit
@@ -24,14 +25,15 @@ Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
 | Windows | [Togeda-Bridge-windows.zip](https://bridge.togeda.app/Togeda-Bridge-windows.zip) | Windows 10 (1903) or later, 64-bit |
 
 - **Mac:** unzip, move **Togeda** to Applications and open it. The app is
-  signed and notarized by Apple. An older **Togeda Bridge** you already have
-  updates itself into **Togeda**.
+  signed and notarized by Apple. An older **Togeda Bridge** app you already
+  have updates itself into **Togeda**.
 - **Windows:** unzip and run **Togeda Bridge.exe**. It is not code signed
   yet, so Windows SmartScreen asks first: choose **More info**, then **Run
   anyway**.
 
-Until Togeda Bridge runs, Track View and the browser's Plug-ins section show
-a **Download Togeda Bridge** link for your system.
+Until it runs, Track View and the browser's Plug-ins section show a
+download link for your system: **Download Togeda for Mac** or **Download
+Togeda Bridge for Windows**.
 
 ## Togeda on your Mac
 
@@ -69,28 +71,31 @@ the window.
 
 Togeda Bridge runs in the background, like a sync app:
 
-- **Mac:** its icon is in the **menu bar**, at the top right of the screen.
-  Click it to see the code or what's connected; right-click it for a menu.
-  It has no Dock icon, except while the Togeda window or a plug-in window is
-  open.
+- **Mac:** the Togeda app's icon is in the **menu bar**, at the top right of
+  the screen. Click it to see the code or what's connected; right-click it
+  for a menu. The app has no Dock icon, except while the Togeda window or a
+  plug-in window is open.
 - **Windows:** its icon is in the **notification area** at the right of the
   taskbar. If you don't see it, click the **^** arrow; you can drag it out so
   it always shows. Click it to see the code or what's connected; right-click
   it for a menu.
 
-Closing the Togeda Bridge window doesn't stop it: plug-ins keep playing. To
-stop it, choose **Quit** (Mac) or **Exit** (Windows) in the icon's panel or
-menu.
+Closing the Togeda Bridge window (or, on a Mac, the Togeda window) doesn't
+stop it: plug-ins keep playing in your browser. To stop it, choose **Quit
+Togeda** (Mac) or **Exit** (Windows) in the icon's menu.
 
 ![The Togeda Bridge panel in the Mac menu bar](images/bridge-menu.png)
 ![The Togeda Bridge panel from the Windows notification area](images/bridge-tray.png)
 
 ## Pair it with your browser
 
-1. In a Togeda project, choose **Open Togeda Bridge** (in Track View, or in
-   the Plug-ins section of the browser). The first time, open the app yourself
-   once; after that this button starts it. Your browser asks once whether it
-   may open Togeda Bridge: choose **Always allow**. Chrome and Edge also ask
+The Togeda window on a Mac is paired by itself. Each browser pairs once:
+
+1. In a Togeda project, choose **Open Togeda App** on a Mac or **Open Togeda
+   Bridge** on Windows (in Track View, or in the Plug-ins section of the
+   browser). The first time, open the app yourself once; after that this
+   button starts it. Your browser asks once whether it may open the app:
+   choose **Always allow**. Chrome and Edge also ask
    whether Togeda may find apps on this device: choose **Allow**. That's how
    the page reaches Togeda Bridge, and Togeda waits while the question is
    open.
@@ -143,7 +148,8 @@ pointer.
 
 Togeda Bridge updates itself on both systems. It downloads a new version in
 the background and installs it only when no browser is connected, so it never
-stops a playing project. The bottom of the window then says when the update
+stops a playing project. With the Togeda window open on a Mac, the window's
+bar says **New version is ready** and **Restart** installs it. The bottom of the window then says when the update
 installs; choose **Install Now** to install it at once.
 
 ## Use plug-ins
@@ -151,7 +157,8 @@ installs; choose **Install Now** to install it at once.
 - The **Plug-ins** section of the browser lists every plug-in Bridge found.
   Drag one onto a track, or into Track View.
 - **Plug-in Window** on a plug-in card opens its own window on your desktop.
-- The **Togeda Bridge** button at the top right of Track View shows the
+- The **Togeda App** button (Mac) or **Togeda Bridge** button (Windows) at
+  the top right of Track View shows the
   round-trip time, dropouts and where the CPU goes. Dropouts count each gap
   in the plug-in sound once, and start again at 0 when you press Play, so the
   button only turns yellow for the play you're hearing. If your computer falls

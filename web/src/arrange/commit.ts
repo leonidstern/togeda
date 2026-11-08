@@ -11,6 +11,7 @@ import { fxOff, type Model, type Track } from "./model";
 import { chains, printChains, SILENT, withExportEngine } from "./prints";
 import { bextChunk, withChunk } from "./bwf";
 import type { Undo } from "./undo";
+import { BRIDGE } from "./bridge/name";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
 const TAIL = 6 * RATE;
@@ -21,7 +22,7 @@ export function commitProblem(model: Model, t: Track, bridge: BridgeClient): str
   if (!chains(model).some((x) => x.id === t.id)) return `${t.name} has no plug-ins on, so there is nothing to commit.`;
   if (model.sourcesOf(t.id).length) return `Other tracks play into ${t.name}. Commit those first, or change their Audio To.`;
   if (!model.clips().some((c) => c.span.t === t.id)) return `${t.name} has no clips to commit.`;
-  if (bridge.state !== "ready") return "Connect Togeda Bridge to commit: it runs the plug-ins.";
+  if (bridge.state !== "ready") return `Connect ${BRIDGE} to commit: it runs the plug-ins.`;
   return null;
 }
 

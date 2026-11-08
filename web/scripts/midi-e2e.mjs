@@ -63,7 +63,7 @@ await page.evaluate((id) => __arrange.act.volume(id, 0, true), drums);
 // MIDI Map mode before Bridge: the panel says where controllers come from.
 await page.keyboard.press("Alt+M");
 ok("Alt+M opens MIDI Map mode", await until(() => !!document.querySelector("#midi-panel")));
-ok("without Bridge it says to connect it", (await page.textContent("#midi-status")).includes("Togeda Bridge"));
+ok("without Bridge it says to connect it", /Togeda Bridge|the Togeda app/.test((await page.textContent("#midi-status")) ?? ""));
 await page.click("#midi-panel [data-fx=connect]");
 ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
 await page.fill("#fx-code", CODE);

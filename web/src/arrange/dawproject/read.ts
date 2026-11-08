@@ -20,6 +20,7 @@ import { checkPlan } from "./check";
 import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
 import { kid, kids, parseXml, type El } from "./xml";
 import { Zip, normPath } from "./zip";
+import { BRIDGE } from "../bridge/name";
 
 export type Unit = "beats" | "seconds";
 
@@ -630,7 +631,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
         plugin = d.attrs.deviceID ? `${format}:${d.attrs.deviceID}` : null;
         state = bytes;
         // CLAP state is the plug-in's own stream, which Togeda Bridge loads as is.
-        if (plugin && format === "VST2") change(`${info.name}: ${name} is a VST2 plug-in. It's kept with its settings but Togeda Bridge doesn't run VST2.`);
+        if (plugin && format === "VST2") change(`${info.name}: ${name} is a VST2 plug-in. It's kept with its settings but ${BRIDGE} doesn't run VST2.`);
       }
       if (!plugin) { left.push(`${name} (no plug-in id)`); continue; }
       let b64 = state ? toBase64(state) : null;

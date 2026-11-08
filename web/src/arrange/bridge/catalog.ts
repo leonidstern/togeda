@@ -7,6 +7,7 @@
 
 import { api } from "../../account";
 import type { Param, PluginInfo } from "./client";
+import { BRIDGE_TITLE } from "./name";
 
 const OFF = "togeda.pluginCatalog.off", SENT = "togeda.pluginCatalog.sent", TOLD = "togeda.pluginCatalog.told";
 const BATCH = 20;
@@ -51,7 +52,7 @@ async function flush() {
     put(SENT, JSON.stringify([...done]));
     if (!get(TOLD)) {
       put(TOLD, "1");
-      catalog.notify("Togeda shares the names of your plug-ins' controls (no audio or settings) to draw better device pictures. Turn it off in the Togeda Bridge menu.");
+      catalog.notify(`Togeda shares the names of your plug-ins' controls (no audio or settings) to draw better device pictures. Turn it off in the ${BRIDGE_TITLE} menu in Track View.`);
     }
   } catch { /* signed out or offline: sent again when the plug-in next loads */ }
   if (queue.size) timer = window.setTimeout(flush, 3000);

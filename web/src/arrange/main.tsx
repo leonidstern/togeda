@@ -94,6 +94,7 @@ import type { FromWorker, ReviewMix } from "./video-worker";
 import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
+import { BRIDGE } from "./bridge/name";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -4531,7 +4532,7 @@ async function measureLoudness() {
     const l = res.loudness, where = r ? `${fmtPos(r[0])} to ${fmtPos(r[1])}` : "The whole song";
     lastLoudness = l;
     toast(`Measured the loudness: ${fmtLoud(l.lufs, "LUFS")} integrated.`); // replaces the progress toast
-    const skipped = chains(model).length > 0 && !printing ? "\nTracks use plug-ins and Togeda Bridge isn't connected, so this is without them." : "";
+    const skipped = chains(model).length > 0 && !printing ? `\nTracks use plug-ins and ${BRIDGE} isn't connected, so this is without them.` : "";
     await askConfirm({ title: "Loudness", ok: "Done", cancel: null, message:
       `${where}, as an export of the mix makes it.\nIntegrated: ${fmtLoud(l.lufs, "LUFS")}\nTrue peak: ${fmtLoud(l.truePeak, "dBTP")}\nLoudness range: ${l.lra.toFixed(1)} LU\nSample peak: ${fmtLoud(l.samplePeak, "dBFS")}${skipped}` });
   } catch (e) {
@@ -5889,7 +5890,7 @@ function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
       run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
     // Swap happens on the insert's line in the header (Inserts.tsx).
     ...(s ? [{ id: "insert-swap", label: "Swap…", disabled: ro, run: () => {
-      if (bridge.state !== "ready") toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View.");
+      if (bridge.state !== "ready") toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`);
       else { st.insertEdit = { track: t.id, unit }; ui.bump(); }
     } }] : []),
     { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
@@ -6463,7 +6464,7 @@ async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   if (!canEdit()) throw new Error("only people who can edit can send a new version");
   if (!model.clips().length) throw new Error("there's nothing to play yet. Add audio first");
   const printing = chains(model).length > 0;
-  if (printing && bridge.state !== "ready") throw new Error("tracks use plug-ins, and the mix is made with them. Connect Togeda Bridge first");
+  if (printing && bridge.state !== "ready") throw new Error(`tracks use plug-ins, and the mix is made with them. Connect ${BRIDGE} first`);
   // Cancel stops at the next step; Keep Working closes Share and the toolbar shows the step (ReviewChip).
   const ctl = new AbortController();
   const step = (text: string, done: number) => c.setReviewJob({ text, done, cancel: () => ctl.abort() });

@@ -7,6 +7,7 @@ import { storeFxState } from "../fxstates";
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
 import type { BridgeClient, PluginInfo } from "./client";
 import type { Undo } from "../undo";
+import { BRIDGE_START } from "./name";
 
 export type PanelHost = {
   bridge: BridgeClient;
@@ -54,7 +55,7 @@ export function createPluginPanel(h: PanelHost) {
     const m = h.model;
     const ids = BENCH.filter((id) => h.bridge.plugins.some((p) => p.id === id));
     const fx = ids.length === 2 ? ids : h.bridge.plugins.filter((p) => p.category === "Effect").slice(0, 2).map((p) => p.id);
-    if (fx.length < 2) return h.toast("Togeda Bridge lists fewer than two effects.");
+    if (fx.length < 2) return h.toast(`${BRIDGE_START} lists fewer than two effects.`);
     let tracks = m.tracks().filter((t) => m.clips().some((c) => c.span.t === t.id));
     if (!tracks.length) return h.toast("Add some audio first (Load Demo Song works).");
     const sources = tracks.filter((t) => !t.lanes.length);

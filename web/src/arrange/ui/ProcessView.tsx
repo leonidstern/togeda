@@ -27,6 +27,7 @@ import {
 } from "../process";
 import { PluginPicker } from "./TrackView";
 import { useApp, type Ctx } from "./ctx";
+import { BRIDGE } from "../bridge/name";
 
 // One render at a time, for the whole page: it outlives the tab.
 let job: { clips: string[]; label: string; done: number; abort: AbortController } | null = null;
@@ -144,7 +145,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
   useEffect(() => {
     if (!st.process) return;
     st.process = false;
-    if (!ready) toast("Clip FX runs in Togeda Bridge. Connect to it in Track View.");
+    if (!ready) toast(`Clip FX runs in ${BRIDGE}. Connect to it in Track View.`);
     else if (edit && changing === null) setPicking(true);
   }, [st.process]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -235,8 +236,8 @@ export function ProcessColumn({ c }: { c: Clip }) {
   };
   const change = (k: number) => {
     const s = pv!.steps[k - 1];
-    if (!ready) { toast("Edit Settings runs the plug-in in Togeda Bridge. Connect to it in Track View."); return; }
-    if (!bridge.plugins.some((p) => p.id === s.p.id)) { toast(`${s.p.name} isn't in your Togeda Bridge, so this version can't be edited here.`); return; }
+    if (!ready) { toast(`Edit Settings runs the plug-in in ${BRIDGE}. Connect to it in Track View.`); return; }
+    if (!bridge.plugins.some((p) => p.id === s.p.id)) { toast(`${s.p.name} isn't among the plug-ins ${BRIDGE} lists, so this version can't be edited here.`); return; }
     choose(s.p, k);
   };
 
@@ -253,7 +254,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
     : changing !== null ? [`Renders ${changing} again${after ? `, and the ${after === 1 ? "version" : `${after} versions`} after it` : ""}.`, ""]
     : later && pick ? [`Render drops ${later === 1 ? `version ${pv!.steps.length}` : `versions ${pv!.on + 1}–${pv!.steps.length}`} · ${keyLabel("Mod+Z")} undoes`, "text-orange"]
     : previewing ? [`Preview on ${vName} · only you hear it`, ""]
-    : !ready ? ["Connect Togeda Bridge in Track View.", ""]
+    : !ready ? [`Connect ${BRIDGE} in Track View.`, ""]
     : !pick ? ["Pick a plug-in to render onto this clip.", ""]
     : ["", ""];
 
@@ -261,7 +262,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
     <div id="process" className="w-[264px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
       <span className="flex items-center gap-1.5 font-medium">
         {changing !== null ? "Edit Settings" : "Clip FX"}
-        {!ready && <span className="text-text2 font-normal">· needs Togeda Bridge</span>}
+        {!ready && <span className="text-text2 font-normal">· needs {BRIDGE}</span>}
       </span>
       {/* What plays: Preview hears it and Render stacks on it. */}
       <span className="flex items-center gap-1.5">
@@ -307,7 +308,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
       <span className="h-px bg-seg flex-none my-0.5" />
       {/* A new render: the plug-in, its window and Preview, then Render. */}
       <DialogTrigger isOpen={picking} onOpenChange={(o) => {
-        if (o && !ready) { toast("Clip FX runs in Togeda Bridge. Connect to it in Track View."); return; }
+        if (o && !ready) { toast(`Clip FX runs in ${BRIDGE}. Connect to it in Track View.`); return; }
         setPicking(o);
       }}>
         <Button id="proc-pick" aria-label="Clip FX plug-in" isDisabled={!edit || !ready || changing !== null || !!mine} className={cx(popup, "flex-none w-full")}>
