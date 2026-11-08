@@ -313,10 +313,15 @@ private:
         if (host != "127.0.0.1:" + p && host != "localhost:" + p) return reply("421 Misdirected Request");
         if (method != "GET") return reply("405 Method Not Allowed");
         if (path == "/" && tls && hdr.count("upgrade") == 0)
+#ifdef __APPLE__
+            return reply("200 OK", "Togeda is running. You can close this tab.\n");
+#else
             return reply("200 OK", "Togeda Bridge is running. You can close this tab.\n");
+#endif
         if (path != "/v1" || lower(hdr["upgrade"]) != "websocket" || hdr["sec-websocket-key"].empty())
             return reply("404 Not Found");
         origin = hdr["origin"];
+        userAgent = hdr["user-agent"];
         if (origin.empty() || !h.originAllowed || !h.originAllowed(origin)) return reply("403 Forbidden");
         return writeAll("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         "Sec-WebSocket-Accept: " + acceptKey(hdr["sec-websocket-key"]) + "\r\n\r\n");

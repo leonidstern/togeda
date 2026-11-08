@@ -105,7 +105,7 @@ function BridgeMenu() {
         className={cx("w-[300px] text-sm leading-[1.35]", popPanel)}>
         <Dialog id="bridge-menu" aria-label={BRIDGE_TITLE} className="outline-none p-3.5 flex flex-col gap-3">
           {({ close }) => <>
-            <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}{BRIDGE_TITLE} {b.version} · connected</div>
+            <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}{BRIDGE_TITLE}{inApp ? "" : ` ${b.version}`} · connected</div>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
               {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
               {!b.url.startsWith("wss") && row("Connection", "Unencrypted, on this computer")}

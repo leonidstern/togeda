@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Checkbox, cx, popPanel, Seg, segItem, segOn, Tip } from "../../ui/kit";
+import { Checkbox, cx, popPanel, Push, Seg, segItem, segOn, Tip } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
@@ -16,6 +16,7 @@ import { RECORDING } from "../features";
 import { isMac, keyLabel } from "../keys";
 import { dropText } from "../dropouts";
 import { BRIDGE } from "../bridge/name";
+import { inApp } from "../../app";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
@@ -129,6 +130,7 @@ function AudioBody() {
         Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
       </p>}
       <PluginLoad />
+      {inApp && <PluginsHere />}
       <MidiPorts />
     </>
   );
@@ -203,6 +205,29 @@ function PluginLoad() {
       <p className="m-0 text-text2">Opens the song without loading its plug-ins, for when one makes {BRIDGE} close. Togeda offers it by itself after that happens twice.</p>
       <Checkbox id="audio-sleep" isSelected={bridge.sleepSilent} onChange={(on) => bridge.setSleep(on)}>Sleep silent plug-ins</Checkbox>
       <p className="m-0 text-text2">A plug-in with a second of silence in and out rests until sound comes, which saves CPU in sparse songs. Turn this off if a plug-in makes sound on its own, like noise or tape hiss.</p>
+    </section>
+  );
+}
+
+/**
+ * The Togeda window's plug-ins at a glance (Bridge redesign rec 5): how many,
+ * what they cost and which stopped, here instead of a separate Bridge panel.
+ */
+function PluginsHere() {
+  const { bridge } = useApp();
+  const st = bridge.stats();
+  const stopped = [...bridge.chains.values()].reduce((n, c) => n + c.slots.filter((x) => x.status === "stopped").length, 0);
+  return (
+    <section id="plugins-here" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+      <span className="font-medium text-base">Plug-ins</span>
+      {bridge.state !== "ready" ? <p className="m-0 text-text2">The plug-in host isn't running. Quit and open Togeda again.</p> : <>
+        <p className="m-0 text-text2 tabular-nums">
+          {bridge.plugins.length} found{bridge.scanning ? ", looking for more" : ""}
+          {st?.cpu != null ? ` · CPU ${st.cpu.toFixed(0)}% of one core` : ""}
+          {stopped ? ` · ${stopped} stopped working` : ""}
+        </p>
+        <Push small onPress={() => bridge.rescan()}>Rescan Plug-ins</Push>
+      </>}
     </section>
   );
 }

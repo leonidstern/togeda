@@ -82,6 +82,8 @@ struct BridgeStatus {
     std::vector<Skipped> skipped;  // until Rescan tries them again
     struct Client {
         std::string origin, name;
+        std::string browser;   // "Chrome", from the page's User-Agent ("" when unknown)
+        bool app = false;      // the Togeda window's own connection: not a browser
         bool authed = false;
         double ageMs = 0;      // since the page connected
         int tracks = 0, instances = 0;

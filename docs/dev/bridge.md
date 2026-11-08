@@ -63,6 +63,29 @@ compressors are already going. `web/scripts/prints-e2e.mjs` checks it all
 with the headless Bridge's test plug-ins (local only: CI's web job has no
 Bridge).
 
+## The Mac app around the window (Bridge redesign, Leo 2026-11-08 "do recs")
+
+- A normal app (`NSApplicationActivationPolicyRegular`): Dock icon always;
+  closing the window keeps it running for browsers; Window › Togeda (Cmd+0).
+- No Bridge menu. The menu bar icon (`_item.visible`) shows only while a
+  browser is paired (`Bridge::pairings()`, which leaves out the window's own)
+  or Settings › General › Show in the menu bar (`ShowInMenuBar` default).
+- One Togeda Settings window (Cmd+,) with tabs General, Plug-ins, MIDI,
+  Browsers, Places (`fillSettings`, rebuilt only when what the tab lists
+  changes; the CPU line updates in place).
+- Pairing on demand: no code at launch. A browser tab waiting for the code
+  (`tabWaiting`, which skips the window's connection `Client::app`) brings a
+  non-activating notice "<browser> wants to use Togeda's plug-ins" (the
+  browser from the WebSocket's User-Agent, `browserOf`); Show Code opens the
+  pairing window ("Pair a Browser"), as does Settings › Browsers.
+- Mac wording: messages say "the Togeda app" (`kApp` in Bridge.cpp, `app` in
+  Panel.cpp by `PanelInput::mac`); Windows keeps "Togeda Bridge". Inside the
+  window the page calls it "Plug-ins" (web/src/arrange/bridge/name.ts).
+- Snapshots: `DAW_BRIDGE_SNAPSHOT_STATE` takes `settings`,
+  `settings-plugins|midi|browsers|places` and `notice` too;
+  `DAW_BRIDGE_DATA` points the app at a made-up data folder (pairings.json,
+  settings.json), so pictures never show this Mac's own.
+
 ## The Togeda window (Mac)
 
 The Mac app is **Togeda** (Leo 2026-11-08: one app, the window inside Bridge,
