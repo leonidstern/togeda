@@ -15,7 +15,8 @@ const native = (globalThis as { webkit?: { messageHandlers?: { togeda?: Native }
 export const inApp = native !== undefined;
 
 /** Where people open shared projects and review links: never the window's own local address. */
-export const WEB_ORIGIN = inApp ? "https://studio.togeda.app" : location.origin;
+// Node (the dawproject and other script tests import this through bridge/name.ts) has no location.
+export const WEB_ORIGIN = inApp || typeof location === "undefined" ? "https://studio.togeda.app" : location.origin;
 
 let nextId = 1;
 const waiting = new Map<number, (r: Reply) => void>();
