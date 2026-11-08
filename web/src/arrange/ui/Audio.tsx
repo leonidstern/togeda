@@ -15,6 +15,7 @@ import { missingPlugins, songPluginCount } from "../missingPlugins";
 import { RECORDING } from "../features";
 import { isMac, keyLabel } from "../keys";
 import { dropText } from "../dropouts";
+import { BRIDGE } from "../bridge/name";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
@@ -137,7 +138,7 @@ function PluginLoad() {
     return n ? (
       <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         <span className="font-medium text-base">Plug-ins</span>
-        <p className="m-0 text-text2">This song uses {n === 1 ? "1 plug-in" : `${n} plug-ins`}. They play through Togeda Bridge, which isn't running here, so the song plays without them.</p>
+        <p className="m-0 text-text2">This song uses {n === 1 ? "1 plug-in" : `${n} plug-ins`}. They play through {BRIDGE}, which isn't running here, so the song plays without them.</p>
       </section>
     ) : null;
   }
@@ -170,7 +171,7 @@ function PluginLoad() {
         </div>
       </>}
       <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Plug-ins off for this song (safe mode)</Checkbox>
-      <p className="m-0 text-text2">Opens the song without loading its plug-ins, for when one makes Togeda Bridge close. Togeda offers it by itself after that happens twice.</p>
+      <p className="m-0 text-text2">Opens the song without loading its plug-ins, for when one makes {BRIDGE} close. Togeda offers it by itself after that happens twice.</p>
       <Checkbox id="audio-sleep" isSelected={bridge.sleepSilent} onChange={(on) => bridge.setSleep(on)}>Sleep silent plug-ins</Checkbox>
       <p className="m-0 text-text2">A plug-in with a second of silence in and out rests until sound comes, which saves CPU in sparse songs. Turn this off if a plug-in makes sound on its own, like noise or tape hiss.</p>
     </section>
@@ -184,7 +185,7 @@ function MidiPorts() {
   return (
     <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <span className="font-medium text-base">MIDI Controllers</span>
-      {bridge.state !== "ready" ? <p className="m-0 text-text2">MIDI controllers come in through Togeda Bridge. Open it to use yours.</p>
+      {bridge.state !== "ready" ? <p className="m-0 text-text2">MIDI controllers come in through {BRIDGE}. Open it to use yours.</p>
         : !names.length ? <p className="m-0 text-text2">None found. Plug one in and it shows up here by itself.</p>
         : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
             <span className="text-text3">Controller</span><span className="text-text3">Use</span><span className="text-text3">Feedback</span>

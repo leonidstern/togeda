@@ -13,6 +13,7 @@ import { useApp } from "./ctx";
 import { PluginPicker, units } from "./TrackView";
 import { fmtLatency } from "../latency";
 import { chainDrag, dropOnChain, usePresetHost } from "./Presets";
+import { BRIDGE } from "../bridge/name";
 
 /**
  * One line: an insert, the + under them, "N more", or Audio To. 18 px tall
@@ -166,7 +167,7 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
   const ready = bridge.state === "ready";
   return (
     <DialogTrigger isOpen={open} onOpenChange={(o) => {
-      if (o && !ready) { toast("Adding plug-ins needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View."); return; }
+      if (o && !ready) { toast(`Adding plug-ins needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`); return; }
       setOpen(o);
     }}>
       <Button data-insert-add={t.id} aria-label={`Add a plug-in to ${t.name}`}

@@ -227,7 +227,7 @@ const err = await page.evaluate(async (tracks) => {
     return "exported";
   } catch (e) { return e.message; } finally { b.state = state; }
 }, [ids.Bass]);
-ok("a printed export without Togeda Bridge asks for it", /Connect Togeda Bridge/.test(err), err);
+ok("a printed export without Togeda Bridge asks for it", /Connect (Togeda Bridge|the Togeda app)/.test(err), err);
 
 // Commit Track: Bass to a new track under it, the original muted with its plug-ins off, one undo step.
 const before = await page.evaluate(() => __arrange.model.tracks().map((t) => t.name));

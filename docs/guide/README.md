@@ -47,7 +47,9 @@ Browsers can't load plug-ins. **Togeda Bridge** hosts your **Audio Units**
 (Mac), **VST3** and **CLAP** plug-ins next to the browser: their audio runs
 through Togeda, their windows open on your desktop. Bridge also brings in
 your MIDI controllers, prints plug-ins into exports and runs **Commit
-Track**. See [Togeda Bridge](03-togeda-bridge.md).
+Track**. On a Mac it comes inside the **Togeda app**, which also opens
+Togeda in its own window and keeps working offline. See [Togeda
+Bridge](03-togeda-bridge.md).
 
 ## Working to picture
 

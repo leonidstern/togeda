@@ -32,6 +32,8 @@ import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useC
 import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
 import type { PluginInfo } from "../bridge/client";
 import { deletePreset, presets, presetsFor, presetsLoaded, rackPresets, renamePreset, setPresetColors, usePresets, type PresetEntry } from "../presets";
+import { BRIDGE, BRIDGE_START, BRIDGE_TITLE } from "../bridge/name";
+import { inApp } from "../../app";
 
 // ---------- Rows ----------
 
@@ -307,7 +309,7 @@ export function Browser() {
         .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p })) : []),
       ...presets().filter((e) => e.colors & (1 << coll)).map((e) => presetItem(e, false)),
     ];
-    empty = bridge.state !== "ready" && memberCount(coll) ? "Connect to Togeda Bridge to see the plug-ins in this collection."
+    empty = bridge.state !== "ready" && memberCount(coll) ? `Connect to ${BRIDGE} to see the plug-ins in this collection.`
       : memberCount(coll) ? "None of these plug-ins are on this computer."
       : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in or a preset, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
@@ -330,7 +332,7 @@ export function Browser() {
     empty = lib.error || (lib.loading || !lib.files ? "Loading…" : "Audio you add to any of your projects shows up here.");
   } else if (section === "plugins") {
     items = [...rackItems(), ...(bridge.state === "ready" ? pluginItems(false) : [])];
-    empty = bridge.state === "ready" ? "Togeda Bridge lists no plug-ins." : "";
+    empty = bridge.state === "ready" ? `${BRIDGE_START} lists no plug-ins.` : "";
   } else {
     items = places.items(isOpen, toggle);
     empty = places.message;
@@ -398,7 +400,7 @@ export function Browser() {
   };
 
   // ----- right-click menus -----
-  const connectBridge: MenuEntry = { id: "b-bridge", label: "Open Togeda Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.open() };
+  const connectBridge: MenuEntry = { id: "b-bridge", label: inApp ? "Connect to Togeda Bridge" : `Open ${BRIDGE_TITLE}`, disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void (inApp ? bridge.connect() : bridge.open()) };
   const sectionMenu = (s: Section): MenuEntry[] => {
     const own: MenuEntry[] =
       s === "projects" ? [
@@ -589,7 +591,7 @@ export function Browser() {
       {!results && here === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
-            ? <span className="flex items-center gap-2 text-xs text-text2"><span className="size-2 rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
+            ? <span className="flex items-center gap-2 text-xs text-text2"><span className="size-2 rounded-full bg-green" />{BRIDGE_START} connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
             : <div className="flex flex-col gap-2 text-sm"><BridgeStatus stacked /></div>}
         </div>
       )}
@@ -968,7 +970,7 @@ function PlacesUnsupported() {
   return (
     <div className="flex flex-col gap-2 px-2 py-2 text-sm">
       <p className="m-0 text-xs leading-[1.4] text-text3">
-        This browser can’t open folders on your computer. Connect Togeda Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
+        This browser can’t open folders on your computer. Connect {BRIDGE} and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
       </p>
       <BridgeStatus stacked />
     </div>
@@ -1034,7 +1036,7 @@ function usePlaces(bridge: BridgeClient) {
   return {
     available: own || viaBridge, list, items,
     canAdd: own || (viaBridge && bridge.canAddPlace),
-    hint: own || viaBridge ? `${own ? "Folders on this computer" : "Folders you added in Togeda Bridge"}. Only you see them. Files you drag into the project are uploaded and shared with everyone in it.` : "",
+    hint: own || viaBridge ? `${own ? "Folders on this computer" : `Folders you added in ${BRIDGE}`}. Only you see them. Files you drag into the project are uploaded and shared with everyone in it.` : "",
     message: (own || viaBridge) && !list.length ? "Pin a folder of samples or stems to drag from it." : "",
     /** Asks for a folder, pins it and opens it (`expand` marks its row open). */
     async add(expand: (key: string) => void) {

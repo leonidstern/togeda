@@ -70,7 +70,7 @@ ok("Takes Only filters the list", await until(() => !document.querySelector("#br
 // 2. Plug-ins and Places (the screenshot's spot) without Togeda Bridge.
 await rightClick(page.locator("[data-section=plugins]"));
 items = await menuItems();
-ok("Plug-ins opens our menu", items.some((t) => /Open Togeda Bridge/.test(t)) && items.some((t) => /Hide Browser/.test(t)) && !(await nativeShown()), items.join(" | "));
+ok("Plug-ins opens our menu", items.some((t) => /Open Togeda (Bridge|App)/.test(t)) && items.some((t) => /Hide Browser/.test(t)) && !(await nativeShown()), items.join(" | "));
 await shot("menu-section-plugins");
 await closeMenu();
 await rightClick(page.locator("[data-section=places]"));

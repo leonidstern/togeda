@@ -20,7 +20,11 @@ follow, add one line here in the same PR.
 - **Togeda** = this browser DAW, plus **Togeda Bridge** (the plug-in host app)
   and the domain togeda.app. Not "Togeda Studio", not "the DAW" in UI text.
   On a Mac they are one app, **Togeda** (Togeda.app), with Togeda Bridge
-  inside (Leo 2026-11-08).
+  inside (Leo 2026-11-08). Page text says "the Togeda app" on a Mac
+  ("Open Togeda App", "Download Togeda for Mac") and "Togeda Bridge" on
+  Windows, through `web/src/arrange/bridge/name.ts`; the Togeda window never
+  offers to download or open the app it is, and calls the part that runs
+  plug-ins Togeda Bridge.
 - **Session** = the separate jam app (VST3 plug-in, iPhone/iPad AUv3, repo
   LeonidStern/o11-session). Never rename Session to Togeda. App Store name
   "Session: Jam Online".

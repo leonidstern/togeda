@@ -18,6 +18,7 @@ import { fmtBars, parseBars } from "../values";
 import { ViewSwitch } from "./Session";
 import { audioLoad } from "../media";
 import type { Model } from "../model";
+import { BRIDGE, BRIDGE_TITLE } from "../bridge/name";
 
 export function InfoBar() {
   const { ui, st, selTime } = useApp();
@@ -214,7 +215,7 @@ function FollowInfo() {
 
 function BridgeState() {
   const { bridge: b } = useApp();
-  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-green" />Togeda Bridge · {b.plugins.length} plug-ins</span>;
-  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-text3" />Looking for Togeda Bridge…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
+  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-green" />{BRIDGE_TITLE} · {b.plugins.length} plug-ins</span>;
+  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-text3" />Looking for {BRIDGE}…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
   return null;
 }
