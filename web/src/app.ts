@@ -80,6 +80,12 @@ if (inApp) {
   const check = () => { const now = editing(); if (now !== was) { was = now; tell({ t: "editing", on: now }); } };
   addEventListener("focusin", check, true);
   addEventListener("focusout", () => setTimeout(check, 0), true);
+  // WebKit sends no focusout when the field with the keyboard is removed (a
+  // track name field left with Escape): check again after keys and clicks,
+  // or Edit › Undo in the menu bar kept going to a field that was gone.
+  const later = () => setTimeout(check, 50);
+  addEventListener("keydown", later, true);
+  addEventListener("pointerdown", later, true);
 }
 
 // What quitting or an update's restart would cut off: the app asks before

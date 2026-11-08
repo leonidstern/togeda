@@ -4,6 +4,7 @@
 #include <mach/mach_time.h>
 
 #include "AudioPriority.h"
+#include "TestControl.h"
 
 namespace {
 std::atomic<uint64_t> mainBeat{0};
@@ -31,7 +32,7 @@ double machSeconds(uint64_t t) {
 // ---------- Recent songs ----------
 
 + (void)noteSong:(NSString*)path {
-    if (!path.length) return;
+    if (!path.length || tbTestMode()) return;  // a test run's songs stay out of the person's Open Recent
     [NSDocumentController.sharedDocumentController noteNewRecentDocumentURL:[NSURL fileURLWithPath:path]];
 }
 

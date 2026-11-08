@@ -11,7 +11,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
 import { vstpreset, wav, zip } from "./dawproject-fixtures.mjs";
 
 const APP = process.argv[2];

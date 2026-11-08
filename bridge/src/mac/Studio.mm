@@ -44,6 +44,20 @@
 }
 @end
 
+TBStudioTest* gStudioTest = nil;
+// A test run's window: macOS won't bring a background-started app forward,
+// so it says it's key and main, and the page behaves as in front (focus,
+// pointer moves, clipboard) while the person's own apps stay in front.
+@interface TBTestWindow : NSWindow
+@end
+@implementation TBTestWindow
+- (BOOL)isKeyWindow { return self.visible; }
+- (BOOL)isMainWindow { return self.visible; }
+@end
+static NSMapTable<WKDownload*, NSURL*>* gTestDownloads;  // where each test download is going
+@implementation TBStudioTest
+@end
+
 namespace {
 
 // Togeda's toolbar is the title bar (Leo 2026-11-08, "reuse topnav for app"):
@@ -98,7 +112,10 @@ bool outsideScheme(NSURL* u) {
 }
 
 - (BOOL)open { return _window != nil && _window.visible; }
-- (BOOL)key { return _window != nil && _window.isKeyWindow; }
+- (NSWindow*)window { return _window; }
+- (WKWebView*)webView { return _web; }
+// A test run's app isn't in front (macOS won't bring it forward): its open window counts as key.
+- (BOOL)key { return _window != nil && (_window.isKeyWindow || (gStudioTest && _window.visible)); }
 
 - (NSString*)origin {
     return [NSString stringWithFormat:@"%@://%@:%@", _url.scheme, _url.host, _url.port];
@@ -113,7 +130,7 @@ bool outsideScheme(NSURL* u) {
 
 - (void)build {
     WKWebViewConfiguration* cfg = [WKWebViewConfiguration new];
-    cfg.websiteDataStore = WKWebsiteDataStore.defaultDataStore;  // the page's songs and audio stay between launches
+    cfg.websiteDataStore = gStudioTest.store ?: WKWebsiteDataStore.defaultDataStore;  // the page's songs and audio stay between launches
     cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     cfg.applicationNameForUserAgent = @"Togeda";
     if (@available(macOS 12.3, *)) cfg.preferences.elementFullscreenEnabled = YES;  // the picture's Full Screen
@@ -122,11 +139,18 @@ bool outsideScheme(NSURL* u) {
     // while Togeda is behind another app (Leo 2026-11-08, "priority cpu").
     if (@available(macOS 14.0, *)) cfg.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
     WKUserContentController* ucc = [WKUserContentController new];
+    [ucc addScriptMessageHandler:self name:@"togeda"];
+    [self addScripts:ucc];
+    cfg.userContentController = ucc;
+    [self buildWindowWith:cfg];
+}
+
+// Togeda's own user scripts, then a test's (gStudioTest.scripts).
+- (void)addScripts:(WKUserContentController*)ucc {
     // Before the page's first paint: it leaves room for the window buttons (web/src/app.ts).
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:@"document.documentElement.classList.add('in-app')"
                                               injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                            forMainFrameOnly:YES]];
-    [ucc addScriptMessageHandler:self name:@"togeda"];
     // The window's own pairing (Bridge::appPairing), where the page keeps a
     // browser's (web/src/arrange/bridge/client.ts STORE): no code to type.
     if (_pairingId.length && _token.length) {
@@ -137,8 +161,21 @@ bool outsideScheme(NSURL* u) {
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                forMainFrameOnly:YES]];
     }
-    cfg.userContentController = ucc;
+    if (gStudioTest.bridgePort && gStudioTest.bridgePort != 47800)
+        [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"window.__togedaBridgePort=%d", gStudioTest.bridgePort]
+                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                               forMainFrameOnly:YES]];
+    for (NSString* src in gStudioTest.scripts)
+        [ucc addUserScript:[[WKUserScript alloc] initWithSource:src injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+}
 
+- (void)reloadScripts {
+    WKUserContentController* ucc = _web.configuration.userContentController;
+    [ucc removeAllUserScripts];
+    [self addScripts:ucc];
+}
+
+- (void)buildWindowWith:(WKWebViewConfiguration*)cfg {
     _web = [[TBWebView alloc] initWithFrame:NSMakeRect(0, 0, 1440, 900) configuration:cfg];
     _web.navigationDelegate = self;
     _web.UIDelegate = self;
@@ -150,7 +187,7 @@ bool outsideScheme(NSURL* u) {
         _web.inspectable = DAW_BRIDGE_BUILD_NUMBER == 0 || [NSUserDefaults.standardUserDefaults boolForKey:@"TogedaInspector"];
     [_web setValue:@NO forKey:@"drawsBackground"];        // no white flash before the page's dark background
 
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
+    _window = [[(gStudioTest ? TBTestWindow.class : NSWindow.class) alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
                                                     NSWindowStyleMaskFullSizeContentView
@@ -167,7 +204,7 @@ bool outsideScheme(NSURL* u) {
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     _window.contentView = _web;
     [_window center];
-    [_window setFrameAutosaveName:[TBAppBasics windowAutosaveName]];  // its place per screen setup
+    if (!gStudioTest) [_window setFrameAutosaveName:[TBAppBasics windowAutosaveName]];  // its place per screen setup; a test run leaves the person's window where it is
     [self placeButtons];
     [_web loadRequest:[NSURLRequest requestWithURL:_url]];
 }
@@ -250,6 +287,13 @@ bool outsideScheme(NSURL* u) {
     NSDictionary* msg = m.body;
     NSString* t = [msg[@"t"] isKindOfClass:NSString.class] ? msg[@"t"] : @"";
     NSNumber* rid = [msg[@"id"] isKindOfClass:NSNumber.class] ? msg[@"id"] : @0;
+    __weak TBStudio* weakSelf = self;
+    if (gStudioTest.message && gStudioTest.message(msg, ^(NSDictionary* r) {
+          NSMutableDictionary* out = [r mutableCopy];
+          out[@"id"] = rid;
+          [weakSelf reply:out];
+        }))
+        return;
     if ([t isEqualToString:@"hello"]) {
         NSString* v = [_host studioPendingUpdate];
         [self reply:@{@"id" : rid, @"update" : v ?: @""}];
@@ -416,8 +460,6 @@ bool outsideScheme(NSURL* u) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ once(@[]); });
 }
 
-- (NSWindow*)window { return _window; }
-
 // window.open and target=_blank: the person's browser.
 - (WKWebView*)webView:(WKWebView*)w
     createWebViewWithConfiguration:(WKWebViewConfiguration*)c
@@ -438,6 +480,7 @@ bool outsideScheme(NSURL* u) {
     runOpenPanelWithParameters:(WKOpenPanelParameters*)p
               initiatedByFrame:(WKFrameInfo*)f
              completionHandler:(void (^)(NSArray<NSURL*>*))done {
+    if (gStudioTest.openPanel) return gStudioTest.openPanel(p.allowsMultipleSelection, p.allowsDirectories, done);
     NSOpenPanel* panel = [NSOpenPanel openPanel];
     panel.allowsMultipleSelection = p.allowsMultipleSelection;
     panel.canChooseDirectories = p.allowsDirectories;
@@ -451,6 +494,14 @@ bool outsideScheme(NSURL* u) {
     decideDestinationUsingResponse:(NSURLResponse*)r
                  suggestedFilename:(NSString*)name
                  completionHandler:(void (^)(NSURL*))done {
+    if (gStudioTest.downloads) {
+        NSString* to = [gStudioTest.downloads stringByAppendingPathComponent:name.length ? name.lastPathComponent : @"Togeda export"];
+        [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+        gTestDownloads = gTestDownloads ?: [NSMapTable weakToStrongObjectsMapTable];
+        [gTestDownloads setObject:[NSURL fileURLWithPath:to] forKey:d];
+        done([NSURL fileURLWithPath:to]);
+        return;
+    }
     NSSavePanel* panel = [NSSavePanel savePanel];
     panel.nameFieldStringValue = name.length ? name : @"Togeda export";
     // The song's Bounced Files when the window has its folder (core/SongFolders.h), else Downloads.
@@ -466,6 +517,10 @@ bool outsideScheme(NSURL* u) {
                     [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];  // Replace was chosen
                     done(panel.URL);
                   }];
+}
+
+- (void)downloadDidFinish:(WKDownload*)d {
+    if (gStudioTest.downloaded) gStudioTest.downloaded([gTestDownloads objectForKey:d].path ?: @"");
 }
 
 - (void)download:(WKDownload*)d didFailWithError:(NSError*)e resumeData:(NSData*)resume {

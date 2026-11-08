@@ -6,7 +6,7 @@
 // Usage: node web/scripts/solo-sync-e2e.mjs http://localhost:4173/ (API on :8081)
 
 import { randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
 
 const APP = process.argv[2] ?? "http://localhost:4173/";
 const API = process.env.API_URL ?? "http://localhost:8081";
