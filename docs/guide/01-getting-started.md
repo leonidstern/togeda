@@ -63,7 +63,9 @@ Projects**, **Shared with Me** and **Trash**.
   History** (a clock), **Share** (a person with a plus), **Export** (an arrow
   out of a page) and **Import** (an arrow back into the page). Point at any of them
   and the info bar names it. In a narrow window the icons on the right move
-  into a **More** menu.
+  into a **More** menu. In a browser **More** also holds the menus the Mac
+  app has in its menu bar (File, Edit, Clip, Track, View, Transport, Audio
+  and Help), so every command is there.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=** for

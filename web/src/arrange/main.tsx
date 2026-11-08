@@ -811,6 +811,7 @@ const ctx: Ctx = {
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
   audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
+  menuTree: () => browserMenus(),
   drops,
   loudness: (reset) => engine.loudness(reset),
   autoNode,
@@ -7220,7 +7221,9 @@ try {
     setTimeout(() => toast("Togeda's page stopped and opened again. Your edits are saved."), 1500);
   }
 } catch { /* storage blocked */ }
-if (inApp) {
+// One builder for the Mac's menu bar and, in a browser (no menu bar), the
+// toolbar's More menu (Leo 2026-11-08): the same menus, the same words.
+const menuBar = (() => {
   // Each item runs through `runs`, made again with the menus; a command
   // checks canRun() first, as its key does.
   let runs = new Map<string, () => void>();
@@ -7243,14 +7246,16 @@ if (inApp) {
   const shortcut = (combo: string | undefined) => {
     if (!combo) return {};
     const k = macKey(combo);
-    return k ? { key: k } : { keys: keyLabel(combo) };
+    return { keys: keyLabel(combo), ...(k ? { key: k } : {}) };
   };
+  // Edit's Undo, Cut, Copy, Paste and Select All are the Mac's items (editProxy:): they run the command of that id.
+  const runCommand = (id: string) => { const c = byId(id); if (c && canRun(c)) { cmdFrom = "menu"; c.run(); } };
   type Opts = { enabled?: boolean; checked?: boolean; keys?: string; own?: string };
   /** An item that isn't a command: its own run, label and state. `own`: a Cmd chord the menu runs (the page doesn't take it). */
   const act = (id: string, label: string, run: () => void, o: Opts = {}): AppMenuItem => {
     runs.set(id, run);
     const k = o.own ? macKey(o.own, true) : undefined;
-    return { id, label, ...(k ? { key: k, own: true } : o.keys ? { keys: o.keys } : {}), enabled: o.enabled ?? true, ...(o.checked !== undefined ? { checked: o.checked } : {}) };
+    return { id, label, ...(o.keys ? { keys: o.keys } : {}), ...(k ? { key: k, own: true } : {}), enabled: o.enabled ?? true, ...(o.checked !== undefined ? { checked: o.checked } : {}) };
   };
   /** A command, with its menu words (MENU_WORDS): label and check mark. */
   const cmdItem = (id: string, over: { label?: string; enabled?: boolean } = {}): AppMenuItem | null => {
@@ -7300,7 +7305,7 @@ if (inApp) {
     const missing = missingPlugins(model, bridge) ?? [];
     return [
       { title: "File", items: [
-        act("file:new", "New Project", fileActions.newProject, { own: "Mod+N" }), { native: "open" }, { native: "openRecent" }, "-",
+        ...(inApp ? [act("file:new", "New Project", fileActions.newProject, { own: "Mod+N" })] : []), { native: "open" }, { native: "openRecent" }, "-",
         { native: "close" }, "-",
         act("file:save-version", "Save Version…", () => { if (ed()) collab?.saveVersion(); }, { enabled: ed() && !!collab }), "-",
         sub("file:import", "Import", [
@@ -7316,7 +7321,7 @@ if (inApp) {
         act("file:new-album", "New Album…", () => void lifted.newAlbum?.(), { enabled: !!lifted.newAlbum && !REVIEW }),
         "-",
         cmdItem("project-settings"),
-        act("file:show-in-finder", "Show in Finder", () => showSongInFinder(project), { enabled: songFolderShown(project) }),
+        ...(inApp ? [act("file:show-in-finder", "Show in Finder", () => showSongInFinder(project), { enabled: songFolderShown(project) })] : []),
       ] },
       { title: "Edit", items: [
         { native: "undo", label: undo.next() ? `Undo ${undo.next()}` : "Undo", enabled: undo.canUndo() },
@@ -7427,9 +7432,10 @@ if (inApp) {
       ] },
     ].map((m) => ({ title: m.title, items: m.items.filter((x): x is AppMenuItem => !!x) }));
   };
-  // Edit's Undo, Cut, Copy, Paste and Select All are the Mac's items (editProxy:): they run the command of that id.
-  const runCommand = (id: string) => { const c = byId(id); if (c && canRun(c)) { cmdFrom = "menu"; c.run(); } };
-  const send = () => setMenus(build(), (id) => (runs.get(id) ?? (() => runCommand(id)))());
+  return { build, runs: () => runs, runCommand };
+})();
+if (inApp) {
+  const send = () => setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))());
   // Sent again when what they show may have changed: at most 4 times a second, and once a second
   // for what changes without a signal (the playhead's Play/Stop, the Undo name after a peer's edit).
   let queued = false;
@@ -7438,6 +7444,25 @@ if (inApp) {
   info.sig.subscribe(later);
   setInterval(later, 1000);
   send();
+}
+/** The menu bar as the toolbar's More menu, in a browser: each menu a submenu; the Mac-only items (Open Recent, Window) left out. */
+function browserMenus(): MenuEntry[] {
+  const menus = menuBar.build(), runs = menuBar.runs();
+  const MAC_EDIT: Partial<Record<string, string>> = { undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "select-all" };
+  const tidy = (list: MenuEntry[]) => list.filter((e, i, a) => e !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"));
+  const conv = (items: AppMenuItem[]): MenuEntry[] => tidy(items.flatMap((i): MenuEntry[] => {
+    if (i === "-") return ["-"];
+    if ("native" in i) {
+      if (i.native === "guide") return [{ id: "guide", label: "Togeda Guide", run: () => { window.open("https://togeda.app/docs", "_blank", "noopener"); } }];
+      const id = MAC_EDIT[i.native], c = id ? commands.find((x) => x.id === id) : undefined;
+      if (!id || !c) return [];
+      return [{ id, label: i.label ?? (id === "select-all" ? "Select All" : c.label), keys: c.keys[0] ? keyLabel(c.keys[0]) : undefined,
+        disabled: i.enabled === false || !canRun(c), run: () => menuBar.runCommand(id) }];
+    }
+    if ("items" in i) return [{ id: i.id, label: i.label, items: conv(i.items) }];
+    return [{ id: i.id, label: i.label, keys: i.keys, checked: i.checked, disabled: i.enabled === false, run: runs.get(i.id) ?? (() => menuBar.runCommand(i.id)) }];
+  }));
+  return menus.filter((m) => m.title !== "Window").map((m) => ({ id: `menu-${m.title.toLowerCase()}`, label: m.title, items: conv(m.items) }));
 }
 
 (window as unknown as { __arrange: unknown }).__arrange = {
@@ -7478,6 +7503,8 @@ if (inApp) {
   play, stop, locate,
   /** Tests: scrolls a track's row into view, out from behind a pinned Main. */
   revealTrack: (id: string) => reveal(id, null),
+  /** Tests: the toolbar's More menu tree in a browser (the menu bar's menus). */
+  menuTree: () => browserMenus(),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => { const c = commands.find((x) => x.id === id); if (c) { cmdFrom = "panel"; c.run(); } },
   rulerH: RULER_H,

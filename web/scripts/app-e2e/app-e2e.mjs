@@ -164,6 +164,15 @@ try {
       `${tracks0} → ${await page.evaluate(() => __arrange.model.tracks().length)}`);
     await page.evaluate(() => __arrange.command("undo"));
   } else skip("Track menu runs a command", "no New Audio Track item found");
+  // A browser has no menu bar: the toolbar's More menu carries the same menus (one builder), so everything stays reachable.
+  const tree = await page.evaluate(() => {
+    const flat = (l) => l.flatMap((e) => (e === "-" ? [] : [e.id, ...(e.items ? flat(e.items) : [])]));
+    const t = __arrange.menuTree();
+    return { tops: t.map((m) => m.label), ids: flat(t) };
+  });
+  ok("in a browser, More holds the same menus (no Window)", JSON.stringify(tree.tops) === JSON.stringify(["File", "Edit", "Clip", "Track", "View", "Transport", "Audio", "Help"]), tree.tops.join(" | "));
+  const keyless = ["tempo-track", "quantize-starts", "close-gaps", "spot-stamp", "start-to-playhead", "end-to-playhead", "track-clips", "save-as-project", "timebase-bars", "timebase-time"];
+  ok("with the commands that have no key (Tempo Track, Quantize Clip Starts, Close Gaps, Timebase…)", keyless.every((id) => tree.ids.includes(id)), keyless.filter((id) => !tree.ids.includes(id)).join(", "));
   // A viewer can't edit from the menu bar either, even from a menu built before the role changed.
   const clips0 = await page.evaluate(() => __arrange.model.clips().length);
   await page.evaluate(() => { const s = __arrange.sync; s.__canEdit = s.canEdit; s.canEdit = () => false; __arrange.command("select-all"); });

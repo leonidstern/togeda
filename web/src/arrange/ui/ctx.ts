@@ -178,6 +178,8 @@ export type Ctx = {
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
   audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
+  /** In a browser: the Mac menu bar's menus, for the toolbar's More menu (main.tsx browserMenus). */
+  menuTree: () => MenuEntry[];
   /** Dropouts heard while playing, with where and why (../dropouts.ts). */
   drops: DropoutLog;
   /** A lane's node: the track id, or Main's for "master". */

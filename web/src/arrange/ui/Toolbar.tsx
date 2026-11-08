@@ -15,7 +15,8 @@ import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel, keyOf } from "../keys";
 import { commentKey } from "../keySet";
-import { useApp } from "./ctx";
+import { useApp, type MenuEntry } from "./ctx";
+import { inApp } from "../../app";
 import { ScrubField } from "./ScrubField";
 import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
@@ -175,9 +176,11 @@ export function Toolbar() {
         {!folded.has("import") && <Tip text="Import: audio files, a whole song from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.">
           <Button id="import" aria-label="Import" className={cx(segBtn, "hover:bg-white/6")} onPress={() => file.current?.click()}><Icon name="import" /></Button></Tip>}
       </Seg>
-      {more.length > 0 && <Tool dim id="toolbar-more" onPress={(e) => {
+      {/* In a browser (no Mac menu bar) More always holds the menu bar's menus too, so whatever the menus have is reachable. */}
+      {(more.length > 0 || !inApp) && <Tool dim id="toolbar-more" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();
-        act.openMenu(r.right - 220, r.bottom + 6, more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t })), e.pointerType === "keyboard");
+        const folded: MenuEntry[] = more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t }));
+        act.openMenu(r.right - 220, r.bottom + 6, inApp ? folded : [...folded, ...(folded.length ? ["-" as const] : []), ...app.menuTree()], e.pointerType === "keyboard");
       }}>More</Tool>}
       <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject,.aaf" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
