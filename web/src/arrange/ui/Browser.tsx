@@ -53,6 +53,7 @@ type Item = {
   type?: string; data?: string;        // DRAG type and payload: drag, preview, add
   hash?: string;                       // a file in this project: drag to the desktop, Save to Computer
   click?: () => void;                  // besides selecting (e.g. select its clips)
+  selectClips?: () => void;            // its clips in the song: the menu's Select Its Clips (files, jam players, takes)
   menu?: MenuEntry[];
   tag?: string;                        // plug-in format
   plugin?: PluginInfo;                 // a plug-in: its collection dots, menu entries and keys 1-5
@@ -137,6 +138,7 @@ export function Browser() {
     sub: [f.clips.length ? `${f.clips.length} clip${f.clips.length === 1 ? "" : "s"}` : "Unused", f.status].filter(Boolean).join(" · "),
     len: fmtLength(f.frames), type: DRAG.blob, data: f.hash, hash: f.hash,
     click: () => { if (f.clips.length) browse.selectClips(f.clips); },
+    selectClips: () => browse.selectClips(f.clips),
   });
   // Project Audio folders, shared by everyone in the project (Leo 2026-10-27: one level, none to start).
   const folders = model.folders();
@@ -223,14 +225,14 @@ export function Browser() {
       ...(o ? j.players.map((p): Item => ({
         key: `jp:${p.clip}`, title: p.name, len: fmtLength(p.frames), icon: "person", color: personColor(p.name),
         initial: p.name, indent: true, type: DRAG.jam, data: JSON.stringify(jamDrag(j, p.clip)), hash: p.hash,
-        click: () => browse.selectClips([p.clip]),
+        click: () => browse.selectClips([p.clip]), selectClips: () => browse.selectClips([p.clip]),
       })) : []),
     ];
   });
   const takeItems = (): Item[] => rec.takes.map((t) => ({
     key: `t:${t.key}`, title: t.name, sub: [t.by, when(t.at)].filter(Boolean).join(" · "), len: fmtLength(t.frames),
     icon: "person", color: personColor(t.by || "?"), initial: t.by || "?", type: t.hash ? DRAG.blob : undefined, data: t.hash ?? undefined,
-    hash: t.hash ?? undefined, click: () => browse.selectClips(t.clips),
+    hash: t.hash ?? undefined, click: () => browse.selectClips(t.clips), selectClips: () => browse.selectClips(t.clips),
   }));
   const recordingItems = (): Item[] => {
     const out: Item[] = [];
@@ -380,7 +382,7 @@ export function Browser() {
     setSel(i.key);
     i.go?.();
     i.click?.();
-    if (i.type && i.data && browse.previewOn() && i.type !== DRAG.plugin && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type, i.data, i.title);
+    if (previewable(i) && browse.previewOn() && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type!, i.data!, i.title);
     if (i.hash) browse.prepareOut(i.hash);
   };
   const add = (i: Item) => { if (i.type && i.data && canEdit()) browse.add(i.type, i.data); };
@@ -793,17 +795,21 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
   );
 }
 
+/** A row a click or the preview bar can play: audio, not a plug-in or a preset. */
+const previewable = (i: Item) => !!i.type && !!i.data && i.type !== DRAG.plugin && i.type !== DRAG.preset;
+
 /** A row's own entries; none means the section's menu stands in. Right-click selects the row without previewing it. */
 function rowEntries(app: ReturnType<typeof useApp>, i: Item, add: (i: Item) => void): MenuEntry[] {
   const { browse, canEdit } = app;
   const items: MenuEntry[] = [];
   if (i.toggle) items.push({ id: "b-toggle", label: i.open ? "Collapse" : "Expand", run: i.toggle });
   if (i.type && i.data) {
-    if (i.type !== DRAG.plugin) items.push({ id: "b-preview", label: browse.preview.key === i.key ? "Stop Preview" : "Preview", run: () => browse.play(i.key, i.type!, i.data!, i.title) });
-    items.push({ id: "b-add", label: i.type === DRAG.plugin ? "Add to Selected Track" : "Add to Selected Track at Playhead", disabled: !canEdit(), run: () => add(i) });
+    if (previewable(i)) items.push({ id: "b-preview", label: browse.preview.key === i.key ? "Stop Preview" : "Preview", run: () => browse.play(i.key, i.type!, i.data!, i.title) });
+    // A plug-in or preset goes into the selected track's chain, not at the playhead.
+    const chain = i.type === DRAG.plugin || i.type === DRAG.preset;
+    items.push({ id: "b-add", label: chain ? "Add to Selected Track" : "Add to Selected Track at Playhead", disabled: !canEdit(), run: () => add(i) });
   }
-  if (i.click && i.type && i.type !== DRAG.plugin) items.push({ id: "b-clips", label: "Select Its Clips", run: i.click });
-  else if (i.click && !i.toggle && !i.shown) items.push({ id: "b-allow", label: "Allow Access", run: i.click }); // a Places folder locked since a restart
+  if (i.selectClips) items.push({ id: "b-clips", label: "Select Its Clips", run: i.selectClips });
   if (i.hash) items.push("-", { id: "b-save", label: "Save to Computer…", run: () => browse.save(i.hash!) });
   if (i.plugin) items.push("-", ...collectionEntries(i.plugin, app.toast));
   if (i.preset) items.push("-", ...presetEntries(i.preset));
@@ -821,7 +827,7 @@ function PreviewBar({ current }: { current: Item | null }) {
     return () => cancelAnimationFrame(raf);
   }, [p.key]);
   const on = browse.previewOn();
-  const target = current?.type && current.type !== DRAG.plugin && current.data ? current : null;
+  const target = current && previewable(current) ? current : null;
   const playing = !!p.key;
   return (
     <div className="h-11 flex-none flex items-center gap-2 px-2.5 bg-panel border-t border-line"
@@ -1102,7 +1108,8 @@ function usePlaces(bridge: BridgeClient) {
   const items = (isOpen: (k: string, d: boolean) => boolean, toggle: (k: string) => void): Item[] => {
     const out: Item[] = [];
     const walk = (key: string, e: Entry[] | "locked" | undefined, depth: number) => {
-      if (e === "locked") { out.push({ key: `${key}/~locked`, title: "Click to allow access", sub: "The browser asks again after a restart", indent: true, click: () => void reopen(key) }); return; }
+      if (e === "locked") { out.push({ key: `${key}/~locked`, title: "Click to allow access", sub: "The browser asks again after a restart", indent: true, click: () => void reopen(key),
+        menu: [{ id: "b-allow", label: "Allow Access", run: () => void reopen(key) }] }); return; }
       for (const x of e ?? []) {
         const k = `${key}/${x.name}`;
         if (x.dir) {
