@@ -32,13 +32,29 @@ std::string hostOf(const std::string& origin) {
     return p == std::string::npos ? origin : origin.substr(p + 3);
 }
 
+// The Togeda window's own connection (Client::app) is never a browser here.
 bool tabWaiting(const BridgeStatus& st) {
     return std::any_of(st.clients.begin(), st.clients.end(),
-                       [](const BridgeStatus::Client& c) { return !c.authed && c.ageMs > 1500; });
+                       [](const BridgeStatus::Client& c) { return !c.app && !c.authed && c.ageMs > 1500; });
 }
 
 int pairedCount(const BridgeStatus& st) {
-    return int(std::count_if(st.clients.begin(), st.clients.end(), [](const BridgeStatus::Client& c) { return c.authed; }));
+    return int(std::count_if(st.clients.begin(), st.clients.end(),
+                             [](const BridgeStatus::Client& c) { return !c.app && c.authed; }));
+}
+
+std::string browserOf(const std::string& ua) {
+    if (ua.find("Edg/") != std::string::npos) return "Edge";
+    if (ua.find("Firefox/") != std::string::npos) return "Firefox";
+    if (ua.find("Chrome/") != std::string::npos || ua.find("Chromium/") != std::string::npos) return "Chrome";
+    if (ua.find("Safari/") != std::string::npos) return "Safari";
+    return "";
+}
+
+std::string waitingBrowser(const BridgeStatus& st) {
+    for (const auto& c : st.clients)
+        if (!c.app && !c.authed && !c.browser.empty()) return c.browser;
+    return "A browser";
 }
 
 std::string skippedReport(const BridgeStatus& st) {
@@ -46,7 +62,7 @@ std::string skippedReport(const BridgeStatus& st) {
     for (const auto& s : st.skipped) {
         if (!out.empty()) out += "\n";
         out += s.name + " (" + s.format + "): " +
-               (s.hung ? "took more than a minute to load" : "crashed while Togeda Bridge read it");
+               (s.hung ? "took more than a minute to load" : "crashed while loading");
     }
     return out;
 }
@@ -55,15 +71,18 @@ PanelView makePanel(const PanelInput& in) {
     const BridgeStatus& st = in.st;
     PanelView v;
     const int paired = pairedCount(st);
-    const std::string togeda = "In Togeda, choose Open Togeda Bridge, then type this code.";
+    // What the app is called here: one Togeda app on a Mac, Togeda Bridge on Windows.
+    const std::string app = in.mac ? "Togeda" : "Togeda Bridge";
+    const std::string togeda = in.mac ? "In Togeda in the browser, choose Open Togeda App, then type this code."
+                                      : "In Togeda, choose Open Togeda Bridge, then type this code.";
 
     if (!st.listening) {
         v.dot = PanelDot::Problem;
         v.status = "Can't start";
         v.hero = PanelHero::Message;
-        v.message = st.error.empty() ? "Togeda Bridge couldn't start." : st.error;
+        v.message = st.error.empty() ? app + " couldn't start." : st.error;
         v.buttons = {{PanelAction::TryAgain, "Try Again", true}, {PanelAction::Help, "Help"}};
-        v.instruction = "Togeda can't reach Togeda Bridge until it starts.";
+        v.instruction = in.mac ? "Browsers can't use your plug-ins until it starts." : "Togeda can't reach Togeda Bridge until it starts.";
     } else if (st.pairingPaused) {
         v.dot = PanelDot::Problem;
         v.status = "Pairing paused";
@@ -78,7 +97,7 @@ PanelView makePanel(const PanelInput& in) {
             v.dot = PanelDot::Attention;
             v.status = "Togeda is waiting for this code";
             for (const auto& c : st.clients)
-                if (!c.authed) v.instruction = "Type it in Togeda at " + hostOf(c.origin) + " to connect.";
+                if (!c.authed && !c.app) v.instruction = "Type it in Togeda at " + hostOf(c.origin) + " to connect.";
         } else if (paired) {
             v.dot = PanelDot::Ok;
             v.status = "Pair another browser";
@@ -107,7 +126,7 @@ PanelView makePanel(const PanelInput& in) {
         v.hero = PanelHero::Browsers;
         int shown = 0;
         for (const auto& c : st.clients) {
-            if (!c.authed) continue;
+            if (!c.authed || c.app) continue;
             if (shown++ == 2) break;
             v.browsers.push_back({(c.name.empty() ? std::string("Browser") : c.name) + kDot + hostOf(c.origin),
                                   browserDetail(c)});
@@ -233,7 +252,8 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     } else if (state == "error") {
         st.listening = false;
         st.code.clear();
-        st.error = "Port 47800 is in use, maybe by a second copy of Togeda Bridge. Quit it, then choose Try Again.";
+        st.error = std::string("Port 47800 is in use, maybe by a second copy of ") + (in.mac ? "the Togeda app" : "Togeda Bridge") +
+                   ". Quit it, then choose Try Again.";
     } else if (state == "update") {
         st.clients = {chrome};
         st.running = 5;

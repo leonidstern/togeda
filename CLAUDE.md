@@ -24,7 +24,7 @@ follow, add one line here in the same PR.
   ("Open Togeda App", "Download Togeda for Mac") and "Togeda Bridge" on
   Windows, through `web/src/arrange/bridge/name.ts`; the Togeda window never
   offers to download or open the app it is, and calls the part that runs
-  plug-ins Togeda Bridge.
+  plug-ins "Plug-ins" ("the plug-in host" in sentences).
 - **Session** = the separate jam app (VST3 plug-in, iPhone/iPad AUv3, repo
   LeonidStern/o11-session). Never rename Session to Togeda. App Store name
   "Session: Jam Online".
@@ -400,6 +400,16 @@ follow, add one line here in the same PR.
   (`setMenus` in web/src/app.ts); items show the page's shortcut but don't
   take keys (the page keeps them); Edit's Undo/Cut/Copy/Paste/Select All go
   to Togeda unless a text field or a plug-in window has the keyboard.
+- Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
+  recs 1-6; 8, plug-ins in their own process, is next): Togeda is a normal
+  Mac app (Dock icon always, closing the window keeps it running, Window ›
+  Togeda Cmd+0); no Bridge menu; the menu bar icon only while a browser is
+  paired or Settings › General asks; one Togeda Settings window (General,
+  Plug-ins, MIDI, Browsers, Places); no pairing code at launch, a notice
+  "<browser> wants to use Togeda's plug-ins" with Show Code when a browser
+  asks; inside the window the page says "Plug-ins" (info bar "Plug-ins ·
+  214", Audio menu Plug-ins section). On a Mac the app never says "Togeda
+  Bridge"; Windows keeps it.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
   "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Panel.h"
 #include "Protocol.h"
 
 using nlohmann::json;
@@ -21,6 +22,14 @@ namespace bridge {
 namespace {
 
 const char* kVersion = DAW_BRIDGE_VERSION;
+
+// What the app is called in its messages (Leo 2026-11-08): on a Mac it's one
+// app, Togeda, with plug-ins inside; Windows still has Togeda Bridge.
+#ifdef __APPLE__
+const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
+#else
+const std::string kApp = "Togeda Bridge", kAppStart = "Togeda Bridge";
+#endif
 
 // Pages origins of the DAW. Anything else is refused at the upgrade. Not
 // Pages preview addresses: every old deployment stays online at its own one.
@@ -186,7 +195,7 @@ bool Bridge::start() {
     server_ = std::make_unique<Server>(std::move(h), identity_.get());
     if (!server_->start(options_.port)) {
         error_ = "Port " + std::to_string(options_.port) +
-                 " is in use, maybe by a second copy of Togeda Bridge. Quit it, then choose Try Again.";
+                 " is in use, maybe by a second copy of " + kApp + ". Quit it, then choose Try Again.";
         server_.reset();
         if (platform_.changed) platform_.changed();
         return false;
@@ -529,24 +538,24 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (t == "pair") {
         if (pairingPaused_)
-            return fail("pairing-paused", "Togeda Bridge stopped pairing after 3 wrong codes. Choose New Code in "
-                                          "Togeda Bridge, then type the new code.");
+            return fail("pairing-paused", kAppStart + " stopped pairing after 3 wrong codes. Make a new code in " + kApp +
+                                              ", then type it.");
         const std::string typed = str(msg, "code", 12);
         const double sinceLast = nowMs() - lastCodeEndMs_;
         const bool last = !lastCode_.empty() && sameText(typed, lastCode_);
         if (last && sinceLast > kLastCodeGraceMs)
-            return fail("code-changed", "That code changed. Type the new code shown in Togeda Bridge.");
+            return fail("code-changed", "That code changed. Type the new code " + kApp + " shows.");
         if (!last && (code_.empty() || !sameText(typed, code_))) {
             if (++wrongCodes_ >= kMaxWrongCodes) {
                 pairingPaused_ = true;
                 code_.clear();
                 lastCode_.clear();
                 if (platform_.changed) platform_.changed();
-                return fail("pairing-paused", "That code doesn't match, and Togeda Bridge stopped pairing after 3 "
-                                              "wrong codes. Choose New Code in Togeda Bridge, then type the new "
+                return fail("pairing-paused", "That code doesn't match, and " + kApp + " stopped pairing after 3 "
+                                              "wrong codes. Make a new code in " + kApp + ", then type the new "
                                               "code.");
             }
-            return fail("bad-code", "That code doesn't match the one in Togeda Bridge.");
+            return fail("bad-code", "That code doesn't match the one " + kApp + " shows.");
         }
         Pairing p{randomHex(8), randomHex(32), s.conn->origin, str(msg, "name", 60),
                   double(std::chrono::duration_cast<std::chrono::seconds>(
@@ -577,7 +586,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             if (platform_.changed) platform_.changed();
             return;
         }
-        return fail("unpaired", "Pair this browser again: Togeda Bridge does not know it.");
+        return fail("unpaired", "Pair this browser again: " + kApp + " doesn't know it.");
     }
     if (t == "ping") return send(s, {{"t", "pong"}, {"at", num(msg, "at", 0)}});
     if (!s.authed) return fail("unauthenticated");
@@ -1597,6 +1606,8 @@ BridgeStatus Bridge::status() const {
         BridgeStatus::Client c;
         c.origin = sp->conn->origin;
         c.name = sp->name;
+        c.app = !options_.appOrigin.empty() && c.origin == options_.appOrigin;  // the Togeda window
+        c.browser = browserOf(sp->conn->userAgent);
         c.authed = sp->authed;
         c.ageMs = nowMs() - sp->openedMs;
         for (const auto& [track, ts] : sp->tracks) {

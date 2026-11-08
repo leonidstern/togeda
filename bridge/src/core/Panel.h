@@ -100,5 +100,9 @@ bool fakePanelState(const std::string& state, PanelInput& in);
 
 // "studio.togeda.app" from "https://studio.togeda.app".
 std::string hostOf(const std::string& origin);
+// "Chrome", "Safari", "Edge", "Firefox" from a User-Agent; "" when unknown.
+std::string browserOf(const std::string& userAgent);
+// A browser tab waits for the code: the one to name in the notice ("Chrome", or "A browser").
+std::string waitingBrowser(const BridgeStatus& st);
 
 }  // namespace bridge
