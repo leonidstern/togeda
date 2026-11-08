@@ -40,7 +40,7 @@ export function AudioMenu() {
 
 /**
  * The Togeda window on a Mac: Pro Tools' Playback Engine. Browser is the web
- * view's engine (the default); Native the app's own (../native.ts, phase 1).
+ * view's engine (the default); Native the app's own (../native.ts).
  */
 function PlaybackEngine() {
   const app = useApp();
@@ -60,7 +60,7 @@ function PlaybackEngine() {
       </div>
       <p className="m-0 text-text2">
         Native plays the song in the Togeda app itself, straight to the Mac's sound output, outside the web view.
-        For now tracks with plug-ins play without them, warped clips play unwarped, and Session View clips, recording and the loudness meter need Browser.
+        Plug-ins run in the app too. For now warped clips play unwarped, and Session View clips, recording and the loudness meter need Browser.
       </p>
     </section>
   );

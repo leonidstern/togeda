@@ -386,7 +386,18 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
     std::memcpy(out.data(), &o, sizeof o);
     std::memcpy(out.data() + sizeof o, left, size_t(frames) * sizeof(float));
     std::memcpy(out.data() + sizeof o + size_t(frames) * sizeof(float), right, size_t(frames) * sizeof(float));
-    send_(std::move(out));
+    std::shared_ptr<const Sender> tap;
+    {
+        std::lock_guard<std::mutex> l(tapMutex_);
+        tap = tap_;
+    }
+    if (tap) (*tap)(std::move(out));
+    else send_(std::move(out));
+}
+
+void Chain::setTap(std::shared_ptr<const Sender> tap) {
+    std::lock_guard<std::mutex> l(tapMutex_);
+    tap_ = std::move(tap);
 }
 
 }  // namespace bridge

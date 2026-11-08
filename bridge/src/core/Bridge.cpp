@@ -903,9 +903,19 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                 sources.emplace_back(id, hash);
             }
         if (!native_->setSong(bytes, sources)) return fail("native", "The song didn't arrive whole.");
+        // Which chain each engine link plays through: {track id: link}, the tracks this window runs plug-ins for.
+        nativeLinks_.clear();
+        if (msg.contains("links") && msg["links"].is_object())
+            for (const auto& [track, k] : msg["links"].items())
+                if (k.is_number_integer() && k.get<int>() >= 0 && k.get<int>() < daw::kBridgeLinks && track.size() <= 100)
+                    nativeLinks_[track] = k.get<int>();
+        wireNative(s);
         return true;
     }
-    if (t == "nativePlay") return native_->play(int64_t(std::max(0.0, num(msg, "from", 0)))), true;
+    if (t == "nativePlay") {
+        native_->setTempo(num(msg, "bpm", 120), int(num(msg, "num", 4)), int(num(msg, "den", 4)));
+        return native_->play(int64_t(std::max(0.0, num(msg, "from", 0)))), true;
+    }
     if (t == "nativeStop") return native_->stop(), true;
     if (t == "nativeLoop") {
         const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
@@ -919,8 +929,21 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     return fail("unsupported", "Togeda Bridge doesn't know " + t + ".");
 }
 
+// The window's chains for the links the page named (its own TrackState's,
+// the ones its plug-in windows and parameter moves already reach).
+void Bridge::wireNative(const Session& s) {
+    if (!native_ || nativeConn_ != s.conn->id) return;
+    std::vector<std::pair<int, std::shared_ptr<Chain>>> links;
+    for (const auto& [track, k] : nativeLinks_) {
+        const auto it = s.tracks.find(track);
+        if (it != s.tracks.end() && it->second.chain) links.emplace_back(k, it->second.chain);
+    }
+    native_->setLinks(links);
+}
+
 void Bridge::nativeOff() {
     if (nativeOut_) nativeOut_->stop();  // nothing renders after this
+    nativeLinks_.clear();
     nativeOut_.reset();
     native_.reset();
     nativeConn_ = 0;
@@ -1142,8 +1165,13 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         ts.chain = std::make_shared<Chain>(s.nextStream++, rate, [wc](std::vector<uint8_t> b) {
             if (auto c = wc.lock()) c->sendBinary(std::move(b));
         }, live);
-        std::lock_guard<std::mutex> lock(ioMutex_);
-        streams_[s.conn->id][ts.chain->stream()] = ts.chain;
+        {
+            std::lock_guard<std::mutex> lock(ioMutex_);
+            streams_[s.conn->id][ts.chain->stream()] = ts.chain;
+        }
+#if DAW_BRIDGE_NATIVE
+        wireNative(s);  // a new chain for a track the native engine plays through
+#endif
     }
 
     int instances = 0;

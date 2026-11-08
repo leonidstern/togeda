@@ -510,6 +510,7 @@ export class Engine {
   tempoHere(model: Model, at: number) {
     const [num, den] = model.sigAt(at);
     this.mod?._daw_set_tempo(model.bpmAt(at), num, den);
+    this.native?.tempo(model.bpmAt(at), num, den);
   }
   /** The module, for the bridge client. */
   module(): DawArrange | null { return this.mod; }

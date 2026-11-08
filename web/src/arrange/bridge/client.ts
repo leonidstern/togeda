@@ -778,6 +778,11 @@ export class BridgeClient {
     for (const k of this.values.keys()) if (!running.has(k)) this.values.delete(k);
   }
 
+  /** Every track's engine link that plays through its chain now ({track id: link}), for the app's native engine (../native.ts). */
+  liveLinks(): Record<string, number> {
+    return Object.fromEntries([...this.links].filter(([, k]) => this.on.has(k)));
+  }
+
   /** The engine link a track plays through, or -1 to play its clips dry. */
   linkOf(trackId: string): number {
     const k = this.links.get(trackId);

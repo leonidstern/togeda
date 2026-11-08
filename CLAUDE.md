@@ -387,9 +387,9 @@ follow, add one line here in the same PR.
   "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback
   Engine (Pro Tools' word) switches between Browser (default) and Native, the
   same C++ engine in the app's process through Core Audio, fed the page's
-  snapshot and the song folder's Audio Files (docs/dev/bridge.md). Phase 1
-  plays tracks with plug-ins dry and warped clips unwarped; phase 2 runs the
-  chains in-process.
+  snapshot and the song folder's Audio Files (docs/dev/bridge.md). Its
+  plug-ins are the window's own Bridge chains, fed in-process (phase 2,
+  "1,2,3,4,6"); warped clips still play unwarped.
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize

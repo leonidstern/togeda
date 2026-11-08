@@ -105,7 +105,12 @@ public:
     int refreshLatency();
     int latency() const { return latency_.load(); }
 
-    // I/O thread.
+    // The native engine (NativeEngine.h) feeds this chain from the app's own
+    // process: its processed blocks go to `tap` instead of the page's
+    // connection while one is set (null: the connection again). Any thread.
+    void setTap(std::shared_ptr<const Sender> tap);
+
+    // I/O thread (or the native engine's link thread).
     void push(std::vector<uint8_t> block);
     size_t backlog() const;
     // nowMs() of the last audio block, or 0.
@@ -177,6 +182,9 @@ private:
     // After it shrank: the new alignment fades in from here.
     int32_t fadeFrom_ = INT32_MIN;
     void sendOut(const BlockHeader& h, int32_t pos, int frames, const float* left, const float* right);
+
+    mutable std::mutex tapMutex_;
+    std::shared_ptr<const Sender> tap_;
 
     std::atomic<double> busyMs_{0};
     std::atomic<double> audioMs_{0};

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Protocol.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
 
@@ -31,10 +32,17 @@ private:
 NativeEngine::NativeEngine(Locate locate) : locate_(std::move(locate)) {
     player_.declick = true;
     player_.live = &liveControls_;
+    links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
+    for (int k = 0; k < daw::kBridgeLinks; ++k) links_[k].minAhead.store(0x7fffffff, std::memory_order_relaxed);
+    streams_ = std::make_unique<daw::BridgeStreams>(links_.get());
     loaderThread_ = std::thread([this] { loader(); });
+    linkThread_ = std::thread([this] { linkThread(); });
 }
 
 NativeEngine::~NativeEngine() {
+    linkQuit_ = true;
+    if (linkThread_.joinable()) linkThread_.join();
+    unwire();
     {
         std::lock_guard<std::mutex> l(mutex_);
         quit_ = true;
@@ -83,9 +91,7 @@ void NativeEngine::publish() {
         song->snapshot.sources[std::size_t(id)] = daw::Source{d.planar.data(), d.frames, d.channels};
         song->keep.push_back(it->second);
     }
-    // Phase 1: plug-in tracks play dry here (no ext audio), and warped clips unwarped (no streams).
-    for (auto& t : song->snapshot.tracks) t.link = -1;
-    song->snapshot.masterLink = -1;
+    // Warped clips play unwarped here for now (no streams).
     for (auto& c : song->snapshot.clips) c.stream = -1;
     song->snapshot.seq = ++seq_;
     song->snapshot.pageFades = false;
@@ -178,6 +184,147 @@ void NativeEngine::play(int64_t from) {
     wake_.notify_all();
 }
 void NativeEngine::stop() { playCmd_.store(2, std::memory_order_release); }
+void NativeEngine::setTempo(double bpm, int num, int den) {
+    if (std::isfinite(bpm) && bpm > 0) bpm_.store(bpm, std::memory_order_relaxed);
+    if (num > 0 && den > 0) {
+        sigNum_.store(num, std::memory_order_relaxed);
+        sigDen_.store(den, std::memory_order_relaxed);
+    }
+}
+
+// ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts, in C++) ----------
+
+namespace {
+constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
+constexpr int kMaxHorizon = daw::kBridgeRet - 4 * daw::kBridgeBlock;
+}  // namespace
+
+void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links) {
+    std::map<int, std::shared_ptr<Chain>> want;
+    for (const auto& [k, chain] : links)
+        if (k >= 0 && k < daw::kBridgeLinks && chain) want[k] = chain;
+    std::lock_guard<std::mutex> l(wiresMutex_);
+    for (auto it = wires_.begin(); it != wires_.end();) {
+        const auto w = want.find(it->first);
+        if (w != want.end() && w->second == it->second.chain) {
+            ++it;
+            continue;
+        }
+        it->second.chain->setTap(nullptr);  // back to the page's connection
+        {
+            std::lock_guard<std::mutex> sl(it->second.sink->m);
+            it->second.sink->engine = nullptr;
+        }
+        links_[it->first].on.store(0, std::memory_order_release);
+        it = wires_.erase(it);
+    }
+    for (const auto& [k, chain] : want) {
+        if (wires_.count(k)) continue;
+        Wire w;
+        w.chain = chain;
+        w.sink = std::make_shared<Sink>();
+        w.sink->engine = this;
+        w.sink->link = k;
+        std::shared_ptr<Sink> sink = w.sink;
+        chain->setTap(std::make_shared<const Chain::Sender>([sink](std::vector<uint8_t> b) {
+            std::lock_guard<std::mutex> sl(sink->m);
+            if (sink->engine) sink->engine->receive(sink->link, b);
+        }));
+        const int latency = chain->latency();
+        w.latency = latency;
+        links_[k].latency.store(latency, std::memory_order_relaxed);
+        links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
+        links_[k].on.store(1, std::memory_order_release);
+        wires_[k] = std::move(w);
+    }
+}
+
+void NativeEngine::unwire() {
+    std::lock_guard<std::mutex> l(wiresMutex_);
+    for (auto& [k, w] : wires_) {
+        w.chain->setTap(nullptr);
+        std::lock_guard<std::mutex> sl(w.sink->m);
+        w.sink->engine = nullptr;
+    }
+    wires_.clear();
+}
+
+void NativeEngine::linkThread() {
+    while (!linkQuit_.load(std::memory_order_relaxed)) {
+        {
+            std::lock_guard<std::mutex> l(wiresMutex_);
+            for (auto& [k, w] : wires_) {
+                // A latency change: Togeda Bridge realigns the running stream itself
+                // (Chain::refreshLatency), so only the horizon follows; no restart.
+                const int latency = w.chain->latency();
+                if (latency != w.latency) {
+                    w.latency = latency;
+                    links_[k].latency.store(latency, std::memory_order_relaxed);
+                    links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
+                }
+                pump(k, *w.chain);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+// Engine -> chain: every send block written since the last time, as the page's worker sends them.
+void NativeEngine::pump(int k, Chain& chain) {
+    daw::BridgeLink& L = links_[k];
+    const int32_t epoch = L.epoch.load(std::memory_order_acquire);
+    const int32_t w = L.sendW.load(std::memory_order_acquire);
+    int32_t r = L.sendR.load(std::memory_order_relaxed);
+    if (w - r > daw::kBridgeSlots) r = w - daw::kBridgeSlots;  // lapped: what's still there
+    for (; r < w; ++r) {
+        const daw::BridgeSendSlot& slot = L.send[r % daw::kBridgeSlots];
+        if (slot.epoch != epoch) continue;  // an old epoch's block
+        const int frames = std::clamp(slot.frames, 0, daw::kBridgeBlock);
+        BlockHeader h{};
+        h.type = kAudioIn;
+        h.channels = 2;
+        h.stream = uint16_t(chain.stream());
+        h.epoch = slot.epoch + kEpochBase;
+        h.pos = slot.pos;
+        h.frames = frames;
+        h.flags = slot.flags;
+        h.sigNum = slot.sigNum;
+        h.sigDen = slot.sigDen;
+        h.timeline = slot.timeline;
+        h.bpm = slot.bpm;
+        h.sendTime = nowMs();
+        std::vector<uint8_t> block(sizeof h + std::size_t(frames) * 2 * sizeof(float));
+        std::memcpy(block.data(), &h, sizeof h);
+        std::memcpy(block.data() + sizeof h, slot.left, std::size_t(frames) * sizeof(float));
+        std::memcpy(block.data() + sizeof h + std::size_t(frames) * sizeof(float), slot.right, std::size_t(frames) * sizeof(float));
+        chain.push(std::move(block));
+    }
+    L.sendR.store(r, std::memory_order_release);
+}
+
+// Chain -> engine: processed audio at its stream position, then published.
+void NativeEngine::receive(int k, const std::vector<uint8_t>& block) {
+    if (k < 0 || k >= daw::kBridgeLinks || block.size() < sizeof(BlockHeader)) return;
+    BlockHeader h;
+    std::memcpy(&h, block.data(), sizeof h);
+    if (h.type != kAudioOut || h.frames < 0 || block.size() < sizeof h + std::size_t(h.frames) * 2 * sizeof(float)) return;
+    daw::BridgeLink& L = links_[k];
+    const int32_t epoch = h.epoch - kEpochBase;
+    if (L.epoch.load(std::memory_order_acquire) != epoch) return;
+    const float* left = reinterpret_cast<const float*>(block.data() + sizeof h);
+    const float* right = left + h.frames;
+    for (int i = 0; i < h.frames; ++i) {
+        const int at = int((uint32_t(h.pos) + uint32_t(i)) % uint32_t(daw::kBridgeRet));
+        L.retLeft[at] = left[i];
+        L.retRight[at] = right[i];
+    }
+    const uint32_t end = uint32_t(h.pos) + uint32_t(h.frames);
+    const int64_t next = (int64_t(epoch) << 32) | int64_t(end);
+    int64_t cur = L.ret.load(std::memory_order_acquire);
+    while (int32_t(cur >> 32) == epoch && uint32_t(cur) < end) {
+        if (L.ret.compare_exchange_weak(cur, next, std::memory_order_acq_rel)) break;
+    }
+}
 void NativeEngine::setLoop(bool on, int64_t start, int64_t end) {
     loopStart_.store(start, std::memory_order_relaxed);
     loopEnd_.store(end, std::memory_order_relaxed);
@@ -221,8 +368,10 @@ void NativeEngine::render(float* l, float* r, int frames) {
             }
             current_ = next;
         }
+        bool restart = false;
         switch (playCmd_.exchange(0, std::memory_order_acq_rel)) {
             case 1:
+                restart = true;
                 transport_.playing = true;
                 transport_.position = playFrom_.load(std::memory_order_relaxed);
                 break;
@@ -241,11 +390,24 @@ void NativeEngine::render(float* l, float* r, int frames) {
         float master = 0.0f;
         const int want = frames - done;
         // Straight into the output when a whole block fits, else through the leftover buffer.
+        float* outL = want >= B ? l + done : leftL_;
+        float* outR = want >= B ? r + done : leftR_;
+        // Plug-in tracks: processed audio from their chains, or dry when late.
+        // While the streams cue up at play the transport waits, in silence.
+        const float* ext[daw::kMaxTracks];
+        const daw::BridgeTempo tempo{bpm_.load(std::memory_order_relaxed), sigNum_.load(std::memory_order_relaxed),
+                                     sigDen_.load(std::memory_order_relaxed)};
+        if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
+            player_.process(s, transport_, outL, outR, B, peaks, master, ext, -1, nullptr, streams_->master(),
+                            streams_->masterPeaks());
+            streams_->advance(B);
+        } else {
+            player_.hold(s, outL, outR, B);  // fades out what played before the locate
+            std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
+        }
         if (want >= B) {
-            player_.process(s, transport_, l + done, r + done, B, peaks, master);
             done += B;
         } else {
-            player_.process(s, transport_, leftL_, leftR_, B, peaks, master);
             leftN_ = B;
             leftAt_ = 0;
             while (done < frames) {

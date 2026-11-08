@@ -11,9 +11,14 @@
 // whole in memory as the Wasm engine's MVP does. A file that isn't in the
 // folder yet plays silent and is listed in `missing` once.
 //
-// Phase 1 limits: plug-in tracks play dry (their chains still run for the
-// page in the browser path only), warped clips play unwarped, no Session View
-// clips, no recording, no picture sound, no live loudness.
+// Plug-in tracks (phase 2): the tracks', returns' and Main's chains are
+// Togeda Bridge's own (Chain.h), the same ones the page's window runs, so
+// plug-in windows and parameter moves stay as they are. The engine's plug-in
+// streams (daw::BridgeStreams, engine/include/daw/bridge.h) run here as in
+// the page's Wasm shell; a link thread does the page's bridge worker's job,
+// moving send blocks into each chain and its processed blocks (Chain::setTap)
+// back into the return rings, so the chain's latency is lined up exactly as
+// in the browser path.
 #pragma once
 
 #include <atomic>
@@ -29,7 +34,9 @@
 #include <utility>
 #include <vector>
 
+#include "Chain.h"
 #include "Util.h"
+#include "daw/bridge.h"
 #include "daw/player.h"
 
 namespace bridge {
@@ -49,6 +56,11 @@ public:
     void play(int64_t from);
     void stop();
     void setLoop(bool on, int64_t start, int64_t end);
+    // The song's tempo where play starts, for the plug-ins (their host tempo).
+    void setTempo(double bpm, int num, int den);
+    // Main thread: which chain each engine link plays through (the snapshot's
+    // TrackPlay::link and masterLink); links not listed play dry.
+    void setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links);
     // A fader (what 0), pan (1) or send to return r (2 + r) dragged on track i (-1 Main).
     void live(int i, int what, float v);
 
@@ -64,6 +76,35 @@ public:
     void render(float* l, float* r, int frames);
 
 private:
+    // ---- Plug-in links (see the top) ----
+    // A chain's processed blocks reach the link thread's receive() through
+    // this, which outlives the engine as long as a chain holds it.
+    struct Sink {
+        std::mutex m;
+        NativeEngine* engine = nullptr;
+        int link = -1;
+    };
+    struct Wire {
+        std::shared_ptr<Chain> chain;
+        std::shared_ptr<Sink> sink;
+        int latency = -1;
+    };
+    void linkThread();
+    void pump(int k, Chain& chain);
+    void receive(int k, const std::vector<uint8_t>& block);
+    void unwire();
+    std::unique_ptr<daw::BridgeLink[]> links_;
+    std::unique_ptr<daw::BridgeStreams> streams_;
+    std::mutex wiresMutex_;
+    std::map<int, Wire> wires_;  // by link
+    std::thread linkThread_;
+    std::atomic<bool> linkQuit_{false};
+    std::atomic<double> bpm_{120};
+    std::atomic<int> sigNum_{4}, sigDen_{4};
+    // Native epochs on a chain are offset, so they never equal one the page's
+    // own stream used on the same chain (an equal epoch would not reset it).
+    static constexpr int32_t kEpochBase = 1 << 28;
+
     struct Decoded {
         std::vector<float> planar;
         int64_t frames = 0;

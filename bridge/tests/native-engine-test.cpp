@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "Host.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #include "daw/snapshot_io.h"
@@ -49,7 +50,8 @@ struct Clip {
     int fadeIn, fadeOut;
 };
 
-std::vector<uint8_t> snapshot(const std::vector<Clip>& clips, float pan) {
+std::vector<uint8_t> snapshot(const std::vector<Clip>& clips, float pan, int link = -1, int mlink = -1, float gain = 0.8f,
+                              float master = 1.0f) {
     Bytes s;
     s.b = {'E', 'S', 'N', '1'};
     s.put(uint16_t(1));
@@ -58,11 +60,16 @@ std::vector<uint8_t> snapshot(const std::vector<Clip>& clips, float pan) {
     f.put(uint32_t(1)), f.put(uint32_t(clips.size()));
     record(s, 1, f);
     f = {};
-    f.put(uint32_t(0)), f.put(0.8f), f.put(pan), f.put(uint8_t(0)), f.put(uint8_t(0)), f.put(int32_t(-1));
+    f.put(uint32_t(0)), f.put(gain), f.put(pan), f.put(uint8_t(0)), f.put(uint8_t(0)), f.put(int32_t(link));
     record(s, 2, f);
     f = {};
-    f.put(1.0f);
+    f.put(master);
     record(s, 8, f);
+    if (mlink >= 0) {
+        f = {};
+        f.put(int32_t(mlink));
+        record(s, 9, f);
+    }
     int order = 0;
     for (const Clip& c : clips) {
         f = {};
@@ -164,6 +171,89 @@ int main() {
     engine.render(l, r, 128);
     engine.render(l, r, 128);
     expect(!engine.take().playing, "Stop stops");
+    // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)
+    // and Main through Test Gain (x0.5), Togeda Bridge's own chains in this
+    // process. The engine must play what it plays with those gains on the
+    // fader and Main, lined up, with nothing dry: paced in real time, as a
+    // sound card pulls it.
+    {
+        auto host = makeTestHost();
+        const auto make = [&](const std::string& id, float param) {
+            std::shared_ptr<Plugin> got;
+            host->create(id, kRate, 4096, [&](std::unique_ptr<Plugin> p, std::string) { got = std::move(p); });
+            auto slot = std::make_shared<Slot>();
+            slot->key = id;
+            slot->pluginId = id;
+            slot->plugin = got;
+            if (got) got->setParam(0, param);
+            return slot;
+        };
+        auto delaySlot = make("Test:Bridge:Delay:1", 0.75f), gainSlot = make("Test:Bridge:Gain:1", 0.25f);
+        expect(delaySlot->plugin && gainSlot->plugin, "the test plug-ins load");
+        int pageBlocks = 0;
+        const auto toPage = [&](std::vector<uint8_t>) { ++pageBlocks; };
+        auto trackChain = std::make_shared<Chain>(1, kRate, toPage), mainChain = std::make_shared<Chain>(2, kRate, toPage);
+        trackChain->setSlots({delaySlot});
+        mainChain->setSlots({gainSlot});
+        expect(trackChain->refreshLatency() == 1000, "Test Delay's chain has 1000 frames of latency");
+        mainChain->refreshLatency();
+
+        const auto fxSnap = snapshot(clips, -0.3f, 0, 1);
+        NativeEngine fx(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kHash ? file : fs::path(); }));
+        fx.setLinks({{0, trackChain}, {1, mainChain}});
+        fx.setSong(fxSnap, {{0, kHash}, {1, kGone}});
+        for (int i = 0; i < 400 && fx.take().missing.empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        fx.setTempo(120, 4, 4);
+        fx.play(0);
+
+        // The reference: no plug-ins, their gains on the track's fader and Main.
+        const auto plain = snapshot(clips, -0.3f, -1, -1, 0.8f * 1.5f, 0.5f);
+        daw::Snapshot want;
+        daw::readSnapshot(plain.data(), plain.size(), want);
+        want.sources = {daw::Source{planar.data(), kFrames, 2}, daw::Source{}};
+        want.prepare();
+        daw::Player p2;
+        p2.declick = true;
+        daw::Transport t2;
+        t2.playing = true;
+        constexpr int kLen = 2 * kRate;
+        std::vector<float> wl(kLen), wr(kLen), gl(kLen), gr(kLen);
+        for (int at = 0; at < kLen; at += 128) {
+            float peaks[daw::kMaxTracks], m = 0;
+            p2.process(want, t2, wl.data() + at, wr.data() + at, 128, peaks, m);
+        }
+        // Paced as a sound card pulls it; the first block that moves the playhead is frame 0.
+        const auto period = std::chrono::microseconds(128 * 1000000 / kRate);
+        auto next = std::chrono::steady_clock::now();
+        int got = 0, cued = 0;
+        float blk[2][128];
+        for (int i = 0; i < 4 * kLen / 128 && got < kLen; ++i) {
+            fx.render(blk[0], blk[1], 128);
+            const auto st = fx.take();
+            if (got == 0 && st.position == 0) ++cued;
+            else {
+                std::copy(blk[0], blk[0] + 128, gl.data() + got);
+                std::copy(blk[1], blk[1] + 128, gr.data() + got);
+                got += 128;
+            }
+            next += period;
+            std::this_thread::sleep_until(next);
+        }
+        double worst = 0;
+        int off = 0;
+        for (int i = 0; i < got; ++i) {
+            const double d = std::max(std::fabs(gl[std::size_t(i)] - wl[std::size_t(i)]), std::fabs(gr[std::size_t(i)] - wr[std::size_t(i)]));
+            worst = std::max(worst, d);
+            if (d > 1e-5) ++off;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "plug-in tracks play through their chains, lined up (%d frames after %d cueing blocks, %d off, worst %.2g)",
+                      got, cued, off, worst);
+        expect(got == kLen && off == 0, line);
+        expect(pageBlocks == 0, "nothing goes to the page's connection meanwhile");
+        fx.stop();
+    }
+
     // The Mac's sound output, only when asked (it opens the real device; silence is all it plays).
     if (std::getenv("NATIVE_OUT_DEVICE")) {
         std::atomic<long> pulled{0};

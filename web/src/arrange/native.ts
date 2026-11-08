@@ -8,8 +8,9 @@
 // playhead and meters come back 20 times a second; between them the playhead
 // moves on at 48 kHz, as the engine does.
 //
-// Phase 1: plug-in tracks play dry, warped clips unwarped, no Session View
-// clips, recording or live loudness; audio comes from the song's folder
+// Plug-in tracks (phase 2) play through the window's own chains in the app,
+// the ones its plug-in windows and knobs already reach: the song carries which
+// engine link is which track's chain. Audio comes from the song's folder
 // (../songFolder.ts), so a file not copied there yet plays silent.
 
 import type { BridgeClient } from "./bridge/client";
@@ -18,6 +19,8 @@ const RATE = 48000;
 
 export interface NativeOut {
   song(bytes: Uint8Array, sources: [number, string][]): void;
+  /** The tempo and signature where play starts (the plug-ins' host tempo). */
+  tempo(bpm: number, num: number, den: number): void;
   play(from: number): void;
   stop(): void;
   loop(on: boolean, start: number, end: number): void;
@@ -39,14 +42,21 @@ export class BridgePlayback implements NativeOut {
   private loopStart = 0;
   private loopEnd = 0;
   private cmd: { playing: boolean; from: number; at: number } | null = null;
+  private bpm = 120;
+  private sig: [number, number] = [4, 4];
   constructor(private bridge: BridgeClient) {}
 
   song(bytes: Uint8Array, sources: [number, string][]) {
-    this.bridge.send({ t: "nativeSong", snap: base64(bytes), sources });
+    // links: which track's chain each engine link in the snapshot is (the app wires its own chains to them).
+    this.bridge.send({ t: "nativeSong", snap: base64(bytes), sources, links: this.bridge.liveLinks() });
+  }
+  tempo(bpm: number, num: number, den: number) {
+    this.bpm = bpm;
+    this.sig = [num, den];
   }
   play(from: number) {
     this.cmd = { playing: true, from, at: performance.now() };
-    this.bridge.send({ t: "nativePlay", from });
+    this.bridge.send({ t: "nativePlay", from, bpm: this.bpm, num: this.sig[0], den: this.sig[1] });
   }
   stop() {
     this.cmd = { playing: false, from: this.position(), at: performance.now() };

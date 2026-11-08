@@ -72,7 +72,6 @@ import { keepStorage, registerServiceWorker } from "../offline";
 import { startSongFolder } from "./songFolder";
 import { BridgePlayback } from "./native";
 import { inApp } from "../app";
-import { songPluginCount } from "./missingPlugins";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
@@ -7204,7 +7203,6 @@ async function setPlaybackEngine(which: "browser" | "native") {
     if (!inApp || !isMac || REVIEW || engine.nativeOn) return;
     if (!(await bridge.nativeOn(project))) return;
     engine.setNative(new BridgePlayback(bridge));
-    if (songPluginCount(model) > 0) toast("Native plays tracks with plug-ins without them for now.");
   } else {
     if (!engine.nativeOn) return;
     engine.setNative(null);
