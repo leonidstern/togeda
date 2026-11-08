@@ -39,11 +39,11 @@ export const reviewUrl = (name: string, n: number, p: { token?: string; code?: s
 /** The project's own address: it opens the project only for people in it or invited to it (no token, grants nothing). */
 export const inviteUrl = (project: string) => `${WEB_ORIGIN}/p/${project}`;
 
-const muted = "text-text2 text-xs";
-const note = "text-xs text-text3";
-const label = "w-[96px] flex-none text-text2 text-sm";
-const DAYS = [{ id: "7", label: "7 days" }, { id: "14", label: "14 days" }, { id: "30", label: "30 days" }, { id: "90", label: "90 days" }];
-const dateOf = (s: number) => new Date(s * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+export const muted = "text-text2 text-xs";
+export const note = "text-xs text-text3";
+export const label = "w-[96px] flex-none text-text2 text-sm";
+export const DAYS = [{ id: "7", label: "7 days" }, { id: "14", label: "14 days" }, { id: "30", label: "30 days" }, { id: "90", label: "90 days" }];
+export const dateOf = (s: number) => new Date(s * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const title = (r: { n: number; label: string }) => `v${r.n}${r.label ? ` · ${r.label}` : ""}`;
 
 /** What the arranger gives the Share window for the Review tab (people who can edit only). */
@@ -102,7 +102,7 @@ function Person({ color, initial, name, sub, subClass, children }: {
 }
 
 /** Our own On/Off switch with its state in words: a reviewer's link works or doesn't. */
-function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; [data: `data-${string}`]: string | undefined }) {
+export function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; [data: `data-${string}`]: string | undefined }) {
   return (
     <Switch {...rest} isSelected={on} onChange={onChange} aria-label={label} className="group flex-none inline-flex items-center gap-1.5 text-xs text-text2 outline-none">
       <span className={cx("w-[26px] h-[14px] rounded-2 p-[2px] flex transition-colors [:root[data-kbd]_.group[data-focus-visible]_&]:outline-2 [:root[data-kbd]_.group[data-focus-visible]_&]:outline-accent/55", on ? "bg-green justify-end" : "bg-ctl justify-start")}>
@@ -114,7 +114,7 @@ function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; o
 }
 
 /** A line under the control it answers. */
-function Msg({ m }: { m: { text: string; err: boolean } | null }) {
+export function Msg({ m }: { m: { text: string; err: boolean } | null }) {
   return m?.text ? <p className={cx("msg m-0 mt-1.5 text-sm", m.err ? "text-red" : "text-text2")} role="status">{m.text}</p> : null;
 }
 
@@ -472,7 +472,9 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
                 <Push small data-add-to={r.n} isDisabled={busy} onPress={() => addTo(r.id)}>Add Reviewer to v{r.n}</Push>
               </div>
               <div className={muted}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · Links work until {dateOf(r.expires)}</div>
-              {r.reviewers.map((p) => {
+              {/* People an album with this mix was sent to: their link is the album's (Projects panel). */}
+              {r.reviewers.some((p) => p.album) && <div className={muted} data-album-people>On {[...new Set(r.reviewers.flatMap((p) => (p.album ? [p.album] : [])))].join(", ")}: {r.reviewers.filter((p) => p.album).map((p) => p.name).join(", ")}</div>}
+              {r.reviewers.filter((p) => !p.album).map((p) => {
                 const said = r.comments.filter((c) => c.reviewer === p.id).length;
                 const isNew = !!review.sent?.ids.includes(p.id);
                 const seen = p.opens ? `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}${p.lastOpen ? `, last ${whenAt(p.lastOpen * 1000)}` : ""}` : "Not opened yet";

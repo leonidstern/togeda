@@ -308,6 +308,45 @@ other's comments; reviewers of one version don't see comments on another.
 
 ![Reviewer comments in the Comments panel](images/review-team.png)
 
+## Sending an album for review
+
+An album sends several songs on one link: the artist or label hears them in
+order and comments on each song and on the whole album.
+
+1. In the browser panel's **Projects**, choose **New Album…** under
+   **Albums**. The song open now goes in first.
+2. Add the other songs from each project's menu (**Add to Night Drive EP**).
+   Open the album to see its songs; a song's menu has **Move Up**, **Move
+   Down** and **Remove from Album**. A song can be on more than one album.
+3. Send each song for review from its own project first (see [Sending for
+   review](#sending-for-review)): an album uses the mixes already sent, so
+   nothing bounces again.
+4. In the album's menu, choose **Send for Review…**. Each song shows the
+   newest mix sent from it (pick another in its menu); a song with none is
+   left out, with **Open Project**. Set the gap after each song (no gap runs
+   one song into the next), a cover, the reviewers and how long the links
+   work, then **Send**.
+
+![Send for Review for an album](images/album-send.png)
+
+Each reviewer gets one link, `/a/night-drive-ep/<code>`. On a computer it
+opens with the songs on the left and the song page beside them; the album
+plays straight through with the gaps you set. Comments on a moment go on the
+song, so they land in that song's project like any reviewer comment, marked
+with the album's name. **Album Comments** are about the whole album (the
+running order, one song quieter than the rest): they come back to the
+album's **Send for Review…** window, where you reply or **Mark Done**.
+
+![An album on a computer](images/album-page.png)
+
+On a phone the link opens the list of songs; a song opens full screen with
+**‹ Night Drive EP** to go back.
+
+![An album on a phone](images/album-phone.png)
+
+The **Send for Review…** window lists every album sent with each person's
+**Copy Link**, opens and **On/Off** switch, like a song's review.
+
 ## Version history
 
 **Option+H** opens the History panel; its **Versions** tab lists the saved

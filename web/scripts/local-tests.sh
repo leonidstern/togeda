@@ -326,6 +326,11 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e qol-together-e2e
   run_e2e tracks-copy-e2e
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
+  # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
+  api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
+  run_e2e review-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
+  api_up || true
   run_e2e solo-sync-e2e
   run_e2e browser-e2e
   # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed

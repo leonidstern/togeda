@@ -19,7 +19,10 @@ export function slug(name: string): string {
 export const projectLink = (name: string, code: string) => `${WEB_ORIGIN}/p/${slug(name)}/${code}`;
 export const reviewLink = (name: string, n: number, code: string) => `${WEB_ORIGIN}/r/${slug(name)}-v${n}/${code}`;
 
-/** The code in a /p/<name>/<code> or /r/<name>/<code> address. */
-export function codeIn(path: string, page: "p" | "r"): string | null {
+/** An album reviewer's link (Leo 2026-11-08, album reviews): /a/<album-name>/<code>. */
+export const albumLink = (name: string, code: string) => `${WEB_ORIGIN}/a/${slug(name)}/${code}`;
+
+/** The code in a /p/<name>/<code>, /r/<name>/<code> or /a/<name>/<code> address. */
+export function codeIn(path: string, page: "p" | "r" | "a"): string | null {
   return new RegExp(`^/${page}/[^/]+/(${CODE})/?$`).exec(path)?.[1] ?? null;
 }
