@@ -899,6 +899,7 @@ const ctx: Ctx = {
     exportDialog,
     projectSettings(open) { st.settings = open; ui.bump(); },
     sendReview: (o) => sendReview(o),
+    reviewCover: (id) => reviewCover(id),
     shareCard: () => void sendCard(),
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { newTrack(); },
@@ -6452,6 +6453,11 @@ async function sendCard() {
   }
 }
 
+/** A sent review's cover picture, or null when it has none. */
+async function reviewCover(id: string): Promise<Blob | null> {
+  try { return new Blob([await api(`/v1/projects/${project}/reviews/${id}/cover`, { project, raw: true })]); } catch { return null; }
+}
+
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   if (!collab) throw new Error("sharing isn't ready yet");
   const c = collab;
@@ -6499,9 +6505,24 @@ async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
       label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
       peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
     } });
-    // The review link's preview card: the mix's waveform under the song and version.
+    // The cover (Leo 2026-11-08, song reviews): the one picked, or the last version's kept. A cover that
+    // doesn't go up doesn't stop the review: it's sent without one, and the toast says so.
+    let cover: Blob | null = null;
+    try {
+      if (o.cover) {
+        await api(`/v1/projects/${project}/reviews/${made.id}/cover`, { method: "PUT", project, bytes: new Uint8Array(await o.cover.arrayBuffer()) });
+        cover = o.cover;
+      } else if (o.coverFrom) {
+        await api(`/v1/projects/${project}/reviews/${made.id}/cover?from=${o.coverFrom}`, { method: "PUT", project, bytes: new Uint8Array() });
+        cover = await reviewCover(made.id);
+      }
+    } catch (e) {
+      console.warn("review cover", e);
+      toast(`${name} was sent without its cover: the picture didn't upload.`);
+    }
+    // The review link's preview card: the cover and the mix's waveform under the song and version.
     const v = model.video();
-    void reviewCard({ name: projectName(), version: name, peaks: mix.peaks,
+    void reviewCard({ name: projectName(), version: name, peaks: mix.peaks, cover,
       facts: [clock(mix.dur), ...(v ? [`starts ${framesToTc(v.tc, model.videoRate())}`] : [])] })
       .then(async (png) => api(`/v1/projects/${project}/reviews/${made.id}/card`, { method: "PUT", project, bytes: new Uint8Array(await png.arrayBuffer()) }))
       .catch((e) => console.warn("review card", e));

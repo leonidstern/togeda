@@ -28,9 +28,12 @@ export function buildReviewDoc(doc: LoroDoc, r: ReviewView, frames: number) {
   m.addClip({ track, tick: m.framesToTicks(r.start * m.rate()), blob: r.mix, frames, name: mixName(r) });
 }
 
-/** What the sender's project puts in a review's info: its tempo, and its picture with the playing cut's marks and copy. */
+/** What the sender's project puts in a review's info: its tempo, its sections (seconds into the mix), and its picture with the playing cut's marks and copy. */
 export function reviewInfo(m: Model): Record<string, unknown> {
-  const info: Record<string, unknown> = { bpm: m.bpm(), sig: m.sig() };
+  const map = m.tempoMap();
+  const sections = m.sections().filter((x) => x.key !== "all" && x.key !== "start")
+    .map((x) => ({ s: Math.round((map.frameAt(x.start) / map.rate) * 1000) / 1000, name: x.name.slice(0, 60) })).slice(0, 200);
+  const info: Record<string, unknown> = { bpm: m.bpm(), sig: m.sig(), ...(sections.length ? { sections } : {}) };
   if (m.videoCopy()) for (const k of PICTURE_KEYS) { const v = m.meta.get(k); if (v !== undefined) info[k] = v; }
   return info;
 }

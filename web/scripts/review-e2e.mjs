@@ -34,6 +34,7 @@ if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRE
 const PROTOCOL = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
 const RELAY_PORT = "8104", EDGE = `http://localhost:${MEDIA_PORT}`, API = process.env.API_URL ?? "http://localhost:8081";
 const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/picture-v13.mp4", import.meta.url));
+const COVER = fileURLToPath(new URL("./fixtures/cover.jpg", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "review-"));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
@@ -326,6 +327,70 @@ await anna.click(`[role=dialog] [data-review-off='${tom.id}']`);
 ok("the link switch turns Tom's link off", await until(anna, (id) => document.querySelector(`[data-review-off='${id}']`)?.textContent === "Off", tom.id));
 const ended = await page(`${APP}r/${tom.token}`, undefined, "tom-ended");
 ok("a link that's off says who to ask", await until(ended, () => /This review link has ended\. Ask anna/.test(document.body.textContent), null, 10000), await ended.textContent("body"));
+
+// A song with no picture (Leo 2026-11-08, song reviews 1-3): the music page on a
+// computer, the song's sections under the waveform and in the comments, and a cover.
+const song = randomUUID();
+const annaSong = await page(`${APP}arrange.html?project=${song}&dev_user=anna&relay=ws://localhost:${RELAY_PORT}/v1`, { width: 1680, height: 900 }, "anna-song");
+await annaSong.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await annaSong.click("#demo");
+await annaSong.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending).length >= 6, null, { timeout: 30000 });
+// The demo song's sections: Intro, Verse, Chorus, Verse 2, Outro.
+const songSections = await annaSong.evaluate(() => __arrange.model.sections().map((x) => x.name).join());
+await annaSong.click("#share");
+await annaSong.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
+await annaSong.fill("[role=dialog] [name=reviewer-name-0]", "Priya");
+await annaSong.fill("[role=dialog] [name=review-label]", "Final Mix");
+const [cf] = await Promise.all([annaSong.waitForEvent("filechooser"), annaSong.click("[role=dialog] [data-cover-choose]")]);
+await cf.setFiles(COVER);
+ok("the picked cover shows in the Review tab", await until(annaSong, () => document.querySelector("[role=dialog] [data-cover-thumb]")?.naturalWidth > 0));
+if (SHOTS) await annaSong.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-cover.png` });
+await annaSong.click("[role=dialog] [data-send]");
+ok("the song is sent", await until(annaSong, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000), await msgText(annaSong));
+const srv = (await api("anna", `/v1/projects/${song}/reviews`)).reviews[0];
+ok("the song's review has its sections and a cover, no picture", srv.cover === true && srv.picture === null
+  && srv.info.sections?.map((x) => x.name).join() === songSections && srv.info.sections.length >= 4, JSON.stringify({ cover: srv.cover, sections: srv.info.sections }));
+const songCode = srv.reviewers[0].code;
+const cov = await fetch(`${API}/v1/review/${songCode}/cover`);
+ok("the reviewer's link reads the cover (a square JPEG)", cov.ok && cov.headers.get("content-type") === "image/jpeg");
+ok("someone else's cover isn't readable without the project", (await fetch(`${API}/v1/projects/${song}/reviews/${srv.id}/cover`)).status >= 400);
+let songCard = null;
+for (let i = 0; i < 40 && !songCard?.ok; i++) { songCard = await fetch(`${API}/v1/review/${songCode}/card.png`); if (!songCard.ok) await sleep(250); }
+ok("the song's card is drawn", songCard?.ok);
+if (SHOTS && songCard?.ok) writeFileSync(`${SHOTS}/review-card-cover.png`, Buffer.from(await songCard.arrayBuffer()));
+await annaSong.keyboard.press("Escape");
+
+const songSlug = (await api("anna", `/v1/projects/${song}`)).name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "song";
+const priyaSong = await page(`${APP}r/${songSlug}-v1/${songCode}`, { width: 1440, height: 860 }, "priya-song");
+await priyaSong.waitForSelector("#review-song", { timeout: 20000 });
+ok("a song with no picture gets the music page on a computer", await priyaSong.evaluate(() => !document.querySelector("#canvas") && !!document.querySelector("audio") && !document.querySelector("#review-video")));
+ok("with the cover", await until(priyaSong, () => document.querySelector("#review-cover")?.naturalWidth > 0));
+ok("and the sections under the waveform", await priyaSong.locator("#review-sections [data-section]").count() === srv.info.sections.length);
+await priyaSong.keyboard.press(" ");
+ok("Space plays", await until(priyaSong, () => document.querySelector("audio").currentTime > 0.3 && !document.querySelector("audio").paused, null, 15000));
+await priyaSong.keyboard.press(" ");
+ok("Space stops", await until(priyaSong, () => document.querySelector("audio").paused));
+const chorus = srv.info.sections[2];
+await priyaSong.evaluate((t) => { document.querySelector("audio").currentTime = t; }, chorus.s + 0.4);
+ok("the toolbar names the section playing", await until(priyaSong, (n) => document.querySelector("#review-section")?.textContent === n, chorus.name), chorus.name);
+await priyaSong.keyboard.press("c");
+await priyaSong.fill("#review-draft", "Vocal a bit buried under the keys.");
+await priyaSong.keyboard.press("Meta+Enter");
+ok("a comment from the music page says its section", await until(priyaSong, (n) => (document.querySelector("#review-comments [data-review-thread]")?.textContent ?? "").includes(`· ${n}`), chorus.name, 30000));
+if (SHOTS) await priyaSong.screenshot({ path: `${SHOTS}/review-song.png` });
+const songPhone = await page(`${APP}r/${songSlug}-v1/${songCode}`, { width: 390, height: 844 }, "priya-song-phone");
+await songPhone.waitForSelector("#review-phone", { timeout: 20000 });
+ok("on a phone: the cover and the sections too", await until(songPhone, () => document.querySelector("#review-cover")?.naturalWidth > 0)
+  && await songPhone.locator("#review-sections [data-section]").count() === srv.info.sections.length);
+if (SHOTS) await songPhone.screenshot({ path: `${SHOTS}/review-song-phone.png` });
+// Anna's Comments panel names the section too.
+await annaSong.reload();
+await annaSong.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await annaSong.click("#comments-toggle");
+await annaSong.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
+await annaSong.click("[data-cfilter]");
+await annaSong.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
+ok("the team's panel names the section", await until(annaSong, (n) => [...document.querySelectorAll("[data-open-thread^='rv:']")].some((x) => x.textContent.includes(`Review v1 · ${n}`)), chorus.name, 30000));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

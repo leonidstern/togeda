@@ -322,6 +322,14 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
+  11, 12): a review with no picture opens a music page on a computer too
+  (`review/Phone.tsx` wide: cover, name, waveform, sections, comments beside
+  it; it streams the AAC copy like the phone page); the song's sections go in
+  the review's info and every comment names its section; a review can have a
+  square cover (`card/<project>/<review>.cover` in the bucket), which a new
+  version keeps. Albums (one link for several songs from mixes already sent,
+  gaps, album comments, albums in the Projects panel) come next, on top.
 - Share links (Leo 2026-10-29, "ok" on recs 1, 3, 6): `/p/<song-name>/<code>`
   and `/r/<song-name>-v<n>/<code>` (16-letter code, only the code counts; old
   links keep working). Chat previews show a card the sharer's page draws

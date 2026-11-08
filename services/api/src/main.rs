@@ -289,6 +289,13 @@ async fn main() -> std::io::Result<()> {
             axum::routing::put(links::put_review_card)
                 .layer(axum::extract::DefaultBodyLimit::max(links::CARD_MAX)),
         )
+        .route(
+            "/v1/projects/{id}/reviews/{rv}/cover",
+            get(links::team_cover)
+                .put(links::put_review_cover)
+                .layer(axum::extract::DefaultBodyLimit::max(links::COVER_MAX)),
+        )
+        .route("/v1/review/{token}/cover", get(links::review_cover))
         .route("/v1/review/{token}/card", get(links::review_info))
         .route("/v1/review/{token}/card.png", get(links::review_card))
         .route("/v1/review/{token}", get(reviews::view))

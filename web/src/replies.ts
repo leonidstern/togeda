@@ -118,6 +118,7 @@ export const reviewsReply = z.object({
   reviews: z.array(z.object({
     id: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), mix: z.string(), picture: z.nullable(z.string()),
     info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), expires: z.number(), at: z.number(), by: text,
+    cover: z.optional(z.boolean()),
     reviewers: z.array(z.object({
       // Link and email: for editors only (they send reviews).
       id: z.string(), name: z.string(), email: z.optional(text), off: z.boolean(), opens: z.number(),
@@ -137,6 +138,7 @@ export const reviewViewReply = z.union([
   z.object({
     id: z.string(), n: z.number(), label: text, project: text, by: text, mix: z.string(), picture: z.nullable(z.string()),
     info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), peaks: text, expires: z.number(),
+    cover: z.optional(z.boolean()),
     me: z.object({ id: z.string(), name: z.string() }),
     people: z.array(z.object({ id: z.string(), name: z.string() })),
     comments: z.array(z.object({

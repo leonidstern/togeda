@@ -223,9 +223,13 @@ version, with the picture and the mix, and nothing else.
    send mail yet, so you send the link yourself). **+ Add Reviewer** adds
    another person to the same send. Reviewers of the same version see each
    other's names and comments, and can reply to them.
-5. For a new mix, the **Comment times** (bars, minutes, or the picture's
+5. For a new mix, a **Cover** if you like: **Choose Picture…** takes a JPEG
+   or PNG and keeps its middle square. It shows on the reviewer's page and in
+   the link's preview. A new version keeps the last version's cover until
+   you change it or choose **Remove**.
+6. For a new mix, the **Comment times** (bars, minutes, or the picture's
    timecode) and how long the link works.
-6. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
+7. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
    with your plug-ins through Togeda Bridge (connect it first if tracks use
    plug-ins), uploads a small AAC copy and saves the project as a named
    version, "Review v1 · Final Mix", in History.
@@ -256,11 +260,20 @@ form again.
 
 ### What a reviewer sees
 
-The reviewer's link opens the project page in review mode: the picture
+A song with no picture opens as a music page: the cover, the song's name
+and version, one big waveform with the comment pins, and the comments
+beside it. The song's sections (Intro, Verse, Chorus…) are named under the
+waveform, the toolbar names the one playing, and every comment says where
+it is ("13.1 · Chorus"). **Space** plays and stops, **C** comments at the
+playhead, and a click on the waveform moves there.
+
+![A song review on a computer](images/review-song.png)
+
+With a picture, the link opens the project page in review mode: the picture
 track, one **Mix v1** track with your mix, the ruler and the comments. The
 tracks, their names, plug-ins, History, Export and every edit stay hidden.
 On a computer the mix lines up with the picture to the sample in every
-browser. A project with no video shows only the mix.
+browser.
 
 ![The project page in review mode](images/review-mode.png)
 
@@ -273,9 +286,10 @@ comment box (and next to **Reply**) records up to a minute, with or without
 a line of text. They need no account for it; the note goes with their
 comment like a typed one.
 
-On a phone or tablet the same link opens a lighter layout: the picture on top, the mix
-as a scrub bar with the comment pins, the comments under it and the play
-button at the bottom. **Record** sits next to **Comment** and **Reply**
+On a phone or tablet the same link opens a lighter layout: the cover and
+the picture on top, the mix as a scrub bar with the comment pins and the
+sections under it, the comments under that and the play button at the
+bottom. **Record** sits next to **Comment** and **Reply**
 there too, and voice notes play under the name. Double-tap a comment (or tap its 👍) to give it a
 thumbs up, shown on the message with the avatars of who gave it, as in a
 chat app. Open the thread, or press and hold the 👍, to see their names.
@@ -285,7 +299,7 @@ chat app. Open the thread, or press and hold the 👍, to see their names.
 ### Their comments in your project
 
 Reviewer comments show in your **Comments** panel with the others, marked
-with the version ("Review v1"), and pinned on the ruler at their time in the
+with the version and the section ("Review v1 · Chorus"), and pinned on the ruler at their time in the
 mix. Choose **Reviewers** in the panel's Show menu to see only them. When you
 reply, the reviewer sees your reply; a reply can be a voice note, and theirs
 play in the panel like your team's. **Resolve** marks it done for them too. Your team's own

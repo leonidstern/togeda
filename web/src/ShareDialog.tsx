@@ -21,6 +21,7 @@ import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
+import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./app";
 
 // "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
@@ -61,7 +62,10 @@ export type ReviewSender = {
   sent: { id: string; ids: string[] } | null;
   clearSent(): void;
   /** Bounces the mix and makes the review for these people, or adds them to the review `to`. */
-  send(o: { to: string | null; label: string; days: number; times: string; reviewers: { name: string; email: string }[] }): Promise<void>;
+  /** `cover`: a new cover picture (square JPEG); `coverFrom`: the review whose cover this one keeps. */
+  send(o: { to: string | null; label: string; days: number; times: string; reviewers: { name: string; email: string }[]; cover?: Blob | null; coverFrom?: string | null }): Promise<void>;
+  /** A sent review's cover, or null. */
+  loadCover(id: string): Promise<Blob | null>;
   setOff(reviewer: string, off: boolean): Promise<void>;
 };
 
@@ -312,6 +316,26 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
   const [timesPick, setTimes] = useState("");
   const [days, setDays] = useState("14");
   const [noPicture, setNoPicture] = useState(false);
+  // The cover (Leo 2026-11-08, song reviews): a new version keeps the last one's until it's changed or removed.
+  const lastCover = review.reviews.find((r) => r.cover) ?? null;
+  const [cover, setCover] = useState<{ blob: Blob; url: string } | "last" | null>(lastCover ? "last" : null);
+  const [lastUrl, setLastUrl] = useState("");
+  const coverFile = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!lastCover) return;
+    let url = "", gone = false;
+    void review.loadCover(lastCover.id).then((b) => { if (b && !gone) { url = URL.createObjectURL(b); setLastUrl(url); } });
+    return () => { gone = true; if (url) URL.revokeObjectURL(url); };
+  }, [lastCover?.id]);
+  const coverUrl = cover === "last" ? lastUrl : cover?.url ?? "";
+  const pickCover = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      const blob = await squareCover(f);
+      setCover((old) => { if (old && old !== "last") URL.revokeObjectURL(old.url); return { blob, url: URL.createObjectURL(blob) }; });
+      setMsg(null);
+    } catch { setMsg({ text: "That picture didn't open. Choose a JPEG or PNG.", err: true }); }
+  };
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   const [copied, setCopied] = useState("");
   const first = useRef<HTMLInputElement>(null);
@@ -329,8 +353,10 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
     if (people.some((r) => r.email && !r.email.includes("@"))) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
     setMsg(null);
     try {
-      await review.send({ to: target?.id ?? null, label: name.trim(), days: Number(days), times, reviewers: people });
+      await review.send({ to: target?.id ?? null, label: name.trim(), days: Number(days), times, reviewers: people,
+        cover: cover && cover !== "last" ? cover.blob : null, coverFrom: cover === "last" ? lastCover?.id ?? null : null });
       setRows([blank()]); setName(""); setTo("new");
+      if (cover && cover !== "last") { URL.revokeObjectURL(cover.url); setCover("last"); }
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       setMsg(why === "canceled" ? { text: "Canceled. Nothing was sent.", err: false } : { text: `Couldn't send it: ${why}`, err: true });
@@ -400,6 +426,15 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
             <span className={note}>Each reviewer gets their own link. Reviewers of the same version see each other's comments.</span>
           </div>
           {isNew && <>
+            <div className="flex gap-2 items-center" data-review-cover>
+              <span className={label}>Cover</span>
+              {coverUrl && <img src={coverUrl} alt="" data-cover-thumb className="size-ctl flex-none rounded-1 object-cover bg-lane" />}
+              <Push small data-cover-choose onPress={() => coverFile.current?.click()}>{cover ? "Change…" : "Choose Picture…"}</Push>
+              {cover && <Push small data-cover-remove onPress={() => setCover((old) => { if (old && old !== "last") URL.revokeObjectURL(old.url); return null; })}>Remove</Push>}
+              <span className={note}>{cover === "last" && lastCover ? `The cover v${lastCover.n} had.` : "Optional. A square picture on the review page and the link's preview."}</span>
+              <input ref={coverFile} type="file" accept="image/jpeg,image/png,image/webp" hidden data-cover-file
+                onChange={(e) => { void pickCover(e.target.files?.[0]); e.target.value = ""; }} />
+            </div>
             <div className="flex gap-2 items-center">
               <span className={label}>Comment times</span>
               <Pick name="review-times" value={times} onChange={setTimes}
