@@ -125,7 +125,9 @@ export class Engine {
     if (!this.native || !b) return;
     if (this.sentSong && this.sentSong.length === b.length && this.sentSong.every((x, i) => x === b[i])) return;
     this.sentSong = b;
-    this.native.song(b, [...this.sources].map(([hash, v]): [number, string] => [v.id, hash]));
+    const keys = [...this.sources.keys()];
+    const renders = this.lastMedia ? keys.filter((k) => k.startsWith("warp:")).flatMap((k) => this.warps.renderSpec(this.lastMedia!, k) ?? []) : [];
+    this.native.song(b, [...this.sources].map(([hash, v]): [number, string] => [v.id, hash]), renders);
   }
   private trackIndex = new Map<string, number>();
   private returnIndex = new Map<string, number>();
@@ -584,6 +586,8 @@ export class Engine {
   // Audio tracks, then the return tracks (ENG-24: A to D), each with the
   // tracks' sends to them and Audio To. Gains here leave out the master volume.
   // live: playback (not export), which may play live warp streams.
+  /** The media store the last pass read, for render recipes (sendSong). */
+  private lastMedia: Media | null = null;
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
     gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1,
     liveVol: Map<string, number> = new Map(), live = false): SnapshotWriter {
@@ -637,6 +641,7 @@ export class Engine {
     // plays its render at the project tempo (./warp.ts), which says where in
     // it each source frame is heard (`at`); anything else plays its source.
     this.warps.begin();
+    this.lastMedia = media;
     const same = (f: number) => f;
     // The 4 ms declick (PUX-69) goes only on edges that cut into the audio,
     // so a kick on the file's first sample plays and exports untouched.

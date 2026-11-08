@@ -85,6 +85,9 @@ async function copyOf(media: Media, key: string, frames: number): Promise<Float3
   return media.pcm(key, 0, frames);
 }
 
+/** How a warped clip's render is made, for the app's native engine to make the same one (./native.ts). */
+export type RenderSpec = { key: string; blob: string; map: number[]; mode: number; transpose: number; formants: boolean };
+
 export class Warps {
   private ready = new Map<string, Job>();      // renders the media store holds
   private latest = new Map<string, Job>();     // per clip: its newest render, played until the wanted one is ready
@@ -168,6 +171,14 @@ export class Warps {
     const transpose = job.warp.mode === "repitch" ? 12 * Math.log2(job.bpm / c.wb!) : job.warp.transpose;
     return { key: job.key, at: placer(job), points: (frames) => mapPoints(job, frames),
       transpose, formants: job.warp.mode === "complex" && job.warp.formants, ready: this.latest.get(job.group)?.key === job.key };
+  }
+
+  /** A ready render's recipe: the source, the map and the settings it was made with (null: not one of these). */
+  renderSpec(media: Media, key: string): RenderSpec | null {
+    const job = this.ready.get(key), src = job && media.get(job.blob);
+    if (!job || !src?.frames) return null;
+    return { key, blob: job.blob, map: mapPoints(job, src.frames), mode: MODE_CODE[job.warp.mode], transpose: job.warp.transpose,
+      formants: job.warp.formants };
   }
 
   /** Whether a clip's render failed (it plays its source as it is); tried again when better audio arrives. */

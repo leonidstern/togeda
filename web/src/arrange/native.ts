@@ -14,11 +14,13 @@
 // (../songFolder.ts), so a file not copied there yet plays silent.
 
 import type { BridgeClient } from "./bridge/client";
+import type { RenderSpec } from "./warp";
 
 const RATE = 48000;
 
 export interface NativeOut {
-  song(bytes: Uint8Array, sources: [number, string][]): void;
+  /** sources: [engine source id, sha256 or render key]; renders: how each render key is made from its file. */
+  song(bytes: Uint8Array, sources: [number, string][], renders: RenderSpec[]): void;
   /** The tempo and signature where play starts (the plug-ins' host tempo). */
   tempo(bpm: number, num: number, den: number): void;
   play(from: number): void;
@@ -49,9 +51,10 @@ export class BridgePlayback implements NativeOut {
   private sig: [number, number] = [4, 4];
   constructor(private bridge: BridgeClient) {}
 
-  song(bytes: Uint8Array, sources: [number, string][]) {
-    // links: which track's chain each engine link in the snapshot is (the app wires its own chains to them).
-    this.bridge.send({ t: "nativeSong", snap: base64(bytes), sources, links: this.bridge.liveLinks() });
+  song(bytes: Uint8Array, sources: [number, string][], renders: RenderSpec[]) {
+    // links: which track's chain each engine link in the snapshot is (the app wires its own chains to them);
+    // renders: warped clips' renders, which the app makes itself from the song's files with the same code.
+    this.bridge.send({ t: "nativeSong", snap: base64(bytes), sources, links: this.bridge.liveLinks(), renders });
   }
   tempo(bpm: number, num: number, den: number) {
     this.bpm = bpm;

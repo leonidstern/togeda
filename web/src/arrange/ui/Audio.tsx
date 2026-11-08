@@ -60,7 +60,7 @@ function PlaybackEngine() {
       </div>
       <p className="m-0 text-text2">
         Native plays the song in the Togeda app itself, straight to the Mac's sound output, outside the web view.
-        Plug-ins and the loudness meter run in the app too. For now warped clips play unwarped, and Session View clips and recording need Browser.
+        Plug-ins, warped clips, Session View clips and the loudness meter run in the app too. A warped clip you change is silent for a moment while the app makes it again. Recording needs Browser for now.
       </p>
     </section>
   );

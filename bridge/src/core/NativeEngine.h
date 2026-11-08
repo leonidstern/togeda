@@ -39,6 +39,7 @@
 #include "Util.h"
 #include "daw/bridge.h"
 #include "daw/export.h"
+#include "daw/media.h"
 #include "daw/player.h"
 
 namespace bridge {
@@ -52,9 +53,19 @@ public:
     explicit NativeEngine(Locate locate);
     ~NativeEngine();
 
-    // Main thread. A new song state: snapshot bytes and [engine source id, hash] pairs.
-    // False when the bytes aren't a snapshot.
-    bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources);
+    // A warped clip's render (web/src/arrange/warp.ts RenderSpec): made here from
+    // the song's file with the same code the page's stretch worker runs
+    // (daw::media::renderClip), so it's the same audio.
+    struct Render {
+        std::string blob;  // the file's SHA-256
+        std::vector<daw::media::WarpPoint> map;
+        daw::media::WarpSettings settings;
+    };
+    // Main thread. A new song state: snapshot bytes, [engine source id, SHA-256 or
+    // render key] pairs, and how each render key is made. False when the bytes
+    // aren't a snapshot. Files and renders the song no longer uses are let go.
+    bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
+                 const std::map<std::string, Render>& renders = {});
     void play(int64_t from);
     void stop();
     void setLoop(bool on, int64_t start, int64_t end);
@@ -80,6 +91,11 @@ public:
         double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     };
     State take();
+    // Files and renders decoded and held now (tests).
+    std::size_t held() {
+        std::lock_guard<std::mutex> l(mutex_);
+        return files_.size();
+    }
 
     // Audio thread: `frames` of stereo at kRate into l and r (overwritten).
     void render(float* l, float* r, int frames);
@@ -134,6 +150,8 @@ private:
     std::map<std::string, std::shared_ptr<Decoded>> files_;   // by hash
     std::map<std::string, fs::path> paths_;                   // by hash, as Locate said (empty: not there)
     std::set<std::string> failed_;                            // not in the folder or not decodable
+    std::map<std::string, Render> renders_;                   // by render key
+    std::shared_ptr<Decoded> render(const Render& r, std::string& error);
     std::vector<std::string> newlyMissing_;
 
     // Snapshot hand-over, as the Wasm shell's: the audio thread takes the

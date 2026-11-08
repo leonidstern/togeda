@@ -55,18 +55,31 @@ NativeEngine::~NativeEngine() {
     for (auto& r : retired_) delete r.exchange(nullptr);
 }
 
-bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources) {
+bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
+                           const std::map<std::string, Render>& renders) {
     daw::Snapshot check;
     if (!daw::readSnapshot(snapshot.data(), snapshot.size(), check)) return false;
+    // The files it plays: its sources that are files, and the files its renders are made from.
+    std::set<std::string> files;
+    for (const auto& [id, key] : sources) {
+        if (auto r = renders.find(key); r != renders.end()) files.insert(r->second.blob);
+        else files.insert(key);
+    }
     std::map<std::string, fs::path> found;
-    for (const auto& [id, hash] : sources)
-        if (!found.count(hash)) found[hash] = locate_ ? locate_(hash) : fs::path();
+    for (const auto& hash : files)
+        if (!renders.count(hash)) found[hash] = locate_ ? locate_(hash) : fs::path();
     {
         std::lock_guard<std::mutex> l(mutex_);
         bytes_ = snapshot;
         sourceIds_ = sources;
+        renders_ = renders;
         for (auto& [hash, path] : found)
             if (!files_.count(hash)) paths_[hash] = path;
+        // Let go of what the song doesn't use any more (the audio thread's song keeps its own until it's replaced).
+        std::set<std::string> keep = files;
+        for (const auto& [id, key] : sources) keep.insert(key);
+        for (auto it = files_.begin(); it != files_.end();) it = keep.count(it->first) ? std::next(it) : files_.erase(it);
+        for (auto it = failed_.begin(); it != failed_.end();) it = keep.count(*it) ? std::next(it) : failed_.erase(it);
         publish();
     }
     wake_.notify_all();  // files it needs that aren't decoded yet
@@ -143,31 +156,77 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
     return d;
 }
 
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::render(const Render& r, std::string& error) {
+    std::shared_ptr<Decoded> from;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        const auto it = files_.find(r.blob);
+        if (it != files_.end()) from = it->second;
+    }
+    if (!from || from->frames <= 0) {
+        error = "no source";
+        return nullptr;
+    }
+    const auto ch = std::size_t(from->channels), n = std::size_t(from->frames);
+    std::vector<float> inter(n * ch);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t c = 0; c < ch; ++c) inter[i * ch + c] = from->planar[c * n + i];
+    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), uint32_t(kRate), r.map, r.settings);
+    if (out.empty()) {
+        error = "could not warp";
+        return nullptr;
+    }
+    auto d = std::make_shared<Decoded>();
+    d->channels = int(ch);
+    d->frames = int64_t(out.size() / ch);
+    d->planar.resize(out.size());
+    for (int64_t i = 0; i < d->frames; ++i)
+        for (std::size_t c = 0; c < ch; ++c) d->planar[c * std::size_t(d->frames) + std::size_t(i)] = out[std::size_t(i) * ch + c];
+    return d;
+}
+
 void NativeEngine::loader() {
     std::unique_lock<std::mutex> l(mutex_);
     while (!quit_) {
-        // The next file the song uses that isn't decoded or known missing.
+        // The next file the song uses that isn't decoded or known missing; a
+        // render once the file it's made from is in.
         std::string next;
-        for (const auto& [id, hash] : sourceIds_)
-            if (!files_.count(hash) && !failed_.count(hash)) {
-                next = hash;
+        const Render* spec = nullptr;
+        for (const auto& [id, key] : sourceIds_) {
+            if (files_.count(key) || failed_.count(key)) continue;
+            const auto r = renders_.find(key);
+            if (r == renders_.end()) {
+                next = key;
                 break;
             }
+            if (failed_.count(r->second.blob)) continue;  // its file isn't there: silent
+            next = files_.count(r->second.blob) ? key : r->second.blob;
+            spec = files_.count(r->second.blob) ? &r->second : nullptr;
+            break;
+        }
         if (next.empty()) {
             wake_.wait(l);
             continue;
         }
         const fs::path file = paths_.count(next) ? paths_[next] : fs::path();
+        Render job;
+        std::shared_ptr<Decoded> from;
+        if (spec) {
+            job = *spec;
+            from = files_[job.blob];
+        }
         l.unlock();
         std::string error;
-        auto d = file.empty() ? nullptr : decode(file, error);
+        std::shared_ptr<Decoded> d;
+        if (spec) d = from ? render(job, error) : nullptr;
+        else d = file.empty() ? nullptr : decode(file, error);
         l.lock();
         if (d) {
             files_[next] = std::move(d);
             publish();  // the clips with it play from the next block
         } else {
             failed_.insert(next);
-            newlyMissing_.push_back(next);
+            if (!spec) newlyMissing_.push_back(next);  // a file not in the folder (a render that fails just plays silent)
         }
     }
 }
@@ -178,8 +237,15 @@ void NativeEngine::play(int64_t from) {
     // A file that wasn't there is looked for again (it may have reached the folder since).
     {
         std::lock_guard<std::mutex> l(mutex_);
-        for (const auto& hash : failed_) paths_[hash] = locate_ ? locate_(hash) : fs::path();
-        failed_.clear();
+        // Files only: a render that failed isn't made again on every Play.
+        for (auto it = failed_.begin(); it != failed_.end();) {
+            if (renders_.count(*it)) {
+                ++it;
+                continue;
+            }
+            paths_[*it] = locate_ ? locate_(*it) : fs::path();
+            it = failed_.erase(it);
+        }
     }
     wake_.notify_all();
 }

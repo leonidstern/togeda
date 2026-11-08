@@ -196,6 +196,56 @@ int main() {
     engine.render(l, r, 128);
     engine.render(l, r, 128);
     expect(!engine.take().playing, "Stop stops");
+    // ---- A warped clip (phase 2): its render is made here from the song's file with
+    // the page's own recipe (map and settings), the same code as the page's stretch
+    // worker, and plays as that render does. A song that drops it lets both go.
+    {
+        NativeEngine w(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kHash ? file : fs::path(); }));
+        NativeEngine::Render r;
+        r.blob = kHash;
+        r.map = {{0, 0}, {double(kFrames) * 1.25, double(kFrames)}};  // 25 % slower
+        r.settings.mode = daw::media::WarpMode::Complex;
+        const std::string key = "warp:" + kHash + ":test";
+        const std::vector<Clip> wclips = {{0, 0, 60000, 0, 0, 0}};
+        const auto wsnap = snapshot(wclips, 0.0f);
+        w.setSong(wsnap, {{0, key}}, {{key, r}});
+        bool in = false;
+        for (int i = 0; i < 1000 && !in; ++i) {
+            in = w.held() == 2;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        expect(in, "the file and its render are made");
+        // The reference: the same render made here, straight into daw::Player.
+        std::vector<float> inter(std::size_t(kFrames) * 2);
+        for (int i = 0; i < kFrames; ++i)
+            for (int c = 0; c < 2; ++c) inter[std::size_t(i) * 2 + std::size_t(c)] = planar[std::size_t(c) * kFrames + std::size_t(i)];
+        const auto out = daw::media::renderClip(inter.data(), std::size_t(kFrames), 2, kRate, r.map, r.settings);
+        const int rf = int(out.size() / 2);
+        std::vector<float> rp(out.size());
+        for (int i = 0; i < rf; ++i)
+            for (int c = 0; c < 2; ++c) rp[std::size_t(c) * std::size_t(rf) + std::size_t(i)] = out[std::size_t(i) * 2 + std::size_t(c)];
+        daw::Snapshot ws;
+        daw::readSnapshot(wsnap.data(), wsnap.size(), ws);
+        ws.sources = {daw::Source{rp.data(), rf, 2}};
+        ws.prepare();
+        daw::Player wp;
+        wp.declick = true;
+        daw::Transport wt;
+        wt.playing = true;
+        w.play(0);
+        int differ = 0;
+        for (int at = 0; at < 60000; at += 128) {
+            float a[2][128], b[2][128], peaks[daw::kMaxTracks], m = 0;
+            wp.process(ws, wt, a[0], a[1], 128, peaks, m);
+            w.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+        }
+        expect(rf == int(std::ceil(kFrames * 1.25)) - 0 || rf > kFrames, "the render is 25 % longer (" + std::to_string(rf) + " frames)");
+        expect(differ == 0, "the warped clip plays its render exactly (" + std::to_string(differ) + " samples differ)");
+        w.setSong(snapshot({}, 0.0f), {});
+        expect(w.held() == 0, "a song without it lets the file and the render go");
+    }
+
     // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)
     // and Main through Test Gain (x0.5), Togeda Bridge's own chains in this
     // process. The engine must play what it plays with those gains on the

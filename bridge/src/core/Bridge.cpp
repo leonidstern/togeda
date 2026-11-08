@@ -893,16 +893,39 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeSong") {
         std::vector<uint8_t> bytes;
         if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The song didn't arrive whole.");
+        // Warped clips' renders: made in the app from the song's files (web/src/arrange/warp.ts RenderSpec).
+        std::map<std::string, NativeEngine::Render> renders;
+        if (msg.contains("renders") && msg["renders"].is_array())
+            for (const auto& r : msg["renders"]) {
+                if (!r.is_object() || renders.size() >= 512) continue;
+                const std::string key = str(r, "key", 200), blob = str(r, "blob", 64);
+                if (key.rfind("warp:", 0) != 0 || blob.size() != 64 || !r.contains("map") || !r["map"].is_array()) continue;
+                const json& m = r["map"];
+                if (m.size() < 4 || m.size() > 200000 || m.size() % 2) continue;
+                NativeEngine::Render spec;
+                spec.blob = blob;
+                bool good = true;
+                for (size_t i = 0; i + 1 < m.size() && good; i += 2) {
+                    good = m[i].is_number() && m[i + 1].is_number();
+                    if (good) spec.map.push_back({m[i].get<double>(), m[i + 1].get<double>()});
+                }
+                if (!good) continue;
+                const int mode = int(num(r, "mode", 0));
+                spec.settings.mode = mode == 1 ? daw::media::WarpMode::Repitch : mode == 2 ? daw::media::WarpMode::Beats : daw::media::WarpMode::Complex;
+                spec.settings.transpose = std::clamp(num(r, "transpose", 0), -48.0, 48.0);
+                spec.settings.formants = flag(r, "formants");
+                renders[key] = std::move(spec);
+            }
         std::vector<std::pair<int, std::string>> sources;
         if (msg.contains("sources") && msg["sources"].is_array())
             for (const auto& e : msg["sources"]) {
                 if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) continue;
                 const int id = e[0].get<int>();
-                const std::string hash = e[1].get<std::string>();
-                if (id < 0 || id >= 4096 || hash.size() != 64) continue;
-                sources.emplace_back(id, hash);
+                const std::string key = e[1].get<std::string>();
+                if (id < 0 || id >= 4096 || (key.size() != 64 && !renders.count(key))) continue;
+                sources.emplace_back(id, key);
             }
-        if (!native_->setSong(bytes, sources)) return fail("native", "The song didn't arrive whole.");
+        if (!native_->setSong(bytes, sources, renders)) return fail("native", "The song didn't arrive whole.");
         // Which chain each engine link plays through: {track id: link}, the tracks this window runs plug-ins for.
         nativeLinks_.clear();
         if (msg.contains("links") && msg["links"].is_object())

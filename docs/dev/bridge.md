@@ -186,8 +186,16 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
 - Main's live loudness (`daw::LiveLoudness`, before Mono as in
   arrange_main.cpp) comes back as `nativeState.loud` (null for none yet);
   `nativeLoudReset`, `nativeMono {on}`.
-- Limits: warped clips unwarped, no Session View clips, recording or
-  picture sound. Not on Windows (CMake leaves it out there).
+- Warped clips: `nativeSong.renders` carries each render key's recipe
+  (`web/src/arrange/warp.ts` `renderSpec`: file, map points, mode,
+  transpose, formants) and the sources table names render keys; the loader
+  makes the render with `daw::media::renderClip`, the stretch worker's own
+  code, so it plays exactly what the page's render plays (until it's made the
+  clip is silent; live warp streams aren't run natively). Session View clips
+  are snapshot pieces, so they play with them. `setSong` lets go of files and
+  renders the song no longer uses.
+- Limits: recording (the page refuses it in Native), picture sound, live warp
+  streams. Not on Windows (CMake leaves it out there).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track
