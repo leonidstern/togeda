@@ -429,6 +429,8 @@ export class BridgeClient {
         return this.onMidiSent(msg.d);
       case "listing":
       case "file":
+      case "song":
+      case "songWritten":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;
@@ -493,6 +495,23 @@ export class BridgeClient {
     }
     return new File(parts, name);
   }
+
+  // ---------- The Togeda window's song folder (../songFolder.ts) ----------
+
+  /** Opens (or makes) the song's folder under ~/Music/Togeda: where, and the sounds already in it. */
+  async songOpen(project: string, name: string): Promise<{ folder: string; have: string[] }> {
+    const m = await this.request({ t: "songOpen", project, name }, 10_000);
+    if (m.t !== "song") throw new Error("Togeda Bridge sent something else.");
+    return { folder: m.folder, have: m.have };
+  }
+  /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
+  async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
+    const m = await this.request({ t: "songWrite", ...piece }, 30_000);
+    if (m.t !== "songWritten") throw new Error("Togeda Bridge sent something else.");
+    return { done: !!m.done, skipped: !!m.skipped };
+  }
+  songReveal(project: string) { this.send({ t: "songReveal", project }); }
+  songClose() { this.send({ t: "songClose" }); }
 
   /** Sends changed chains to the bridge. Call after model changes. */
   sync(model: Model, project: string, projectName: string) {

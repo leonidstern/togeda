@@ -22,6 +22,7 @@
 #include "Midi.h"
 #include "Places.h"
 #include "Server.h"
+#include "SongFolders.h"
 #include "Util.h"
 
 namespace bridge {
@@ -34,6 +35,11 @@ struct Platform {
     // Shows the folder dialog for Places; answers with the path, or "" when
     // cancelled, on the main thread. Unset: pages can't add places.
     std::function<void(std::function<void(std::string path)>)> pickFolder;
+    // The Togeda window's songs (SongFolders.h), main thread: show a folder in
+    // the Finder; the song open in the window now ("" when none), whose
+    // Bounced Files the window's save sheet starts in.
+    std::function<void(const std::string& path)> reveal;
+    std::function<void(const std::string& path)> songFolder;
 };
 
 struct BridgeOptions {
@@ -44,6 +50,8 @@ struct BridgeOptions {
     // The Togeda window's page (AppServer.h), let in like the DAW's own sites;
     // "" when the app has no window.
     std::string appOrigin;
+    // Where the Togeda window keeps its songs (~/Music/Togeda); empty: none.
+    fs::path songsDir;
 };
 
 struct BridgeStatus {
@@ -183,6 +191,10 @@ private:
     nlohmann::json placesMessage() const;
     void sendPlaces();  // to every paired page
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // Songs in a folder (SongFolders.h): only the Togeda window's connection.
+    std::unique_ptr<SongFolders> songs_;
+    int songConn_ = 0;  // the connection whose song is the window's now
+    bool handleSongs(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
 
     // MIDI (Midi.h). Ports are open while a paired page wants them; input
     // goes to one page only, the one last clicked in (midiFocus).

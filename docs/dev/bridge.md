@@ -87,6 +87,20 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
 - The services allow the origin (`ORIGINS` in deploy-staging.yml); Supabase
   must list `togeda://auth` under Authentication → URL Configuration →
   Redirect URLs.
+- Songs in a folder (`core/SongFolders.h`, rec 3): the window's page
+  (`web/src/arrange/songFolder.ts`) sends `songOpen` (project id and name;
+  answers the folder and the hashes already in Audio Files), `songWrite`
+  (the song file or one sound, base64 pieces of at most 4 MB in order, the
+  last puts the file in place), `songReveal` and `songClose`. Only the
+  window's connection (`appOrigin`) may; names go through `safeName`, folders
+  are kept by project id in `song-folders.json` in Bridge's data folder (a
+  renamed song renames its folder when the name is free; a folder deleted in
+  Finder starts again). The song file is written 4 s after edits settle (at
+  least every minute while they don't) and when the window closes; sounds
+  once per hash, every 30 s for new ones. A copy only: browser storage and the
+  server stay as they are. The save sheet starts in the song's Bounced Files.
+  `tests/song-folders-e2e.mjs` (Linux CI; headless takes
+  `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
 - `DAW_BRIDGE_WEB_DIR` (CMake and the app's environment) points at a web
   build; `DAW_BRIDGE_STUDIO_PATH=/check` opens another page first;
   `DAW_BRIDGE_STUDIO_SHOT=<png>` writes a picture of the page and a `.json` of

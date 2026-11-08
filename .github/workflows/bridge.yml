@@ -57,6 +57,7 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
   # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.

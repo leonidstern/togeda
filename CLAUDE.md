@@ -345,7 +345,10 @@ follow, add one line here in the same PR.
   FFmpeg); one app named Togeda (the web build adds about 6 MB zipped), the
   web build inside it served from 127.0.0.1:47801, paired by itself, Google
   sign-in in Apple's sheet, updates through Sparkle with the bar's Restart,
-  the browser engine. Next on the plan: songs in a folder on disk (rec 3).
+  the browser engine. Songs in a folder (rec 3, first version): the window
+  copies the open song to ~/Music/Togeda/<Song name>/ (.togeda with history,
+  Audio Files, Bounced Files, Backups: newest 10, one per 5 min); a copy only,
+  browser storage stays the working copy and the server the backup.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). A native engine in Togeda Bridge
   (Mac playback first, behind a switch, browser engine stays the default) is

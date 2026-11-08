@@ -149,6 +149,7 @@ add_library(daw_bridge_core STATIC
   src/core/Cert.cpp
   src/core/Server.cpp
   src/core/AppServer.cpp
+  src/core/SongFolders.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
   src/core/Panel.cpp

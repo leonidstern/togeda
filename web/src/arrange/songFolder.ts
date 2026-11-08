@@ -1,0 +1,156 @@
+// Songs in a folder, like a Pro Tools session (Togeda for Mac, rec 3 of the
+// offline-first plan, Leo 2026-11-08): in the Togeda window, the open song is
+// copied to ~/Music/Togeda/<Song name>/ by Togeda Bridge
+// (bridge/src/core/SongFolders.h): <Song name>.togeda (the song with its whole
+// history) a few seconds after edits settle and when the window closes, and
+// every sound it uses that this Mac holds into Audio Files, once per file.
+//
+// A copy only: browser storage stays the working copy and every edit still
+// goes to the server (the backup). Browser tabs never do this (inApp).
+
+import type { LoroDoc } from "loro-crdt/web";
+import { inApp, onAppClose } from "../app";
+import type { BridgeClient } from "./bridge/client";
+import type { Media } from "./media";
+import type { Model } from "./model";
+
+/** The song open now; null while there's none to copy (a version, a review, no name yet). */
+export type OpenSong = { project: string; name: string; doc: LoroDoc; model: Model; media: Media } | null;
+
+const PIECE = 4 << 20;       // bytes per message (bridge kSongChunk)
+const POLL_MS = 2000;
+const SETTLE_MS = 4000;      // no edits for this long: write the song
+const MOST_MS = 60_000;      // edits that never stop: write at least this often
+const AUDIO_EVERY_MS = 30_000;
+
+let current: SongFolder | null = null;
+
+/** Starts copying the open song to its folder; only in the Togeda window. */
+export function startSongFolder(bridge: BridgeClient, now: () => OpenSong): void {
+  if (!inApp || current) return;
+  current = new SongFolder(bridge, now);
+}
+
+/** The project menu's Show in Finder: only in the Togeda window, once its folder is open. */
+export function songFolderShown(project: string): boolean {
+  return !!current && current.openFor === project;
+}
+export function showSongInFinder(project: string): void {
+  current?.reveal(project);
+}
+
+/** Base64 of a part of a blob, without building a string a byte at a time. */
+function base64(part: Blob): Promise<string> {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => { const s = String(r.result); ok(s.slice(s.indexOf(",") + 1)); };
+    r.onerror = () => fail(r.error ?? new Error("Couldn't read the file."));
+    r.readAsDataURL(part);
+  });
+}
+
+class SongFolder {
+  /** The project whose folder is open (Bridge answered songOpen). */
+  openFor: string | null = null;
+  private openName = "";
+  private have = new Set<string>();
+  private seen = "";         // the song's frontiers at the last look
+  private written = "";      // ... when it was last written
+  private changedAt = 0;
+  private unsavedSince = 0;
+  private audioAt = 0;
+  private busy: Promise<void> = Promise.resolve();
+  private working = false;
+  private warned = false;
+
+  constructor(private bridge: BridgeClient, private now: () => OpenSong) {
+    setInterval(() => this.tick(), POLL_MS);
+    onAppClose(() => this.flush());
+  }
+
+  reveal(project: string) {
+    if (this.openFor === project) this.bridge.songReveal(project);
+  }
+
+  /** Writes the song now if it changed since the last write (the window is closing). */
+  flush(): Promise<void> {
+    return this.run(async () => {
+      const s = this.now();
+      if (s && this.openFor === s.project) await this.writeSong(s);
+    });
+  }
+
+  private run(f: () => Promise<void>): Promise<void> {
+    this.busy = this.busy.then(async () => {
+      this.working = true;
+      try { await f(); } catch (e) {
+        if (!this.warned) console.warn("song folder:", e);
+        this.warned = true;
+        this.openFor = null; // open again on the next look (Bridge restarted, folder gone)
+      } finally { this.working = false; }
+    });
+    return this.busy;
+  }
+
+  private tick() {
+    if (this.working) return;
+    const s = this.now();
+    if (!s || this.bridge.state !== "ready") { if (this.bridge.state !== "ready") this.openFor = null; return; }
+    const t = Date.now();
+    if (this.openFor !== s.project || this.openName !== s.name) {
+      void this.run(async () => {
+        const r = await this.bridge.songOpen(s.project, s.name);
+        if (this.openFor !== s.project) { this.seen = this.written = ""; this.audioAt = 0; }
+        this.openFor = s.project;
+        this.openName = s.name;
+        this.have = new Set(r.have);
+        this.warned = false;
+      });
+      return;
+    }
+    const key = JSON.stringify(s.doc.frontiers());
+    if (key !== this.seen) {
+      this.seen = key;
+      this.changedAt = t;
+      if (!this.unsavedSince) this.unsavedSince = t;
+    }
+    if (key !== this.written && (t - this.changedAt >= SETTLE_MS || t - this.unsavedSince >= MOST_MS)) {
+      void this.run(() => this.writeSong(s));
+      return;
+    }
+    if (t - this.audioAt >= AUDIO_EVERY_MS) {
+      this.audioAt = t;
+      void this.run(() => this.writeAudio(s));
+    }
+  }
+
+  private async writeSong(s: NonNullable<OpenSong>) {
+    const key = JSON.stringify(s.doc.frontiers());
+    if (key === this.written) return;
+    const bytes = new Blob([s.doc.export({ mode: "snapshot" }) as BlobPart]);
+    await this.put(s.project, "song", bytes);
+    this.written = key;
+    this.unsavedSince = 0;
+  }
+
+  /** Every sound the song uses that this Mac holds and the folder doesn't have yet. */
+  private async writeAudio(s: NonNullable<OpenSong>) {
+    const all = s.model.trackCopyNeeds(s.model.tracks().map((t) => t.id)).blobs.filter((h) => /^[0-9a-f]{64}$/.test(h));
+    for (const hash of all) {
+      if (this.have.has(hash) || this.openFor !== s.project) continue;
+      const file = await s.media.original(hash).catch(() => null);
+      if (!file) continue; // not on this Mac yet: the next look tries again
+      await this.put(s.project, "audio", file.blob, hash, file.name);
+      this.have.add(hash);
+    }
+  }
+
+  private async put(project: string, kind: "song" | "audio", blob: Blob, hash?: string, name?: string) {
+    const size = blob.size;
+    for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
+      const data = await base64(blob.slice(offset, offset + PIECE));
+      const r = await this.bridge.songWrite({ project, kind, hash, name, offset, size, data });
+      if (r.skipped) return;
+    }
+  }
+}

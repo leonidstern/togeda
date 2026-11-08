@@ -1,0 +1,84 @@
+// Songs in a folder, like a Pro Tools session (Togeda for Mac, rec 3 of the
+// offline-first plan, Leo 2026-11-08). The Togeda window keeps a copy of each
+// song it opens in ~/Music/Togeda/<Song name>/, so it shows in Finder and Time
+// Machine backs it up:
+//
+//   <Song name>.togeda   the song with its whole history (a Loro snapshot)
+//   Audio Files/         the song's audio as it came in, one file per sound
+//   Bounced Files/       where the window's exports offer to save
+//   Backups/             <Song name> <date time>.togeda, at most one per 5
+//                        minutes, the newest 10
+//
+// It's a copy: the window's browser storage stays the working copy and every
+// edit still goes to the server. Only the window's own connection may write
+// (Bridge::handleSongs); every name is cleaned (safeName) and every path stays
+// under the root.
+//
+// Which folder is which song is kept by project id in song-folders.json in
+// Bridge's data folder, so renaming the song renames its folder (and its
+// .togeda file) instead of starting a new one.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "Util.h"
+
+namespace bridge {
+
+constexpr size_t kSongChunk = 4u << 20;               // bytes per write message (base64 grows it by a third)
+constexpr uint64_t kMaxSongFile = 16ull << 30;        // larger files aren't written
+constexpr double kBackupEverySec = 5 * 60;
+constexpr size_t kBackupsKept = 10;
+
+// A file or folder name from a song's or a file's name: no / \ : or control
+// characters, no leading dots or spaces, no trailing dots or spaces, at most
+// 100 bytes (cut on a UTF-8 character boundary); `fallback` when nothing is left.
+std::string safeName(const std::string& name, const std::string& fallback);
+
+class SongFolders {
+public:
+    SongFolders(fs::path root, fs::path index);
+
+    // The song's folder, made the first time and renamed with the song (when
+    // the new name is free). Empty, with `error`, when it can't be made.
+    fs::path open(const std::string& project, const std::string& name, std::string& error);
+    // Hashes of the song's audio already in Audio Files (and still there).
+    std::vector<std::string> have(const std::string& project) const;
+    fs::path folder(const std::string& project) const;
+    const fs::path& root() const { return root_; }
+
+    // One piece of a file, in order: the song file ("song") or a sound
+    // ("audio", with its hash and file name). The last piece puts the file in
+    // place; `done` then. A sound already there is `skipped` (and done).
+    struct Chunk {
+        std::string project, kind, hash, name;
+        uint64_t offset = 0, size = 0;
+        std::vector<uint8_t> data;
+    };
+    bool write(const Chunk& c, bool& done, bool& skipped, std::string& error);
+
+    // Seconds since 1970; tests set their own clock.
+    std::function<double()> now;
+
+private:
+    struct Song {
+        std::string folder;                        // its folder's name under the root
+        std::string name;                          // the song's name (cleaned) when the folder was named
+        std::map<std::string, std::string> audio;  // hash -> file name in Audio Files
+        double lastBackup = 0;
+    };
+    void load();
+    void save() const;
+    fs::path songFile(const Song& s) const;
+    void backup(Song& s);
+    std::string freeFolderName(const std::string& want, const std::string& project) const;
+
+    fs::path root_, index_;
+    std::map<std::string, Song> songs_;  // by project id
+};
+
+}  // namespace bridge

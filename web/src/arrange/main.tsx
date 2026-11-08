@@ -68,6 +68,7 @@ import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { startSongFolder } from "./songFolder";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
@@ -7157,6 +7158,11 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
 collab = await mountCollab(collabHooks());
 invalidate();
 sweepExportFiles();
+// The Togeda window copies the open song to ~/Music/Togeda (./songFolder.ts); not a version or a review.
+startSongFolder(bridge, () => {
+  const name = collab?.info?.name;
+  return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, model, media };
+});
 
 // ---------- Another project in this page ----------
 // Opening a project from the browser panel's Projects swaps the project
