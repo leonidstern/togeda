@@ -35,6 +35,18 @@ import { QUIET } from "./undo";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import { WEB_ORIGIN } from "../app";
+import { localProjects, localSync } from "../localProjects";
+
+/** The project's name and role from the last time the api answered, for opening offline. */
+function keepInfo(project: string, name: string, role: string): void {
+  try { localStorage.setItem(`daw.info.${project}`, JSON.stringify({ name, role })); } catch { /* storage blocked */ }
+}
+function keptInfo(project: string): { name: string; role: z.output<typeof projectInfoReply>["role"] } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(`daw.info.${project}`) ?? "null") as { name?: unknown; role?: unknown } | null;
+    return v && typeof v.name === "string" && typeof v.role === "string" ? v as never : null;
+  } catch { return null; }
+}
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { keyLabel, matches } from "./keys";
@@ -872,8 +884,19 @@ export async function mountCollab(h: CollabHooks) {
   async function loadInfo() {
     infoAt = Date.now();
     clearTimeout(infoTimer);
+    // A song made on this computer has no server side yet (../localProjects.ts): its name comes from here.
+    const local = localProjects().find((p) => p.id === project);
+    if (local) {
+      c.info = { id: local.id, name: local.name, owner: "", role: "owner", me: null, people: [] };
+      document.title = `${local.name} · Togeda`;
+      h.roleKnown?.(true);
+      h.changed();
+      infoTimer = window.setTimeout(() => void loadInfo(), 30_000); // the real info once it's up
+      return;
+    }
     try {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
+      keepInfo(project, c.info.name, c.info.role);
       for (const p of c.info.people) names.set(p.id, p.name);
       document.title = `${c.info.name} · Togeda`;
       h.roleKnown?.(c.info.role === "owner" || c.info.role === "editor");
@@ -884,6 +907,12 @@ export async function mountCollab(h: CollabHooks) {
       if (status === 403) c.banner = { kind: "noaccess", text: "" };
       else if (status === 401 && !(await signedIn())) c.banner = { kind: "signin", text: "" };
       else if (status === 401 || status === 0 || status >= 500) {
+        // Offline: the name and role from the last visit, so the song still says what it is.
+        const kept = keptInfo(project);
+        if (kept && !c.info) {
+          c.info = { id: project, name: kept.name, owner: "", role: kept.role, me: null, people: [] };
+          document.title = `${kept.name} · Togeda`;
+        }
         c.banner = { kind: "retry", text: "" };
         infoTimer = window.setTimeout(() => void loadInfo(), Math.min(30_000, 2000 * 2 ** infoRetry++));
       }
@@ -923,7 +952,7 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Comments doc (CD-18) ----------
 
   // It has no presence: whether anyone else is here comes from the project's socket.
-  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone() }, {});
+  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone(), local: localSync(project, false) }, {});
   cmap = comments.doc.getMap("comments");
   model.timeComments = () => {
     const out: { id: string; s: number; track: string | null }[] = [];
