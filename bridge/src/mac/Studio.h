@@ -6,6 +6,23 @@
 
 #import <AppKit/AppKit.h>
 
+@class WKWebView, WKWebsiteDataStore;
+
+// Test mode (TestControl.mm: local builds started with DAW_TEST_CONTROL): what
+// the test driver changes in the window. nil in every other run.
+@interface TBStudioTest : NSObject
+@property(copy) NSArray<NSString*>* scripts;   // run at document start after Togeda's own (page.addInitScript)
+@property int bridgePort;                      // the page's Bridge port, when not 47800
+@property(strong) WKWebsiteDataStore* store;   // this run's storage, not the person's
+@property(copy) NSString* downloads;           // exports land here without a save sheet
+// Every page message goes here first; YES = handled (stubs: sign-in, updates).
+@property(copy) BOOL (^message)(NSDictionary* msg, void (^reply)(NSDictionary* r));
+// The page's file input asks for files: the driver answers (page "filechooser").
+@property(copy) void (^openPanel)(BOOL multiple, BOOL dirs, void (^done)(NSArray<NSURL*>* urls));
+@property(copy) void (^downloaded)(NSString* path);
+@end
+extern TBStudioTest* gStudioTest;
+
 @protocol TBStudioHost <NSObject>
 - (void)studioCheckForUpdates;
 - (void)studioInstallUpdate;
@@ -24,6 +41,10 @@
 - (instancetype)initWithURL:(NSURL*)url pairingId:(NSString*)pid token:(NSString*)token host:(id<TBStudioHost>)host;
 - (void)show;
 @property(readonly) BOOL open;
+@property(readonly) NSWindow* window;    // nil until shown (tests)
+@property(readonly) WKWebView* webView;  // nil until shown (tests)
+// Test mode: the user scripts again, with gStudioTest.scripts (next load).
+- (void)reloadScripts;
 @property(readonly) BOOL key;  // the Togeda window is the key window
 // Every edit on disk (the page's flush), then done; at most a few seconds.
 - (void)flushThen:(void (^)(void))done;

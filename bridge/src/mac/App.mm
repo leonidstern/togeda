@@ -19,6 +19,8 @@
 #include <memory>
 
 #include "AppServer.h"
+#include "Host.h"
+#import <WebKit/WebKit.h>
 #include "Bridge.h"
 #include "ClapHost.h"
 #include "Front.h"
@@ -26,6 +28,7 @@
 #include "Scan.h"
 #include "Vst3Host.h"
 #import "Studio.h"
+#import "TestControl.h"
 #import "WebUpdate.h"
 #import "AppBasics.h"
 
@@ -499,6 +502,21 @@ static CGFloat panelHeight(CGFloat top) {
     o.dataDir = fs::path(support.path.UTF8String) / "DAW Bridge";
     if (const char* d = getenv("DAW_BRIDGE_DATA")) o.dataDir = d;  // snapshots: a made-up Mac's pairings and folders
     if (const char* extra = getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
+    // Test mode (TestControl.h): this run's own ports and data, beside the person's own Togeda.
+    const bool test = tbTestMode();
+    int appPort = kAppPort;
+    if (test) {
+        auto env = [](const char* k) { const char* v = getenv(k); return v ? std::string(v) : std::string(); };
+        if (!env("DAW_BRIDGE_DATA").empty()) o.dataDir = env("DAW_BRIDGE_DATA");
+        if (!env("DAW_BRIDGE_PORT").empty()) o.port = std::stoi(env("DAW_BRIDGE_PORT"));
+        if (!env("DAW_APP_PORT").empty()) appPort = std::stoi(env("DAW_APP_PORT"));
+        o.fixedCode = env("DAW_BRIDGE_CODE");
+        gStudioTest = [TBStudioTest new];
+        gStudioTest.bridgePort = o.port;
+        if (@available(macOS 14.0, *)) gStudioTest.store = [WKWebsiteDataStore dataStoreForIdentifier:[NSUUID UUID]];
+        else gStudioTest.store = WKWebsiteDataStore.nonPersistentDataStore;
+        if (!env("DAW_TEST_DOWNLOADS").empty()) gStudioTest.downloads = ns(env("DAW_TEST_DOWNLOADS"));
+    }
     _loginLaunch = [self launchedAtLogin];
 
     // The Togeda window's page: the web build in Resources/web (CI puts it
@@ -514,12 +532,13 @@ static CGFloat panelHeight(CGFloat top) {
         web = [_webUpdater bestRoot];
     }
     if (!snapshot) {
-        _appServer = std::make_unique<AppServer>(fs::path(web.UTF8String));
+        _appServer = std::make_unique<AppServer>(fs::path(web.UTF8String), appPort);
         if (_appServer->start()) {
             o.appOrigin = _appServer->origin();
             // The window's songs, like Pro Tools sessions (core/SongFolders.h).
             NSURL* music = [NSFileManager.defaultManager URLsForDirectory:NSMusicDirectory inDomains:NSUserDomainMask].firstObject;
             if (music) o.songsDir = fs::path(music.path.UTF8String) / "Togeda";
+            if (const char* songs = getenv("DAW_BRIDGE_SONGS"); songs && test) o.songsDir = songs;
             // The native engine plays through the Mac's output; DAW_BRIDGE_NATIVE_OUT=null for a silent clock.
             if (const char* out = getenv("DAW_BRIDGE_NATIVE_OUT")) o.nativeNullOut = strcmp(out, "null") == 0;
         } else {
@@ -542,9 +561,12 @@ static CGFloat panelHeight(CGFloat top) {
     // A song file opened with no Togeda window to tell: open the window; its page asks for it.
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
     _bridge = std::make_unique<Bridge>(o, p);
-    _bridge->addHost(makeAuHost());
-    _bridge->addHost(makeVst3Host(o.dataDir, {}));
-    _bridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    // A test run lists only the formats it asks for ("test": the built-in Test Gain and Test Delay).
+    const std::string formats = test && getenv("DAW_BRIDGE_FORMATS") ? getenv("DAW_BRIDGE_FORMATS") : "au,vst3,clap";
+    if (formats.find("au") != std::string::npos) _bridge->addHost(makeAuHost());
+    if (formats.find("vst3") != std::string::npos) _bridge->addHost(makeVst3Host(o.dataDir, {}));
+    if (formats.find("clap") != std::string::npos) _bridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    if (formats.find("test") != std::string::npos) _bridge->addHost(makeTestHost());
     _bridge->setMidi(makeSystemMidi());
     gPluginWindowsInFront = _bridge->pluginWindowsInFront();
 
@@ -571,6 +593,11 @@ static CGFloat panelHeight(CGFloat top) {
         }
     }
     [self offerPendingOpens];  // song files that opened the app
+    if (test && _studio) {
+        tbStartTestControl(atoi(getenv("DAW_TEST_CONTROL")), _studio, self);
+        [_studio show];
+        return;  // no first-run window, no Bridge intro in a test run
+    }
 
     [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) { [weakSelf refresh]; }];
     [self refresh];
@@ -834,7 +861,8 @@ static CGFloat panelHeight(CGFloat top) {
     NSString* cmd = item.representedObject;
     if (_studio.key && !_pageEditing) return [_studio runCommand:cmd];
     NSDictionary* sel = @{@"undo" : @"undo:", @"redo" : @"redo:", @"cut" : @"cut:", @"copy" : @"copy:", @"paste" : @"paste:", @"select-all" : @"selectAll:"};
-    [NSApp sendAction:NSSelectorFromString(sel[cmd]) to:nil from:item];
+    // No key window (a test run's app in the back): the Togeda window's page is the one typing.
+    [NSApp sendAction:NSSelectorFromString(sel[cmd]) to:NSApp.keyWindow ? nil : (id)_studio.webView from:item];
 }
 
 - (void)studioMenus:(NSArray*)menus {
