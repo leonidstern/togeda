@@ -28,6 +28,7 @@
 #include "Scan.h"
 #include "Vst3Host.h"
 #import "Studio.h"
+#import "WebUpdate.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -403,6 +404,8 @@ static CGFloat panelHeight(CGFloat top) {
     std::unique_ptr<Bridge> _bridge;
     std::unique_ptr<AppServer> _appServer;  // the Togeda window's page
     TBStudio* _studio;                      // nil when this build has no web app inside
+    TBWebUpdater* _webUpdater;              // newer Togeda from studio.togeda.app (WebUpdate.h)
+    NSString* _webPending;                  // a downloaded build waiting for the window's Restart
     BOOL _loginLaunch;
     NSString* _songFolder;  // the song open in the Togeda window (SongFolders.h), nil when none
     NSWindow* _window;
@@ -480,6 +483,14 @@ static CGFloat panelHeight(CGFloat top) {
     // there), or DAW_BRIDGE_WEB_DIR for a local build.
     const char* webDir = getenv("DAW_BRIDGE_WEB_DIR");
     NSString* web = webDir ? @(webDir) : [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"web"];
+    // A newer download beats the app's own copy (WebUpdate.h); not for a local web folder.
+    if (!snapshot && !webDir && [NSFileManager.defaultManager fileExistsAtPath:web]) {
+        const char* source = getenv("DAW_BRIDGE_WEB_SOURCE");
+        _webUpdater = [[TBWebUpdater alloc] initWithBundled:web
+                                                      store:ns((o.dataDir / "Web").string())
+                                                     source:[NSURL URLWithString:source ? @(source) : @"https://studio.togeda.app/"]];
+        web = [_webUpdater bestRoot];
+    }
     if (!snapshot) {
         _appServer = std::make_unique<AppServer>(fs::path(web.UTF8String));
         if (_appServer->start()) {
@@ -523,6 +534,12 @@ static CGFloat panelHeight(CGFloat top) {
                                       pairingId:ns(pid)
                                           token:ns(token)
                                            host:self];
+        if (_webUpdater) {
+            __weak AppDelegate* weakSelf = self;
+            _webUpdater.onReady = ^(NSString* root, NSString*) { [weakSelf webReady:root]; };
+            [_webUpdater startWithServing:web];
+            [_webUpdater serving:web];  // older downloads go
+        }
     }
 
     // A plug-in window makes this a regular app while it's open (see the top).
@@ -578,12 +595,35 @@ static CGFloat panelHeight(CGFloat top) {
     if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular)
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     [_studio show];
+    [_webUpdater checkNow];
 }
 
 - (void)studioDidClose { [self relaxDock]; }
-- (void)studioCheckForUpdates { [_updater checkForUpdates:nil]; }
-- (void)studioInstallUpdate { [self installNow]; }
-- (NSString*)studioPendingUpdate { return _installUpdate ? ns(_updateVersion) : nil; }
+- (void)studioCheckForUpdates {
+    [_updater checkForUpdates:nil];
+    [_webUpdater checkNow];
+}
+// Restart in the update bar: an app update restarts the app; a newer Togeda only reloads the window.
+- (void)studioInstallUpdate {
+    if (_installUpdate) return [self installNow];
+    if (!_webPending) return;
+    [self useWeb:_webPending];
+    [_studio reloadPage];
+}
+- (NSString*)studioPendingUpdate { return _installUpdate ? ns(_updateVersion) : _webPending ? @"Togeda" : nil; }
+
+// A newer Togeda is downloaded: used at once with the window closed, else after the bar's Restart.
+- (void)webReady:(NSString*)root {
+    if (!_studio.open) return [self useWeb:root];
+    _webPending = root;
+    [_studio updateReady:@"Togeda"];
+}
+
+- (void)useWeb:(NSString*)root {
+    _webPending = nil;
+    if (_appServer) _appServer->setRoot(fs::path(root.UTF8String));
+    [_webUpdater serving:root];
+}
 - (NSString*)studioSongFolder { return _songFolder; }
 
 // ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------

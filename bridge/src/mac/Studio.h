@@ -24,6 +24,8 @@
 @property(readonly) BOOL key;  // the Togeda window is the key window
 // Every edit on disk (the page's flush), then done; at most a few seconds.
 - (void)flushThen:(void (^)(void))done;
+// Loads the page again (a newer Togeda is being served).
+- (void)reloadPage;
 // Tells the page that an update is downloaded (its bar shows Restart).
 - (void)updateReady:(NSString*)version;
 @end

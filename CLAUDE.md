@@ -349,6 +349,10 @@ follow, add one line here in the same PR.
   copies the open song to ~/Music/Togeda/<Song name>/ (.togeda with history,
   Audio Files, Bounced Files, Backups: newest 10, one per 5 min); a copy only,
   browser storage stays the working copy and the server the backup.
+  The window's Togeda follows studio.togeda.app without an app release: the
+  app downloads each new web build (`/app-files.json`, checked by SHA-256)
+  and the bar's Restart reloads the window on it (Leo 2026-11-08, "do next
+  things").
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). A native engine in Togeda Bridge
   (Mac playback first, behind a switch, browser engine stays the default) is
