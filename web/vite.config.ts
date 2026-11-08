@@ -80,11 +80,14 @@ const offlinePlugin: Plugin = {
 // of the build with its size and SHA-256, so the app downloads only what
 // changed and checks each file. `time` orders builds (the app's own copy
 // against a downloaded one). Written last, once the public files are there.
+let appFilesOut = new URL("dist/", import.meta.url).pathname;
 const appFilesPlugin: Plugin = {
   name: "app-files",
   apply: "build",
+  // Wherever this build writes (`vite build --outDir …` too).
+  configResolved(c) { appFilesOut = `${c.build.outDir.startsWith("/") ? c.build.outDir : `${c.root}/${c.build.outDir}`}/`; },
   closeBundle() {
-    const out = new URL("dist/", import.meta.url).pathname;
+    const out = appFilesOut;
     const files: { p: string; n: number; h: string }[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(out + dir)) {

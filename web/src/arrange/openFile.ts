@@ -4,7 +4,8 @@
 // Open With, File > Open…, the Dock icon) and the page opens them:
 //
 // - A .togeda (./songFile.ts) of a song this computer has, or one you can
-//   open online, opens that song.
+//   open online, opens that song and offers to bring in the edits the file
+//   has that the song doesn't (./songMerge.ts).
 // - Any other .togeda (copied from another Mac, from a backup) becomes a new
 //   song on this computer with its whole history, its comments and its
 //   plug-in settings (../localProjects.ts: online only when shared; the
@@ -22,10 +23,26 @@ import { getKept, putKept } from "../kept";
 import { storeFxState } from "./fxstates";
 import { addLocalProject, isLocalProject } from "../localProjects";
 import type { BridgeClient } from "./bridge/client";
-import { readSongFile } from "./songFile";
+import { readSongFile, type SongParts } from "./songFile";
 
-/** `import`: a DAWproject through the importer; `togeda`: the song is in place, its sounds and plug-in settings follow. */
-type Pending = { token: string; kind: "togeda" | "import"; name: string; audio: string[]; plugins?: string[] };
+/**
+ * `import`: a DAWproject through the importer; `togeda`: the song is in
+ * place, its sounds and plug-in settings follow; `merge`: a song this
+ * computer has, the file's edits offered once it's open.
+ */
+type Pending = { token: string; kind: "togeda" | "import" | "merge"; name: string; audio: string[]; plugins?: string[] };
+
+/** A .togeda as Bridge offered it, for bringing its edits in (./songMerge.ts). */
+export type Offer = { token: string; name: string; audio: string[] };
+
+/** A .togeda as a separate new song on this computer, with its history, comments and sounds. */
+export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) => void): Promise<void> {
+  const p = addLocalProject(song.name ?? f.name);
+  await seed(`daw-${p.id}`, song.song);
+  if (song.comments) await seed(`daw-${p.id}-comments`, song.comments);
+  await putKept(`open:${p.id}`, { token: f.token, kind: "togeda", name: f.name, audio: f.audio, plugins: [...song.plugins.keys()] } satisfies Pending);
+  go(p.id);
+}
 
 /** This computer has the song's doc (the window opened it before). */
 async function haveHere(id: string): Promise<boolean> {
@@ -60,7 +77,8 @@ async function seed(store: string, snapshot: Uint8Array): Promise<void> {
  * Opens what Togeda Bridge offers. `go` opens a song in this page; `say`
  * tells the person (a toast).
  */
-export async function takeOpens(bridge: BridgeClient, go: (id: string) => void, say: (text: string) => void): Promise<void> {
+export async function takeOpens(bridge: BridgeClient, current: string, go: (id: string) => void, say: (text: string) => void,
+  merge: (song: SongParts, f: Offer) => Promise<unknown>): Promise<void> {
   const files = await bridge.opens().catch(() => []);
   for (const f of files) {
     try {
@@ -74,17 +92,17 @@ export async function takeOpens(bridge: BridgeClient, go: (id: string) => void, 
       // Its plug-in settings on this computer whichever song it opens (./fxstates.ts reads them from here first).
       for (const [hash, b64] of song.plugins) await putKept(`fx:${hash}`, b64);
       const id = f.project || song.project;
-      if (id && (await haveHere(id))) { go(id); continue; }
-      if (id && navigator.onLine) {
-        const online = await api(`/v1/projects/${id}`).then(() => true, () => false);
-        if (online) { go(id); continue; }
+      const offer: Offer = { token: f.token, name: f.name, audio: f.audio.map((a) => a.name) };
+      // A song this computer has, or one you can open online: that song, and the file's new edits offered.
+      const known = !!id && ((await haveHere(id)) || (navigator.onLine && (await api(`/v1/projects/${id}`).then(() => true, () => false))));
+      if (id && known) {
+        if (id === current) { await merge(song, offer); continue; }
+        await putKept(`open:${id}`, { ...offer, kind: "merge" } satisfies Pending);
+        go(id);
+        continue;
       }
       // From another computer: a new song here with its history, comments and sounds.
-      const p = addLocalProject(song.name ?? f.name);
-      await seed(`daw-${p.id}`, song.song);
-      if (song.comments) await seed(`daw-${p.id}-comments`, song.comments);
-      await putKept(`open:${p.id}`, { token: f.token, kind: "togeda", name: f.name, audio: f.audio.map((a) => a.name), plugins: [...song.plugins.keys()] } satisfies Pending);
-      go(p.id);
+      await openAsNewSong(song, offer, go);
     } catch (e) {
       say(`Couldn't open “${f.name}”: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -98,12 +116,17 @@ export async function takeOpens(bridge: BridgeClient, go: (id: string) => void, 
 export async function runPendingOpen(project: string, bridge: BridgeClient, steps: {
   importProject: (file: File) => Promise<void>;
   importAudio: (file: File) => Promise<unknown>;
+  merge: (song: SongParts, f: Offer) => Promise<unknown>;
   say: (text: string) => void;
 }): Promise<void> {
   const p = await getKept<Pending>(`open:${project}`);
   if (!p) return;
   await putKept(`open:${project}`, null);
   try {
+    if (p.kind === "merge") {
+      await steps.merge(await readSongFile(await bridge.openRead(p.token)), { token: p.token, name: p.name, audio: p.audio });
+      return;
+    }
     if (p.kind === "import") {
       await steps.importProject(new File([await bridge.openRead(p.token) as BlobPart], `${p.name}.dawproject`));
       return;

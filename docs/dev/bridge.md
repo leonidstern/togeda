@@ -115,7 +115,19 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   (`opens`, pushed `opensWaiting`) and reads the file and, for a `.togeda`,
   the files directly in the `Audio Files` beside it in pieces (`openRead`),
   nothing else. A `.togeda` of a song this Mac has or can open online opens
-  it; any other becomes a new local song (its docs seeded into IndexedDB with
+  it and offers the file's new edits (`web/src/arrange/songMerge.ts`: counted
+  by op per author from the version vectors; a version "Before bringing in
+  <file>" first, since imported edits can't be an Undo step; the docs import
+  the file's song and comments and `adoptPeers` sends its authors' edits like
+  this browser's other tabs'). A song still only here takes any file's edits
+  (they go up at Share and the relay binds the unknown peers then). An online
+  song takes only edits whose peers the server already binds to this person
+  (`GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
+  refuses another account's peers (`bad_peer`, and the song could never sync
+  past them) and would bind a never-sent peer to this account for good, so
+  its real author is refused later; such a file opens as a new song instead.
+  `web/scripts/song-merge-e2e.mjs` (local-tests). Any other `.togeda`
+  becomes a new local song (its docs seeded into IndexedDB with
   the authors' peers as retired peers, so all of them go up when it's
   shared; plug-in settings into `kept` and, through `storeFxState`, the
   outbox). A `.dawproject` becomes a new local song through the importer.

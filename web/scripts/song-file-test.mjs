@@ -1,7 +1,9 @@
 // The song folder's .togeda (web/src/arrange/songFile.ts): one file with the
 // song and its history, the comments and every plug-in setting the song
 // uses; it reads back exactly; a first-version bare snapshot still reads; a
-// newer format is refused with a reason.
+// newer format is refused with a reason. Bringing a file's edits into a song
+// this computer has (web/src/arrange/songMerge.ts): what the file has that the
+// song doesn't, by author; importing it loses nothing on either side.
 // Usage (from web/): node scripts/song-file-test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -72,6 +74,26 @@ await test("a newer format says to update Togeda", async () => {
   const song = doc.export({ mode: "snapshot" });
   const newer = zip([{ name: "togeda.json", data: new Blob([info]), crc: crc32(info) }, { name: "song.loro", data: new Blob([song]), crc: crc32(song) }]);
   await assert.rejects(readSongFile(new Uint8Array(await newer.arrayBuffer())), /newer Togeda/);
+});
+
+const { newEdits } = await vite.ssrLoadModule("/src/arrange/songMerge.ts");
+
+await test("a file's new edits are counted by author; the same song has none", async () => {
+  const here = new LoroDoc(); here.import(doc.export({ mode: "snapshot" }));
+  assert.equal(newEdits(here.oplogVersion(), doc.export({ mode: "snapshot" })).total, 0);
+  // Elsewhere (another peer), two separate changes; here, one of its own at the same time.
+  const there = new LoroDoc(); there.import(doc.export({ mode: "snapshot" })); there.setPeerId(77n);
+  there.getMap("meta").set("bpm", 98); there.commit();
+  there.getMap("meta").set("notes", "from the other Mac"); there.commit();
+  here.setPeerId(55n); here.getMap("meta").set("sig", [3, 4]); here.commit();
+  const n = newEdits(here.oplogVersion(), there.export({ mode: "snapshot" }));
+  assert.equal(n.total, 2);
+  assert.deepEqual([...n.byPeer], [["77", 2]]);
+  // Brought in, both sides stay: the other Mac's tempo and notes, and this one's signature.
+  here.import(there.export({ mode: "snapshot" }));
+  const meta = here.getMap("meta").toJSON();
+  assert.equal(meta.bpm, 98); assert.equal(meta.notes, "from the other Mac"); assert.deepEqual(meta.sig, [3, 4]);
+  assert.equal(newEdits(here.oplogVersion(), there.export({ mode: "snapshot" })).total, 0);
 });
 
 await vite.close();

@@ -371,7 +371,10 @@ follow, add one line here in the same PR.
   import only"): nothing in the folder is a DAWproject. Double-click, Dock
   drop or File › Open… (Cmd+O) opens a .togeda (the song itself, or a new
   local song with its history from another Mac) and imports a .dawproject
-  as a new local song.
+  as a new local song. A .togeda of a song this Mac has offers its new edits
+  (Leo 2026-11-08, "do 1-4" item 4): Bring In saves a version first and
+  merges the histories; an online song only takes the person's own peers'
+  edits (CD-55), anything else opens as a separate song.
   The window's Togeda follows studio.togeda.app without an app release: the
   app downloads each new web build (`/app-files.json`, checked by SHA-256)
   and the bar's Restart reloads the window on it (Leo 2026-11-08, "do next

@@ -614,6 +614,10 @@ export async function mountCollab(h: CollabHooks) {
       h.changed();
     },
     saveVersion: () => void saveVersion(),
+    /** Save Version with a name given (bringing in a .togeda's edits saves one first: ./songMerge.ts). */
+    saveNamedVersion: (name: string) => saveVersion(name),
+    /** The comments doc's client, once open (./songMerge.ts brings a .togeda's comments into it). */
+    commentsClient: () => comments,
     renameVersion: (id: string) => void renameVersion(id),
     deleteVersion: (id: string) => void deleteVersion(id),
     restore: (id: string) => void restore(id),
@@ -1082,8 +1086,8 @@ export async function mountCollab(h: CollabHooks) {
   // Save Version marks the song exactly as it is here and now (its version
   // vector and time), so it means the same when it goes up later with no
   // network now (Leo 2026-11-08, plan item 11 pick 1).
-  async function saveVersion() {
-    const name = await askText({ title: "Save Version", label: "Version name", ok: "Save" });
+  async function saveVersion(given?: string) {
+    const name = given ?? await askText({ title: "Save Version", label: "Version name", ok: "Save" });
     if (!name) return;
     sync.doc.commit();
     await settle();

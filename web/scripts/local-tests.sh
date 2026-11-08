@@ -333,6 +333,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   api_up || true
   run_e2e solo-sync-e2e
   run_e2e offline-history-e2e
+  run_e2e song-merge-e2e
   run_e2e offline-project-e2e
   run_e2e browser-e2e
   # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed
