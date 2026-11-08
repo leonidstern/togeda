@@ -296,7 +296,8 @@ int main() {
         const auto ref = daw::media::renderClip(inter.data(), std::size_t(kWarpFrames), 2, kRate, r.map, r.settings);
         w.play(0);
         // Played in real time for half a second (the workers stay ahead of it).
-        constexpr int kHalf = kRate / 2;
+        // Whole 128-frame blocks: 24000 isn't one, and the last block wrote past `got`.
+        constexpr int kHalf = kRate / 2 / 128 * 128;
         std::vector<float> got(std::size_t(kHalf) * 2);
         const auto t0 = std::chrono::steady_clock::now();
         for (int at = 0; at < kHalf; at += 128) {
