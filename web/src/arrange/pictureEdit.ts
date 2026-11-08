@@ -17,7 +17,6 @@ import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nomin
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, PictureTrack, type Overlay } from "./video";
 import { compareCuts, findFlash, unchanged, type Comparison } from "./conform";
-import { keyLabel } from "./keys";
 import { C } from "../palette";
 
 export type PictureDeps = {
@@ -41,6 +40,8 @@ export type PictureDeps = {
   importGuide: (file: File, tick: number) => Promise<string | null>;
   /** A comment at the frame shown (the picture window's Add Comment Here), and whether this person may comment. */
   commentHere: () => void; canComment: () => boolean;
+  /** A command's key in the chosen key set, as menus write it. */
+  keyOf: (id: string) => string | undefined;
   /** In the Togeda window on a Mac: its web view can't pop the picture out or keep it on top (no window.open there). */
   inApp: boolean;
 };
@@ -464,11 +465,11 @@ export function createPictureEdit(d: PictureDeps) {
     const p = setupParts();
     const by = (id: string) => [...p.place, ...p.timecode, ...p.rest].find((e) => e !== "-" && e.id === id)!;
     return [
-      { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: keyLabel("Alt+V"), run: () => toggleWindow() },
+      { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: d.keyOf("picture-window"), run: () => toggleWindow() },
       { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
       "-",
-      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: keyLabel("Alt+Shift+."), run: () => goToCut(1) },
-      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: keyLabel("Alt+Shift+,"), run: () => goToCut(-1) },
+      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: d.keyOf("cut-next"), run: () => goToCut(1) },
+      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: d.keyOf("cut-prev"), run: () => goToCut(-1) },
       "-",
       cutMenu(), by("pic-compare"), by("pic-spot"), by("pic-lock"),
       "-",

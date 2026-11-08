@@ -129,16 +129,8 @@ export type MenuEntry = "-"
       /** It changes the song: left out for someone who can only view or comment, greyed out while editing is paused. */
       edit?: boolean }
   | { id: string; label: string; items: MenuEntry[] };
-/** A menu as drawn: no separator first, last or next to another (Mac menus never show one there), in submenus too. */
-export function tidy(items: MenuEntry[]): MenuEntry[] {
-  const out: MenuEntry[] = [];
-  for (const e of items) {
-    if (e === "-") { if (out.length && out[out.length - 1] !== "-") out.push(e); continue; }
-    out.push("items" in e ? { ...e, items: tidy(e.items) } : e);
-  }
-  while (out[out.length - 1] === "-") out.pop();
-  return out;
-}
+/** A menu as drawn: no separator first, last or next to another (../menuRules.ts). */
+export { tidy } from "../menuRules";
 export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: boolean; /** What the menu is for, for screen readers ("Track Bass"). */ label?: string }; // keyboard: opened with Shift+F10 or the Menu key
 
 export type Ctx = {

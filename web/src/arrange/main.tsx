@@ -105,6 +105,7 @@ import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject } from "../localProjects";
 import { setBusy, setMenus, type AppMenu, type AppMenuItem } from "../app";
 import { lifted } from "./ui/ctx";
+import { menuProblems, tidy } from "./menuRules";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -308,7 +309,7 @@ function newPic() {
 }
 let pic = newPic();
 const newPicEdit = () => createPictureEdit({
-  commentHere: () => collab?.commentAt(heardTick()), canComment: () => !!collab?.canComment(), inApp,
+  commentHere: () => collab?.commentAt(heardTick()), canComment: () => !!collab?.canComment(), inApp, keyOf: (id) => keyOfId(id),
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
@@ -5845,6 +5846,26 @@ let keyMenuAt = -1e9; // a menu opened from the keyboard: the browser's contextm
 function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false, label?: string) {
   if (keyboard) keyMenuAt = performance.now();
   st.menu = { x, y, items: forRole(items), keyboard, label }; ui.bump();
+  // A dev build checks each menu as it opens (./menuRules.ts): keys from the key set, no choice-naming labels.
+  if (import.meta.env.DEV) { const p = menuProblems(items, menuRuleDeps()); if (p.length) console.warn(`Menu rules:\n${p.join("\n")}`); }
+}
+const menuRuleDeps = () => ({ keyOf: keyOfId, isCommand: (id: string) => commands.some((c) => c.id === id), commandLabel: (id: string) => commands.find((c) => c.id === id)?.label });
+/** Tests (menus-e2e): every right-click menu as it would open now, and what breaks the rules across them (one label per id). */
+function menuReport() {
+  const clip = scene.clips.find((c) => c.editable);
+  const track = st.selectedTrack ?? model.tracks()[0]?.id ?? null;
+  const menus: Record<string, MenuEntry[]> = {
+    ...(track ? { track: trackMenu(track) } : {}),
+    ...(model.returns()[0] ? { return: trackMenu(model.returns()[0].id) } : {}),
+    ruler: rulerMenu(playheadTick()),
+    lane: canvasMenu({ area: "lane", tick: playheadTick(), row: null, clip: null, part: null }),
+    ...(clip ? { clip: canvasMenu({ area: "lane", tick: clip.s, row: clip.row, clip, part: "body" }) } : {}),
+    ...(model.video() ? { picture: picEdit.menu(), "picture-window": picEdit.windowItems() } : {}),
+  };
+  const labels = new Map<string, string>(), deps = { ...menuRuleDeps(), labels };
+  const problems = Object.entries(menus).flatMap(([k, m]) => menuProblems(m, deps).map((p) => `${k}: ${p}`));
+  const count = (m: MenuEntry[]) => tidy(m).filter((e) => e !== "-").length;
+  return { counts: Object.fromEntries(Object.entries(menus).map(([k, m]) => [k, count(forRole(m))])), problems };
 }
 /** Someone who can never edit here: a viewer, a commenter, a reviewer, an old version open. */
 const viewOnly = () => !!REVIEW || !!version || sync.role() >= 2;
@@ -5865,12 +5886,12 @@ function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A command's first key as menus write it, "" without one. */
 const keyOfId = (id: string) => { const k = commands.find((x) => x.id === id)?.keys[0]; return k ? keyLabel(k) : undefined; };
 /** A menu entry for a command, with its shortcut. */
-function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean; keys?: string; swatch?: string } = {}): MenuEntry {
+function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean; keys?: string; swatch?: string; hint?: string } = {}): MenuEntry {
   const c = commands.find((x) => x.id === id)!;
   const checked = c.checked?.();
   return {
     id, label: over.label ?? menuLabel(c), keys: over.keys ?? (c.keys[0] ? keyLabel(c.keys[0]) : undefined), run: over.run ?? c.run,
-    ...(over.swatch ? { swatch: over.swatch } : {}),
+    ...(over.swatch ? { swatch: over.swatch } : {}), ...(over.hint ? { hint: over.hint } : {}),
     disabled: over.disabled ?? (c.enabled ? !c.enabled() : false), edit: !c.viewer,
     ...(checked !== undefined ? { checked } : {}),
   };
@@ -6089,7 +6110,7 @@ function fxMenu(sel: string, track: string, unit: string, o: { configure?: (() =
     ...(rack || s!.rack ? [{ id: "fx-ungroup", label: "Ungroup Plug-ins", keys: keyOfId("ungroup-fx"), disabled: ro,
       run: () => { st.selectedTrack = sel; st.fx = true; ungroupFx(unit); } }] : []),
     "-",
-    { id: "fx-delete", label: rack ? `Delete ${name} and Its Plug-ins` : `Delete ${name}`, keys: rack ? undefined : keyLabel("Delete"), danger: true, disabled: ro,
+    { id: "fx-delete", label: rack ? `Delete ${name} and Its Plug-ins` : `Delete ${name}`, keys: rack ? undefined : keyOfId("delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
 }
@@ -6125,11 +6146,12 @@ function trackMenu(id: string): MenuEntry[] {
   const showFx: MenuEntry = { id: "plugins", label: "Show in Track View", run: () => ctx.act.openFx(id) };
   const state: MenuEntry[] = [
     cmd("mute"), cmd("solo"),
-    ...(t.vca ? [] : [cmd("solo-safe", { keys: `${isMac ? "⌘" : "Ctrl"}-click S` }), cmd("make-inactive")]),
+    // Solo Safe's click on S is a mouse gesture, not a key: it's a hint beside the name, not in the key column.
+    ...(t.vca ? [] : [cmd("solo-safe", { hint: `${isMac ? "⌘" : "Ctrl+"}click S` }), cmd("make-inactive")]),
     ...(t.group || t.vca || t.kind === "return" ? [] : [cmd("protect-track")]),
     ...(RECORDING && t.kind === "audio" && !t.group && !t.vca ? [{ id: "arm", label: "Record Enable", checked: st.armed === id, edit: true, disabled: rec.on, run: () => ctx.act.arm(id) }] : []),
   ];
-  const deleteOne: MenuEntry = { id: "delete-track", label: "", keys: keyOfId("delete-track"), danger: true, edit: true, run: () => deleteTracks([id]) };
+  const deleteOne: MenuEntry = { id: "delete-here", label: "", keys: keyOfId("delete-track"), danger: true, edit: true, run: () => deleteTracks([id]) };
   if (t.kind === "return") return [
     cmd("rename-track"),
     "-",
@@ -6195,7 +6217,7 @@ function trackMenu(id: string): MenuEntry[] {
       { id: "fold-group", label: st.closedGroups.has(id) ? "Open Group" : "Close Group", run: () => ctx.act.foldGroup(id) },
       { id: "ungroup", label: "Ungroup Tracks", keys: keyOfId("ungroup-fx"), edit: true, run: () => { st.selectedTrack = id; ungroupSelected(); } },
     ] : [
-      { id: "group-tracks", label: selectedTracks().length > 1 && selectedTracks().includes(id) ? `Group ${selectedTracks().length} Tracks` : "Group Tracks",
+      { id: "group-fx", label: selectedTracks().length > 1 && selectedTracks().includes(id) ? `Group ${selectedTracks().length} Tracks` : "Group Tracks",
         keys: keyOfId("group-fx"), edit: true, run: () => { if (!selectedTracks().includes(id)) selectTrack(id); groupSelectedTracks(); } },
       ...(t.parent ? [{ id: "out-of-group", label: "Move Out of Group", edit: true, run: () => model.moveIntoGroup(id, null) }] : []),
     ]),
@@ -6204,7 +6226,7 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
     ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),
-    { id: "hide-track", label: `Hide${many}`, run: () => hideTracks(sel, true) },
+    { id: "hide-here", label: `Hide${many}`, run: () => hideTracks(sel, true) },
     { ...deleteOne, label: sel.length > 1 ? `Delete ${sel.length} Tracks` : t.group ? "Delete Group and Its Tracks" : "Delete Track", run: () => deleteTracks(sel) },
   ];
 }
@@ -7544,6 +7566,7 @@ function browserMenus(): MenuEntry[] {
   revealTrack: (id: string) => reveal(id, null),
   /** Tests: the toolbar's More menu tree in a browser (the menu bar's menus). */
   menuTree: () => browserMenus(),
+  menus: () => menuReport(),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => { const c = commands.find((x) => x.id === id); if (c) { cmdFrom = "panel"; c.run(); } },
   rulerH: RULER_H,
