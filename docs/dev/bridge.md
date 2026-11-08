@@ -302,6 +302,34 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   browser), new windows open outside, downloads go through the save sheet,
   and the window's message handler answers only its own origin.
 
+### Mac app basics and reliability (Leo 2026-11-08, best practices)
+
+`src/mac/AppBasics.{h,mm}` (the app delegate only calls in):
+
+- **Recent songs**: every song file opened (double-click, Open…, Dock drop)
+  and each song folder's `.togeda` go into the Mac's recent documents list;
+  File › Open Recent and the Dock icon's menu (plus New Project) show them.
+- **Opening where you left off**: the window's home page opens the last
+  song at once, without asking the server (else the newest song made on this
+  computer); offline it does so even after the sign-in token ran out (the
+  session kept on disk), and in a browser tab the last song opens when the
+  server can't be reached.
+- **Never cut off without asking**: Quit and an update's restart (from the
+  menu bar panel, Settings or when idle) ask the page what's running
+  (`app.ts` `busy()`: holdReload's list plus "Playback") and name it in an
+  alert; the update bar's own Restart asked already.
+- **About Togeda**: version and build from the bundle, the bundled
+  libraries and their licences.
+- **The window's place** is kept per screen setup (autosave name from the
+  screens' sizes).
+- **After the page's process ends** (memory, a crash) the same song opens
+  again and the page says so once ("Togeda's page stopped and opened again.
+  Your edits are saved.").
+- **Hang watchdog**: a heartbeat from the main thread (4×/s) and from the
+  audio output (each I/O cycle, `audio_priority::beat()`); either silent for
+  4 s writes a line to `<data>/hangs.log` (kept under 64 KB), for Send
+  Feedback to attach later.
+
 ### CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be best")
 
 Sound gets the CPU before anything else (`core/AudioPriority.h`):

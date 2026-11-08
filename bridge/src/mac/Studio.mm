@@ -3,6 +3,8 @@
 #import <AuthenticationServices/AuthenticationServices.h>
 #import <WebKit/WebKit.h>
 
+#import "AppBasics.h"
+
 // What the page may ask (web/src/app.ts): signIn, open, hello, checkUpdates,
 // installUpdate. Songs in a folder go through Bridge's own socket instead
 // (core/SongFolders.h, web/src/arrange/songFolder.ts). Answers go back through window.togedaApp.reply, events
@@ -80,6 +82,8 @@ bool outsideScheme(NSURL* u) {
     NSWindow* _window;
     WKWebView* _web;
     ASWebAuthenticationSession* _auth;
+    NSURL* _lastURL;               // the page now: where it comes back after its process ends
+    WKUserScript* _recovered;      // set for the one load after such an end
     BOOL _closing;
 }
 
@@ -163,7 +167,7 @@ bool outsideScheme(NSURL* u) {
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     _window.contentView = _web;
     [_window center];
-    [_window setFrameAutosaveName:@"TogedaWindow"];
+    [_window setFrameAutosaveName:[TBAppBasics windowAutosaveName]];  // its place per screen setup
     [self placeButtons];
     [_web loadRequest:[NSURLRequest requestWithURL:_url]];
 }
@@ -342,6 +346,16 @@ bool outsideScheme(NSURL* u) {
 // DAW_BRIDGE_STUDIO_SHOT=<file.png> (tests, guide shots): a picture of the
 // page and a <file.png>.json of what it reports, some seconds after it loads.
 - (void)webView:(WKWebView*)w didFinishNavigation:(WKNavigation*)n {
+    if (w.URL) _lastURL = w.URL;
+    if (_recovered) {  // the flag went in with this load; not the next one
+        WKUserContentController* ucc = w.configuration.userContentController;
+        NSArray* keep = [ucc.userScripts filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id x, NSDictionary*) {
+                                           return x != self->_recovered;
+                                         }]];
+        [ucc removeAllUserScripts];
+        for (WKUserScript* u in keep) [ucc addUserScript:u];
+        _recovered = nil;
+    }
     const char* shot = getenv("DAW_BRIDGE_STUDIO_SHOT");
     if (!shot) return;
     NSString* path = @(shot);
@@ -367,9 +381,42 @@ bool outsideScheme(NSURL* u) {
 
 // The web content process went away (memory, a crash): open the page again;
 // every edit is already on disk.
+// The page's process ended (memory, a crash): the same song opens again (its
+// edits are on disk), and the page says so once (main.tsx reads the flag).
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)w {
-    [w loadRequest:[NSURLRequest requestWithURL:_url]];
+    NSURL* at = w.URL ?: _lastURL ?: _url;
+    WKUserContentController* ucc = w.configuration.userContentController;
+    _recovered = [[WKUserScript alloc] initWithSource:@"try{sessionStorage.setItem('togeda.recovered','1')}catch(e){}"
+                                        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                     forMainFrameOnly:YES];
+    [ucc addUserScript:_recovered];
+    [w loadRequest:[NSURLRequest requestWithURL:at]];
 }
+
+// What quitting or an update's restart would stop on the page (app.ts busy()); [] after 2 s without an answer.
+- (void)busyThen:(void (^)(NSArray<NSString*>*))done {
+    if (!_web) return done(@[]);
+    __block BOOL called = NO;
+    void (^once)(NSArray*) = ^(NSArray* list) {
+      if (called) return;
+      called = YES;
+      done(list);
+    };
+    [_web callAsyncJavaScript:@"return window.togedaApp && window.togedaApp.busy ? window.togedaApp.busy() : []"
+                    arguments:@{}
+                      inFrame:nil
+               inContentWorld:WKContentWorld.pageWorld
+            completionHandler:^(id r, NSError*) {
+              NSMutableArray* list = [NSMutableArray new];
+              if ([r isKindOfClass:NSArray.class])
+                  for (id x in r)
+                      if ([x isKindOfClass:NSString.class]) [list addObject:x];
+              once(list);
+            }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ once(@[]); });
+}
+
+- (NSWindow*)window { return _window; }
 
 // window.open and target=_blank: the person's browser.
 - (WKWebView*)webView:(WKWebView*)w

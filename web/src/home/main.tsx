@@ -22,6 +22,11 @@ const root = createRoot(document.getElementById("root")!);
 
 async function open(me: Me) {
   root.render(<Opening me={me} problem="" onRetry={() => void open(me)} />);
+  // The Togeda window opens where you left off at once, with or without a
+  // network (Leo 2026-11-08, best practices): the last song, else the newest
+  // song made on this computer. The server is asked only when there's neither.
+  const here = lastProject() ?? [...localProjects()].sort((a, b) => b.at - a.at)[0]?.id ?? null;
+  if (inApp && here) { location.replace(projectUrl(here)); return; }
   try {
     const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
     const all = [...(await get("mine")), ...(await get("shared"))].filter((p) => !p.trashedAt);
@@ -36,6 +41,8 @@ async function open(me: Me) {
     location.replace(projectUrl(made.id, { demo: "1" }));
   } catch (e) {
     if (e instanceof ApiError && e.status === 403 && e.message === "waitlist") { root.render(<OnWaitlist me={me} />); return; }
+    // No network: the last song still opens, from this computer.
+    if (!(e instanceof ApiError) && here) { location.replace(projectUrl(here)); return; }
     const problem = e instanceof ApiError && e.status === 401
       ? "The server did not accept your sign-in. Sign out and sign in again."
       : "Can't reach Togeda. Check your connection, then reload.";
@@ -43,9 +50,15 @@ async function open(me: Me) {
   }
 }
 
-// The Togeda window needs no account (Leo 2026-11-08, "login only on share"):
-// it opens the last song on this computer, else a new local Demo Song.
-if (inApp && !(await signedIn())) {
+// Offline, an hour after sign-in Supabase can't refresh the token and says
+// "signed out"; the window still has the session it keeps on disk, so the
+// last song opens (the token is refreshed once the network is back).
+const keptSession = () => { try { return Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k)); } catch { return false; } };
+if (inApp && !navigator.onLine && keptSession() && (lastProject() || localProjects().length)) {
+  await open({ id: "", email: "", name: await displayName() });
+} else if (inApp && !(await signedIn())) {
+  // The Togeda window needs no account (Leo 2026-11-08, "login only on share"):
+  // the last song on this computer, else a new local Demo Song.
   const local = localProjects();
   const last = lastProject();
   const pick = local.find((p) => p.id === last) ?? [...local].sort((a, b) => b.at - a.at)[0];

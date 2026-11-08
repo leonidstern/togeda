@@ -40,6 +40,7 @@ public:
             auto next = std::chrono::steady_clock::now();
             while (run_) {
                 rt.begin(kFrames);
+                audio_priority::beat();
                 render(l.data(), r.data(), kFrames);
                 rt.end();
                 next += std::chrono::milliseconds(10);
@@ -132,6 +133,7 @@ private:
     static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp*, UInt32, UInt32 frames,
                              AudioBufferList* io) {
         auto* me = static_cast<MacOut*>(self);
+        audio_priority::beat();  // the hang watchdog's heartbeat
         if (io->mNumberBuffers < 2) return noErr;
         me->render_(static_cast<float*>(io->mBuffers[0].mData), static_cast<float*>(io->mBuffers[1].mData), int(frames));
         return noErr;
