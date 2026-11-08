@@ -25,6 +25,7 @@
 #include "ClapHost.h"
 #include "Front.h"
 #include "Panel.h"
+#include "RemoteHost.h"
 #include "Scan.h"
 #include "Vst3Host.h"
 #import "Studio.h"
@@ -561,14 +562,26 @@ static CGFloat panelHeight(CGFloat top) {
     // A song file opened with no Togeda window to tell: open the window; its page asks for it.
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
     _bridge = std::make_unique<Bridge>(o, p);
+    // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
+    // in Togeda Plug-ins.app, so a crashing one never takes the window and the
+    // song with it. Without that helper (or DAW_BRIDGE_PLUGIN_PROCESS=off) they
+    // run in this process, as before.
+    NSString* plugins = [NSBundle.mainBundle.bundlePath
+        stringByAppendingPathComponent:@"Contents/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins"];
+    const bool apart = [NSFileManager.defaultManager isExecutableFileAtPath:plugins];
+    if (!apart) setPluginProcess(PluginProcess::Off);
+    const auto add = [&](std::unique_ptr<Host> h) {
+        _bridge->addHost(apart ? makeRemoteHost(std::move(h), plugins.UTF8String, o.dataDir) : std::move(h));
+    };
     // A test run lists only the formats it asks for ("test": the built-in Test Gain and Test Delay).
     const std::string formats = test && getenv("DAW_BRIDGE_FORMATS") ? getenv("DAW_BRIDGE_FORMATS") : "au,vst3,clap";
-    if (formats.find("au") != std::string::npos) _bridge->addHost(makeAuHost());
-    if (formats.find("vst3") != std::string::npos) _bridge->addHost(makeVst3Host(o.dataDir, {}));
-    if (formats.find("clap") != std::string::npos) _bridge->addHost(makeClapHost(o.dataDir, {}, postMain));
-    if (formats.find("test") != std::string::npos) _bridge->addHost(makeTestHost());
+    if (formats.find("au") != std::string::npos) add(makeAuHost());
+    if (formats.find("vst3") != std::string::npos) add(makeVst3Host(o.dataDir, {}));
+    if (formats.find("clap") != std::string::npos) add(makeClapHost(o.dataDir, {}, postMain));
+    if (formats.find("test") != std::string::npos) add(makeTestHost());
     _bridge->setMidi(makeSystemMidi());
     gPluginWindowsInFront = _bridge->pluginWindowsInFront();
+    setPluginHelperSetting("front", gPluginWindowsInFront);
 
     [self buildMenu];
     [self buildWindow];
@@ -1130,6 +1143,7 @@ static CGFloat panelHeight(CGFloat top) {
 - (void)setInFront:(BOOL)on {
     _bridge->setPluginWindowsInFront(on);
     gPluginWindowsInFront = on;
+    setPluginHelperSetting("front", on);  // plug-in windows in Togeda Plug-ins.app
     for (NSWindow* w in NSApp.windows)
         if ([w.identifier isEqualToString:kPluginWindowId]) levelPluginWindow(w);
 }

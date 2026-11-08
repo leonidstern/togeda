@@ -131,6 +131,34 @@ try {
   const r3 = aligned(got3, 0, sig3, 0.25, sig3.l.length - 1000);
   ok(r3.bad === 0 && r3.missing === 0, `after Reload the new plug-in processes (0.5x twice), in time (${r3.bad} off)`);
 
+  // A plug-in that crashes, in its own process (core/RemoteHost.h): the
+  // helper dies, the bridge goes on; the slot stops (dry, in time), the
+  // other plug-in in the chain keeps working, and Reload starts a new helper.
+  if (process.env.DAW_BRIDGE_PLUGIN_PROCESS !== "off") {
+    const flag = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-crash-")), "crashed");
+    const crash = await bridge({ DAW_BRIDGE_TEST_CRASH: `6:${flag}` }, PORT + 2);
+    const cb = crash.ws;
+    cb.send(spec("t1"));
+    const cc = await chainOf(cb, "t1", (m) => m.slots.every((s) => s.status === "ok"));
+    const sig5 = signal(11, 1024 * 24);
+    const got5 = await stream(cb, cc.stream, 1, 0, sig5, sig5.l.length - 1000);
+    const cs = await chainOf(cb, "t1", (m) => m.slots.some((s) => s.status === "stopped"));
+    const ca = cs.slots?.find((s) => s.key === "a");
+    ok(ca?.status === "stopped" && /process ended/.test(ca.error ?? "") && cs.slots.find((s) => s.key === "b")?.status === "ok",
+      `a crashing plug-in stops, its own process gone: ${JSON.stringify(ca)}`);
+    ok(crash.proc.exitCode === null && fs.existsSync(flag), "the bridge itself is still running");
+    const r5 = aligned(got5, 0, sig5, 0.5, sig5.l.length - 1000);
+    ok(r5.bad === 0 && r5.missing === 0, `the track stays in time through the crash (${r5.bad} off, ${r5.missing} missing)`);
+    cb.send(spec("t1"));
+    cb.send({ t: "reload", track: "t1", key: "a" });
+    const cr = await chainOf(cb, "t1", (m) => m.slots.every((s) => s.status === "ok"));
+    const sig6 = signal(12, 1024 * 12);
+    const got6 = await stream(cb, cr.stream, 2, 0, sig6, sig6.l.length - 1000);
+    const r6 = aligned(got6, 0, sig6, 0.5, sig6.l.length - 1000);
+    ok(r6.bad === 0 && r6.missing === 0, `Reload starts a new helper and it processes, in time (${r6.bad} off)`);
+    crash.proc.kill("SIGTERM");
+  }
+
   // A render chain (export, Commit): once a slot stops it sends nothing more.
   render = await bridge({ DAW_BRIDGE_TEST_BREAK: "6+" }, PORT + 1);
   const rb = render.ws;

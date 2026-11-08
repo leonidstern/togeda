@@ -603,6 +603,23 @@ public:
     std::vector<std::string> hung() const override { return hung_; }
     void retrySkipped() override { retry_ = true; }
 
+    // bundle \x1f vendor \x1f name (RemoteHost.h).
+    std::string recipe(const std::string& id) override {
+        std::lock_guard<std::mutex> lock(pathsMutex_);
+        auto p = paths_.find(id);
+        if (p == paths_.end()) return {};
+        auto n = names_.find(id);
+        return p->second + '\x1f' + (n == names_.end() ? "" : n->second.first) + '\x1f' +
+               (n == names_.end() ? "" : n->second.second);
+    }
+    void learn(const std::string& id, const std::string& recipe) override {
+        const auto a = recipe.find('\x1f'), b = recipe.find('\x1f', a == std::string::npos ? a : a + 1);
+        if (a == std::string::npos || b == std::string::npos) return;
+        std::lock_guard<std::mutex> lock(pathsMutex_);
+        paths_[id] = recipe.substr(0, a);
+        names_[id] = {recipe.substr(a + 1, b - a - 1), recipe.substr(b + 1)};
+    }
+
 private:
     std::vector<std::string> modulePaths() {
         auto paths = VST3::Hosting::Module::getModulePaths();

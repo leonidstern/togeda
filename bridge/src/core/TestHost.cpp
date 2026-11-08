@@ -25,6 +25,7 @@ public:
     }
     bool process(float* left, float* right, int frames, const BlockTime&) override {
         burn(frames);
+        crashes();
         if (breaks()) {
             std::snprintf(failure_, sizeof failure_, "error -66745 from its render (test)");
             for (int i = 0; i < frames; ++i) left[i] = right[i] = 0.5f;  // garbage the chain must not pass on
@@ -155,6 +156,22 @@ private:
         TestPlugin* none = nullptr;
         return broken.compare_exchange_strong(none, this);
     }
+    // DAW_BRIDGE_TEST_CRASH=n[:file]: a Test Delay that processes n blocks
+    // takes its whole process down (tests of plug-ins in their own process:
+    // the helper dies, the bridge and the song go on). With a file, only
+    // while the file isn't there (it's made first), so Reload's new one works.
+    void crashes() {
+        static const char* v = std::getenv("DAW_BRIDGE_TEST_CRASH");
+        static const int after = v ? std::atoi(v) : 0;
+        if (!after || !delay_ || ++crashBlocks_ != after) return;
+        const char* colon = std::strchr(v, ':');
+        if (colon) {
+            if (FILE* f = std::fopen(colon + 1, "r")) return (void)std::fclose(f);
+            if (FILE* f = std::fopen(colon + 1, "w")) std::fclose(f);
+        }
+        std::abort();
+    }
+    int crashBlocks_ = 0;
     int blocks_ = 0;
     std::atomic<bool> long_{false};
     std::vector<float> buf_[2];

@@ -150,6 +150,8 @@ add_library(daw_bridge_core STATIC
   src/core/Cert.cpp
   src/core/Server.cpp
   src/core/AppServer.cpp
+  src/core/RemoteHost.cpp
+  src/core/ShmWait.cpp
   src/core/SongFolders.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
@@ -182,6 +184,8 @@ target_link_libraries(update-test PRIVATE daw_bridge_core)
 add_executable(panel-test tests/panel-test.cpp)
 target_link_libraries(panel-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
+  add_executable(remote-host-test tests/remote-host-test.cpp)
+  target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
   add_executable(app-server-test tests/app-server-test.cpp)
   target_link_libraries(app-server-test PRIVATE daw_bridge_core)
 endif()
@@ -191,6 +195,9 @@ if(NOT WIN32)
   # Native playback under load, old priorities vs real time and workgroups (not in CI: it takes the whole machine).
   add_executable(native-load-bench tests/native-load-bench.cpp)
   target_link_libraries(native-load-bench PRIVATE daw_bridge_core)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(daw_bridge_core PUBLIC rt)  # shm_open (plug-ins in their own process, core/RemoteHost.cpp)
 endif()
 if(WIN32)
   target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)
@@ -234,6 +241,18 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
+  # Plug-ins in their own process (core/RemoteHost.h): an agent app, so its
+  # plug-in windows open, copied into Contents/Helpers too (src/mac/PluginHelper.mm).
+  add_executable(DawPluginHelper MACOSX_BUNDLE src/mac/PluginHelper.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
+  target_link_libraries(DawPluginHelper PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
+  target_compile_options(DawPluginHelper PRIVATE -fobjc-arc)
+  set_target_properties(DawPluginHelper PROPERTIES
+    OUTPUT_NAME "Togeda Plug-ins"
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/PluginHelperInfo.plist.in
+    MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge.plugins
+    MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
@@ -246,7 +265,7 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
     MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
-  add_dependencies(DawBridge DawBridgeHelper)
+  add_dependencies(DawBridge DawBridgeHelper DawPluginHelper)
   # The Togeda window's page (src/mac/Studio.h): the web build (web/dist), copied
   # into Resources/web. Without it the app is Bridge alone, as before.
   set(DAW_BRIDGE_WEB_DIR "" CACHE PATH "Togeda's web build (web/dist) for the Togeda window")
@@ -257,7 +276,9 @@ if(APPLE)
   endif()
   add_custom_command(TARGET DawBridge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
-      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app")
+      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawPluginHelper>"
+      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Plug-ins.app")
 
   # Sparkle 2.6.4 (MIT) updates the app from DAW_BRIDGE_FEED (Leo 2026-10-27).
   # The app isn't sandboxed, so Sparkle's XPC services aren't needed (Sparkle's

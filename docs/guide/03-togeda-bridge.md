@@ -273,6 +273,10 @@ each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
   no file goes out without it.
 
 ![A plug-in card that stopped working](images/plugin-stopped.png)
+- On a Mac, plug-ins run in their own process, **Togeda Plug-ins**, so a
+  plug-in that crashes while it plays never closes the Togeda window or the
+  song: its card says **Stopped working**, the text bar says its process
+  ended, and **Reload** starts it again.
 - Bridge scans your plug-ins in small background helpers, so a plug-in that
   crashes or never finishes loading can't take Bridge down. Such plug-ins are
   skipped: the Plug-ins line says how many didn't load, and **Show** lists

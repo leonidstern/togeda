@@ -33,6 +33,16 @@ int timeoutMs() {
     return v && std::atoi(v) > 0 ? std::atoi(v) : 60000;
 }
 
+
+std::set<std::string> stringSet(const json& cache, const char* key) {
+    std::set<std::string> out;
+    if (cache.contains(key) && cache[key].is_array())
+        for (const auto& b : cache[key])
+            if (b.is_string()) out.insert(b.get<std::string>());
+    return out;
+}
+}  // namespace
+
 // The app's helper when there is one (macOS: Contents/Helpers/Togeda Bridge
 // Helper.app, never in the Dock; mac/Helper.cpp), otherwise this executable.
 std::string helperPath() {
@@ -44,15 +54,6 @@ std::string helperPath() {
 #endif
     return self;
 }
-
-std::set<std::string> stringSet(const json& cache, const char* key) {
-    std::set<std::string> out;
-    if (cache.contains(key) && cache[key].is_array())
-        for (const auto& b : cache[key])
-            if (b.is_string()) out.insert(b.get<std::string>());
-    return out;
-}
-}  // namespace
 
 ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths, const std::atomic<bool>& cancel) {
     json cache;
