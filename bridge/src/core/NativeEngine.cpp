@@ -38,12 +38,25 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     loaderThread_ = std::thread([this] { loader(); });
     linkThread_ = std::thread([this] { linkThread(); });
     pagerThread_ = std::thread([this] { pager(); });
+    trimCache();  // what an earlier session left past the cap, or half written
+    // Live warp streams' workers (as the Wasm shell's streamWorker): a block for
+    // each stream that needs one; when they have enough, look again in 2 ms.
+    for (int i = 0; i < kStreamWorkers; ++i)
+        streamThreads_.emplace_back([this, i] {
+            while (!linkQuit_.load(std::memory_order_relaxed)) {
+                const int did = warp_.work(i, kStreamWorkers);
+                if (did == 2) continue;
+                std::this_thread::sleep_for(std::chrono::milliseconds(did == 1 ? 2 : 10));
+            }
+        });
 }
 
 NativeEngine::~NativeEngine() {
     linkQuit_ = true;
     if (linkThread_.joinable()) linkThread_.join();
     if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
+    for (auto& t : streamThreads_)
+        if (t.joinable()) t.join();
     unwire();
     {
         std::lock_guard<std::mutex> l(mutex_);
@@ -82,6 +95,11 @@ bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vect
         for (const auto& [id, key] : sources) keep.insert(key);
         for (auto it = files_.begin(); it != files_.end();) it = keep.count(it->first) ? std::next(it) : files_.erase(it);
         for (auto it = failed_.begin(); it != failed_.end();) it = keep.count(*it) ? std::next(it) : failed_.erase(it);
+        for (auto it = memCopies_.begin(); it != memCopies_.end();) {
+            if (keep.count(it->first)) { ++it; continue; }
+            streamRetired_.push_back(it->second);  // a worker may still read it
+            it = memCopies_.erase(it);
+        }
         publish();
     }
     wake_.notify_all();  // files it needs that aren't decoded yet
@@ -119,8 +137,9 @@ void NativeEngine::publish() {
             if (id == c.source)
                 if (const auto it = files_.find(key); it != files_.end()) uses_.push_back({it->second, c.start, c.length, c.offset});
     }
-    // Warped clips play unwarped here for now (no streams).
-    for (auto& c : song->snapshot.clips) c.stream = -1;
+    // Warped clips whose render isn't made yet play a live stream of it.
+    planStreams(*song);
+    song->snapshot.streams = &warp_;
     song->snapshot.seq = ++seq_;
     song->snapshot.pageFades = true;  // a page late: fade, don't cut (as the page's playback)
     song->snapshot.prepare();
@@ -128,7 +147,137 @@ void NativeEngine::publish() {
     delete pending_.exchange(song, std::memory_order_acq_rel);
 }
 
+// ---------- Live warp streams (daw/stream.h) ----------
+
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::memoryCopy(const Decoded& d) {
+    if (d.cache.empty() || d.frames <= 0 || d.channels <= 0) return nullptr;
+    std::FILE* f = std::fopen(d.cache.string().c_str(), "rb");
+    if (!f) return nullptr;
+    const std::size_t ch = std::size_t(d.channels), n = std::size_t(d.frames);
+    std::vector<float> inter(n * ch);
+    const std::size_t got = std::fread(inter.data(), sizeof(float) * ch, n, f);
+    std::fclose(f);
+    if (got != n) return nullptr;
+    auto m = std::make_shared<Decoded>();
+    m->channels = d.channels;
+    m->frames = d.frames;
+    m->planar.resize(n * ch);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t c = 0; c < ch; ++c) m->planar[c * n + i] = inter[i * ch + c];
+    return m;
+}
+
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::inMemory(const std::string& hash) {
+    const auto it = files_.find(hash);
+    if (it == files_.end() || !it->second) return nullptr;
+    if (!it->second->planar.empty()) return it->second;
+    if (const auto m = memCopies_.find(hash); m != memCopies_.end()) return m->second;
+    memWanted_.insert(hash);  // the loader reads it in, then publishes again
+    wake_.notify_all();
+    return nullptr;
+}
+
+// Which warped clips play a stream: those whose render (a key in renders_) isn't
+// decoded here yet, plus those of a stream still playing on after its render
+// arrived (it hands back at the next jump). One stream per render key and
+// channel; the stream's spans are where those clips play.
+void NativeEngine::planStreams(Song& song) {
+    auto& clips = song.snapshot.clips;
+    std::map<int, std::string> keyOf;
+    for (const auto& [id, key] : sourceIds_) keyOf[id] = key;
+    // Streams that handed back to their render: their slots are free again.
+    for (auto it = streamSlots_.begin(); it != streamSlots_.end();) {
+        if (warp_.done(it->first)) {
+            warp_.set(it->first, nullptr);
+            streamRetired_.push_back(it->second.src);
+            it = streamSlots_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    struct Want {
+        std::vector<daw::ClipPlay*> clips;
+    };
+    std::map<std::pair<std::string, int>, Want> want;
+    for (auto& c : clips) {
+        c.stream = -1;  // the page's stream slots mean nothing here
+        const auto k = keyOf.find(c.source);
+        if (k == keyOf.end() || !renders_.count(k->second)) continue;
+        bool streaming = false;
+        for (const auto& [slot, use] : streamSlots_)
+            if (use.key == k->second && use.channel == c.channel) streaming = true;
+        if (files_.count(k->second) && !streaming) continue;  // its render is here: it plays that
+        want[{k->second, c.channel}].clips.push_back(&c);
+    }
+    std::set<int> keepSlots;
+    for (auto& [kc, w] : want) {
+        const auto& [key, channel] = kc;
+        const Render& spec = renders_[key];
+        // Streams render from the file itself (Complex stretch, as the page's): Repitch
+        // is the same map pitched by its speed; Beats streams as Complex, as in the page.
+        const auto src = inMemory(spec.blob);
+        if (!src || spec.map.size() < 2) continue;
+        int slot = -1;
+        for (const auto& [sl, use] : streamSlots_)
+            if (use.key == key && use.channel == channel) slot = sl;
+        for (int i = 0; slot < 0 && i < daw::WarpStreams::kSlots; ++i)
+            if (!streamSlots_.count(i)) slot = i;
+        if (slot < 0) continue;  // every slot plays: this clip waits for its render
+        const bool ready = files_.count(key) > 0;
+        auto plan = std::make_unique<daw::StreamPlan>();
+        plan->src = daw::Source{src->planar.data(), src->frames, src->channels};
+        plan->channel = channel;
+        for (const auto& p : spec.map) {
+            plan->map.push_back(p.out);
+            plan->map.push_back(p.src);
+        }
+        if (spec.settings.mode == daw::media::WarpMode::Repitch) {
+            const auto& a = spec.map.front();
+            const auto& b = spec.map.back();
+            const double speed = b.out > a.out ? (b.src - a.src) / (b.out - a.out) : 1.0;  // source frames per render frame
+            plan->transpose = speed > 0 ? float(12.0 * std::log2(speed)) : 0.0f;
+            plan->formants = false;
+        } else {
+            plan->transpose = float(spec.settings.transpose);
+            plan->formants = spec.settings.mode == daw::media::WarpMode::Complex && spec.settings.formants;
+        }
+        plan->core = std::hash<std::string>{}(key + "#" + std::to_string(channel));
+        std::string sig = std::to_string(ready);
+        for (daw::ClipPlay* c : w.clips) {
+            plan->spans.push_back({c->start, c->length, c->offset});
+            sig += "|" + std::to_string(c->start) + "," + std::to_string(c->length) + "," + std::to_string(c->offset);
+        }
+        plan->ready = ready;
+        StreamUse& use = streamSlots_[slot];
+        if (use.sig != sig || use.src != src) {
+            if (use.src && use.src != src) streamRetired_.push_back(use.src);
+            use.key = key;
+            use.channel = channel;
+            use.src = src;
+            use.sig = sig;
+            warp_.set(slot, std::move(plan));
+        }
+        keepSlots.insert(slot);
+        for (daw::ClipPlay* c : w.clips) {
+            c->stream = slot;
+            c->streamAt = c->offset;
+        }
+    }
+    // Streams nothing plays any more.
+    for (auto it = streamSlots_.begin(); it != streamSlots_.end();) {
+        if (keepSlots.count(it->first)) { ++it; continue; }
+        warp_.set(it->first, nullptr);
+        streamRetired_.push_back(it->second.src);
+        it = streamSlots_.erase(it);
+    }
+}
+
 void NativeEngine::freeRetired() {
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        warp_.collect();
+        std::erase_if(streamRetired_, [&](const std::shared_ptr<Decoded>& d) { return !d || !warp_.uses(d->planar.data()); });
+    }
     const uint32_t w = retireW_.load(std::memory_order_acquire);
     while (retireR_ != w) {
         delete retired_[retireR_ % kRetired].exchange(nullptr);
@@ -189,6 +338,11 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::render(const Render& r, std
         error = "no source";
         return nullptr;
     }
+    if (from->planar.empty()) from = memoryCopy(*from);  // played from disk: its decoded copy, read whole
+    if (!from) {
+        error = "can't read the file";
+        return nullptr;
+    }
     const auto ch = std::size_t(from->channels), n = std::size_t(from->frames);
     std::vector<float> inter(n * ch);
     for (std::size_t i = 0; i < n; ++i)
@@ -218,6 +372,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
     int64_t frames = 0;
     if (fs::is_regular_file(cache, ec) && fs::file_size(cache, ec) == want * ch * sizeof(float)) {
         frames = int64_t(want);
+        fs::last_write_time(cache, fs::file_time_type::clock::now(), ec);  // used now: the last to go
     } else {
         const fs::path tmp = cacheDir_ / (hash + ".f32.part");
         std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
@@ -257,6 +412,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
             error = "can't write the cache";
             return nullptr;
         }
+        trimCache();  // the new copy is in use (its song is decoding it), so it stays
     }
     auto d = std::make_shared<Decoded>();
     d->channels = int(ch);
@@ -273,6 +429,51 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
     }
     pagerWake_.fetch_add(1, std::memory_order_relaxed);
     return d;
+}
+
+// The Native Cache kept under its cap: the least recently used decoded copies
+// go first (a copy's time is when it was last decoded or opened), never one a
+// song here holds, nor one being written (.part, whose song holds its hash).
+void NativeEngine::trimCache() {
+    if (cacheDir_.empty()) return;
+    std::set<std::string> inUse;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        for (const auto& [hash, d] : files_) inUse.insert(hash);
+        for (const auto& [id, key] : sourceIds_) inUse.insert(key);
+        for (const auto& [key, r] : renders_) inUse.insert(r.blob);
+    }
+    struct Entry {
+        fs::path path;
+        uint64_t size;
+        fs::file_time_type at;
+    };
+    std::vector<Entry> all;
+    uint64_t total = 0;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(cacheDir_, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        const std::string name = e.path().filename().string();
+        const bool part = name.size() > 9 && name.compare(name.size() - 9, 9, ".f32.part") == 0;
+        const bool copy = name.size() > 4 && name.compare(name.size() - 4, 4, ".f32") == 0;
+        if (!part && !copy) continue;
+        const uint64_t size = e.file_size(ec);
+        total += size;
+        const std::string hash = name.substr(0, name.find('.'));
+        if (part && !inUse.count(hash)) {  // left by a write that never finished
+            if (fs::remove(e.path(), ec)) total -= std::min(total, size);
+            continue;
+        }
+        if (part || inUse.count(hash)) continue;  // in use: never removed
+        all.push_back({e.path(), size, e.last_write_time(ec)});
+    }
+    const uint64_t cap = cacheLimit_.load(std::memory_order_relaxed);
+    if (total <= cap) return;
+    std::sort(all.begin(), all.end(), [](const Entry& a, const Entry& b) { return a.at < b.at; });
+    for (const Entry& e : all) {
+        if (total <= cap) break;
+        if (fs::remove(e.path, ec)) total -= std::min(total, e.size);
+    }
 }
 
 // Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):
@@ -367,6 +568,22 @@ void NativeEngine::loader() {
             next = files_.count(r->second.blob) ? key : r->second.blob;
             spec = files_.count(r->second.blob) ? &r->second : nullptr;
             break;
+        }
+        if (next.empty() && !memWanted_.empty()) {
+            // A disk-played file a live warp stream needs in memory.
+            const std::string hash = *memWanted_.begin();
+            memWanted_.erase(memWanted_.begin());
+            const auto it = files_.find(hash);
+            if (it == files_.end() || !it->second || memCopies_.count(hash)) continue;
+            const std::shared_ptr<Decoded> d = it->second;
+            l.unlock();
+            auto copy = memoryCopy(*d);
+            l.lock();
+            if (copy && files_.count(hash)) {
+                memCopies_[hash] = std::move(copy);
+                publish();  // its streams start now
+            }
+            continue;
         }
         if (next.empty()) {
             wake_.wait(l);
@@ -615,6 +832,7 @@ void NativeEngine::render(float* l, float* r, int frames) {
         transport_.loop = loopOn_.load(std::memory_order_relaxed) != 0;
         transport_.loopStart = loopStart_.load(std::memory_order_relaxed);
         transport_.loopEnd = loopEnd_.load(std::memory_order_relaxed);
+        warp_.transport(transport_.position, transport_.playing);
         static const daw::Snapshot kEmpty;
         const daw::Snapshot& s = current_ ? current_->snapshot : kEmpty;
         float peaks[daw::kMaxTracks];

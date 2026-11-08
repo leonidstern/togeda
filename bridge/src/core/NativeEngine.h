@@ -43,6 +43,7 @@
 #include "daw/export.h"
 #include "daw/media.h"
 #include "daw/player.h"
+#include "daw/stream.h"
 
 namespace bridge {
 
@@ -94,6 +95,12 @@ public:
         double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     };
     State take();
+    // The Native Cache's size cap (part 3): past it, the least recently used
+    // decoded copies go, never one a song here uses. 4 GB by default.
+    void setCacheLimit(uint64_t bytes) {
+        cacheLimit_.store(bytes, std::memory_order_relaxed);
+        trimCache();
+    }
     // Files and renders decoded and held now (tests).
     std::size_t held() {
         std::lock_guard<std::mutex> l(mutex_);
@@ -163,6 +170,8 @@ private:
     void pager();
     std::shared_ptr<Decoded> decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error);
     fs::path cacheDir_;
+    std::atomic<uint64_t> cacheLimit_{4ull << 30};
+    void trimCache();  // any thread; reads files_ under mutex_
     std::vector<float> pool_;            // kSlots pages; allocated with the first long file, never moved
     std::vector<SlotUse> slotUse_;       // pager thread
     std::vector<int> freeSlots_;         // pager thread
@@ -187,6 +196,7 @@ private:
     std::map<std::string, Render> renders_;                   // by render key
     std::shared_ptr<Decoded> render(const Render& r, std::string& error);
     std::vector<std::string> newlyMissing_;
+
 
     // Snapshot hand-over, as the Wasm shell's: the audio thread takes the
     // pending one at a block start; the old one waits in retired until the
@@ -220,6 +230,40 @@ private:
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;
+
+    // ---- Live warp streams (daw/stream.h, part 3) ----
+    // A warped clip whose render isn't made here yet (just edited, or the song
+    // just arrived) plays a live stream of it, rendered by worker threads a
+    // little ahead of the playhead with the same Signalsmith Stretch the
+    // render uses, so it's heard at once. Once the render is made the stream
+    // hands back to it at the next jump (a locate, a loop, a stop), as in the
+    // page. Streams read a file's samples in memory: a file played from disk
+    // gets a copy in memory for them (memCopies_).
+    static constexpr int kStreamWorkers = 2;
+    struct StreamUse {
+        std::string key;                // the render key it stands in for
+        int channel = -1;
+        std::shared_ptr<Decoded> src;   // the file's samples it reads
+        std::string sig;                // what was last set, so an unchanged plan isn't set again
+    };
+    void planStreams(Song& song);       // under mutex_, from publish
+    std::shared_ptr<Decoded> inMemory(const std::string& hash);  // under mutex_: the file with planar samples, or null (asks the loader)
+    std::shared_ptr<Decoded> memoryCopy(const Decoded& d);       // a disk-played file read into memory (loader thread)
+    daw::WarpStreams warp_;
+    std::vector<std::thread> streamThreads_;
+    std::map<int, StreamUse> streamSlots_;                      // under mutex_
+    std::vector<std::shared_ptr<Decoded>> streamRetired_;       // under mutex_: kept until no worker reads them
+    std::map<std::string, std::shared_ptr<Decoded>> memCopies_; // under mutex_, by hash
+    std::set<std::string> memWanted_;                           // under mutex_: copies the loader makes next
+public:
+    // Live warp streams playing now, not yet handed back to their render (tests).
+    int streams() {
+        std::lock_guard<std::mutex> l(mutex_);
+        int n = 0;
+        for (const auto& [slot, use] : streamSlots_) n += warp_.done(slot) ? 0 : 1;
+        return n;
+    }
+private:
 };
 
 }  // namespace bridge

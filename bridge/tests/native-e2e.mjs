@@ -18,7 +18,7 @@ import path from "node:path";
 import { connect as wsConnect } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = 47917;  // its own: other tests have 47911-47916
+const PORT = Number(process.env.NATIVE_E2E_PORT ?? 47917);  // its own: other tests have 47911-47916
 const APP = "http://127.0.0.1:47801";
 const BROWSER = "http://localhost:5173";
 const CODE = "636363";
