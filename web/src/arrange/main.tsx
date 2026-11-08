@@ -336,6 +336,8 @@ let mark: { tick: number; row: string } | null = null;
 let drag: null | {
   kind: "clips"; mode: "move" | "left" | "right" | "slip" | "stretch-l" | "stretch-r"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
+  /** Takes dragged to another lane of their track, or onto the track itself (null). */
+  lanes?: Map<string, string | null>;
   roll?: string; // Option-drag on an edit between two clips: the other clip's edge moves with it (Pro Tools' rolling edit)
   locked?: number; // selected clips left behind because they're locked (Lock Clips): said once the drag moves
   /** A stretch's preview (Pro Tools' TCE Trim): the clip's Seg. BPM and markers as they'll be. */
@@ -1370,7 +1372,9 @@ function sceneNow(): Scene {
     if (looping && c0.lg === looping.root) continue; // drawn below as they'll be
     const span = preview?.get(c0.id) ?? c0.span;
     const sw = drag?.kind === "clips" && drag.stretch && drag.primary === c0.id ? drag.stretch : null;
-    const c = span === c0.span && !sw ? c0 : { ...c0, span, ...(sw ? { warp: sw.warp, wb: sw.wb, wm: sw.wm } : {}) }; // the same object while it isn't dragged: its end and warp map stay worked out
+    const toLane = drag?.kind === "clips" ? drag.lanes?.get(c0.id) : undefined;
+    const c = span === c0.span && !sw && toLane === undefined ? c0
+      : { ...c0, span, ...(sw ? { warp: sw.warp, wb: sw.wb, wm: sw.wm } : {}), ...(toLane !== undefined ? { lane: toLane } : {}) }; // the same object while it isn't dragged: its end and warp map stay worked out
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
     if (row === undefined) {
       const g = c.lane ? undefined : foldedInto.get(span.t);
@@ -1403,7 +1407,7 @@ function sceneNow(): Scene {
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
       pending: missing(c.blob), loading: ld, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && !!c.blob,
-      fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
+      fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     };
     if (keepIt) memoNext.set(c.id, { c, t, row, a, pcm: a?.channels, wv, map, zoom: waveZoom, edit: editing, over, ld: ldKey, dc });
@@ -2648,8 +2652,9 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     dragStarted(cancelDrag);
     return;
   }
-  if (row?.kind === "lane" && row.laneId) {
-    // A take lane selects a range on that take, anywhere, for Copy Selection to Main (Pro Tools' playlists, Leo 2026-10-28).
+  if (row?.kind === "lane" && row.laneId && (!h.clip || h.part === "select" || !canEdit())) {
+    // A take lane selects a range on that take for Copy Selection to Main (Pro Tools' playlists, Leo 2026-10-28):
+    // below a take's name bar or between takes. The name bar, edges and fades edit the take (Leo 2026-11-08).
     select([]);
     focusSection(row.trackId, h.tick);
     drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, free: ev.shiftKey, moved: false };
@@ -2959,6 +2964,10 @@ function onMove(ev: PointerEvent) {
     if (d.mode === "move") {
       const leadS = lead.s + delta;
       let t = o.t;
+      // A take goes to the lane, or the track's own row, under the pointer on its own track (Live, Pro Tools).
+      if (c.lane && h.area === "lane" && h.row !== null && rows[h.row]?.trackId === o.t && (rows[h.row].kind === "lane" || rows[h.row].kind === "track")) {
+        (d.lanes ??= new Map()).set(id, rows[h.row].kind === "lane" ? rows[h.row].laneId ?? c.lane : null);
+      }
       if (!c.lane && rowShift) {
         const i = trackIdx.get(rowIdx.get(o.t) ?? -1) ?? -1;
         const target = rows[tracksRows[Math.max(0, Math.min(tracksRows.length - 1, i + rowShift))]];
@@ -3218,20 +3227,27 @@ canvasEl.addEventListener("pointerup", () => {
   }
   sync.setPresence({ drag: null });
   if (d.moved) {
-    const moves = [...d.preview.entries()].map(([id, span]) => ({ id, span }));
-    if (d.mode === "move") {
-      const placed = placeFollowing(moves, d.copy); // one undo step (CD-39)
-      st.selection = placed;
-      sync.setPresence({ sel: placed });
-    } else if (d.mode === "slip") {
-      undo.step(moves.length === 1 ? "Slip Clip" : "Slip Clips", () => { for (const m of moves) model.setSpan(m.id, m.span, false); doc.commit(); });
-    } else if (d.stretch) {
-      const sw = d.stretch, m = moves.find((x) => x.id === d.primary);
-      if (m) undo.step("Stretch Clip", () => { model.setWarp(m.id, sw.warp, sw.wb); model.setSpan(m.id, m.span, false); doc.commit(); });
-    } else {
-      for (const m of moves) model.setSpan(m.id, m.span, false);
-      doc.commit();
-    }
+    const moves = [...d.preview.entries()].map(([id, span]) => ({ id, span, ...(d.lanes?.has(id) ? { lane: d.lanes.get(id) } : {}) }));
+    const takes = moves.filter((m) => model.clipById(m.id)?.lane);
+    const name = takes.length && takes.length === moves.length ? (takes.length === 1 ? "Take" : "Takes") : moves.length === 1 ? "Clip" : "Clips";
+    // One step: the comp kept as it sounds (takeEdits), then the edit.
+    undo.step(d.mode === "move" ? `${d.copy ? "Copy" : "Move"} ${name}` : d.mode === "slip" ? `Slip ${name}` : d.stretch ? `Stretch ${name}` : `Trim ${name}`, () => {
+      takeEdits(takes, d.mode === "move" && d.copy);
+      if (d.mode === "move") {
+        const placed = placeFollowing(moves, d.copy); // one undo step (CD-39)
+        st.selection = placed;
+        sync.setPresence({ sel: placed });
+      } else if (d.mode === "slip") {
+        for (const m of moves) model.setSpan(m.id, m.span, false);
+        doc.commit();
+      } else if (d.stretch) {
+        const sw = d.stretch, m = moves.find((x) => x.id === d.primary);
+        if (m) { model.setWarp(m.id, sw.warp, sw.wb); model.setSpan(m.id, m.span, false); doc.commit(); }
+      } else {
+        for (const m of moves) model.setSpan(m.id, m.span, false);
+        doc.commit();
+      }
+    });
   }
   invalidate();
 });
@@ -3323,7 +3339,8 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
   const c = h.clip;
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop or paste audio files here · right-click for more" : "";
-  if (c.dim) return `Take “${c.name}”: double-click to use it here · drag across sections to swipe it in`;
+  const take = !!(row?.kind === "lane" && c.editable && edit);
+  if (c.dim && (!take || h.part === "select")) return `Take “${c.name}”: drag to select time, then Copy to Main · double-click: the whole take${take ? " · the name bar moves it" : ""}`;
   const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
   if (!c.editable || !edit) return where;
   switch (h.part) {
@@ -3336,7 +3353,9 @@ function hoverText(h: Hit, x: number, y: number): string {
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
     case "loop": return `${where} · loop corner: drag right to repeat the clip, back to remove repeats`;
     case "select": return `${where} · drag to select time · the name bar moves the clip · ${SLIP_KEYS}-drag: slide the audio inside`;
-    default: return `${where} · name bar: drag to move · ${ALT}-drag to copy · below it: select time · ${SLIP_KEYS}-drag: slide the audio inside · ${RIGHT_CLICK} for more`;
+    default: return take
+      ? `Take ${where} · name bar: drag to move, onto another take lane or the track · ${ALT}-drag to copy · the comp keeps sounding the same`
+      : `${where} · name bar: drag to move · ${ALT}-drag to copy · below it: select time · ${SLIP_KEYS}-drag: slide the audio inside · ${RIGHT_CLICK} for more`;
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -4360,7 +4379,25 @@ function moveClipsBy(sel: Clip[], d: number) {
  * kept (edge points). Off by default: automation stays on the timeline
  * (Leo 2026-10-26). Mine only, as Snap.
  */
-function placeFollowing(moves: { id: string; span: Span }[], copy = false): string[] {
+/**
+ * Takes about to change (Leo 2026-11-08, takes like Live's and Pro Tools'):
+ * the comp keeps sounding as it does. Where it plays a take from where it
+ * was, and from where it lands (another lane's audio there, or under it on
+ * the track itself), that audio becomes the track's own clips first
+ * (Model.keepComp). A copy leaves the take where it was. No commit.
+ */
+function takeEdits(moves: { id: string; span: Span; lane?: string | null }[], copy = false) {
+  for (const m of moves) {
+    const c = model.clipById(m.id);
+    if (!c?.lane) continue;
+    if (!copy) model.keepComp(c.span.t, c.lane, c.span.s, model.clipEnd(c)); // where it was (the model does this too; once is enough)
+    const to = m.lane !== undefined ? m.lane : c.lane, e = m.span.s + model.srcToTicks({ ...c, span: m.span }, m.span.n);
+    if (to) model.keepComp(c.span.t, to, m.span.s, e);
+    else model.silenceTakes(c.span.t, m.span.s, e); // onto the track: it plays there, no take under it
+  }
+}
+
+function placeFollowing(moves: { id: string; span: Span; lane?: string | null }[], copy = false): string[] {
   if (!st.autoFollows) return model.placeClips(moves, copy);
   const name = copy ? (moves.length > 1 ? "Copy Clips" : "Copy Clip") : moves.length > 1 ? "Move Clips" : "Move Clip";
   return undo.step(name, () => {

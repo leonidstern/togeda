@@ -167,7 +167,7 @@ const lanePick = await A.page.evaluate(() => {
   return { track: t.id, at, lane: t.lanes.find((l) => l.id !== before).id, bar: m.ticksPerBar() };
 });
 await sleep(300);
-const laneRow = await A.page.evaluate((k) => { const r = __arrange.rows().find((x) => x.key === k); const st = __arrange.st; return { y: __arrange.rulerH + r.y - st.scrollY + r.h / 2, ppt: st.pxPerTick, scroll: st.scrollTick }; }, `${lanePick.track}/${lanePick.lane}`);
+const laneRow = await A.page.evaluate((k) => { const r = __arrange.rows().find((x) => x.key === k); const st = __arrange.st; return { y: __arrange.rulerH + r.y - st.scrollY + r.h * 0.75, head: __arrange.rulerH + r.y - st.scrollY + 9, ppt: st.pxPerTick, scroll: st.scrollTick }; }, `${lanePick.track}/${lanePick.lane}`);
 const lx = (tick) => canvasBox.x + (tick - laneRow.scroll) * laneRow.ppt;
 await A.page.mouse.move(lx(lanePick.at - lanePick.bar / 2), canvasBox.y + laneRow.y);
 await A.page.mouse.down();
@@ -193,6 +193,23 @@ ok("double-click a take, then Backspace deletes that take", await until(A, (a) =
   `${JSON.stringify(whole)} ${await A.page.textContent("#toast")}`);
 await A.page.keyboard.press(undoKey);
 ok("and undo brings the take back", await until(A, (a) => __arrange.model.clips().filter((c) => c.span.t === a.p.track && c.lane === a.p.lane).length === a.n, { p: lanePick, n: takesBefore }));
+// A take's name bar moves it, as in Live and Pro Tools (Leo 2026-11-08); the comp sounds the same.
+const takeAt = await A.page.evaluate((p) => { const c = __arrange.model.lane(p.track, p.lane).touching(p.at, p.at).find((x) => x.span.s <= p.at && __arrange.model.clipEnd(x) > p.at); return c && { id: c.id, s: c.span.s }; }, lanePick);
+const compBefore = await A.page.evaluate((p) => JSON.stringify(__arrange.model.compPieces(__arrange.model.track(p.track), __arrange.model.clips()).map((x) => [x.clip.blob, Math.round(x.s), Math.round(x.e)])), lanePick);
+await A.page.mouse.move(lx(lanePick.at), canvasBox.y + laneRow.head);
+await A.page.mouse.down();
+await A.page.mouse.move(lx(lanePick.at + lanePick.bar / 2), canvasBox.y + laneRow.head, { steps: 4 });
+await A.page.mouse.move(lx(lanePick.at + lanePick.bar), canvasBox.y + laneRow.head, { steps: 4 });
+await A.page.mouse.up();
+ok("dragging a take's name bar moves the take", await until(A, (t) => Math.abs(__arrange.model.clipById(t.id).span.s - t.s - __arrange.model.ticksPerBar()) < __arrange.model.ticksPerBar() / 8, takeAt),
+  JSON.stringify(await A.page.evaluate((id) => __arrange.model.clipById(id)?.span, takeAt.id)));
+ok("and the take's part in the comp stays where it was, as the track's own clip", await A.page.evaluate(({ p, before }) => {
+  const m = __arrange.model, t = m.track(p.track), own = m.clips().filter((c) => c.span.t === p.track && !c.lane);
+  const was = JSON.parse(before).filter(([, s, e]) => s <= p.at && e > p.at)[0];
+  return !!was && own.some((c) => c.blob === was[0] && c.span.s <= p.at && m.clipEnd(c) > p.at) && !m.compPieces(t, m.clips()).some((x) => x.s <= p.at && x.e > p.at && x.clip.blob === was[0] && x.clip.lane === p.lane);
+}, { p: lanePick, before: compBefore }));
+await A.page.keyboard.press(undoKey);
+ok("one undo puts the take and the comp back", await until(A, (t) => __arrange.model.clipById(t.id).span.s === t.s, takeAt));
 await A.page.evaluate((id) => __arrange.act.fold(id), lanePick.track);
 
 // 6. Audio pipeline: an imported file and a scratch take reach the other user.

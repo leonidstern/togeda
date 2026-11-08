@@ -234,6 +234,12 @@ follow, add one line here in the same PR.
   under the track only from "Show Pan in Own Lane".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
+  Takes edit like clips (Leo 2026-11-08, "make takes like in live/protools"):
+  the name bar moves them (to another lane, or onto the track), edges trim,
+  corners fade, Clip View works; below the name bar selects for comping. The
+  comp sounds the same after any take edit (`Model.keepComp`: what it played
+  becomes the track's own clips, a `cmp` with lane "" plays no take there);
+  Copy to Main replaces the track's own clips under it.
 - Cmd+V (Leo 2026-11-02, "one rule for both"): clips and audio files copied
   in Finder/Explorer paste on the track under the mouse (lane or header),
   else the insert line's track, else the selected track; the time is the

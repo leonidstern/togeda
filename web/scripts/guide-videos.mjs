@@ -692,7 +692,7 @@ const clips = {
       const r = __arrange.rows().filter((x) => x.kind === "lane" && x.trackId === id)[2];
       const cv = document.querySelector("#canvas").getBoundingClientRect();
       const x = (tick) => cv.left + (tick - st.scrollTick) * st.pxPerTick;
-      return { y: cv.top + __arrange.rulerH + r.y - st.scrollY + r.h / 2, s: x(chorus.start + 2 * bar), e: x(chorus.start + 4 * bar) };
+      return { y: cv.top + __arrange.rulerH + r.y - st.scrollY + r.h * 0.75, s: x(chorus.start + 2 * bar), e: x(chorus.start + 4 * bar) }; // below the name bar, which moves the take
     }, vocals);
     await park(A, { x: lane.s - 60, y: lane.y + 140 });
     const stop = await record(A);
