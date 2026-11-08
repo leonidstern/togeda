@@ -876,6 +876,15 @@ pub struct NewVersion {
     /// "named" (Save version, PUX-141) or "restore" (after a restore, CD-72).
     #[serde(default)]
     kind: String,
+    /// A version saved with no network (web/src/outbox.ts): its own id (a retry
+    /// makes no second one), when it was saved (ms), and the song as it was
+    /// then (the page's Loro version vector, hex). Only together.
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    at: Option<f64>,
+    #[serde(default)]
+    vv: Option<String>,
 }
 
 pub async fn create_version(
@@ -900,6 +909,24 @@ pub async fn create_version(
     if kind == "named" && name.is_empty() {
         return Err(bad("name required"));
     }
+    if let (Some(vid), Some(at), Some(vv)) = (&req.id, req.at, &req.vv) {
+        let id = offline_version(
+            &state,
+            &project,
+            vid,
+            at,
+            vv,
+            kind,
+            name,
+            req.note.trim(),
+            me.as_deref(),
+        )
+        .await?;
+        return Ok(Json(json!({ "id": id })));
+    }
+    if req.id.is_some() || req.at.is_some() || req.vv.is_some() {
+        return Err(bad("id, at and vv go together"));
+    }
     let id = new_version(
         state.db()?,
         &project,
@@ -910,6 +937,85 @@ pub async fn create_version(
     )
     .await?;
     Ok(Json(json!({ "id": id })))
+}
+
+/// A version the page saved with no network, now that it's back: at the song
+/// as it was then (its version vector), dated when it was saved. 409 "not
+/// here yet" while the server hasn't got every edit it names (the page sends
+/// them first and tries again); the same id again is the same version.
+#[allow(clippy::too_many_arguments)]
+async fn offline_version(
+    state: &AppState,
+    project: &str,
+    vid: &str,
+    at: f64,
+    vv_hex: &str,
+    kind: &str,
+    name: &str,
+    note: &str,
+    me: Option<&str>,
+) -> Result<String> {
+    if !is_uuid(vid) {
+        return Err(bad("bad id"));
+    }
+    let bytes = hex::decode(vv_hex).map_err(|_| bad("bad vv"))?;
+    let vv = loro::VersionVector::decode(&bytes).map_err(|_| bad("bad vv"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0);
+    // Not in the future, and no older than a month of being offline.
+    let at = at.clamp(now - 30.0 * 86_400_000.0, now) / 1000.0;
+    let db = state.db()?;
+    let opened = common::history::open(db, state.store().ok(), project, "project", i64::MAX)
+        .await
+        .map_err(|e| {
+            tracing::error!("offline version: {e}");
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "history")
+        })?;
+    if !opened.doc.oplog_vv().includes_vv(&vv) {
+        return Err(ApiError(StatusCode::CONFLICT, "not here yet"));
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
+    let made: Option<String> = sqlx::query_scalar(&format!(
+        "insert into versions (id, project, seq, kind, label, note, created_by, authors, summary, vv, created_at)
+         select $6::uuid, $1::uuid,
+                coalesce(greatest((select max(seq) from update_log where project = $1::uuid and doc = 'project'),
+                                  (select max(seq) from snapshots where project = $1::uuid and doc = 'project')), 0),
+                $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
+                (select {DISPLAY} from users u where u.id = $5::uuid), $7, to_timestamp($8)
+         on conflict (id) do nothing
+         returning id::text"
+    ))
+    .bind(project)
+    .bind(kind)
+    .bind(name)
+    .bind(note)
+    .bind(me)
+    .bind(vid)
+    .bind(&bytes)
+    .bind(at)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    match made {
+        Some(id) => Ok(id),
+        // Sent before and the answer got lost: it's there, if it's this project's.
+        None => {
+            let here: Option<String> = sqlx::query_scalar(
+                "select id::text from versions where id = $1::uuid and project = $2::uuid",
+            )
+            .bind(vid)
+            .bind(project)
+            .fetch_optional(db)
+            .await?;
+            here.ok_or(ApiError(StatusCode::CONFLICT, "id taken"))
+        }
+    }
 }
 
 #[derive(Deserialize)]

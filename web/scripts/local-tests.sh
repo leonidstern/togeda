@@ -332,6 +332,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
   run_e2e solo-sync-e2e
+  run_e2e offline-history-e2e
   run_e2e offline-project-e2e
   run_e2e browser-e2e
   # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed
