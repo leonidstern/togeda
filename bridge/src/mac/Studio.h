@@ -12,6 +12,9 @@
 // The version of an update that's downloaded and waits, or nil.
 - (NSString*)studioPendingUpdate;
 - (void)studioDidClose;
+// The page's menus for the Mac's menu bar (web/src/app.ts setMenus), and whether a text field there has the keyboard.
+- (void)studioMenus:(NSArray*)menus;
+- (void)studioEditing:(BOOL)on;
 // The song open in the window now (its folder under ~/Music/Togeda), or nil:
 // exports offer its Bounced Files.
 - (NSString*)studioSongFolder;
@@ -24,6 +27,8 @@
 @property(readonly) BOOL key;  // the Togeda window is the key window
 // Every edit on disk (the page's flush), then done; at most a few seconds.
 - (void)flushThen:(void (^)(void))done;
+// Runs one of the page's menu commands (its id from studioMenus).
+- (void)runCommand:(NSString*)commandId;
 // Loads the page again (a newer Togeda is being served).
 - (void)reloadPage;
 // Tells the page that an update is downloaded (its bar shows Restart).

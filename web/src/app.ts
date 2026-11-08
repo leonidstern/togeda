@@ -28,6 +28,8 @@ if (inApp) {
   (globalThis as { togedaApp?: unknown }).togedaApp = {
     reply(r: Reply) { waiting.get(r.id)?.(r); waiting.delete(r.id); },
     event(e: AppEvent) { for (const f of listeners) f(e); },
+    /** A menu in the Mac's menu bar was chosen (setMenus). */
+    command(id: string) { menuRunner?.(id); },
     /** Before the window closes or Bridge quits: every edit on disk. */
     async flush() { await Promise.all(flushes.map((f) => f().catch(() => {}))); },
   };
@@ -38,6 +40,44 @@ function ask(msg: Record<string, unknown>): Promise<Reply> {
   if (!native) return Promise.reject(new Error("Not in the Togeda window"));
   const id = nextId++;
   return new Promise((ok) => { waiting.set(id, ok); native.postMessage({ ...msg, id }); });
+}
+
+// The toolbar is the window's title bar (theme.css `in-app`): a press on its
+// empty space drags the window and a double-click zooms it, as on any Mac
+// title bar. Its buttons, fields and canvases keep their clicks.
+const CONTROLS = "button, a, input, textarea, select, canvas, [role=button], [role=menuitem], [role=slider], [role=textbox], [role=combobox], [contenteditable], [data-no-drag]";
+function onBar(e: MouseEvent): boolean {
+  const t = e.target as Element | null;
+  return e.button === 0 && !!t?.closest?.("#toolbar, #bar") && !t.closest(CONTROLS);
+}
+if (inApp) {
+  addEventListener("mousedown", (e) => { if (onBar(e) && e.detail === 1) tell({ t: "dragWindow" }); }, true);
+  addEventListener("dblclick", (e) => { if (onBar(e)) tell({ t: "zoomWindow" }); }, true);
+}
+
+// The Mac's menu bar (Leo 2026-11-08, "also add menus"): the page names its
+// menus (File, Edit, View, Track, Transport) and their commands with the
+// shortcut each has in the key set in use; Bridge builds them and sends the
+// chosen id back. The keys stay the page's own: menus show them, they don't
+// take them. Whether a text field has the keyboard goes along, so the Edit
+// menu's Undo, Copy and Paste go to the text there instead.
+export type AppMenuItem = { id: string; label: string; keys?: string } | "-";
+export type AppMenu = { title: string; items: AppMenuItem[] };
+let menuRunner: ((id: string) => void) | null = null;
+export function setMenus(menus: AppMenu[], run: (id: string) => void): void {
+  if (!inApp) return;
+  menuRunner = run;
+  tell({ t: "menus", menus });
+}
+if (inApp) {
+  const editing = () => {
+    const a = document.activeElement as HTMLElement | null;
+    return !!a && (a.isContentEditable || a.tagName === "INPUT" || a.tagName === "TEXTAREA");
+  };
+  let was = false;
+  const check = () => { const now = editing(); if (now !== was) { was = now; tell({ t: "editing", on: now }); } };
+  addEventListener("focusin", check, true);
+  addEventListener("focusout", () => setTimeout(check, 0), true);
 }
 
 /** Tells Bridge something; no answer. */

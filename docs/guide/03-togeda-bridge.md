@@ -80,6 +80,13 @@ studio.togeda.app, and:
 - **Links** you share still point to studio.togeda.app, so anyone can open
   them in a browser.
 
+The window has no separate title bar: Togeda's toolbar is the title bar,
+with the window's three buttons at its left. Drag its empty space to move
+the window; double-click it to zoom. The Mac's menu bar has Togeda's menus:
+**File** (New Project, Save Version, Project Settings, Import, Export,
+Share, Open…), **Edit**, **View**, **Track** and **Transport**, each command
+with its shortcut beside it.
+
 Close the window with **Cmd+W**; Togeda Bridge keeps running in the menu bar
 for your browser. Opened at login, Togeda starts in the menu bar only; click
 its Dock icon or choose **Open Togeda** from the menu-bar icon's menu to open

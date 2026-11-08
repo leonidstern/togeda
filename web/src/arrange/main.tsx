@@ -99,7 +99,8 @@ import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
-import { isLocalProject, localSync, putOnline, renameLocalProject } from "../localProjects";
+import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject } from "../localProjects";
+import { setMenus, type AppMenuItem } from "../app";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -7081,6 +7082,45 @@ const uploading = () => audioLoad(media, model.files().filter((f) => !f.deleted)
 addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading()) e.preventDefault(); });
 
 // Test and debugging hook.
+// ---------- The Mac's menu bar (the Togeda window, ../app.ts setMenus) ----------
+// Pro Tools-like menus from the commands' groups; File gathers the song's own
+// actions. Each item runs as its toolbar button or key would.
+if (inApp) {
+  const item = (c: { id: string; label: string; keys: string[] }): AppMenuItem => ({ id: c.id, label: c.label, keys: c.keys[0] ? keyLabel(c.keys[0]) : "" });
+  const of = (g: string, skip: string[] = []) => commands.filter((c) => c.group === g && !skip.includes(c.id)).map(item);
+  const fileActions: Record<string, () => void> = {
+    "file:new": () => {
+      const names = new Set(localProjects().map((p) => p.name));
+      let name = "Untitled project";
+      for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
+      void switchProject(addLocalProject(name).id);
+    },
+    "file:save-version": () => collab?.saveVersion(),
+    "file:settings": () => ctx.act.projectSettings(true),
+    "file:import-audio": () => document.getElementById("import")?.click(),
+    "file:share": () => collab?.openShare(),
+  };
+  const byId = (id: string) => commands.find((c) => c.id === id);
+  setMenus([
+    { title: "File", items: [
+      { id: "file:new", label: "New Project" }, "-",
+      { id: "file:save-version", label: "Save Version…" }, { id: "file:settings", label: "Project Settings…" }, "-",
+      { id: "file:import-audio", label: "Import Audio…" }, ...[byId("import-tracks"), byId("export")].filter((c) => !!c).map(item), "-",
+      { id: "file:share", label: "Share…" },
+    ] },
+    { title: "Edit", items: of("Edit", ["undo", "redo", "cut", "copy", "paste", "select-all"]) },
+    { title: "View", items: of("View", ["export"]) },
+    { title: "Track", items: of("Tracks", ["import-tracks"]) },
+    { title: "Transport", items: of("Transport") },
+  ], (id) => {
+    if (fileActions[id]) return fileActions[id]();
+    const c = byId(id);
+    if (!c || (c.enabled && !c.enabled())) return;
+    cmdFrom = "menu";
+    c.run();
+  });
+}
+
 (window as unknown as { __arrange: unknown }).__arrange = {
   get model() { return model; }, get undo() { return undo; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
