@@ -96,7 +96,7 @@ import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
-import { isLocalProject, localSync, renameLocalProject } from "../localProjects";
+import { isLocalProject, localSync, putOnline, renameLocalProject } from "../localProjects";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -168,7 +168,7 @@ let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
-const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
+const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project) });
 let pipe = newPipe();
 // Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
 function newMedia() {
@@ -7087,6 +7087,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
   scene: () => scene,
   rows: () => rows,
   collab: () => collab,
+  /** Tests: Share's Put Online for a song that's only here. */
+  putOnline: () => putOnline(project),
   /** Tests: what waits for the network (../outbox.ts). */
   outbox: { waiting, flushOutbox, sendOrKeep },
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

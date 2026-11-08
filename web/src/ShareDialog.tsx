@@ -21,6 +21,7 @@ import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
+import { isLocalProject, localProjectRefused, localProjects, putOnline } from "./localProjects";
 import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./app";
 
@@ -131,6 +132,8 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   review?: ReviewSender;
 }) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
+  // A song that's only on this computer (./localProjects.ts): Share first puts it online.
+  const [local, setLocal] = useState(() => isLocalProject(project));
   const tab = review ? review.tab : "people";
   const load = async () => {
     const i = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
@@ -140,6 +143,9 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 
   useEffect(() => {
     if (!isOpen) { setInfo(null); return; }
+    const isLocal = isLocalProject(project);
+    setLocal(isLocal);
+    if (isLocal) return;
     setInfo(seen.get(project) ?? (initial?.id === project ? initial : null));
     load().catch((e) => {
       onOpenChange(false);
@@ -150,14 +156,15 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 
   return (
     <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className="w-[min(480px,calc(100vw-32px))]">
-      {!info && (
+      {local && <PutOnline project={project} close={() => onOpenChange(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />}
+      {!local && !info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
           <p className={muted}>Loading people and link…</p>
           <div className="foot flex justify-end"><Push slot="close">Cancel</Push></div>
         </div>
       )}
-      {info && (
+      {!local && info && (
         <div className={cx(sheetBody, "in")}>
           <h2 className={sheetH2}>Share “{info.name}”</h2>
           {review && <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
@@ -172,6 +179,34 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
         </div>
       )}
     </Sheet>
+  );
+}
+
+// ---------- Put online (Leo 2026-11-08: "online only after sharing") ----------
+
+function PutOnline({ project, close, done }: { project: string; close: () => void; done: () => void }) {
+  const [state, setState] = useState<"ask" | "going" | "offline" | "refused">("ask");
+  const name = localProjects().find((p) => p.id === project)?.name ?? "This song";
+  const go = async () => {
+    setState("going");
+    if (await putOnline(project)) { done(); return; }
+    setState(localProjectRefused(project) ? "refused" : "offline");
+  };
+  return (
+    <div className={sheetBody}>
+      <h2 className={sheetH2}>Share “{name}”</h2>
+      <p className={muted} data-put-online-text>
+        {state === "offline"
+          ? "There's no connection now. The song goes online by itself when there is, and sharing opens then."
+          : state === "refused"
+          ? `Togeda didn't take the song: ${localProjectRefused(project)}.`
+          : "This song is only on this computer. Sharing puts it online: the song with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too."}
+      </p>
+      <div className="foot flex gap-2 justify-end">
+        <Push slot="close" onPress={close}>{state === "offline" ? "Done" : "Cancel"}</Push>
+        {(state === "ask" || state === "going") && <Push primary data-put-online isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Putting Online…" : "Put Online and Share"}</Push>}
+      </div>
+    </div>
   );
 }
 

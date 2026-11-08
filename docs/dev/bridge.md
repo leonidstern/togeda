@@ -101,14 +101,18 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
-- New Project with no network (`web/src/localProjects.ts`): in the window,
-  when the api can't be reached, the song gets its id on this computer and
-  the sync client makes the empty song itself (`SyncOptions.local`, the
-  relay's genesis in TS, a `sys:` commit Undo leaves out). Nothing goes to
-  the relay until `POST /v1/projects {id, name, genesis: "client"}` has
-  made the project with that id and `client_genesis` set, so the relay
-  doesn't make its own start. The name and role of songs opened offline come
-  from the last visit (`daw.info.<id>`). `web/scripts/offline-project-e2e.mjs`
+- Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
+  "online only after sharing"): in the window every New Project starts here,
+  with its id made here; the sync client makes the empty song itself
+  (`SyncOptions.local`, the relay's genesis in TS, a `sys:` commit Undo
+  leaves out) and connects to nothing. `api()` answers a local song's
+  project calls at once (409 "only on this computer"), the outbox keeps its
+  writes, the media pipeline keeps its audio as pending uploads
+  (`localOnly`), plug-in settings are kept in `web/src/kept.ts`. Share's
+  **Put Online and Share** (`putOnline`) makes the project with
+  `{id, name, genesis: "client"}` (`client_genesis`, so the relay doesn't
+  make its own start) and fires `togeda:online`: the sync clients join, the
+  outbox and the pending uploads go. `web/scripts/offline-project-e2e.mjs`
   (local-tests).
 - What waits for the network (`web/src/outbox.ts`): Save Version, Move to
   Trash and Restore, and preset saves and changes are api calls kept in

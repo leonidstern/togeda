@@ -543,7 +543,7 @@ function Versions({ c }: { c: Collab }) {
           <div key={v.id} className={cx(card, "version gap-1", v.kind)}>
             <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
-            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.waiting ? "Waiting to upload" : v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
+            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.waiting === "local" ? "Only on this computer" : v.waiting ? "Waiting to upload" : v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
             {v.note && <p className="my-0.5 text-text2">{v.note}</p>}
             {/* Saved here with no network (../../outbox.ts): Preview and Restore once it's up. */}
             {!v.waiting && <div className="acts flex gap-1.5 justify-end">

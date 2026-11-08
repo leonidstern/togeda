@@ -369,9 +369,12 @@ follow, add one line here in the same PR.
   app downloads each new web build (`/app-files.json`, checked by SHA-256)
   and the bar's Restart reloads the window on it (Leo 2026-11-08, "do next
   things").
-  New Project works offline in the window (plan item 8, "go next"): the song
-  starts on this computer with its own id and goes up when online
-  (`client_genesis`, no relay start). Plan item 9 needed nothing: songs have
+  Offline first, online only after sharing (Leo 2026-11-08): in the window
+  every new song starts on this computer with its own id and nothing about it
+  (edits, audio, comments, versions, plug-in settings) goes to the server
+  until Share's Put Online and Share (`client_genesis`, no relay start); its
+  folder copy is the backup meanwhile. Songs already online work as before;
+  browser tabs make online songs as before. Plan item 9 needed nothing: songs have
   no schema migrations (schema 1, new fields are flat keys read with
   defaults, CD-14), so an offline song never waits for an upgrade.
   Versions, Trash and presets work offline (plan item 11, Leo "1,2,3"): an
@@ -398,9 +401,10 @@ follow, add one line here in the same PR.
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
   a browser sends no presence, sends edits together every 2 s, and a tab
-  hidden 10 minutes with everything saved closes its sockets. Every edit
-  still goes to the server: it's the backup (keeping solo projects only in
-  the browser was not taken).
+  hidden 10 minutes with everything saved closes its sockets. Every edit of
+  an online song still goes to the server: it's the backup. (In the Togeda
+  window, songs stay on the computer until shared: Leo 2026-11-08, see
+  Togeda for Mac.)
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete

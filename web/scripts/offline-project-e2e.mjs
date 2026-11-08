@@ -1,9 +1,11 @@
-// A song made with no network (Togeda for Mac, plan item 8; ../src/localProjects.ts):
-// the page opens a song that's only on this computer while the api and relay
-// are down, makes the empty song itself (Main and "Audio 1"), says "Only on
-// this computer", takes edits; once the services are up it makes the project
-// with its own id, the relay doesn't make a second start, and a fresh browser
-// sees one Main, "Audio 1" and the offline edit.
+// A song that lives on this computer until it's shared (Togeda for Mac; Leo
+// 2026-11-08 "online only after sharing"; ../src/localProjects.ts): the page
+// opens a song that's only here while the api and relay are down, makes the
+// empty song itself (Main and "Audio 1"), says "Only on this computer", takes
+// edits; back online it still stays here (nothing on the server) until Share
+// puts it online; then the project goes up with its own id, the relay doesn't
+// make a second start, and a fresh browser sees one Main, "Audio 1" and the
+// edit made here.
 //
 // "Down" is the page's own view: its api calls fail and relay sockets close
 // (Playwright routes), while the stack's api and relay keep running.
@@ -48,7 +50,15 @@ try {
   // Back online: the song goes up with its own id.
   await a.unrouteAll();
   await a.routeWebSocket(/\/v1/, (ws) => ws.connectToServer());
+  const asked = [];
+  A.on("request", (r) => { if (r.url().startsWith(API) && r.url().includes(id) || (r.postData() ?? "").includes(id)) asked.push(`${r.method()} ${r.url().slice(API.length)}`); });
   await A.evaluate(() => window.dispatchEvent(new Event("online")));
+  await A.waitForTimeout(3000);
+  const stillHere = await A.evaluate(() => window.__arrange.status());
+  ok(!stillHere.joined && stillHere.text === "Only on this computer", "online, it stays on this computer until shared", stillHere.text);
+  ok(asked.length === 0, "nothing about it goes to the server before Share", asked.slice(0, 4).join(", "));
+  // Share's Put Online.
+  ok(await A.evaluate(() => window.__arrange.putOnline()), "Put Online says it's up");
   await A.waitForFunction(() => { const s = window.__arrange.status(); return s.joined && s.unacked === 0; }, null, { timeout: 60_000 });
   ok(true, "it went up and every edit is saved");
   ok(!(await A.evaluate(() => localStorage.getItem("togeda.localProjects") ?? "")).includes(id), "it's no longer listed as only on this computer");

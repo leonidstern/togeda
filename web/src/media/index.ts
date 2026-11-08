@@ -45,6 +45,11 @@ export interface MediaOptions {
   rate: number;
   /** Auth headers for the api: Authorization or, in dev, X-Dev-User. */
   auth(): Promise<Record<string, string>>;
+  /**
+   * The song is only on this computer (../localProjects.ts): its audio stays
+   * here, kept as pending uploads, until Share puts the song online.
+   */
+  localOnly?: () => boolean;
 }
 
 export interface Peaks {
@@ -122,6 +127,7 @@ export class MediaPipeline extends EventTarget {
       else c.ok(r.result);
     };
     addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
+    addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === this.opts.project) void this.resumePending(); }, { signal: this.life.signal });
     void this.ready.then(() => this.resumePending());
   }
 
@@ -225,7 +231,7 @@ export class MediaPipeline extends EventTarget {
 
   // The name goes into the uploader's library (My Library in the browser panel).
   private async upload(hash: string, size: number, name?: string): Promise<void> {
-    if (this.uploading.has(hash) || !navigator.onLine) return;
+    if (this.uploading.has(hash) || !navigator.onLine || this.opts.localOnly?.()) return;
     this.uploading.add(hash);
     try {
       const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size, name }] }, blobCheckReply);
@@ -350,7 +356,7 @@ export class MediaPipeline extends EventTarget {
 
   /** Asks the api for the state of hashes (CD-86) and updates them. */
   async refresh(hashes: string[]): Promise<void> {
-    if (!hashes.length) return;
+    if (!hashes.length || this.opts.localOnly?.()) return;
     const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes }, blobStatusReply);
     for (const [hash, b] of Object.entries(r.blobs)) {
       const mine = this.status.get(hash)?.state;

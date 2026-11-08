@@ -35,7 +35,7 @@ import { QUIET } from "./undo";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import { WEB_ORIGIN } from "../app";
-import { localProjects, localSync } from "../localProjects";
+import { isLocalProject, localProjects, localSync } from "../localProjects";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../outbox";
 
 /** The project's name and role from the last time the api answered, for opening offline. */
@@ -68,7 +68,7 @@ export type Thread = {
 };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export const LIKE = "👍";
-export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: boolean };
+export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: "network" | "local" };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
 
@@ -1071,7 +1071,7 @@ export async function mountCollab(h: CollabHooks) {
   /** Versions saved here that wait for the network (../outbox.ts), on top of History. */
   const waitingVersions = (): Collab["versions"] => waiting("version", project).reverse().map((i) => {
     const b = i.body as { name: string; at: number };
-    return { id: `waiting:${i.id}`, kind: "named", name: b.name, note: null, summary: "", at: b.at, authors: [], waiting: true };
+    return { id: `waiting:${i.id}`, kind: "named", name: b.name, note: null, summary: "", at: b.at, authors: [], waiting: isLocalProject(project) ? "local" : "network" };
   });
   const unwaiting = outboxChanged.subscribe(() => { c.versions = [...waitingVersions(), ...fetched]; h.changed(); });
   const unsent = onOutboxSent((i) => { if (i.kind === "version" && i.project === project) void loadVersions(); });
