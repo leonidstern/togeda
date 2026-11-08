@@ -223,38 +223,42 @@ export function createTempoEdit(d: TempoDeps) {
     d.invalidate();
   }
 
+  /** Add Tempo Change at <bar>…: the tempo track's menu and the ruler's. */
+  const addItem = (tick: number): MenuEntry => ({ id: "tempo-add", label: `Add Tempo Change at ${model.barsText(Math.max(1, d.snap(tick)))}…`, edit: true, run: () => void addTempo(tick) });
+  /** The tempo track's menu: the point or signature under the pointer, adding, the track, then clearing. */
   function menu(tick: number, x: number, y: number): MenuEntry[] {
     const r = d.rows().find((q) => q.kind === "tempo");
-    const ro = !d.canEdit(), m = model.tempoMap();
+    const m = model.tempoMap();
     const p = r ? pointAt(r, x, y) : null, s = r && inSigStrip(r, y) ? sigAt(x) : null;
     const items: MenuEntry[] = [];
     if (p) {
       st.tempoSel = p.id;
       items.push(
-        { id: "tempo-step", label: "Step", checked: !p.ramp, disabled: ro, run: () => model.editTempo([{ id: p.id, ramp: false }]) },
-        { id: "tempo-ramp", label: "Ramp from the Change Before", checked: p.ramp, disabled: ro, run: () => model.editTempo([{ id: p.id, ramp: true }]) },
+        { id: "tempo-step", label: "Step", checked: !p.ramp, edit: true, run: () => model.editTempo([{ id: p.id, ramp: false }]) },
+        { id: "tempo-ramp", label: "Ramp from the Change Before", checked: p.ramp, edit: true, run: () => model.editTempo([{ id: p.id, ramp: true }]) },
         "-",
-        { id: "tempo-edit", label: "Edit Tempo…", disabled: ro, run: () => void editTempo(p.id) },
-        { id: "tempo-delete", label: "Delete Tempo Change", danger: true, disabled: ro, run: () => remove([p.id]) },
+        { id: "tempo-edit", label: "Edit Tempo…", edit: true, run: () => void editTempo(p.id) },
+        { id: "tempo-delete", label: "Delete Tempo Change", danger: true, edit: true, run: () => remove([p.id]) },
         "-");
     } else if (s) {
       items.push(
-        { id: "sig-edit", label: "Edit Time Signature…", disabled: ro, run: () => void editSig(s.bar) },
-        { id: "sig-delete", label: "Delete Time Signature Change", danger: true, disabled: ro, run: () => { model.editSigs([], [s.id]); d.invalidate(); } },
+        { id: "sig-edit", label: "Edit Time Signature…", edit: true, run: () => void editSig(s.bar) },
+        { id: "sig-delete", label: "Delete Time Signature Change", danger: true, edit: true, run: () => { model.editSigs([], [s.id]); d.invalidate(); } },
         "-");
     }
     const bar = barFor(tick);
     items.push(
-      { id: "tempo-add", label: `Add Tempo Change at ${model.barsText(Math.max(1, d.snap(tick)))}…`, disabled: ro, run: () => void addTempo(tick) },
-      { id: "sig-add", label: `Add Time Signature Change at Bar ${bar + 1}…`, disabled: ro, run: () => void editSig(bar) },
+      addItem(tick),
+      { id: "sig-add", label: `Add Time Signature Change at Bar ${bar + 1}…`, edit: true, run: () => void editSig(bar) },
       "-",
-      { id: "tempo-clear", label: "Clear Tempo Changes", danger: true, disabled: ro || m.steady, run: () => { model.editTempo([], m.points.map((q) => q.id)); st.tempoSel = null; d.invalidate(); } },
+      ...(d.extra ? d.extra() : []),
       { id: "tempo-hide", label: "Hide Tempo Track", run: toggle },
-      ...(d.extra ? ["-" as const, ...d.extra()] : []),
+      "-",
+      { id: "tempo-clear", label: "Clear Tempo Changes", danger: true, edit: true, disabled: m.steady, run: () => { model.editTempo([], m.points.map((q) => q.id)); st.tempoSel = null; d.invalidate(); } },
     );
     return items;
   }
 
-  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, deleteSelected, menu, toggle, shown, addTempo, editSig };
+  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, deleteSelected, menu, addItem, toggle, shown, addTempo, editSig };
 }
 export type TempoEdit = ReturnType<typeof createTempoEdit>;

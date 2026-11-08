@@ -18,8 +18,6 @@ export type AutoDeps = {
   staticValue: (track: string, target: AutoTarget) => number;
   /** The value I hear from a control now: a held control's, else its lane's or its static one. */
   heardValue: (track: string, target: AutoTarget) => number;
-  /** Pro Tools' Automation Follows Edit: moving clips takes their automation along (main.tsx). */
-  follows: () => boolean; toggleFollows: () => void;
 };
 
 type Drag = {
@@ -469,36 +467,35 @@ export function createAutoEdit(d: AutoDeps) {
   function menu(track: string, target: AutoTarget, tick: number | null): MenuEntry[] {
     const node = nodeOf(track);
     if (!node) return [];
-    const lane = model.autoLane(node, target), edit = d.canEdit();
+    const lane = model.autoLane(node, target);
     const sel = st.autoSel?.node === node && st.autoSel.target === target ? st.autoSel : null;
     const mode = st.autoMode.get(track) ?? "read";
     const items: MenuEntry[] = [];
-    if (tick !== null) items.push({ id: "auto-add", label: "Add Point Here", disabled: !edit, run: () => {
+    // The points first, the mode, the lanes, and Clear Lane last. Automation Follows Edit is a setting (Edit › Automation).
+    if (tick !== null) items.push({ id: "auto-add", label: "Add Point Here", edit: true, run: () => {
       const pts = lanePts(model, node, target), t = d.snap(tick);
       model.editAuto(node, target, { put: [{ tick: t, v: pts.length ? autoValueAt(pts, target, t) : d.staticValue(track, target) }] });
     } });
     items.push(
-      { id: "auto-write-sel", label: `Write Current ${targetName(target)} to Selection`, disabled: !edit || !sel || sel.e <= sel.s, run: () => { st.autoSel = sel; writeToSelection(); } },
-      { id: "auto-delete", label: "Delete Selected Points", disabled: !edit || !sel || (!sel.ids.length && sel.e <= sel.s), run: () => { st.autoSel = sel; deleteSelected(); } },
-      { id: "auto-clear", label: "Clear Lane", danger: true, disabled: !edit || !lane?.pts.length, run: () => { model.editAuto(node, target, { remove: lane!.pts.map((p) => p.id) }); clearSel(); } },
+      { id: "auto-delete", label: "Delete Selected Points", edit: true, disabled: !sel || (!sel.ids.length && sel.e <= sel.s), run: () => { st.autoSel = sel; deleteSelected(); } },
       { id: "auto-hold", label: "Hold Until Next Point", checked: !!sel?.ids.length && sel.ids.every((id) => isHeld(lanePts(model, node, target), id)),
-        disabled: !edit || !sel?.ids.length || !sel.ids.some((id) => canHold(lanePts(model, node, target), id)), run: () => { toggleHold(model, node, target, sel!.ids); } },
-      { id: "auto-follows", label: "Automation Follows Edit", checked: d.follows(), run: () => d.toggleFollows() },
+        edit: true, disabled: !sel?.ids.length || !sel.ids.some((id) => canHold(lanePts(model, node, target), id)), run: () => { toggleHold(model, node, target, sel!.ids); } },
+      { id: "auto-write-sel", label: `Write Current ${targetName(target)} to Selection`, edit: true, disabled: !sel || sel.e <= sel.s, run: () => { st.autoSel = sel; writeToSelection(); } },
       "-",
       { id: "auto-mode", label: "Automation Mode", items: (["off", "read", "touch", "latch"] as const).map((m) => ({
         id: `auto-mode-${m}`, label: modeLabel(m), checked: m === "off" ? lane?.read === false : lane?.read !== false && mode === m,
-        disabled: !edit, run: () => setMode(track, m) })) },
+        edit: true, run: () => setMode(track, m) })) },
+      "-",
     );
     // The lane on the track opens the others under it; a lane under the track can go (its points stay).
     const list = shown(track), onTrack = list[0] === target;
-    // Only a separator before what follows: on Main and VCA lanes nothing does.
-    if (!(onTrack && volOnly(track))) items.push("-");
     if (onTrack && !volOnly(track))
       for (const t of TARGETS) if (t !== target) {
         const on = list.includes(t);
         items.push({ id: `auto-show-${t}`, label: on ? `Hide ${targetName(t)} Lane` : `Show ${targetName(t)} in Own Lane`, run: () => setShown(track, t, !on) });
       }
     if (!onTrack) items.push({ id: "auto-hide", label: "Hide This Lane", run: () => setShown(track, target, false) });
+    items.push("-", { id: "auto-clear", label: "Clear Lane", danger: true, edit: true, disabled: !lane?.pts.length, run: () => { model.editAuto(node, target, { remove: lane!.pts.map((p) => p.id) }); clearSel(); } });
     return items;
   }
 

@@ -287,7 +287,6 @@ const newAutoEdit = () => createAutoEdit({
   model, st, rec: autoRec, rows: () => rows, view: () => view(), snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
   invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
   staticValue: staticAuto, heardValue: heardAuto,
-  follows: () => st.autoFollows, toggleFollows: () => toggleFollows(),
 });
 let autoEdit = newAutoEdit();
 // The tempo track (./tempoEdit.ts): tempo and signature changes.
@@ -3600,7 +3599,7 @@ function protectTracks(id: string) {
 }
 function protectItem(ids: string[]): MenuEntry {
   const id = ids[0];
-  return { id: "protect-track", label: "Protect Track", checked: !!model.protectedBy(id), disabled: !canEdit(), run: () => protectTracks(id) };
+  return { id: "protect-track", label: "Protect Track", checked: !!model.protectedBy(id), edit: true, run: () => protectTracks(id) };
 }
 /** An edit a protected track turned away (Model.refused) says so; the same words once a second at most (a fader drag). */
 let refused = { text: "", at: 0 };
@@ -5983,46 +5982,37 @@ function colorItems(at: string, current: number | undefined, apply: (i: number |
   ];
 }
 
+/**
+ * The ruler's menu (section strip, bar numbers, play strip): what to do at this time, then the section under it.
+ * Loop, the tempo track, Follow Playback and Stop Returns are settings: the menu bar's View and Transport.
+ */
 function rulerMenu(tick: number): MenuEntry[] {
-  const ro = !canEdit();
   const t = snap(tick);
   const sec = model.sections().find((s) => tick >= s.start && tick < s.end && s.key !== "all" && s.key !== "start");
   const items: MenuEntry[] = [
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(t) },
-    { id: "section-here", label: "Add Section Here", disabled: ro, run: () => addSection(t) },
+    { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(t) },
+    { id: "comment-here", label: "Add Comment Here", disabled: !collab?.canComment(), run: () => collab?.commentAt(t) },
+    tempoEdit.addItem(tick),
   ];
   if (sec) {
     const end = Number.isFinite(sec.end) ? sec.end : Math.max(model.songEndTick(), sec.start + 4 * model.ticksPerBar());
+    const mk = model.markers().find((m) => m.id === sec.key);
     items.push("-",
       { id: "play-section", label: `Play from “${sec.name}”`, run: () => { locate(sec.start); if (!engine.playing()) play(); } },
       { id: "loop-section", label: `Loop “${sec.name}”`, run: () => { st.loop = { on: true, s: sec.start, e: end }; applyLoop(); ui.bump(); } },
-      { id: "rename-section", label: "Rename Section…", disabled: ro, run: () => renameSection(sec.key) },
+      "-",
+      { id: "rename-section", label: "Rename Section…", edit: true, run: () => renameSection(sec.key) },
+      { id: "section-color", label: "Section Color", items: colorItems("section-color", mk?.color, (i) => model.setMarker(sec.key, { color: i }), "Gray") },
       // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
-      { id: "lock-section", label: "Lock to Time", checked: !!model.markers().find((m) => m.id === sec.key)?.time, disabled: ro,
-        run: () => model.setMarkerLock([sec.key], !model.markers().find((m) => m.id === sec.key)?.time) },
-      (() => { const mc = model.markers().find((m) => m.id === sec.key)?.color; return { id: "section-color", label: "Section Color", items: [
-        { id: "section-color-none", label: "Gray", checked: mc === undefined, disabled: ro, run: () => model.setMarker(sec.key, { color: null }) },
-        "-",
-        ...TRACK.map((hex, i) => ({ id: `section-color-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: mc === i, disabled: ro, run: () => model.setMarker(sec.key, { color: i }) })),
-      ] } as MenuEntry; })(),
+      { id: "lock-section", label: "Lock to Time", checked: !!mk?.time, edit: true, run: () => model.setMarkerLock([sec.key], !mk?.time) },
+      { id: "duplicate-section", label: "Duplicate Section", edit: true, run: () => duplicateSection(sec.key) },
+      { id: "section-earlier", label: "Move Section Earlier", edit: true, disabled: model.sections()[0]?.key === sec.key, run: () => moveSection(sec.key, -1) },
+      { id: "section-later", label: "Move Section Later", edit: true, disabled: !Number.isFinite(sec.end), run: () => moveSection(sec.key, 1) },
       "-",
-      { id: "duplicate-section", label: "Duplicate Section", disabled: ro, run: () => duplicateSection(sec.key) },
-      { id: "section-earlier", label: "Move Section Earlier", disabled: ro || model.sections()[0]?.key === sec.key, run: () => moveSection(sec.key, -1) },
-      { id: "section-later", label: "Move Section Later", disabled: ro || !Number.isFinite(sec.end), run: () => moveSection(sec.key, 1) },
-      "-",
-      { id: "delete-section", label: "Delete Section Marker", danger: true, disabled: ro, run: () => model.deleteMarker(sec.key) },
-      { id: "delete-section-time", label: "Delete Section and Its Time", danger: true, disabled: ro, run: () => deleteSectionTime(sec.key) });
+      { id: "delete-section", label: "Delete Section Marker", danger: true, edit: true, run: () => model.deleteMarker(sec.key) },
+      { id: "delete-section-time", label: "Delete Section and Its Time", danger: true, edit: true, run: () => deleteSectionTime(sec.key) });
   }
-  items.push("-", { id: "loop-toggle", label: st.loop.on ? "Turn Loop Off" : "Turn Loop On", keys: keyLabel("L"), run: toggleLoop },
-    { id: "tempo-track-show", label: "Show Tempo Track", checked: tempoEdit.shown(), run: tempoEdit.toggle },
-    "-",
-    // Pro Tools' scrolling options and Insertion Follows Playback, this browser's.
-    { id: "follow-menu", label: "Follow Playback", items: [
-      { id: "follow-page", label: "Page by Page", checked: follow === "page", run: () => setFollow("page") },
-      { id: "follow-center", label: "Playhead in the Middle", checked: follow === "center", run: () => setFollow("center") },
-      { id: "follow-off", label: "Off", checked: follow === "off", run: () => setFollow("off") },
-    ] },
-    { id: "stop-return", label: "Stop Returns to Play Start", checked: stopReturns(), keys: keyOfId("stop-return"), run: toggleStopReturn });
   return items;
 }
 
