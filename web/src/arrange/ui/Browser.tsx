@@ -26,7 +26,8 @@ import { IMPORT_TRACKS, isMac, keyLabel } from "../keys";
 import { useApp, type MenuEntry } from "./ctx";
 import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
-import { createdReply, meReply, projectsReply } from "../../replies";
+import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } from "../../replies";
+import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
 import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
@@ -37,7 +38,7 @@ import { inApp } from "../../app";
 
 // ---------- Rows ----------
 
-type RowIcon = "wave" | "jam" | "plug" | "folder" | "person" | "section";
+type RowIcon = "wave" | "jam" | "plug" | "folder" | "person" | "section" | "album";
 /** One line in a list: a group header (`group`) or an item. */
 type Item = {
   key: string;
@@ -313,7 +314,7 @@ export function Browser() {
       : memberCount(coll) ? "None of these plug-ins are on this computer."
       : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in or a preset, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
-    items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"));
+    items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"), (k) => isOpen(k, false), toggle);
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
@@ -405,6 +406,7 @@ export function Browser() {
     const own: MenuEntry[] =
       s === "projects" ? [
         { id: "b-new-project", label: "New Project", disabled: !projects.allowed, run: () => void projects.create() },
+        { id: "b-new-album", label: "New Album…", run: () => void projects.newAlbum() },
         { id: "b-reload-projects", label: "Reload Projects", run: () => void projects.load() },
         "-",
         { id: "b-sign-out", label: "Sign Out", run: () => void projects.signOut() },
@@ -623,6 +625,8 @@ export function Browser() {
       </div>
 
       <PreviewBar current={current} />
+      {projects.sheet && <AlbumSheet album={projects.sheet} isOpen onOpenChange={(o) => { if (!o) projects.closeSheet(); }}
+        onChange={() => void projects.load()} openProject={app.act.openProject} />}
 
       <div role="separator" aria-orientation="vertical" aria-label="Resize the browser" aria-valuenow={width} aria-valuemin={220} aria-valuemax={420}
         className="absolute top-0 bottom-0 -right-[3px] w-[6px] cursor-col-resize z-10" onPointerDown={resize}
@@ -867,12 +871,17 @@ function useProjects(current: string, openHere: (id: string) => void) {
   useEffect(() => { void accountPins().then((p) => { if (p) { setPins(p); savePins(p); } }); }, []);
   const pin = (id: string, on: boolean) => { const next = on ? [id, ...pins.filter((x) => x !== id)] : pins.filter((x) => x !== id); setPins(next); savePins(next); };
   const [message, setMessage] = useState("Loading…");
+  // Albums (Leo 2026-11-08, album reviews): the person's own groups of projects, in order.
+  const [albums, setAlbums] = useState<AlbumRow[]>([]);
+  const [sheetId, setSheetId] = useState<string | null>(null);
   // Waitlist (services/api/src/waitlist.rs): who may make projects.
   const [allowed, setAllowed] = useState(cached?.allowed ?? true);
   const load = async () => {
     try {
       const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
-      const [mine, shared, trash, me] = await Promise.all([get("mine"), get("shared"), get("trash"), api("/v1/me", { schema: meReply })]);
+      const [mine, shared, trash, me, al] = await Promise.all([get("mine"), get("shared"), get("trash"), api("/v1/me", { schema: meReply }),
+        api("/v1/albums", { schema: albumsReply }).then((r) => r.albums, () => null)]);
+      if (al) setAlbums(al);
       setList({ mine, shared, trash });
       setAllowed(me.allowed);
       keep(PROJECTS_KEY, { mine, shared, trash, allowed: me.allowed });
@@ -917,13 +926,19 @@ function useProjects(current: string, openHere: (id: string) => void) {
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]
       : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
   ];
+  /** The album's songs with one moved by `by` places. */
+  const moved = (ids: string[], i: number, by: number) => { const out = ids.filter((_, j) => j !== i); out.splice(i + by, 0, ids[i]); return out; };
+  const albumPatch = (a: AlbumRow, body: Record<string, unknown>) => api(`/v1/albums/${a.id}`, { method: "PATCH", body });
+  const toAlbum = (p: ProjectRow): MenuEntry[] => albums.filter((a) => !a.songs.some((s) => s.id === p.id))
+    .map((a) => ({ id: `b-album-add-${a.id}`, label: `Add to ${a.name}`, run: () => void run(() => albumPatch(a, { songs: [...a.songs.map((s) => s.id), p.id] }))() }));
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
-    ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: manage(p).length ? manage(p) : undefined }
+    ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
       key: `p:${p.id}`, title: p.name, sub: `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
       menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) },
         // Tracks from it into the song open here (../trackCopy.ts).
-        ...(canEdit() ? [{ id: "b-import-tracks", label: "Import Tracks…", keys: keyLabel(IMPORT_TRACKS), run: () => copy.importFrom(p.id, p.name) }] : []), "-", ...manage(p)],
+        ...(canEdit() ? [{ id: "b-import-tracks", label: "Import Tracks…", keys: keyLabel(IMPORT_TRACKS), run: () => copy.importFrom(p.id, p.name) }] : []),
+        ...(toAlbum(p).length ? ["-" as const, ...toAlbum(p)] : []), "-", ...manage(p)],
     };
   const trashed = (p: ProjectRow): Item => ({
     key: `t:${p.id}`, title: p.name, sub: `Trashed ${ago(p.trashedAt ?? 0)}, kept for 30 days`, dim: true,
@@ -932,13 +947,59 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const byEdit = (rows: ProjectRow[]) => [...rows].sort((a, b) => b.editedAt - a.editedAt);
   const group = (name: string, rows: ProjectRow[], make: (p: ProjectRow) => Item): Item[] =>
     rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...rows.map(make)] : [];
+  const newAlbum = async () => {
+    const name = (await askText({ title: "New Album", label: "Album name", value: "", ok: "Create" }))?.trim();
+    if (!name) return;
+    // The project open here goes in first: an album is usually started from one of its songs.
+    await run(() => api("/v1/albums", { method: "POST", body: { name, songs: current ? [current] : [] }, schema: albumCreatedReply }))();
+  };
+  // An album: a folder of its songs in order; its menu sends it for review.
+  const albumItems = (isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => [
+    { key: "g:Albums", group: "Albums", title: "", count: albums.length ? String(albums.length) : "" },
+    ...albums.flatMap((a): Item[] => {
+      const k = `al:${a.id}`, o = isOpen(k);
+      const ids = a.songs.map((s) => s.id);
+      return [
+        { key: k, title: a.name, sub: `${a.songs.length} song${a.songs.length === 1 ? "" : "s"}`, icon: "album", color: "var(--color-accent)", open: o, toggle: () => toggle(k),
+          menu: [
+            { id: "b-album-send", label: "Send for Review…", run: () => setSheetId(a.id) },
+            ...(ids.includes(current) ? [] : [{ id: "b-album-add-here", label: "Add This Project", run: () => void run(() => albumPatch(a, { songs: [...ids, current] }))() }]),
+            "-",
+            { id: "b-album-rename", label: "Rename…", run: () => void run(async () => {
+              const name = (await askText({ title: "Rename Album", label: "Album name", value: a.name, ok: "Rename" }))?.trim();
+              if (name && name !== a.name) await albumPatch(a, { name });
+            })() },
+            { id: "b-album-delete", label: "Delete Album…", danger: true, run: () => void run(async () => {
+              if (await askConfirm({ title: `Delete “${a.name}”?`, message: "The songs stay as they are. Links sent for this album stop working.", ok: "Delete", danger: true })) {
+                await api(`/v1/albums/${a.id}`, { method: "DELETE" });
+              }
+            })() },
+          ] },
+        ...(o ? a.songs.map((s, i): Item => ({
+          key: `als:${a.id}:${s.id}`, title: `${i + 1}. ${s.name}`, indent: true, dim: s.id === current, go: s.id === current ? undefined : () => open(s.id),
+          menu: [
+            ...(s.id === current ? [] : [{ id: "b-album-open", label: "Open", run: () => open(s.id) }]),
+            { id: "b-album-up", label: "Move Up", disabled: i === 0, run: () => void run(() => albumPatch(a, { songs: moved(ids, i, -1) }))() },
+            { id: "b-album-down", label: "Move Down", disabled: i === ids.length - 1, run: () => void run(() => albumPatch(a, { songs: moved(ids, i, 1) }))() },
+            { id: "b-album-remove", label: "Remove from Album", run: () => void run(() => albumPatch(a, { songs: ids.filter((x) => x !== s.id) }))() },
+          ],
+        })) : []),
+      ];
+    }),
+    // Always there, so albums can be found: the song open here goes in first.
+    { key: "al:new", title: "New Album…", dim: true, go: () => void newAlbum() },
+  ];
   return {
     load,
     message,
+    sheet: albums.find((a) => a.id === sheetId) ?? null,
+    closeSheet: () => setSheetId(null),
+    newAlbum,
     count: list ? list.mine.length + list.shared.length : 0,
     allowed,
     /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
-    items: (trashOpen: boolean, toggleTrash: () => void): Item[] => (list ? [
+    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => (list ? [
+      ...albumItems(isOpen, toggle),
       // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
       ...group("Pinned", pins.flatMap((id) => [...list.mine, ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
       ...group("My Projects", byEdit(list.mine.filter((p) => !pins.includes(p.id))), (p) => row(p, false)),

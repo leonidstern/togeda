@@ -340,7 +340,7 @@ pub struct CoverFrom {
 }
 
 /// The media type of a cover's bytes, if they're a JPEG or a PNG.
-fn cover_kind(body: &[u8]) -> Option<&'static str> {
+pub(crate) fn cover_kind(body: &[u8]) -> Option<&'static str> {
     if body.starts_with(PNG) {
         Some("image/png")
     } else if body.starts_with(&[0xff, 0xd8, 0xff]) {

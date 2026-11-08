@@ -19,7 +19,7 @@ const isolation = {
 const PAGES = ["check", "sync", "media", "arrange", "connect", "waitlist", "review"];
 const cleanUrls: Connect.NextHandleFunction = (req, _res, next) => {
   const [path, query] = (req.url ?? "").split("?", 2);
-  const page = path.startsWith("/p/") ? "arrange" : path.startsWith("/r/") ? "review" : PAGES.includes(path.slice(1)) ? path.slice(1) : null;
+  const page = path.startsWith("/p/") ? "arrange" : path.startsWith("/r/") || path.startsWith("/a/") ? "review" : PAGES.includes(path.slice(1)) ? path.slice(1) : null;
   if (page) req.url = `/${page}.html${query === undefined ? "" : `?${query}`}`;
   next();
 };

@@ -246,6 +246,12 @@ export async function mountCollab(h: CollabHooks) {
       const e = c.endOf(a);
       return e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
     },
+    /** The album a reviewer's comment came through (Leo 2026-11-08, album reviews), or "". */
+    albumOf(review: { id: string; comment: string }): string {
+      const rv = c.reviews.find((r) => r.id === review.id);
+      const who = rv?.comments.find((x) => x.id === review.comment)?.reviewer;
+      return rv?.reviewers.find((p) => p.id === who)?.album ?? "";
+    },
     /** The song section a comment is in ("Chorus 2"), when the song has sections. */
     sectionOf(a: Anchor): string {
       if (a.k === "song") return "";
