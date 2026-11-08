@@ -456,10 +456,13 @@ const std::map<std::string, std::pair<NSEventModifierFlags, uint16_t>>& modifier
             for (NSMenuItem* i in m.itemArray) {
                 if (i.separatorItem) { items.push_back("-"); continue; }
                 NSEventModifierFlags f = i.keyEquivalentModifierMask;
-                std::string mods = std::string(f & NSEventModifierFlagControl ? "ctrl+" : "") + (f & NSEventModifierFlagOption ? "alt+" : "") +
-                                   (f & NSEventModifierFlagShift ? "shift+" : "") + (f & NSEventModifierFlagCommand ? "cmd+" : "");
+                std::string mods = std::string(f & NSEventModifierFlagFunction ? "fn+" : "") + (f & NSEventModifierFlagControl ? "ctrl+" : "") +
+                                   (f & NSEventModifierFlagOption ? "alt+" : "") + (f & NSEventModifierFlagShift ? "shift+" : "") +
+                                   (f & NSEventModifierFlagCommand ? "cmd+" : "");
+                // An alternate shows in place of the item above it while its modifiers are held (AppKit's own: Dictation, Emoji & Symbols).
                 json e = {{"title", str(i.attributedTitle.string ?: i.title)}, {"key", str(i.keyEquivalent)}, {"mods", i.keyEquivalent.length ? mods : ""},
-                          {"enabled", (bool)i.enabled}, {"checked", i.state == NSControlStateValueOn}};
+                          {"enabled", (bool)i.enabled}, {"checked", i.state == NSControlStateValueOn}, {"alternate", (bool)i.alternate},
+                          {"hidden", (bool)i.hidden}};
                 if (i.submenu) e["items"] = list(i.submenu);
                 items.push_back(e);
             }

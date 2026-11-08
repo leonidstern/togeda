@@ -108,8 +108,23 @@ try {
   // ---------- Menus (reorganized 2026-11-08: ten menus, submenus, check marks, Cmd keys in the shortcut column) ----------
   let menus = await page.menus();
   // The whole bar as text, for a look without the app (menus.txt beside the test's results).
-  const listOf = (list, pad = "") => list.map((i) => i === "-" ? `${pad}---` : `${pad}${i.checked ? "✓ " : ""}${i.title.replace("\t", "    ")}${i.key ? `    ${i.mods}${i.key}` : ""}${i.enabled ? "" : "  (off)"}${i.items ? `\n${listOf(i.items, `${pad}    `)}` : ""}`).join("\n");
+  const listOf = (list, pad = "") => list.map((i) => i === "-" ? `${pad}---` : `${pad}${i.checked ? "✓ " : ""}${i.title.replace("\t", "    ")}${i.key ? `    ${i.mods}${i.key}` : ""}${i.enabled ? "" : "  (off)"}${i.alternate ? "  (alternate)" : ""}${i.hidden ? "  (hidden)" : ""}${i.items ? `\n${listOf(i.items, `${pad}    `)}` : ""}`).join("\n");
   writeFileSync(join(process.env.APP_E2E_OUT ?? a.dir, "menus.txt"), menus.map((m) => `${m.title || "Togeda"}\n${listOf(m.items, "  ")}`).join("\n\n") + "\n");
+  // No item twice in one menu (alternates, shown in an item's place while a key is held, and the Window menu's window list aside).
+  const twice = [];
+  const dupes = (list, where) => {
+    const seen = new Set();
+    for (const i of list) {
+      if (i === "-") continue;
+      if (i.items) dupes(i.items, `${where} › ${i.title}`);
+      const t = i.title.split("\t")[0];
+      if (i.alternate || i.hidden || where === "Window") continue;
+      if (seen.has(t)) twice.push(`${where} › ${t}`);
+      seen.add(t);
+    }
+  };
+  for (const m of menus) dupes(m.items, m.title || "Togeda");
+  ok("no item shows twice in a menu", twice.length === 0, twice.join(", "));
   const titles = menus.map((m) => m.title);
   const ORDER = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio", "Window", "Help"];
   ok("the menu bar has Togeda's menus, in order", JSON.stringify(titles.filter((t) => ORDER.includes(t))) === JSON.stringify(ORDER), titles.join(" | "));
