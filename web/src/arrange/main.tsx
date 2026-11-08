@@ -5341,6 +5341,11 @@ commands.push(
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
   { id: "taller-sel", label: "Taller Selected Tracks", group: "View", keys: ["Mod+Alt+="], run: () => heightSelected(1.25), enabled: () => selectedTracks().length > 0, viewer: true },
   { id: "shorter-sel", label: "Shorter Selected Tracks", group: "View", keys: ["Mod+Alt+-"], run: () => heightSelected(0.8), enabled: () => selectedTracks().length > 0, viewer: true },
+  // The track menu's Height ▸ as commands, so the menu bar has them too.
+  { id: "height-standard", label: "Standard", group: "View", keys: [], run: () => heightSelected(0), enabled: () => selectedTracks().length > 0, viewer: true },
+  { id: "height-fit", label: "Fit Track in Window", group: "View", keys: [], run: () => fitSelected(selectedTracks()), enabled: () => selectedTracks().length > 0, viewer: true },
+  { id: "track-clips", label: "Select All Clips on Track", group: "Tracks", keys: [], run: () => selectTrackClips(st.selectedTrack),
+    enabled: () => !!st.selectedTrack && !model.track(st.selectedTrack)?.group, viewer: true },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
   { id: "overview", label: "Show or Hide Overview", group: "View", keys: ["Mod+Alt+O"], run: toggleOverview, viewer: true },
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
@@ -5387,7 +5392,8 @@ commands.push(
 // names a choice ("Snap On or Off") get a menuLabel for menus and a checked
 // state. A check mark goes on property words, whose label stays (Mute Clip,
 // Lock Clip, Snap to Grid, Automation Follows Edit), and on one-of-N picks;
-// the label flips only for verb pairs (Show/Hide, Play/Stop). c.label stays:
+// verb pairs flip their label instead (Show/Hide, as Apple's View › Show
+// Sidebar, and Play/Stop). c.label stays:
 // Undo names steps by it, and the shortcut sheet lists it.
 const panelOn = (p: "comments" | "history", tab: string) => collab?.panel === p && (p === "comments" ? collab.commentsTab : collab.historyTab) === tab;
 const allSelected = (f: (c: Clip) => boolean) => { const s = selectedClips(); return s.length > 0 && s.every(f); };
@@ -5396,11 +5402,11 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "stop-return": { menuLabel: "Stop Returns to Play Start", checked: stopReturns },
   "follow": { menuLabel: "Follow Playback", checked: () => follow !== "off" },
   "loop": { menuLabel: "Loop Playback", checked: () => st.loop.on },
-  "automation": { menuLabel: "Automation", checked: () => st.autoShow },
+  "automation": { menuLabel: () => (st.autoShow ? "Hide Automation" : "Show Automation") },
   "auto-follows": { checked: () => st.autoFollows },
-  "tempo-track": { menuLabel: "Tempo Track", checked: () => tempoEdit.shown() },
-  "detail-view": { menuLabel: "Detail View", checked: () => !st.detailHidden },
-  "overview": { menuLabel: "Overview", checked: () => overviewOn },
+  "tempo-track": { menuLabel: () => (tempoEdit.shown() ? "Hide Tempo Track" : "Show Tempo Track") },
+  "detail-view": { menuLabel: () => (st.detailHidden ? "Show Detail View" : "Hide Detail View") },
+  "overview": { menuLabel: () => (overviewOn ? "Hide Overview" : "Show Overview") },
   "detail": { menuLabel: () => (st.fx ? "Show Clip View" : "Show Track View") },
   "view": { menuLabel: () => (st.view === "session" ? "Show Arrangement View" : "Show Session View") },
   "snap": { menuLabel: "Snap to Grid", checked: () => st.snap !== "off" },
@@ -5408,9 +5414,9 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "mono": { checked: () => st.mono },
   "bypass-all": { checked: () => st.bypass },
   "midi-map": { checked: () => midi.mapping },
-  "picture-window": { menuLabel: "Picture Window", checked: () => pic.mode !== "hidden" && !!model.video() },
-  "info-help": { menuLabel: "Info Bar Help", checked: () => info.help() },
-  "undo-history": { checked: () => panelOn("history", "undo") },
+  "picture-window": { menuLabel: () => (pic.mode !== "hidden" && !!model.video() ? "Hide Picture Window" : "Show Picture Window") },
+  "info-help": { menuLabel: () => (info.help() ? "Hide Info Bar Help" : "Show Info Bar Help") },
+  "undo-history": { menuLabel: () => (panelOn("history", "undo") ? "Hide Undo History" : "Show Undo History") },
   "clip-mute": { menuLabel: "Mute Clip", checked: () => allSelected((c) => !!c.mute) },
   "clip-lock": { menuLabel: "Lock Clip", checked: () => allSelected((c) => !!c.lock) },
   "fold": { menuLabel: () => (st.selectedTrack && st.takesShown.has(st.selectedTrack) ? "Hide Takes" : "Show Takes") },
@@ -6013,6 +6019,10 @@ function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEn
     { id: "insert-save-preset", label: "Save as New Preset…", disabled: !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
   ];
 }
+/** Every clip on a track selected (the track menu's and the menu bar's Select All Clips on Track). */
+function selectTrackClips(id: string | null) {
+  if (id) select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key));
+}
 function trackMenu(id: string): MenuEntry[] {
   const t = model.track(id);
   if (!t) return [];
@@ -6086,8 +6096,8 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "height", label: "Height", items: [
       { id: "height-taller", label: "Taller", keys: keyOfId("taller-sel"), run: () => heightSelected(1.25, sel) },
       { id: "height-shorter", label: "Shorter", keys: keyOfId("shorter-sel"), run: () => heightSelected(0.8, sel) },
-      { id: "height-standard", label: "Standard", run: () => heightSelected(0, sel) },
-      { id: "height-fit", label: sel.length > 1 ? "Fit Selected Tracks in Window" : "Fit Track in Window", run: () => fitSelected(sel) },
+      cmd("height-standard", { run: () => heightSelected(0, sel), disabled: false }),
+      cmd("height-fit", { run: () => fitSelected(sel), disabled: false }),
     ] },
     { id: "hide-track", label: `Hide${many}`, run: () => hideTracks(sel, true) },
     cmd("track-move-up"), cmd("track-move-down"),
@@ -6120,7 +6130,7 @@ function trackMenu(id: string): MenuEntry[] {
     mixMenu,
     vcaMenu,
     "-",
-    ...(t.group ? [] : [{ id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
+    ...(t.group ? [] : [cmd("track-clips", { run: () => selectTrackClips(id), disabled: false }),
     ]),
     { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
     ...(!t.group && chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
@@ -7215,7 +7225,7 @@ if (inApp) {
   const cmdItem = (id: string, over: { label?: string; enabled?: boolean } = {}): AppMenuItem | null => {
     const c = byId(id);
     if (!c) return null;
-    runs.set(id, () => { if (canRun(c)) { cmdFrom = "menu"; c.run(); } });
+    runs.set(id, () => runCommand(id));
     const checked = c.checked?.();
     return { id, label: over.label ?? menuLabel(c), ...shortcut(c.keys[0]),
       enabled: (over.enabled ?? true) && canRun(c), ...(checked !== undefined ? { checked } : {}) };
@@ -7327,22 +7337,22 @@ if (inApp) {
         cmdItem("solo"), cmdItem("mute"),
         ...entries("track", [pick(track, "solo-safe", "Solo Safe"), pick(track, "inactive", "Make Inactive"), pick(track, "protect-track", "Protect Track")]),
         "-",
-        cmdItem("fold"), cmdItem("copy-to-main"), "-",
+        cmdItem("fold"), cmdItem("copy-to-main"), cmdItem("track-clips"), "-",
         cmdItem("find-track"), cmdItem("hide-track"), cmdItem("show-all-tracks"), cmdItem("track-move-up"), cmdItem("track-move-down"), "-",
         ...entries("track", [pick(track, "commit-track", "Commit Track")]),
       ] },
       { title: "View", items: [
         cmdItem("view"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("overview"),
-        act("view:browser", "Browser", () => ctx.act.toggleSidebar(), { checked: st.sidebar }), "-",
-        act("view:comments", "Comments", () => showPanel("comments", "comments"), { enabled: !!collab, checked: panel("comments", "comments") }),
-        act("view:notes", "Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW, checked: panel("comments", "notes") }),
-        act("view:versions", "Version History", () => showPanel("history", "versions"), { enabled: !!collab && !REVIEW, checked: panel("history", "versions") }),
+        act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
+        act("view:comments", panel("comments", "comments") ? "Hide Comments" : "Show Comments", () => showPanel("comments", "comments"), { enabled: !!collab }),
+        act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),
+        act("view:versions", panel("history", "versions") ? "Hide Version History" : "Show Version History", () => showPanel("history", "versions"), { enabled: !!collab && !REVIEW }),
         cmdItem("undo-history", { enabled: !!collab && !REVIEW }), "-",
         cmdItem("automation"), cmdItem("tempo-track"), "-",
         cmdItem("zoom-in"), cmdItem("zoom-out"), cmdItem("zoom-sel"), cmdItem("fit"),
         sub("view:zoom", "More Zoom", [cmdItem("zoom-back"), cmdItem("zoom-toggle"), cmdItem("fit-tracks"), cmdItem("center-playhead"), "-",
           cmdItem("wave-up"), cmdItem("wave-down"), cmdItem("wave-reset")]),
-        sub("view:height", "Track Height", [cmdItem("taller"), cmdItem("shorter"), cmdItem("taller-sel"), cmdItem("shorter-sel")]),
+        sub("view:height", "Track Height", [cmdItem("taller"), cmdItem("shorter"), cmdItem("taller-sel"), cmdItem("shorter-sel"), "-", cmdItem("height-standard"), cmdItem("height-fit")]),
         sub("view:grid", "Grid", [cmdItem("snap"), cmdItem("grid-triplet"), "-", cmdItem("grid-narrow"), cmdItem("grid-wide")]), "-",
         cmdItem("follow"),
         sub("view:position", "Position", [
@@ -7394,7 +7404,9 @@ if (inApp) {
       ] },
     ].map((m) => ({ title: m.title, items: m.items.filter((x): x is AppMenuItem => !!x) }));
   };
-  const send = () => setMenus(build(), (id) => runs.get(id)?.());
+  // Edit's Undo, Cut, Copy, Paste and Select All are the Mac's items (editProxy:): they run the command of that id.
+  const runCommand = (id: string) => { const c = byId(id); if (c && canRun(c)) { cmdFrom = "menu"; c.run(); } };
+  const send = () => setMenus(build(), (id) => (runs.get(id) ?? (() => runCommand(id)))());
   // Sent again when what they show may have changed: at most 4 times a second, and once a second
   // for what changes without a signal (the playhead's Play/Stop, the Undo name after a peer's edit).
   let queued = false;

@@ -497,7 +497,7 @@ await anna.waitForSelector("#ask");
 await sleep(400);
 await anna.click("#ask [data-ok]");
 await ben.waitForFunction(() => !__arrange.model.video(), null, { timeout: 5000 }).catch(() => {});
-ok("Remove Picture Track removes it for everyone", await ben.evaluate(() => !__arrange.model.video() && __arrange.rows()[0]?.kind !== "picture"));
+ok("Delete Picture Track deletes it for everyone", await ben.evaluate(() => !__arrange.model.video() && __arrange.rows()[0]?.kind !== "picture"));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

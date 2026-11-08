@@ -283,7 +283,7 @@ export function createPictureEdit(d: PictureDeps) {
   async function remove() {
     const v = model.video();
     if (!v || !d.canEdit() || locked("removing it")) return;
-    const yes = await askConfirm({ title: "Remove the picture track?", message: `${v.name} leaves the project for everyone. Your audio stays as it is, and the file stays on your computer.`, ok: "Remove", danger: true });
+    const yes = await askConfirm({ title: "Delete the picture track?", message: `${v.name} leaves the project for everyone. Your audio stays as it is, and the file stays on your computer.`, ok: "Delete", danger: true });
     if (!yes) return;
     model.setVideo(null);
     await pic.unlink();
@@ -447,7 +447,7 @@ export function createPictureEdit(d: PictureDeps) {
       pic.source === "original" ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro || lock, run: () => void replace(), gesture: true }
         : { id: "pic-link", label: pic.source === "copy" ? "Link Your Original…" : "Link Video…", run: () => void link(), gesture: true },
       { id: "pic-unlink", label: "Unlink on This Computer", disabled: pic.source !== "original", run: () => void pic.unlink() },
-      { id: "pic-remove", label: "Remove Picture Track", danger: true, disabled: ro || lock, run: () => void remove() },
+      { id: "pic-remove", label: "Delete Picture Track", danger: true, disabled: ro || lock, run: () => void remove() },
     ];
   }
   function toggleWindow() {
