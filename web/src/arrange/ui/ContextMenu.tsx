@@ -7,7 +7,7 @@ import { Keyboard, Menu, MenuItem, Popover, Separator, SubmenuTrigger } from "re
 import { useSignal } from "../../ui/store";
 import { cx, MenuCheck, menuItem as item, menuPop as pop } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
-import { useApp, type MenuEntry } from "./ctx";
+import { tidy, useApp, type MenuEntry } from "./ctx";
 
 /** Runs once the closing menu has handed focus back, so a name field it opens keeps the focus. */
 const afterFocusReturns = (f: () => void) => requestAnimationFrame(() => requestAnimationFrame(f));
@@ -62,7 +62,7 @@ function Entries({ items, done, autoFocus, onMount }: {
   }, []);
   return (
     <Menu ref={list} aria-label="Actions" autoFocus={autoFocus} className="flex flex-col outline-none max-h-[inherit] overflow-auto">
-      {items.map((e, i) => {
+      {tidy(items).map((e, i) => {
         if (e === "-") return <Separator key={`sep-${i}`} className="h-px bg-white/10 my-1.5 mx-2" />;
         if ("items" in e) {
           return (

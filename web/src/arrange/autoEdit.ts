@@ -488,10 +488,11 @@ export function createAutoEdit(d: AutoDeps) {
       { id: "auto-mode", label: "Automation Mode", items: (["off", "read", "touch", "latch"] as const).map((m) => ({
         id: `auto-mode-${m}`, label: modeLabel(m), checked: m === "off" ? lane?.read === false : lane?.read !== false && mode === m,
         disabled: !edit, run: () => setMode(track, m) })) },
-      "-",
     );
     // The lane on the track opens the others under it; a lane under the track can go (its points stay).
     const list = shown(track), onTrack = list[0] === target;
+    // Only a separator before what follows: on Main and VCA lanes nothing does.
+    if (!(onTrack && volOnly(track))) items.push("-");
     if (onTrack && !volOnly(track))
       for (const t of TARGETS) if (t !== target) {
         const on = list.includes(t);
