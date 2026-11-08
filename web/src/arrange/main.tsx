@@ -5210,6 +5210,11 @@ async function consolidateSel() {
   } catch (e) { toast((e as Error).message); }
 }
 
+/** The selected track passes `f` (the track commands' enabled and check marks). */
+const trackIs = (f: (t: Track) => boolean) => { const t = st.selectedTrack ? model.track(st.selectedTrack) : undefined; return !!t && f(t); };
+/** The tracks a track command changes: the selected ones (Pro Tools), Main left out. */
+const selTracks = () => (selectedTracks().length ? selectedTracks() : st.selectedTrack ? [st.selectedTrack] : []).filter((x) => x !== "master");
+const timebased = (t: Track) => t.kind !== "return" && !t.vca;
 commands.push(
   // Pro Tools first (Leo 2026-10-28), Live where Pro Tools has no key or the
   // browser keeps it. The keypad is Pro Tools' Transport mode.
@@ -5346,6 +5351,32 @@ commands.push(
   { id: "height-fit", label: "Fit Track in Window", group: "View", keys: [], run: () => fitSelected(selectedTracks()), enabled: () => selectedTracks().length > 0, viewer: true },
   { id: "track-clips", label: "Select All Clips on Track", group: "Tracks", keys: [], run: () => selectTrackClips(st.selectedTrack),
     enabled: () => !!st.selectedTrack && !model.track(st.selectedTrack)?.group, viewer: true },
+  // The track menu's settings for the selected tracks, as commands: the Mac's menu bar and the right-click menus share them.
+  { id: "rename-track", label: "Rename Track…", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) { st.renaming = st.selectedTrack; ui.bump(); } },
+    enabled: () => trackIs(() => true) },
+  ...COLOR_NAMES.map((name, i): Command => ({ id: `track-color-${i}`, label: name, step: "Track Color", group: "Tracks", keys: [],
+    run: () => { for (const x of selTracks()) model.setTrack(x, { color: i }); },
+    checked: () => trackIs((t) => ((t.color % 12) + 12) % 12 === i), enabled: () => trackIs((t) => t.kind !== "return") })),
+  { id: "timebase-bars", label: "Bars: Follows the Tempo", step: "Timebase", group: "Tracks", keys: [], run: () => model.setTimebase(selTracks(), "bars"),
+    checked: () => trackIs((t) => t.timebase === "bars"), enabled: () => trackIs(timebased) },
+  { id: "timebase-time", label: "Time: Stays at Its Time", step: "Timebase", group: "Tracks", keys: [], run: () => model.setTimebase(selTracks(), "time"),
+    checked: () => trackIs((t) => t.timebase === "time"), enabled: () => trackIs(timebased) },
+  { id: "timebase-all-bars", label: "Set All Tracks to Bars", group: "Tracks", keys: [], run: () => model.setTimebase(model.tracks().map((x) => x.id), "bars") },
+  { id: "timebase-all-time", label: "Set All Tracks to Time", group: "Tracks", keys: [], run: () => model.setTimebase(model.tracks().map((x) => x.id), "time") },
+  { id: "solo-safe", label: "Solo Safe", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) toggleSoloSafe(st.selectedTrack); },
+    checked: () => trackIs((t) => !!t.safe), enabled: () => trackIs((t) => !t.vca) },
+  { id: "make-inactive", label: "Make Active or Inactive", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) toggleInactive(st.selectedTrack); },
+    menuLabel: () => (trackIs((t) => !!t.off) ? "Make Active" : "Make Inactive"), enabled: () => trackIs((t) => !t.vca) },
+  { id: "protect-track", label: "Protect Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) protectTracks(st.selectedTrack); },
+    checked: () => !!st.selectedTrack && !!model.protectedBy(st.selectedTrack), enabled: () => trackIs((t) => !t.group && !t.vca) },
+  { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void commit(st.selectedTrack); },
+    enabled: () => trackIs((t) => !t.group && chains(model).some((x) => x.id === t.id) && !committing.has(t.id)) },
+  { id: "save-as-project", label: "Save as New Project…", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) saveAsProject(st.selectedTrack); },
+    enabled: () => trackIs((t) => holdsClips(t) && !t.group && !t.vca) },
+  { id: "start-to-playhead", label: "Move Clip Start to Playhead", group: "Edit", keys: [], enabled: hasClips,
+    run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.min(...sel.map((x) => x.span.s))); } },
+  { id: "end-to-playhead", label: "Move Clip End to Playhead", group: "Edit", keys: [], enabled: hasClips,
+    run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.max(...sel.map((x) => x.span.s + model.lengthTicks(x)))); } },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
   { id: "overview", label: "Show or Hide Overview", group: "View", keys: ["Mod+Alt+O"], run: toggleOverview, viewer: true },
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
@@ -7237,13 +7268,6 @@ if (inApp) {
     if ("items" in e) return sub(`${at}:${e.id}`, e.label, entries(`${at}:${e.id}`, e.items));
     return act(`${at}:${e.id}`, e.label, e.run, { enabled: !e.disabled, checked: e.checked, keys: e.keys });
   });
-  /** An entry of a right-click menu by id, or a stand-in that's off with the same shape (so the menu isn't rebuilt). */
-  const off = (id: string, label: string): MenuEntry => ({ id, label, run: () => {}, disabled: true });
-  const pick = (list: MenuEntry[], id: string, label: string, items?: MenuEntry[]): MenuEntry =>
-    list.find((e) => e !== "-" && e.id === id) ?? (items ? { id, label, items } : off(id, label));
-  const offColors = () => COLOR_NAMES.map((n, i) => off(`color-${i}`, n));
-  const offTimebase = () => [off("tb-bars", "Bars: Follows the Tempo"), off("tb-time", "Time: Stays at Its Time"), "-" as const,
-    off("tb-all-bars", "Set All Tracks to Bars"), off("tb-all-time", "Set All Tracks to Time")];
   const ed = () => canEdit() && !REVIEW;
   /** The Audio menu in the info bar, at one of its sections. */
   const audioAt = (section: string) => {
@@ -7269,9 +7293,8 @@ if (inApp) {
     runs = new Map();
     const one = selectedClips().filter((c) => !c.lane);
     const c0 = one[0];
-    const track = st.selectedTrack ? trackMenu(st.selectedTrack) : [];
     const hasVideo = !!model.video();
-    const picItems = picEdit.menu().filter((e) => e === "-" || !["pic-window", "pic-dock", "pic-winmenu", "pic-goto", "pic-cut-next", "pic-cut-prev"].includes(e.id));
+    const picItems = picEdit.setupItems();
     const sections = model.sections().filter((s) => s.key !== "all" && s.key !== "start");
     const pe = ctx.act.playbackEngine(), audio = ctx.audio();
     const missing = missingPlugins(model, bridge) ?? [];
@@ -7323,7 +7346,7 @@ if (inApp) {
           act("clip:reset-gain", "Reset Clip Gain", () => { if (ed()) undo.step("Reset Clip Gain", () => { for (const c of selectedClips()) if (c.gainDb) model.setClip(c.id, { gainDb: 0 }); }); },
             { enabled: ed() && selectedClips().some((c) => !!c.gainDb) })]),
         cmdItem("normalize"), "-",
-        cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("quantize-starts"), cmdItem("quantize-audio"),
+        cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("start-to-playhead"), cmdItem("end-to-playhead"), cmdItem("quantize-starts"), cmdItem("quantize-audio"),
         sub("clip:nudge", "Nudge", [cmdItem("nudge-left"), cmdItem("nudge-right"), cmdItem("nudge-frame-left"), cmdItem("nudge-frame-right")]), "-",
         cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), "-",
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
@@ -7332,14 +7355,14 @@ if (inApp) {
         cmdItem("new-track"), cmdItem("new-return"), cmdItem("new-vca"), cmdItem("new-mix-group"), "-",
         cmdItem("duplicate-track"), cmdItem("delete-track"), "-",
         cmdItem("group-fx"), cmdItem("ungroup-fx"), "-",
-        ...entries("track", [pick(track, "rename-track", "Rename Track…"), pick(track, "color", "Color", offColors()), pick(track, "timebase", "Timebase", offTimebase())]),
+        cmdItem("rename-track"),
+        sub("track:color", "Track Color", COLOR_NAMES.map((_, i) => cmdItem(`track-color-${i}`))),
+        sub("track:timebase", "Timebase", [cmdItem("timebase-bars"), cmdItem("timebase-time"), "-", cmdItem("timebase-all-bars"), cmdItem("timebase-all-time")]),
         "-",
-        cmdItem("solo"), cmdItem("mute"),
-        ...entries("track", [pick(track, "solo-safe", "Solo Safe"), pick(track, "inactive", "Make Inactive"), pick(track, "protect-track", "Protect Track")]),
-        "-",
+        cmdItem("solo"), cmdItem("mute"), cmdItem("solo-safe"), cmdItem("make-inactive"), cmdItem("protect-track"), "-",
         cmdItem("fold"), cmdItem("copy-to-main"), cmdItem("track-clips"), "-",
         cmdItem("find-track"), cmdItem("hide-track"), cmdItem("show-all-tracks"), cmdItem("track-move-up"), cmdItem("track-move-down"), "-",
-        ...entries("track", [pick(track, "commit-track", "Commit Track")]),
+        cmdItem("commit-track"), cmdItem("save-as-project"),
       ] },
       { title: "View", items: [
         cmdItem("view"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("overview"),

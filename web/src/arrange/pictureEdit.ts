@@ -415,27 +415,20 @@ export function createPictureEdit(d: PictureDeps) {
     model.setVideoRate(r);
     d.invalidate();
   }
-  function menu(): MenuEntry[] {
-    const v = model.video();
-    if (!v) return [];
+  /** The picture track's setup, in parts: the right-click menu (menu) and File › Picture in the Mac's menu bar (setupItems) put them together. */
+  function setupParts() {
     const ro = !d.canEdit(), lock = model.videoLocked();
-    const shown = pic.mode !== "hidden";
-    return [
-      { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: keyLabel("Alt+V"), run: () => toggleWindow() },
-      { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
-      { id: "pic-winmenu", label: "Picture Window", items: windowItems() },
-      "-",
+    const place: MenuEntry[] = [
       { id: "pic-spot", label: "Spot Video…", disabled: ro || lock, run: () => void spotVideo() },
       { id: "pic-offset", label: `Offset for You… (${pic.offset} frame${Math.abs(pic.offset) === 1 ? "" : "s"})`, run: () => void setOffset() },
       { id: "pic-rate", label: `Frame Rate (${rateLabel(model.videoRate())})`, items: rateItems() },
-      { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
+    ];
+    const timecode: MenuEntry[] = [
       { id: "pic-settc", label: "Set Picture Timecode…", disabled: ro || lock, run: () => void setTimecode() },
       { id: "pic-lock", label: lock ? "Unlock Picture" : "Lock Picture", disabled: ro, run: () => toggleLock() },
-      "-",
-      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: keyLabel("Alt+Shift+."), run: () => goToCut(1) },
-      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: keyLabel("Alt+Shift+,"), run: () => goToCut(-1) },
-      { id: "pic-sections", label: d.range() ? "Sections from Cut Marks in Selection" : "Sections from Cut Marks", disabled: ro || !model.videoCuts().length, run: () => void sectionsFromCuts() },
-      "-",
+    ];
+    const sections: MenuEntry = { id: "pic-sections", label: d.range() ? "Sections from Cut Marks in Selection" : "Sections from Cut Marks", disabled: ro || !model.videoCuts().length, run: () => void sectionsFromCuts() };
+    const rest: MenuEntry[] = [
       { id: "pic-cuts", label: `Cut (${versions().find((x) => x.playing)?.label ?? ""})`, items: versionItems() },
       { id: "pic-compare", label: comparing ? `Comparing with ${comparing}…` : "Compare with Earlier Cut and Conform…", disabled: ro || versions().length < 2 || !!comparing, run: () => void compare() },
       { id: "pic-pops", label: "Add Head and Tail Pops…", disabled: ro || !!model.videoPops(), run: () => void addPops() },
@@ -449,6 +442,34 @@ export function createPictureEdit(d: PictureDeps) {
       { id: "pic-unlink", label: "Unlink on This Computer", disabled: pic.source !== "original", run: () => void pic.unlink() },
       { id: "pic-remove", label: "Delete Picture Track", danger: true, disabled: ro || lock, run: () => void remove() },
     ];
+    return { place, timecode, sections, rest };
+  }
+  /** The picture track's right-click menu: the window, the setup, going to cut marks. */
+  function menu(): MenuEntry[] {
+    if (!model.video()) return [];
+    const shown = pic.mode !== "hidden";
+    const p = setupParts();
+    return [
+      { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: keyLabel("Alt+V"), run: () => toggleWindow() },
+      { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
+      { id: "pic-winmenu", label: "Picture Window", items: windowItems() },
+      "-",
+      ...p.place,
+      { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
+      ...p.timecode,
+      "-",
+      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: keyLabel("Alt+Shift+."), run: () => goToCut(1) },
+      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: keyLabel("Alt+Shift+,"), run: () => goToCut(-1) },
+      p.sections,
+      "-",
+      ...p.rest,
+    ];
+  }
+  /** File › Picture in the Mac's menu bar: the setup only (the window is in Window, going to cut marks in Transport). */
+  function setupItems(): MenuEntry[] {
+    if (!model.video()) return [];
+    const p = setupParts();
+    return [...p.place, ...p.timecode, "-", p.sections, "-", ...p.rest];
   }
   function toggleWindow() {
     if (!model.video()) return;
@@ -779,7 +800,7 @@ export function createPictureEdit(d: PictureDeps) {
     setTimecode, windowItems, overlayItems, fullScreen, goToCut, sectionsFromCuts, addPops, checkPops, popInfo, goToPass,
     compare, compareWhenRead, conformInfo, closeConform, conformNow, comparing: () => comparing,
     addRow, draw, rulerTc, add, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
-    nudgeFrame, snapFrame, nearCut, menu, rateItems, setRate, toggleWindow, sheet, secOf, tickOf,
+    nudgeFrame, snapFrame, nearCut, menu, setupItems, rateItems, setRate, toggleWindow, sheet, secOf, tickOf,
     versions, useVersion, versionItems, toggleLock, addGuide,
     openShare, closeShare, shareInfo, shareCopy, stopSharing, askToShare, asking, notNowToAsks,
     me: () => d.user(), nameOf: d.nameOf,
