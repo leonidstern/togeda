@@ -14,9 +14,9 @@
 // draws clipPreviewAt()).
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
+import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Icon } from "../../ui/Icon";
-import { cx, MenuCheck, pushClass, menuItem, menuPop, popPanel, Push, segItemSm, segOn } from "../../ui/kit";
+import { cx, pushClass, popPanel, Push, segItemSm, segOn } from "../../ui/kit";
 import type { BridgeClient } from "../bridge/client";
 import { keyLabel } from "../keys";
 import { RATE } from "../media";
@@ -26,7 +26,8 @@ import {
   type ProcDeps, type ProcPlugin, type ProcSettings,
 } from "../process";
 import { PluginPicker } from "./TrackView";
-import { useApp, type Ctx } from "./ctx";
+import { useApp, type Ctx, type MenuEntry } from "./ctx";
+import { ButtonMenu } from "./ContextMenu";
 import { BRIDGE } from "../bridge/name";
 
 // One render at a time, for the whole page: it outlives the tab.
@@ -267,43 +268,21 @@ export function ProcessColumn({ c }: { c: Clip }) {
       {/* What plays: Preview hears it and Render stacks on it. */}
       <span className="flex items-center gap-1.5">
         <span className="text-text2 w-[52px] flex-none">Version</span>
-        <MenuTrigger>
+        <ButtonMenu label="Versions" placement="bottom start" data={{ "proc-versions": "" }} items={[
+          { id: "v0", label: "Original", checked: !pv || pv.on === 0, data: { "proc-version": "0" }, run: () => { if (pv && pv.on !== 0) playNow(0); } },
+          ...(pv?.steps.map((x, i): MenuEntry => ({ id: `v${i + 1}`, label: `${i + 1} ${x.p.name}`, hint: `${x.by}, ${when(x.t)}`, checked: pv.on === i + 1,
+            data: { "proc-version": String(i + 1) }, run: () => { if (pv.on !== i + 1) playNow(i + 1); } })) ?? []),
+          ...(pv && pv.on > 0 ? ["-" as const,
+            { id: "change", label: "Edit Settings…", disabled: noMenu, data: { "proc-change": String(pv.on) }, run: () => change(pv.on) },
+            { id: "remove", label: "Delete Version", disabled: noMenu, data: { "proc-remove": String(pv.on) }, run: () => void removeNow(pv.on) }] : []),
+          ...(later > 0 ? [{ id: "later", label: "Delete Unused Versions", disabled: noMenu, run: () => void removeLater(deps(app), share) }] : []),
+        ]}>
           <Button id="proc-versions" aria-label="Version" isDisabled={!edit || !!mine || changing !== null}
             className={cx(popup, changing !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] !opacity-100")}>
             <span className="flex-1 whitespace-nowrap overflow-x-clip">{vName}</span>
             <Icon name="updown" className="flex-none text-text2" />
           </Button>
-          <Popover placement="bottom start" offset={4} className={menuPop}>
-            <Menu data-proc-versions="" className="outline-none" aria-label="Versions"
-              disabledKeys={noMenu ? ["change", "remove", "later"] : later ? [] : ["later"]}
-              onAction={(k) => {
-                const key = String(k);
-                if (!pv) return;
-                if (key.startsWith("v")) { const n = Number(key.slice(1)); if (n !== pv.on) playNow(n); }
-                if (key === "change" && pv.on > 0) change(pv.on);
-                if (key === "remove" && pv.on > 0) void removeNow(pv.on);
-                if (key === "later") void removeLater(deps(app), share);
-              }}>
-              <MenuItem id="v0" data-proc-version="0" textValue="Original" className={menuItem}>
-                <MenuCheck on={!pv || pv.on === 0} />
-                <span className="flex-1 whitespace-nowrap">Original</span>
-              </MenuItem>
-              {pv?.steps.map((s, i) => (
-                <MenuItem key={`v${i + 1}`} id={`v${i + 1}`} data-proc-version={String(i + 1)} textValue={s.p.name} className={menuItem}>
-                  <MenuCheck on={pv.on === i + 1} />
-                  <span className="flex-1 whitespace-nowrap">{i + 1} {s.p.name}</span>
-                  <span className="text-xs opacity-70 ml-4 whitespace-nowrap">{s.by}, {when(s.t)}</span>
-                </MenuItem>
-              ))}
-              {pv && pv.on > 0 && <>
-                <Separator className="h-px bg-white/10 my-1.5 mx-2" />
-                <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><MenuCheck />Edit Settings…</MenuItem>
-                <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><MenuCheck />Delete</MenuItem>
-              </>}
-              {later > 0 && <MenuItem id="later" className={menuItem}><MenuCheck />Delete Unused</MenuItem>}
-            </Menu>
-          </Popover>
-        </MenuTrigger>
+        </ButtonMenu>
       </span>
       <span className="h-px bg-seg flex-none my-0.5" />
       {/* A new render: the plug-in, its window and Preview, then Render. */}

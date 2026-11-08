@@ -8,14 +8,15 @@
 
 import { fmtBpm } from "../tempo";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button, Header, Menu, MenuItem, MenuTrigger, Popover, ToggleButton } from "react-aria-components";
+import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, menuItem, menuPop, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
+import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel, keyOf } from "../keys";
 import { commentKey } from "../keySet";
 import { useApp, type MenuEntry } from "./ctx";
+import { ButtonMenu } from "./ContextMenu";
 import { inApp } from "../../app";
 import { ScrubField } from "./ScrubField";
 import { PPQ } from "../model";
@@ -332,19 +333,15 @@ function PersonMenu({ id, user, color, className }: { id: string; user: string; 
   const playing = typeof p?.play === "number";
   const on = app.following()?.key === id;
   return (
-    <MenuTrigger>
+    <ButtonMenu label={`${user}`} placement="bottom end" items={[
+      { id: "who", label: `${user}${playing && p ? ` · playing at ${app.fmtPos(p.play!)}` : ""}`, header: true, run: () => {} },
+      { id: "follow", label: on ? `Stop Following ${user}` : `Follow ${user}`, data: { follow: user }, run: () => app.act.follow(on ? null : id) },
+      { id: "go", label: `Go to ${user}'s Playhead`, disabled: !playing, data: { "go-playhead": user }, run: () => app.act.goToPlayhead(id) },
+    ]}>
       <Button data-person={user} aria-label={user} className={cx("p-0 border-0 bg-transparent rounded-full outline-none cursor-default", className)}
         data-info={`${user}${playing ? ", playing" : ""}: click to follow their playback or go to their playhead`}>
         <Avatar name={user} title={user} color={color} ring={on ? "var(--color-accent)" : "var(--color-panel)"} />
       </Button>
-      <Popover placement="bottom end" className={menuPop}>
-        <Menu className="outline-none" disabledKeys={playing ? [] : ["go"]}
-          onAction={(k) => { if (k === "follow") app.act.follow(on ? null : id); else app.act.goToPlayhead(id); }}>
-          <Header className="px-2 pt-0.5 pb-1 text-xs text-text2">{user}{playing && p ? ` · playing at ${app.fmtPos(p.play!)}` : ""}</Header>
-          <MenuItem id="follow" data-follow={user} className={menuItem}>{on ? `Stop Following ${user}` : `Follow ${user}`}</MenuItem>
-          <MenuItem id="go" data-go-playhead={user} className={menuItem}>Go to {user}'s Playhead</MenuItem>
-        </Menu>
-      </Popover>
-    </MenuTrigger>
+    </ButtonMenu>
   );
 }

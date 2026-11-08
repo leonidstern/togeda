@@ -997,7 +997,8 @@ const ctx: Ctx = {
     playbackEngine: () => (inApp && isMac && !REVIEW ? (engine.nativeOn ? "native" : "browser") : null),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
-    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, insertMenu(sel, track, unit)); invalidate(); },
+    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
+    fxMenu: (track, unit, o) => fxMenu(track === model.masterId() ? "master" : track, track, unit, o),
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
@@ -6009,34 +6010,60 @@ function ioMenu(id: string, ro: boolean): MenuEntry[] {
     ] }] : []),
   ];
 }
-/** An insert in a track header (Inserts.tsx): the same words as Track View. */
-function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
+/**
+ * A plug-in's or rack's menu: its card's ··· in Track View and its insert line in a track header show the same
+ * items in the same words (one list). `o` brings what only that place has: the card's Configure and Swap, the rack's
+ * name field and fold; the header adds Show in Track View.
+ */
+function fxMenu(sel: string, track: string, unit: string, o: { configure?: (() => void) | null; swap?: () => void; rename?: () => void; fold?: () => void } = {}): MenuEntry[] {
   const t = track === model.masterId() ? model.masterTrack() : model.track(track);
   if (!t) return [];
   const ro = !canEdit();
   const rack = unit.startsWith("rack:") ? t.racks.find((r) => r.id === unit.slice(5)) : undefined;
   const s = rack ? undefined : t.fx.find((x) => x.key === unit);
   if (!rack && !s) return [];
+  const name = rack ? rack.name : s!.name;
   const off = rack ? rack.bypass : s!.bypass;
+  const folded = rack ? rack.folded : !!s!.folded;
   const ok = !!s && bridge.state === "ready" && bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)?.status === "ok";
+  // One place left or right: a plug-in among the chain (past a rack's edge it leaves it), a rack among the units.
+  const list = units(t), at = rack ? list.findIndex((u) => u.rack?.id === rack.id) : -1;
+  const i = s ? t.fx.indexOf(s) : -1;
+  const move = (d: -1 | 1) => (rack ? model.moveRack(t.id, rack.id, d) : model.placeUnit(t.id, s!.key, i + d));
+  const first = rack ? at <= 0 : i <= 0, last = rack ? at === list.length - 1 : i === t.fx.length - 1;
+  const several = st.fxSel.includes(unit) && st.fxSel.length > 1;
+  const header = o.configure === undefined && !o.rename;
   return [
-    ...(s ? [{ id: "insert-window", label: "Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
-    { id: "insert-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
+    ...(s ? [{ id: "fx-window", label: "Show Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
+    { id: "fx-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
       run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
-    // Swap happens on the insert's line in the header (Inserts.tsx).
-    ...(s ? [{ id: "insert-swap", label: "Swap…", disabled: ro, run: () => {
+    ...(s ? [{ id: "fx-swap", label: "Swap…", disabled: ro, run: o.swap ?? (() => {
       if (bridge.state !== "ready") toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`);
       else { st.insertEdit = { track: t.id, unit }; ui.bump(); }
-    } }] : []),
-    { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
+    }) }] : []),
+    // The card's Configure (which parameters it shows); null: none to show yet.
+    ...(o.configure !== undefined ? [{ id: "fx-configure", label: "Configure…", disabled: ro || !o.configure, run: o.configure ?? (() => {}) }] : []),
+    ...(o.rename ? [{ id: "fx-rename", label: "Rename Rack…", disabled: ro, run: o.rename }] : []),
+    ...(header ? [{ id: "fx-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } }] : []),
     "-",
-    ...presetEntries(t, unit, sel, ro),
+    // The rack's own presets are on its title bar's preset line (Design A); a plug-in's are here.
+    ...(rack && !header ? [] : presetEntries(t, unit, sel, ro)),
     "-",
-    { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
+    { id: "fx-fold", label: folded ? "Unfold" : "Fold", disabled: ro,
+      run: o.fold ?? (() => rack ? model.setRack(t.id, rack.id, { folded: !folded }) : model.setFxFolded(t.id, s!.key, !folded)) },
+    { id: "fx-left", label: "Move Left", disabled: ro || first, run: () => move(-1) },
+    { id: "fx-right", label: "Move Right", disabled: ro || last, run: () => move(1) },
+    "-",
+    ...(rack ? [] : [{ id: "fx-group", label: several ? "Group Selected Plug-ins" : "Group Plug-ins", keys: keyOfId("group-fx"), disabled: ro,
+      run: () => { st.selectedTrack = sel; st.fx = true; if (!st.fxSel.includes(unit)) st.fxSel = [unit]; groupFx(unit); } }]),
+    ...(rack || s!.rack ? [{ id: "fx-ungroup", label: "Ungroup Plug-ins", keys: keyOfId("ungroup-fx"), disabled: ro,
+      run: () => { st.selectedTrack = sel; st.fx = true; ungroupFx(unit); } }] : []),
+    "-",
+    { id: "fx-delete", label: rack ? `Delete ${name} and Its Plug-ins` : `Delete ${name}`, keys: rack ? undefined : keyLabel("Delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
 }
-/** An insert's presets (./presets.ts): Load Preset › (yours) and Save as New Preset…. */
+/** A plug-in's presets (./presets.ts): Load Preset › (yours, the one in use checked) and Save Preset…. */
 function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEntry[] {
   const s = unit.startsWith("rack:") ? undefined : t.fx.find((x) => x.key === unit);
   const mine = s ? presetsFor(s).here : rackPresets();
@@ -6046,9 +6073,10 @@ function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEn
   const at = unitIndex(t, unit);
   return [
     mine.length && !ro
-      ? { id: "insert-presets", label: "Load Preset", items: mine.map((e): MenuEntry => ({ id: `insert-preset-${e.id}`, label: e.name, run: () => done(loadPreset(h, e, t.id, at, unit)) })) }
+      ? { id: "insert-presets", label: "Load Preset", items: mine.map((e): MenuEntry => ({ id: `insert-preset-${e.id}`, label: e.name, data: { "card-preset": e.name },
+          checked: presetState(t, unit).ref?.id === e.id, run: () => done(loadPreset(h, e, t.id, at, unit)) })) }
       : { id: "insert-presets", label: "Load Preset", disabled: true, run: () => {} },
-    { id: "insert-save-preset", label: "Save as New Preset…", disabled: !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
+    { id: "insert-save-preset", label: "Save Preset…", data: { "card-save-preset": "" }, disabled: ro || !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
   ];
 }
 /** Every clip on a track selected (the track menu's and the menu bar's Select All Clips on Track). */

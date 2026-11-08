@@ -7,17 +7,18 @@
 // later: bridge/conflicts.md).
 
 import { useRef, useState, type ReactNode } from "react";
-import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator, SubmenuTrigger } from "react-aria-components";
-import { Checkbox, cx, fieldClass, menuItemLit, menuPop, nameBreaks, popPanel, Push, Select, useTypingFocus } from "../../ui/kit";
+import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
+import { Checkbox, cx, fieldClass, nameBreaks, popPanel, Push, Select, useTypingFocus } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
-import { isMac, keyLabel } from "../keys";
+import { isMac } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
 import { bandGr, kindOf, measuredEq, picture, shortName, type Kind, type Picture } from "./pluginPicture";
 import { useApp } from "./ctx";
+import { ButtonMenu } from "./ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
 import { collectionsOf, useCollections } from "../collections";
@@ -138,7 +139,6 @@ function BridgeMenu() {
   );
 }
 
-const menuItem = `flex items-center text-text text-base px-2.5 py-[3px] rounded-1 outline-none cursor-default ${menuItemLit} data-disabled:text-text3`;
 const Dots = () => <Icon name="dots" />;
 
 export function TrackView({ t }: { t: Track }) {
@@ -239,7 +239,6 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
   const unit = `rack:${rack.id}`;
   const sel = st.fxSel.includes(unit);
   const first = t.fx.indexOf(slots[0]);
-  const i = units(t).findIndex((u) => u.rack?.id === rack.id), count = units(t).length;
   const commit = () => { const v = name?.trim(); if (v && v !== rack.name) model.setRack(t.id, rack.id, { name: v.slice(0, 64) }); setName(null); };
   const set = (patch: Parameters<typeof model.setRack>[2]) => model.setRack(t.id, rack.id, patch);
   const fold = () => { if (mapping) act.macroMap(null); set({ folded: true }); };
@@ -302,26 +301,9 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           {rack.bypass && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         </span>
         <PresetLine t={t} unit={unit} onUnit={(u) => { if (mapping) act.macroMap(null); if (sel) act.selectFx(u); }}>
-          <MenuTrigger>
+          <ButtonMenu label={`More for ${rack.name}`} items={act.fxMenu(t.id, unit, { rename: () => setName(rack.name), fold })}>
             <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
-            <Popover className={menuPop}>
-              <Menu className="outline-none" disabledKeys={edit ? [...(i === 0 ? ["left"] : []), ...(i === count - 1 ? ["right"] : [])] : ["left", "right", "rename", "ungroup", "remove", "fold"]}
-                onAction={(k) => {
-                  if (k === "left" || k === "right") model.moveRack(t.id, rack.id, k === "left" ? -1 : 1);
-                  if (k === "fold") fold();
-                  if (k === "rename") setName(rack.name);
-                  if (k === "ungroup") act.ungroupFx(unit);
-                  if (k === "remove") model.removeRack(t.id, rack.id);
-                }}>
-                <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
-                <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
-                <MenuItem id="fold" className={menuItem}>Fold</MenuItem>
-                <MenuItem id="rename" className={menuItem}>Rename…</MenuItem>
-                <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>
-                <MenuItem id="remove" className={cx(menuItem, "text-red")}>Remove {rack.name} and Its Plug-ins</MenuItem>
-              </Menu>
-            </Popover>
-          </MenuTrigger>
+          </ButtonMenu>
         </PresetLine>
       </div>
       <div className="flex-1 min-h-0 flex items-stretch gap-px bg-line">
@@ -548,7 +530,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const mapN = rack && st.macroMap?.rack === rack.id ? st.macroMap.n : null;
   const status: SlotStatus | undefined = bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key);
   const edit = canEdit();
-  const presets = useCardPresets(t, s.key, (u) => { if (st.fxSel.includes(s.key)) act.selectFx(u); });
+  useCardPresets(t, s.key); // the ··· menu lists the presets: draw again when they change
   const i = t.fx.indexOf(s);
   const picked = st.fxSel.includes(s.key);
   const ready = bridge.state === "ready";
@@ -633,48 +615,12 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
-        <MenuTrigger>
+        <ButtonMenu label={`More for ${s.name}`} items={act.fxMenu(t.id, s.key, {
+          configure: shown.length ? () => { setSwapping(false); setConfiguring(true); } : null,
+          swap: () => { if (ready) { setConfiguring(false); setSwapping(true); } else toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`); },
+        })}>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
-          <Popover className={menuPop}>
-            <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup", "fold"]), ...(edit && shown.length ? [] : ["configure"])]}
-              onAction={(k) => {
-                // one place left or right; past a rack's edge it leaves the rack or joins the one next to it
-                if (k === "left") model.placeUnit(t.id, s.key, i - 1);
-                if (k === "right") model.placeUnit(t.id, s.key, i + 1);
-                if (k === "group") act.groupFx(s.key);
-                if (k === "ungroup") act.ungroupFx(s.key);
-                if (k === "remove") model.removeFx(t.id, s.key);
-                if (k === "configure") { setSwapping(false); setConfiguring(true); }
-                if (k === "fold") model.setFxFolded(t.id, s.key, true);
-                if (k === "save-preset") presets.save();
-              }}>
-              <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
-              <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
-              <MenuItem id="fold" className={menuItem}>Fold</MenuItem>
-              <MenuItem id="configure" className={menuItem}>Configure…</MenuItem>
-              <Separator className="h-px bg-white/10 my-1.5 mx-2" />
-              {presets.mine.length && edit
-                ? <SubmenuTrigger>
-                    <MenuItem id="load-preset" textValue="Load Preset" className={menuItem}><span className="flex-1">Load Preset</span><Icon name="chevron" className="-rotate-90 text-text2 ml-4" /></MenuItem>
-                    <Popover className={menuPop}>
-                      <Menu className="outline-none" onAction={(k) => presets.load(String(k))}>
-                        {presets.mine.map((e) => (
-                          <MenuItem key={e.id} id={e.id} textValue={e.name} data-card-preset={e.name} className={menuItem}>
-                            <span className="w-4 flex-none">{e.id === presets.current && <Icon name="check" />}</span>{e.name}
-                          </MenuItem>
-                        ))}
-                      </Menu>
-                    </Popover>
-                  </SubmenuTrigger>
-                : <MenuItem id="load-preset" className={menuItem} isDisabled>Load Preset</MenuItem>}
-              <MenuItem id="save-preset" data-card-save-preset className={menuItem}>Save Preset…</MenuItem>
-              <Separator className="h-px bg-white/10 my-1.5 mx-2" />
-              <MenuItem id="group" className={menuItem}><span className="flex-1">{picked && st.fxSel.length > 1 ? "Group Selected" : "Group"}</span><span className="text-text3 ml-4">{keyLabel("Mod+G")}</span></MenuItem>
-              {s.rack && <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>}
-              <MenuItem id="remove" className={cx(menuItem, "text-red")}><span className="flex-1">Remove {s.name}</span><span className="text-text3 ml-4">{keyLabel("Delete")}</span></MenuItem>
-            </Menu>
-          </Popover>
-        </MenuTrigger>
+        </ButtonMenu>
       </div>
       {badge && (
         <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}
