@@ -874,7 +874,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         nativeProject_ = project;
         native_ = std::make_unique<NativeEngine>([this](const std::string& hash) {
             return songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
-        });
+        }, options_.dataDir / "Native Cache");  // long files play from their decoded copy there
         nativeOut_ = NativeOut::make(options_.nativeNullOut);
         std::string error;
         NativeEngine* engine = native_.get();
@@ -893,19 +893,52 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeSong") {
         std::vector<uint8_t> bytes;
         if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The song didn't arrive whole.");
+        // Warped clips' renders: made in the app from the song's files (web/src/arrange/warp.ts RenderSpec).
+        std::map<std::string, NativeEngine::Render> renders;
+        if (msg.contains("renders") && msg["renders"].is_array())
+            for (const auto& r : msg["renders"]) {
+                if (!r.is_object() || renders.size() >= 512) continue;
+                const std::string key = str(r, "key", 200), blob = str(r, "blob", 64);
+                if (key.rfind("warp:", 0) != 0 || blob.size() != 64 || !r.contains("map") || !r["map"].is_array()) continue;
+                const json& m = r["map"];
+                if (m.size() < 4 || m.size() > 200000 || m.size() % 2) continue;
+                NativeEngine::Render spec;
+                spec.blob = blob;
+                bool good = true;
+                for (size_t i = 0; i + 1 < m.size() && good; i += 2) {
+                    good = m[i].is_number() && m[i + 1].is_number();
+                    if (good) spec.map.push_back({m[i].get<double>(), m[i + 1].get<double>()});
+                }
+                if (!good) continue;
+                const int mode = int(num(r, "mode", 0));
+                spec.settings.mode = mode == 1 ? daw::media::WarpMode::Repitch : mode == 2 ? daw::media::WarpMode::Beats : daw::media::WarpMode::Complex;
+                spec.settings.transpose = std::clamp(num(r, "transpose", 0), -48.0, 48.0);
+                spec.settings.formants = flag(r, "formants");
+                renders[key] = std::move(spec);
+            }
         std::vector<std::pair<int, std::string>> sources;
         if (msg.contains("sources") && msg["sources"].is_array())
             for (const auto& e : msg["sources"]) {
                 if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) continue;
                 const int id = e[0].get<int>();
-                const std::string hash = e[1].get<std::string>();
-                if (id < 0 || id >= 4096 || hash.size() != 64) continue;
-                sources.emplace_back(id, hash);
+                const std::string key = e[1].get<std::string>();
+                if (id < 0 || id >= 4096 || (key.size() != 64 && !renders.count(key))) continue;
+                sources.emplace_back(id, key);
             }
-        if (!native_->setSong(bytes, sources)) return fail("native", "The song didn't arrive whole.");
+        if (!native_->setSong(bytes, sources, renders)) return fail("native", "The song didn't arrive whole.");
+        // Which chain each engine link plays through: {track id: link}, the tracks this window runs plug-ins for.
+        nativeLinks_.clear();
+        if (msg.contains("links") && msg["links"].is_object())
+            for (const auto& [track, k] : msg["links"].items())
+                if (k.is_number_integer() && k.get<int>() >= 0 && k.get<int>() < daw::kBridgeLinks && track.size() <= 100)
+                    nativeLinks_[track] = k.get<int>();
+        wireNative(s);
         return true;
     }
-    if (t == "nativePlay") return native_->play(int64_t(std::max(0.0, num(msg, "from", 0)))), true;
+    if (t == "nativePlay") {
+        native_->setTempo(num(msg, "bpm", 120), int(num(msg, "num", 4)), int(num(msg, "den", 4)));
+        return native_->play(int64_t(std::max(0.0, num(msg, "from", 0)))), true;
+    }
     if (t == "nativeStop") return native_->stop(), true;
     if (t == "nativeLoop") {
         const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
@@ -916,11 +949,26 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         native_->live(int(num(msg, "i", -1)), int(num(msg, "what", 0)), float(num(msg, "v", 0)));
         return true;
     }
+    if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
+    if (t == "nativeLoudReset") return native_->resetLoudness(), true;
     return fail("unsupported", "Togeda Bridge doesn't know " + t + ".");
+}
+
+// The window's chains for the links the page named (its own TrackState's,
+// the ones its plug-in windows and parameter moves already reach).
+void Bridge::wireNative(const Session& s) {
+    if (!native_ || nativeConn_ != s.conn->id) return;
+    std::vector<std::pair<int, std::shared_ptr<Chain>>> links;
+    for (const auto& [track, k] : nativeLinks_) {
+        const auto it = s.tracks.find(track);
+        if (it != s.tracks.end() && it->second.chain) links.emplace_back(k, it->second.chain);
+    }
+    native_->setLinks(links);
 }
 
 void Bridge::nativeOff() {
     if (nativeOut_) nativeOut_->stop();  // nothing renders after this
+    nativeLinks_.clear();
     nativeOut_.reset();
     native_.reset();
     nativeConn_ = 0;
@@ -939,7 +987,10 @@ void Bridge::flushNative() {
     // Quiet while stopped: one state when it stops, then only news.
     if (!st.playing && !nativePlayed_ && missing.empty()) return;
     nativePlayed_ = st.playing;
-    send(*it->second, {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks}, {"missing", missing}});
+    json loud = json::array();  // null for -inf (none yet)
+    for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
+    send(*it->second, {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
+                       {"missing", missing}, {"loud", loud}});
 }
 #endif
 
@@ -1142,8 +1193,13 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         ts.chain = std::make_shared<Chain>(s.nextStream++, rate, [wc](std::vector<uint8_t> b) {
             if (auto c = wc.lock()) c->sendBinary(std::move(b));
         }, live);
-        std::lock_guard<std::mutex> lock(ioMutex_);
-        streams_[s.conn->id][ts.chain->stream()] = ts.chain;
+        {
+            std::lock_guard<std::mutex> lock(ioMutex_);
+            streams_[s.conn->id][ts.chain->stream()] = ts.chain;
+        }
+#if DAW_BRIDGE_NATIVE
+        wireNative(s);  // a new chain for a track the native engine plays through
+#endif
     }
 
     int instances = 0;

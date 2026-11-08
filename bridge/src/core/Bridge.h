@@ -212,6 +212,8 @@ private:
     std::set<std::string> nativeMissing_;  // said once
     bool nativePlayed_ = false;            // the last state sent said it played
     bool handleNative(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    std::map<std::string, int> nativeLinks_;  // track id -> engine link, as the page last said
+    void wireNative(const Session& s);
     void nativeOff();
     void flushNative();
 

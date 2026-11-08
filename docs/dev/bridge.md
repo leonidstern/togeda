@@ -146,7 +146,7 @@ cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_D
 cmake --build build --target DawBridge && open build/Togeda.app
 ```
 
-## The native engine (Mac, phase 1)
+## The native engine (Mac)
 
 The Togeda window's Playback Engine switch (Audio menu: Browser, Native; Leo
 2026-11-08 "do 6"). Native plays the song in the app's process with the same
@@ -172,14 +172,44 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   snapshots and hands them over (when they change) with its source table;
   transport, fader drags and meters go to the app; the Wasm engine stays
   stopped. The playhead moves on at 48 kHz between states.
-- Phase 1 limits: tracks with plug-ins play dry (their chains aren't run in
-  the native path yet), warped clips unwarped, no Session View clips,
-  recording, picture sound or live loudness. Not on Windows (CMake leaves it
-  out there).
+- Plug-ins (phase 2): the snapshot keeps its links (`TrackPlay::link`,
+  `masterLink`) and `nativeSong` carries `links {track id: link}`; Bridge
+  wires each to the window's own chain for that track (`wireNative`, the
+  same Chain its plug-in windows and `param` messages reach). The engine runs
+  `daw::BridgeStreams` as the Wasm shell does, and a link thread in
+  NativeEngine does the page worker's job (`web/src/arrange/bridge/worker.ts`):
+  send blocks go into `Chain::push`, the chain's processed blocks come back
+  through `Chain::setTap` into the return rings, so latency is lined up by
+  the chain exactly as in Browser. Native epochs are offset (`kEpochBase`) so
+  they never equal the page's own on the same chain. `nativePlay` carries
+  the tempo (`bpm`, `num`, `den`) the plug-ins see.
+- Main's live loudness (`daw::LiveLoudness`, before Mono as in
+  arrange_main.cpp) comes back as `nativeState.loud` (null for none yet);
+  `nativeLoudReset`, `nativeMono {on}`.
+- Warped clips: `nativeSong.renders` carries each render key's recipe
+  (`web/src/arrange/warp.ts` `renderSpec`: file, map points, mode,
+  transpose, formants) and the sources table names render keys; the loader
+  makes the render with `daw::media::renderClip`, the stretch worker's own
+  code, so it plays exactly what the page's render plays (until it's made the
+  clip is silent; live warp streams aren't run natively). Session View clips
+  are snapshot pieces, so they play with them. `setSong` lets go of files and
+  renders the song no longer uses.
+- Long files (30 s and longer, stereo or mono) play from disk as in the
+  page: decoded once into `<data>/Native Cache/<sha256>.f32` (interleaved
+  float32 at 48 kHz, kept for next time) and paged by a pager thread into a
+  96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
+  of the playhead (and the loop's start when it wraps inside that); late
+  pages fade (`pageFades`). Pages of files no song uses go back to the pool.
+- Limits: recording (the page refuses it in Native), picture sound, live warp
+  streams. Not on Windows (CMake leaves it out there).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
-  its own blocks (every sample equal), `tests/native-e2e.mjs` drives it over
-  the window's connection (headless, null output).
+  its own blocks (every sample equal) and, paced in real time, a track
+  through Test Delay (latency 1000, x1.5) and Main through Test Gain (x0.5)
+  against the same song with those gains on the fader and Main (lined up,
+  worst difference ~3e-8); `tests/native-e2e.mjs` drives it over the
+  window's connection (headless, null output), a chain made by the window
+  included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
 ## Build

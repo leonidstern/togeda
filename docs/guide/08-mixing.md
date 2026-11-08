@@ -473,9 +473,14 @@ output. Togeda remembers your choice for the next time.
 
 Native plays the audio in the song's folder (~/Music/Togeda/Song/Audio
 Files). A file Togeda hasn't copied there yet plays silent, and Togeda says so;
-it's there within a minute. For now, Native plays tracks with plug-ins
-without them, warped clips unwarped, and Session View clips, recording and
-the loudness meter need Browser.
+it's there within a minute. Plug-ins run in the Togeda app too, lined up
+exactly as in Browser, and their windows and knobs work as always; Main's
+loudness meter and Mono work too. Warped clips and Session View clips play
+in Native as well: the app makes each warped clip's audio itself, so a clip
+you have just changed is silent for a moment while it's made again.
+Long files play from disk in Native too: the app keeps a decoded copy of each
+in its own folder and reads a few seconds ahead of the playhead. Recording
+needs Browser for now.
 
 ### Long files play from disk
 

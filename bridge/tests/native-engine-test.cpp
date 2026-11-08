@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "Host.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #include "daw/snapshot_io.h"
@@ -49,7 +50,8 @@ struct Clip {
     int fadeIn, fadeOut;
 };
 
-std::vector<uint8_t> snapshot(const std::vector<Clip>& clips, float pan) {
+std::vector<uint8_t> snapshot(const std::vector<Clip>& clips, float pan, int link = -1, int mlink = -1, float gain = 0.8f,
+                              float master = 1.0f) {
     Bytes s;
     s.b = {'E', 'S', 'N', '1'};
     s.put(uint16_t(1));
@@ -58,11 +60,16 @@ std::vector<uint8_t> snapshot(const std::vector<Clip>& clips, float pan) {
     f.put(uint32_t(1)), f.put(uint32_t(clips.size()));
     record(s, 1, f);
     f = {};
-    f.put(uint32_t(0)), f.put(0.8f), f.put(pan), f.put(uint8_t(0)), f.put(uint8_t(0)), f.put(int32_t(-1));
+    f.put(uint32_t(0)), f.put(gain), f.put(pan), f.put(uint8_t(0)), f.put(uint8_t(0)), f.put(int32_t(link));
     record(s, 2, f);
     f = {};
-    f.put(1.0f);
+    f.put(master);
     record(s, 8, f);
+    if (mlink >= 0) {
+        f = {};
+        f.put(int32_t(mlink));
+        record(s, 9, f);
+    }
     int order = 0;
     for (const Clip& c : clips) {
         f = {};
@@ -157,6 +164,31 @@ int main() {
                             std::to_string(2 * kTotal) + ")");
     const auto st = engine.take();
     expect(st.playing && st.position >= 100000 && st.position < 150000, "the playhead loops (at " + std::to_string(st.position) + ")");
+    // Main's loudness: the same meter on the same samples.
+    {
+        daw::LiveLoudness ref(kRate);
+        for (int at = 0; at < kTotal; at += 128) ref.add(wantL.data() + at, wantR.data() + at, 128);
+        char line[200];
+        std::snprintf(line, sizeof line, "Main's loudness is measured (integrated %.2f LUFS, short-term %.2f, true peak %.2f dBTP)",
+                      st.loud[2], st.loud[1], st.loud[3]);
+        expect(std::isfinite(st.loud[2]) && st.loud[2] == ref.integrated() && st.loud[1] == ref.shortTerm() &&
+                   st.loud[3] == ref.truePeakDb(), line);
+    }
+    // Mono folds Main for this person.
+    {
+        engine.setMono(true);
+        engine.play(20000);  // inside the first clip (the loop's end is silent: its file is missing)
+        std::vector<float> ml(512), mr(512);
+        engine.render(ml.data(), mr.data(), 512);  // what's left of a block rendered before, and the play's fade in
+        engine.render(ml.data(), mr.data(), 512);
+        bool same = true, sound = false;
+        for (int i = 0; i < 512; ++i) {
+            same = same && ml[std::size_t(i)] == mr[std::size_t(i)];
+            sound = sound || ml[std::size_t(i)] != 0;
+        }
+        expect(same && sound, std::string("Mono plays both sides the same") + (same ? "" : " (sides differ)") + (sound ? "" : " (silent)"));
+        engine.setMono(false);
+    }
     expect(st.peaks.size() == 2 && st.peaks[0] > 0 && st.peaks[1] > 0, "track and Main meters move");
 
     engine.stop();
@@ -164,6 +196,199 @@ int main() {
     engine.render(l, r, 128);
     engine.render(l, r, 128);
     expect(!engine.take().playing, "Stop stops");
+    // ---- A warped clip (phase 2): its render is made here from the song's file with
+    // the page's own recipe (map and settings), the same code as the page's stretch
+    // worker, and plays as that render does. A song that drops it lets both go.
+    {
+        NativeEngine w(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kHash ? file : fs::path(); }));
+        NativeEngine::Render r;
+        r.blob = kHash;
+        r.map = {{0, 0}, {double(kFrames) * 1.25, double(kFrames)}};  // 25 % slower
+        r.settings.mode = daw::media::WarpMode::Complex;
+        const std::string key = "warp:" + kHash + ":test";
+        const std::vector<Clip> wclips = {{0, 0, 60000, 0, 0, 0}};
+        const auto wsnap = snapshot(wclips, 0.0f);
+        w.setSong(wsnap, {{0, key}}, {{key, r}});
+        bool in = false;
+        for (int i = 0; i < 1000 && !in; ++i) {
+            in = w.held() == 2;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        expect(in, "the file and its render are made");
+        // The reference: the same render made here, straight into daw::Player.
+        std::vector<float> inter(std::size_t(kFrames) * 2);
+        for (int i = 0; i < kFrames; ++i)
+            for (int c = 0; c < 2; ++c) inter[std::size_t(i) * 2 + std::size_t(c)] = planar[std::size_t(c) * kFrames + std::size_t(i)];
+        const auto out = daw::media::renderClip(inter.data(), std::size_t(kFrames), 2, kRate, r.map, r.settings);
+        const int rf = int(out.size() / 2);
+        std::vector<float> rp(out.size());
+        for (int i = 0; i < rf; ++i)
+            for (int c = 0; c < 2; ++c) rp[std::size_t(c) * std::size_t(rf) + std::size_t(i)] = out[std::size_t(i) * 2 + std::size_t(c)];
+        daw::Snapshot ws;
+        daw::readSnapshot(wsnap.data(), wsnap.size(), ws);
+        ws.sources = {daw::Source{rp.data(), rf, 2}};
+        ws.prepare();
+        daw::Player wp;
+        wp.declick = true;
+        daw::Transport wt;
+        wt.playing = true;
+        w.play(0);
+        int differ = 0;
+        for (int at = 0; at < 60000; at += 128) {
+            float a[2][128], b[2][128], peaks[daw::kMaxTracks], m = 0;
+            wp.process(ws, wt, a[0], a[1], 128, peaks, m);
+            w.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+        }
+        expect(rf == int(std::ceil(kFrames * 1.25)) - 0 || rf > kFrames, "the render is 25 % longer (" + std::to_string(rf) + " frames)");
+        expect(differ == 0, "the warped clip plays its render exactly (" + std::to_string(differ) + " samples differ)");
+        w.setSong(snapshot({}, 0.0f), {});
+        expect(w.held() == 0, "a song without it lets the file and the render go");
+    }
+
+    // ---- A long file (phase 2) plays from disk: decoded once into the cache folder
+    // and paged near the playhead, as in the page. Its samples are the ones the
+    // same file plays from memory.
+    {
+        constexpr int kSrcRate = 44100, kLong = 40 * kSrcRate;  // resampled to 48 kHz too
+        std::vector<int16_t> lp(std::size_t(kLong) * 2);
+        for (int i = 0; i < kLong; ++i) {
+            lp[std::size_t(i) * 2] = int16_t(std::lround(9000 * std::sin(2 * 3.14159265358979323846 * 330 * i / kSrcRate)));
+            lp[std::size_t(i) * 2 + 1] = int16_t(std::lround(7000 * std::sin(2 * 3.14159265358979323846 * 97 * i / kSrcRate)));
+        }
+        const fs::path longFile = dir / "long.wav";
+        {
+            Bytes w;
+            const uint32_t bytes = uint32_t(lp.size() * 2);
+            w.b = {'R', 'I', 'F', 'F'};
+            w.put(uint32_t(36 + bytes));
+            for (char c : std::string("WAVEfmt ")) w.put(c);
+            w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(2)), w.put(uint32_t(kSrcRate)), w.put(uint32_t(kSrcRate * 4));
+            w.put(uint16_t(4)), w.put(uint16_t(16));
+            for (char c : std::string("data")) w.put(c);
+            w.put(bytes);
+            const auto* p = reinterpret_cast<const uint8_t*>(lp.data());
+            w.b.insert(w.b.end(), p, p + bytes);
+            writeFile(longFile, std::string(w.b.begin(), w.b.end()));
+        }
+        const std::string kLongHash(64, 'c');
+        const auto locate = NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kLongHash ? longFile : fs::path(); });
+        NativeEngine mem(locate), disk(locate, dir / "cache");
+        const auto lsnap = snapshot({{0, 0, 40.0 * kRate, 0, 0, 0}}, 0.0f);
+        mem.setSong(lsnap, {{0, kLongHash}});
+        disk.setSong(lsnap, {{0, kLongHash}});
+        for (int i = 0; i < 1000 && (mem.held() < 1 || disk.held() < 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::error_code ec;
+        expect(fs::is_regular_file(dir / "cache" / (kLongHash + ".f32"), ec), "the long file's decoded copy is in the cache folder");
+        mem.play(20 * kRate);
+        disk.play(20 * kRate);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));  // the pager reads ahead of the playhead
+        int differ = 0;
+        double loud = 0;
+        for (int at = 0; at < 5 * kRate; at += 128) {
+            float a[2][128], b[2][128];
+            mem.render(a[0], a[1], 128);
+            disk.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) {
+                differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+                loud = std::max(loud, double(std::fabs(b[0][i])));
+            }
+        }
+        // On past where it read at first: the pager follows the playhead (paced at about 8x real time).
+        for (int at = 0; at < 12 * kRate; at += 128) {
+            float a[2][128], b[2][128];
+            mem.render(a[0], a[1], 128);
+            disk.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+            if (at % 4096 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        expect(loud > 0.1 && differ == 0, "from disk, 17 s of it, it plays what it plays from memory (" + std::to_string(differ) + " samples differ, peak " +
+                                                std::to_string(loud) + ")");
+    }
+
+    // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)
+    // and Main through Test Gain (x0.5), Togeda Bridge's own chains in this
+    // process. The engine must play what it plays with those gains on the
+    // fader and Main, lined up, with nothing dry: paced in real time, as a
+    // sound card pulls it.
+    {
+        auto host = makeTestHost();
+        const auto make = [&](const std::string& id, float param) {
+            std::shared_ptr<Plugin> got;
+            host->create(id, kRate, 4096, [&](std::unique_ptr<Plugin> p, std::string) { got = std::move(p); });
+            auto slot = std::make_shared<Slot>();
+            slot->key = id;
+            slot->pluginId = id;
+            slot->plugin = got;
+            if (got) got->setParam(0, param);
+            return slot;
+        };
+        auto delaySlot = make("Test:Bridge:Delay:1", 0.75f), gainSlot = make("Test:Bridge:Gain:1", 0.25f);
+        expect(delaySlot->plugin && gainSlot->plugin, "the test plug-ins load");
+        int pageBlocks = 0;
+        const auto toPage = [&](std::vector<uint8_t>) { ++pageBlocks; };
+        auto trackChain = std::make_shared<Chain>(1, kRate, toPage), mainChain = std::make_shared<Chain>(2, kRate, toPage);
+        trackChain->setSlots({delaySlot});
+        mainChain->setSlots({gainSlot});
+        expect(trackChain->refreshLatency() == 1000, "Test Delay's chain has 1000 frames of latency");
+        mainChain->refreshLatency();
+
+        const auto fxSnap = snapshot(clips, -0.3f, 0, 1);
+        NativeEngine fx(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kHash ? file : fs::path(); }));
+        fx.setLinks({{0, trackChain}, {1, mainChain}});
+        fx.setSong(fxSnap, {{0, kHash}, {1, kGone}});
+        for (int i = 0; i < 400 && fx.take().missing.empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        fx.setTempo(120, 4, 4);
+        fx.play(0);
+
+        // The reference: no plug-ins, their gains on the track's fader and Main.
+        const auto plain = snapshot(clips, -0.3f, -1, -1, 0.8f * 1.5f, 0.5f);
+        daw::Snapshot want;
+        daw::readSnapshot(plain.data(), plain.size(), want);
+        want.sources = {daw::Source{planar.data(), kFrames, 2}, daw::Source{}};
+        want.prepare();
+        daw::Player p2;
+        p2.declick = true;
+        daw::Transport t2;
+        t2.playing = true;
+        constexpr int kLen = 2 * kRate;
+        std::vector<float> wl(kLen), wr(kLen), gl(kLen), gr(kLen);
+        for (int at = 0; at < kLen; at += 128) {
+            float peaks[daw::kMaxTracks], m = 0;
+            p2.process(want, t2, wl.data() + at, wr.data() + at, 128, peaks, m);
+        }
+        // Paced as a sound card pulls it; the first block that moves the playhead is frame 0.
+        const auto period = std::chrono::microseconds(128 * 1000000 / kRate);
+        auto next = std::chrono::steady_clock::now();
+        int got = 0, cued = 0;
+        float blk[2][128];
+        for (int i = 0; i < 4 * kLen / 128 && got < kLen; ++i) {
+            fx.render(blk[0], blk[1], 128);
+            const auto st = fx.take();
+            if (got == 0 && st.position == 0) ++cued;
+            else {
+                std::copy(blk[0], blk[0] + 128, gl.data() + got);
+                std::copy(blk[1], blk[1] + 128, gr.data() + got);
+                got += 128;
+            }
+            next += period;
+            std::this_thread::sleep_until(next);
+        }
+        double worst = 0;
+        int off = 0;
+        for (int i = 0; i < got; ++i) {
+            const double d = std::max(std::fabs(gl[std::size_t(i)] - wl[std::size_t(i)]), std::fabs(gr[std::size_t(i)] - wr[std::size_t(i)]));
+            worst = std::max(worst, d);
+            if (d > 1e-5) ++off;
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "plug-in tracks play through their chains, lined up (%d frames after %d cueing blocks, %d off, worst %.2g)",
+                      got, cued, off, worst);
+        expect(got == kLen && off == 0, line);
+        expect(pageBlocks == 0, "nothing goes to the page's connection meanwhile");
+        fx.stop();
+    }
+
     // The Mac's sound output, only when asked (it opens the real device; silence is all it plays).
     if (std::getenv("NATIVE_OUT_DEVICE")) {
         std::atomic<long> pulled{0};

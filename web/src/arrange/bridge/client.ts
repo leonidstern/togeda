@@ -437,6 +437,7 @@ export class BridgeClient {
         this.nativeState = { playing: msg.playing, pos: msg.pos, at: performance.now() };
         msg.peaks.forEach((p, i) => { this.nativePeaks[i] = Math.max(this.nativePeaks[i] ?? 0, p); });
         this.nativeMain = msg.peaks.length - 1;
+        if (msg.loud) this.nativeLoud = msg.loud.map((v) => v ?? -Infinity);
         if (msg.missing.length) this.onNativeMissing(msg.missing);
         return;
       case "listing":
@@ -540,6 +541,8 @@ export class BridgeClient {
   /** Peaks since the page last read each (tracks, then Main at nativeMain). */
   nativePeaks: number[] = [];
   nativeMain = 0;
+  /** Main's loudness from the app's engine: momentary, short-term, integrated, true peak. */
+  nativeLoud: number[] = [-Infinity, -Infinity, -Infinity, -Infinity];
   /** Files the song uses that aren't in its folder (each said once). */
   onNativeMissing: (hashes: string[]) => void = () => {};
   onNativeError: (text: string) => void = () => {};
@@ -776,6 +779,11 @@ export class BridgeClient {
       }
     }
     for (const k of this.values.keys()) if (!running.has(k)) this.values.delete(k);
+  }
+
+  /** Every track's engine link that plays through its chain now ({track id: link}), for the app's native engine (../native.ts). */
+  liveLinks(): Record<string, number> {
+    return Object.fromEntries([...this.links].filter(([, k]) => this.on.has(k)));
   }
 
   /** The engine link a track plays through, or -1 to play its clips dry. */

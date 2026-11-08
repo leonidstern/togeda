@@ -72,7 +72,6 @@ import { keepStorage, registerServiceWorker } from "../offline";
 import { startSongFolder } from "./songFolder";
 import { BridgePlayback } from "./native";
 import { inApp } from "../app";
-import { songPluginCount } from "./missingPlugins";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
@@ -2312,6 +2311,8 @@ function restoreView() {
 restoreView();
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
+  // The app's engine doesn't record yet: takes come in through the web view's engine.
+  if (engine.nativeOn) { toast("Recording needs Playback Engine: Browser for now (Audio menu)."); return; }
   // Nothing armed: the selected track if it has no audio yet, else a new
   // track, so a take never replaces what another track plays (B8).
   const empty = (id: string | null) => id && holdsClips(model.track(id)) && !model.clips().some((c) => c.span.t === id);
@@ -7204,7 +7205,6 @@ async function setPlaybackEngine(which: "browser" | "native") {
     if (!inApp || !isMac || REVIEW || engine.nativeOn) return;
     if (!(await bridge.nativeOn(project))) return;
     engine.setNative(new BridgePlayback(bridge));
-    if (songPluginCount(model) > 0) toast("Native plays tracks with plug-ins without them for now.");
   } else {
     if (!engine.nativeOn) return;
     engine.setNative(null);

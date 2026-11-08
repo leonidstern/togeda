@@ -4,7 +4,9 @@
 // engine snapshot (ESN1, as web/src/arrange/snapshot.ts writes it) with its
 // source table, plays: the playhead moves, the track's and Main's meters read
 // the sine's level, a source that isn't in the folder is reported missing
-// once, Stop stops. A browser can't turn it on.
+// once, Stop stops. A browser can't turn it on. Phase 2: the track through
+// the window's own chain (Test Delay, latency 1000, then Test Gain x0.5) plays
+// processed in the app: its meter reads the sine at half level.
 //
 //   node bridge/tests/native-e2e.mjs <path to daw-bridge-headless>
 import { spawn } from "node:child_process";
@@ -70,11 +72,11 @@ function wav(seconds, amp) {
 }
 
 /** An ESN1 snapshot (engine/include/daw/snapshot_io.h): one track, `clips` = [[source, start, length]]. */
-function snapshot(clips) {
+function snapshot(clips, link = -1) {
   const recs = [];
   const rec = (op, write, n) => { const b = Buffer.alloc(5 + n); b[0] = op; b.writeUInt32LE(n, 1); write(b, 5); recs.push(b); };
   rec(1, (b, o) => { b.writeUInt32LE(1, o); b.writeUInt32LE(clips.length, o + 4); }, 8);
-  rec(2, (b, o) => { b.writeUInt32LE(0, o); b.writeFloatLE(1, o + 4); b.writeFloatLE(0, o + 8); b[o + 12] = 0; b[o + 13] = 0; b.writeInt32LE(-1, o + 14); }, 18);
+  rec(2, (b, o) => { b.writeUInt32LE(0, o); b.writeFloatLE(1, o + 4); b.writeFloatLE(0, o + 8); b[o + 12] = 0; b[o + 13] = 0; b.writeInt32LE(link, o + 14); }, 18);
   rec(8, (b, o) => b.writeFloatLE(1, o), 4);
   for (const [source, start, length] of clips)
     rec(11, (b, o) => {
@@ -127,6 +129,29 @@ try {
   app.send({ t: "nativeStop" });
   const stopped = await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
   ok(!stopped.playing, "Stop stops");
+
+  // Phase 2: the window's chain for the track (as its Track View makes it), the song naming its link.
+  const gainState = Buffer.alloc(5); gainState.writeFloatLE(0.25, 0);  // Test Gain x0.5
+  app.send({ t: "chain", track: "t1", project: "p1", projectName: "Native Song", rate: 48000,
+    slots: [{ key: "a", plugin: "Test:Bridge:Delay:1" }, { key: "b", plugin: "Test:Bridge:Gain:1", state: gainState.toString("base64") }] });
+  let chain = await app.msg("chain");
+  while (chain.slots?.some((x) => x.status !== "ok")) chain = await app.msg("chain");
+  ok(chain.latency === 1000, "the window's chain loads", `latency ${chain.latency}`);
+  app.send({ t: "nativeSong", snap: snapshot([[0, 0, 96000]], 0).toString("base64"), sources: [[0, sum]], links: { t1: 0 } });
+  await new Promise((r) => setTimeout(r, 200));
+  app.send({ t: "nativePlay", from: 0, bpm: 120, num: 4, den: 4 });
+  let fxPeak = 0, fxFirst = null, fxLast = null;
+  const fxUntil = Date.now() + 1500;
+  while (Date.now() < fxUntil) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    if (s.playing && s.pos > 0) fxFirst ??= s;
+    fxLast = s;
+    if (s.pos > 24000) fxPeak = Math.max(fxPeak, s.peaks[0] ?? 0);  // past the cue
+  }
+  ok(fxFirst && fxLast.playing && fxLast.pos > 24000, "it plays with the plug-in track", `at ${fxLast?.pos}`);
+  ok(Math.abs(fxPeak - 0.25) < 0.01, "the track plays through its chain (Test Gain halves the sine: 0.25)", fxPeak.toFixed(4));
+  app.send({ t: "nativeStop" });
+  await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
 
   app.send({ t: "nativeOff" });
   const off = await app.msg("native");

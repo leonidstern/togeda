@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Protocol.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
 
@@ -28,13 +29,22 @@ private:
 
 }  // namespace
 
-NativeEngine::NativeEngine(Locate locate) : locate_(std::move(locate)) {
+NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move(locate)), cacheDir_(std::move(cacheDir)) {
     player_.declick = true;
     player_.live = &liveControls_;
+    links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
+    for (int k = 0; k < daw::kBridgeLinks; ++k) links_[k].minAhead.store(0x7fffffff, std::memory_order_relaxed);
+    streams_ = std::make_unique<daw::BridgeStreams>(links_.get());
     loaderThread_ = std::thread([this] { loader(); });
+    linkThread_ = std::thread([this] { linkThread(); });
+    pagerThread_ = std::thread([this] { pager(); });
 }
 
 NativeEngine::~NativeEngine() {
+    linkQuit_ = true;
+    if (linkThread_.joinable()) linkThread_.join();
+    if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
+    unwire();
     {
         std::lock_guard<std::mutex> l(mutex_);
         quit_ = true;
@@ -47,18 +57,31 @@ NativeEngine::~NativeEngine() {
     for (auto& r : retired_) delete r.exchange(nullptr);
 }
 
-bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources) {
+bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
+                           const std::map<std::string, Render>& renders) {
     daw::Snapshot check;
     if (!daw::readSnapshot(snapshot.data(), snapshot.size(), check)) return false;
+    // The files it plays: its sources that are files, and the files its renders are made from.
+    std::set<std::string> files;
+    for (const auto& [id, key] : sources) {
+        if (auto r = renders.find(key); r != renders.end()) files.insert(r->second.blob);
+        else files.insert(key);
+    }
     std::map<std::string, fs::path> found;
-    for (const auto& [id, hash] : sources)
-        if (!found.count(hash)) found[hash] = locate_ ? locate_(hash) : fs::path();
+    for (const auto& hash : files)
+        if (!renders.count(hash)) found[hash] = locate_ ? locate_(hash) : fs::path();
     {
         std::lock_guard<std::mutex> l(mutex_);
         bytes_ = snapshot;
         sourceIds_ = sources;
+        renders_ = renders;
         for (auto& [hash, path] : found)
             if (!files_.count(hash)) paths_[hash] = path;
+        // Let go of what the song doesn't use any more (the audio thread's song keeps its own until it's replaced).
+        std::set<std::string> keep = files;
+        for (const auto& [id, key] : sources) keep.insert(key);
+        for (auto it = files_.begin(); it != files_.end();) it = keep.count(it->first) ? std::next(it) : files_.erase(it);
+        for (auto it = failed_.begin(); it != failed_.end();) it = keep.count(*it) ? std::next(it) : failed_.erase(it);
         publish();
     }
     wake_.notify_all();  // files it needs that aren't decoded yet
@@ -79,16 +102,27 @@ void NativeEngine::publish() {
         if (id < 0) continue;
         const auto it = files_.find(hash);
         if (it == files_.end() || !it->second) continue;
-        const Decoded& d = *it->second;
-        song->snapshot.sources[std::size_t(id)] = daw::Source{d.planar.data(), d.frames, d.channels};
+        Decoded& d = *it->second;
+        if (!d.pages.empty())  // from disk: the pager keeps its pages in the pool
+            song->snapshot.sources[std::size_t(id)] =
+                daw::Source{nullptr, d.frames, d.channels, d.pages.data(), pool_.data(), d.fades};
+        else
+            song->snapshot.sources[std::size_t(id)] = daw::Source{d.planar.data(), d.frames, d.channels};
         song->keep.push_back(it->second);
     }
-    // Phase 1: plug-in tracks play dry here (no ext audio), and warped clips unwarped (no streams).
-    for (auto& t : song->snapshot.tracks) t.link = -1;
-    song->snapshot.masterLink = -1;
+    // The clips of files played from disk, for the pager.
+    uses_.clear();
+    for (const auto& c : song->snapshot.clips) {
+        if (c.source < 0 || std::size_t(c.source) >= song->snapshot.sources.size() || !song->snapshot.sources[std::size_t(c.source)].pages)
+            continue;
+        for (const auto& [id, key] : sourceIds_)
+            if (id == c.source)
+                if (const auto it = files_.find(key); it != files_.end()) uses_.push_back({it->second, c.start, c.length, c.offset});
+    }
+    // Warped clips play unwarped here for now (no streams).
     for (auto& c : song->snapshot.clips) c.stream = -1;
     song->snapshot.seq = ++seq_;
-    song->snapshot.pageFades = false;
+    song->snapshot.pageFades = true;  // a page late: fade, don't cut (as the page's playback)
     song->snapshot.prepare();
     tracks_.store(int(std::min<std::size_t>(song->snapshot.tracks.size(), daw::kMaxTracks)), std::memory_order_relaxed);
     delete pending_.exchange(song, std::memory_order_acq_rel);
@@ -102,7 +136,7 @@ void NativeEngine::freeRetired() {
     }
 }
 
-std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file, std::string& error) {
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file, const std::string& hash, std::string& error) {
     std::FILE* f = std::fopen(file.string().c_str(), "rb");
     if (!f) {
         error = "can't open";
@@ -116,6 +150,13 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
     }
     const auto info = dec->info();
     const int channels = int(std::max<uint32_t>(1, info.channels));
+    // Long files play from disk, as in the page (stereo or mono; more channels stay in memory).
+    if (!cacheDir_.empty() && channels <= 2 && info.rate > 0 &&
+        int64_t(daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate))) >= kDiskFrames) {
+        auto d = decodeToDisk(*dec, hash, error);
+        std::fclose(f);
+        return d;
+    }
     std::vector<float> inter;
     inter.reserve(std::size_t(info.frames) * std::size_t(channels));
     std::vector<float> buf(4096 * std::size_t(channels));
@@ -137,31 +178,219 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
     return d;
 }
 
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::render(const Render& r, std::string& error) {
+    std::shared_ptr<Decoded> from;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        const auto it = files_.find(r.blob);
+        if (it != files_.end()) from = it->second;
+    }
+    if (!from || from->frames <= 0) {
+        error = "no source";
+        return nullptr;
+    }
+    const auto ch = std::size_t(from->channels), n = std::size_t(from->frames);
+    std::vector<float> inter(n * ch);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t c = 0; c < ch; ++c) inter[i * ch + c] = from->planar[c * n + i];
+    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), uint32_t(kRate), r.map, r.settings);
+    if (out.empty()) {
+        error = "could not warp";
+        return nullptr;
+    }
+    auto d = std::make_shared<Decoded>();
+    d->channels = int(ch);
+    d->frames = int64_t(out.size() / ch);
+    d->planar.resize(out.size());
+    for (int64_t i = 0; i < d->frames; ++i)
+        for (std::size_t c = 0; c < ch; ++c) d->planar[c * std::size_t(d->frames) + std::size_t(i)] = out[std::size_t(i) * ch + c];
+    return d;
+}
+
+// A long file decoded once into the cache folder (kept for the next time), then paged.
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error) {
+    const auto info = dec.info();
+    const uint32_t ch = std::max<uint32_t>(1, info.channels);
+    std::error_code ec;
+    fs::create_directories(cacheDir_, ec);
+    const fs::path cache = cacheDir_ / (hash + ".f32");
+    const uint64_t want = info.rate == uint32_t(kRate) ? info.frames : daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate));
+    int64_t frames = 0;
+    if (fs::is_regular_file(cache, ec) && fs::file_size(cache, ec) == want * ch * sizeof(float)) {
+        frames = int64_t(want);
+    } else {
+        const fs::path tmp = cacheDir_ / (hash + ".f32.part");
+        std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
+        if (!out) {
+            error = "can't write the cache";
+            return nullptr;
+        }
+        std::unique_ptr<daw::media::Resampler> rs;
+        if (info.rate != uint32_t(kRate)) rs = std::make_unique<daw::media::Resampler>(info.rate, uint32_t(kRate), ch);
+        std::vector<float> buf(4096 * std::size_t(ch)), res;
+        bool ok = true;
+        const auto put = [&](const float* p, std::size_t n) {
+            ok = ok && std::fwrite(p, sizeof(float) * ch, n, out) == n;
+            frames += int64_t(n);
+        };
+        for (size_t n; ok && (n = dec.read(buf.data(), 4096)) > 0;) {
+            if (!rs) put(buf.data(), n);
+            else {
+                res.clear();
+                rs->process(buf.data(), n, res);
+                put(res.data(), res.size() / ch);
+            }
+        }
+        if (rs) {
+            res.clear();
+            rs->flush(res);
+            put(res.data(), res.size() / ch);
+        }
+        ok = (std::fclose(out) == 0) && ok;
+        if (!ok || frames <= 0) {
+            fs::remove(tmp, ec);
+            error = "can't write the cache";
+            return nullptr;
+        }
+        fs::rename(tmp, cache, ec);
+        if (ec) {
+            error = "can't write the cache";
+            return nullptr;
+        }
+    }
+    auto d = std::make_shared<Decoded>();
+    d->channels = int(ch);
+    d->frames = frames;
+    d->cache = cache;
+    d->pages.assign(std::size_t((frames + daw::kPageFrames - 1) >> daw::kPageShift), 0u);
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        if (pool_.empty()) {  // once, before any song names a paged source
+            pool_.assign(std::size_t(kSlots) * daw::kPageFrames * daw::kPageChannels, 0.0f);
+            slotUse_.assign(kSlots, SlotUse{});
+            for (int i = kSlots - 1; i >= 0; --i) freeSlots_.push_back(i);
+        }
+    }
+    pagerWake_.fetch_add(1, std::memory_order_relaxed);
+    return d;
+}
+
+// Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):
+// the clips of paged files over the next kAhead frames (and the loop's start
+// when the loop wraps inside them), a page behind; anything else can be reused.
+void NativeEngine::pager() {
+    std::set<std::pair<Decoded*, int64_t>> want;
+    while (!linkQuit_.load(std::memory_order_relaxed)) {
+        std::vector<Use> uses;
+        {
+            std::lock_guard<std::mutex> l(mutex_);
+            if (!pool_.empty()) uses = uses_;
+        }
+        if (uses.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            continue;
+        }
+        const int64_t pos = position_.load(std::memory_order_relaxed);
+        const bool loop = loopOn_.load(std::memory_order_relaxed) != 0;
+        const int64_t ls = loopStart_.load(std::memory_order_relaxed), le = loopEnd_.load(std::memory_order_relaxed);
+        // Play asked from elsewhere: there first.
+        const int64_t from = playCmd_.load(std::memory_order_relaxed) == 1 ? playFrom_.load(std::memory_order_relaxed) : pos;
+        std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, from - daw::kPageFrames), from + kAhead}};
+        if (loop && le > ls && from < le && from + kAhead > le) windows.push_back({ls, ls + (from + kAhead - le)});
+        // Wanted pages, nearest first.
+        std::vector<std::pair<std::shared_ptr<Decoded>, int64_t>> order;
+        want.clear();
+        for (const auto& [w0, w1] : windows)
+            for (const Use& u : uses) {
+                const int64_t a = std::max(w0, u.start), b = std::min(w1, u.start + u.length);
+                if (b <= a) continue;
+                const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
+                for (int64_t p = s0 >> daw::kPageShift; p <= ((s1 - 1) >> daw::kPageShift) && s1 > s0; ++p)
+                    if (want.insert({u.d.get(), p}).second) order.push_back({u.d, p});
+            }
+        bool did = false;
+        for (const auto& [d, p] : order) {
+            if (std::size_t(p) >= d->pages.size() || __atomic_load_n(&d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) continue;
+            int slot = -1;
+            if (!freeSlots_.empty()) {
+                slot = freeSlots_.back();
+                freeSlots_.pop_back();
+            } else {
+                for (int i = 0; i < kSlots && slot < 0; ++i) {
+                    SlotUse& su = slotUse_[std::size_t(i)];
+                    if (su.d && !want.count({su.d.get(), su.page})) slot = i;
+                }
+                if (slot < 0) break;  // every page in the pool is wanted now
+                SlotUse& old = slotUse_[std::size_t(slot)];
+                __atomic_store_n(&old.d->pages[std::size_t(old.page)], 0u, __ATOMIC_RELEASE);
+                old = SlotUse{};
+            }
+            if (!d->file) d->file = std::fopen(d->cache.string().c_str(), "rb");
+            float* to = pool_.data() + std::size_t(slot) * daw::kPageFrames * daw::kPageChannels;
+            const int64_t first = p << daw::kPageShift;
+            const std::size_t n = std::size_t(std::min<int64_t>(daw::kPageFrames, d->frames - first));
+            std::size_t got = 0;
+            if (d->file && std::fseek(d->file, long(first * d->channels * int64_t(sizeof(float))), SEEK_SET) == 0)
+                got = std::fread(to, sizeof(float) * std::size_t(d->channels), n, d->file);
+            if (got < std::size_t(daw::kPageFrames)) std::fill(to + got * std::size_t(d->channels), to + std::size_t(daw::kPageFrames) * std::size_t(d->channels), 0.0f);
+            slotUse_[std::size_t(slot)] = SlotUse{d, p};
+            __atomic_store_n(&d->pages[std::size_t(p)], uint32_t(slot + 1), __ATOMIC_RELEASE);
+            did = true;
+        }
+        // Slots of files no song uses any more go back.
+        for (int i = 0; i < kSlots && !pool_.empty(); ++i) {
+            SlotUse& su = slotUse_[std::size_t(i)];
+            if (su.d && su.d.use_count() == 1) {
+                su = SlotUse{};
+                freeSlots_.push_back(i);
+            }
+        }
+        if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 void NativeEngine::loader() {
     std::unique_lock<std::mutex> l(mutex_);
     while (!quit_) {
-        // The next file the song uses that isn't decoded or known missing.
+        // The next file the song uses that isn't decoded or known missing; a
+        // render once the file it's made from is in.
         std::string next;
-        for (const auto& [id, hash] : sourceIds_)
-            if (!files_.count(hash) && !failed_.count(hash)) {
-                next = hash;
+        const Render* spec = nullptr;
+        for (const auto& [id, key] : sourceIds_) {
+            if (files_.count(key) || failed_.count(key)) continue;
+            const auto r = renders_.find(key);
+            if (r == renders_.end()) {
+                next = key;
                 break;
             }
+            if (failed_.count(r->second.blob)) continue;  // its file isn't there: silent
+            next = files_.count(r->second.blob) ? key : r->second.blob;
+            spec = files_.count(r->second.blob) ? &r->second : nullptr;
+            break;
+        }
         if (next.empty()) {
             wake_.wait(l);
             continue;
         }
         const fs::path file = paths_.count(next) ? paths_[next] : fs::path();
+        Render job;
+        std::shared_ptr<Decoded> from;
+        if (spec) {
+            job = *spec;
+            from = files_[job.blob];
+        }
         l.unlock();
         std::string error;
-        auto d = file.empty() ? nullptr : decode(file, error);
+        std::shared_ptr<Decoded> d;
+        if (spec) d = from ? render(job, error) : nullptr;
+        else d = file.empty() ? nullptr : decode(file, next, error);
         l.lock();
         if (d) {
             files_[next] = std::move(d);
             publish();  // the clips with it play from the next block
         } else {
             failed_.insert(next);
-            newlyMissing_.push_back(next);
+            if (!spec) newlyMissing_.push_back(next);  // a file not in the folder (a render that fails just plays silent)
         }
     }
 }
@@ -172,12 +401,160 @@ void NativeEngine::play(int64_t from) {
     // A file that wasn't there is looked for again (it may have reached the folder since).
     {
         std::lock_guard<std::mutex> l(mutex_);
-        for (const auto& hash : failed_) paths_[hash] = locate_ ? locate_(hash) : fs::path();
-        failed_.clear();
+        // Files only: a render that failed isn't made again on every Play.
+        for (auto it = failed_.begin(); it != failed_.end();) {
+            if (renders_.count(*it)) {
+                ++it;
+                continue;
+            }
+            paths_[*it] = locate_ ? locate_(*it) : fs::path();
+            it = failed_.erase(it);
+        }
     }
     wake_.notify_all();
 }
 void NativeEngine::stop() { playCmd_.store(2, std::memory_order_release); }
+void NativeEngine::setTempo(double bpm, int num, int den) {
+    if (std::isfinite(bpm) && bpm > 0) bpm_.store(bpm, std::memory_order_relaxed);
+    if (num > 0 && den > 0) {
+        sigNum_.store(num, std::memory_order_relaxed);
+        sigDen_.store(den, std::memory_order_relaxed);
+    }
+}
+
+// ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts, in C++) ----------
+
+namespace {
+constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
+constexpr int kMaxHorizon = daw::kBridgeRet - 4 * daw::kBridgeBlock;
+}  // namespace
+
+void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links) {
+    std::map<int, std::shared_ptr<Chain>> want;
+    for (const auto& [k, chain] : links)
+        if (k >= 0 && k < daw::kBridgeLinks && chain) want[k] = chain;
+    std::lock_guard<std::mutex> l(wiresMutex_);
+    for (auto it = wires_.begin(); it != wires_.end();) {
+        const auto w = want.find(it->first);
+        if (w != want.end() && w->second == it->second.chain) {
+            ++it;
+            continue;
+        }
+        it->second.chain->setTap(nullptr);  // back to the page's connection
+        {
+            std::lock_guard<std::mutex> sl(it->second.sink->m);
+            it->second.sink->engine = nullptr;
+        }
+        links_[it->first].on.store(0, std::memory_order_release);
+        it = wires_.erase(it);
+    }
+    for (const auto& [k, chain] : want) {
+        if (wires_.count(k)) continue;
+        Wire w;
+        w.chain = chain;
+        w.sink = std::make_shared<Sink>();
+        w.sink->engine = this;
+        w.sink->link = k;
+        std::shared_ptr<Sink> sink = w.sink;
+        chain->setTap(std::make_shared<const Chain::Sender>([sink](std::vector<uint8_t> b) {
+            std::lock_guard<std::mutex> sl(sink->m);
+            if (sink->engine) sink->engine->receive(sink->link, b);
+        }));
+        const int latency = chain->latency();
+        w.latency = latency;
+        links_[k].latency.store(latency, std::memory_order_relaxed);
+        links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
+        links_[k].on.store(1, std::memory_order_release);
+        wires_[k] = std::move(w);
+    }
+}
+
+void NativeEngine::unwire() {
+    std::lock_guard<std::mutex> l(wiresMutex_);
+    for (auto& [k, w] : wires_) {
+        w.chain->setTap(nullptr);
+        std::lock_guard<std::mutex> sl(w.sink->m);
+        w.sink->engine = nullptr;
+    }
+    wires_.clear();
+}
+
+void NativeEngine::linkThread() {
+    while (!linkQuit_.load(std::memory_order_relaxed)) {
+        {
+            std::lock_guard<std::mutex> l(wiresMutex_);
+            for (auto& [k, w] : wires_) {
+                // A latency change: Togeda Bridge realigns the running stream itself
+                // (Chain::refreshLatency), so only the horizon follows; no restart.
+                const int latency = w.chain->latency();
+                if (latency != w.latency) {
+                    w.latency = latency;
+                    links_[k].latency.store(latency, std::memory_order_relaxed);
+                    links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
+                }
+                pump(k, *w.chain);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+// Engine -> chain: every send block written since the last time, as the page's worker sends them.
+void NativeEngine::pump(int k, Chain& chain) {
+    daw::BridgeLink& L = links_[k];
+    const int32_t epoch = L.epoch.load(std::memory_order_acquire);
+    const int32_t w = L.sendW.load(std::memory_order_acquire);
+    int32_t r = L.sendR.load(std::memory_order_relaxed);
+    if (w - r > daw::kBridgeSlots) r = w - daw::kBridgeSlots;  // lapped: what's still there
+    for (; r < w; ++r) {
+        const daw::BridgeSendSlot& slot = L.send[r % daw::kBridgeSlots];
+        if (slot.epoch != epoch) continue;  // an old epoch's block
+        const int frames = std::clamp(slot.frames, 0, daw::kBridgeBlock);
+        BlockHeader h{};
+        h.type = kAudioIn;
+        h.channels = 2;
+        h.stream = uint16_t(chain.stream());
+        h.epoch = slot.epoch + kEpochBase;
+        h.pos = slot.pos;
+        h.frames = frames;
+        h.flags = slot.flags;
+        h.sigNum = slot.sigNum;
+        h.sigDen = slot.sigDen;
+        h.timeline = slot.timeline;
+        h.bpm = slot.bpm;
+        h.sendTime = nowMs();
+        std::vector<uint8_t> block(sizeof h + std::size_t(frames) * 2 * sizeof(float));
+        std::memcpy(block.data(), &h, sizeof h);
+        std::memcpy(block.data() + sizeof h, slot.left, std::size_t(frames) * sizeof(float));
+        std::memcpy(block.data() + sizeof h + std::size_t(frames) * sizeof(float), slot.right, std::size_t(frames) * sizeof(float));
+        chain.push(std::move(block));
+    }
+    L.sendR.store(r, std::memory_order_release);
+}
+
+// Chain -> engine: processed audio at its stream position, then published.
+void NativeEngine::receive(int k, const std::vector<uint8_t>& block) {
+    if (k < 0 || k >= daw::kBridgeLinks || block.size() < sizeof(BlockHeader)) return;
+    BlockHeader h;
+    std::memcpy(&h, block.data(), sizeof h);
+    if (h.type != kAudioOut || h.frames < 0 || block.size() < sizeof h + std::size_t(h.frames) * 2 * sizeof(float)) return;
+    daw::BridgeLink& L = links_[k];
+    const int32_t epoch = h.epoch - kEpochBase;
+    if (L.epoch.load(std::memory_order_acquire) != epoch) return;
+    const float* left = reinterpret_cast<const float*>(block.data() + sizeof h);
+    const float* right = left + h.frames;
+    for (int i = 0; i < h.frames; ++i) {
+        const int at = int((uint32_t(h.pos) + uint32_t(i)) % uint32_t(daw::kBridgeRet));
+        L.retLeft[at] = left[i];
+        L.retRight[at] = right[i];
+    }
+    const uint32_t end = uint32_t(h.pos) + uint32_t(h.frames);
+    const int64_t next = (int64_t(epoch) << 32) | int64_t(end);
+    int64_t cur = L.ret.load(std::memory_order_acquire);
+    while (int32_t(cur >> 32) == epoch && uint32_t(cur) < end) {
+        if (L.ret.compare_exchange_weak(cur, next, std::memory_order_acq_rel)) break;
+    }
+}
 void NativeEngine::setLoop(bool on, int64_t start, int64_t end) {
     loopStart_.store(start, std::memory_order_relaxed);
     loopEnd_.store(end, std::memory_order_relaxed);
@@ -197,6 +574,7 @@ NativeEngine::State NativeEngine::take() {
     st.peaks.resize(std::size_t(n) + 1);
     for (int t = 0; t < n; ++t) st.peaks[std::size_t(t)] = peaks_[t].exchange(0.0f, std::memory_order_relaxed);
     st.peaks[std::size_t(n)] = peaks_[daw::kMaxTracks].exchange(0.0f, std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) st.loud[i] = loud_[i].load(std::memory_order_relaxed);
     std::lock_guard<std::mutex> l(mutex_);
     st.missing.swap(newlyMissing_);
     return st;
@@ -221,8 +599,10 @@ void NativeEngine::render(float* l, float* r, int frames) {
             }
             current_ = next;
         }
+        bool restart = false;
         switch (playCmd_.exchange(0, std::memory_order_acq_rel)) {
             case 1:
+                restart = true;
                 transport_.playing = true;
                 transport_.position = playFrom_.load(std::memory_order_relaxed);
                 break;
@@ -241,11 +621,36 @@ void NativeEngine::render(float* l, float* r, int frames) {
         float master = 0.0f;
         const int want = frames - done;
         // Straight into the output when a whole block fits, else through the leftover buffer.
+        float* outL = want >= B ? l + done : leftL_;
+        float* outR = want >= B ? r + done : leftR_;
+        // Plug-in tracks: processed audio from their chains, or dry when late.
+        // While the streams cue up at play the transport waits, in silence.
+        const float* ext[daw::kMaxTracks];
+        const daw::BridgeTempo tempo{bpm_.load(std::memory_order_relaxed), sigNum_.load(std::memory_order_relaxed),
+                                     sigDen_.load(std::memory_order_relaxed)};
+        if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
+            player_.process(s, transport_, outL, outR, B, peaks, master, ext, -1, nullptr, streams_->master(),
+                            streams_->masterPeaks());
+            streams_->advance(B);
+        } else {
+            player_.hold(s, outL, outR, B);  // fades out what played before the locate
+            std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
+        }
+        // Main's loudness, measured on the mix before Mono folds it (as arrange_main.cpp).
+        if (restart) loudness_.clear();
+        if (loudReset_.exchange(0, std::memory_order_relaxed)) loudness_.reset();
+        if (transport_.playing) {
+            loudness_.add(outL, outR, B);
+            loud_[0].store(loudness_.momentary(), std::memory_order_relaxed);
+            loud_[1].store(loudness_.shortTerm(), std::memory_order_relaxed);
+            loud_[2].store(loudness_.integrated(), std::memory_order_relaxed);
+            loud_[3].store(loudness_.truePeakDb(), std::memory_order_relaxed);
+        }
+        if (mono_.load(std::memory_order_relaxed))
+            for (int i = 0; i < B; ++i) outL[i] = outR[i] = 0.5f * (outL[i] + outR[i]);
         if (want >= B) {
-            player_.process(s, transport_, l + done, r + done, B, peaks, master);
             done += B;
         } else {
-            player_.process(s, transport_, leftL_, leftR_, B, peaks, master);
             leftN_ = B;
             leftAt_ = 0;
             while (done < frames) {

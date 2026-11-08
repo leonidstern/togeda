@@ -11,14 +11,22 @@
 // whole in memory as the Wasm engine's MVP does. A file that isn't in the
 // folder yet plays silent and is listed in `missing` once.
 //
-// Phase 1 limits: plug-in tracks play dry (their chains still run for the
-// page in the browser path only), warped clips play unwarped, no Session View
-// clips, no recording, no picture sound, no live loudness.
+// Plug-in tracks (phase 2): the tracks', returns' and Main's chains are
+// Togeda Bridge's own (Chain.h), the same ones the page's window runs, so
+// plug-in windows and parameter moves stay as they are. The engine's plug-in
+// streams (daw::BridgeStreams, engine/include/daw/bridge.h) run here as in
+// the page's Wasm shell; a link thread does the page's bridge worker's job,
+// moving send blocks into each chain and its processed blocks (Chain::setTap)
+// back into the return rings, so the chain's latency is lined up exactly as
+// in the browser path.
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
+#include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29,7 +37,11 @@
 #include <utility>
 #include <vector>
 
+#include "Chain.h"
 #include "Util.h"
+#include "daw/bridge.h"
+#include "daw/export.h"
+#include "daw/media.h"
 #include "daw/player.h"
 
 namespace bridge {
@@ -40,38 +52,126 @@ public:
     // Where a file is, by its SHA-256 (empty: not here). Main thread (setSong, play).
     using Locate = std::function<fs::path(const std::string& hash)>;
 
-    explicit NativeEngine(Locate locate);
+    // cacheDir: where long files' decoded copies go to play from disk ("" keeps every file in memory).
+    explicit NativeEngine(Locate locate, fs::path cacheDir = {});
     ~NativeEngine();
 
-    // Main thread. A new song state: snapshot bytes and [engine source id, hash] pairs.
-    // False when the bytes aren't a snapshot.
-    bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources);
+    // A warped clip's render (web/src/arrange/warp.ts RenderSpec): made here from
+    // the song's file with the same code the page's stretch worker runs
+    // (daw::media::renderClip), so it's the same audio.
+    struct Render {
+        std::string blob;  // the file's SHA-256
+        std::vector<daw::media::WarpPoint> map;
+        daw::media::WarpSettings settings;
+    };
+    // Main thread. A new song state: snapshot bytes, [engine source id, SHA-256 or
+    // render key] pairs, and how each render key is made. False when the bytes
+    // aren't a snapshot. Files and renders the song no longer uses are let go.
+    bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
+                 const std::map<std::string, Render>& renders = {});
     void play(int64_t from);
     void stop();
     void setLoop(bool on, int64_t start, int64_t end);
+    // The song's tempo where play starts, for the plug-ins (their host tempo).
+    void setTempo(double bpm, int num, int den);
+    // Main thread: which chain each engine link plays through (the snapshot's
+    // TrackPlay::link and masterLink); links not listed play dry.
+    void setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links);
     // A fader (what 0), pan (1) or send to return r (2 + r) dragged on track i (-1 Main).
     void live(int i, int what, float v);
+    // Main folded to mono for this person (a mono check), after the loudness meter as in Browser.
+    void setMono(bool on) { mono_.store(on ? 1 : 0, std::memory_order_relaxed); }
+    // Integrated loudness and true peak start again.
+    void resetLoudness() { loudReset_.store(1, std::memory_order_relaxed); }
 
     struct State {
         bool playing = false;
         int64_t position = 0;
         std::vector<float> peaks;  // per track since the last take, then Main last
         std::vector<std::string> missing;  // files not in the song's folder (new since the last take)
+        // Main's loudness while playing (daw::LiveLoudness): momentary, short-term,
+        // integrated (LUFS) and true peak (dBTP); -inf before there is any.
+        double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     };
     State take();
+    // Files and renders decoded and held now (tests).
+    std::size_t held() {
+        std::lock_guard<std::mutex> l(mutex_);
+        return files_.size();
+    }
 
     // Audio thread: `frames` of stereo at kRate into l and r (overwritten).
     void render(float* l, float* r, int frames);
 
 private:
+    // ---- Plug-in links (see the top) ----
+    // A chain's processed blocks reach the link thread's receive() through
+    // this, which outlives the engine as long as a chain holds it.
+    struct Sink {
+        std::mutex m;
+        NativeEngine* engine = nullptr;
+        int link = -1;
+    };
+    struct Wire {
+        std::shared_ptr<Chain> chain;
+        std::shared_ptr<Sink> sink;
+        int latency = -1;
+    };
+    void linkThread();
+    void pump(int k, Chain& chain);
+    void receive(int k, const std::vector<uint8_t>& block);
+    void unwire();
+    std::unique_ptr<daw::BridgeLink[]> links_;
+    std::unique_ptr<daw::BridgeStreams> streams_;
+    std::mutex wiresMutex_;
+    std::map<int, Wire> wires_;  // by link
+    std::thread linkThread_;
+    std::atomic<bool> linkQuit_{false};
+    std::atomic<double> bpm_{120};
+    std::atomic<int> sigNum_{4}, sigDen_{4};
+    // Native epochs on a chain are offset, so they never equal one the page's
+    // own stream used on the same chain (an equal epoch would not reset it).
+    static constexpr int32_t kEpochBase = 1 << 28;
+
     struct Decoded {
         std::vector<float> planar;
         int64_t frames = 0;
         int channels = 0;
+        // A long file played from disk (as the page's streamer, engine/include/daw/player.h
+        // kPageFrames): its decoded copy in the cache folder, interleaved float32 at
+        // 48 kHz, read a few seconds ahead of the playhead into the page pool.
+        fs::path cache;
+        std::vector<uint32_t> pages;  // page -> pool slot + 1, 0 not in (the pager writes, the audio thread reads)
+        int64_t fades[2] = {INT64_MIN, INT64_MIN};  // the player's fade marks (Source::fades)
+        std::FILE* file = nullptr;    // the pager's handle
+        ~Decoded() {
+            if (file) std::fclose(file);
+        }
     };
+    // ---- Long files from disk ----
+    static constexpr int64_t kDiskFrames = 30LL * kRate;  // 30 s and longer, as the page
+    static constexpr int kSlots = 768;                    // pages in the pool: 96 MB
+    static constexpr int64_t kAhead = 8LL * kRate;        // read this far past the playhead
+    struct SlotUse {
+        std::shared_ptr<Decoded> d;  // keeps it alive while its page is in the slot
+        int64_t page = -1;
+    };
+    struct Use {  // a clip of a paged file, for the pager
+        std::shared_ptr<Decoded> d;
+        int64_t start = 0, length = 0, offset = 0;
+    };
+    void pager();
+    std::shared_ptr<Decoded> decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error);
+    fs::path cacheDir_;
+    std::vector<float> pool_;            // kSlots pages; allocated with the first long file, never moved
+    std::vector<SlotUse> slotUse_;       // pager thread
+    std::vector<int> freeSlots_;         // pager thread
+    std::vector<Use> uses_;              // under mutex_, from publish
+    std::thread pagerThread_;
+    std::atomic<int> pagerWake_{0};
     void loader();
     void publish();  // a snapshot with the sources decoded so far (main or loader thread, under mutex_)
-    std::shared_ptr<Decoded> decode(const fs::path& file, std::string& error);
+    std::shared_ptr<Decoded> decode(const fs::path& file, const std::string& hash, std::string& error);
     void freeRetired();
 
     Locate locate_;
@@ -84,6 +184,8 @@ private:
     std::map<std::string, std::shared_ptr<Decoded>> files_;   // by hash
     std::map<std::string, fs::path> paths_;                   // by hash, as Locate said (empty: not there)
     std::set<std::string> failed_;                            // not in the folder or not decodable
+    std::map<std::string, Render> renders_;                   // by render key
+    std::shared_ptr<Decoded> render(const Render& r, std::string& error);
     std::vector<std::string> newlyMissing_;
 
     // Snapshot hand-over, as the Wasm shell's: the audio thread takes the
@@ -112,6 +214,9 @@ private:
     std::atomic<int64_t> position_{0};
     std::atomic<float> peaks_[daw::kMaxTracks + 1] = {};
     std::atomic<int> tracks_{0};
+    daw::LiveLoudness loudness_{kRate};
+    std::atomic<double> loud_[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+    std::atomic<int> loudReset_{0}, mono_{0};
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;

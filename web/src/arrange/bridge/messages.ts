@@ -80,6 +80,8 @@ const message = z.discriminatedUnion("t", [
     t: z.literal("nativeState"), playing: z.boolean(), pos: num,
     peaks: z.array(num).check(z.maxLength(257)),
     missing: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(4096)),
+    // Main's loudness: momentary, short-term, integrated (LUFS), true peak (dBTP); null before there is any.
+    loud: z.optional(z.array(z.nullable(num)).check(z.maxLength(4))),
   }),
   z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
