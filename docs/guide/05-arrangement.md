@@ -458,7 +458,7 @@ even out a part before any plug-in, for example a loud word in a vocal.
   the line. The level goes straight from one point to the next, and holds the
   first and last points' levels before and after them.
 - **Double-click** a point, or **Option**-click it, to remove it. Right-click
-  for **Add Gain Point** and **Remove All Gain Points**.
+  for **Add Gain Point** and **Clear Gain Points**.
 - **Control+Shift+↑** and **Control+Shift+↓** (Windows: **Ctrl+Shift+↑** and
   **↓**) raise or lower the selected clips' gain by 1 dB, as in Pro Tools.
 
