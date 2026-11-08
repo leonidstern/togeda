@@ -215,6 +215,8 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         expect(in, "the file and its render are made");
+        // Stopped, a stream that stood in while the render was made hands back to it at once.
+        for (int i = 0; i < 500 && w.streams() > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         // The reference: the same render made here, straight into daw::Player.
         std::vector<float> inter(std::size_t(kFrames) * 2);
         for (int i = 0; i < kFrames; ++i)
@@ -244,6 +246,118 @@ int main() {
         expect(differ == 0, "the warped clip plays its render exactly (" + std::to_string(differ) + " samples differ)");
         w.setSong(snapshot({}, 0.0f), {});
         expect(w.held() == 0, "a song without it lets the file and the render go");
+    }
+
+    // ---- A warped clip just changed (part 3): while its render is made here it
+    // plays a live stream of it (daw/stream.h, the same Signalsmith Stretch),
+    // so it's heard at once; once the render is in, a stop hands back to it.
+    {
+        constexpr int kWarpFrames = 20 * kRate;
+        std::vector<int16_t> wp(std::size_t(kWarpFrames) * 2);
+        for (int i = 0; i < kWarpFrames; ++i) {
+            wp[std::size_t(i) * 2] = int16_t(std::lround(12000 * std::sin(2 * 3.14159265358979323846 * 220 * i / kRate)));
+            wp[std::size_t(i) * 2 + 1] = int16_t(std::lround(9000 * std::sin(2 * 3.14159265358979323846 * 330 * i / kRate)));
+        }
+        const fs::path wfile = dir / "warp.wav";
+        {
+            Bytes wv;
+            const uint32_t bytes = uint32_t(wp.size() * 2);
+            wv.b = {'R', 'I', 'F', 'F'};
+            wv.put(uint32_t(36 + bytes));
+            for (char c : std::string("WAVEfmt ")) wv.put(c);
+            wv.put(uint32_t(16)), wv.put(uint16_t(1)), wv.put(uint16_t(2)), wv.put(uint32_t(kRate)), wv.put(uint32_t(kRate * 4));
+            wv.put(uint16_t(4)), wv.put(uint16_t(16));
+            for (char c : std::string("data")) wv.put(c);
+            wv.put(bytes);
+            const auto* p = reinterpret_cast<const uint8_t*>(wp.data());
+            wv.b.insert(wv.b.end(), p, p + bytes);
+            writeFile(wfile, std::string(wv.b.begin(), wv.b.end()));
+        }
+        const std::string kWarpHash(64, 'c');
+        NativeEngine w(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kWarpHash ? wfile : fs::path(); }));
+        NativeEngine::Render r;
+        r.blob = kWarpHash;
+        r.map = {{0, 0}, {double(kWarpFrames) * 1.25, double(kWarpFrames)}};
+        r.settings.mode = daw::media::WarpMode::Complex;
+        const std::string key = "warp:" + kWarpHash + ":edit";
+        constexpr int kPlay = 3 * kRate;
+        const auto wsnap = snapshot({{0, 0, double(kPlay), 0, 0, 0}}, 0.0f);
+        w.setSong(wsnap, {{0, key}}, {{key, r}});
+        bool streaming = false;
+        for (int i = 0; i < 1000 && !streaming; ++i) {
+            streaming = w.streams() > 0;
+            if (!streaming) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const bool renderLater = w.held() < 2;
+        expect(streaming && renderLater, "the clip streams while its render is made");
+        // The reference: the render itself.
+        std::vector<float> inter(std::size_t(kWarpFrames) * 2);
+        for (std::size_t i = 0; i < inter.size(); ++i) inter[i] = wp[i] / 32768.0f;
+        const auto ref = daw::media::renderClip(inter.data(), std::size_t(kWarpFrames), 2, kRate, r.map, r.settings);
+        w.play(0);
+        // Played in real time for half a second (the workers stay ahead of it).
+        constexpr int kHalf = kRate / 2;
+        std::vector<float> got(std::size_t(kHalf) * 2);
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int at = 0; at < kHalf; at += 128) {
+            float b[2][128];
+            w.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) {
+                got[std::size_t(at + i) * 2] = b[0][i];
+                got[std::size_t(at + i) * 2 + 1] = b[1][i];
+            }
+            std::this_thread::sleep_until(t0 + std::chrono::microseconds(int64_t(at + 128) * 1000000 / kRate));
+        }
+        // From 50 ms on (the stream's lead fades in at the very start): heard, and the
+        // render's sound at the track's gain (0.8 in this snapshot).
+        double e = 0, er = 0, dot = 0;
+        for (std::size_t i = std::size_t(kRate / 20) * 2; i < got.size(); ++i) {
+            const double x = 0.8 * ref[i];
+            e += double(got[i]) * got[i];
+            er += x * x;
+            dot += double(got[i]) * x;
+        }
+        const double corr = dot / std::sqrt(e * er + 1e-30), db = 10 * std::log10((e + 1e-30) / (er + 1e-30));
+        char line[200];
+        std::snprintf(line, sizeof line, "the stream sounds as its render will (correlation %.6f, level %+.3f dB)", corr, db);
+        expect(e > 1e-3 * double(got.size()) && corr > 0.99 && std::fabs(db) < 0.5, line);
+        // The render arrives while playing: the stream plays on (no jump), Stop hands back.
+        bool made = false;
+        for (int i = 0; i < 3000 && !made; ++i) {
+            made = w.held() == 2;
+            if (!made) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        w.stop();
+        float bl[2][128];
+        w.render(bl[0], bl[1], 128);
+        bool back = false;
+        for (int i = 0; i < 500 && !back; ++i) {
+            back = w.streams() == 0;
+            if (!back) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        expect(made && back, "once its render is made, a stop hands back to it");
+        // Played again: the render itself, sample for sample.
+        const int rf = int(ref.size() / 2);
+        std::vector<float> rpl(ref.size());
+        for (int i = 0; i < rf; ++i)
+            for (int c = 0; c < 2; ++c) rpl[std::size_t(c) * std::size_t(rf) + std::size_t(i)] = ref[std::size_t(i) * 2 + std::size_t(c)];
+        daw::Snapshot ws;
+        daw::readSnapshot(wsnap.data(), wsnap.size(), ws);
+        ws.sources = {daw::Source{rpl.data(), rf, 2}};
+        ws.prepare();
+        daw::Player pl;
+        pl.declick = true;
+        daw::Transport tt;
+        tt.playing = true;
+        w.play(0);
+        int differ = 0;
+        for (int at = 0; at < kRate; at += 128) {
+            float a[2][128], b[2][128], peaks[daw::kMaxTracks], m = 0;
+            pl.process(ws, tt, a[0], a[1], 128, peaks, m);
+            w.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+        }
+        expect(differ == 0, "then it plays the render exactly (" + std::to_string(differ) + " samples differ)");
     }
 
     // ---- A long file (phase 2) plays from disk: decoded once into the cache folder

@@ -396,7 +396,8 @@ follow, add one line here in the same PR.
   same C++ engine in the app's process through Core Audio, fed the page's
   snapshot and the song folder's Audio Files (docs/dev/bridge.md). Its
   plug-ins are the window's own Bridge chains, fed in-process (phase 2,
-  "1,2,3,4,6"); warped clips still play unwarped.
+  "1,2,3,4,6"); a warped clip just edited plays a live warp stream until its
+  render is made in the app (part 3).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
