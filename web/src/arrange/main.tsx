@@ -6160,7 +6160,7 @@ function trackMenu(id: string): MenuEntry[] {
     ...ioMenu(id),
     showFx,
     "-",
-    { ...deleteOne, label: "Delete Return Track", run: () => {
+    { ...deleteOne, id: "delete-return", label: "Delete Return Track", run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
       toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
@@ -6173,7 +6173,7 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     { id: "vca-select", label: "Select Its Tracks", run: () => { const m = model.vcaMembers(id); if (m.length) { st.trackSel = m.length > 1 ? m : []; st.selectedTrack = m[0]; invalidate(); } } },
     "-",
-    { ...deleteOne, label: "Delete VCA", run: () => {
+    { ...deleteOne, id: "delete-vca", label: "Delete VCA", run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
       toast(`Deleted ${t.name}; its tracks keep their own volume. ${keyLabel("Mod+Z")} brings it back.`);
