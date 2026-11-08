@@ -3,10 +3,11 @@
 //! projects, people, share links and versions (projects.rs), Session
 //! rooms connected to a project (apps.rs), plug-in settings in the
 //! bucket (fxstates.rs), review links for people outside the project
-//! (reviews.rs), the waitlist (waitlist.rs), beta feedback
+//! (reviews.rs) and albums sent for review (albums.rs), the waitlist (waitlist.rs), beta feedback
 //! (feedback.rs), rack and plug-in presets (presets.rs) and what a link
 //! shows when pasted in a chat app (links.rs).
 
+mod albums;
 mod apps;
 mod blobs;
 mod feedback;
@@ -296,6 +297,33 @@ async fn main() -> std::io::Result<()> {
                 .layer(axum::extract::DefaultBodyLimit::max(links::COVER_MAX)),
         )
         .route("/v1/review/{token}/cover", get(links::review_cover))
+        .route("/v1/albums", get(albums::list).post(albums::create))
+        .route(
+            "/v1/albums/{id}",
+            patch(albums::patch).delete(albums::delete),
+        )
+        .route(
+            "/v1/albums/{id}/reviews",
+            get(albums::reviews).post(albums::send),
+        )
+        .route(
+            "/v1/albums/{id}/reviews/{ar}/cover",
+            get(albums::team_cover)
+                .put(albums::put_cover)
+                .layer(axum::extract::DefaultBodyLimit::max(albums::COVER_MAX)),
+        )
+        .route("/v1/albums/{id}/reviews/{ar}/comments", post(albums::reply))
+        .route(
+            "/v1/albums/{id}/reviewers/{rid}",
+            patch(albums::patch_reviewer),
+        )
+        .route(
+            "/v1/albums/{id}/comments/{cid}",
+            patch(albums::patch_comment),
+        )
+        .route("/v1/album/{code}", get(albums::view))
+        .route("/v1/album/{code}/comments", post(albums::comment))
+        .route("/v1/album/{code}/cover", get(albums::cover))
         .route("/v1/review/{token}/card", get(links::review_info))
         .route("/v1/review/{token}/card.png", get(links::review_card))
         .route("/v1/review/{token}", get(reviews::view))

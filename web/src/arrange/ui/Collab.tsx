@@ -317,7 +317,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox]")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5 flex-wrap", small)}>
         <span className="num min-w-4 h-4 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</span>
-        <span>{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
+        <span>{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
         <span className="flex-1" />

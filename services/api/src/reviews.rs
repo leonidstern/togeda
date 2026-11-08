@@ -50,11 +50,11 @@ use crate::AppState;
 
 type Result<T> = std::result::Result<T, ApiError>;
 
-const LABEL_MAX: usize = 120;
-const NAME_MAX: usize = 80;
+pub(crate) const LABEL_MAX: usize = 120;
+pub(crate) const NAME_MAX: usize = 80;
 const EMAIL_MAX: usize = 200;
-const BODY_MAX: usize = 4000;
-const REVIEWERS_MAX: usize = 50;
+pub(crate) const BODY_MAX: usize = 4000;
+pub(crate) const REVIEWERS_MAX: usize = 50;
 const PEAKS_MAX: usize = 2000;
 /// The review's info (tempo, picture, its cut marks) as JSON text.
 const INFO_MAX: usize = 64 * 1024;
@@ -102,10 +102,10 @@ impl Voice {
     }
 }
 
-fn bad(msg: &'static str) -> ApiError {
+pub(crate) fn bad(msg: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg)
 }
-fn forbidden(msg: &'static str) -> ApiError {
+pub(crate) fn forbidden(msg: &'static str) -> ApiError {
     ApiError(StatusCode::FORBIDDEN, msg)
 }
 
@@ -117,7 +117,7 @@ fn is_hash(s: &str) -> bool {
 
 /// A reviewer's link token: HMAC of their id, so Copy Link works again later
 /// without the token being stored (only its SHA-256 is).
-fn reviewer_token(secret: &str, id: &str) -> String {
+pub(crate) fn reviewer_token(secret: &str, id: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("review:{id}").as_bytes());
     hex::encode(&mac.finalize().into_bytes()[..16])
@@ -135,7 +135,7 @@ pub(crate) fn token_shape(token: &str) -> bool {
 }
 
 /// Text from the database's json_agg, as JSON.
-fn parse(text: String) -> Value {
+pub(crate) fn parse(text: String) -> Value {
     serde_json::from_str(&text).unwrap_or(Value::Null)
 }
 
@@ -143,9 +143,9 @@ fn parse(text: String) -> Value {
 
 #[derive(Deserialize)]
 pub struct NewReviewer {
-    name: String,
+    pub(crate) name: String,
     #[serde(default)]
-    email: String,
+    pub(crate) email: String,
 }
 
 #[derive(Deserialize)]
@@ -279,7 +279,7 @@ pub async fn create(
     ))
 }
 
-fn check_reviewers(list: &[NewReviewer], already: usize) -> Result<()> {
+pub(crate) fn check_reviewers(list: &[NewReviewer], already: usize) -> Result<()> {
     if list.is_empty() || list.len() + already > REVIEWERS_MAX {
         return Err(bad("add a reviewer"));
     }
@@ -388,6 +388,8 @@ pub async fn list(
                   (select {DISPLAY} from users u where u.id = r.created_by) as by,
                   (select coalesce(json_agg(json_build_object(
                       'id', v.id, 'name', v.name, 'email', v.email, 'off', v.off, 'hasCode', v.code_hash is not null,
+                      'album', (select ar.name from album_reviewers av join album_reviews ar on ar.id = av.album_review
+                                where av.id = v.album_reviewer),
                       'opens', v.opens, 'lastOpen', extract(epoch from v.last_open)::float8)
                     order by v.position), '[]') from reviewers v where v.review = r.id) as reviewers,
                   (select coalesce(json_agg(json_build_object(
@@ -572,8 +574,13 @@ pub(crate) async fn reviewer(state: &AppState, token: &str) -> Result<(String, S
     if !token_shape(token) {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such link"));
     }
+    // A row made for an album reviewer follows the album's link: its switch and its end.
     let row: Option<(String, String, bool, bool)> = sqlx::query_as(
-        "select v.id::text, r.id::text, v.off, r.expires_at < now() from reviewers v join reviews r on r.id = v.review
+        "select v.id::text, r.id::text, v.off or coalesce(av.off, false),
+                coalesce(ar.expires_at, r.expires_at) < now()
+         from reviewers v join reviews r on r.id = v.review
+         left join album_reviewers av on av.id = v.album_reviewer
+         left join album_reviews ar on ar.id = av.album_review
          where v.token_hash = $1 or v.code_hash = $1",
     )
     .bind(link_hash(token))
@@ -589,7 +596,7 @@ pub(crate) async fn reviewer(state: &AppState, token: &str) -> Result<(String, S
 #[derive(Deserialize)]
 pub struct Poll {
     #[serde(default)]
-    poll: Option<String>,
+    pub(crate) poll: Option<String>,
 }
 
 pub async fn view(
@@ -628,7 +635,9 @@ pub async fn view(
            'mix', encode(r.mix, 'hex'), 'picture', encode(r.picture, 'hex'), 'info', r.info,
            'start', r.start_sec, 'duration', r.duration, 'times', r.times, 'peaks', encode(r.peaks, 'base64'),
            'cover', r.cover is not null,
-           'expires', extract(epoch from r.expires_at)::float8,
+           'expires', extract(epoch from coalesce((select ar.expires_at from reviewers v join album_reviewers av on av.id = v.album_reviewer
+                                                   join album_reviews ar on ar.id = av.album_review where v.id = $2::uuid),
+                                                  r.expires_at))::float8,
            'me', (select json_build_object('id', v.id, 'name', v.name) from reviewers v where v.id = $2::uuid),
            'people', (select coalesce(json_agg(json_build_object('id', v.id, 'name', v.name) order by v.position), '[]')
                       from reviewers v where v.review = r.id),
@@ -644,7 +653,7 @@ pub async fn view(
            -- A newer review sent to the same person: the same email (a name alone could be someone else).
            'newer', (select json_build_object('n', r2.n, 'label', r2.label, 'token', v2.id, 'coded', v2.code_hash is not null)
                      from reviews r2 join reviewers v2 on v2.review = r2.id, reviewers me
-                     where me.id = $2::uuid and r2.project = r.project and r2.n > r.n and not v2.off
+                     where me.id = $2::uuid and me.album_reviewer is null and r2.project = r.project and r2.n > r.n and not v2.off
                        and r2.expires_at > now()
                        and me.email is not null and lower(v2.email) = lower(me.email)
                      order by r2.n desc limit 1))::text

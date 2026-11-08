@@ -29,7 +29,7 @@ track.
 - **Send for review**: a director, client or artist gets their own link to
   one version, with the picture and the mix (or, for a song, its cover and
   sections), and comments pinned to a time. No account needed, and it works
-  on a phone.
+  on a phone. An **album** sends several songs on one link, played in order.
 
 See [Working together](02-working-together.md).
 
@@ -117,7 +117,7 @@ See [Add audio](01-getting-started.md#add-audio), [Export](09-export.md) and
 ## In this guide
 
 1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo song, projects, the project window, updates, adding audio, sharing
-2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, versions, Project Audio, Session app jams
+2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, Project Audio, Session app jams
 3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes

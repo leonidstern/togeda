@@ -2,3 +2,5 @@
 /p/*  /arrange  200
 # A reviewer's link: /r/<token> shows the review page.
 /r/*  /review  200
+# An album reviewer's link: /a/<album-name>/<code>, the same page.
+/a/*  /review  200

@@ -7,7 +7,7 @@
 import type * as z from "zod/mini";
 import { api, API_URL } from "../account";
 import { codeIn, reviewLink } from "../links";
-import { reviewViewReply, reviewVoiceReply, reviewVoiceState } from "../replies";
+import { albumViewReply, reviewViewReply, reviewVoiceReply, reviewVoiceState } from "../replies";
 import { uploadBlob } from "../media/upload";
 import { sha256, type Take, type Voice } from "../arrange/voice";
 import { nearestRate, tcAt } from "../arrange/timecode";
@@ -123,3 +123,23 @@ export function whereIn(r: ReviewView, s: number): string {
 
 /** The review's cover picture, read with the reviewer's own link. */
 export const coverSrc = (token: string) => `${API_URL}/v1/review/${token}/cover`;
+
+// ---------- An album (Leo 2026-11-08, album reviews: /a/<album-name>/<code>) ----------
+
+type AlbumReply = z.output<typeof albumViewReply>;
+export type AlbumView = Exclude<AlbumReply, { expired: true }>;
+
+/** The album's code from the address, on an album link. */
+export const albumCodeIn = (path: string) => codeIn(path, "a");
+
+/** The album; `poll` reads it again without counting an open. */
+export function loadAlbum(code: string, poll = false): Promise<AlbumReply> {
+  return api(`/v1/album/${code}${poll ? "?poll=1" : ""}`, { schema: albumViewReply });
+}
+
+/** A comment on the whole album (no time), or a reply to one. */
+export async function postAlbumComment(code: string, c: { body: string; parent?: string | null }) {
+  await api(`/v1/album/${code}/comments`, { method: "POST", body: c });
+}
+
+export const albumCoverSrc = (code: string) => `${API_URL}/v1/album/${code}/cover`;

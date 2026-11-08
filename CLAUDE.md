@@ -324,8 +324,12 @@ follow, add one line here in the same PR.
   it; it streams the AAC copy like the phone page); the song's sections go in
   the review's info and every comment names its section; a review can have a
   square cover (`card/<project>/<review>.cover` in the bucket), which a new
-  version keeps. Albums (one link for several songs from mixes already sent,
-  gaps, album comments, albums in the Projects panel) come next, on top.
+  version keeps. Albums (`services/api/src/albums.rs`, `review/Album.tsx`,
+  `AlbumSheet.tsx`): one person's group of projects in the Projects panel;
+  sent, one link per reviewer (`/a/<album-name>/<code>`) for the mixes
+  already sent from each song, with gaps; behind it one hidden reviewer row
+  per song (`reviewers.album_reviewer`), so song comments land in each
+  song's project; album comments are answered in the album's window.
 - Share links (Leo 2026-10-29, "ok" on recs 1, 3, 6): `/p/<song-name>/<code>`
   and `/r/<song-name>-v<n>/<code>` (16-letter code, only the code counts; old
   links keep working). Chat previews show a card the sharer's page draws

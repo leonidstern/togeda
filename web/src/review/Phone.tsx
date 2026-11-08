@@ -45,7 +45,13 @@ async function withVoice(token: string, rec: VoiceRecorder, post: (voice: Note |
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** `wide`: the computer's layout for a song (no picture), with the comments beside the waveform. */
-export function Phone({ token, initial, wide = false }: { token: string; initial: ReviewView; wide?: boolean }) {
+export function Phone({ token, initial, wide = false, autoPlay = false, onEnded, back }: {
+  token: string; initial: ReviewView; wide?: boolean;
+  /** On an album: play as soon as the mix can, and say when it ends (the album plays on after the gap). */
+  autoPlay?: boolean; onEnded?: () => void;
+  /** On an album, on a phone: back to the album's songs. */
+  back?: { label: string; go: () => void };
+}) {
   const [r, setR] = useState(initial);
   const audio = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -149,6 +155,7 @@ export function Phone({ token, initial, wide = false }: { token: string; initial
     src: (v) => (r.media.voices?.[v.h] ? mediaSrc(MEDIA, v.h, r.media.voices[v.h]) : null),
     pauseMix: () => audio.current?.pause(),
   };
+  const started = useRef(false);
   const startComment = () => void leaveVoice(() => { pause(); setDraft({ at: time, body: "" }); }, (o) => o === "top");
   // On a computer: Space plays and stops, C comments at the playhead (as on the project page).
   const keys = useRef({ toggle, startComment });
@@ -167,8 +174,13 @@ export function Phone({ token, initial, wide = false }: { token: string; initial
 
   const audioEl = (
     <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
-      onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}
-      onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+      onLoadedMetadata={(e) => {
+        const x = resume.current;
+        resume.current = null;
+        if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); }
+        else if (autoPlay && !started.current) { started.current = true; void e.currentTarget.play().catch(() => {}); }
+      }}
+      onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); onEnded?.(); }} />
   );
   const draftBox = draft && (
     <div className={cx("p-3 rounded-2 bg-panel flex flex-col gap-2", !wide && "mx-3 mt-2")}>
@@ -246,6 +258,7 @@ export function Phone({ token, initial, wide = false }: { token: string; initial
   return (
     <div id="review-phone" className="h-full flex flex-col bg-lane text-text text-[14px] select-text">
       <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-panel border-b border-line flex flex-col">
+        {back && <Button id="review-back" onPress={back.go} className="self-start -ml-1 mb-1 h-ctl px-1 border-0 rounded-2 bg-transparent text-accent text-base">‹ {back.label}</Button>}
         <div className="flex items-center gap-3">
           {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-11 flex-none rounded-2 object-cover bg-well" />}
           <div className="flex-1 min-w-0">
