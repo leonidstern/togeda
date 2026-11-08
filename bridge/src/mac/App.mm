@@ -27,6 +27,7 @@
 #include "Vst3Host.h"
 #import "Studio.h"
 #import "WebUpdate.h"
+#import "AppBasics.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -536,6 +537,7 @@ static CGFloat panelHeight(CGFloat top) {
     };
     p.songFolder = [weakSelf](const std::string& path) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
+        if (!path.empty()) [TBAppBasics noteSongFolder:ns(path)];  // File › Open Recent, the Dock menu
     };
     // A song file opened with no Togeda window to tell: open the window; its page asks for it.
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
@@ -550,6 +552,8 @@ static CGFloat panelHeight(CGFloat top) {
     [self buildWindow];
     [self buildStatusItem];
     _bridge->start();
+    // Main thread or audio output silent for 4 s: a line in hangs.log (AppBasics.h).
+    [TBAppBasics startWatchdogIn:ns(o.dataDir.string()) seconds:4];
     [self checkTrust];
     if (_appServer) {
         const auto [pid, token] = _bridge->appPairing();
@@ -590,10 +594,23 @@ static CGFloat panelHeight(CGFloat top) {
     else [self showSettings:nil];
     return YES;
 }
-// Quitting with Togeda open: its edits on disk first.
+// Quitting with Togeda open: never cutting off playback, recording or an
+// export without asking (AppBasics.h); then its edits on disk first.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
     if (!_studio.open) return NSTerminateNow;
-    [_studio flushThen:^{ [NSApp replyToApplicationShouldTerminate:YES]; }];
+    TBStudio* studio = _studio;
+    void (^quit)(void) = ^{ [studio flushThen:^{ [NSApp replyToApplicationShouldTerminate:YES]; }]; };
+    if (_installing) {  // an update asked already
+        quit();
+        return NSTerminateLater;
+    }
+    [studio busyThen:^(NSArray<NSString*>* busy) {
+      [TBAppBasics confirmStopping:busy title:@"Quit Togeda?" ok:@"Quit" cancel:@"Cancel" window:studio.window
+                              then:^(BOOL go) {
+                                if (go) quit();
+                                else [NSApp replyToApplicationShouldTerminate:NO];
+                              }];
+    }];
     return NSTerminateLater;
 }
 - (void)applicationWillTerminate:(NSNotification*)n {
@@ -604,7 +621,24 @@ static CGFloat panelHeight(CGFloat top) {
 // ---------- Song files from the Finder (Bridge::offerFile) ----------
 
 // Double-click, Open With, a drop on the Dock icon: .togeda and .dawproject.
+- (void)openRecent:(NSMenuItem*)item {
+    if ([item.representedObject isKindOfClass:NSString.class]) [self application:NSApp openFiles:@[ item.representedObject ]];
+}
+
+// The Dock icon's menu: recent songs, New Project.
+- (NSMenu*)applicationDockMenu:(NSApplication*)sender {
+    NSMutableArray* extra = [NSMutableArray new];
+    if (_studio) {
+        NSMenuItem* n = [[NSMenuItem alloc] initWithTitle:@"New Project" action:@selector(pageCommand:) keyEquivalent:@""];
+        n.target = self;
+        n.representedObject = @"file:new";
+        [extra addObject:n];
+    }
+    return [[TBAppBasics shared] dockMenuWithTarget:self action:@selector(openRecent:) extra:extra];
+}
+
 - (void)application:(NSApplication*)app openFiles:(NSArray<NSString*>*)files {
+    for (NSString* f in files) [TBAppBasics noteSong:f];
     _pendingOpens = _pendingOpens ?: [NSMutableArray new];
     [_pendingOpens addObjectsFromArray:files];
     [self offerPendingOpens];
@@ -650,7 +684,7 @@ static CGFloat panelHeight(CGFloat top) {
 }
 // Restart in the update bar: an app update restarts the app; a newer Togeda only reloads the window.
 - (void)studioInstallUpdate {
-    if (_installUpdate) return [self installNow];
+    if (_installUpdate) return [self installConfirmed];  // the page's bar asked already
     if (!_webPending) return;
     [self useWeb:_webPending];
     [_studio reloadPage];
@@ -708,6 +742,7 @@ static CGFloat panelHeight(CGFloat top) {
     [self fill:file with:page[@"File"]];
     if (page[@"File"]) [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Open…" action:@selector(openDocument:) key:@"o"];
+    [file addItem:[[TBAppBasics shared] openRecentItemWithTarget:self action:@selector(openRecent:)]];
     [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
 
     // Edit: plug-in windows and the page's text fields need copy, paste and
@@ -1053,10 +1088,7 @@ static CGFloat panelHeight(CGFloat top) {
 - (void)about:(id)sender {
     [NSApp activateIgnoringOtherApps:YES];
     [NSApp orderFrontStandardAboutPanelWithOptions:@{
-        NSAboutPanelOptionCredits : [[NSAttributedString alloc]
-            initWithString:@"Togeda in its own window, offline first. It also runs your Audio Unit, VST3 and CLAP "
-                           @"plug-ins for Togeda in the browser."
-                attributes:@{NSFontAttributeName : font(11), NSForegroundColorAttributeName : NSColor.secondaryLabelColor}]
+        NSAboutPanelOptionCredits : [TBAppBasics aboutCredits]
     }];
 }
 
@@ -1089,7 +1121,24 @@ static CGFloat panelHeight(CGFloat top) {
     [self installNow];
 }
 
+// From the menu bar panel, Settings or when idle: an update's restart never
+// cuts off playback, recording or an export without asking (AppBasics.h).
 - (void)installNow {
+    if (!_installUpdate) return;
+    if (!_studio.open) return [self installConfirmed];
+    __weak AppDelegate* weakSelf = self;
+    [_studio busyThen:^(NSArray<NSString*>* busy) {
+      AppDelegate* s = weakSelf;
+      if (!s) return;
+      [TBAppBasics confirmStopping:busy title:@"Restart to update Togeda?" ok:@"Restart" cancel:@"Later"
+                            window:s->_studio.window
+                              then:^(BOOL go) {
+                                if (go) [weakSelf installConfirmed];
+                              }];
+    }];
+}
+
+- (void)installConfirmed {
     if (!_installUpdate) return;
     void (^install)(void) = _installUpdate;
     _installUpdate = nil;

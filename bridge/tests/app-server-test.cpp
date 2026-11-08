@@ -48,6 +48,7 @@ int main() {
     fs::create_directories(root / "assets");
     fs::create_directories(root / "engine" / "abc123");
     writeFile(root / "index.html", "<p>home</p>");
+    writeFile(root / "app-csp.txt", "default-src 'self'; connect-src 'self' https://api.example");
     writeFile(root / "arrange.html", "<p>arrange</p>");
     writeFile(root / "review.html", "<p>review</p>");
     writeFile(root / "assets" / "app-1.js", "console.log(1)");
@@ -62,6 +63,7 @@ int main() {
     expect(has(r, "200 OK") && has(r, "<p>home</p>"), "/ is index.html");
     expect(has(r, "Cross-Origin-Opener-Policy: same-origin") && has(r, "Cross-Origin-Embedder-Policy: require-corp"),
            "isolation headers");
+    expect(has(r, "Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example"), "the build's content security policy");
     expect(has(r, "Cache-Control: no-cache"), "pages are asked for again");
     expect(has(get(port, "/arrange"), "<p>arrange</p>"), "/arrange is arrange.html (clean URL)");
     expect(has(get(port, "/p/night-drive/AbCdEfGhIjKlMnOp?x=1"), "<p>arrange</p>"), "/p/* is the project page");

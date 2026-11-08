@@ -29,6 +29,8 @@ public:
 
     // False with DAW_BRIDGE_RT=0.
     static bool enabled();
+    // The work interval this thread runs in (an os_workgroup_t), or nullptr.
+    void* workgroup() const { return workgroup_; }
 
 private:
     void setPeriod(int frames);
@@ -38,6 +40,13 @@ private:
     bool open_ = false;  // inside begin() .. end()
     void* workgroup_ = nullptr;
     alignas(8) unsigned char token_[64] = {};  // os_workgroup_join_token_s
+    // While the native engine plays through a device (AudioPriority.h), the
+    // chain works for that device's deadline: it leaves its own interval and
+    // joins the device's workgroup, and comes back when the device goes.
+    void followDevice();
+    unsigned long long deviceGen_ = ~0ull;
+    void* device_ = nullptr;
+    alignas(8) unsigned char deviceToken_[64] = {};
     void* mmcss_ = nullptr;
     unsigned long long period_ = 0;  // mach absolute time units
 };

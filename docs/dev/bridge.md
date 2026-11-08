@@ -282,6 +282,87 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
+### Security of the window (Leo 2026-11-08, best practices)
+
+- Every page the window loads carries the build's Content-Security-Policy:
+  `web/vite.config.ts` writes `app-csp.txt` into each web build with only
+  that build's services (api, relay, media, Supabase) plus Togeda Bridge on
+  the loopback, `'wasm-unsafe-eval'` and `blob:` for the engine's Wasm,
+  workers and worklets; `AppServer` reads it from the folder it serves
+  (bundled or downloaded) and sends it. A build without the file sends none.
+  Checked in Chromium: /check renders the engine, home and a song page open,
+  no violations.
+- Safari's Develop menu reaches the window only in local builds or with
+  `defaults write com.leonidstern.dawbridge TogedaInspector -bool YES`.
+- WebKit's own right-click menu keeps only text editing items (Cut, Copy,
+  Paste, spelling, Look Up, Translate, Share); never Reload, Back, Forward,
+  Open in New Window, Download or Inspect (`TBWebView willOpenMenu:`).
+- Unchanged and checked: no page zoom (no magnification, no zoom keys), main
+  frame navigation stays on the window's origin (other sites open in the
+  browser), new windows open outside, downloads go through the save sheet,
+  and the window's message handler answers only its own origin.
+
+### Mac app basics and reliability (Leo 2026-11-08, best practices)
+
+`src/mac/AppBasics.{h,mm}` (the app delegate only calls in):
+
+- **Recent songs**: every song file opened (double-click, Open…, Dock drop)
+  and each song folder's `.togeda` go into the Mac's recent documents list;
+  File › Open Recent and the Dock icon's menu (plus New Project) show them.
+- **Opening where you left off**: the window's home page opens the last
+  song at once, without asking the server (else the newest song made on this
+  computer); offline it does so even after the sign-in token ran out (the
+  session kept on disk), and in a browser tab the last song opens when the
+  server can't be reached.
+- **Never cut off without asking**: Quit and an update's restart (from the
+  menu bar panel, Settings or when idle) ask the page what's running
+  (`app.ts` `busy()`: holdReload's list plus "Playback") and name it in an
+  alert; the update bar's own Restart asked already.
+- **About Togeda**: version and build from the bundle, the bundled
+  libraries and their licences.
+- **The window's place** is kept per screen setup (autosave name from the
+  screens' sizes).
+- **After the page's process ends** (memory, a crash) the same song opens
+  again and the page says so once ("Togeda's page stopped and opened again.
+  Your edits are saved.").
+- **Hang watchdog**: a heartbeat from the main thread (4×/s) and from the
+  audio output (each I/O cycle, `audio_priority::beat()`); either silent for
+  4 s writes a line to `<data>/hangs.log` (kept under 64 KB), for Send
+  Feedback to attach later.
+
+### CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be best")
+
+Sound gets the CPU before anything else (`core/AudioPriority.h`):
+
+- The output's I/O thread is Core Audio's own, in the device's audio
+  workgroup. `NativeOut` publishes that workgroup
+  (`kAudioOutputUnitProperty_OSWorkgroup`, macOS 11+) with the device's
+  buffer period; the null clock (tests, Linux) runs real time in a work
+  interval of its own and publishes that instead.
+- The threads that make sound for it join it: the link to the chains and the
+  warp stream workers (`AudioHelper`, time-constraint policy sized from the
+  device buffer), and every plug-in chain thread while Native plays
+  (`RealtimeThread::followDevice`: it leaves its own audio work interval for
+  the device's, and goes back when the output stops). In the browser path the
+  chains keep their own intervals.
+- Everything else steps aside: the decoder, renders and the Native Cache at
+  utility QoS, the disk pager at user-initiated, plug-in scans at background,
+  the page server's threads at user-initiated.
+- The window's web view never slows down when hidden, covered or minimized
+  (`WKInactiveSchedulingPolicyNone`, macOS 14+); App Nap is off for the app
+  (the latency-critical activity in `App.mm`).
+- `DAW_BRIDGE_RT=0` turns it all off and `DAW_BRIDGE_CHAIN_OWN=1` keeps chains
+  in their own intervals, for comparisons with `native-load-bench`
+  (`tests/native-load-bench.cpp`, not in CI: it takes the whole machine;
+  `[seconds] [tracks] [load]`, `NATIVE_OUT_DEVICE=1` for the real output,
+  which plays the test song out loud). On an M3 Pro MacBook Pro (12 cores) with all 12
+  cores busy at normal priority, 15 s each:
+
+  | Song | Old priorities | Chains in own intervals | Real time + device workgroup |
+  |---|---|---|---|
+  | 16 tracks × 2 plug-ins, load 300 | 66–122 late I/O cycles, 1–2 overruns | — | 0 late, 0 overruns |
+  | 32 tracks × 2 plug-ins, load 1500 | 0–3 dropouts, 65–122 late cycles, 1–25 overruns | 114–320 dropouts | 0 dropouts, 0 late, 0 overruns |
+
 ## Build
 
 ```sh

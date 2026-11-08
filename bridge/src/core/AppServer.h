@@ -26,7 +26,7 @@ constexpr int kAppPort = 47801;
 
 class AppServer {
 public:
-    explicit AppServer(fs::path root, int port = kAppPort) : root_(std::move(root)), port_(port) {}
+    explicit AppServer(fs::path root, int port = kAppPort);
     ~AppServer() { stop(); }
     // Binds 127.0.0.1:port. False when the port is taken or the folder has no index.html.
     bool start();
@@ -46,6 +46,10 @@ private:
     void serve(int fd);
     mutable std::mutex rootMutex_;
     fs::path root_;
+    // The build's Content-Security-Policy (app-csp.txt, written by
+    // web/vite.config.ts with the services it was built for); "" sends none.
+    std::string csp_;
+    std::string csp() const;
     int port_;
     int listenFd_ = -1;
     std::atomic<bool> running_{false};

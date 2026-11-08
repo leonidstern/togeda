@@ -95,6 +95,10 @@ public:
         double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     };
     State take();
+    // Plug-in returns that weren't back in time since play started, summed over
+    // the chains (gaps played dry), and starts that played dry first (bench).
+    int dropouts() const;
+    int warmups() const;
     // The Native Cache's size cap (part 3): past it, the least recently used
     // decoded copies go, never one a song here uses. 4 GB by default.
     void setCacheLimit(uint64_t bytes) {

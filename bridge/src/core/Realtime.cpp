@@ -1,5 +1,7 @@
 #include "Realtime.h"
 
+#include "AudioPriority.h"
+
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -101,11 +103,17 @@ RealtimeThread::RealtimeThread(double rate) : rate_(rate > 0 ? rate : 48000) {
 
 RealtimeThread::~RealtimeThread() {
 #if defined(__APPLE__)
-    if (workgroup_) {
+    if (device_) {
+        os_workgroup_leave(static_cast<os_workgroup_t>(device_), reinterpret_cast<os_workgroup_join_token_t>(deviceToken_));
+        os_release(static_cast<os_workgroup_t>(device_));
+    }
+    if (workgroup_ && !device_) {
         auto wg = static_cast<os_workgroup_interval_t>(workgroup_);
         if (open_) (void)os_workgroup_interval_finish(wg, nullptr);
         os_workgroup_leave(wg, reinterpret_cast<os_workgroup_join_token_t>(token_));
         os_release(wg);
+    } else if (workgroup_) {
+        os_release(static_cast<os_workgroup_t>(workgroup_));  // left when it joined the device's
     }
 #elif defined(_WIN32)
     if (mmcss_) AvRevertMmThreadCharacteristics(static_cast<HANDLE>(mmcss_));
@@ -129,11 +137,44 @@ void RealtimeThread::setPeriod(int frames) {
 #endif
 }
 
+void RealtimeThread::followDevice() {
+#if defined(__APPLE__)
+    const unsigned long long gen = audio_priority::deviceGeneration();
+    if (gen == deviceGen_) return;
+    deviceGen_ = gen;
+    if (device_) {  // the device went or changed: back to its own interval
+        os_workgroup_leave(static_cast<os_workgroup_t>(device_), reinterpret_cast<os_workgroup_join_token_t>(deviceToken_));
+        os_release(static_cast<os_workgroup_t>(device_));
+        device_ = nullptr;
+        if (workgroup_ && os_workgroup_join(static_cast<os_workgroup_t>(workgroup_), reinterpret_cast<os_workgroup_join_token_t>(token_)) != 0) {
+            os_release(static_cast<os_workgroup_t>(workgroup_));
+            workgroup_ = nullptr;
+        }
+    }
+    void* dev = audio_priority::takeDeviceWorkgroup();
+    if (!dev) return;
+    if (workgroup_) os_workgroup_leave(static_cast<os_workgroup_t>(workgroup_), reinterpret_cast<os_workgroup_join_token_t>(token_));
+    static_assert(sizeof(os_workgroup_join_token_s) <= sizeof(deviceToken_), "token fits");
+    if (os_workgroup_join(static_cast<os_workgroup_t>(dev), reinterpret_cast<os_workgroup_join_token_t>(deviceToken_)) == 0) {
+        device_ = dev;
+    } else {
+        os_release(static_cast<os_workgroup_t>(dev));
+        if (workgroup_ && os_workgroup_join(static_cast<os_workgroup_t>(workgroup_), reinterpret_cast<os_workgroup_join_token_t>(token_)) != 0) {
+            os_release(static_cast<os_workgroup_t>(workgroup_));
+            workgroup_ = nullptr;
+        }
+    }
+#endif
+}
+
 void RealtimeThread::begin(int frames) {
     if (!enabled()) return;
     setPeriod(frames);
 #if defined(__APPLE__)
-    if (workgroup_ && !open_) {
+    // DAW_BRIDGE_CHAIN_OWN=1 keeps chains in their own intervals (bench comparisons).
+    static const bool own = std::getenv("DAW_BRIDGE_CHAIN_OWN") != nullptr;
+    if (!own) followDevice();
+    if (workgroup_ && !open_ && !device_) {
         const uint64_t now = mach_absolute_time();
         open_ = os_workgroup_interval_start(static_cast<os_workgroup_interval_t>(workgroup_), now, now + period_, nullptr) == 0;
     }

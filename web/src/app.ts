@@ -28,6 +28,8 @@ if (inApp) {
   (globalThis as { togedaApp?: unknown }).togedaApp = {
     reply(r: Reply) { waiting.get(r.id)?.(r); waiting.delete(r.id); },
     event(e: AppEvent) { for (const f of listeners) f(e); },
+    /** What quitting or restarting would stop now ("An export", "Playback"); [] when nothing (setBusy). */
+    busy(): string[] { try { return busyNow?.() ?? []; } catch { return []; } },
     /** A menu in the Mac's menu bar was chosen (setMenus). */
     command(id: string) { menuRunner?.(id); },
     /** Before the window closes or Bridge quits: every edit on disk. */
@@ -78,6 +80,14 @@ if (inApp) {
   const check = () => { const now = editing(); if (now !== was) { was = now; tell({ t: "editing", on: now }); } };
   addEventListener("focusin", check, true);
   addEventListener("focusout", () => setTimeout(check, 0), true);
+}
+
+// What quitting or an update's restart would cut off: the app asks before
+// either (Leo 2026-11-08, best practices: never restart while playing,
+// recording or exporting).
+let busyNow: (() => string[]) | null = null;
+export function setBusy(f: () => string[]): void {
+  busyNow = f;
 }
 
 /** Tells Bridge something; no answer. */

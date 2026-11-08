@@ -1,4 +1,5 @@
 #include "AppServer.h"
+#include "AudioPriority.h"
 
 #ifndef _WIN32
 
@@ -108,9 +109,29 @@ bool sendAll(int fd, const char* data, size_t n) {
 
 }  // namespace
 
+namespace {
+// One line, no CR/LF (it goes into a header), or nothing.
+std::string readCsp(const fs::path& root) {
+    std::error_code ec;
+    if (!fs::is_regular_file(root / "app-csp.txt", ec)) return "";
+    std::string s = readFile(root / "app-csp.txt");
+    if (s.size() > 4096 || s.find_first_of("\r\n") != std::string::npos) return "";
+    return s;
+}
+}  // namespace
+
+AppServer::AppServer(fs::path root, int port) : root_(std::move(root)), csp_(readCsp(root_)), port_(port) {}
+
+std::string AppServer::csp() const {
+    std::lock_guard<std::mutex> l(rootMutex_);
+    return csp_;
+}
+
 void AppServer::setRoot(fs::path root) {
+    std::string csp = readCsp(root);
     std::lock_guard<std::mutex> l(rootMutex_);
     root_ = std::move(root);
+    csp_ = std::move(csp);
 }
 
 fs::path AppServer::root() const {
@@ -196,6 +217,7 @@ void AppServer::acceptLoop() {
         open_.push_back(fd);
         auto done = std::make_shared<std::atomic<bool>>(false);
         workers_.push_back({std::thread([this, fd, done] {
+                                audio_priority::userInitiated();  // the page's files, never before sound
                                 serve(fd);
                                 {
                                     std::lock_guard<std::mutex> l2(mutex_);
@@ -272,13 +294,16 @@ void AppServer::serve(int fd) {
         const std::string path = cleanPath(target);
         // web/public/_headers: hashed files never change, pages and the rest always ask again.
         const bool immutable = path.rfind("/assets/", 0) == 0 || path.rfind("/engine/", 0) == 0 || path.rfind("/fonts/", 0) == 0;
+        // The page may talk only to this build's own files and services (Leo 2026-11-08, best practices).
+        const std::string policy = csp();
         std::string res = "HTTP/1.1 " + status + "\r\nContent-Type: " + type +
                           "\r\nContent-Length: " + std::to_string(out.size()) +
                           "\r\nCross-Origin-Opener-Policy: same-origin"
                           "\r\nCross-Origin-Embedder-Policy: require-corp"
                           "\r\nCross-Origin-Resource-Policy: same-origin"
                           "\r\nX-Content-Type-Options: nosniff"
-                          "\r\nReferrer-Policy: strict-origin-when-cross-origin"
+                          "\r\nReferrer-Policy: strict-origin-when-cross-origin" +
+                          (policy.empty() ? std::string() : "\r\nContent-Security-Policy: " + policy) +
                           "\r\nCache-Control: " +
                           std::string(immutable ? "public, max-age=31536000, immutable" : "no-cache") +
                           "\r\nConnection: " + (close ? "close" : "keep-alive") + "\r\n\r\n";
@@ -293,6 +318,8 @@ void AppServer::serve(int fd) {
 #else  // Windows: the Togeda window is Mac only for now.
 
 namespace bridge {
+AppServer::AppServer(fs::path root, int port) : root_(std::move(root)), port_(port) {}
+std::string AppServer::csp() const { return csp_; }
 void AppServer::setRoot(fs::path root) { root_ = std::move(root); }
 fs::path AppServer::root() const { return root_; }
 fs::path AppServer::resolve(const std::string&) const { return {}; }

@@ -422,6 +422,22 @@ follow, add one line here in the same PR.
   plug-ins are the window's own Bridge chains, fed in-process (phase 2,
   "1,2,3,4,6"); a warped clip just edited plays a live warp stream until its
   render is made in the app (part 3).
+  CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be
+  best"): every thread that makes sound for the output joins the device's
+  audio workgroup at real time (the link, warp workers, and plug-in chains
+  while Native plays); decoding, cache, pager, scans and page serving run at
+  lower QoS; the window's web view isn't throttled when hidden
+  (`core/AudioPriority.h`, numbers in docs/dev/bridge.md).
+  The window's page runs under the build's Content-Security-Policy
+  (`app-csp.txt` from web/vite.config.ts, sent by AppServer); the Web
+  Inspector only in local builds or with the `TogedaInspector` default; no
+  Reload/Back/Download in WebKit's right-click menu.
+  Mac app basics (best practices): Open Recent and a Dock menu of recent
+  songs, the window opens the last song at once (offline too), Quit and an
+  update's restart ask when playback, recording or an export would stop,
+  About lists the bundled libraries, the window's place per screen setup,
+  the song comes back after the page's process ends, and a hang watchdog
+  writes `hangs.log` in Bridge's data folder (`bridge/src/mac/AppBasics.mm`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize

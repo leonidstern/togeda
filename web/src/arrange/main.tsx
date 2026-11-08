@@ -75,7 +75,7 @@ import { bringIn, type PeerOwners } from "./songMerge";
 import type { SongParts } from "./songFile";
 import { BridgePlayback } from "./native";
 import { inApp } from "../app";
-import { holdReload, onBeforeReload, watchForUpdates } from "../update";
+import { holdReload, onBeforeReload, reloadWouldStop, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
 import { pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
@@ -102,7 +102,7 @@ import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject } from "../localProjects";
-import { setMenus, type AppMenuItem } from "../app";
+import { setBusy, setMenus, type AppMenuItem } from "../app";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -7088,6 +7088,14 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
 // ---------- The Mac's menu bar (the Togeda window, ../app.ts setMenus) ----------
 // Pro Tools-like menus from the commands' groups; File gathers the song's own
 // actions. Each item runs as its toolbar button or key would.
+if (inApp) setBusy(() => [...reloadWouldStop(), ...(engine.playing() ? ["Playback"] : [])]);
+// The window's page process ended and Togeda opened the song again (bridge/src/mac/Studio.mm): say so once.
+try {
+  if (sessionStorage.getItem("togeda.recovered")) {
+    sessionStorage.removeItem("togeda.recovered");
+    setTimeout(() => toast("Togeda's page stopped and opened again. Your edits are saved."), 1500);
+  }
+} catch { /* storage blocked */ }
 if (inApp) {
   const item = (c: { id: string; label: string; keys: string[] }): AppMenuItem => ({ id: c.id, label: c.label, keys: c.keys[0] ? keyLabel(c.keys[0]) : "" });
   const of = (g: string, skip: string[] = []) => commands.filter((c) => c.group === g && !skip.includes(c.id)).map(item);
