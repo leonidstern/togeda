@@ -428,6 +428,10 @@ follow, add one line here in the same PR.
   while Native plays); decoding, cache, pager, scans and page serving run at
   lower QoS; the window's web view isn't throttled when hidden
   (`core/AudioPriority.h`, numbers in docs/dev/bridge.md).
+  The window's page runs under the build's Content-Security-Policy
+  (`app-csp.txt` from web/vite.config.ts, sent by AppServer); the Web
+  Inspector only in local builds or with the `TogedaInspector` default; no
+  Reload/Back/Download in WebKit's right-click menu.
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize

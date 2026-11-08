@@ -282,6 +282,26 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
+### Security of the window (Leo 2026-11-08, best practices)
+
+- Every page the window loads carries the build's Content-Security-Policy:
+  `web/vite.config.ts` writes `app-csp.txt` into each web build with only
+  that build's services (api, relay, media, Supabase) plus Togeda Bridge on
+  the loopback, `'wasm-unsafe-eval'` and `blob:` for the engine's Wasm,
+  workers and worklets; `AppServer` reads it from the folder it serves
+  (bundled or downloaded) and sends it. A build without the file sends none.
+  Checked in Chromium: /check renders the engine, home and a song page open,
+  no violations.
+- Safari's Develop menu reaches the window only in local builds or with
+  `defaults write com.leonidstern.dawbridge TogedaInspector -bool YES`.
+- WebKit's own right-click menu keeps only text editing items (Cut, Copy,
+  Paste, spelling, Look Up, Translate, Share); never Reload, Back, Forward,
+  Open in New Window, Download or Inspect (`TBWebView willOpenMenu:`).
+- Unchanged and checked: no page zoom (no magnification, no zoom keys), main
+  frame navigation stays on the window's origin (other sites open in the
+  browser), new windows open outside, downloads go through the save sheet,
+  and the window's message handler answers only its own origin.
+
 ### CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be best")
 
 Sound gets the CPU before anything else (`core/AudioPriority.h`):

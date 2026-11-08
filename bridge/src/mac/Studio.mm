@@ -19,6 +19,27 @@
     [super mouseDown:e];
 }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
+// WebKit's own right-click menu shows only in text fields (the page draws its
+// own menus everywhere else): never Reload, Back, Forward, Open in New Window,
+// Download or Inspect, which would take the window away from Togeda.
+- (void)willOpenMenu:(NSMenu*)menu withEvent:(NSEvent*)event {
+    static NSSet* keep = [NSSet setWithArray:@[
+        @"WKMenuItemIdentifierCut", @"WKMenuItemIdentifierCopy", @"WKMenuItemIdentifierPaste",
+        @"WKMenuItemIdentifierSpellingMenu", @"WKMenuItemIdentifierShowHideFontsPanel",
+        @"WKMenuItemIdentifierSearchWeb", @"WKMenuItemIdentifierLookUp", @"WKMenuItemIdentifierSpeechMenu",
+        @"WKMenuItemIdentifierTranslate", @"WKMenuItemIdentifierShareMenu"
+    ]];
+    for (NSMenuItem* i in [menu.itemArray copy])
+        if (!i.isSeparatorItem && ![keep containsObject:i.identifier]) [menu removeItem:i];
+    // No two separators in a row, none at either end.
+    BOOL last = YES;
+    for (NSMenuItem* i in [menu.itemArray copy]) {
+        if (i.isSeparatorItem && last) [menu removeItem:i];
+        last = i.isSeparatorItem;
+    }
+    while (menu.numberOfItems && menu.itemArray.lastObject.isSeparatorItem) [menu removeItemAtIndex:menu.numberOfItems - 1];
+    [super willOpenMenu:menu withEvent:event];
+}
 @end
 
 namespace {
@@ -119,7 +140,10 @@ bool outsideScheme(NSURL* u) {
     _web.UIDelegate = self;
     _web.allowsMagnification = NO;
     _web.allowsBackForwardNavigationGestures = NO;
-    if (@available(macOS 13.3, *)) _web.inspectable = YES;  // Safari's Develop menu
+    // Safari's Develop menu reaches the page only in local builds, or after
+    // `defaults write com.leonidstern.dawbridge TogedaInspector -bool YES`.
+    if (@available(macOS 13.3, *))
+        _web.inspectable = DAW_BRIDGE_BUILD_NUMBER == 0 || [NSUserDefaults.standardUserDefaults boolForKey:@"TogedaInspector"];
     [_web setValue:@NO forKey:@"drawsBackground"];        // no white flash before the page's dark background
 
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)

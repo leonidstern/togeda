@@ -81,13 +81,44 @@ const offlinePlugin: Plugin = {
 // changed and checks each file. `time` orders builds (the app's own copy
 // against a downloaded one). Written last, once the public files are there.
 let appFilesOut = new URL("dist/", import.meta.url).pathname;
+let appEnv: Record<string, string | undefined> = {};
+// The Togeda window's Content-Security-Policy (bridge/src/core/AppServer.cpp
+// sends it with every page; Leo 2026-11-08, "best practices"): only this
+// build's own files and the services it was built for. The engine compiles
+// Wasm and runs workers and worklets from blob: URLs; styles use inline
+// attributes; Togeda Bridge listens on the loopback (its port is the test
+// driver's choice, so any port).
+function appCsp(env: Record<string, string | undefined>): string {
+  const origin = (u?: string) => { try { return u ? new URL(u).origin : ""; } catch { return ""; } };
+  const ws = (o: string) => o.replace(/^http/, "ws");
+  const api = origin(env.VITE_API_URL), relay = origin(env.VITE_RELAY_URL), media = origin(env.VITE_MEDIA_URL), supa = origin(env.VITE_SUPABASE_URL);
+  const connect = ["'self'", api, relay, media, supa, supa && ws(supa), "ws://127.0.0.1:*", "wss://127.0.0.1:*", "ws://localhost:*", "wss://localhost:*", "blob:", "data:"];
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval' blob:",
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    `media-src 'self' data: blob: ${media}`.trim(),
+    "font-src 'self' data:",
+    `connect-src ${connect.filter(Boolean).join(" ")}`,
+    "object-src 'none'",
+    "frame-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+  ].join("; ");
+}
 const appFilesPlugin: Plugin = {
   name: "app-files",
   apply: "build",
   // Wherever this build writes (`vite build --outDir …` too).
-  configResolved(c) { appFilesOut = `${c.build.outDir.startsWith("/") ? c.build.outDir : `${c.root}/${c.build.outDir}`}/`; },
+  configResolved(c) {
+    appFilesOut = `${c.build.outDir.startsWith("/") ? c.build.outDir : `${c.root}/${c.build.outDir}`}/`;
+    appEnv = c.env as Record<string, string | undefined>;
+  },
   closeBundle() {
     const out = appFilesOut;
+    writeFileSync(out + "app-csp.txt", appCsp(appEnv));
     const files: { p: string; n: number; h: string }[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(out + dir)) {
