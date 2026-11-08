@@ -361,7 +361,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   if [ -n "$APP_BUNDLE" ]; then
     step "Togeda window"
     mkdir -p "$OUT/e2e/app-e2e"
-    run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist"
+    run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist" "APP_E2E_OUT=$OUT/e2e/app-e2e"
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
   fi

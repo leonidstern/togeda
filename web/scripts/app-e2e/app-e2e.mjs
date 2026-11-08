@@ -35,13 +35,16 @@ await ctx.addInitScript(() => { try { localStorage.setItem("togeda.keys", "pt");
 
 try {
   // ---------- Signed out: no account to make music (Leo 2026-11-08, "login only on share") ----------
-  // The window's first page, before any dev sign-in: home opens a song on this computer.
-  await page.goto(`${APP}`);
+  // The window's first page ("/", where the app starts), before any dev sign-in: home opens a song on this computer.
   ok("signed out, the window opens a song on this computer (no waitlist, no sign-in)",
     await until(page, () => window.__arrange?.status().text === "Only on this computer", null, 40000),
-    await page.evaluate(() => window.__arrange?.status().text ?? document.body.innerText.slice(0, 80)));
-  ok("it's the Demo Song", await page.evaluate(() => /Demo Song/.test(__arrange.collab()?.info?.name ?? document.title)),
-    await page.evaluate(() => __arrange.collab()?.info?.name ?? document.title));
+    await page.evaluate(() => `${window.__arrange?.status().text ?? document.body.innerText.slice(0, 80)} at ${location.pathname}${location.search}`));
+  // The page may open once more (the demo loads): settled when it's there again.
+  await sleep(1500);
+  await until(page, () => window.__arrange?.status().text === "Only on this computer", null, 20000);
+  const demoName = () => (JSON.parse(localStorage.getItem("togeda.localProjects") ?? "[]").find((p) => p.id === window.__arrange?.project()) ?? {}).name ?? "";
+  ok("it's the Demo Song", await until(page, () => /Demo Song/.test((JSON.parse(localStorage.getItem("togeda.localProjects") ?? "[]").find((p) => p.id === window.__arrange?.project()) ?? {}).name ?? ""), null, 10000),
+    await page.evaluate(demoName));
   const outTracks = await page.evaluate(() => __arrange.model.tracks().length);
   await page.evaluate(() => __arrange.model.addTrack("Signed Out"));
   ok("and it can be edited", await until(page, (n) => __arrange.model.tracks().length === n + 1, outTracks));
@@ -50,8 +53,8 @@ try {
     await page.evaluate(() => __arrange.project()), 30000));
   // Share signs in first. The local stack has no Supabase, so sign-in can't finish: the song stays here.
   const outSong = await page.evaluate(() => __arrange.project());
-  await page.evaluate(() => __arrange.collab()?.openShare());
-  if (ok("signed out, Share offers Put Online and Share", await page.waitForSelector("[data-put-online]", { timeout: 10000 }).then(() => true, () => false))) {
+  // File › Share once the new song's sharing is there (it mounts after the song opens).
+  if (ok("signed out, Share offers Put Online and Share", await until(page, () => { if (!document.querySelector("[data-put-online]")) window.__arrange?.collab()?.openShare(); return !!document.querySelector("[data-put-online]"); }, null, 15000))) {
     const said = await page.textContent("[data-put-online-text]");
     ok("it says it signs in with Google first", /sign in with Google first/.test(said ?? ""), said);
     await page.click("[data-put-online]");
@@ -120,7 +123,8 @@ try {
     await page.evaluate(() => document.activeElement?.blur());
     await sleep(200);
     await page.menu("Edit/Undo");
-    ok("Edit › Undo is Togeda's Undo in the window", await until(page, (n) => __arrange.model.tracks().length === n, tracks0));
+    ok("Edit › Undo is Togeda's Undo in the window", await until(page, (n) => __arrange.model.tracks().length === n, tracks0),
+      await page.evaluate(() => `${__arrange.model.tracks().length} tracks, keyboard in ${document.activeElement?.tagName}`));
   } else skip("Track menu runs a command", "no New Track item found");
   await page.evaluate(() => { const i = document.createElement("input"); i.id = "menu-text"; i.style.cssText = "position:fixed;left:400px;top:300px;width:200px;z-index:99999"; document.body.append(i); });
   await page.click("#menu-text");
@@ -177,22 +181,27 @@ try {
   writeFileSync(sine, wav(48000, 4, 0.5));
   await page.setInputFiles("#file", sine);
   await until(page, () => __arrange.model.clips().some((c) => c.blob && __arrange.media.get(c.blob)), null, 30000);
-  await sleep(6000); // its copy in the song folder (Audio Files) for Native
+  // Native plays the song folder's Audio Files (a file not copied there yet plays silent); they're copied every 30 s.
+  const copied = () => readdirSync(songs).some((d) => { const f = join(songs, d, "Audio Files"); return existsSync(f) && readdirSync(f).length > 0; });
+  for (let i = 0; i < 80 && !copied(); i++) await sleep(500);
+  ok("the sound is copied to the song folder's Audio Files", copied());
   await page.evaluate(() => __arrange.act.setPlaybackEngine("native"));
   if (ok("Playback Engine: Native turns on", await until(page, () => __arrange.act.playbackEngine() === "native", null, 15000))) {
     const t0 = await page.evaluate(() => __arrange.engine.position());
     await page.evaluate(() => __arrange.play());
     await sleep(1500);
-    const s = await page.evaluate(() => ({ playing: __arrange.engine.playing(), pos: __arrange.engine.position(), peak: Math.max(...__arrange.model.tracks().map((t) => __arrange.engine.peak(t.id))) }));
+    const s = await page.evaluate(() => ({ playing: __arrange.engine.playing(), pos: __arrange.engine.position() }));
     ok("it plays: the playhead moves", s.playing && s.pos > t0, `${t0} -> ${s.pos}`);
-    ok("and the meters move", s.peak > 0.1, s.peak.toFixed(3));
+    // Main's loudness from the app (the meters take the peaks every frame, so read this instead).
+    ok("and it makes sound (Main's momentary loudness)", await until(page, () => (__arrange.engine.loudness()?.momentary ?? -Infinity) > -30, null, 5000),
+      `${await page.evaluate(() => String(__arrange.engine.loudness()?.momentary))} LUFS`);
     await page.evaluate(() => __arrange.stop());
     await page.evaluate(() => __arrange.act.setPlaybackEngine("browser"));
   }
 } catch (e) {
   ok("the run", false, String(e?.message ?? e).split("\n")[0]);
 } finally {
-  await page.screenshot({ path: join(a.dir, "app-e2e-last.png") }).catch(() => {});
+  await page.screenshot({ path: join(process.env.APP_E2E_OUT ?? a.dir, "app-e2e-last.png") }).catch(() => {});
   await a.quit();
 }
 console.log(failures ? `${failures} failed` : "all passed");
