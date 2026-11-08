@@ -6188,7 +6188,8 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...ioMenu(id),
     showFx,
-    ...(t.lanes.length ? [cmd("fold")] : []),
+    // Takes are the arrangement's: not on a Session View column head.
+    ...(t.lanes.length && st.view !== "session" ? [cmd("fold")] : []),
     "-",
     ...(t.group ? [
       { id: "fold-group", label: st.closedGroups.has(id) ? "Open Group" : "Close Group", run: () => ctx.act.foldGroup(id) },
