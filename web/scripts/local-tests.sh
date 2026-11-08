@@ -13,6 +13,8 @@
 #   web/scripts/local-tests.sh                 everything, about 15 to 20 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
+#   web/scripts/local-tests.sh --app           only the Togeda window tests (Mac: a local build of the app,
+#                                              on its own ports beside your own Togeda; part of --e2e too)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
 #   PERF=1 web/scripts/local-tests.sh          everything, then the performance numbers
 #   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac), with PERF=1
@@ -43,10 +45,11 @@ case "${1:-}" in
   --e2e) MODE=e2e; shift ;;
   --scenarios) MODE=scenarios; shift; IDS=("$@") ;;
   --perf) MODE=perf; shift ;;
+  --app) MODE=app; shift ;;
   --nightly) MODE=nightly; shift ;;
   --nightly-on|--nightly-off) MODE="${1#--}"; shift ;;
   "") ;;
-  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
+  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --app | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
 esac
 
 # ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
@@ -218,6 +221,14 @@ if [ "$BRIDGE_FREE" = 0 ]; then
 elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
 else say "  the Bridge didn't build: its tests and the scenarios that need it are skipped (see run.log)"; fi
+# The Togeda app (Mac): its test driver runs only in a local build, on ports
+# of its own (47961-47963), so your own Togeda can stay open.
+APP_BUNDLE=""
+if [ "$(uname)" = Darwin ] && { [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; }; then
+  if say "Togeda app (the window's test driver)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target DawBridge >>"$LOG" 2>&1; then
+    APP_BUNDLE="$ROOT/build-bridge/Togeda.app"
+  else say "  the app didn't build: the Togeda window tests are skipped (see run.log)"; fi
+fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
 mkdir -p web/public/engine
@@ -341,6 +352,18 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     api_up || true
   else
     E2E_SKIPPED="the Bridge's 6 tests (port 47800 is in use or the Bridge didn't build)"
+  fi
+fi
+
+# ---------- The Togeda window (Mac app, real AppKit input: scripts/app/) ----------
+
+if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
+  if [ -n "$APP_BUNDLE" ]; then
+    step "Togeda window"
+    mkdir -p "$OUT/e2e/app-e2e"
+    run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist"
+  else
+    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
   fi
 fi
 

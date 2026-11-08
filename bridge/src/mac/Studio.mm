@@ -45,6 +45,15 @@
 @end
 
 TBStudioTest* gStudioTest = nil;
+// A test run's window: macOS won't bring a background-started app forward,
+// so it says it's key and main, and the page behaves as in front (focus,
+// pointer moves, clipboard) while the person's own apps stay in front.
+@interface TBTestWindow : NSWindow
+@end
+@implementation TBTestWindow
+- (BOOL)isKeyWindow { return self.visible; }
+- (BOOL)isMainWindow { return self.visible; }
+@end
 static NSMapTable<WKDownload*, NSURL*>* gTestDownloads;  // where each test download is going
 @implementation TBStudioTest
 @end
@@ -178,7 +187,7 @@ bool outsideScheme(NSURL* u) {
         _web.inspectable = DAW_BRIDGE_BUILD_NUMBER == 0 || [NSUserDefaults.standardUserDefaults boolForKey:@"TogedaInspector"];
     [_web setValue:@NO forKey:@"drawsBackground"];        // no white flash before the page's dark background
 
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
+    _window = [[(gStudioTest ? TBTestWindow.class : NSWindow.class) alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
                                                     NSWindowStyleMaskFullSizeContentView

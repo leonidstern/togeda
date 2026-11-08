@@ -118,6 +118,7 @@ const std::map<std::string, std::pair<NSEventModifierFlags, uint16_t>>& modifier
     NSInteger _buttonDown;       // -1 none, else the mouse button held (for drag events)
     NSPoint _last;               // the pointer, in window points
     NSView* _target;             // the view a held button went down on
+    BOOL _announcedKey;
     NSMutableArray<NSDictionary*>* _messages;  // the page's messages to the app, since the last "messages"
     NSString* _signIn;                         // stubbed sign-in answer (togeda://auth?code=…) or nil
     void (^_chooser)(NSArray<NSURL*>*);        // a file input waits for files
@@ -205,7 +206,11 @@ const std::map<std::string, std::pair<NSEventModifierFlags, uint16_t>>& modifier
     // other work, and macOS won't bring a background-started app forward).
     // The page keeps the keyboard, as after a click on it.
     NSWindow* w = self.window;
-    if (!w.isKeyWindow) [w makeKeyWindow];
+    if (!_announcedKey) {  // the page hears it's in front (TBTestWindow)
+        _announcedKey = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:w];
+        [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeMainNotification object:w];
+    }
     NSResponder* r = w.firstResponder;
     if (![r isKindOfClass:NSView.class] || ![(NSView*)r isDescendantOf:_studio.webView]) [w makeFirstResponder:_studio.webView];
     [w sendEvent:e];

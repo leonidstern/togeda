@@ -627,7 +627,7 @@ static CGFloat panelHeight(CGFloat top) {
     if (!_studio.open) return NSTerminateNow;
     TBStudio* studio = _studio;
     void (^quit)(void) = ^{ [studio flushThen:^{ [NSApp replyToApplicationShouldTerminate:YES]; }]; };
-    if (_installing) {  // an update asked already
+    if (_installing || gStudioTest) {  // an update asked already; a test run quits without a question
         quit();
         return NSTerminateLater;
     }
@@ -859,7 +859,12 @@ static CGFloat panelHeight(CGFloat top) {
 // plug-in window, a text field in the page) the usual ones.
 - (void)editProxy:(NSMenuItem*)item {
     NSString* cmd = item.representedObject;
-    if (_studio.key && !_pageEditing) return [_studio runCommand:cmd];
+    // Cut, Copy and Paste go to the page as a browser's would (its copy and
+    // paste events): that's how files copied in the Finder and the page's own
+    // clip clipboard arrive (found by the app tests: Cmd+V with Finder files
+    // ran Togeda's Paste with nothing in it).
+    const bool clip = [cmd isEqualToString:@"cut"] || [cmd isEqualToString:@"copy"] || [cmd isEqualToString:@"paste"];
+    if (_studio.key && !_pageEditing && !clip) return [_studio runCommand:cmd];
     NSDictionary* sel = @{@"undo" : @"undo:", @"redo" : @"redo:", @"cut" : @"cut:", @"copy" : @"copy:", @"paste" : @"paste:", @"select-all" : @"selectAll:"};
     // No key window (a test run's app in the back): the Togeda window's page is the one typing.
     [NSApp sendAction:NSSelectorFromString(sel[cmd]) to:NSApp.keyWindow ? nil : (id)_studio.webView from:item];

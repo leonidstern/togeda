@@ -1,0 +1,208 @@
+// What only the Togeda window in the Mac app has, checked in the real app
+// (../app/, real AppKit input): no account needed until Share (signed out:
+// a local song opens, New Project works, Put Online signs in first), the title bar (window buttons in the
+// toolbar, drag and double-click, full screen), the menu bar's menus (built
+// from the page's commands, running them, Edit going to a text field),
+// offline first (New Project on this computer, nothing to the server, Put
+// Online), the song folder and opening its .togeda, the native engine
+// (plays, meters, plug-ins through Test Gain), and the update bar's Restart
+// (Sparkle stubbed).
+//
+// Usage (the local stack up and web/dist built against it; TOGEDA_APP a
+// local build of the app):
+//   TOGEDA_APP=build/Togeda.app API_URL=http://localhost:8081 node web/scripts/app-e2e/app-e2e.mjs http://localhost:4173/
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { app, appBinary } from "../app/driver.mjs";
+import { AppContext } from "../app/page.mjs";
+
+const APP = process.argv[2] ?? "http://localhost:4173/";
+const API = process.env.API_URL ?? "http://localhost:8081";
+if (!appBinary()) { console.log("SKIP app-e2e: TOGEDA_APP isn't a local build of the Togeda app"); process.exit(0); }
+
+let failures = 0;
+const ok = (what, cond, detail = "") => { console.log(`${cond ? "ok  " : "FAIL"} ${what}${detail !== "" ? ` (${detail})` : ""}`); if (!cond) failures++; return !!cond; };
+const skip = (what, why) => console.log(`SKIP ${what}: ${why}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (page, fn, arg, ms = 15000) => { try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; } };
+const H = { "X-Dev-User": "anna", "X-Daw": "6" };
+
+const ctx = await new AppContext({ viewport: { width: 1440, height: 860 } }).init();
+const page = ctx.page;
+const a = await app();
+await ctx.addInitScript(() => { try { localStorage.setItem("togeda.keys", "pt"); } catch { /* */ } });
+
+try {
+  // ---------- Signed out: no account to make music (Leo 2026-11-08, "login only on share") ----------
+  // The window's first page, before any dev sign-in: home opens a song on this computer.
+  await page.goto(`${APP}`);
+  ok("signed out, the window opens a song on this computer (no waitlist, no sign-in)",
+    await until(page, () => window.__arrange?.status().text === "Only on this computer", null, 40000),
+    await page.evaluate(() => window.__arrange?.status().text ?? document.body.innerText.slice(0, 80)));
+  ok("it's the Demo Song", await page.evaluate(() => /Demo Song/.test(__arrange.collab()?.info?.name ?? document.title)),
+    await page.evaluate(() => __arrange.collab()?.info?.name ?? document.title));
+  const outTracks = await page.evaluate(() => __arrange.model.tracks().length);
+  await page.evaluate(() => __arrange.model.addTrack("Signed Out"));
+  ok("and it can be edited", await until(page, (n) => __arrange.model.tracks().length === n + 1, outTracks));
+  await page.menu("File/New Project");
+  ok("File › New Project works signed out", await until(page, (prev) => __arrange.project() !== prev && __arrange.status().text === "Only on this computer",
+    await page.evaluate(() => __arrange.project()), 30000));
+  // Share signs in first. The local stack has no Supabase, so sign-in can't finish: the song stays here.
+  const outSong = await page.evaluate(() => __arrange.project());
+  await page.evaluate(() => __arrange.collab()?.openShare());
+  if (ok("signed out, Share offers Put Online and Share", await page.waitForSelector("[data-put-online]", { timeout: 10000 }).then(() => true, () => false))) {
+    const said = await page.textContent("[data-put-online-text]");
+    ok("it says it signs in with Google first", /sign in with Google first/.test(said ?? ""), said);
+    await page.click("[data-put-online]");
+    ok("Put Online asks for sign-in before anything goes up", await until(page, () => /Sign-in didn't finish/.test(document.querySelector("[data-put-online-text]")?.textContent ?? ""), null, 15000),
+      await page.textContent("[data-put-online-text]"));
+    ok("without it the song stays on this computer", await page.evaluate((id) => __arrange.project() === id && __arrange.status().text === "Only on this computer", outSong));
+    await page.keyboard.press("Escape");
+  }
+
+  // ---------- A song online, opened as anna ----------
+  const project = randomUUID();
+  await page.goto(`${APP}arrange.html?project=${project}&dev_user=anna`);
+  ok("a song opens in the window", await until(page, () => window.__arrange?.status().text === "Saved" && window.__arrange.status().engine, null, 40000),
+    await page.evaluate(() => window.__arrange?.status().text ?? "no page"));
+
+  // ---------- Title bar ----------
+  const c = await page.chrome();
+  ok("no title bar of its own: the toolbar is it", c.transparentTitlebar && !c.titleVisible);
+  const btn = c.buttons.close;
+  ok("the window buttons sit centered in the 52 px toolbar", btn && Math.abs(btn.y + btn.height / 2 - 26) <= 1, JSON.stringify(btn));
+  const pad = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("toolbar")).paddingLeft));
+  ok("the toolbar starts after them", pad >= c.buttons.zoom.x + c.buttons.zoom.width + 8, `${pad} px`);
+  // An empty spot of the toolbar: between its groups.
+  const spot = await page.evaluate(() => {
+    const bar = document.getElementById("toolbar").getBoundingClientRect();
+    for (let x = bar.right - 300; x > bar.left + 100; x -= 4) {
+      const e = document.elementFromPoint(x, bar.top + bar.height / 2);
+      if (e && (e.id === "toolbar" || (e.closest("#toolbar") && !e.closest("button, a, input, [role=button], [role=slider], canvas")))) return { x, y: bar.top + bar.height / 2 };
+    }
+    return null;
+  });
+  await page.messages();
+  if (spot) {
+    await page.mouse.move(spot.x, spot.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    let m = (await page.messages()).map((x) => x.t);
+    ok("pressing the toolbar's empty space asks to drag the window", m.includes("dragWindow"), m.join(","));
+    const before = (await page.chrome()).zoomed;
+    await page.mouse.dblclick(spot.x, spot.y);
+    await sleep(800);
+    m = (await page.messages()).map((x) => x.t);
+    ok("double-clicking it zooms the window", m.includes("zoomWindow") && (await page.chrome()).zoomed !== before, m.join(","));
+    if ((await page.chrome()).zoomed !== before) await page.window("zoom");
+  } else ok("the toolbar has empty space to drag", false);
+  const full = await page.window("fullScreen");
+  const padFull = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("toolbar")).paddingLeft));
+  ok("full screen: the toolbar takes the buttons' room back", full.fullScreen && padFull < 40, `${full.fullScreen} ${padFull} px`);
+  await page.window("fullScreen");
+
+  // ---------- Menus ----------
+  const menus = await page.menus();
+  const titles = menus.map((m) => m.title);
+  ok("the menu bar has Togeda's menus", ["File", "Edit", "View", "Track", "Transport"].every((t) => titles.includes(t)), titles.join(" | "));
+  const items = (t) => (menus.find((m) => m.title === t)?.items ?? []).filter((i) => i !== "-");
+  ok("each with the page's commands", items("Edit").length > 20 && items("View").length > 10 && items("Track").length > 5 && items("Transport").length > 5,
+    ["Edit", "View", "Track", "Transport"].map((t) => `${t} ${items(t).length}`).join(", "));
+  ok("shortcuts show beside them, not taken by the menu", items("Edit").some((i) => /\t/.test(i.title)) && !items("View").some((i) => i.key && i.key !== ""));
+  const tracks0 = await page.evaluate(() => __arrange.model.tracks().length);
+  const addItem = items("Track").find((i) => /^New Track|^Add Track|^New Audio Track/.test(i.title));
+  if (addItem) {
+    await page.menu(`Track/${addItem.title.split("\t")[0]}`);
+    ok(`Track › ${addItem.title.split("\t")[0]} runs it`, await until(page, (n) => __arrange.model.tracks().length === n + 1, tracks0));
+    // A new track offers its name for typing: Escape leaves the field, as a person would.
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.activeElement?.blur());
+    await sleep(200);
+    await page.menu("Edit/Undo");
+    ok("Edit › Undo is Togeda's Undo in the window", await until(page, (n) => __arrange.model.tracks().length === n, tracks0));
+  } else skip("Track menu runs a command", "no New Track item found");
+  await page.evaluate(() => { const i = document.createElement("input"); i.id = "menu-text"; i.style.cssText = "position:fixed;left:400px;top:300px;width:200px;z-index:99999"; document.body.append(i); });
+  await page.click("#menu-text");
+  await page.keyboard.type("words");
+  await page.menu("Edit/Select All");
+  await page.keyboard.press("Backspace");
+  ok("Edit › Select All goes to the text field that has the keyboard", (await page.inputValue("#menu-text")) === "", JSON.stringify(await page.inputValue("#menu-text")));
+  await page.evaluate(() => document.getElementById("menu-text").remove());
+
+  // ---------- Update bar (Sparkle stubbed) ----------
+  await page.updateReady("9.9.9");
+  ok("an update says New version is ready", await until(page, () => /New version is ready/.test(document.getElementById("update-bar")?.textContent ?? "")));
+  await page.messages();
+  await page.click("#update-bar [data-reload]");
+  await sleep(500);
+  ok("Restart asks the app to install it (edits saved first)", (await page.messages()).some((m) => m.t === "installUpdate"));
+
+  // ---------- Offline first ----------
+  await page.menu("File/New Project");
+  ok("File › New Project opens a song on this computer", await until(page, () => window.__arrange?.status().text === "Only on this computer", null, 30000),
+    await page.evaluate(() => window.__arrange?.status().text));
+  const local = await page.evaluate(() => __arrange.project());
+  await page.evaluate(() => __arrange.model.addTrack("Made Here"));
+  await sleep(1500);
+  const listed = (await (await fetch(`${API}/v1/projects?filter=mine`, { headers: H })).json()).projects.some((p) => p.id === local);
+  ok("nothing about it is on the server", !listed);
+  // The song folder: Songs/<name>/<name>.togeda, 4 s after edits settle.
+  const songs = join(a.dir, "Music", "Togeda");
+  const localName = await page.evaluate(() => __arrange.collab()?.info?.name ?? "");
+  let file = null;
+  for (let i = 0; i < 40 && !file; i++) {
+    await sleep(500);
+    const d = join(songs, localName);
+    const f = existsSync(d) ? readdirSync(d).find((x) => x.endsWith(".togeda")) : null;
+    if (f) file = join(d, f);
+  }
+  ok("its folder holds the song file", !!file, file ?? "none");
+  if (file) {
+    await page.openFiles([file]);
+    ok("opening its .togeda keeps the song open (already up to date)", await until(page, (id) => __arrange.project() === id && /up to date|Up to date/.test(document.body.innerText), local, 15000) || (await page.evaluate(() => __arrange.project())) === local);
+  }
+  await page.evaluate(() => __arrange.collab()?.openShare());
+  const share = await page.waitForSelector("[data-put-online]", { timeout: 10000 }).then(() => true, () => false);
+  if (ok("Share offers Put Online and Share", share)) {
+    await page.click("[data-put-online]");
+    ok("Put Online makes it a song on the server", await until(page, () => __arrange.status().joined && !__arrange.status().unacked, null, 40000));
+    const there = (await (await fetch(`${API}/v1/projects?filter=mine`, { headers: H })).json()).projects.some((p) => p.id === local);
+    ok("and it's listed there now", there);
+    await page.keyboard.press("Escape");
+  }
+
+  // ---------- Native engine ----------
+  const sine = join(a.dir, "sine.wav");
+  writeFileSync(sine, wav(48000, 4, 0.5));
+  await page.setInputFiles("#file", sine);
+  await until(page, () => __arrange.model.clips().some((c) => c.blob && __arrange.media.get(c.blob)), null, 30000);
+  await sleep(6000); // its copy in the song folder (Audio Files) for Native
+  await page.evaluate(() => __arrange.act.setPlaybackEngine("native"));
+  if (ok("Playback Engine: Native turns on", await until(page, () => __arrange.act.playbackEngine() === "native", null, 15000))) {
+    const t0 = await page.evaluate(() => __arrange.engine.position());
+    await page.evaluate(() => __arrange.play());
+    await sleep(1500);
+    const s = await page.evaluate(() => ({ playing: __arrange.engine.playing(), pos: __arrange.engine.position(), peak: Math.max(...__arrange.model.tracks().map((t) => __arrange.engine.peak(t.id))) }));
+    ok("it plays: the playhead moves", s.playing && s.pos > t0, `${t0} -> ${s.pos}`);
+    ok("and the meters move", s.peak > 0.1, s.peak.toFixed(3));
+    await page.evaluate(() => __arrange.stop());
+    await page.evaluate(() => __arrange.act.setPlaybackEngine("browser"));
+  }
+} catch (e) {
+  ok("the run", false, String(e?.message ?? e).split("\n")[0]);
+} finally {
+  await page.screenshot({ path: join(a.dir, "app-e2e-last.png") }).catch(() => {});
+  await a.quit();
+}
+console.log(failures ? `${failures} failed` : "all passed");
+setTimeout(() => process.exit(failures ? 1 : 0), 300);
+
+/** A mono 16-bit WAV of a sine. */
+function wav(rate, secs, amp) {
+  const n = rate * secs, b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * amp * 32767), 44 + i * 2);
+  return b;
+}
