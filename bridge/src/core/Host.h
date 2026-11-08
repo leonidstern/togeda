@@ -145,6 +145,19 @@ public:
     // Main thread. `done` may run on any thread, with a plug-in or an error.
     virtual void create(const std::string& id, double rate, int maxFrames,
                         std::function<void(std::unique_ptr<Plugin>, std::string error)> done) = 0;
+    // Plug-ins in their own process (RemoteHost.h): what a helper needs to
+    // make `id` without scanning (VST3: bundle, vendor and name; CLAP: the
+    // file), as one line of text; and the helper's side, which takes it
+    // before create(). Formats that make a plug-in from its id alone (AU,
+    // Test) keep the defaults.
+    virtual std::string recipe(const std::string& id) {
+        (void)id;
+        return {};
+    }
+    virtual void learn(const std::string& id, const std::string& recipe) {
+        (void)id;
+        (void)recipe;
+    }
 };
 
 // Built-in test format: "Test Delay" (latency 1000, output = input delayed

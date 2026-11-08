@@ -50,6 +50,7 @@ jobs:
       - run: build/update-test
       - run: build/panel-test
       - run: build/app-server-test
+      - run: build/remote-host-test
       - run: build/native-engine-test
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
@@ -193,6 +194,8 @@ jobs:
           "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
           && cmake --build build
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
+      - name: Plug-ins in their own process (core/RemoteHost.h)
+        run: build/remote-host-test
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
         env:
@@ -223,10 +226,13 @@ jobs:
           APP="build/Togeda.app"
           HELPER="$APP/Contents/Helpers/Togeda Bridge Helper.app"
           test -x "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          PLUGINS="$APP/Contents/Helpers/Togeda Plug-ins.app"
+          test -x "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
           test -f "$APP/Contents/Resources/AppIcon.icns"
           test -f "$APP/Contents/Resources/web/index.html"
-          strip -x "$APP/Contents/MacOS/Togeda" "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          strip -x "$APP/Contents/MacOS/Togeda" "$HELPER/Contents/MacOS/Togeda Bridge Helper" "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
           codesign --force --sign - "$HELPER"
+          codesign --force --sign - "$PLUGINS"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -271,9 +277,12 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
 
-          # The scan helper loads plug-ins too: same entitlements, signed first.
-          codesign --force --options runtime --timestamp \
-            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/Togeda Bridge Helper.app"
+          # The scan helper and Togeda Plug-ins (plug-ins in their own process)
+          # load plug-ins too: same entitlements, signed first.
+          for H in "Togeda Bridge Helper" "Togeda Plug-ins"; do
+            codesign --force --options runtime --timestamp \
+              --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/$H.app"
+          done
           # Sparkle's helpers each signed on their own, then the app without
           # --deep, so the app's entitlements don't spread to them (Sparkle's docs).
           SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
