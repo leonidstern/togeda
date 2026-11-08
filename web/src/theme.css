@@ -173,3 +173,11 @@
 @keyframes rec-blink { 50% { opacity: 0.35; } }
 /* The insert line in the grid (Live's insert marker), breathing softly instead of blinking. */
 @keyframes micro-pulse { 50% { opacity: 0.55; } }
+
+/* The Togeda window in the Mac app (bridge/src/mac/Studio.mm, Leo 2026-11-08
+   "reuse topnav for app"): the page's toolbar is the window's title bar. The
+   app marks the page `in-app` before it paints; the three window buttons sit
+   at the toolbar's left, so its content starts after them (not in full
+   screen, where they're gone). Dragging the toolbar's empty space moves the
+   window (app.ts). */
+html.in-app:not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }

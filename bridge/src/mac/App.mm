@@ -407,6 +407,8 @@ static CGFloat panelHeight(CGFloat top) {
     TBStudio* _studio;                      // nil when this build has no web app inside
     TBWebUpdater* _webUpdater;              // newer Togeda from studio.togeda.app (WebUpdate.h)
     NSString* _webPending;                  // a downloaded build waiting for the window's Restart
+    NSArray* _pageMenus;                    // the page's menus (web/src/app.ts setMenus), nil before it sends them
+    BOOL _pageEditing;                      // a text field in the page has the keyboard
     BOOL _loginLaunch;
     NSMutableArray<NSString*>* _pendingOpens;  // song files opened before the bridge was up
     NSString* _songFolder;  // the song open in the Togeda window (SongFolders.h), nil when none
@@ -696,24 +698,41 @@ static CGFloat panelHeight(CGFloat top) {
     [app addItemWithTitle:@"Quit Togeda" action:@selector(terminate:) keyEquivalent:@"q"];
     [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = app;
 
+    // The page's menus (Leo 2026-11-08 "also add menus"): File, Edit, View,
+    // Track and Transport, filled from its commands. The page keeps its keys:
+    // items show their shortcut beside the name and only run on a click.
+    NSDictionary* page = [self pageMenusByTitle];
     NSMenu* file = [[NSMenu alloc] initWithTitle:@"File"];
+    [self fill:file with:page[@"File"]];
+    if (page[@"File"]) [file addItem:NSMenuItem.separatorItem];
     [self add:file title:@"Open…" action:@selector(openDocument:) key:@"o"];
     [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
+
+    // Edit: plug-in windows and the page's text fields need copy, paste and
+    // select all; in the Togeda window (no text field) they're Togeda's own
+    // Undo, Copy and so on (editProxy:).
+    NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    NSArray* std = @[ @[ @"Undo", @"z", @"undo" ], @[ @"Redo", @"Z", @"redo" ], @[ @"-" ], @[ @"Cut", @"x", @"cut" ],
+                      @[ @"Copy", @"c", @"copy" ], @[ @"Paste", @"v", @"paste" ], @[ @"Select All", @"a", @"select-all" ] ];
+    for (NSArray* e in std) {
+        if ([e[0] isEqualToString:@"-"]) { [edit addItem:NSMenuItem.separatorItem]; continue; }
+        NSMenuItem* i = [edit addItemWithTitle:e[0] action:@selector(editProxy:) keyEquivalent:e[1]];
+        i.target = self;
+        i.representedObject = e[2];
+    }
+    if (page[@"Edit"]) [edit addItem:NSMenuItem.separatorItem];
+    [self fill:edit with:page[@"Edit"]];
+    [bar addItemWithTitle:@"Edit" action:nil keyEquivalent:@""].submenu = edit;
+    for (NSString* title in @[ @"View", @"Track", @"Transport" ]) {
+        if (!page[title]) continue;
+        NSMenu* m = [[NSMenu alloc] initWithTitle:title];
+        [self fill:m with:page[title]];
+        [bar addItemWithTitle:title action:nil keyEquivalent:@""].submenu = m;
+    }
 
     NSMenu* bridgeMenu = [[NSMenu alloc] initWithTitle:@"Bridge"];
     [self fillBridgeMenu:bridgeMenu];
     [bar addItemWithTitle:@"Bridge" action:nil keyEquivalent:@""].submenu = bridgeMenu;
-
-    // Edit: plug-in windows need copy, paste and select all in their text fields.
-    NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
-    [edit addItemWithTitle:@"Undo" action:NSSelectorFromString(@"undo:") keyEquivalent:@"z"];
-    [edit addItemWithTitle:@"Redo" action:NSSelectorFromString(@"redo:") keyEquivalent:@"Z"];
-    [edit addItem:NSMenuItem.separatorItem];
-    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
-    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
-    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
-    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
-    [bar addItemWithTitle:@"Edit" action:nil keyEquivalent:@""].submenu = edit;
 
     NSMenu* window = [[NSMenu alloc] initWithTitle:@"Window"];
     [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
@@ -733,6 +752,58 @@ static CGFloat panelHeight(CGFloat top) {
 
     NSApp.mainMenu = bar;
 }
+
+- (NSDictionary*)pageMenusByTitle {
+    NSMutableDictionary* out = [NSMutableDictionary new];
+    for (NSDictionary* m in _pageMenus)
+        if ([m isKindOfClass:NSDictionary.class] && [m[@"title"] isKindOfClass:NSString.class] && [m[@"items"] isKindOfClass:NSArray.class])
+            out[m[@"title"]] = m[@"items"];
+    return out;
+}
+
+// One of the page's menus: the name, and its shortcut on the right in grey (shown, not taken).
+- (void)fill:(NSMenu*)menu with:(NSArray*)items {
+    NSMutableParagraphStyle* ps = [NSMutableParagraphStyle new];
+    ps.tabStops = @[ [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:300 options:@{}] ];
+    for (id it in items) {
+        if ([it isKindOfClass:NSString.class]) { if (menu.numberOfItems) [menu addItem:NSMenuItem.separatorItem]; continue; }
+        if (![it isKindOfClass:NSDictionary.class] || ![it[@"id"] isKindOfClass:NSString.class] || ![it[@"label"] isKindOfClass:NSString.class]) continue;
+        NSMenuItem* i = [menu addItemWithTitle:it[@"label"] action:@selector(pageCommand:) keyEquivalent:@""];
+        i.target = self;
+        i.representedObject = it[@"id"];
+        NSString* keys = [it[@"keys"] isKindOfClass:NSString.class] ? it[@"keys"] : @"";
+        if (keys.length) {
+            NSMutableAttributedString* t = [[NSMutableAttributedString alloc]
+                initWithString:it[@"label"] attributes:@{NSFontAttributeName : [NSFont menuFontOfSize:0], NSParagraphStyleAttributeName : ps}];
+            [t appendAttributedString:[[NSAttributedString alloc]
+                initWithString:[@"\t" stringByAppendingString:keys]
+                    attributes:@{NSFontAttributeName : [NSFont menuFontOfSize:0], NSParagraphStyleAttributeName : ps,
+                                 NSForegroundColorAttributeName : NSColor.secondaryLabelColor}]];
+            i.attributedTitle = t;
+        }
+    }
+}
+
+- (void)pageCommand:(NSMenuItem*)item {
+    if (!_studio) return;
+    if (!_studio.open) [self showStudio:nil];
+    [_studio runCommand:item.representedObject];
+}
+
+// Edit's Undo, Copy and so on: Togeda's own in the Togeda window, else (a
+// plug-in window, a text field in the page) the usual ones.
+- (void)editProxy:(NSMenuItem*)item {
+    NSString* cmd = item.representedObject;
+    if (_studio.key && !_pageEditing) return [_studio runCommand:cmd];
+    NSDictionary* sel = @{@"undo" : @"undo:", @"redo" : @"redo:", @"cut" : @"cut:", @"copy" : @"copy:", @"paste" : @"paste:", @"select-all" : @"selectAll:"};
+    [NSApp sendAction:NSSelectorFromString(sel[cmd]) to:nil from:item];
+}
+
+- (void)studioMenus:(NSArray*)menus {
+    _pageMenus = menus;
+    [self buildMenu];
+}
+- (void)studioEditing:(BOOL)on { _pageEditing = on; }
 
 - (void)fillBridgeMenu:(NSMenu*)m {
     if (_studio) [self add:m title:@"Open Togeda" action:@selector(showStudio:) key:@""];

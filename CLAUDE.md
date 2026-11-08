@@ -389,6 +389,14 @@ follow, add one line here in the same PR.
   offline is the song as it was then (`vv`, `at`) and shows "Waiting to
   upload"; presets are kept on the computer (`web/src/kept.ts`). Restoring an
   old version offline was not taken (pick 4).
+- Togeda window chrome (Leo 2026-11-08, "reuse topnav for app", "also add
+  menus"): no separate title bar, Togeda's toolbar is it (transparent title
+  bar, the window buttons centered in its 52 px, `html.in-app` pads #toolbar
+  and #bar; its empty space drags and double-click zooms). The Mac menu bar
+  has File, Edit, View, Track, Transport built from the page's commands
+  (`setMenus` in web/src/app.ts); items show the page's shortcut but don't
+  take keys (the page keeps them); Edit's Undo/Cut/Copy/Paste/Select All go
+  to Togeda unless a text field or a plug-in window has the keyboard.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
   "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback

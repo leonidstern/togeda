@@ -8,7 +8,26 @@
 // (core/SongFolders.h, web/src/arrange/songFolder.ts). Answers go back through window.togedaApp.reply, events
 // through window.togedaApp.event.
 
+// The web view keeps the last mouse-down, so a drag that starts on the
+// toolbar's empty space moves the window (the page asks: "dragWindow").
+@interface TBWebView : WKWebView
+@property(nonatomic, strong) NSEvent* lastDown;
+@end
+@implementation TBWebView
+- (void)mouseDown:(NSEvent*)e {
+    _lastDown = e;
+    [super mouseDown:e];
+}
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+@end
+
 namespace {
+
+// Togeda's toolbar is the title bar (Leo 2026-11-08, "reuse topnav for app"):
+// the window's own bar is see-through, the page draws under it, and the
+// three window buttons sit centered in the toolbar's 52 px
+// (web/src/theme.css --spacing-toolbar), left of what the page puts there.
+constexpr CGFloat kBarHeight = 52, kButtonsLeft = 12;
 
 NSString* json(NSDictionary* d) {
     NSData* data = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
@@ -74,6 +93,10 @@ bool outsideScheme(NSURL* u) {
     cfg.applicationNameForUserAgent = @"Togeda";
     if (@available(macOS 12.3, *)) cfg.preferences.elementFullscreenEnabled = YES;  // the picture's Full Screen
     WKUserContentController* ucc = [WKUserContentController new];
+    // Before the page's first paint: it leaves room for the window buttons (web/src/app.ts).
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:@"document.documentElement.classList.add('in-app')"
+                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                           forMainFrameOnly:YES]];
     [ucc addScriptMessageHandler:self name:@"togeda"];
     // The window's own pairing (Bridge::appPairing), where the page keeps a
     // browser's (web/src/arrange/bridge/client.ts STORE): no code to type.
@@ -87,7 +110,7 @@ bool outsideScheme(NSURL* u) {
     }
     cfg.userContentController = ucc;
 
-    _web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1440, 900) configuration:cfg];
+    _web = [[TBWebView alloc] initWithFrame:NSMakeRect(0, 0, 1440, 900) configuration:cfg];
     _web.navigationDelegate = self;
     _web.UIDelegate = self;
     _web.allowsMagnification = NO;
@@ -97,10 +120,13 @@ bool outsideScheme(NSURL* u) {
 
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                                                    NSWindowStyleMaskFullSizeContentView
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     _window.title = @"Togeda";
+    _window.titleVisibility = NSWindowTitleHidden;
+    _window.titlebarAppearsTransparent = YES;
     _window.releasedWhenClosed = NO;
     _window.delegate = self;
     _window.minSize = NSMakeSize(960, 600);
@@ -110,11 +136,49 @@ bool outsideScheme(NSURL* u) {
     _window.contentView = _web;
     [_window center];
     [_window setFrameAutosaveName:@"TogedaWindow"];
+    [self placeButtons];
     [_web loadRequest:[NSURLRequest requestWithURL:_url]];
+}
+
+// The window buttons, centered in the toolbar. AppKit lays the title bar out
+// again on resize and full screen, so this runs after each.
+- (void)placeButtons {
+    NSButton* close = [_window standardWindowButton:NSWindowCloseButton];
+    NSView* bar = close.superview;
+    NSView* box = bar.superview;
+    if (!close || !box || (_window.styleMask & NSWindowStyleMaskFullScreen)) return;
+    NSRect f = box.frame;
+    f.size.height = kBarHeight;
+    f.origin.y = NSHeight(_window.frame) - kBarHeight;
+    box.frame = f;
+    CGFloat x = kButtonsLeft;
+    for (NSButton* b in @[ close, [_window standardWindowButton:NSWindowMiniaturizeButton],
+                           [_window standardWindowButton:NSWindowZoomButton] ]) {
+        NSRect bf = b.frame;
+        bf.origin = NSMakePoint(x, round((NSHeight(bar.frame) - NSHeight(bf)) / 2));
+        b.frame = bf;
+        x += NSWidth(bf) + 6;
+    }
+}
+- (void)windowDidResize:(NSNotification*)n { [self placeButtons]; }
+- (void)windowDidEnterFullScreen:(NSNotification*)n { [self fullScreen:YES]; }
+- (void)windowDidExitFullScreen:(NSNotification*)n {
+    [self placeButtons];
+    [self fullScreen:NO];
+}
+// In full screen the window buttons are gone: the page takes back their room.
+- (void)fullScreen:(BOOL)on {
+    [_web evaluateJavaScript:[NSString stringWithFormat:@"document.documentElement.classList.toggle('full-screen',%@)", on ? @"true" : @"false"]
+           completionHandler:nil];
 }
 
 - (void)reply:(NSDictionary*)r {
     [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.reply(%@)", json(r)]
+           completionHandler:nil];
+}
+
+- (void)runCommand:(NSString*)commandId {
+    [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.command(%@)", jsString(commandId)]
            completionHandler:nil];
 }
 
@@ -164,6 +228,18 @@ bool outsideScheme(NSURL* u) {
     } else if ([t isEqualToString:@"open"]) {
         NSURL* u = [msg[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:msg[@"url"]] : nil;
         if (u && outsideScheme(u)) [NSWorkspace.sharedWorkspace openURL:u];
+    } else if ([t isEqualToString:@"menus"]) {
+        if ([msg[@"menus"] isKindOfClass:NSArray.class]) [_host studioMenus:msg[@"menus"]];
+    } else if ([t isEqualToString:@"editing"]) {
+        [_host studioEditing:[msg[@"on"] isKindOfClass:NSNumber.class] && [msg[@"on"] boolValue]];
+    } else if ([t isEqualToString:@"dragWindow"]) {
+        NSEvent* down = ((TBWebView*)_web).lastDown;
+        if (down) [_window performWindowDragWithEvent:down];
+    } else if ([t isEqualToString:@"zoomWindow"]) {
+        // A double-click on the toolbar does what System Settings says for title bars.
+        NSString* act = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+        if ([act isEqualToString:@"Minimize"]) [_window performMiniaturize:nil];
+        else if (![act isEqualToString:@"None"]) [_window performZoom:nil];
     } else if ([t isEqualToString:@"checkUpdates"]) {
         [_host studioCheckForUpdates];
     } else if ([t isEqualToString:@"installUpdate"]) {
