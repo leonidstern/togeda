@@ -24,7 +24,9 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -50,7 +52,8 @@ public:
     // Where a file is, by its SHA-256 (empty: not here). Main thread (setSong, play).
     using Locate = std::function<fs::path(const std::string& hash)>;
 
-    explicit NativeEngine(Locate locate);
+    // cacheDir: where long files' decoded copies go to play from disk ("" keeps every file in memory).
+    explicit NativeEngine(Locate locate, fs::path cacheDir = {});
     ~NativeEngine();
 
     // A warped clip's render (web/src/arrange/warp.ts RenderSpec): made here from
@@ -134,10 +137,41 @@ private:
         std::vector<float> planar;
         int64_t frames = 0;
         int channels = 0;
+        // A long file played from disk (as the page's streamer, engine/include/daw/player.h
+        // kPageFrames): its decoded copy in the cache folder, interleaved float32 at
+        // 48 kHz, read a few seconds ahead of the playhead into the page pool.
+        fs::path cache;
+        std::vector<uint32_t> pages;  // page -> pool slot + 1, 0 not in (the pager writes, the audio thread reads)
+        int64_t fades[2] = {INT64_MIN, INT64_MIN};  // the player's fade marks (Source::fades)
+        std::FILE* file = nullptr;    // the pager's handle
+        ~Decoded() {
+            if (file) std::fclose(file);
+        }
     };
+    // ---- Long files from disk ----
+    static constexpr int64_t kDiskFrames = 30LL * kRate;  // 30 s and longer, as the page
+    static constexpr int kSlots = 768;                    // pages in the pool: 96 MB
+    static constexpr int64_t kAhead = 8LL * kRate;        // read this far past the playhead
+    struct SlotUse {
+        std::shared_ptr<Decoded> d;  // keeps it alive while its page is in the slot
+        int64_t page = -1;
+    };
+    struct Use {  // a clip of a paged file, for the pager
+        std::shared_ptr<Decoded> d;
+        int64_t start = 0, length = 0, offset = 0;
+    };
+    void pager();
+    std::shared_ptr<Decoded> decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error);
+    fs::path cacheDir_;
+    std::vector<float> pool_;            // kSlots pages; allocated with the first long file, never moved
+    std::vector<SlotUse> slotUse_;       // pager thread
+    std::vector<int> freeSlots_;         // pager thread
+    std::vector<Use> uses_;              // under mutex_, from publish
+    std::thread pagerThread_;
+    std::atomic<int> pagerWake_{0};
     void loader();
     void publish();  // a snapshot with the sources decoded so far (main or loader thread, under mutex_)
-    std::shared_ptr<Decoded> decode(const fs::path& file, std::string& error);
+    std::shared_ptr<Decoded> decode(const fs::path& file, const std::string& hash, std::string& error);
     void freeRetired();
 
     Locate locate_;

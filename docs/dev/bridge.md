@@ -194,6 +194,12 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   clip is silent; live warp streams aren't run natively). Session View clips
   are snapshot pieces, so they play with them. `setSong` lets go of files and
   renders the song no longer uses.
+- Long files (30 s and longer, stereo or mono) play from disk as in the
+  page: decoded once into `<data>/Native Cache/<sha256>.f32` (interleaved
+  float32 at 48 kHz, kept for next time) and paged by a pager thread into a
+  96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
+  of the playhead (and the loop's start when it wraps inside that); late
+  pages fade (`pageFades`). Pages of files no song uses go back to the pool.
 - Limits: recording (the page refuses it in Native), picture sound, live warp
   streams. Not on Windows (CMake leaves it out there).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through

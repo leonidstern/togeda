@@ -874,7 +874,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         nativeProject_ = project;
         native_ = std::make_unique<NativeEngine>([this](const std::string& hash) {
             return songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
-        });
+        }, options_.dataDir / "Native Cache");  // long files play from their decoded copy there
         nativeOut_ = NativeOut::make(options_.nativeNullOut);
         std::string error;
         NativeEngine* engine = native_.get();

@@ -246,6 +246,66 @@ int main() {
         expect(w.held() == 0, "a song without it lets the file and the render go");
     }
 
+    // ---- A long file (phase 2) plays from disk: decoded once into the cache folder
+    // and paged near the playhead, as in the page. Its samples are the ones the
+    // same file plays from memory.
+    {
+        constexpr int kSrcRate = 44100, kLong = 40 * kSrcRate;  // resampled to 48 kHz too
+        std::vector<int16_t> lp(std::size_t(kLong) * 2);
+        for (int i = 0; i < kLong; ++i) {
+            lp[std::size_t(i) * 2] = int16_t(std::lround(9000 * std::sin(2 * 3.14159265358979323846 * 330 * i / kSrcRate)));
+            lp[std::size_t(i) * 2 + 1] = int16_t(std::lround(7000 * std::sin(2 * 3.14159265358979323846 * 97 * i / kSrcRate)));
+        }
+        const fs::path longFile = dir / "long.wav";
+        {
+            Bytes w;
+            const uint32_t bytes = uint32_t(lp.size() * 2);
+            w.b = {'R', 'I', 'F', 'F'};
+            w.put(uint32_t(36 + bytes));
+            for (char c : std::string("WAVEfmt ")) w.put(c);
+            w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(2)), w.put(uint32_t(kSrcRate)), w.put(uint32_t(kSrcRate * 4));
+            w.put(uint16_t(4)), w.put(uint16_t(16));
+            for (char c : std::string("data")) w.put(c);
+            w.put(bytes);
+            const auto* p = reinterpret_cast<const uint8_t*>(lp.data());
+            w.b.insert(w.b.end(), p, p + bytes);
+            writeFile(longFile, std::string(w.b.begin(), w.b.end()));
+        }
+        const std::string kLongHash(64, 'c');
+        const auto locate = NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kLongHash ? longFile : fs::path(); });
+        NativeEngine mem(locate), disk(locate, dir / "cache");
+        const auto lsnap = snapshot({{0, 0, 40.0 * kRate, 0, 0, 0}}, 0.0f);
+        mem.setSong(lsnap, {{0, kLongHash}});
+        disk.setSong(lsnap, {{0, kLongHash}});
+        for (int i = 0; i < 1000 && (mem.held() < 1 || disk.held() < 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::error_code ec;
+        expect(fs::is_regular_file(dir / "cache" / (kLongHash + ".f32"), ec), "the long file's decoded copy is in the cache folder");
+        mem.play(20 * kRate);
+        disk.play(20 * kRate);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));  // the pager reads ahead of the playhead
+        int differ = 0;
+        double loud = 0;
+        for (int at = 0; at < 5 * kRate; at += 128) {
+            float a[2][128], b[2][128];
+            mem.render(a[0], a[1], 128);
+            disk.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) {
+                differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+                loud = std::max(loud, double(std::fabs(b[0][i])));
+            }
+        }
+        // On past where it read at first: the pager follows the playhead (paced at about 8x real time).
+        for (int at = 0; at < 12 * kRate; at += 128) {
+            float a[2][128], b[2][128];
+            mem.render(a[0], a[1], 128);
+            disk.render(b[0], b[1], 128);
+            for (int i = 0; i < 128; ++i) differ += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+            if (at % 4096 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        expect(loud > 0.1 && differ == 0, "from disk, 17 s of it, it plays what it plays from memory (" + std::to_string(differ) + " samples differ, peak " +
+                                                std::to_string(loud) + ")");
+    }
+
     // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)
     // and Main through Test Gain (x0.5), Togeda Bridge's own chains in this
     // process. The engine must play what it plays with those gains on the

@@ -29,7 +29,7 @@ private:
 
 }  // namespace
 
-NativeEngine::NativeEngine(Locate locate) : locate_(std::move(locate)) {
+NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move(locate)), cacheDir_(std::move(cacheDir)) {
     player_.declick = true;
     player_.live = &liveControls_;
     links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
@@ -37,11 +37,13 @@ NativeEngine::NativeEngine(Locate locate) : locate_(std::move(locate)) {
     streams_ = std::make_unique<daw::BridgeStreams>(links_.get());
     loaderThread_ = std::thread([this] { loader(); });
     linkThread_ = std::thread([this] { linkThread(); });
+    pagerThread_ = std::thread([this] { pager(); });
 }
 
 NativeEngine::~NativeEngine() {
     linkQuit_ = true;
     if (linkThread_.joinable()) linkThread_.join();
+    if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
     unwire();
     {
         std::lock_guard<std::mutex> l(mutex_);
@@ -100,14 +102,27 @@ void NativeEngine::publish() {
         if (id < 0) continue;
         const auto it = files_.find(hash);
         if (it == files_.end() || !it->second) continue;
-        const Decoded& d = *it->second;
-        song->snapshot.sources[std::size_t(id)] = daw::Source{d.planar.data(), d.frames, d.channels};
+        Decoded& d = *it->second;
+        if (!d.pages.empty())  // from disk: the pager keeps its pages in the pool
+            song->snapshot.sources[std::size_t(id)] =
+                daw::Source{nullptr, d.frames, d.channels, d.pages.data(), pool_.data(), d.fades};
+        else
+            song->snapshot.sources[std::size_t(id)] = daw::Source{d.planar.data(), d.frames, d.channels};
         song->keep.push_back(it->second);
+    }
+    // The clips of files played from disk, for the pager.
+    uses_.clear();
+    for (const auto& c : song->snapshot.clips) {
+        if (c.source < 0 || std::size_t(c.source) >= song->snapshot.sources.size() || !song->snapshot.sources[std::size_t(c.source)].pages)
+            continue;
+        for (const auto& [id, key] : sourceIds_)
+            if (id == c.source)
+                if (const auto it = files_.find(key); it != files_.end()) uses_.push_back({it->second, c.start, c.length, c.offset});
     }
     // Warped clips play unwarped here for now (no streams).
     for (auto& c : song->snapshot.clips) c.stream = -1;
     song->snapshot.seq = ++seq_;
-    song->snapshot.pageFades = false;
+    song->snapshot.pageFades = true;  // a page late: fade, don't cut (as the page's playback)
     song->snapshot.prepare();
     tracks_.store(int(std::min<std::size_t>(song->snapshot.tracks.size(), daw::kMaxTracks)), std::memory_order_relaxed);
     delete pending_.exchange(song, std::memory_order_acq_rel);
@@ -121,7 +136,7 @@ void NativeEngine::freeRetired() {
     }
 }
 
-std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file, std::string& error) {
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file, const std::string& hash, std::string& error) {
     std::FILE* f = std::fopen(file.string().c_str(), "rb");
     if (!f) {
         error = "can't open";
@@ -135,6 +150,13 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
     }
     const auto info = dec->info();
     const int channels = int(std::max<uint32_t>(1, info.channels));
+    // Long files play from disk, as in the page (stereo or mono; more channels stay in memory).
+    if (!cacheDir_.empty() && channels <= 2 && info.rate > 0 &&
+        int64_t(daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate))) >= kDiskFrames) {
+        auto d = decodeToDisk(*dec, hash, error);
+        std::fclose(f);
+        return d;
+    }
     std::vector<float> inter;
     inter.reserve(std::size_t(info.frames) * std::size_t(channels));
     std::vector<float> buf(4096 * std::size_t(channels));
@@ -185,6 +207,148 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::render(const Render& r, std
     return d;
 }
 
+// A long file decoded once into the cache folder (kept for the next time), then paged.
+std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error) {
+    const auto info = dec.info();
+    const uint32_t ch = std::max<uint32_t>(1, info.channels);
+    std::error_code ec;
+    fs::create_directories(cacheDir_, ec);
+    const fs::path cache = cacheDir_ / (hash + ".f32");
+    const uint64_t want = info.rate == uint32_t(kRate) ? info.frames : daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate));
+    int64_t frames = 0;
+    if (fs::is_regular_file(cache, ec) && fs::file_size(cache, ec) == want * ch * sizeof(float)) {
+        frames = int64_t(want);
+    } else {
+        const fs::path tmp = cacheDir_ / (hash + ".f32.part");
+        std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
+        if (!out) {
+            error = "can't write the cache";
+            return nullptr;
+        }
+        std::unique_ptr<daw::media::Resampler> rs;
+        if (info.rate != uint32_t(kRate)) rs = std::make_unique<daw::media::Resampler>(info.rate, uint32_t(kRate), ch);
+        std::vector<float> buf(4096 * std::size_t(ch)), res;
+        bool ok = true;
+        const auto put = [&](const float* p, std::size_t n) {
+            ok = ok && std::fwrite(p, sizeof(float) * ch, n, out) == n;
+            frames += int64_t(n);
+        };
+        for (size_t n; ok && (n = dec.read(buf.data(), 4096)) > 0;) {
+            if (!rs) put(buf.data(), n);
+            else {
+                res.clear();
+                rs->process(buf.data(), n, res);
+                put(res.data(), res.size() / ch);
+            }
+        }
+        if (rs) {
+            res.clear();
+            rs->flush(res);
+            put(res.data(), res.size() / ch);
+        }
+        ok = (std::fclose(out) == 0) && ok;
+        if (!ok || frames <= 0) {
+            fs::remove(tmp, ec);
+            error = "can't write the cache";
+            return nullptr;
+        }
+        fs::rename(tmp, cache, ec);
+        if (ec) {
+            error = "can't write the cache";
+            return nullptr;
+        }
+    }
+    auto d = std::make_shared<Decoded>();
+    d->channels = int(ch);
+    d->frames = frames;
+    d->cache = cache;
+    d->pages.assign(std::size_t((frames + daw::kPageFrames - 1) >> daw::kPageShift), 0u);
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        if (pool_.empty()) {  // once, before any song names a paged source
+            pool_.assign(std::size_t(kSlots) * daw::kPageFrames * daw::kPageChannels, 0.0f);
+            slotUse_.assign(kSlots, SlotUse{});
+            for (int i = kSlots - 1; i >= 0; --i) freeSlots_.push_back(i);
+        }
+    }
+    pagerWake_.fetch_add(1, std::memory_order_relaxed);
+    return d;
+}
+
+// Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):
+// the clips of paged files over the next kAhead frames (and the loop's start
+// when the loop wraps inside them), a page behind; anything else can be reused.
+void NativeEngine::pager() {
+    std::set<std::pair<Decoded*, int64_t>> want;
+    while (!linkQuit_.load(std::memory_order_relaxed)) {
+        std::vector<Use> uses;
+        {
+            std::lock_guard<std::mutex> l(mutex_);
+            if (!pool_.empty()) uses = uses_;
+        }
+        if (uses.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            continue;
+        }
+        const int64_t pos = position_.load(std::memory_order_relaxed);
+        const bool loop = loopOn_.load(std::memory_order_relaxed) != 0;
+        const int64_t ls = loopStart_.load(std::memory_order_relaxed), le = loopEnd_.load(std::memory_order_relaxed);
+        // Play asked from elsewhere: there first.
+        const int64_t from = playCmd_.load(std::memory_order_relaxed) == 1 ? playFrom_.load(std::memory_order_relaxed) : pos;
+        std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, from - daw::kPageFrames), from + kAhead}};
+        if (loop && le > ls && from < le && from + kAhead > le) windows.push_back({ls, ls + (from + kAhead - le)});
+        // Wanted pages, nearest first.
+        std::vector<std::pair<std::shared_ptr<Decoded>, int64_t>> order;
+        want.clear();
+        for (const auto& [w0, w1] : windows)
+            for (const Use& u : uses) {
+                const int64_t a = std::max(w0, u.start), b = std::min(w1, u.start + u.length);
+                if (b <= a) continue;
+                const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
+                for (int64_t p = s0 >> daw::kPageShift; p <= ((s1 - 1) >> daw::kPageShift) && s1 > s0; ++p)
+                    if (want.insert({u.d.get(), p}).second) order.push_back({u.d, p});
+            }
+        bool did = false;
+        for (const auto& [d, p] : order) {
+            if (std::size_t(p) >= d->pages.size() || __atomic_load_n(&d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) continue;
+            int slot = -1;
+            if (!freeSlots_.empty()) {
+                slot = freeSlots_.back();
+                freeSlots_.pop_back();
+            } else {
+                for (int i = 0; i < kSlots && slot < 0; ++i) {
+                    SlotUse& su = slotUse_[std::size_t(i)];
+                    if (su.d && !want.count({su.d.get(), su.page})) slot = i;
+                }
+                if (slot < 0) break;  // every page in the pool is wanted now
+                SlotUse& old = slotUse_[std::size_t(slot)];
+                __atomic_store_n(&old.d->pages[std::size_t(old.page)], 0u, __ATOMIC_RELEASE);
+                old = SlotUse{};
+            }
+            if (!d->file) d->file = std::fopen(d->cache.string().c_str(), "rb");
+            float* to = pool_.data() + std::size_t(slot) * daw::kPageFrames * daw::kPageChannels;
+            const int64_t first = p << daw::kPageShift;
+            const std::size_t n = std::size_t(std::min<int64_t>(daw::kPageFrames, d->frames - first));
+            std::size_t got = 0;
+            if (d->file && std::fseek(d->file, long(first * d->channels * int64_t(sizeof(float))), SEEK_SET) == 0)
+                got = std::fread(to, sizeof(float) * std::size_t(d->channels), n, d->file);
+            if (got < std::size_t(daw::kPageFrames)) std::fill(to + got * std::size_t(d->channels), to + std::size_t(daw::kPageFrames) * std::size_t(d->channels), 0.0f);
+            slotUse_[std::size_t(slot)] = SlotUse{d, p};
+            __atomic_store_n(&d->pages[std::size_t(p)], uint32_t(slot + 1), __ATOMIC_RELEASE);
+            did = true;
+        }
+        // Slots of files no song uses any more go back.
+        for (int i = 0; i < kSlots && !pool_.empty(); ++i) {
+            SlotUse& su = slotUse_[std::size_t(i)];
+            if (su.d && su.d.use_count() == 1) {
+                su = SlotUse{};
+                freeSlots_.push_back(i);
+            }
+        }
+        if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
 void NativeEngine::loader() {
     std::unique_lock<std::mutex> l(mutex_);
     while (!quit_) {
@@ -219,7 +383,7 @@ void NativeEngine::loader() {
         std::string error;
         std::shared_ptr<Decoded> d;
         if (spec) d = from ? render(job, error) : nullptr;
-        else d = file.empty() ? nullptr : decode(file, error);
+        else d = file.empty() ? nullptr : decode(file, next, error);
         l.lock();
         if (d) {
             files_[next] = std::move(d);
