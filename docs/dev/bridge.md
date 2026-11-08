@@ -230,8 +230,13 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   each new copy and at start): least recently used copies go first (a copy's
   time is when it was last decoded or opened), never one a song here uses;
   half-written `.f32.part` files left by an earlier session go too.
-- Limits: recording (the page refuses it in Native), picture sound. Not on
-  Windows (CMake leaves it out there).
+- Picture sound: the picture itself plays muted in both engines; its sound
+  is the guide track (+ Guide Audio, the video's sound written as a WAV and
+  imported like any file), so Native plays it from the song folder's Audio
+  Files like any other file (a film-length WAV takes a while to be copied
+  there; until then it's listed as missing, as any file).
+- Limits: recording (the page refuses it in Native). Not on Windows (CMake
+  leaves it out there).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track

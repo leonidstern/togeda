@@ -481,7 +481,8 @@ you have just changed plays at once, stretched live while its new audio is
 made, as in Browser.
 Long files play from disk in Native too: the app keeps a decoded copy of each
 in its own folder (at most 4 GB; the copies used longest ago go first) and
-reads a few seconds ahead of the playhead. Recording
+reads a few seconds ahead of the playhead. The picture's guide audio
+plays in Native like any other track. Recording
 needs Browser for now.
 
 ### Long files play from disk
