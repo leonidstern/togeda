@@ -16,6 +16,10 @@
 // A Clip FX preview shows here too (Leo 2026-10-31, "inside clip also should
 // be playhead"): the part it plays washed yellow and a yellow line, with a
 // head on the ruler, where it plays now.
+// Zoom (Leo 2026-11-08, picks Z1, Z2, Z4): Cmd+scroll, Option+scroll or a
+// pinch zooms at the pointer and scroll moves along, as on the timeline;
+// dragging up or down on the bar numbers zooms at the pointer (Live), sideways
+// moves along; double-clicking them shows the whole clip again.
 
 import { useEffect, useRef, useState } from "react";
 import { dark } from "../canvas";
@@ -34,7 +38,9 @@ const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes
 const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
 
 type Draft = { span?: Span; fades?: Fades; gainDb?: number; wm?: WarpMarker[]; gp?: GainPt[] };
-type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker" | "range";
+type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker" | "range" | "ruler";
+/** Pixels of a ruler drag (up or down) that zoom 2x. */
+const RULER_ZOOM_PX = 80;
 const WARP = C.yellow;
 
 /** Where a fade's diamond sits: halfway along it, on its curve (a fade out mirrors its fade in). */
@@ -58,7 +64,9 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const [draft, setDraft] = useState<Draft>({});
-  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number; marker: number; pt: number; x0: number } | null>(null);
+  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number; marker: number; pt: number; x0: number; view?: [number, number] } | null>(null);
+  // The zoomed view of this clip (ticks), or the whole clip when null; a new clip starts whole.
+  const [zoom, setZoom] = useState<{ clip: string; v0: number; v1: number } | null>(null);
   const base = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   // A committed draft stays drawn until the model hands back the new clip, so
@@ -81,7 +89,42 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const s = span.s, e = span.s + model.srcToTicks(dc, span.n);
   // The view: the clip, plus a tenth of it (at least a beat) on either side.
   const pad = Math.max((clip.span.n ? model.srcToTicks(clip, clip.span.n) : PPQ) * 0.1, PPQ);
-  const v0 = Math.max(0, clip.span.s - pad), v1 = clip.span.s + model.srcToTicks(clip, clip.span.n) + pad;
+  const f0 = Math.max(0, clip.span.s - pad), f1 = clip.span.s + model.srcToTicks(clip, clip.span.n) + pad;
+  const zoomed = zoom && zoom.clip === clip.id ? zoom : null;
+  const v0 = zoomed?.v0 ?? f0, v1 = zoomed?.v1 ?? f1;
+  /** Shows `a` to `b`, kept inside the whole view and no closer than about 4 px a sample. */
+  const view = (a: number, b: number) => {
+    const w = box.current?.clientWidth ?? 1;
+    const least = Math.max(1, model.srcToTicks(clip, Math.max(8, w / 4)));
+    let len = clamp(b - a, Math.min(least, f1 - f0), f1 - f0);
+    if (len >= f1 - f0 - 1e-6) { setZoom(null); return; }
+    const start = clamp(a + (b - a - len) / 2, f0, f1 - len);
+    setZoom({ clip: clip.id, v0: start, v1: start + len });
+  };
+  /** Zooms by `k` (over 1: in) keeping the tick under `px` where it is. */
+  const zoomAt = (px: number, k: number, from: [number, number] = [v0, v1]) => {
+    const w = box.current?.clientWidth ?? 1, [a, b] = from;
+    const at = a + (px / w) * (b - a), len = (b - a) / k;
+    view(at - (px / w) * len, at - (px / w) * len + len);
+  };
+  // The wheel: a listener of our own, since React's can't stop the page from zooming too.
+  const wheel = useRef<(ev: WheelEvent) => void>(() => {});
+  wheel.current = (ev) => {
+    ev.preventDefault();
+    const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left;
+    const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) { zoomAt(px, Math.exp(-clamp(d, -25, 25) * 0.01)); return; } // up or a spread: in
+    if (!zoomed) return;
+    const by = ((ev.shiftKey ? ev.deltaY : ev.deltaX || ev.deltaY) / r.width) * (v1 - v0);
+    view(v0 + by, v1 + by);
+  };
+  useEffect(() => {
+    const el = cv.current;
+    if (!el) return;
+    const on = (ev: WheelEvent) => wheel.current(ev);
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  }, []);
 
   const geom = () => {
     const w = box.current?.clientWidth ?? 1, h = box.current?.clientHeight ?? 1;
@@ -417,6 +460,9 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       return p ? `Gain point ${fmtDb(lineDb(p[0]))}: drag to move it · double-click or ${alt}-click: remove it` : "";
     }
     if (k === "gain") return `Clip gain ${fmtDb(gainDb)}: click to add a point · drag up or down to move the whole line${gp.length ? "" : " · double-click: 0 dB"}`;
+    const mod = isMac ? "Cmd" : "Ctrl";
+    if (!k && py < RULER) return `Bar numbers: click to move the playhead · drag down to zoom in, up to zoom out${zoomed ? " · double-click: the whole clip" : ""}`;
+    if (!k) return `Drag to select time on the clip · ${mod}+scroll or pinch to zoom${zoomed ? " · scroll to move along" : ""}`;
     return "";
   };
   const cursorFor = (k: Grab | null) => (k === "gain-pt" ? "move" : k === "gain" || k === "curve-in" || k === "curve-out" ? "ns-resize" : k ? "ew-resize" : "default");
@@ -466,9 +512,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       pt: k === "gain-pt" ? gainPtAt(px, py) : -1, x0: px } : null;
     if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
-    // The bar numbers move the playhead; the waveform selects time on the clip.
-    if (!k && py < RULER) app.act.locate(app.snap(geom().tick(px), ev.shiftKey));
-    else if (!k) {
+    // The bar numbers: a click moves the playhead, a drag zooms (up and down) and moves along (sideways).
+    // The waveform selects time on the clip.
+    if (!k && py < RULER) {
+      grab.current = { kind: "ruler", moved: false, y0: py, b0: 0, marker: -1, pt: -1, x0: px, view: [v0, v1] };
+      dragStarted(() => { grab.current = null; });
+    } else if (!k) {
       grab.current = { kind: "range", moved: false, y0: py, b0: 0, marker: -1, pt: -1, x0: px };
       dragStarted(() => { grab.current = null; app.act.selectRange(null); });
     }
@@ -480,8 +529,19 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const gb = grab.current;
     if (!gb) {
       const k = editable ? hitTest(px, py) : null;
-      cv.current!.style.cursor = k ? cursorFor(k) : py >= RULER ? "text" : "default";
+      cv.current!.style.cursor = k ? cursorFor(k) : py >= RULER ? "text" : "zoom-in";
       info.dom(gainWords(k, px, py));
+      return;
+    }
+    if (gb.kind === "ruler") {
+      if (!gb.moved && Math.abs(px - gb.x0) < 4 && Math.abs(py - gb.y0) < 4) return;
+      gb.moved = true;
+      // Down zooms in, up out (Live), around where the drag began; sideways moves the view with the pointer.
+      const [a, b] = gb.view!, w = r.width;
+      const k = Math.pow(2, (py - gb.y0) / RULER_ZOOM_PX), len = (b - a) / k;
+      const at = a + (gb.x0 / w) * (b - a), start = at - (px / w) * len;
+      view(start, start + len);
+      info.drag("Zooming the clip");
       return;
     }
     if (gb.kind === "range") {
@@ -543,6 +603,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const gb = grab.current;
     grab.current = null;
     if (gb) { dragEnded(); info.drag(""); }
+    if (gb?.kind === "ruler") { if (!gb.moved) app.act.locate(app.snap(geom().tick(gb.x0), false)); return; }
     if (gb?.kind === "range") { if (!gb.moved) app.act.selectRange(null); return; }
     if (gb?.kind === "gain" && !gb.moved && editable) { addGainPt(gb.x0); setDraft({}); return; }
     if (!gb?.moved || !editable) { setDraft({}); return; }
@@ -556,6 +617,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   function onDouble(ev: React.MouseEvent) {
     const r = box.current!.getBoundingClientRect();
     const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
+    // The bar numbers: the whole clip again.
+    if (!k && ev.clientY - r.top < RULER) { setZoom(null); return; }
     if (k === "gain-pt") removeGainPt(gainPtAt(ev.clientX - r.left, ev.clientY - r.top));
     if (k === "gain" && !clip.gp.length) model.setClip(clip.id, { gainDb: 0 });
     if (k === "curve-in") model.setClip(clip.id, { fades: [fades[0], fades[1], "lin", fades[3]] });
@@ -587,7 +650,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   }
 
   return (
-    <div ref={box} id="clip-editor" className="flex-1 min-w-0 relative overflow-hidden bg-lane">
+    <div ref={box} id="clip-editor" data-view={`${Math.round(v0)}:${Math.round(v1)}`} className="flex-1 min-w-0 relative overflow-hidden bg-lane">
       <canvas ref={cv} className="absolute inset-0 touch-none" aria-label={`Waveform of ${clip.name}`} role="img"
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} onContextMenu={onMenu} />
     </div>
