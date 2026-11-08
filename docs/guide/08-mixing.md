@@ -330,12 +330,12 @@ same plug-ins, or to save CPU.
 
 ![Commit Track in the track menu](images/commit-track.png)
 
-- The new track takes over the volume, pan, sends, Audio To and volume and pan
+- The new track takes over the volume, pan, sends, Output and volume and pan
   automation. Reverb and delay tails ring out after the last clip.
 - The original stays, muted and with its plug-ins off, so you can go back.
 - **Cmd+Z** undoes the whole Commit in one step.
 - It needs Togeda Bridge connected. A track that other tracks play into
-  (through Audio To) can't be committed; commit those tracks first.
+  (through their Output) can't be committed; commit those tracks first.
 - Commit Track and Export take turns: while one runs, the other asks you to
   try again when it's done. Reload asks first while a Commit runs.
 - If someone edits the track while it commits, the Commit stops and asks you

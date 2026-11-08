@@ -976,9 +976,9 @@ const ctx: Ctx = {
       // With several tracks selected, every one of them goes to the same place (Logic), except the place itself.
       const ids = editTargets(track).filter((x) => x !== to && model.track(x)?.kind === "audio");
       const bad = ids.filter((x) => to !== null && !model.canRoute(x, to));
-      if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
-      undo.step("Audio To", () => { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); });
-      if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Audio To stays as it was.`);
+      if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so the Output stays as it was."); return; }
+      undo.step("Output", () => { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); });
+      if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Output stays as it was.`);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),

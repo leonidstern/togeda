@@ -477,7 +477,7 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
   copy right under the track, named like "Bass.dup1", as Pro Tools does. The
   copy has the track's clips, takes, Session View clips, plug-ins with their
-  settings, racks, sends, Audio From and To, automation, volume, pan and
+  settings, racks, sends, Input and Output, automation, volume, pan and
   color. **Cmd+D** with a track selected and no clips or time selected
   duplicates the track too, as in Live.
 - On the right of each header: the track number turns the track on and off

@@ -962,7 +962,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     // The Togeda window: the song's folder in ~/Music/Togeda (../songFolder.ts).
     ...(p.id === current && songFolderShown(p.id) ? [{ id: "b-show-in-finder", label: "Show in Finder", run: () => showSongInFinder(p.id) }] : []),
-    ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
+    ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename Project…", run: () => void rename(p)() }] : []),
     ...(p.id === current || isLocalProject(p.id) ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void trash(p, true)() }]
       : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
@@ -976,7 +976,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
     ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
       key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? "Only on this computer" : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
-      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) },
+      // No new tab in the Mac app's window: it has none.
+      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, ...(inApp ? [] : [{ id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }]),
         // Tracks from it into the song open here (../trackCopy.ts).
         ...(canEdit() ? [{ id: "b-import-tracks", label: "Import Tracks…", keys: keyLabel(IMPORT_TRACKS), run: () => copy.importFrom(p.id, p.name) }] : []),
         ...(toAlbum(p).length ? ["-" as const, ...toAlbum(p)] : []), "-", ...manage(p)],
@@ -1006,7 +1007,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
             { id: "b-album-send", label: "Send for Review…", run: () => setSheetId(a.id) },
             ...(ids.includes(current) ? [] : [{ id: "b-album-add-here", label: "Add This Project", run: () => void run(() => albumPatch(a, { songs: [...ids, current] }))() }]),
             "-",
-            { id: "b-album-rename", label: "Rename…", run: () => void run(async () => {
+            { id: "b-album-rename", label: "Rename Album…", run: () => void run(async () => {
               const name = (await askText({ title: "Rename Album", label: "Album name", value: a.name, ok: "Rename" }))?.trim();
               if (name && name !== a.name) await albumPatch(a, { name });
             })() },
