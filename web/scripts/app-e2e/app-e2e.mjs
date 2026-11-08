@@ -105,27 +105,72 @@ try {
   ok("full screen: the toolbar takes the buttons' room back", full.fullScreen && padFull < 40, `${full.fullScreen} ${padFull} px`);
   await page.window("fullScreen");
 
-  // ---------- Menus ----------
-  const menus = await page.menus();
+  // ---------- Menus (reorganized 2026-11-08: ten menus, submenus, check marks, Cmd keys in the shortcut column) ----------
+  let menus = await page.menus();
+  // The whole bar as text, for a look without the app (menus.txt beside the test's results).
+  const listOf = (list, pad = "") => list.map((i) => i === "-" ? `${pad}---` : `${pad}${i.checked ? "✓ " : ""}${i.title.replace("\t", "    ")}${i.key ? `    ${i.mods}${i.key}` : ""}${i.enabled ? "" : "  (off)"}${i.items ? `\n${listOf(i.items, `${pad}    `)}` : ""}`).join("\n");
+  writeFileSync(join(process.env.APP_E2E_OUT ?? a.dir, "menus.txt"), menus.map((m) => `${m.title || "Togeda"}\n${listOf(m.items, "  ")}`).join("\n\n") + "\n");
   const titles = menus.map((m) => m.title);
-  ok("the menu bar has Togeda's menus", ["File", "Edit", "View", "Track", "Transport"].every((t) => titles.includes(t)), titles.join(" | "));
-  const items = (t) => (menus.find((m) => m.title === t)?.items ?? []).filter((i) => i !== "-");
-  ok("each with the page's commands", items("Edit").length > 20 && items("View").length > 10 && items("Track").length > 5 && items("Transport").length > 5,
-    ["Edit", "View", "Track", "Transport"].map((t) => `${t} ${items(t).length}`).join(", "));
-  ok("shortcuts show beside them, not taken by the menu", items("Edit").some((i) => /\t/.test(i.title)) && !items("View").some((i) => i.key && i.key !== ""));
+  const ORDER = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio", "Window", "Help"];
+  ok("the menu bar has Togeda's menus, in order", JSON.stringify(titles.filter((t) => ORDER.includes(t))) === JSON.stringify(ORDER), titles.join(" | "));
+  const items = (t, from = menus) => (from.find((m) => m.title === t)?.items ?? []).filter((i) => i !== "-");
+  const named = (list, re) => list.find((i) => re.test(i.title.split("\t")[0]));
+  const at = (path, from = menus) => {
+    const [top, ...rest] = path.split("/");
+    let list = items(top, from), it = null;
+    for (const part of rest) { it = list.find((i) => i.title.split("\t")[0] === part); list = (it?.items ?? []).filter((i) => i !== "-"); }
+    return it;
+  };
+  ok("each with the page's commands", items("Edit").length > 15 && items("Clip").length > 10 && items("Track").length > 10 && items("View").length > 10 && items("Transport").length > 10,
+    ORDER.map((t) => `${t} ${items(t).length}`).join(", "));
+  ok("no menu is a flat list: at most 40 rows with separators", ORDER.every((t) => (menus.find((m) => m.title === t)?.items ?? []).length <= 40),
+    ORDER.map((t) => `${t} ${(menus.find((m) => m.title === t)?.items ?? []).length}`).join(", "));
+  ok("submenus hold the families (Edit › Fades › Fades…)", !!at("Edit/Fades/Fades…") && !!at("Edit/Trim Clip/Trim to Selection") && !!at("View/Grid/Snap to Grid"));
+  ok("File has Open… and Open Recent beside New Project, and Close Window", ["New Project", "Open…", "Open Recent", "Close Window"].every((t) => named(items("File"), new RegExp(`^${t}$`))));
+  const zoomIn = at("View/Zoom In"), auto = named(items("View"), /^(Show|Hide) Automation$/);
+  ok("a Cmd chord sits in the shortcut column (Zoom In ⌘])", zoomIn?.key === "]" && zoomIn?.mods === "cmd+", JSON.stringify(zoomIn));
+  ok("a plain letter is written in grey, never taken by the menu (Show Automation, A)", !!auto && auto.key === "" && /\tA$/.test(auto.title), JSON.stringify(auto));
+  ok("Show and Hide items say which, with no check mark (View › Show Automation)", !!auto && !auto.checked && !!named(items("View"), /^(Show|Hide) Comments$/));
+  ok("Track Height has Standard and Fit Track in Window", !!at("View/Track Height/Standard") && !!at("View/Track Height/Fit Track in Window"));
+  const snap0 = at("View/Grid/Snap to Grid")?.checked;
+  await page.menu("View/Grid/Snap to Grid");
+  await sleep(1300);
+  menus = await page.menus();
+  ok("a setting's check mark follows it (Snap to Grid)", at("View/Grid/Snap to Grid")?.checked === !snap0, `${snap0} → ${at("View/Grid/Snap to Grid")?.checked}`);
+  await page.menu("View/Grid/Snap to Grid");
+  await page.evaluate(() => __arrange.command("deselect"));
+  await sleep(1300);
+  menus = await page.menus();
+  ok("an item that can't run now is off (Clip › Rename Clip… with no clip selected)", at("Clip/Rename Clip…")?.enabled === false, JSON.stringify(at("Clip/Rename Clip…")));
   const tracks0 = await page.evaluate(() => __arrange.model.tracks().length);
-  const addItem = items("Track").find((i) => /^New Track|^Add Track|^New Audio Track/.test(i.title));
+  const addItem = named(items("Track"), /^New Audio Track$/);
   if (addItem) {
-    await page.menu(`Track/${addItem.title.split("\t")[0]}`);
-    ok(`Track › ${addItem.title.split("\t")[0]} runs it`, await until(page, (n) => __arrange.model.tracks().length === n + 1, tracks0));
+    await page.menu("Track/New Audio Track");
+    ok("Track › New Audio Track runs it", await until(page, (n) => __arrange.model.tracks().length === n + 1, tracks0));
     // A new track offers its name for typing: Escape leaves the field, as a person would.
     await page.keyboard.press("Escape");
     await page.evaluate(() => document.activeElement?.blur());
-    await sleep(200);
-    await page.menu("Edit/Undo");
+    await sleep(1300);
+    menus = await page.menus();
+    const undoItem = items("Edit")[0];
+    ok("Edit › Undo names the step", undoItem?.title === "Undo New Audio Track", undoItem?.title);
+    await page.menu(`Edit/${undoItem?.title ?? "Undo"}`);
     ok("Edit › Undo is Togeda's Undo in the window", await until(page, (n) => __arrange.model.tracks().length === n, tracks0),
       await page.evaluate(() => `${__arrange.model.tracks().length} tracks, keyboard in ${document.activeElement?.tagName}`));
-  } else skip("Track menu runs a command", "no New Track item found");
+    // Its key, Cmd+Option+T, sits in the menu's shortcut column: pressed, the page runs it once, the menu doesn't again.
+    await page.keyboard.press("Meta+Alt+t");
+    await sleep(800);
+    ok("a Cmd chord runs once, not again from the menu", await page.evaluate(() => __arrange.model.tracks().length) === tracks0 + 1,
+      `${tracks0} → ${await page.evaluate(() => __arrange.model.tracks().length)}`);
+    await page.evaluate(() => __arrange.command("undo"));
+  } else skip("Track menu runs a command", "no New Audio Track item found");
+  // A viewer can't edit from the menu bar either, even from a menu built before the role changed.
+  const clips0 = await page.evaluate(() => __arrange.model.clips().length);
+  await page.evaluate(() => { const s = __arrange.sync; s.__canEdit = s.canEdit; s.canEdit = () => false; __arrange.command("select-all"); });
+  await page.evaluate(() => window.togedaApp.command("split"));
+  await sleep(300);
+  ok("a viewer can't Split from the menu bar", await page.evaluate(() => __arrange.model.clips().length) === clips0);
+  await page.evaluate(() => { const s = __arrange.sync; s.canEdit = s.__canEdit; __arrange.command("deselect"); });
   await page.evaluate(() => { const i = document.createElement("input"); i.id = "menu-text"; i.style.cssText = "position:fixed;left:400px;top:300px;width:200px;z-index:99999"; document.body.append(i); });
   await page.click("#menu-text");
   await page.keyboard.type("words");
