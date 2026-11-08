@@ -15,6 +15,7 @@ import { checked, linkOpenReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
 import { inApp, signInSheet } from "./app";
+import { isLocalProject } from "./localProjects";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -129,6 +130,11 @@ export async function api(path: string, init: ApiInit & { raw: true }): Promise<
 /** A call whose reply the page doesn't read. */
 export async function api(path: string, init?: ApiInit): Promise<void>;
 export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType; raw?: boolean } = {}): Promise<unknown> {
+  // A song that's only on this computer has nothing on the server to ask about
+  // (./localProjects.ts): its calls answer at once, and writes wait in the outbox.
+  if (init.project && path.startsWith(`/v1/projects/${init.project}`) && isLocalProject(init.project)) {
+    throw new ApiError(409, { error: "only on this computer" });
+  }
   // X-Daw is the CSRF header (CD-103) and carries this page's protocol.
   const headers: Record<string, string> = { "X-Daw": String(PROTOCOL) };
   const token = await accessToken();

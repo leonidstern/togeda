@@ -3,6 +3,8 @@
 // adds a few bytes to the history instead of the whole blob. The bridge still
 // takes base64, so this keeps base64 by hash for the page.
 
+import { getKept, putKept } from "../kept";
+import { sendOrKeep } from "../outbox";
 import { api } from "../account";
 
 /** What the api takes: settings above this stay inline as before, if they fit. */
@@ -29,11 +31,15 @@ export async function storeFxState(project: string, b64: string): Promise<string
   const bytes = toBytes(b64);
   if (!bytes.length || bytes.length > MAX_FX_STATE_BYTES) throw new Error("size");
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  known.set(hash, b64);
+  // Kept on this computer too, so a song plays with its settings offline and
+  // before it's online (../kept.ts); the server's copy goes up through the
+  // outbox, which waits for the network and for Share (../outbox.ts).
+  void putKept(`fx:${hash}`, b64);
   if (!stored.has(`${project}|${hash}`)) {
-    await api(`/v1/projects/${project}/fx-states/${hash}`, { method: "PUT", project, bytes });
+    await sendOrKeep({ kind: "fx", method: "PUT", path: `/v1/projects/${project}/fx-states/${hash}`, project, bytes, what: "Save plug-in settings" });
     stored.add(`${project}|${hash}`);
   }
-  known.set(hash, b64);
   return hash;
 }
 
@@ -48,10 +54,11 @@ export function loadFxState(project: string, hash: string): Promise<string | nul
   if (have !== undefined) return Promise.resolve(have);
   let p = loading.get(hash);
   if (!p) {
-    p = api(`/v1/projects/${project}/fx-states/${hash}`, { project, raw: true })
-      .then((buf) => {
-        const b64 = toBase64(new Uint8Array(buf));
+    p = getKept<string>(`fx:${hash}`)
+      .then(async (kept) => kept ?? toBase64(new Uint8Array(await api(`/v1/projects/${project}/fx-states/${hash}`, { project, raw: true }))))
+      .then((b64) => {
         known.set(hash, b64);
+        void putKept(`fx:${hash}`, b64);
         return b64;
       })
       .catch((e) => {

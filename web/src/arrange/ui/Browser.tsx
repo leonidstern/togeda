@@ -966,7 +966,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
     ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
-      key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? "Only on this computer, goes up when online" : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
+      key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? "Only on this computer" : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
       menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) },
         // Tracks from it into the song open here (../trackCopy.ts).
         ...(canEdit() ? [{ id: "b-import-tracks", label: "Import Tracks…", keys: keyLabel(IMPORT_TRACKS), run: () => copy.importFrom(p.id, p.name) }] : []),
@@ -1046,10 +1046,10 @@ function useProjects(current: string, openHere: (id: string) => void) {
       const names = new Set(list ? list.mine.map((p) => p.name) : []);
       let name = "Untitled project";
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
+      // The Togeda window: every new song starts on this computer and goes online only when shared (../../localProjects.ts).
+      if (inApp && allowed) { open(addLocalProject(name).id); return; }
       try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
       catch (e) {
-        // The Togeda window with no network: the song starts on this computer and goes up when it's back (../../localProjects.ts).
-        if (inApp && allowed && !(e instanceof ApiError)) { open(addLocalProject(name).id); return; }
         setMessage(e instanceof ApiError && e.message === "waitlist"
           ? "You're on the waitlist, so you can't make projects yet. Projects shared with you show here."
           : "Couldn't make a project. Check your connection and try again.");

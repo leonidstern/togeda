@@ -10,9 +10,10 @@
 // whose edits haven't gone up yet) waits for the next try.
 
 import { api, ApiError } from "./account";
+import { isLocalProject } from "./localProjects";
 import { signal } from "./ui/store";
 
-export type OutKind = "version" | "trash" | "preset";
+export type OutKind = "version" | "trash" | "preset" | "fx";
 export type OutItem = {
   id: string;
   at: number;
@@ -81,7 +82,8 @@ const later = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 || e.s
 export async function sendOrKeep(item: Omit<OutItem, "id" | "at">): Promise<boolean> {
   await loaded;
   // Behind others of the same kind: order matters (a preset's settings before the preset).
-  if (!items.length && navigator.onLine) {
+  // A song that's only on this computer: everything about it waits until Share puts it online.
+  if (!items.length && navigator.onLine && !(item.project && isLocalProject(item.project))) {
     try { await call(item); return true; } catch (e) { if (!later(e)) throw e; }
   }
   const kept: OutItem = { ...item, id: crypto.randomUUID(), at: Date.now() };
@@ -102,15 +104,17 @@ export async function flushOutbox(): Promise<void> {
   if (flushing || !items.length || !navigator.onLine) return;
   flushing = true;
   try {
-    while (items.length) {
-      const i = items[0];
+    for (;;) {
+      // In order, skipping songs that are only on this computer (they wait for Share).
+      const i = items.find((x) => !(x.project && isLocalProject(x.project)));
+      if (!i) return;
       try {
         await call(i);
       } catch (e) {
         if (later(e)) return;
         toast?.(`Couldn't ${i.what.charAt(0).toLowerCase()}${i.what.slice(1)}: ${e instanceof Error ? e.message : String(e)}.`);
       }
-      items.shift();
+      items = items.filter((x) => x !== i);
       await store("readwrite", (s) => s.delete(i.id)).catch(() => {});
       outboxChanged.bump();
       sent.forEach((f) => f(i));
@@ -126,5 +130,6 @@ export function onOutboxSent(f: (i: OutItem) => void): () => void {
 }
 
 addEventListener("online", () => void flushOutbox());
+addEventListener("togeda:online", () => void flushOutbox());
 setInterval(() => void flushOutbox(), 30_000);
 void loaded.then(flushOutbox);

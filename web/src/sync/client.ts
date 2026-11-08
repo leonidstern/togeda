@@ -414,6 +414,8 @@ export async function openProject<P extends { colorIdx: number }>(
   // A song made here goes up first (SyncOptions.local); tried again every 30 s and when back online.
   let published = !opts.local;
   let publishing = false;
+  // Share put the song online (../localProjects.ts putOnline): go now, not at the next try.
+  addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === opts.project && !published) { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } connect(); } }, on);
   function connect() {
     if (stale || (asleep && document.hidden)) return;
     if (!published) {

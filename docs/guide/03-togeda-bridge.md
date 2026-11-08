@@ -52,9 +52,12 @@ studio.togeda.app, and:
   Trash moves at once; a preset you save loads straight away. They all go up
   by themselves when you're back online. Restoring an old version still
   needs the internet.
-- **New Project works offline too.** With no internet, a new song starts on
-  this Mac ("Only on this computer" under its name and in Projects) and goes
-  up to Togeda by itself when you're back online.
+- **New songs stay on your Mac until you share them.** A song you make in
+  the Togeda window says **Only on this computer** under its name and in
+  Projects. Nothing about it goes to Togeda, not the song, its audio,
+  comments or versions, until you open **Share** and choose **Put Online and
+  Share**. From then on it works like every shared song, and every change
+  goes up. Its folder in ~/Music/Togeda is its copy on disk meanwhile.
 - **New versions** download quietly. When one is ready the bar under the
   toolbar says **New version is ready**; **Restart** saves everything and
   opens Togeda again.

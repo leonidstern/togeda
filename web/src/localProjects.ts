@@ -1,16 +1,20 @@
-// New songs made on this Mac (Togeda for Mac, plan item 8, Leo 2026-11-08
-// "go next"): in the Togeda window, New Project works with no network. The
-// song gets its id here and starts in this computer's storage (the sync
-// client makes the empty song itself, sync/client.ts `local`); once online,
+// Songs that live on this Mac (Togeda for Mac; Leo 2026-11-08: "we need
+// offline first and online only after sharing"). In the Togeda window every
+// new song starts here: it gets its id here and starts in this computer's
+// storage (the sync client makes the empty song itself, sync/client.ts
+// `local`), and nothing about it goes to the server, edits, audio, comments
+// or versions, until the person shares it. Share puts it online (putOnline):
 // the api makes the project with that id and no server-made start
-// (`genesis: "client"`, services/api/src/projects.rs), and the edits go out
-// as they do after any time offline. Only people let in may: the api checks
-// again when the song goes up.
+// (`genesis: "client"`, services/api/src/projects.rs), then everything that
+// waited goes up and it works as every online song does. Only people let in
+// may: the api checks again then. The song's folder (~/Music/Togeda) is its
+// copy on disk meanwhile.
 
 import { api, ApiError } from "./account";
 import { createdReply } from "./replies";
 
-export type LocalProject = { id: string; name: string; at: number };
+/** `online`: the person chose to share it, so it goes up as soon as the network lets it. */
+export type LocalProject = { id: string; name: string; at: number; online?: boolean };
 
 const KEY = "togeda.localProjects";
 
@@ -50,7 +54,7 @@ const pending = new Map<string, Promise<boolean>>();
 export function publishLocalProject(id: string): Promise<boolean> {
   const p = localProjects().find((x) => x.id === id);
   if (!p) return Promise.resolve(true);
-  if (!navigator.onLine) return Promise.resolve(false);
+  if (!p.online || !navigator.onLine) return Promise.resolve(false); // stays on this computer until shared
   const running = pending.get(id);
   if (running) return running;
   const req = api("/v1/projects", { method: "POST", body: { name: p.name, id: p.id, genesis: "client" }, schema: createdReply })
@@ -63,6 +67,19 @@ export function publishLocalProject(id: string): Promise<boolean> {
     .finally(() => { pending.delete(id); });
   pending.set(id, req);
   return req;
+}
+
+/**
+ * Share on a song that's only here: from now on it goes online. True once
+ * it's there; false while there's no network (it goes up by itself later).
+ * Pages listening for `togeda:online` (the sync clients, the media
+ * pipeline, the outbox) send what waited at once.
+ */
+export async function putOnline(id: string): Promise<boolean> {
+  save(localProjects().map((p) => (p.id === id ? { ...p, online: true } : p)));
+  const ok = await publishLocalProject(id);
+  if (ok) window.dispatchEvent(new CustomEvent("togeda:online", { detail: id }));
+  return ok;
 }
 
 const refused = new Map<string, string>();
