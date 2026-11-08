@@ -1,4 +1,5 @@
 #include "AppServer.h"
+#include "AudioPriority.h"
 
 #ifndef _WIN32
 
@@ -196,6 +197,7 @@ void AppServer::acceptLoop() {
         open_.push_back(fd);
         auto done = std::make_shared<std::atomic<bool>>(false);
         workers_.push_back({std::thread([this, fd, done] {
+                                audio_priority::userInitiated();  // the page's files, never before sound
                                 serve(fd);
                                 {
                                     std::lock_guard<std::mutex> l2(mutex_);

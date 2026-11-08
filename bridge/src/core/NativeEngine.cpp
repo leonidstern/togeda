@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AudioPriority.h"
 #include "Protocol.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -43,7 +44,9 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     // each stream that needs one; when they have enough, look again in 2 ms.
     for (int i = 0; i < kStreamWorkers; ++i)
         streamThreads_.emplace_back([this, i] {
+            AudioHelper rt(0.5);  // makes sound for the output: its priority and workgroup
             while (!linkQuit_.load(std::memory_order_relaxed)) {
+                rt.refresh();
                 const int did = warp_.work(i, kStreamWorkers);
                 if (did == 2) continue;
                 std::this_thread::sleep_for(std::chrono::milliseconds(did == 1 ? 2 : 10));
@@ -480,6 +483,7 @@ void NativeEngine::trimCache() {
 // the clips of paged files over the next kAhead frames (and the loop's start
 // when the loop wraps inside them), a page behind; anything else can be reused.
 void NativeEngine::pager() {
+    audio_priority::userInitiated();  // keeps 8 s ahead, never before sound
     std::set<std::pair<Decoded*, int64_t>> want;
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         std::vector<Use> uses;
@@ -551,6 +555,7 @@ void NativeEngine::pager() {
 }
 
 void NativeEngine::loader() {
+    audio_priority::utility();  // decoding, renders and the cache: never before sound
     std::unique_lock<std::mutex> l(mutex_);
     while (!quit_) {
         // The next file the song uses that isn't decoded or known missing; a
@@ -697,7 +702,9 @@ void NativeEngine::unwire() {
 }
 
 void NativeEngine::linkThread() {
+    AudioHelper rt(0.25);  // feeds the plug-in chains for the output: its priority and workgroup
     while (!linkQuit_.load(std::memory_order_relaxed)) {
+        rt.refresh();
         {
             std::lock_guard<std::mutex> l(wiresMutex_);
             for (auto& [k, w] : wires_) {
@@ -780,6 +787,17 @@ void NativeEngine::setLoop(bool on, int64_t start, int64_t end) {
 void NativeEngine::live(int i, int what, float v) {
     if (i >= daw::kMaxTracks || what < 0 || what > 1 + daw::kMaxReturns || !std::isfinite(v)) return;
     liveControls_.set(i < 0 ? daw::LiveControls::kMaster : i, what, v, seq_.load(std::memory_order_relaxed));
+}
+
+int NativeEngine::dropouts() const {
+    int n = 0;
+    for (int k = 0; k < daw::kBridgeLinks; ++k) n += links_[k].dropouts.load(std::memory_order_relaxed);
+    return n;
+}
+int NativeEngine::warmups() const {
+    int n = 0;
+    for (int k = 0; k < daw::kBridgeLinks; ++k) n += links_[k].warmup.load(std::memory_order_relaxed);
+    return n;
 }
 
 NativeEngine::State NativeEngine::take() {

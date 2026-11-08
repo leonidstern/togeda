@@ -145,6 +145,7 @@ add_library(daw_bridge_core STATIC
   src/core/Midi.cpp
   src/core/Chain.cpp
   src/core/Realtime.cpp
+  src/core/AudioPriority.cpp
   src/core/Spectrum.cpp
   src/core/Cert.cpp
   src/core/Server.cpp
@@ -187,6 +188,9 @@ endif()
 if(NOT WIN32)
   add_executable(native-engine-test tests/native-engine-test.cpp)
   target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
+  # Native playback under load, old priorities vs real time and workgroups (not in CI: it takes the whole machine).
+  add_executable(native-load-bench tests/native-load-bench.cpp)
+  target_link_libraries(native-load-bench PRIVATE daw_bridge_core)
 endif()
 if(WIN32)
   target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)

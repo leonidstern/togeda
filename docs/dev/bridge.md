@@ -282,6 +282,39 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
+### CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be best")
+
+Sound gets the CPU before anything else (`core/AudioPriority.h`):
+
+- The output's I/O thread is Core Audio's own, in the device's audio
+  workgroup. `NativeOut` publishes that workgroup
+  (`kAudioOutputUnitProperty_OSWorkgroup`, macOS 11+) with the device's
+  buffer period; the null clock (tests, Linux) runs real time in a work
+  interval of its own and publishes that instead.
+- The threads that make sound for it join it: the link to the chains and the
+  warp stream workers (`AudioHelper`, time-constraint policy sized from the
+  device buffer), and every plug-in chain thread while Native plays
+  (`RealtimeThread::followDevice`: it leaves its own audio work interval for
+  the device's, and goes back when the output stops). In the browser path the
+  chains keep their own intervals.
+- Everything else steps aside: the decoder, renders and the Native Cache at
+  utility QoS, the disk pager at user-initiated, plug-in scans at background,
+  the page server's threads at user-initiated.
+- The window's web view never slows down when hidden, covered or minimized
+  (`WKInactiveSchedulingPolicyNone`, macOS 14+); App Nap is off for the app
+  (the latency-critical activity in `App.mm`).
+- `DAW_BRIDGE_RT=0` turns it all off and `DAW_BRIDGE_CHAIN_OWN=1` keeps chains
+  in their own intervals, for comparisons with `native-load-bench`
+  (`tests/native-load-bench.cpp`, not in CI: it takes the whole machine;
+  `[seconds] [tracks] [load]`, `NATIVE_OUT_DEVICE=1` for the real output,
+  which plays the test song out loud). On an M3 Pro MacBook Pro (12 cores) with all 12
+  cores busy at normal priority, 15 s each:
+
+  | Song | Old priorities | Chains in own intervals | Real time + device workgroup |
+  |---|---|---|---|
+  | 16 tracks × 2 plug-ins, load 300 | 66–122 late I/O cycles, 1–2 overruns | — | 0 late, 0 overruns |
+  | 32 tracks × 2 plug-ins, load 1500 | 0–3 dropouts, 65–122 late cycles, 1–25 overruns | 114–320 dropouts | 0 dropouts, 0 late, 0 overruns |
+
 ## Build
 
 ```sh

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "AudioPriority.h"
 #include "Panel.h"
 #include "Protocol.h"
 
@@ -421,6 +422,7 @@ void Bridge::startScan() {
     scanCancel_ = false;
     std::weak_ptr<bool> alive = alive_;
     scanner_ = std::thread([this, alive] {
+        audio_priority::background();  // plug-in scans never take time from sound (AudioPriority.h)
         for (size_t i = 0; i < hosts_.size() && !scanCancel_; ++i) {
             auto list = hosts_[i]->list(scanCancel_);
             if (scanCancel_) return;

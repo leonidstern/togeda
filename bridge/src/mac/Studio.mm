@@ -92,6 +92,10 @@ bool outsideScheme(NSURL* u) {
     cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     cfg.applicationNameForUserAgent = @"Togeda";
     if (@available(macOS 12.3, *)) cfg.preferences.elementFullscreenEnabled = YES;  // the picture's Full Screen
+    // Full speed hidden, covered or minimized: WebKit otherwise slows a page it
+    // can't see (timers, the engine's feeding), and the song would drop out
+    // while Togeda is behind another app (Leo 2026-11-08, "priority cpu").
+    if (@available(macOS 14.0, *)) cfg.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;
     WKUserContentController* ucc = [WKUserContentController new];
     // Before the page's first paint: it leaves room for the window buttons (web/src/app.ts).
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:@"document.documentElement.classList.add('in-app')"
