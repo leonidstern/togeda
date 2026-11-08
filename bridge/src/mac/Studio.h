@@ -1,0 +1,26 @@
+// The Togeda window (Leo 2026-11-08): Togeda itself in a window of Togeda
+// Bridge, on Apple's web view, so the main DAW works with no browser and no
+// network. The page is the web build inside the app, served by AppServer
+// (core/AppServer.h) from http://127.0.0.1:47801; web/src/app.ts is its side.
+#pragma once
+
+#import <AppKit/AppKit.h>
+
+@protocol TBStudioHost <NSObject>
+- (void)studioCheckForUpdates;
+- (void)studioInstallUpdate;
+// The version of an update that's downloaded and waits, or nil.
+- (NSString*)studioPendingUpdate;
+- (void)studioDidClose;
+@end
+
+@interface TBStudio : NSObject
+- (instancetype)initWithURL:(NSURL*)url pairingId:(NSString*)pid token:(NSString*)token host:(id<TBStudioHost>)host;
+- (void)show;
+@property(readonly) BOOL open;
+@property(readonly) BOOL key;  // the Togeda window is the key window
+// Every edit on disk (the page's flush), then done; at most a few seconds.
+- (void)flushThen:(void (^)(void))done;
+// Tells the page that an update is downloaded (its bar shows Restart).
+- (void)updateReady:(NSString*)version;
+@end

@@ -14,6 +14,7 @@ import { codeIn } from "./links";
 import { checked, linkOpenReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
+import { inApp, signInSheet } from "./app";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -22,7 +23,9 @@ export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "
 let client: SupabaseClient | null = null;
 export function supabase(): SupabaseClient | null {
   if (!SUPABASE_URL || !SUPABASE_KEY) return null;
-  client ??= createClient(SUPABASE_URL, SUPABASE_KEY);
+  // The Togeda window signs in with a code it trades for the session (PKCE): the
+  // sign-in sheet hands back only the address it ended on (./app.ts).
+  client ??= createClient(SUPABASE_URL, SUPABASE_KEY, inApp ? { auth: { flowType: "pkce" } } : undefined);
   return client;
 }
 
@@ -84,8 +87,26 @@ export async function displayName(): Promise<string> {
 export async function signInWithGoogle(): Promise<string | null> {
   const sb = supabase();
   if (!sb) return "Sign-in is not set up here.";
+  if (inApp) return signInInApp(sb);
   const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.href } });
   return error?.message ?? null;
+}
+
+/** In the Togeda window: Apple's sign-in sheet, then the code for a session, then the same page again. */
+async function signInInApp(sb: SupabaseClient): Promise<string | null> {
+  const { data, error } = await sb.auth.signInWithOAuth({
+    provider: "google", options: { redirectTo: "togeda://auth", skipBrowserRedirect: true },
+  });
+  if (error || !data.url) return error?.message ?? "Couldn't start sign-in.";
+  let back: string | null;
+  try { back = await signInSheet(data.url); } catch (e) { return (e as Error).message; }
+  if (!back) return null; // closed the sheet
+  const url = new URL(back), code = url.searchParams.get("code");
+  if (!code) return url.searchParams.get("error_description") ?? "Sign-in didn't finish.";
+  const done = await sb.auth.exchangeCodeForSession(code);
+  if (done.error) return done.error.message;
+  location.reload();
+  return null;
 }
 
 export async function signOut(): Promise<void> {

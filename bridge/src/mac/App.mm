@@ -9,6 +9,9 @@
 // The app runs as an accessory (no Dock icon). While a plug-in window is open
 // it becomes a regular app, so the plug-in gets the menu bar with Edit (copy
 // and paste in its text fields) and keyboard focus (host critique 11).
+//
+// Togeda itself opens in a window of this app too (Studio.h, Leo 2026-11-08):
+// opening the app shows it, and while it's open the app has a Dock icon.
 #import <AppKit/AppKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <Sparkle/Sparkle.h>
@@ -17,12 +20,14 @@
 #include <cstring>
 #include <memory>
 
+#include "AppServer.h"
 #include "Bridge.h"
 #include "ClapHost.h"
 #include "Front.h"
 #include "Panel.h"
 #include "Scan.h"
 #include "Vst3Host.h"
+#import "Studio.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -391,11 +396,14 @@ static CGFloat panelHeight(CGFloat top) {
 
 // ---------- The app ----------
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, SPUUpdaterDelegate, TBPanelTarget, NSMenuDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, SPUUpdaterDelegate, TBPanelTarget, NSMenuDelegate, TBStudioHost>
 @end
 
 @implementation AppDelegate {
     std::unique_ptr<Bridge> _bridge;
+    std::unique_ptr<AppServer> _appServer;  // the Togeda window's page
+    TBStudio* _studio;                      // nil when this build has no web app inside
+    BOOL _loginLaunch;
     NSWindow* _window;
     TBPanelView* _windowPanel;
     NSStatusItem* _item;
@@ -431,6 +439,13 @@ static CGFloat panelHeight(CGFloat top) {
     _openedByLink = YES;  // the page only needs Bridge running; the window comes up when it waits for the code
 }
 
+// Opened at login: Bridge waits in the menu bar, no Togeda window.
+- (BOOL)launchedAtLogin {
+    NSAppleEventDescriptor* e = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    return e.eventID == kAEOpenApplication &&
+           [e paramDescriptorForKeyword:keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
     // Always dark, like Togeda. DAW_BRIDGE_APPEARANCE=light for a look at the other.
     const char* look = getenv("DAW_BRIDGE_APPEARANCE");
@@ -458,6 +473,17 @@ static CGFloat panelHeight(CGFloat top) {
     // survive the rename to Togeda Bridge (2026-10-27)
     o.dataDir = fs::path(support.path.UTF8String) / "DAW Bridge";
     if (const char* extra = getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
+    _loginLaunch = [self launchedAtLogin];
+
+    // The Togeda window's page: the web build in Resources/web (CI puts it
+    // there), or DAW_BRIDGE_WEB_DIR for a local build.
+    const char* webDir = getenv("DAW_BRIDGE_WEB_DIR");
+    NSString* web = webDir ? @(webDir) : [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"web"];
+    if (!snapshot) {
+        _appServer = std::make_unique<AppServer>(fs::path(web.UTF8String));
+        if (_appServer->start()) o.appOrigin = _appServer->origin();
+        else _appServer.reset();
+    }
 
     Platform p;
     p.postMain = postMain;
@@ -476,6 +502,15 @@ static CGFloat panelHeight(CGFloat top) {
     [self buildStatusItem];
     _bridge->start();
     [self checkTrust];
+    if (_appServer) {
+        const auto [pid, token] = _bridge->appPairing();
+        // DAW_BRIDGE_STUDIO_PATH opens another page first (tests: /check).
+        const char* first = getenv("DAW_BRIDGE_STUDIO_PATH");
+        _studio = [[TBStudio alloc] initWithURL:[NSURL URLWithString:ns(_appServer->origin() + (first ? first : "/"))]
+                                      pairingId:ns(pid)
+                                          token:ns(token)
+                                           host:self];
+    }
 
     // A plug-in window makes this a regular app while it's open (see the top).
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification
@@ -499,16 +534,43 @@ static CGFloat panelHeight(CGFloat top) {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:seen];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       AppDelegate* s = weakSelf;
-      if (s && first && !s->_openedByLink) [s showWindow:nil];
+      if (!s || s->_openedByLink) return;
+      // Opening the app opens Togeda; at login only the menu bar icon.
+      if (s->_studio && !s->_loginLaunch) [s showStudio:nil];
+      else if (first) [s showWindow:nil];
     });
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return NO; }
 - (BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible {
-    [self showWindow:nil];
+    if (_studio) [self showStudio:nil];
+    else [self showWindow:nil];
     return YES;
 }
-- (void)applicationWillTerminate:(NSNotification*)n { _bridge.reset(); }
+// Quitting with Togeda open: its edits on disk first.
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
+    if (!_studio.open) return NSTerminateNow;
+    [_studio flushThen:^{ [NSApp replyToApplicationShouldTerminate:YES]; }];
+    return NSTerminateLater;
+}
+- (void)applicationWillTerminate:(NSNotification*)n {
+    _bridge.reset();
+    _appServer.reset();
+}
+
+// ---------- The Togeda window (Studio.h) ----------
+
+- (void)showStudio:(id)sender {
+    [_popover performClose:nil];
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular)
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [_studio show];
+}
+
+- (void)studioDidClose { [self relaxDock]; }
+- (void)studioCheckForUpdates { [_updater checkForUpdates:nil]; }
+- (void)studioInstallUpdate { [self installNow]; }
+- (NSString*)studioPendingUpdate { return _installUpdate ? ns(_updateVersion) : nil; }
 
 // ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------
 
@@ -522,7 +584,7 @@ static CGFloat panelHeight(CGFloat top) {
     NSMenu* bar = [NSMenu new];
 
     NSMenu* app = [NSMenu new];
-    [self add:app title:@"About Togeda Bridge" action:@selector(about:) key:@""];
+    [self add:app title:@"About Togeda" action:@selector(about:) key:@""];
     [app addItem:NSMenuItem.separatorItem];
     if (_updater) [app addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""].target = _updater;
     [self add:app title:@"Settings…" action:@selector(showSettings:) key:@","];
@@ -531,12 +593,12 @@ static CGFloat panelHeight(CGFloat top) {
     services.submenu = [NSMenu new];
     NSApp.servicesMenu = services.submenu;
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Hide Togeda Bridge" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Hide Togeda" action:@selector(hide:) keyEquivalent:@"h"];
     [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"].keyEquivalentModifierMask =
         NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"Quit Togeda Bridge" action:@selector(terminate:) keyEquivalent:@"q"];
+    [app addItemWithTitle:@"Quit Togeda" action:@selector(terminate:) keyEquivalent:@"q"];
     [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = app;
 
     NSMenu* bridgeMenu = [[NSMenu alloc] initWithTitle:@"Bridge"];
@@ -574,6 +636,7 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (void)fillBridgeMenu:(NSMenu*)m {
+    if (_studio) [self add:m title:@"Open Togeda" action:@selector(showStudio:) key:@""];
     [self add:m title:@"Show Togeda Bridge" action:@selector(showWindow:) key:@"0"];
     [m addItem:NSMenuItem.separatorItem];
     [self add:m title:@"New Pairing Code" action:@selector(newCode:) key:@"n"];
@@ -588,9 +651,9 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
-    // A plug-in window's own keys: ⌘N and ⌘R don't reach the bridge while one is in front.
+    // A plug-in window's own keys, and Togeda's: ⌘N and ⌘R don't reach the bridge while one is in front.
     if (item.action == @selector(newCode:) || item.action == @selector(rescan:))
-        return item.menu != NSApp.mainMenu.itemArray[1].submenu || !self.pluginWindowIsKey;
+        return item.menu != NSApp.mainMenu.itemArray[1].submenu || !(self.pluginWindowIsKey || _studio.key);
     if (item.action == @selector(trust:)) return !_trusted;
     if (item.action == @selector(forget:)) return !_bridge->pairings().empty();
     if (item.action == @selector(toggleInFront:)) item.state = _bridge->pluginWindowsInFront() ? NSControlStateValueOn : NSControlStateValueOff;
@@ -635,7 +698,7 @@ static CGFloat panelHeight(CGFloat top) {
     _item.button.target = self;
     _item.button.action = @selector(statusClicked:);
     [_item.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
-    _item.button.toolTip = @"Togeda Bridge";
+    _item.button.toolTip = @"Togeda Bridge (plug-ins for Togeda)";
     _iconLevel = -1;
     _popoverPanel = [[TBPanelView alloc] initForMenu:YES];
     _popoverPanel.target = self;
@@ -652,16 +715,17 @@ static CGFloat panelHeight(CGFloat top) {
     NSEvent* e = NSApp.currentEvent;
     if (e.type == NSEventTypeRightMouseUp || (e.modifierFlags & NSEventModifierFlagControl)) {
         NSMenu* m = [NSMenu new];
+        if (_studio) [self add:m title:@"Open Togeda" action:@selector(showStudio:) key:@""];
         [self add:m title:@"Show Togeda Bridge" action:@selector(showWindow:) key:@""];
         [self add:m title:@"New Pairing Code" action:@selector(newCode:) key:@""];
         [self add:m title:@"Rescan Plug-ins" action:@selector(rescan:) key:@""];
         [self add:m title:@"Settings…" action:@selector(showSettings:) key:@""];
         if (_updater) [m addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""].target = _updater;
         [m addItem:NSMenuItem.separatorItem];
-        [self add:m title:@"About Togeda Bridge" action:@selector(about:) key:@""];
+        [self add:m title:@"About Togeda" action:@selector(about:) key:@""];
         [self add:m title:@"Togeda Bridge Guide" action:@selector(openGuide:) key:@""];
         [m addItem:NSMenuItem.separatorItem];
-        [m addItemWithTitle:@"Quit Togeda Bridge" action:@selector(terminate:) keyEquivalent:@""];
+        [m addItemWithTitle:@"Quit Togeda" action:@selector(terminate:) keyEquivalent:@""];
         [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, -4) inView:_item.button];
         return;
     }
@@ -825,7 +889,8 @@ static CGFloat panelHeight(CGFloat top) {
     [NSApp activateIgnoringOtherApps:YES];
     [NSApp orderFrontStandardAboutPanelWithOptions:@{
         NSAboutPanelOptionCredits : [[NSAttributedString alloc]
-            initWithString:@"Runs your Audio Unit, VST3 and CLAP plug-ins for Togeda."
+            initWithString:@"Togeda, and Togeda Bridge inside it: runs your Audio Unit, VST3 and CLAP plug-ins for Togeda "
+                           @"here and in the browser."
                 attributes:@{NSFontAttributeName : font(11), NSForegroundColorAttributeName : NSColor.secondaryLabelColor}]
     }];
 }
@@ -849,7 +914,7 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (void)relaxDock {
-    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular) return;
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular || _studio.open) return;
     for (NSWindow* w in NSApp.windows)
         if (w.visible && [w.identifier isEqualToString:kPluginWindowId]) return;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -864,6 +929,7 @@ static CGFloat panelHeight(CGFloat top) {
     immediateInstallationBlock:(void (^)(void))install {
     _installUpdate = install;
     _updateVersion = item.displayVersionString.UTF8String ?: "";
+    [_studio updateReady:ns(_updateVersion)];  // its bar shows Restart
     [self installWhenIdle];
     [self refresh];
     return YES;

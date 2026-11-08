@@ -3,7 +3,8 @@
 # through the test controller ports (tests/midi-e2e.mjs), and a plug-in that
 # stops working (tests/stopped-e2e.mjs); on macOS the
 # app, the same test against Apple's own Audio Units too, and a zipped
-# "Togeda Bridge.app" to download from the run (Developer ID signed and
+# "Togeda.app" (Togeda with Togeda Bridge inside; the download keeps its
+# Togeda-Bridge-macos.zip name for old links) to download from the run (Developer ID signed and
 # notarized when the signing secrets are set); on Windows the same test and a
 # zipped "Togeda Bridge.exe" (not code signed yet: SmartScreen asks first).
 #
@@ -14,6 +15,12 @@
 # sign_update does) and puts them there with the feeds. The site also keeps
 # the latest builds at /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip,
 # with a download page (bridge/site/index.html) at its root.
+#
+# The Mac app carries the Togeda window (src/mac/Studio.h): the web job builds
+# Togeda's web app (engine from ci.yml's cache, the public staging addresses of
+# web/.env.staging) on Linux and the macOS job puts it in Resources/web. Web
+# changes reach the app the next time this workflow runs on main (a Bridge
+# change or a manual run), not on every web merge: macOS minutes count 10x.
 #
 # To save Actions minutes (macOS counts 10x, Windows 2x): a branch runs once,
 # as its pull request, not also as a push; and the macOS and Windows jobs run
@@ -42,6 +49,7 @@ jobs:
       - run: cmake --build build
       - run: build/update-test
       - run: build/panel-test
+      - run: build/app-server-test
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
@@ -115,19 +123,70 @@ jobs:
           path: dist/Togeda-Bridge-windows.zip
           retention-days: 7
 
+  web:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      EMSDK_VERSION: 4.0.10
+    steps:
+      - uses: actions/checkout@v4
+      # The engine CI built from these sources (ci.yml's engine-wasm, same key and paths).
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-wasm/daw_*.js
+            build-wasm/daw_*.wasm
+          key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y ninja-build
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Build engine
+        run: |
+          emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm
+      - name: Engine into the web app
+        run: |
+          mkdir -p web/public/engine
+          cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm build-wasm/daw_media.js build-wasm/daw_media.wasm \
+            build-wasm/daw_arrange.js build-wasm/daw_arrange.wasm web/public/engine/
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build web (staging addresses)
+        working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm exec tsc --noEmit && pnpm exec vite build --mode staging
+      - uses: actions/upload-artifact@v4
+        with:
+          name: togeda-web
+          path: web/dist
+          retention-days: 7
+
   macos:
     if: github.event_name != 'pull_request'
-    needs: key
+    needs: [key, web]
     runs-on: macos-14
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
       - uses: actions/checkout@v4
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
-      - name: Build (universal, macOS 12 and later)
+      - uses: actions/download-artifact@v4
+        with:
+          name: togeda-web
+          path: web/dist
+      - name: Build (universal, macOS 12 and later, with the Togeda window's web app)
         run: >-
           cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
           -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
+          "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
           && cmake --build build
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
@@ -143,7 +202,7 @@ jobs:
           states="waiting tab ending paused connected browsers another scanning skipped empty error update menu-connected menu-waiting settings"
           shoot() {
             DAW_BRIDGE_APPEARANCE=$2 DAW_BRIDGE_SNAPSHOT_STATE=$1 DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$1-$2.png" \
-              perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/Togeda Bridge.app/Contents/MacOS/Togeda Bridge"
+              perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/Togeda.app/Contents/MacOS/Togeda"
           }
           for state in $states; do shoot $state dark; done
           shoot connected light
@@ -157,11 +216,12 @@ jobs:
 
       - name: Sign (ad hoc)
         run: |
-          APP="build/Togeda Bridge.app"
+          APP="build/Togeda.app"
           HELPER="$APP/Contents/Helpers/Togeda Bridge Helper.app"
           test -x "$HELPER/Contents/MacOS/Togeda Bridge Helper"
           test -f "$APP/Contents/Resources/AppIcon.icns"
-          strip -x "$APP/Contents/MacOS/Togeda Bridge" "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          test -f "$APP/Contents/Resources/web/index.html"
+          strip -x "$APP/Contents/MacOS/Togeda" "$HELPER/Contents/MacOS/Togeda Bridge Helper"
           codesign --force --sign - "$HELPER"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -193,7 +253,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          APP="build/Togeda Bridge.app"
+          APP="build/Togeda.app"
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
           echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -245,7 +305,7 @@ jobs:
       - name: Zip
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent "build/Togeda Bridge.app" "dist/Togeda-Bridge-macos.zip"
+          ditto -c -k --keepParent "build/Togeda.app" "dist/Togeda-Bridge-macos.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-Bridge-macos

@@ -19,6 +19,8 @@ follow, add one line here in the same PR.
 
 - **Togeda** = this browser DAW, plus **Togeda Bridge** (the plug-in host app)
   and the domain togeda.app. Not "Togeda Studio", not "the DAW" in UI text.
+  On a Mac they are one app, **Togeda** (Togeda.app), with Togeda Bridge
+  inside (Leo 2026-11-08).
 - **Session** = the separate jam app (VST3 plug-in, iPhone/iPad AUv3, repo
   LeonidStern/o11-session). Never rename Session to Togeda. App Store name
   "Session: Jam Online".
@@ -336,6 +338,14 @@ follow, add one line here in the same PR.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF. Stems/M&E inside the editor's .mov are
   on hold.
+- Togeda for Mac (Leo 2026-11-08, offline-first plan, "do recs"): the main
+  DAW works offline in a window of the Mac app, studio.togeda.app stays for
+  sharing and quick edits. Sign-in and the waitlist stay. The window is
+  Apple's web view inside Togeda Bridge, not Electron (Electron ships LGPL
+  FFmpeg); one app named Togeda (the web build adds about 6 MB zipped), the
+  web build inside it served from 127.0.0.1:47801, paired by itself, Google
+  sign-in in Apple's sheet, updates through Sparkle with the bar's Restart,
+  the browser engine. Next on the plan: songs in a folder on disk (rec 3).
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). A native engine in Togeda Bridge
   (Mac playback first, behind a switch, browser engine stays the default) is
@@ -392,7 +402,7 @@ Capture/BPM-detect-when-stopped (dropped), MIDI tracks and instruments
 (parked), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
-a Mac desktop app (Electron shell with Bridge inside; parked 2026-10-29),
+an Electron app (2026-11-08: the Mac app is Togeda Bridge's own window),
 GPU shader waveforms (parked 2026-10-29 after smooth zoom "works fast";
 raise only if Leo reports zoom blur or lag), Sequence Clips, Align Starts to
 Insert Line, showing a knob's automation lane when it moves, pushing later
@@ -423,7 +433,8 @@ auto-numbered split names, and pencil waveform repair.
   exactly where to click.
 - "Deploys have been paused temporarily" in Railway logs is a Railway-wide
   pause: wait, don't change code.
-- Togeda Bridge: Mac build signed and notarized in CI, Sparkle auto-update;
+- Togeda Bridge: Mac build (Togeda.app, with the web build from
+  bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
   Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
   domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.
 - Chrome needs Local Network Access ("Apps on device") granted for the page

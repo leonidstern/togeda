@@ -12,9 +12,15 @@
 // Reloading first writes every edit to IndexedDB (onBeforeReload), so nothing
 // typed is lost: unsent edits go out after the reload, and the project opens
 // where it was (saveView in arrange/main.tsx).
+//
+// In the Togeda window (./app.ts) the page comes with Togeda Bridge, so a new
+// version is a Bridge update: Bridge downloads it quietly and says so, and the
+// bar's Restart writes every edit to disk, then Bridge installs it and opens
+// again. A page the services turned away waits for that update the same way.
 
 import { signal } from "./ui/store";
 import { PROTOCOL } from "./protocol";
+import { inApp, installUpdate, onAppClose, onAppEvent, pendingUpdate } from "./app";
 
 const BUILD = document.querySelector<HTMLMetaElement>('meta[name="togeda-build"]')?.content ?? "dev";
 const CHECK_MS = 5 * 60_000;
@@ -58,6 +64,13 @@ async function check() {
 /** Starts the checks; a dev server has no builds to compare. */
 export function watchForUpdates(): void {
   addEventListener("vite:preloadError", () => needReload());
+  if (inApp) {
+    const ready = () => { if (state !== "reload") { state = "new"; updates.bump(); } };
+    onAppEvent((e) => { if (e.t === "updateReady") ready(); });
+    void pendingUpdate().then((v) => { if (v) ready(); }).catch(() => {});
+    onAppClose(flushEdits);
+    return;
+  }
   if (BUILD === "dev") return;
   setInterval(() => void check(), CHECK_MS);
   addEventListener("focus", () => void check());
@@ -85,8 +98,13 @@ export function reloadWouldStop(): string[] {
   return [...new Set(holds.values())];
 }
 
-/** Writes pending edits to disk, then reloads. */
-export async function reload(): Promise<void> {
+async function flushEdits(): Promise<void> {
   await Promise.all(flushes.map((f) => f().catch((e) => console.warn("before reload:", e))));
-  location.reload();
+}
+
+/** Writes pending edits to disk, then reloads (in the Togeda window: Bridge restarts with its update). */
+export async function reload(): Promise<void> {
+  await flushEdits();
+  if (inApp) installUpdate();
+  else location.reload();
 }

@@ -21,6 +21,7 @@ import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
+import { WEB_ORIGIN } from "./app";
 
 // "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
 const ROLES = ["editor", "commenter"] as const;
@@ -29,13 +30,13 @@ const LINK_NAME = { off: "Off: only people you invite", view: "Anyone with the l
 
 /** The project's link: named after the song (./links.ts), or the older form while the api has no code. */
 export function linkUrl(project: string, name: string, link: { token: string | null; code?: string | null }): string {
-  return link.code ? projectLink(name, link.code) : `${location.origin}/p/${project}?link=${link.token}`;
+  return link.code ? projectLink(name, link.code) : `${WEB_ORIGIN}/p/${project}?link=${link.token}`;
 }
 /** A reviewer's link: named after the song and version, or the older form. */
 export const reviewUrl = (name: string, n: number, p: { token?: string; code?: string }) =>
-  p.code ? reviewLink(name, n, p.code) : `${location.origin}/r/${p.token ?? ""}`;
+  p.code ? reviewLink(name, n, p.code) : `${WEB_ORIGIN}/r/${p.token ?? ""}`;
 /** The project's own address: it opens the project only for people in it or invited to it (no token, grants nothing). */
-export const inviteUrl = (project: string) => `${location.origin}/p/${project}`;
+export const inviteUrl = (project: string) => `${WEB_ORIGIN}/p/${project}`;
 
 const muted = "text-text2 text-xs";
 const note = "text-xs text-text3";

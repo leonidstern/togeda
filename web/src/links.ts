@@ -4,6 +4,8 @@
 // reading the link, so renaming the song never breaks one. Older links
 // (/p/<id>?link=<token>, /r/<token>) keep working.
 
+import { WEB_ORIGIN } from "./app";
+
 /** A link's short code: 16 letters and digits. */
 const CODE = "[0-9A-Za-z]{16}";
 
@@ -14,8 +16,8 @@ export function slug(name: string): string {
   return s.slice(0, 48).replace(/-+$/, "") || "song";
 }
 
-export const projectLink = (name: string, code: string) => `${location.origin}/p/${slug(name)}/${code}`;
-export const reviewLink = (name: string, n: number, code: string) => `${location.origin}/r/${slug(name)}-v${n}/${code}`;
+export const projectLink = (name: string, code: string) => `${WEB_ORIGIN}/p/${slug(name)}/${code}`;
+export const reviewLink = (name: string, n: number, code: string) => `${WEB_ORIGIN}/r/${slug(name)}-v${n}/${code}`;
 
 /** The code in a /p/<name>/<code> or /r/<name>/<code> address. */
 export function codeIn(path: string, page: "p" | "r"): string | null {
