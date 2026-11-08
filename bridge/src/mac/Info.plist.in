@@ -25,6 +25,42 @@
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>
   <key>SUScheduledCheckInterval</key><integer>3600</integer>
+  <!-- Song files (Leo 2026-11-08): a .togeda opens its song exactly; a
+       .dawproject is imported as a new song on this computer, never written
+       ("let dawproject be extra on import only"; Bridge::offerFile). -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Togeda Song</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key><array><string>app.togeda.song</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>DAWproject</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Default</string>
+      <key>LSItemContentTypes</key><array><string>com.bitwig.dawproject</string></array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>app.togeda.song</string>
+      <key>UTTypeDescription</key><string>Togeda Song</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>togeda</string></array></dict>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.bitwig.dawproject</string>
+      <key>UTTypeDescription</key><string>DAWproject</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.zip-archive</string></array>
+      <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>dawproject</string></array></dict>
+    </dict>
+  </array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

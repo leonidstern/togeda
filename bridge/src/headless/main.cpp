@@ -141,6 +141,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", b->status().error.c_str());
         return 1;
     }
+    // Song files "opened from the Finder" at start (tests: tests/open-file-e2e.mjs).
+    std::stringstream offer(env("DAW_BRIDGE_OFFER"));
+    for (std::string f; std::getline(offer, f, ',');)
+        if (!f.empty()) b->offerFile(f);
     const auto st = b->status();
     std::printf("listening on 127.0.0.1:%d%s\n", st.port, st.tls ? " (ws and wss)" : " (ws only)");
     if (!st.error.empty()) std::printf("%s\n", st.error.c_str());

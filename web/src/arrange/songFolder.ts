@@ -1,9 +1,11 @@
 // Songs in a folder, like a Pro Tools session (Togeda for Mac, rec 3 of the
 // offline-first plan, Leo 2026-11-08): in the Togeda window, the open song is
 // copied to ~/Music/Togeda/<Song name>/ by Togeda Bridge
-// (bridge/src/core/SongFolders.h): <Song name>.togeda (the song with its whole
-// history) a few seconds after edits settle and when the window closes, and
+// (bridge/src/core/SongFolders.h): <Song name>.togeda (./songFile.ts: the
+// song with its whole history, its comments and every plug-in setting it
+// uses) a few seconds after edits settle and when the window closes, and
 // every sound it uses that this Mac holds into Audio Files, once per file.
+// Double-clicking it opens the song (./openFile.ts).
 //
 // A copy only: browser storage stays the working copy and every edit still
 // goes to the server (the backup). Browser tabs never do this (inApp).
@@ -13,9 +15,11 @@ import { inApp, onAppClose } from "../app";
 import type { BridgeClient } from "./bridge/client";
 import type { Media } from "./media";
 import type { Model } from "./model";
+import { loadFxState } from "./fxstates";
+import { songFileBlob } from "./songFile";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
-export type OpenSong = { project: string; name: string; doc: LoroDoc; model: Model; media: Media } | null;
+export type OpenSong = { project: string; name: string; doc: LoroDoc; comments: LoroDoc | null; model: Model; media: Media } | null;
 
 const PIECE = 4 << 20;       // bytes per message (bridge kSongChunk)
 const POLL_MS = 2000;
@@ -108,7 +112,7 @@ class SongFolder {
       });
       return;
     }
-    const key = JSON.stringify(s.doc.frontiers());
+    const key = this.key(s);
     if (key !== this.seen) {
       this.seen = key;
       this.changedAt = t;
@@ -124,11 +128,28 @@ class SongFolder {
     }
   }
 
+  /** The song's frontiers and its comments': what the song file holds. */
+  private key(s: NonNullable<OpenSong>) {
+    return JSON.stringify([s.doc.frontiers(), s.comments?.frontiers() ?? null]);
+  }
+
   private async writeSong(s: NonNullable<OpenSong>) {
-    const key = JSON.stringify(s.doc.frontiers());
+    const key = this.key(s);
     if (key === this.written) return;
-    const bytes = new Blob([s.doc.export({ mode: "snapshot" }) as BlobPart]);
-    await this.put(s.project, "song", bytes);
+    // Every plug-in setting the song uses goes in too, so the file opens complete anywhere (./songFile.ts).
+    const all = s.model.tracks().map((t) => t.id);
+    const hashes = new Set(s.model.trackCopyNeeds(all).states);
+    for (const f of s.model.masterTrack()?.fx ?? []) if (f.stateHash) hashes.add(f.stateHash);
+    const plugins = new Map<string, string>();
+    for (const h of hashes) {
+      const b64 = await loadFxState(s.project, h);
+      if (b64) plugins.set(h, b64);
+    }
+    const blob = songFileBlob({
+      project: s.project, name: s.name, song: s.doc.export({ mode: "snapshot" }),
+      comments: s.comments ? s.comments.export({ mode: "snapshot" }) : null, plugins,
+    });
+    await this.put(s.project, "song", blob);
     this.written = key;
     this.unsavedSince = 0;
   }
@@ -150,7 +171,7 @@ class SongFolder {
     for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
       const data = await base64(blob.slice(offset, offset + PIECE));
       const r = await this.bridge.songWrite({ project, kind, hash, name, offset, size, data });
-      if (r.skipped) return;
+      if (r.skipped || r.done) return;
     }
   }
 }

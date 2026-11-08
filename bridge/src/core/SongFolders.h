@@ -51,11 +51,14 @@ public:
     fs::path folder(const std::string& project) const;
     // A sound of the song in Audio Files, by its SHA-256; empty when it isn't there.
     fs::path audioFile(const std::string& project, const std::string& hash) const;
+    // The song whose folder `dir` is (a .togeda opened from the Finder), "" for none.
+    std::string projectAt(const fs::path& dir) const;
     const fs::path& root() const { return root_; }
 
-    // One piece of a file, in order: the song file ("song") or a sound
-    // ("audio", with its hash and file name). The last piece puts the file in
-    // place; `done` then. A sound already there is `skipped` (and done).
+    // One piece of a file, in order: the song file ("song": <Song name>.togeda,
+    // the song with its comments and plug-in settings) or a sound ("audio",
+    // with its hash and file name). The last piece puts the file in place;
+    // `done` then. A sound already there is `skipped` (and done).
     struct Chunk {
         std::string project, kind, hash, name;
         uint64_t offset = 0, size = 0;

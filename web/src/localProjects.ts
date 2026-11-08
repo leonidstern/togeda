@@ -35,8 +35,8 @@ export function isLocalProject(id: string): boolean {
   return localProjects().some((p) => p.id === id);
 }
 
-export function addLocalProject(name: string): LocalProject {
-  const p = { id: crypto.randomUUID(), name, at: Date.now() };
+export function addLocalProject(name: string, id: string = crypto.randomUUID()): LocalProject {
+  const p = { id, name, at: Date.now() };
   save([...localProjects(), p]);
   return p;
 }

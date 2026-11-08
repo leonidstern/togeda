@@ -90,7 +90,10 @@ void SongFolders::load() {
             s.folder = safeName(v.value("folder", ""), "");
             s.name = v.value("name", s.folder);
             s.lastBackup = v.value("lastBackup", 0.0);
-            for (const auto& [h, name] : v.value("audio", json::object()).items())
+            // Held in a name: iterating items() of the temporary value() made it dangle,
+            // and the whole index failed to load after a restart.
+            const json audio = v.value("audio", json::object());
+            for (const auto& [h, name] : audio.items())
                 if (isHash(h) && name.is_string()) s.audio[h] = safeName(name.get<std::string>(), "Audio");
             if (!s.folder.empty()) songs_[project] = std::move(s);
         }
@@ -135,7 +138,16 @@ fs::path SongFolders::audioFile(const std::string& project, const std::string& h
     return fs::is_regular_file(p, ec) ? p : fs::path();
 }
 
+// The song's file (web/src/arrange/songFile.ts): the song, its comments and its plug-in settings.
 fs::path SongFolders::songFile(const Song& s) const { return root_ / s.folder / (s.folder + ".togeda"); }
+
+std::string SongFolders::projectAt(const fs::path& dir) const {
+    for (const auto& [project, s] : songs_) {
+        std::error_code ec;  // the same folder, however it's spelled (links, /var and /private/var)
+        if (fs::equivalent(root_ / s.folder, dir, ec) && !ec) return project;
+    }
+    return "";
+}
 
 fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error) {
     if (project.empty() || project.size() > 100 || safeName(project, "") != project) {

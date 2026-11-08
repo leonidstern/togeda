@@ -528,6 +528,8 @@ export async function mountCollab(h: CollabHooks) {
      */
     /** Sends the comments not yet sent (Save as New Project reads them from the api next). */
     flushComments: () => comments?.flush() ?? Promise.resolve(),
+    /** The comments doc, once open (the song folder's .togeda carries it: ../songFile.ts). */
+    commentsDoc: () => comments?.doc ?? null,
     bringComments(from: LoroDoc, tracks: Map<string, string>, clips: Map<string, string>, range: [number, number] | null): number {
       if (!comments || !cmap) return 0;
       const src = from.getMap("comments"), inRange = (s: number) => !range || (s >= range[0] && s < range[1]);

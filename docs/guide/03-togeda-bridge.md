@@ -63,12 +63,18 @@ studio.togeda.app, and:
   opens Togeda again.
 - **Your song in a folder, like a Pro Tools session.** The app keeps a copy
   of the open song in **Music › Togeda › (song name)**: the song file
-  (`.togeda`, with its whole history), **Audio Files** with every sound the
-  song uses that's on this Mac, **Bounced Files**, and **Backups** (a copy at
-  most every 5 minutes, the newest 10). Time Machine backs it up. In the
-  browser panel's Projects, the open song's menu has **Show in Finder**.
-  Renaming the song renames its folder. Your edits still save to Togeda's
-  servers as well.
+  (`.togeda`: the song with its whole history, its comments and every
+  plug-in setting), **Audio Files** with every sound the song uses that's on
+  this Mac, **Bounced Files**, and **Backups** (a copy at most every 5
+  minutes, the newest 10). Time Machine backs it up. In the browser panel's
+  Projects, the open song's menu has **Show in Finder**. Renaming the song
+  renames its folder.
+- **Open a song from the Finder.** Double-click a `.togeda`, drop it on the
+  Dock icon, or choose **File › Open…** (Cmd+O). A song this Mac has opens
+  as it is. One from another Mac or a backup opens as a new song on this Mac,
+  with its history, comments, plug-in settings and the sounds in its Audio
+  Files. A `.dawproject` from another DAW opens the same ways and comes in as
+  a new song.
 - **Exports and Save to Computer** ask where to save the file, starting in the
   song's **Bounced Files**.
 - **Links** you share still point to studio.togeda.app, so anyone can open
