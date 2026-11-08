@@ -125,7 +125,9 @@ export type MenuEntry = "-"
       /** A heading over the items after it, not an item (the menu bar shows it greyed out). */
       header?: boolean;
       /** data-* attributes on the item, for tests (`{ "card-preset": name }`). */
-      data?: Record<string, string> }
+      data?: Record<string, string>;
+      /** It changes the song: left out for someone who can only view or comment, greyed out while editing is paused. */
+      edit?: boolean }
   | { id: string; label: string; items: MenuEntry[] };
 /** A menu as drawn: no separator first, last or next to another (Mac menus never show one there), in submenus too. */
 export function tidy(items: MenuEntry[]): MenuEntry[] {

@@ -998,7 +998,7 @@ const ctx: Ctx = {
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
-    fxMenu: (track, unit, o) => fxMenu(track === model.masterId() ? "master" : track, track, unit, o),
+    fxMenu: (track, unit, o) => forRole(fxMenu(track === model.masterId() ? "master" : track, track, unit, o)),
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
@@ -5835,9 +5835,24 @@ addEventListener("keydown", (ev) => {
 // ---------- Right-click menus ----------
 
 let keyMenuAt = -1e9; // a menu opened from the keyboard: the browser's contextmenu event follows it
-function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) {
+function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false, label?: string) {
   if (keyboard) keyMenuAt = performance.now();
-  st.menu = { x, y, items, keyboard }; ui.bump();
+  st.menu = { x, y, items: forRole(items), keyboard, label }; ui.bump();
+}
+/** Someone who can never edit here: a viewer, a commenter, a reviewer, an old version open. */
+const viewOnly = () => !!REVIEW || !!version || sync.role() >= 2;
+/**
+ * A menu for who is looking: edits are left out for someone who can only view (Mac menus hide what never applies)
+ * and greyed out while editing is paused for a moment (a project opening, an Undo History jump), so the menu doesn't change shape.
+ */
+function forRole(items: MenuEntry[]): MenuEntry[] {
+  const never = viewOnly(), off = !canEdit();
+  return items.flatMap((e): MenuEntry[] => {
+    if (e === "-") return [e];
+    if ("items" in e) { const sub = forRole(e.items); return sub.some((x) => x !== "-") ? [{ ...e, items: sub }] : []; }
+    if (!e.edit) return [e];
+    return never ? [] : [{ ...e, disabled: e.disabled || off }];
+  });
 }
 function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A command's first key as menus write it, "" without one. */
@@ -5845,9 +5860,11 @@ const keyOfId = (id: string) => { const k = commands.find((x) => x.id === id)?.k
 /** A menu entry for a command, with its shortcut. */
 function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
   const c = commands.find((x) => x.id === id)!;
+  const checked = c.checked?.();
   return {
-    id, label: over.label ?? c.label, keys: c.keys[0] ? keyLabel(c.keys[0]) : undefined, run: over.run ?? c.run,
-    disabled: over.disabled ?? ((!c.viewer && !canEdit()) || (c.enabled ? !c.enabled() : false)),
+    id, label: over.label ?? menuLabel(c), keys: c.keys[0] ? keyLabel(c.keys[0]) : undefined, run: over.run ?? c.run,
+    disabled: over.disabled ?? (c.enabled ? !c.enabled() : false), edit: !c.viewer,
+    ...(checked !== undefined ? { checked } : {}),
   };
 }
 
