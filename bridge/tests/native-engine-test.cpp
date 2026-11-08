@@ -418,6 +418,23 @@ int main() {
         }
         expect(loud > 0.1 && differ == 0, "from disk, 17 s of it, it plays what it plays from memory (" + std::to_string(differ) + " samples differ, peak " +
                                                 std::to_string(loud) + ")");
+        // The cache's cap (part 3): least recently used copies go, never one a song here
+        // uses. Two old copies no song uses, a half-written one, and the long file's.
+        const fs::path cache = dir / "cache";
+        const fs::path old1 = cache / (std::string(64, 'e') + ".f32"), old2 = cache / (std::string(64, 'f') + ".f32");
+        const fs::path stale = cache / (std::string(64, '9') + ".f32.part");
+        writeFile(old1, std::string(4u << 20, '\0'));
+        writeFile(old2, std::string(4u << 20, '\0'));
+        writeFile(stale, std::string(1u << 20, '\0'));
+        fs::last_write_time(old1, fs::file_time_type::clock::now() - std::chrono::hours(48), ec);
+        fs::last_write_time(old2, fs::file_time_type::clock::now() - std::chrono::hours(24), ec);
+        const uint64_t inUse = fs::file_size(cache / (kLongHash + ".f32"), ec);
+        disk.setCacheLimit(inUse + (5u << 20));  // room for the copy in use and one old one
+        expect(!fs::exists(stale, ec), "a half-written copy goes");
+        expect(!fs::exists(old1, ec) && fs::exists(old2, ec), "past the cap, the least recently used copy goes first");
+        disk.setCacheLimit(1);
+        expect(!fs::exists(old2, ec) && fs::is_regular_file(cache / (kLongHash + ".f32"), ec),
+               "a copy a song here uses never goes, whatever the cap");
     }
 
     // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)

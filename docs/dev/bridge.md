@@ -226,6 +226,10 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
   of the playhead (and the loop's start when it wraps inside that); late
   pages fade (`pageFades`). Pages of files no song uses go back to the pool.
+  The cache folder is kept under 4 GB (`setCacheLimit`, `trimCache` after
+  each new copy and at start): least recently used copies go first (a copy's
+  time is when it was last decoded or opened), never one a song here uses;
+  half-written `.f32.part` files left by an earlier session go too.
 - Limits: recording (the page refuses it in Native), picture sound. Not on
   Windows (CMake leaves it out there).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through

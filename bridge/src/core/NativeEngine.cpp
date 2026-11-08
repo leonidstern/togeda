@@ -38,6 +38,7 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     loaderThread_ = std::thread([this] { loader(); });
     linkThread_ = std::thread([this] { linkThread(); });
     pagerThread_ = std::thread([this] { pager(); });
+    trimCache();  // what an earlier session left past the cap, or half written
     // Live warp streams' workers (as the Wasm shell's streamWorker): a block for
     // each stream that needs one; when they have enough, look again in 2 ms.
     for (int i = 0; i < kStreamWorkers; ++i)
@@ -371,6 +372,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
     int64_t frames = 0;
     if (fs::is_regular_file(cache, ec) && fs::file_size(cache, ec) == want * ch * sizeof(float)) {
         frames = int64_t(want);
+        fs::last_write_time(cache, fs::file_time_type::clock::now(), ec);  // used now: the last to go
     } else {
         const fs::path tmp = cacheDir_ / (hash + ".f32.part");
         std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
@@ -410,6 +412,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
             error = "can't write the cache";
             return nullptr;
         }
+        trimCache();  // the new copy is in use (its song is decoding it), so it stays
     }
     auto d = std::make_shared<Decoded>();
     d->channels = int(ch);
@@ -426,6 +429,51 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
     }
     pagerWake_.fetch_add(1, std::memory_order_relaxed);
     return d;
+}
+
+// The Native Cache kept under its cap: the least recently used decoded copies
+// go first (a copy's time is when it was last decoded or opened), never one a
+// song here holds, nor one being written (.part, whose song holds its hash).
+void NativeEngine::trimCache() {
+    if (cacheDir_.empty()) return;
+    std::set<std::string> inUse;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        for (const auto& [hash, d] : files_) inUse.insert(hash);
+        for (const auto& [id, key] : sourceIds_) inUse.insert(key);
+        for (const auto& [key, r] : renders_) inUse.insert(r.blob);
+    }
+    struct Entry {
+        fs::path path;
+        uint64_t size;
+        fs::file_time_type at;
+    };
+    std::vector<Entry> all;
+    uint64_t total = 0;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(cacheDir_, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        const std::string name = e.path().filename().string();
+        const bool part = name.size() > 9 && name.compare(name.size() - 9, 9, ".f32.part") == 0;
+        const bool copy = name.size() > 4 && name.compare(name.size() - 4, 4, ".f32") == 0;
+        if (!part && !copy) continue;
+        const uint64_t size = e.file_size(ec);
+        total += size;
+        const std::string hash = name.substr(0, name.find('.'));
+        if (part && !inUse.count(hash)) {  // left by a write that never finished
+            if (fs::remove(e.path(), ec)) total -= std::min(total, size);
+            continue;
+        }
+        if (part || inUse.count(hash)) continue;  // in use: never removed
+        all.push_back({e.path(), size, e.last_write_time(ec)});
+    }
+    const uint64_t cap = cacheLimit_.load(std::memory_order_relaxed);
+    if (total <= cap) return;
+    std::sort(all.begin(), all.end(), [](const Entry& a, const Entry& b) { return a.at < b.at; });
+    for (const Entry& e : all) {
+        if (total <= cap) break;
+        if (fs::remove(e.path, ec)) total -= std::min(total, e.size);
+    }
 }
 
 // Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):

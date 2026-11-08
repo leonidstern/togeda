@@ -480,7 +480,8 @@ in Native as well: the app makes each warped clip's audio itself, and a clip
 you have just changed plays at once, stretched live while its new audio is
 made, as in Browser.
 Long files play from disk in Native too: the app keeps a decoded copy of each
-in its own folder and reads a few seconds ahead of the playhead. Recording
+in its own folder (at most 4 GB; the copies used longest ago go first) and
+reads a few seconds ahead of the playhead. Recording
 needs Browser for now.
 
 ### Long files play from disk

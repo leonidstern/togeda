@@ -95,6 +95,12 @@ public:
         double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     };
     State take();
+    // The Native Cache's size cap (part 3): past it, the least recently used
+    // decoded copies go, never one a song here uses. 4 GB by default.
+    void setCacheLimit(uint64_t bytes) {
+        cacheLimit_.store(bytes, std::memory_order_relaxed);
+        trimCache();
+    }
     // Files and renders decoded and held now (tests).
     std::size_t held() {
         std::lock_guard<std::mutex> l(mutex_);
@@ -164,6 +170,8 @@ private:
     void pager();
     std::shared_ptr<Decoded> decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error);
     fs::path cacheDir_;
+    std::atomic<uint64_t> cacheLimit_{4ull << 30};
+    void trimCache();  // any thread; reads files_ under mutex_
     std::vector<float> pool_;            // kSlots pages; allocated with the first long file, never moved
     std::vector<SlotUse> slotUse_;       // pager thread
     std::vector<int> freeSlots_;         // pager thread
