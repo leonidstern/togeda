@@ -116,18 +116,6 @@ echo $$ > "$LOCK/pid"
 # ---------- Results folder ----------
 
 OUT="${OUT_ROOT:-$WEB/test-results}/$(date +%Y-%m-%d-%H%M)"
-# One run at a time: two runs share the ports, the test database and the
-# builds (two Claude sessions on one Mac did this). A lock left by a run that
-# is gone is taken over.
-LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-tests/run.lock"
-mkdir -p "$(dirname "$LOCK")"
-if ! mkdir "$LOCK" 2>/dev/null; then
-  other="$(cat "$LOCK/pid" 2>/dev/null)"
-  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
-    echo "Another test run is going (PID $other, $(ps -o lstart= -p "$other")). Wait for it to finish, then run this again."; exit 1
-  fi
-fi
-echo $$ > "$LOCK/pid"
 mkdir -p "$OUT/e2e"
 ln -sfn "$OUT" "${OUT_ROOT:-$WEB/test-results}/latest"
 # Keep the newest 14 runs' results (about 10 MB each).
