@@ -72,6 +72,15 @@ const message = z.discriminatedUnion("t", [
     have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
   }),
   z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
+  // The native engine (bridge core/NativeEngine.h): Native on or off, and
+  // 20 times a second while it plays: the playhead, peaks (tracks, then Main),
+  // files not in the song's folder (said once each).
+  z.object({ t: z.literal("native"), on: z.boolean(), rate: z.int() }),
+  z.object({
+    t: z.literal("nativeState"), playing: z.boolean(), pos: num,
+    peaks: z.array(num).check(z.maxLength(257)),
+    missing: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(4096)),
+  }),
   z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
   // MIDI controllers (bridge core/Midi.h): the ports on this computer, whether

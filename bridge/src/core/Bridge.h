@@ -22,6 +22,10 @@
 #include "Midi.h"
 #include "Places.h"
 #include "Server.h"
+#if DAW_BRIDGE_NATIVE
+#include "NativeEngine.h"
+#include "NativeOut.h"
+#endif
 #include "SongFolders.h"
 #include "Util.h"
 
@@ -52,6 +56,9 @@ struct BridgeOptions {
     std::string appOrigin;
     // Where the Togeda window keeps its songs (~/Music/Togeda); empty: none.
     fs::path songsDir;
+    // The native engine (NativeEngine.h) plays into nowhere instead of the
+    // Mac's output: tests and builds without audio (DAW_BRIDGE_NATIVE_OUT=null).
+    bool nativeNullOut = false;
 };
 
 struct BridgeStatus {
@@ -195,6 +202,18 @@ private:
     std::unique_ptr<SongFolders> songs_;
     int songConn_ = 0;  // the connection whose song is the window's now
     bool handleSongs(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
+#if DAW_BRIDGE_NATIVE
+    std::unique_ptr<NativeEngine> native_;
+    std::unique_ptr<NativeOut> nativeOut_;
+#endif
+    int nativeConn_ = 0;           // the window's connection that turned it on
+    std::string nativeProject_;    // whose song folder it plays from
+    std::set<std::string> nativeMissing_;  // said once
+    bool nativePlayed_ = false;            // the last state sent said it played
+    bool handleNative(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    void nativeOff();
+    void flushNative();
 
     // MIDI (Midi.h). Ports are open while a paired page wants them; input
     // goes to one page only, the one last clicked in (midiFocus).

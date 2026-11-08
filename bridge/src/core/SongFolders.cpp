@@ -125,6 +125,16 @@ fs::path SongFolders::folder(const std::string& project) const {
     return it == songs_.end() ? fs::path() : root_ / it->second.folder;
 }
 
+fs::path SongFolders::audioFile(const std::string& project, const std::string& hash) const {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return {};
+    const auto a = it->second.audio.find(hash);
+    if (a == it->second.audio.end()) return {};
+    std::error_code ec;
+    const fs::path p = root_ / it->second.folder / "Audio Files" / a->second;
+    return fs::is_regular_file(p, ec) ? p : fs::path();
+}
+
 fs::path SongFolders::songFile(const Song& s) const { return root_ / s.folder / (s.folder + ".togeda"); }
 
 fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error) {

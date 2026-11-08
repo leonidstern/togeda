@@ -1,0 +1,86 @@
+// The Playback Engine switch (Togeda for Mac, Leo 2026-11-08 "do 6", phase 1;
+// Pro Tools' Setup > Playback Engine): in the Togeda window, Native plays the
+// song through the app's own engine (bridge core/NativeEngine.h, the same C++
+// engine as ./engine.ts's Wasm, compiled for the Mac) instead of the web view's.
+// The page keeps the song: ./engine.ts still writes each snapshot and hands
+// it here with which engine source is which file, and sends transport and
+// fader drags here instead of to its Wasm engine, which stays stopped. The
+// playhead and meters come back 20 times a second; between them the playhead
+// moves on at 48 kHz, as the engine does.
+//
+// Phase 1: plug-in tracks play dry, warped clips unwarped, no Session View
+// clips, recording or live loudness; audio comes from the song's folder
+// (../songFolder.ts), so a file not copied there yet plays silent.
+
+import type { BridgeClient } from "./bridge/client";
+
+const RATE = 48000;
+
+export interface NativeOut {
+  song(bytes: Uint8Array, sources: [number, string][]): void;
+  play(from: number): void;
+  stop(): void;
+  loop(on: boolean, start: number, end: number): void;
+  live(i: number, what: number, v: number): void;
+  playing(): boolean;
+  position(): number;
+  /** Peak since the last read, linear; -1 is Main. */
+  peak(i: number): number;
+}
+
+function base64(b: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+export class BridgePlayback implements NativeOut {
+  private loopOn = false;
+  private loopStart = 0;
+  private loopEnd = 0;
+  private cmd: { playing: boolean; from: number; at: number } | null = null;
+  constructor(private bridge: BridgeClient) {}
+
+  song(bytes: Uint8Array, sources: [number, string][]) {
+    this.bridge.send({ t: "nativeSong", snap: base64(bytes), sources });
+  }
+  play(from: number) {
+    this.cmd = { playing: true, from, at: performance.now() };
+    this.bridge.send({ t: "nativePlay", from });
+  }
+  stop() {
+    this.cmd = { playing: false, from: this.position(), at: performance.now() };
+    this.bridge.send({ t: "nativeStop" });
+  }
+  loop(on: boolean, start: number, end: number) {
+    this.loopOn = on;
+    this.loopStart = start;
+    this.loopEnd = end;
+    this.bridge.send({ t: "nativeLoop", on, start, end });
+  }
+  live(i: number, what: number, v: number) {
+    this.bridge.send({ t: "nativeLive", i, what, v });
+  }
+  /** Until the app has answered a command, what was asked, so the transport doesn't flicker back. */
+  private settled(): boolean {
+    if (this.cmd && this.bridge.nativeState.at > this.cmd.at + 30) this.cmd = null;
+    if (this.cmd && performance.now() - this.cmd.at > 1000) this.cmd = null;
+    return !this.cmd;
+  }
+  playing(): boolean { return this.settled() ? this.bridge.nativeState.playing : this.cmd!.playing; }
+  position(): number {
+    if (!this.settled()) return this.cmd!.from;
+    const st = this.bridge.nativeState;
+    if (!st.playing) return st.pos;
+    let pos = st.pos + ((performance.now() - st.at) / 1000) * RATE;
+    if (this.loopOn && this.loopEnd > this.loopStart && st.pos < this.loopEnd && pos >= this.loopEnd)
+      pos = this.loopStart + ((pos - this.loopEnd) % (this.loopEnd - this.loopStart));
+    return pos;
+  }
+  peak(i: number): number {
+    const k = i < 0 ? this.bridge.nativeMain : i;
+    const p = this.bridge.nativePeaks[k] ?? 0;
+    this.bridge.nativePeaks[k] = 0;
+    return p;
+  }
+}

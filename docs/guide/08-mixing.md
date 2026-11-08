@@ -464,6 +464,19 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
 
+### Playback Engine (Togeda app on a Mac)
+
+In the Togeda app's window the Audio menu has **Playback Engine**, as in Pro
+Tools: **Browser** (the default) plays the song in the window's web engine;
+**Native** plays it in the Togeda app itself, straight to your Mac's sound
+output. Togeda remembers your choice for the next time.
+
+Native plays the audio in the song's folder (~/Music/Togeda/Song/Audio
+Files). A file Togeda hasn't copied there yet plays silent, and Togeda says so;
+it's there within a minute. For now, Native plays tracks with plug-ins
+without them, warped clips unwarped, and Session View clips, recording and
+the loudness meter need Browser.
+
 ### Long files play from disk
 
 A file longer than 30 seconds plays from its copy in your browser's storage,

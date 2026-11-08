@@ -428,6 +428,17 @@ export class BridgeClient {
         return;
       case "midiSent":
         return this.onMidiSent(msg.d);
+      case "native":
+        this.nativeOnNow = msg.on;
+        this.nativeWait?.(msg.on);
+        this.nativeWait = null;
+        return this.onChange();
+      case "nativeState":
+        this.nativeState = { playing: msg.playing, pos: msg.pos, at: performance.now() };
+        msg.peaks.forEach((p, i) => { this.nativePeaks[i] = Math.max(this.nativePeaks[i] ?? 0, p); });
+        this.nativeMain = msg.peaks.length - 1;
+        if (msg.missing.length) this.onNativeMissing(msg.missing);
+        return;
       case "listing":
       case "file":
       case "song":
@@ -436,6 +447,13 @@ export class BridgeClient {
         this.waiting.delete(msg.req);
         return;
       case "error":
+        // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
+        if (msg.for?.startsWith("native")) {
+          this.nativeWait?.(false);
+          this.nativeWait = null;
+          this.onNativeError(msg.message ?? `${BRIDGE_START} couldn't play the song itself.`);
+          return;
+        }
         if (msg.req !== undefined && this.waiting.has(msg.req)) {
           this.waiting.get(msg.req)!.fail(new Error(msg.message ?? `${BRIDGE_START} refused the connection. Pair again.`));
           this.waiting.delete(msg.req);
@@ -512,6 +530,32 @@ export class BridgeClient {
     return { done: !!m.done, skipped: !!m.skipped };
   }
   songReveal(project: string) { this.send({ t: "songReveal", project }); }
+
+  // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
+
+  /** The Playback Engine is Native: the app's own engine plays (the Togeda window only). */
+  nativeOnNow = false;
+  /** The last state it sent: playhead and when it came. */
+  nativeState = { playing: false, pos: 0, at: 0 };
+  /** Peaks since the page last read each (tracks, then Main at nativeMain). */
+  nativePeaks: number[] = [];
+  nativeMain = 0;
+  /** Files the song uses that aren't in its folder (each said once). */
+  onNativeMissing: (hashes: string[]) => void = () => {};
+  onNativeError: (text: string) => void = () => {};
+  private nativeWait: ((on: boolean) => void) | null = null;
+  /** Turns the app's engine on for this song; false when it couldn't (the message says why). */
+  nativeOn(project: string): Promise<boolean> {
+    return new Promise((ok) => {
+      const timer = setTimeout(() => { this.nativeWait = null; ok(false); }, 5000);
+      this.nativeWait = (on) => { clearTimeout(timer); ok(on); };
+      this.send({ t: "nativeOn", project });
+    });
+  }
+  nativeOff() {
+    this.nativeOnNow = false;
+    this.send({ t: "nativeOff" });
+  }
   songClose() { this.send({ t: "songClose" }); }
 
   /** Sends changed chains to the bridge. Call after model changes. */
