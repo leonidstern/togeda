@@ -407,7 +407,7 @@ export function Browser() {
   const sectionMenu = (s: Section): MenuEntry[] => {
     const own: MenuEntry[] =
       s === "projects" ? [
-        { id: "b-new-project", label: "New Project", disabled: !projects.allowed, run: () => void projects.create() },
+        { id: "b-new-project", label: "New Project", disabled: !projects.allowed && !inApp, run: () => void projects.create() },
         { id: "b-new-album", label: "New Album…", run: () => void projects.newAlbum() },
         { id: "b-reload-projects", label: "Reload Projects", run: () => void projects.load() },
         "-",
@@ -572,7 +572,7 @@ export function Browser() {
         )}
         {!results && here === "projects" && (
           <span className="flex gap-1">
-            {projects.allowed && (
+            {(projects.allowed || inApp) && (
               <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">New Project</Button>
             )}
             <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">Sign Out</Button>
@@ -913,10 +913,11 @@ function useProjects(current: string, openHere: (id: string) => void) {
       keep(PROJECTS_KEY, { mine, shared, trash, allowed: me.allowed });
       setMessage(me.allowed ? "No other projects yet." : "You're on the waitlist, so you can't make projects yet. Projects shared with you show here.");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) { setList(null); keep(PROJECTS_KEY, null); }
+      // Not signed in: in the Togeda window the songs on this computer still show (no account needed until Share).
+      if (e instanceof ApiError && e.status === 401) { setList(inApp ? { mine: [], shared: [], trash: [] } : null); keep(PROJECTS_KEY, null); }
       // Offline with nothing kept: songs made on this computer still show.
       else setList((l) => l ?? { mine: [], shared: [], trash: [] });
-      setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
+      setMessage(e instanceof ApiError && e.status === 401 ? (inApp ? "Songs shared with you show here once you sign in (Share signs you in)." : "Sign in to see your projects.") : "Couldn't load your projects.");
     }
   };
   useEffect(() => {
@@ -1047,7 +1048,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
       let name = "Untitled project";
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
       // The Togeda window: every new song starts on this computer and goes online only when shared (../../localProjects.ts).
-      if (inApp && allowed) { open(addLocalProject(name).id); return; }
+      if (inApp) { open(addLocalProject(name).id); return; }
       try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
       catch (e) {
         setMessage(e instanceof ApiError && e.message === "waitlist"

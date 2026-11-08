@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Switch } from "react-aria-components";
 import { whenAt } from "./arrange/browser";
 import type { TeamReview } from "./arrange/collab";
-import { api, ApiError, type ProjectInfo } from "./account";
+import { api, ApiError, signedIn, signInWithGoogle, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
@@ -185,10 +185,15 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 // ---------- Put online (Leo 2026-11-08: "online only after sharing") ----------
 
 function PutOnline({ project, close, done }: { project: string; close: () => void; done: () => void }) {
-  const [state, setState] = useState<"ask" | "going" | "offline" | "refused">("ask");
+  const [state, setState] = useState<"ask" | "going" | "offline" | "refused" | "signin">("ask");
   const name = localProjects().find((p) => p.id === project)?.name ?? "This song";
+  // No account needed until here (Leo 2026-11-08, "login only on share"): Share signs in first.
   const go = async () => {
     setState("going");
+    if (!(await signedIn())) {
+      const err = await signInWithGoogle(true);
+      if (err || !(await signedIn())) { setState(err ? "signin" : "ask"); return; }
+    }
     if (await putOnline(project)) { done(); return; }
     setState(localProjectRefused(project) ? "refused" : "offline");
   };
@@ -199,8 +204,12 @@ function PutOnline({ project, close, done }: { project: string; close: () => voi
         {state === "offline"
           ? "There's no connection now. The song goes online by itself when there is, and sharing opens then."
           : state === "refused"
-          ? `Togeda didn't take the song: ${localProjectRefused(project)}.`
-          : "This song is only on this computer. Sharing puts it online: the song with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too."}
+          ? (localProjectRefused(project) === "waitlist"
+            ? "You're on the waitlist, so songs can't go online yet. This one stays on this computer, and you can keep working on it."
+            : `Togeda didn't take the song: ${localProjectRefused(project)}.`)
+          : state === "signin"
+          ? "Sign-in didn't finish. The song stays on this computer; try Share again when you're ready."
+          : "This song is only on this computer. Sharing puts it online: the song with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too. You sign in with Google first if you haven't."}
       </p>
       <div className="foot flex gap-2 justify-end">
         <Push slot="close" onPress={close}>{state === "offline" ? "Done" : "Cancel"}</Push>

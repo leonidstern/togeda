@@ -1898,7 +1898,8 @@ function wireProject() {
     syncSeen = s;
   });
   sync.onChange(() => {
-    if (arrived || version || REVIEW || !sync.joined() || !model.masterId()) return;
+    // A song only on this computer never joins the relay: it has arrived once it's open.
+    if (arrived || version || REVIEW || (!sync.joined() && !isLocalProject(project)) || !model.masterId()) return;
     arrived = true;
     rememberProject(project);
     if (demoQueued) loadDemo();
@@ -6978,7 +6979,7 @@ function prepareOut(hash: string) {
  */
 function loadDemo() {
   // Pressed while the project is still opening: load it once it's in.
-  if (!model.masterId() || !sync.joined()) { demoQueued = true; return; }
+  if (!model.masterId() || (!sync.joined() && !isLocalProject(project))) { demoQueued = true; return; }
   demoQueued = false;
   if (!canEdit() || model.clips().length) return;
   undo.step("Load Demo Song", writeDemo);

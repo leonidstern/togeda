@@ -84,17 +84,20 @@ export async function displayName(): Promise<string> {
   return meta?.full_name || meta?.name || (u.email ?? "").split("@")[0] || "Guest";
 }
 
-/** Back to the same page after sign-in (PUX-35). */
-export async function signInWithGoogle(): Promise<string | null> {
+/**
+ * Back to the same page after sign-in (PUX-35). In the Togeda window,
+ * `stay` keeps the page as it is (Share signs in and then goes on).
+ */
+export async function signInWithGoogle(stay = false): Promise<string | null> {
   const sb = supabase();
   if (!sb) return "Sign-in is not set up here.";
-  if (inApp) return signInInApp(sb);
+  if (inApp) return signInInApp(sb, stay);
   const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.href } });
   return error?.message ?? null;
 }
 
 /** In the Togeda window: Apple's sign-in sheet, then the code for a session, then the same page again. */
-async function signInInApp(sb: SupabaseClient): Promise<string | null> {
+async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | null> {
   const { data, error } = await sb.auth.signInWithOAuth({
     provider: "google", options: { redirectTo: "togeda://auth", skipBrowserRedirect: true },
   });
@@ -106,7 +109,7 @@ async function signInInApp(sb: SupabaseClient): Promise<string | null> {
   if (!code) return url.searchParams.get("error_description") ?? "Sign-in didn't finish.";
   const done = await sb.auth.exchangeCodeForSession(code);
   if (done.error) return done.error.message;
-  location.reload();
+  if (!stay) location.reload();
   return null;
 }
 

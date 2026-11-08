@@ -38,10 +38,11 @@ Togeda Bridge for Windows**.
 ## Togeda on your Mac
 
 **Togeda** is a normal Mac app with a Dock icon. Opening it opens a Togeda
-window.
-Sign in with **Continue with Google**: Apple's sign-in sheet opens over the
-window, and after that the app stays signed in. Everything works as on
-studio.togeda.app, and:
+window. You don't need an account to make music in the app: it opens your
+last song, or a Demo Song the first time. Togeda asks you to sign in with
+Google only when you share a song (**Share → Put Online and Share**); Apple's
+sign-in sheet opens over the window, and after that the app stays signed in.
+Everything works as on studio.togeda.app, and:
 
 - **Plug-ins are ready at once.** The window needs no pairing and no code.
   The info bar says **Plug-ins · 214**, and the Audio menu shows how many

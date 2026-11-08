@@ -356,7 +356,10 @@ follow, add one line here in the same PR.
   on hold.
 - Togeda for Mac (Leo 2026-11-08, offline-first plan, "do recs"): the main
   DAW works offline in a window of the Mac app, studio.togeda.app stays for
-  sharing and quick edits. Sign-in and the waitlist stay. The window is
+  sharing and quick edits. In the window no sign-in is needed to make music
+  (Leo 2026-11-08, "login only on share", reversing pick A): it opens the
+  last local song or a new local Demo Song; Share signs in with Google, and
+  the waitlist applies only when a song goes online. The window is
   Apple's web view inside Togeda Bridge, not Electron (Electron ships LGPL
   FFmpeg); one app named Togeda (the web build adds about 6 MB zipped), the
   web build inside it served from 127.0.0.1:47801, paired by itself, Google

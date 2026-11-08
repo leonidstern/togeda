@@ -1,3 +1,4 @@
+// In the Togeda window no account is needed: see below.
 // studio.togeda.app: signed out shows the waitlist (Leo 2026-10-28) with a
 // small sign-in; signed in opens a project at once, as there is no projects
 // page (Leo 2026-10-27). The project this browser had open last, else the
@@ -12,6 +13,8 @@ import { createdReply, meReply, projectsReply } from "../replies";
 import { Bar, OnWaitlist, Opening, Waitlist } from "./Home";
 import { registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
+import { inApp } from "../app";
+import { addLocalProject, localProjects } from "../localProjects";
 
 registerServiceWorker();
 blockNativeMenu();
@@ -23,8 +26,11 @@ async function open(me: Me) {
     const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
     const all = [...(await get("mine")), ...(await get("shared"))].filter((p) => !p.trashedAt);
     const last = lastProject();
+    // The Togeda window's last song may be one only on this computer.
+    if (inApp && last && localProjects().some((p) => p.id === last)) { location.replace(projectUrl(last)); return; }
     const pick = all.find((p) => p.id === last) ?? all.sort((a, b) => b.editedAt - a.editedAt)[0];
     if (pick) { location.replace(projectUrl(pick.id)); return; }
+    if (inApp) { location.replace(projectUrl(addLocalProject("Demo Song").id, { demo: "1" })); return; }
     if (me.allowed === false) { root.render(<OnWaitlist me={me} />); return; }
     const made = await api("/v1/projects", { method: "POST", body: { name: "Demo Song" }, schema: createdReply });
     location.replace(projectUrl(made.id, { demo: "1" }));
@@ -37,7 +43,15 @@ async function open(me: Me) {
   }
 }
 
-if (!(await signedIn())) {
+// The Togeda window needs no account (Leo 2026-11-08, "login only on share"):
+// it opens the last song on this computer, else a new local Demo Song.
+if (inApp && !(await signedIn())) {
+  const local = localProjects();
+  const last = lastProject();
+  const pick = local.find((p) => p.id === last) ?? [...local].sort((a, b) => b.at - a.at)[0];
+  if (pick) location.replace(projectUrl(pick.id));
+  else location.replace(projectUrl(addLocalProject("Demo Song").id, { demo: "1" }));
+} else if (!(await signedIn())) {
   root.render(<><Bar me={null} /><main id="app" className="max-w-[1120px] mx-auto px-4 pt-5 pb-12"><Waitlist /></main></>);
 } else {
   let me: Me;
