@@ -5705,7 +5705,15 @@ const FOCUSABLE = "button, a, input, [tabindex], [role=button], [role=slider]";
 // Browser keys that leave the project or cover it (Back and Forward, bookmark,
 // Downloads, Find, History, Clear Data): taken in both views whatever the key
 // set binds, so a key set without them can't send you out (test 2026-10-28 A5).
-const BROWSER_KEYS = ["Alt+ArrowLeft", "Alt+ArrowRight", "Mod+[", "Mod+]", "Mod+D", "Mod+J", "Mod+F", "Mod+I", "Mod+Y", "Mod+H", "Mod+Shift+Backspace", "Mod+Shift+Delete"];
+// In the Togeda window on a Mac, Cmd+H is the Mac's Hide Togeda (the app menu), not a browser key.
+const BROWSER_KEYS = ["Alt+ArrowLeft", "Alt+ArrowRight", "Mod+[", "Mod+]", "Mod+D", "Mod+J", "Mod+F", "Mod+I", "Mod+Y", ...(inApp && isMac ? [] : ["Mod+H"]), "Mod+Shift+Backspace", "Mod+Shift+Delete"];
+/** Whether a command may run now, from a key or the Mac's menu bar: the same checks for both. */
+function canRun(c: Command): boolean {
+  if (dragging()) return false; // no undo or edits in the middle of a drag (N4)
+  if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return false;
+  if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return false;
+  return !REVIEW || REVIEW_KEYS.has(c.id);
+}
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
@@ -5743,9 +5751,7 @@ addEventListener("keydown", (ev) => {
   // Windows, goes Back and leaves the project (Alt+←). Tab is left to move focus.
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) { if (!tab) ev.preventDefault(); return; }
   ev.preventDefault();
-  if (dragging()) return; // no undo or edits in the middle of a drag (N4)
-  if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) { trace.event("cmd", { id: c.id, from: "key", off: true }); return; }
-  if (REVIEW && !REVIEW_KEYS.has(c.id)) return;
+  if (!canRun(c)) { if (!dragging()) trace.event("cmd", { id: c.id, from: "key", off: true }); return; }
   cmdFrom = "key";
   c.run();
 });
@@ -7143,9 +7149,9 @@ if (inApp) {
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
       void switchProject(addLocalProject(name).id);
     },
-    "file:save-version": () => collab?.saveVersion(),
+    "file:save-version": () => { if (canEdit() && !REVIEW) collab?.saveVersion(); },
     "file:settings": () => ctx.act.projectSettings(true),
-    "file:import-audio": () => document.getElementById("import")?.click(),
+    "file:import-audio": () => { if (canEdit() && !REVIEW) document.getElementById("import")?.click(); },
     "file:share": () => collab?.openShare(),
   };
   const byId = (id: string) => commands.find((c) => c.id === id);
@@ -7163,7 +7169,7 @@ if (inApp) {
   ], (id) => {
     if (fileActions[id]) return fileActions[id]();
     const c = byId(id);
-    if (!c || (c.enabled && !c.enabled())) return;
+    if (!c || !canRun(c)) return;
     cmdFrom = "menu";
     c.run();
   });
