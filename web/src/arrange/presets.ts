@@ -12,6 +12,7 @@ import * as z from "zod/mini";
 import { api, ApiError, devUser, signedIn, supabase } from "../account";
 import { getKept, putKept } from "../kept";
 import { sendOrKeep } from "../outbox";
+import { inApp } from "../app";
 import { checked } from "../replies";
 import * as peer from "./peer";
 import { fxState, loadFxState, slotState, storeFxState } from "./fxstates";
@@ -56,7 +57,7 @@ async function who(): Promise<string> {
   const dev = devUser();
   if (dev) return `dev:${dev}`;
   const { data } = (await supabase()?.auth.getSession()) ?? { data: { session: null } };
-  return data.session?.user.id ?? "";
+  return data.session?.user.id ?? (inApp ? "local" : ""); // the Togeda window before any sign-in
 }
 async function keepList() {
   const w = await who();
@@ -65,7 +66,11 @@ async function keepList() {
 
 /** Reads the person's presets once signed in (offline: the ones kept here). */
 export async function loadPresets() {
-  if (!devUser() && !(await signedIn())) return;
+  if (!devUser() && !(await signedIn())) {
+    // The Togeda window needs no account: presets saved here wait for sign-in in the outbox.
+    if (inApp) { loaded = true; set((await getKept<PresetEntry[]>("presets:local")) ?? []); }
+    return;
+  }
   try {
     const r = checked(listReply, await api("/v1/presets", { schema: z.unknown() }), "/v1/presets");
     loaded = true;
