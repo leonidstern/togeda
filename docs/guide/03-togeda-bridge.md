@@ -47,7 +47,16 @@ studio.togeda.app, and:
 - **New versions** download quietly. When one is ready the bar under the
   toolbar says **New version is ready**; **Restart** saves everything and
   opens Togeda again.
-- **Exports and Save to Computer** ask where to save the file.
+- **Your song in a folder, like a Pro Tools session.** The app keeps a copy
+  of the open song in **Music › Togeda › (song name)**: the song file
+  (`.togeda`, with its whole history), **Audio Files** with every sound the
+  song uses that's on this Mac, **Bounced Files**, and **Backups** (a copy at
+  most every 5 minutes, the newest 10). Time Machine backs it up. In the
+  browser panel's Projects, the open song's menu has **Show in Finder**.
+  Renaming the song renames its folder. Your edits still save to Togeda's
+  servers as well.
+- **Exports and Save to Computer** ask where to save the file, starting in the
+  song's **Bounced Files**.
 - **Links** you share still point to studio.togeda.app, so anyone can open
   them in a browser.
 

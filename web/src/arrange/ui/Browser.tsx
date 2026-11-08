@@ -7,6 +7,7 @@
 // space. Right-click (or Shift+F10) gives our own menus: a row's, a
 // section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
 
+import { showSongInFinder, songFolderShown } from "../songFolder";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
@@ -907,6 +908,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const manage = (p: ProjectRow): MenuEntry[] => [
     pins.includes(p.id) ? { id: "b-unpin-project", label: "Unpin", run: () => pin(p.id, false) } : { id: "b-pin-project", label: "Pin to Top", run: () => pin(p.id, true) },
     ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
+    // The Togeda window: the song's folder in ~/Music/Togeda (../songFolder.ts).
+    ...(p.id === current && songFolderShown(p.id) ? [{ id: "b-show-in-finder", label: "Show in Finder", run: () => showSongInFinder(p.id) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
     ...(p.id === current ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]

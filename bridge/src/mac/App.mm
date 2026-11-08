@@ -404,6 +404,7 @@ static CGFloat panelHeight(CGFloat top) {
     std::unique_ptr<AppServer> _appServer;  // the Togeda window's page
     TBStudio* _studio;                      // nil when this build has no web app inside
     BOOL _loginLaunch;
+    NSString* _songFolder;  // the song open in the Togeda window (SongFolders.h), nil when none
     NSWindow* _window;
     TBPanelView* _windowPanel;
     NSStatusItem* _item;
@@ -481,8 +482,14 @@ static CGFloat panelHeight(CGFloat top) {
     NSString* web = webDir ? @(webDir) : [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"web"];
     if (!snapshot) {
         _appServer = std::make_unique<AppServer>(fs::path(web.UTF8String));
-        if (_appServer->start()) o.appOrigin = _appServer->origin();
-        else _appServer.reset();
+        if (_appServer->start()) {
+            o.appOrigin = _appServer->origin();
+            // The window's songs, like Pro Tools sessions (core/SongFolders.h).
+            NSURL* music = [NSFileManager.defaultManager URLsForDirectory:NSMusicDirectory inDomains:NSUserDomainMask].firstObject;
+            if (music) o.songsDir = fs::path(music.path.UTF8String) / "Togeda";
+        } else {
+            _appServer.reset();
+        }
     }
 
     Platform p;
@@ -490,6 +497,12 @@ static CGFloat panelHeight(CGFloat top) {
     __weak AppDelegate* weakSelf = self;
     p.changed = [weakSelf] { [weakSelf refresh]; };
     p.pickFolder = [weakSelf](std::function<void(std::string)> done) { [weakSelf pickFolder:std::move(done)]; };
+    p.reveal = [](const std::string& path) {
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:ns(path)] ]];
+    };
+    p.songFolder = [weakSelf](const std::string& path) {
+        if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
+    };
     _bridge = std::make_unique<Bridge>(o, p);
     _bridge->addHost(makeAuHost());
     _bridge->addHost(makeVst3Host(o.dataDir, {}));
@@ -571,6 +584,7 @@ static CGFloat panelHeight(CGFloat top) {
 - (void)studioCheckForUpdates { [_updater checkForUpdates:nil]; }
 - (void)studioInstallUpdate { [self installNow]; }
 - (NSString*)studioPendingUpdate { return _installUpdate ? ns(_updateVersion) : nil; }
+- (NSString*)studioSongFolder { return _songFolder; }
 
 // ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------
 

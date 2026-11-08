@@ -12,6 +12,9 @@
 // The version of an update that's downloaded and waits, or nil.
 - (NSString*)studioPendingUpdate;
 - (void)studioDidClose;
+// The song open in the window now (its folder under ~/Music/Togeda), or nil:
+// exports offer its Bounced Files.
+- (NSString*)studioSongFolder;
 @end
 
 @interface TBStudio : NSObject

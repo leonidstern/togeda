@@ -1,0 +1,129 @@
+// Songs in a folder (core/SongFolders.h): daw-bridge-headless with a window
+// origin and a songs folder. The window's connection opens a song's folder,
+// writes the song file in pieces and its audio once per hash; names are
+// cleaned and nothing lands outside the folder; a rename moves the folder;
+// a browser connection can't write at all.
+//
+//   node bridge/tests/song-folders-e2e.mjs <path to daw-bridge-headless>
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { connect as wsConnect } from "./ws.mjs";
+
+const bin = process.argv[2];
+const PORT = 47916;  // its own: midi-e2e has 47914
+const APP = "http://127.0.0.1:47801";
+const BROWSER = "http://localhost:5173";
+const CODE = "626262";
+
+let failures = 0;
+const ok = (cond, what) => {
+  console.log(`${cond ? "ok  " : "FAIL"} ${what}`);
+  if (!cond) failures++;
+};
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-songs-"));
+const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
+fs.mkdirSync(data, { recursive: true });
+const proc = spawn(bin, [], {
+  env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test" },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let log = "";
+proc.stdout.on("data", (d) => { log += d; });
+proc.stderr.on("data", (d) => { log += d; });
+const deadline = Date.now() + 15000;
+while (!log.includes("listening") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+
+async function paired(origin, code) {
+  const ws = await wsConnect({ port: PORT, data, origin });
+  await ws.msg("hello");
+  ws.send({ t: "pair", code, name: origin });
+  await ws.msg("paired");
+  await ws.msg("ready");
+  return ws;
+}
+let req = 1;
+async function ask(ws, m) {
+  const r = req++;
+  ws.send({ ...m, req: r });
+  return ws.next((x) => x.req === r, false, 5000);
+}
+/** Writes bytes in pieces of `piece`; the last answer. */
+async function put(ws, base, bytes, piece = 4 << 20) {
+  let last;
+  for (let o = 0; o === 0 || o < bytes.length; o += piece) {
+    last = await ask(ws, { ...base, t: "songWrite", offset: o, size: bytes.length, data: bytes.subarray(o, o + piece).toString("base64") });
+    if (last.t !== "songWritten" || last.skipped) break;
+  }
+  return last;
+}
+const hash = (b) => crypto.createHash("sha256").update(b).digest("hex");
+
+try {
+  const app = await paired(APP, CODE);
+  // The browser pairs with the next code: the headless build keeps a fixed one.
+  const browser = await paired(BROWSER, CODE);
+
+  const refused = await ask(browser, { t: "songOpen", project: "p1", name: "Night Drive" });
+  ok(refused.t === "error" && refused.code === "unsupported", "a browser can't open a song folder");
+
+  const opened = await ask(app, { t: "songOpen", project: "p1", name: "Night Drive" });
+  const dir = path.join(songs, "Night Drive");
+  ok(opened.t === "song" && opened.folder === dir && opened.have.length === 0, "the window opens ~/Music/Togeda/Night Drive");
+  ok(["Audio Files", "Bounced Files", "Backups"].every((d) => fs.statSync(path.join(dir, d)).isDirectory()), "with Audio Files, Bounced Files, Backups");
+
+  const song = crypto.randomBytes(9 << 20);  // three pieces
+  const w = await put(app, { project: "p1", kind: "song" }, song);
+  ok(w.done && fs.readFileSync(path.join(dir, "Night Drive.togeda")).equals(song), "the song file arrives whole, in pieces");
+  ok(fs.readdirSync(path.join(dir, "Backups")).length === 1, "and a backup");
+  await put(app, { project: "p1", kind: "song" }, Buffer.from("again"));
+  ok(fs.readdirSync(path.join(dir, "Backups")).length === 1, "no second backup within 5 minutes");
+
+  const out = await ask(app, { t: "songWrite", project: "p1", kind: "song", offset: 5, size: 10, data: Buffer.from("x").toString("base64") });
+  ok(out.t === "error", "a piece out of order is refused");
+
+  const kick = Buffer.from("kick audio"), kick2 = Buffer.from("another kick");
+  let a = await put(app, { project: "p1", kind: "audio", hash: hash(kick), name: "Kick.wav" }, kick);
+  ok(a.done && fs.readFileSync(path.join(dir, "Audio Files", "Kick.wav")).equals(kick), "audio lands in Audio Files under its name");
+  a = await put(app, { project: "p1", kind: "audio", hash: hash(kick2), name: "Kick.wav" }, kick2);
+  ok(a.done && fs.existsSync(path.join(dir, "Audio Files", "Kick 2.wav")), "a second file with the same name is Kick 2.wav");
+  a = await put(app, { project: "p1", kind: "audio", hash: hash(kick), name: "Kick.wav" }, kick);
+  ok(a.skipped, "a sound already there isn't written again");
+
+  const evil = Buffer.from("evil");
+  a = await put(app, { project: "p1", kind: "audio", hash: hash(evil), name: "../../../escape.wav" }, evil);
+  const files = fs.readdirSync(path.join(dir, "Audio Files"));
+  ok(a.done && !fs.existsSync(path.join(tmp, "escape.wav")) && !fs.existsSync(path.join(songs, "escape.wav")) && files.some((f) => f.endsWith("escape.wav")) && !files.some((f) => f.startsWith(".")),
+    "a name with ../ stays inside Audio Files, not hidden");
+  const bad = await ask(app, { t: "songWrite", project: "p1", kind: "audio", hash: "../x", name: "a.wav", offset: 0, size: 1, data: "eA==" });
+  ok(bad.t === "error", "a bad hash is refused");
+  const sneaky = await ask(app, { t: "songOpen", project: "../p2", name: "x" });
+  ok(sneaky.t === "error", "a project id with ../ is refused");
+  const dots = await ask(app, { t: "songOpen", project: "p3", name: "../.." });
+  ok(dots.t === "song" && path.dirname(dots.folder) === songs && path.basename(dots.folder) === "Untitled", "a song named ../.. is Untitled, inside the root");
+
+  const again = await ask(app, { t: "songOpen", project: "p1", name: "Night Drive" });
+  ok(again.have.length === 3, "reopening lists the sounds already there");
+
+  const renamed = await ask(app, { t: "songOpen", project: "p1", name: "Night Drive (Mix)" });
+  const dir2 = path.join(songs, "Night Drive (Mix)");
+  ok(renamed.folder === dir2 && !fs.existsSync(dir) && fs.existsSync(path.join(dir2, "Night Drive (Mix).togeda")), "a renamed song moves its folder and song file");
+
+  const twin = await ask(app, { t: "songOpen", project: "p4", name: "Night Drive (Mix)" });
+  ok(twin.folder === path.join(songs, "Night Drive (Mix) 2"), "another song with the same name gets its own folder");
+  app.close();
+  browser.close();
+} catch (e) {
+  ok(false, `threw: ${e.message}`);
+  console.log(log);
+} finally {
+  proc.kill();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);

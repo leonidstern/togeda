@@ -89,6 +89,9 @@ int main(int argc, char** argv) {
     o.dataDir = env("DAW_BRIDGE_DATA", "bridge-data");
     o.port = std::stoi(env("DAW_BRIDGE_PORT", "47800"));
     o.fixedCode = env("DAW_BRIDGE_CODE");
+    // The Togeda window's origin and songs folder (tests: tests/song-folders-e2e.mjs).
+    o.appOrigin = env("DAW_BRIDGE_APP_ORIGIN");
+    o.songsDir = env("DAW_BRIDGE_SONGS");
     std::stringstream origins(env("DAW_BRIDGE_ORIGINS"));
     for (std::string item; std::getline(origins, item, ',');)
         if (!item.empty()) o.extraOrigins.push_back(item);

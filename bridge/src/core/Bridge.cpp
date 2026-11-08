@@ -132,6 +132,8 @@ struct Bridge::Session {
 
 Bridge::Bridge(BridgeOptions options, Platform platform)
     : options_(std::move(options)), platform_(std::move(platform)) {
+    if (!options_.songsDir.empty() && !options_.appOrigin.empty())
+        songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
     loadState();
     newCode();
 }
@@ -479,6 +481,10 @@ void Bridge::onClose(Connection::Ptr c) {
         streams_.erase(c->id);
     }
     sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
+    if (songConn_ == c->id) {
+        songConn_ = 0;
+        if (platform_.songFolder) platform_.songFolder("");
+    }
     if (midiOwner_ == c->id) {
         midiOwner_ = 0;
         for (const auto& [id, s] : sessions_)
@@ -585,6 +591,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
 
     if (handlePlaces(sp, t, msg)) return;
+    if (handleSongs(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
 
     const std::string track = str(msg, "track", 100);
@@ -821,6 +828,63 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
         return fail("unreadable", "Togeda Bridge can't read that file.");
     return send(s, {{"t", "file"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
            true;
+}
+
+// ---------- Songs in a folder (SongFolders.h) ----------
+
+bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}, {"req", req}});
+        return true;
+    };
+    // Only the Togeda window writes songs: never a browser, whatever it pairs as.
+    if (!songs_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
+        return fail("unsupported", "Only the Togeda app keeps songs in a folder.");
+    const std::string project = str(msg, "project", 100);
+    if (t == "songClose") {
+        if (songConn_ == s.conn->id) {
+            songConn_ = 0;
+            if (platform_.songFolder) platform_.songFolder("");
+        }
+        return true;
+    }
+    if (t == "songReveal") {
+        const fs::path dir = songs_->folder(project);
+        if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
+        return true;
+    }
+    if (t == "songOpen") {
+        std::string error;
+        const fs::path dir = songs_->open(project, str(msg, "name", 500), error);
+        if (dir.empty()) return fail("song-folder", error);
+        songConn_ = s.conn->id;
+        if (platform_.songFolder) platform_.songFolder(dir.string());
+        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)}}),
+               true;
+    }
+    SongFolders::Chunk c;
+    c.project = project;
+    c.kind = str(msg, "kind", 10);
+    c.hash = str(msg, "hash", 64);
+    c.name = str(msg, "name", 500);
+    const double offset = num(msg, "offset", -1), size = num(msg, "size", -1);
+    if (offset < 0 || size < 0 || offset > size || size > double(kMaxSongFile)) return fail("bad-request", "That piece doesn't fit the file.");
+    c.offset = uint64_t(offset);
+    c.size = uint64_t(size);
+    const auto data = msg.find("data");
+    if (data == msg.end() || !data->is_string() || data->get_ref<const std::string&>().size() > kSongChunk / 3 * 4 + 8 ||
+        !base64Decode(data->get<std::string>(), c.data))
+        return fail("bad-request", "That piece isn't readable.");
+    bool done = false, skipped = false;
+    std::string error;
+    if (!songs_->write(c, done, skipped, error)) return fail("song-folder", error);
+    json r = {{"t", "songWritten"}, {"req", req}, {"offset", c.offset + c.data.size()}};
+    if (done) r["done"] = true;
+    if (skipped) r["skipped"] = true;
+    return send(s, r), true;
 }
 
 // ---------- MIDI controllers ----------

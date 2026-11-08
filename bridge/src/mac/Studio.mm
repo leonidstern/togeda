@@ -4,7 +4,8 @@
 #import <WebKit/WebKit.h>
 
 // What the page may ask (web/src/app.ts): signIn, open, hello, checkUpdates,
-// installUpdate. Answers go back through window.togedaApp.reply, events
+// installUpdate. Songs in a folder go through Bridge's own socket instead
+// (core/SongFolders.h, web/src/arrange/songFolder.ts). Answers go back through window.togedaApp.reply, events
 // through window.togedaApp.event.
 
 namespace {
@@ -297,7 +298,13 @@ bool outsideScheme(NSURL* u) {
                  completionHandler:(void (^)(NSURL*))done {
     NSSavePanel* panel = [NSSavePanel savePanel];
     panel.nameFieldStringValue = name.length ? name : @"Togeda export";
-    panel.directoryURL = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+    // The song's Bounced Files when the window has its folder (core/SongFolders.h), else Downloads.
+    NSString* song = [_host studioSongFolder];
+    NSString* bounced = song ? [song stringByAppendingPathComponent:@"Bounced Files"] : nil;
+    BOOL dir = NO;
+    panel.directoryURL = bounced && [NSFileManager.defaultManager fileExistsAtPath:bounced isDirectory:&dir] && dir
+                             ? [NSURL fileURLWithPath:bounced]
+                             : [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
     [panel beginSheetModalForWindow:_window
                   completionHandler:^(NSModalResponse res) {
                     if (res != NSModalResponseOK || !panel.URL) return done(nil);

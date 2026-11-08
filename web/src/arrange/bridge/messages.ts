@@ -65,6 +65,13 @@ const message = z.discriminatedUnion("t", [
   }),
   // One chunk of a file in Places: base64 of at most 4 MB (kPlaceChunk).
   z.object({ t: z.literal("file"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
+  // The Togeda window's song folder (bridge core/SongFolders.h): where it is,
+  // the sounds already in it, and each written piece of a file.
+  z.object({
+    t: z.literal("song"), req: z.int(), project: id, folder: str,
+    have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
+  }),
+  z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
   z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
   // MIDI controllers (bridge core/Midi.h): the ports on this computer, whether
