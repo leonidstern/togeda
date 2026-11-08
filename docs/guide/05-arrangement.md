@@ -361,7 +361,7 @@ the second clip's start and just after the first clip's end, so it reaches
 only as far as those clips have more audio. Between two different sounds it
 is equal power. At a cut in one recording, where both sides are the same
 sound, it is equal gain, so the level stays even. To extend it past the edit,
-drag the square at the top of the second clip. **Remove Crossfades** in the
+drag the square at the top of the second clip. **Fades › Delete Fades** in the
 right-click menu (**Cmd+Option+Delete**) takes the crossfades off the
 selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.

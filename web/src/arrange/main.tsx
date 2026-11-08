@@ -3437,7 +3437,7 @@ canvasEl.addEventListener("contextmenu", (ev) => {
   const h = canvas.hit(scene, view(), x, y);
   if (REVIEW) { // a reviewer's page: comment or play here, nothing of the project's
     openMenu(ev.clientX, ev.clientY, [
-      { id: "review-comment-here", label: "Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
+      { id: "comment-here", label: "Add Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
       { id: "review-play-here", label: "Play from Here", run: () => { locate(Math.max(0, h.tick)); if (!engine.playing()) play(); } },
     ]);
     return;
@@ -5274,7 +5274,8 @@ commands.push(
   { id: "quantize-audio", label: "Quantize Audio…", group: "Edit", keys: [], run: () => openQuantize(), enabled: hasSel },
   { id: "fade-in", label: "Fade In to Insert Line", group: "Edit", keys: ["D"], run: () => fadeTo("in") },
   { id: "fade-out", label: "Fade Out from Insert Line", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
-  { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
+  // Pro Tools' Delete Fades: the fades and crossfades in the selection go.
+  { id: "remove-crossfade", label: "Delete Fades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
   // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
   { id: "clip-mute", label: "Mute or Unmute Clips", step: "Clip Mute", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
   { id: "clip-lock", label: "Lock or Unlock Clips", step: "Clip Lock", group: "Edit", keys: [], run: lockClips, enabled: hasSel },
@@ -5451,6 +5452,7 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "picture-window": { menuLabel: () => (pic.mode !== "hidden" && !!model.video() ? "Hide Picture Window" : "Show Picture Window") },
   "info-help": { menuLabel: () => (info.help() ? "Hide Info Bar Help" : "Show Info Bar Help") },
   "undo-history": { menuLabel: () => (panelOn("history", "undo") ? "Hide Undo History" : "Show Undo History") },
+  "split": { menuLabel: () => (st.range ? "Split at Selection" : "Split at Insert Line") },
   "clip-mute": { menuLabel: "Mute Clip", checked: () => allSelected((c) => !!c.mute) },
   "clip-lock": { menuLabel: "Lock Clip", checked: () => allSelected((c) => !!c.lock) },
   "fold": { menuLabel: () => (st.selectedTrack && st.takesShown.has(st.selectedTrack) ? "Hide Takes" : "Show Takes") },
@@ -5881,7 +5883,6 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
-  const ro = !canEdit();
   const takeItems: MenuEntry[] = [];
   if (row?.kind === "lane" && row.laneId) {
     const t = model.tracks().find((x) => x.id === row.trackId);
@@ -5889,7 +5890,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     if (t && lane) {
       const sel = st.laneSel?.track === t.id && st.laneSel.lane === lane.id;
       takeItems.push(
-        cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: ro, run: () => copyToMain(t.id, lane.id) }), "-");
+        cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: false, run: () => copyToMain(t.id, lane.id) }), "-");
       // Inside the take's selection its menu, and the selection stays: Delete takes that part of the take out.
       if (sel && h.tick >= st.laneSel!.s && h.tick < st.laneSel!.e) return [...takeItems, cmd("delete")];
     }
@@ -5897,74 +5898,89 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   const tick = snap(h.tick);
   const track = row?.kind === "track" ? row.trackId : null;
   const inRange = st.range && h.tick >= st.range.s && h.tick < st.range.e && !!track && st.range.tracks.includes(track);
+  const commenting = !!collab?.canComment();
+  const process = (more: MenuEntry[] = []): MenuEntry => ({ id: "process-menu", label: "Process", items: [
+    cmd("normalize"), cmd("reverse"), cmd("consolidate"), cmd("strip-silence"), cmd("quantize-audio"), cmd("process"), ...more,
+  ] });
+  const fades: MenuEntry = { id: "fades-menu", label: "Fades", items: [cmd("fades"), cmd("crossfade"), "-", cmd("remove-crossfade")] };
   if (h.clip && !inRange) { // inside a range the range's menu, and the range stays
     if (!st.selection.includes(h.clip.key)) select([h.clip.key]);
     const one = h.clip.editable ? h.clip.clipId : null;
     const c = one ? model.clipById(one) : undefined;
     const at = snap(h.tick);
+    // Pro Tools' clip menu: split and trim, the clipboard, gain, spot and processing, then the clip's name and look.
     return [
       ...takeItems,
-      cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
-      "-",
-      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), cmd("remove-crossfade"),
-      ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
-      { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
-      cmd("repeat"),
+      { id: "split-here", label: "Split Here", edit: true, disabled: !one, run: () => { if (one) splitKeep([one], at); } },
       { id: "trim", label: "Trim", items: [
-        { id: "trim-start-here", label: "Trim Start to Here", disabled: ro || !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
-        { id: "trim-end-here", label: "Trim End to Here", disabled: ro || !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
-        "-",
-        cmd("trim-start"), cmd("trim-end"),
+        { id: "trim-start-here", label: "Trim Start to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
+        { id: "trim-end-here", label: "Trim End to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
         "-",
         cmd("trim-prev"), cmd("trim-next"),
       ] },
+      fades,
       "-",
-      cmd("spot"), cmd("quantize-starts"), cmd("close-gaps"),
-      { id: "start-to-playhead", label: "Move Clip Start to Playhead", disabled: ro, run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.min(...sel.map((x) => x.span.s))); } },
-      { id: "end-to-playhead", label: "Move Clip End to Playhead", disabled: ro, run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.max(...sel.map((x) => x.span.s + model.lengthTicks(x)))); } },
-      cmd("spot-stamp", { disabled: ro || !selectedClips().some((x) => stampOf(x) !== null) }),
-      cmd("rename-clip", { disabled: ro || !one, run: () => { if (one) renameClip(one); } }),
-      { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
-      cmd("clip-mute", { label: selectedClips().length && selectedClips().every((x) => x.mute) ? "Unmute Clip" : "Mute Clip", disabled: ro }),
-      cmd("clip-lock", { label: selectedClips().length && selectedClips().every((x) => x.lock) ? "Unlock Clip" : "Lock Clip", disabled: ro }),
-      cmd("normalize", { disabled: ro || !c?.blob }),
-      clipColorMenu(c, ro),
-      cmd("reverse", { disabled: ro || !c?.blob }),
-      cmd("consolidate", { disabled: ro }),
-      cmd("process", { disabled: ro || !c?.blob }),
-      cmd("quantize-audio", { disabled: ro || !c?.blob }),
+      cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("repeat"), cmd("delete"),
       "-",
-      { id: "save-clip", label: "Save to Computer…", disabled: !c?.blob || !media.get(c.blob), run: () => { if (c) saveClip(c); } },
+      { id: "clip-gain", label: "Clip Gain", items: [
+        cmd("gain-up"), cmd("gain-down"),
+        "-",
+        { id: "reset-gain", label: "Reset Clip Gain", edit: true, disabled: !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
+      ] },
+      cmd("spot"),
+      process(),
       "-",
-      cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"),
+      cmd("rename-clip", { run: () => { if (one) renameClip(one); }, disabled: !one }),
+      clipColorMenu(c),
+      cmd("clip-mute"), cmd("clip-lock"),
+      "-",
+      { id: "comment-clip", label: "Add Comment to Clip", disabled: !commenting, run: () => collab?.openNewComment() },
     ];
   }
+  if (inRange) return [
+    ...takeItems,
+    { id: "comment-selection", label: "Add Comment to Selection", disabled: !commenting, run: () => collab?.openNewComment() },
+    { id: "loop-selection", label: "Loop Selection", run: loopSelection },
+    { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
+    "-",
+    cmd("split"), cmd("heal"), cmd("trim-sel"), fades, process([cmd("measure-loudness")]),
+    "-",
+    cmd("cut"), cmd("copy"), cmd("paste-fill"), cmd("duplicate"), cmd("repeat"), cmd("delete"),
+    "-",
+    cmd("insert-time"), cmd("delete-time"),
+    { id: "time-menu", label: "Time", items: [cmd("insert-time-here"), cmd("shuffle-delete"), "-", cmd("remove-gaps")] },
+  ];
   return [
     ...takeItems,
-    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("repeat"), cmd("paste-fill"), cmd("delete"), "-", cmd("split"), cmd("trim-sel"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), "-",
-      cmd("reverse"), cmd("consolidate"), cmd("quantize-audio"), cmd("normalize"), cmd("measure-loudness"), "-",
-      cmd("shuffle-delete"), cmd("delete-time"), cmd("insert-time-here"), cmd("insert-time"), cmd("remove-gaps"), "-",
-      cmd("play-sel"), cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
-    cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
-    cmd("select-all"), cmd("select-after"), cmd("restore-sel"), cmd("restore-sel-fwd"),
-    ...(inRange ? [] : [cmd("remove-gaps"), cmd("measure-loudness")]),
+    // Here, not at the insert line: no ⌘V beside it (that key pastes at the insert line).
+    { id: "paste-here", label: "Paste Here", edit: true, disabled: clipboard.length === 0, run: () => paste(tick, track ?? st.selectedTrack) },
+    { id: "import-here", label: "Import Audio…", edit: true, gesture: true, run: () => document.getElementById("import")?.click() },
+    "-",
+    ...(track ? [cmd("track-clips", { run: () => selectTrackClips(track) })] : []),
+    cmd("select-all"),
     "-",
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
-    { id: "section-here", label: "Add Section Here", disabled: ro, run: () => addSection(tick) },
+    { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(tick) },
+    { id: "comment-here", label: "Add Comment Here", disabled: !commenting, run: () => collab?.commentAt(tick) },
     "-",
-    cmd("new-track"), cmd("fit"), ...(waveZoom !== 1 ? [cmd("wave-reset")] : []),
-    "-",
-    cmd("shortcuts"),
+    cmd("new-track"),
   ];
 }
 
 /** Color for the selected clips: a track color, or back to the track's. */
-function clipColorMenu(c: Clip | undefined, ro: boolean): MenuEntry {
-  return { id: "clip-color", label: "Clip Color", items: [
-    { id: "clip-color-track", label: "Track Color", checked: c?.color === undefined, disabled: ro, run: () => colorClips(null) },
+function clipColorMenu(c: Clip | undefined): MenuEntry {
+  return { id: "clip-color", label: "Clip Color", items: colorItems("clip-color", c?.color, (i) => colorClips(i), "Track Color") };
+}
+/**
+ * The 12 colors as menu entries (clips, sections): each with its swatch, the one in use checked; `none` first
+ * names going back to no color of its own ("Track Color", "Gray").
+ */
+function colorItems(at: string, current: number | undefined, apply: (i: number | null) => void, none: string): MenuEntry[] {
+  return [
+    { id: `${at}-none`, label: none, checked: current === undefined, edit: true, run: () => apply(null) },
     "-",
-    ...TRACK.map((hex, i) => ({ id: `clip-color-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: c?.color === i, disabled: ro, run: () => colorClips(i) })),
-  ] };
+    ...TRACK.map((hex, i) => ({ id: `${at}-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: current === i, edit: true, run: () => apply(i) })),
+  ];
 }
 
 function rulerMenu(tick: number): MenuEntry[] {
@@ -7301,7 +7317,7 @@ const menuBar = (() => {
   const entries = (at: string, list: MenuEntry[]): AppMenuItem[] => list.map((e): AppMenuItem => {
     if (e === "-") return "-";
     if ("items" in e) return sub(`${at}:${e.id}`, e.label, entries(`${at}:${e.id}`, e.items));
-    return act(`${at}:${e.id}`, e.label, e.run, { enabled: !e.disabled, checked: e.checked, keys: e.keys });
+    return act(`${at}:${e.id}`, e.label, e.run, { enabled: !e.disabled && (!e.edit || ed()), checked: e.checked, keys: e.keys });
   });
   const ed = () => canEdit() && !REVIEW;
   /** The Audio menu in the info bar, at one of its sections. */
@@ -7375,7 +7391,8 @@ const menuBar = (() => {
       ] },
       { title: "Clip", items: [
         cmdItem("rename-clip"),
-        sub("clip:color", "Clip Color", entries("clip:color", (clipColorMenu(c0, !ed() || !c0) as { items: MenuEntry[] }).items)), "-",
+        sub("clip:color", "Clip Color", entries("clip:color", (clipColorMenu(c0) as { items: MenuEntry[] }).items
+          .map((e) => (e === "-" || "items" in e ? e : { ...e, disabled: !c0 })))), "-",
         cmdItem("clip-mute"), cmdItem("clip-lock"), "-",
         sub("clip:gain", "Clip Gain", [cmdItem("gain-up"), cmdItem("gain-down"),
           act("clip:reset-gain", "Reset Clip Gain", () => { if (ed()) undo.step("Reset Clip Gain", () => { for (const c of selectedClips()) if (c.gainDb) model.setClip(c.id, { gainDb: 0 }); }); },
