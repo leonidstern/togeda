@@ -269,15 +269,33 @@ void Bridge::makeCode() {
 }
 
 void Bridge::forgetPairings() {
-    pairings_.clear();
+    // Browsers only: the Togeda window stays paired (appPairing).
+    pairings_.erase(std::remove_if(pairings_.begin(), pairings_.end(),
+                                   [&](const Pairing& p) { return options_.appOrigin.empty() || p.origin != options_.appOrigin; }),
+                    pairings_.end());
     saveState();
-    for (auto& [id, s] : sessions_) s->conn->close();
+    for (auto& [id, s] : sessions_)
+        if (s->conn->origin != options_.appOrigin || options_.appOrigin.empty()) s->conn->close();
     if (platform_.changed) platform_.changed();
 }
 
+std::pair<std::string, std::string> Bridge::appPairing() {
+    if (options_.appOrigin.empty()) return {};
+    for (const auto& p : pairings_)
+        if (p.origin == options_.appOrigin) return {p.id, p.token};
+    Pairing p{randomHex(8), randomHex(32), options_.appOrigin, "Togeda window",
+              double(std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch()).count())};
+    pairings_.push_back(p);
+    saveState();
+    if (platform_.changed) platform_.changed();
+    return {p.id, p.token};
+}
+
 std::vector<Bridge::PairingInfo> Bridge::pairings() const {
-    std::vector<PairingInfo> out;
-    for (const auto& p : pairings_) out.push_back({p.id, p.name, p.origin, p.created});
+    std::vector<PairingInfo> out;  // browsers; the Togeda window isn't one
+    for (const auto& p : pairings_)
+        if (options_.appOrigin.empty() || p.origin != options_.appOrigin) out.push_back({p.id, p.name, p.origin, p.created});
     return out;
 }
 
@@ -342,7 +360,8 @@ bool Bridge::originAllowed(const std::string& origin) const {
     const auto in = [&](const std::vector<std::string>& list) {
         return std::find(list.begin(), list.end(), origin) != list.end();
     };
-    return in(kOrigins) || in(options_.extraOrigins) || (DAW_BRIDGE_BUILD_NUMBER == 0 && in(kDevOrigins));
+    return in(kOrigins) || in(options_.extraOrigins) || (!options_.appOrigin.empty() && origin == options_.appOrigin) ||
+           (DAW_BRIDGE_BUILD_NUMBER == 0 && in(kDevOrigins));
 }
 
 void Bridge::loadState() {
@@ -1229,7 +1248,8 @@ BridgeStatus Bridge::status() const {
     st.scanning = scanning_;
     st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
                                    [this](const PluginDesc& d) { return formatShown(d.format); }));
-    st.pairings = int(pairings_.size());
+    st.pairings = int(std::count_if(pairings_.begin(), pairings_.end(),
+                                    [&](const Pairing& p) { return p.origin != options_.appOrigin || options_.appOrigin.empty(); }));
     for (const auto& [name, err] : midiIn_)
         if (err.empty()) st.midiOpen.push_back(name);
     st.cpu = cpu_;

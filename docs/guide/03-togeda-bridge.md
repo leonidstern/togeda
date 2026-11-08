@@ -1,5 +1,11 @@
 # Togeda Bridge
 
+On a Mac, Togeda is also an app: open **Togeda** and it opens in its own
+window, with your plug-ins ready and no pairing code. It works without a
+browser and keeps working when the internet drops. See [Togeda on your
+Mac](#togeda-on-your-mac). Togeda Bridge is the part of that app that runs
+plug-ins, for its own window and for Togeda in your browser.
+
 Browsers can't load plug-ins. Togeda Bridge is a small free app for Mac and
 Windows that runs next to your browser and hosts the plug-ins you already
 own: **Audio Units** (Mac), **VST3** and **CLAP**. Their audio goes to and
@@ -17,8 +23,9 @@ Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
 | Mac | [Togeda-Bridge-macos.zip](https://bridge.togeda.app/Togeda-Bridge-macos.zip) | macOS 12 or later, Apple silicon or Intel |
 | Windows | [Togeda-Bridge-windows.zip](https://bridge.togeda.app/Togeda-Bridge-windows.zip) | Windows 10 (1903) or later, 64-bit |
 
-- **Mac:** unzip, move **Togeda Bridge** to Applications and open it. The app
-  is signed and notarized by Apple.
+- **Mac:** unzip, move **Togeda** to Applications and open it. The app is
+  signed and notarized by Apple. An older **Togeda Bridge** you already have
+  updates itself into **Togeda**.
 - **Windows:** unzip and run **Togeda Bridge.exe**. It is not code signed
   yet, so Windows SmartScreen asks first: choose **More info**, then **Run
   anyway**.
@@ -26,13 +33,37 @@ Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
 Until Togeda Bridge runs, Track View and the browser's Plug-ins section show
 a **Download Togeda Bridge** link for your system.
 
+## Togeda on your Mac
+
+Opening **Togeda** opens a Togeda window, with a Dock icon while it's open.
+Sign in with **Continue with Google**: Apple's sign-in sheet opens over the
+window, and after that the app stays signed in. Everything works as on
+studio.togeda.app, and:
+
+- **Plug-ins are ready at once.** The window is paired with Togeda Bridge by
+  itself; there is no code to type.
+- **No internet needed to keep working.** Your edits are saved on this Mac
+  first and go out to everyone when you're back online.
+- **New versions** download quietly. When one is ready the bar under the
+  toolbar says **New version is ready**; **Restart** saves everything and
+  opens Togeda again.
+- **Exports and Save to Computer** ask where to save the file.
+- **Links** you share still point to studio.togeda.app, so anyone can open
+  them in a browser.
+
+Close the window with **Cmd+W**; Togeda Bridge keeps running in the menu bar
+for your browser. Opened at login, Togeda starts in the menu bar only; click
+its Dock icon or choose **Open Togeda** from the menu-bar icon's menu to open
+the window.
+
 ## Where it lives
 
 Togeda Bridge runs in the background, like a sync app:
 
 - **Mac:** its icon is in the **menu bar**, at the top right of the screen.
   Click it to see the code or what's connected; right-click it for a menu.
-  It has no Dock icon, except while a plug-in window is open.
+  It has no Dock icon, except while the Togeda window or a plug-in window is
+  open.
 - **Windows:** its icon is in the **notification area** at the right of the
   taskbar. If you don't see it, click the **^** arrow; you can drag it out so
   it always shows. Click it to see the code or what's connected; right-click

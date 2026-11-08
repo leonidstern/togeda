@@ -34,6 +34,7 @@ import { whenAt } from "./browser";
 import { QUIET } from "./undo";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
+import { WEB_ORIGIN } from "../app";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { keyLabel, matches } from "./keys";
@@ -443,7 +444,7 @@ export async function mountCollab(h: CollabHooks) {
     /** Copies a link that opens the project at this comment. */
     async copyLink(id: string) {
       const link = linkToken(project);
-      const url = location.origin + projectUrl(project, { comment: id, ...(link ? { link } : {}) });
+      const url = WEB_ORIGIN + projectUrl(project, { comment: id, ...(link ? { link } : {}) });
       try {
         await navigator.clipboard.writeText(url);
         h.toast("Copied a link to this comment.");

@@ -63,6 +63,42 @@ compressors are already going. `web/scripts/prints-e2e.mjs` checks it all
 with the headless Bridge's test plug-ins (local only: CI's web job has no
 Bridge).
 
+## The Togeda window (Mac)
+
+The Mac app is **Togeda** (Leo 2026-11-08: one app, the window inside Bridge,
+on Apple's web view; Electron was turned down for its LGPL FFmpeg). It opens
+Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
+
+- `core/AppServer.cpp` serves `Contents/Resources/web` on
+  `http://127.0.0.1:47801` with `web/public/_headers`' isolation headers and
+  `_redirects`' pages, GET/HEAD only, Host checked. A loopback address, not a
+  custom URL scheme: WebKit gives a custom scheme no `SharedArrayBuffer`. The
+  fixed port keeps one origin, so the page's IndexedDB and OPFS stay put.
+  `tests/app-server-test.cpp` checks it (Linux CI).
+- The window's page is let in like the DAW's sites (`BridgeOptions::appOrigin`)
+  and paired once by Bridge itself (`Bridge::appPairing`, "Togeda window",
+  kept by Forget Paired Browsers); a user script puts the pairing where the page
+  keeps a browser's (`daw.bridge`), so the page never shows a code.
+- `web/src/app.ts` is the page's side: Google sign-in through
+  `ASWebAuthenticationSession` (PKCE, ends on `togeda://auth`), links to other
+  sites in the browser, the update bar's Restart (Sparkle's install), and the
+  page's flush before the window closes or the app quits. Shared links use
+  `WEB_ORIGIN` (studio.togeda.app), never the local address.
+- The services allow the origin (`ORIGINS` in deploy-staging.yml); Supabase
+  must list `togeda://auth` under Authentication → URL Configuration →
+  Redirect URLs.
+- `DAW_BRIDGE_WEB_DIR` (CMake and the app's environment) points at a web
+  build; `DAW_BRIDGE_STUDIO_PATH=/check` opens another page first;
+  `DAW_BRIDGE_STUDIO_SHOT=<png>` writes a picture of the page and a `.json` of
+  what it reports.
+
+```sh
+# The Mac app with the window: web build first (engine from staging)
+(cd web && node scripts/engine-from-staging.mjs && npx vite build --mode staging)
+cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
+cmake --build build --target DawBridge && open build/Togeda.app
+```
+
 ## Build
 
 ```sh

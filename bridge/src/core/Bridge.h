@@ -41,6 +41,9 @@ struct BridgeOptions {
     int port = 47800;
     std::vector<std::string> extraOrigins;  // DAW_BRIDGE_ORIGINS, for local dev and tests
     std::string fixedCode;                  // tests only
+    // The Togeda window's page (AppServer.h), let in like the DAW's own sites;
+    // "" when the app has no window.
+    std::string appOrigin;
 };
 
 struct BridgeStatus {
@@ -96,6 +99,10 @@ public:
     };
     std::vector<PairingInfo> pairings() const;
     void forgetPairing(const std::string& id);  // its open pages disconnect
+    // The Togeda window's own pairing, made the first time: the window hands it
+    // to its page, so the page needs no code (pairing stays the only trust step,
+    // and the window is ours). {id, token}; empty without an appOrigin.
+    std::pair<std::string, std::string> appPairing();
     // Plug-in windows float above other apps' windows (the browser's); saved, on by default.
     bool pluginWindowsInFront() const { return pluginWindowsInFront_; }
     void setPluginWindowsInFront(bool on);

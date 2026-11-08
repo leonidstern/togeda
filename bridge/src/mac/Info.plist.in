@@ -6,12 +6,16 @@
   <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
   <key>CFBundleIdentifier</key><string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Togeda Bridge</string>
-  <key>CFBundleDisplayName</key><string>Togeda Bridge</string>
+  <!-- One app (Leo 2026-11-08): Togeda, with Togeda Bridge inside. -->
+  <key>CFBundleName</key><string>Togeda</string>
+  <key>CFBundleDisplayName</key><string>Togeda</string>
+  <!-- Sparkle renames an installed "Togeda Bridge.app" to Togeda.app when it updates. -->
+  <key>SUNormalizeInstalledApplicationName</key><true/>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
   <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+  <key>NSMicrophoneUsageDescription</key><string>Togeda records voice notes for comments and feedback.</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>

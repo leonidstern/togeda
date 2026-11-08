@@ -148,6 +148,7 @@ add_library(daw_bridge_core STATIC
   src/core/Spectrum.cpp
   src/core/Cert.cpp
   src/core/Server.cpp
+  src/core/AppServer.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
   src/core/Panel.cpp
@@ -169,6 +170,10 @@ add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
 add_executable(panel-test tests/panel-test.cpp)
 target_link_libraries(panel-test PRIVATE daw_bridge_core)
+if(NOT WIN32)
+  add_executable(app-server-test tests/app-server-test.cpp)
+  target_link_libraries(app-server-test PRIVATE daw_bridge_core)
+endif()
 if(WIN32)
   target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)
 elseif(APPLE)
@@ -212,17 +217,26 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm
-    src/mac/MidiMac.mm src/mac/AppIcon.icns)
-  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement")
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+    src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
+  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement"
+    "-framework WebKit" "-framework AuthenticationServices")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
-    OUTPUT_NAME "Togeda Bridge"
+    OUTPUT_NAME "Togeda"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/Info.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
     MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
   add_dependencies(DawBridge DawBridgeHelper)
+  # The Togeda window's page (src/mac/Studio.h): the web build (web/dist), copied
+  # into Resources/web. Without it the app is Bridge alone, as before.
+  set(DAW_BRIDGE_WEB_DIR "" CACHE PATH "Togeda's web build (web/dist) for the Togeda window")
+  if(DAW_BRIDGE_WEB_DIR)
+    add_custom_command(TARGET DawBridge POST_BUILD
+      COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web"
+      COMMAND ditto "${DAW_BRIDGE_WEB_DIR}" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web")
+  endif()
   add_custom_command(TARGET DawBridge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
       "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app")
