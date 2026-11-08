@@ -9,7 +9,9 @@
 
 import { useSyncExternalStore } from "react";
 import * as z from "zod/mini";
-import { api, devUser, signedIn } from "../account";
+import { api, ApiError, devUser, signedIn, supabase } from "../account";
+import { getKept, putKept } from "../kept";
+import { sendOrKeep } from "../outbox";
 import { checked } from "../replies";
 import * as peer from "./peer";
 import { fxState, loadFxState, slotState, storeFxState } from "./fxstates";
@@ -44,12 +46,38 @@ export const presets = () => list;
 /** Whether the account's list has come (signed out: never). */
 export const presetsLoaded = () => loaded;
 
-/** Reads the person's presets once signed in. */
+// Presets work with no network (Leo 2026-11-08, plan item 11 pick 3): the
+// list, each body and each settings file read or saved here are kept on this
+// computer (../kept.ts, per account), saves and changes go up through the
+// outbox (../outbox.ts) with the id made here.
+
+/** Whose presets this page keeps: the signed-in account (or the dev user). */
+async function who(): Promise<string> {
+  const dev = devUser();
+  if (dev) return `dev:${dev}`;
+  const { data } = (await supabase()?.auth.getSession()) ?? { data: { session: null } };
+  return data.session?.user.id ?? "";
+}
+async function keepList() {
+  const w = await who();
+  if (w) await putKept(`presets:${w}`, list);
+}
+
+/** Reads the person's presets once signed in (offline: the ones kept here). */
 export async function loadPresets() {
   if (!devUser() && !(await signedIn())) return;
-  const r = checked(listReply, await api("/v1/presets", { schema: z.unknown() }), "/v1/presets");
-  loaded = true;
-  set(r.presets);
+  try {
+    const r = checked(listReply, await api("/v1/presets", { schema: z.unknown() }), "/v1/presets");
+    loaded = true;
+    set(r.presets);
+    void keepList();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) throw e;
+    const kept = await getKept<PresetEntry[]>(`presets:${await who()}`);
+    if (!kept) throw e;
+    loaded = true;
+    set(kept);
+  }
 }
 
 /** Plug-in presets for this plug-in in this format (settings don't load across formats), and how many in the others. */
@@ -61,10 +89,11 @@ export function presetsFor(p: { vendor: string; name: string; format: string }) 
 export const rackPresets = () => list.filter((e) => e.kind === "rack");
 
 async function body(id: string): Promise<PresetBody> {
-  const have = bodies.get(id);
-  if (have) return have;
+  const have = bodies.get(id) ?? (await getKept<PresetBody>(`preset:${id}`));
+  if (have) { bodies.set(id, have); return have; }
   const r = checked(oneReply, await api(`/v1/presets/${id}`, { schema: z.unknown() }), "/v1/presets/{id}");
   bodies.set(id, r.body);
+  void putKept(`preset:${id}`, r.body);
   return r.body;
 }
 
@@ -85,7 +114,8 @@ async function toAccount(b64: string): Promise<string> {
   const bytes = toBytes(b64);
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
   if (!uploaded.has(hash)) {
-    await api(`/v1/presets/states/${hash}`, { method: "PUT", bytes });
+    void putKept(`state:${hash}`, b64);
+    await sendOrKeep({ kind: "preset", method: "PUT", path: `/v1/presets/states/${hash}`, bytes, what: "Save a preset's plug-in settings" });
     uploaded.add(hash);
   }
   return hash;
@@ -95,7 +125,11 @@ async function toAccount(b64: string): Promise<string> {
 async function toProject(project: string, b: PresetBody) {
   await Promise.all(b.slots.map(async (s) => {
     if (!s.sh) return;
-    const b64 = fxState(s.sh) ?? toBase64(new Uint8Array(await api(`/v1/presets/states/${s.sh}`, { raw: true })));
+    let b64 = fxState(s.sh) ?? (await getKept<string>(`state:${s.sh}`));
+    if (!b64) {
+      b64 = toBase64(new Uint8Array(await api(`/v1/presets/states/${s.sh}`, { raw: true })));
+      void putKept(`state:${s.sh}`, b64);
+    }
     await storeFxState(project, b64); // once per project and hash
   }));
 }
@@ -141,12 +175,16 @@ export async function savePreset(h: PresetHost, trackId: string, unit: string, n
     kind, name: name.trim().slice(0, 64), plugin: kind === "plugin" ? pluginKey(first) : null,
     plugins: b.slots.map(({ name, vendor, format }) => ({ name, vendor, format })), body: b, colors,
   };
-  let id = over?.id ?? null;
-  if (id) await api(`/v1/presets/${id}`, { method: "PUT", body: req });
-  else id = checked(z.object({ id: z.string() }), await api("/v1/presets", { method: "POST", body: req, schema: z.unknown() }), "/v1/presets").id;
+  // The id is made here, so a preset saved with no network is used at once and goes up as it is.
+  const id = over?.id ?? crypto.randomUUID();
+  await sendOrKeep(over
+    ? { kind: "preset", method: "PUT", path: `/v1/presets/${id}`, body: req, what: `Save preset “${req.name}”` }
+    : { kind: "preset", method: "POST", path: "/v1/presets", body: { ...req, id }, what: `Save preset “${req.name}”` });
   bodies.set(id, b);
+  void putKept(`preset:${id}`, b);
   const saved: PresetEntry = { id, kind, name: req.name, plugin: req.plugin, plugins: req.plugins, colors: over ? over.colors : colors & 31, updatedAt: Date.now() };
   set([...list.filter((e) => e.id !== id), saved]);
+  void keepList();
   // view-only: saved to the account, but the project isn't mine to mark
   if (h.canEdit?.() ?? true) {
     h.model.setPresetRef(trackId, unit, { id, name: saved.name, by: h.user(), base: b });
@@ -213,14 +251,17 @@ export function copyUnit(h: PresetHost, from: Track, unit: string, to: string, i
 /** Puts a preset in the colored collections (a bit each), or takes it out. */
 export async function setPresetColors(e: PresetEntry, colors: number) {
   set(list.map((x) => (x.id === e.id ? { ...x, colors } : x)));
-  await api(`/v1/presets/${e.id}`, { method: "PATCH", body: { colors } });
+  void keepList();
+  await sendOrKeep({ kind: "preset", method: "PATCH", path: `/v1/presets/${e.id}`, body: { colors }, what: `Change the collections of “${e.name}”` });
 }
 export async function renamePreset(e: PresetEntry, name: string) {
   set(list.map((x) => (x.id === e.id ? { ...x, name: name.trim().slice(0, 64) } : x)));
-  await api(`/v1/presets/${e.id}`, { method: "PATCH", body: { name } });
+  void keepList();
+  await sendOrKeep({ kind: "preset", method: "PATCH", path: `/v1/presets/${e.id}`, body: { name }, what: `Rename preset “${e.name}”` });
 }
 export async function deletePreset(e: PresetEntry) {
   set(list.filter((x) => x.id !== e.id));
   bodies.delete(e.id);
-  await api(`/v1/presets/${e.id}`, { method: "DELETE" });
+  void keepList();
+  await sendOrKeep({ kind: "preset", method: "DELETE", path: `/v1/presets/${e.id}`, what: `Delete preset “${e.name}”` });
 }

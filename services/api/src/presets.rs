@@ -68,6 +68,10 @@ pub struct Preset {
     body: Value,
     #[serde(default)]
     colors: i16,
+    /// A preset saved with no network (web/src/outbox.ts): its own id, so the
+    /// page uses it at once and a retry makes no second one.
+    #[serde(default)]
+    id: Option<String>,
 }
 
 /// A bit for each of the five collections.
@@ -180,9 +184,13 @@ pub async fn create(
     if have >= PER_USER {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many presets"));
     }
-    let id: String = sqlx::query_scalar(
-        "insert into presets (\"user\", kind, name, plugin, plugins, body, colors)
-         values ($1::uuid, $2, $3, $4, $5, $6, $7) returning id::text",
+    if let Some(want) = &req.id {
+        check_id(want)?;
+    }
+    let made: Option<String> = sqlx::query_scalar(
+        "insert into presets (id, \"user\", kind, name, plugin, plugins, body, colors)
+         values (coalesce($8::uuid, gen_random_uuid()), $1::uuid, $2, $3, $4, $5, $6, $7)
+         on conflict (id) do nothing returning id::text",
     )
     .bind(&me)
     .bind(&req.kind)
@@ -191,8 +199,21 @@ pub async fn create(
     .bind(plugins)
     .bind(body)
     .bind(req.colors & COLORS)
-    .fetch_one(db)
+    .bind(&req.id)
+    .fetch_optional(db)
     .await?;
+    let id = match made {
+        Some(id) => id,
+        // Sent before and the answer got lost: the same person's preset is fine.
+        None => sqlx::query_scalar(
+            "select id::text from presets where id = $1::uuid and \"user\" = $2::uuid",
+        )
+        .bind(&req.id)
+        .bind(&me)
+        .fetch_optional(db)
+        .await?
+        .ok_or(ApiError(StatusCode::CONFLICT, "id taken"))?,
+    };
     Ok(Json(json!({ "id": id })))
 }
 

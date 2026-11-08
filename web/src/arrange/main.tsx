@@ -61,6 +61,7 @@ import { askConfirm, askForm, askText } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
+import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
 import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
@@ -5573,6 +5574,8 @@ setKeySet(keySet, false); // before the first paint, which ui.bump() can't start
 void accountKeySet().then((set) => { if (set && set !== keySet) { setKeySet(set); saveKeySet(set); } }).catch(() => {});
 void loadAccountCollections().catch(() => {});
 void loadPresets().catch((e) => console.warn("presets:", e));
+// What waited for the network and then was turned away says so once (../outbox.ts).
+onOutboxRefused(toast);
 
 // ---------- Keyboard ----------
 
@@ -7084,6 +7087,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
   scene: () => scene,
   rows: () => rows,
   collab: () => collab,
+  /** Tests: what waits for the network (../outbox.ts). */
+  outbox: { waiting, flushOutbox, sendOrKeep },
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
   /** Tests: scrolls a track's row into view, out from behind a pinned Main. */

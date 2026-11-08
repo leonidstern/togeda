@@ -29,6 +29,7 @@ import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account"
 import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } from "../../replies";
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
 import { addLocalProject, isLocalProject, localProjects, renameLocalProject } from "../../localProjects";
+import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../../outbox";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
 import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
@@ -863,6 +864,21 @@ function PreviewBar({ current }: { current: Item | null }) {
 type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: number | null; owner: string; role: string };
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
+/** The lists with the moves to and from Trash that wait for the network. */
+function withWaiting(l: ProjectLists | null): ProjectLists | null {
+  if (!l) return l;
+  const moves = new Map<string, boolean>();
+  for (const i of waiting("trash")) moves.set(i.path.split("/").pop()!, (i.body as { trashed: boolean }).trashed);
+  if (!moves.size) return l;
+  const all = [...l.mine, ...l.trash];
+  const inTrash = (p: ProjectRow) => moves.get(p.id) ?? l.trash.includes(p);
+  return {
+    mine: all.filter((p) => !inTrash(p)).map((p) => (moves.has(p.id) ? { ...p, trashedAt: null } : p)),
+    shared: l.shared,
+    trash: all.filter(inTrash).map((p) => (moves.has(p.id) && !l.trash.includes(p) ? { ...p, trashedAt: Date.now() } : p)),
+  };
+}
+
 /** Songs made on this computer that aren't on the server yet (../../localProjects.ts), as rows of My Projects. */
 const localRows = (mine: ProjectRow[]): ProjectRow[] => localProjects()
   .filter((p) => !mine.some((m) => m.id === p.id))
@@ -872,7 +888,11 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const { act, copy, canEdit } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
-  const [list, setList] = useState<ProjectLists | null>(cached);
+  const [raw, setList] = useState<ProjectLists | null>(cached);
+  const list = raw;
+  // A move to or from Trash that waits for the network shows at once (../../outbox.ts).
+  useSignal(outboxChanged);
+  useEffect(() => onOutboxSent((i) => { if (i.kind === "trash") void load(); }), []);
   const [pins, setPins] = useState<string[]>(localPins);
   useEffect(() => { void accountPins().then((p) => { if (p) { setPins(p); savePins(p); } }); }, []);
   const pin = (id: string, on: boolean) => { const next = on ? [id, ...pins.filter((x) => x !== id)] : pins.filter((x) => x !== id); setPins(next); savePins(next); };
@@ -913,6 +933,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
     await load();
   };
   const patch = (id: string, body: Record<string, unknown>) => api(`/v1/projects/${id}`, { method: "PATCH", body });
+  // Move to Trash and Restore work with no network too (../../outbox.ts, plan item 11 pick 2): the list moves the song at once.
+  const trash = (p: ProjectRow, on: boolean) => run(() => sendOrKeep({ kind: "trash", method: "PATCH", path: `/v1/projects/${p.id}`,
+    body: { trashed: on }, what: on ? `Move “${p.name}” to Trash` : `Restore “${p.name}”` }));
   const rename = (p: ProjectRow) => run(async () => {
     const name = (await askText({ title: "Rename Project", label: "Project name", value: p.name, ok: "Rename" }))?.trim();
     if (!name || name === p.name) return;
@@ -932,7 +955,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     ...(p.id === current && songFolderShown(p.id) ? [{ id: "b-show-in-finder", label: "Show in Finder", run: () => showSongInFinder(p.id) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
     ...(p.id === current || isLocalProject(p.id) ? [] : p.role === "owner"
-      ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]
+      ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void trash(p, true)() }]
       : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
   ];
   /** The album's songs with one moved by `by` places. */
@@ -951,7 +974,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     };
   const trashed = (p: ProjectRow): Item => ({
     key: `t:${p.id}`, title: p.name, sub: `Trashed ${ago(p.trashedAt ?? 0)}, kept for 30 days`, dim: true,
-    menu: [{ id: "b-restore-project", label: "Restore", run: () => void run(() => patch(p.id, { trashed: false }))() }],
+    menu: [{ id: "b-restore-project", label: "Restore", run: () => void trash(p, false)() }],
   });
   const byEdit = (rows: ProjectRow[]) => [...rows].sort((a, b) => b.editedAt - a.editedAt);
   const group = (name: string, rows: ProjectRow[], make: (p: ProjectRow) => Item): Item[] =>
@@ -1007,7 +1030,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     count: list ? list.mine.length + list.shared.length : 0,
     allowed,
     /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
-    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => (list ? [
+    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => { const list = withWaiting(raw); return list ? [
       ...albumItems(isOpen, toggle),
       // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
       ...group("Pinned", pins.flatMap((id) => [...list.mine, ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
@@ -1017,7 +1040,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
         { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },
         ...(trashOpen ? list.trash.map((p) => ({ ...trashed(p), indent: true })) : []),
       ] : []),
-    ] : []),
+    ] : []; },
     async create() {
       // Numbered, so new projects can be told apart in the list (I6).
       const names = new Set(list ? list.mine.map((p) => p.name) : []);

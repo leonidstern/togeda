@@ -374,6 +374,11 @@ follow, add one line here in the same PR.
   (`client_genesis`, no relay start). Plan item 9 needed nothing: songs have
   no schema migrations (schema 1, new fields are flat keys read with
   defaults, CD-14), so an offline song never waits for an upgrade.
+  Versions, Trash and presets work offline (plan item 11, Leo "1,2,3"): an
+  outbox of api calls sent when online (`web/src/outbox.ts`); a version saved
+  offline is the song as it was then (`vv`, `at`) and shows "Waiting to
+  upload"; presets are kept on the computer (`web/src/kept.ts`). Restoring an
+  old version offline was not taken (pick 4).
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). A native engine in Togeda Bridge
   (Mac playback first, behind a switch, browser engine stays the default) is

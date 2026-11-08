@@ -36,6 +36,7 @@ import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import { WEB_ORIGIN } from "../app";
 import { localProjects, localSync } from "../localProjects";
+import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../outbox";
 
 /** The project's name and role from the last time the api answered, for opening offline. */
 function keepInfo(project: string, name: string, role: string): void {
@@ -67,7 +68,7 @@ export type Thread = {
 };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export const LIKE = "👍";
-export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[] };
+export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: boolean };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
 
@@ -1061,19 +1062,35 @@ export async function mountCollab(h: CollabHooks) {
 
   async function loadVersions() {
     try {
-      c.versions = (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
-    } catch { c.versions = []; }
+      fetched = (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
+    } catch { /* offline: the last list, with what waits on top */ }
+    c.versions = [...waitingVersions(), ...fetched];
     h.changed();
   }
+  let fetched: Collab["versions"] = [];
+  /** Versions saved here that wait for the network (../outbox.ts), on top of History. */
+  const waitingVersions = (): Collab["versions"] => waiting("version", project).reverse().map((i) => {
+    const b = i.body as { name: string; at: number };
+    return { id: `waiting:${i.id}`, kind: "named", name: b.name, note: null, summary: "", at: b.at, authors: [], waiting: true };
+  });
+  const unwaiting = outboxChanged.subscribe(() => { c.versions = [...waitingVersions(), ...fetched]; h.changed(); });
+  const unsent = onOutboxSent((i) => { if (i.kind === "version" && i.project === project) void loadVersions(); });
+  life.signal.addEventListener("abort", () => { unsent(); unwaiting(); });
 
+  // Save Version marks the song exactly as it is here and now (its version
+  // vector and time), so it means the same when it goes up later with no
+  // network now (Leo 2026-11-08, plan item 11 pick 1).
   async function saveVersion() {
     const name = await askText({ title: "Save Version", label: "Version name", ok: "Save" });
     if (!name) return;
+    sync.doc.commit();
     await settle();
+    const vv = [...sync.doc.oplogVersion().encode()].map((x) => x.toString(16).padStart(2, "0")).join("");
     try {
-      await api(`/v1/projects/${project}/versions`, { method: "POST", body: { name, kind: "named" }, project });
-      h.toast(`Saved version “${name}”.`);
-    } catch (e) { console.warn(e); h.toast("Couldn't save the version. Check your connection and try again."); }
+      const now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
+        body: { name, kind: "named", id: crypto.randomUUID(), at: Date.now(), vv }, what: `Save version “${name}”` });
+      h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
+    } catch (e) { console.warn(e); h.toast("Couldn't save the version."); }
     await loadVersions();
   }
 

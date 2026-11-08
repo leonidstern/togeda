@@ -46,6 +46,12 @@ studio.togeda.app, and:
   itself; there is no code to type.
 - **No internet needed to keep working.** Your edits are saved on this Mac
   first and go out to everyone when you're back online.
+- **Save Version, Move to Trash and presets work offline too.** A version
+  saved with no internet shows **Waiting to upload** at the top of History
+  and keeps the song exactly as it was when you saved it; a song moved to
+  Trash moves at once; a preset you save loads straight away. They all go up
+  by themselves when you're back online. Restoring an old version still
+  needs the internet.
 - **New Project works offline too.** With no internet, a new song starts on
   this Mac ("Only on this computer" under its name and in Projects) and goes
   up to Togeda by itself when you're back online.

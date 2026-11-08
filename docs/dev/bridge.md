@@ -110,6 +110,15 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   doesn't make its own start. The name and role of songs opened offline come
   from the last visit (`daw.info.<id>`). `web/scripts/offline-project-e2e.mjs`
   (local-tests).
+- What waits for the network (`web/src/outbox.ts`): Save Version, Move to
+  Trash and Restore, and preset saves and changes are api calls kept in
+  IndexedDB in order and sent on `online`, every 30 s and at page start; each
+  can be sent twice safely (ids made in the page: `POST .../versions` with
+  `id`, `at` and the page's version vector `vv` in hex, which the api places
+  exactly and answers 409 "not here yet" until the server has those edits;
+  `POST /v1/presets` with `id`). Presets, their bodies and settings are kept
+  per account in `web/src/kept.ts` for loading offline.
+  `web/scripts/offline-history-e2e.mjs` (local-tests).
 - Newer Togeda without an app release (`src/mac/WebUpdate.mm`): every web
   build writes `/app-files.json` (every file with size and SHA-256, the build
   time; `web/vite.config.ts`). While online the app checks

@@ -543,9 +543,10 @@ function Versions({ c }: { c: Collab }) {
           <div key={v.id} className={cx(card, "version gap-1", v.kind)}>
             <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
-            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
+            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.waiting ? "Waiting to upload" : v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
             {v.note && <p className="my-0.5 text-text2">{v.note}</p>}
-            <div className="acts flex gap-1.5 justify-end">
+            {/* Saved here with no network (../../outbox.ts): Preview and Restore once it's up. */}
+            {!v.waiting && <div className="acts flex gap-1.5 justify-end">
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
               {c.canEditProject() && (
@@ -560,7 +561,7 @@ function Versions({ c }: { c: Collab }) {
                   </Popover>
                 </MenuTrigger>
               )}
-            </div>
+            </div>}
           </div>
         ))}
         {!list.length && <p className={cx(small, "my-3")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
