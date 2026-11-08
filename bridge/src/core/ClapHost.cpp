@@ -590,6 +590,18 @@ public:
     std::vector<std::string> hung() const override { return hung_; }
     void retrySkipped() override { retry_ = true; }
 
+    // The plug-in's file (RemoteHost.h).
+    std::string recipe(const std::string& id) override {
+        std::lock_guard<std::mutex> lock(pathsMutex_);
+        auto p = paths_.find(id);
+        return p == paths_.end() ? std::string() : p->second;
+    }
+    void learn(const std::string& id, const std::string& recipe) override {
+        if (recipe.empty()) return;
+        std::lock_guard<std::mutex> lock(pathsMutex_);
+        paths_[id] = recipe;
+    }
+
 private:
     // The standard folders (searched recursively), $CLAP_PATH, and the extra ones.
     std::vector<std::string> pluginPaths() {

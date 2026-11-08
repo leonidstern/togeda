@@ -22,6 +22,7 @@
 #include <sstream>
 
 #include "Bridge.h"
+#include "RemoteHost.h"
 #include "Scan.h"
 #ifdef DAW_BRIDGE_VST3
 #include "Vst3Host.h"
@@ -77,11 +78,62 @@ void post(std::function<void()> fn) {
 #endif
 }
 
+std::vector<std::string> dirsFrom(const char* var) {
+    std::vector<std::string> dirs;
+    std::stringstream ss(env(var));
+    for (std::string d; std::getline(ss, d, bridge::kPathListSeparator);)
+        if (!d.empty()) dirs.push_back(d);
+    return dirs;
+}
+
+// One format's host, here or in a plug-in helper (RemoteHost.h).
+std::unique_ptr<bridge::Host> makeHostFor(const std::string& format, const bridge::fs::path& dataDir) {
+    using namespace bridge;
+    (void)dataDir;
+#ifdef DAW_BRIDGE_AU
+    if (format == "AU") return makeAuHost();
+#endif
+#ifdef DAW_BRIDGE_VST3
+    if (format == "VST3") return makeVst3Host(dataDir, dirsFrom("DAW_BRIDGE_VST3_PATH"));
+#endif
+#ifdef DAW_BRIDGE_CLAP
+    if (format == "CLAP") return makeClapHost(dataDir, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
+#endif
+    if (format == "Test") return makeTestHost();
+    return nullptr;
+}
+
+// A plug-in helper's main loop: until the bridge closes its socket.
+void runHelperMain(const std::function<void(std::function<void()>)>& setQuit) {
+#ifdef DAW_BRIDGE_AU
+    setQuit([] { std::exit(0); });
+    dispatch_main();
+#else
+    setQuit([] {
+        gQuit = 1;
+        gCv.notify_all();
+    });
+    while (!gQuit) {
+        std::function<void()> fn;
+        {
+            std::unique_lock<std::mutex> lock(gMutex);
+            gCv.wait_for(lock, std::chrono::milliseconds(200), [] { return gQuit || !gQueue.empty(); });
+            if (gQueue.empty()) continue;
+            fn = std::move(gQueue.front());
+            gQueue.pop_front();
+        }
+        fn();
+    }
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     using namespace bridge;
     if (int rc = 0; runScanHelper(argc, argv, rc)) return rc;  // a scan helper (Scan.h)
+    // A plug-in helper (RemoteHost.h): plug-ins in their own process.
+    if (int rc = 0; runPluginHelper(argc, argv, rc, {makeHostFor, post, runHelperMain, {}})) return rc;
 #ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // plug-ins are made on this thread
 #endif
@@ -111,28 +163,23 @@ int main(int argc, char** argv) {
 #else
     const std::string formats = env("DAW_BRIDGE_FORMATS", "test");
 #endif
+    // Each format's plug-ins run in helper processes unless
+    // DAW_BRIDGE_PLUGIN_PROCESS=off (RemoteHost.h); this program is the helper,
+    // or DAW_BRIDGE_PLUGIN_HELPER (tests: the Mac app's Togeda Plug-ins).
+    const std::string pluginHelper = env("DAW_BRIDGE_PLUGIN_HELPER", helperPath().c_str());
+    const auto add = [&](const std::string& format) {
+        if (auto h = makeHostFor(format, o.dataDir)) b->addHost(makeRemoteHost(std::move(h), pluginHelper, o.dataDir));
+    };
 #ifdef DAW_BRIDGE_AU
-    if (formats.find("au") != std::string::npos) b->addHost(makeAuHost());
+    if (formats.find("au") != std::string::npos) add("AU");
 #endif
 #ifdef DAW_BRIDGE_VST3
-    if (formats.find("vst3") != std::string::npos) {
-        std::vector<std::string> dirs;
-        std::stringstream ss(env("DAW_BRIDGE_VST3_PATH"));
-        for (std::string d; std::getline(ss, d, kPathListSeparator);)
-            if (!d.empty()) dirs.push_back(d);
-        b->addHost(makeVst3Host(o.dataDir, dirs));
-    }
+    if (formats.find("vst3") != std::string::npos) add("VST3");
 #endif
 #ifdef DAW_BRIDGE_CLAP
-    if (formats.find("clap") != std::string::npos) {
-        std::vector<std::string> dirs;
-        std::stringstream ss(env("DAW_BRIDGE_CLAP_PATH"));
-        for (std::string d; std::getline(ss, d, kPathListSeparator);)
-            if (!d.empty()) dirs.push_back(d);
-        b->addHost(makeClapHost(o.dataDir, dirs, post));
-    }
+    if (formats.find("clap") != std::string::npos) add("CLAP");
 #endif
-    if (formats.find("test") != std::string::npos) b->addHost(makeTestHost());
+    if (formats.find("test") != std::string::npos) add("Test");
     if (env("DAW_BRIDGE_MIDI") == "test") b->setMidi(makeTestMidi());  // "Togeda Test Controller" (Midi.h)
     std::stringstream hide(env("DAW_BRIDGE_HIDE"));
     for (std::string f; std::getline(hide, f, ',');)

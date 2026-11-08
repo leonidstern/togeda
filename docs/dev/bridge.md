@@ -363,6 +363,56 @@ Sound gets the CPU before anything else (`core/AudioPriority.h`):
   | 16 tracks × 2 plug-ins, load 300 | 66–122 late I/O cycles, 1–2 overruns | — | 0 late, 0 overruns |
   | 32 tracks × 2 plug-ins, load 1500 | 0–3 dropouts, 65–122 late cycles, 1–25 overruns | 114–320 dropouts | 0 dropouts, 0 late, 0 overruns |
 
+### Plug-ins in their own process (Leo 2026-11-08, redesign rec 8)
+
+With the Togeda window, the native engine and the plug-ins in one app, a
+plug-in that crashes must not take the song with it. `core/RemoteHost.h`
+wraps each format's Host: listing and scanning stay as they were, but
+`create()` makes the plug-in in a helper process and hands the chain a
+`RemotePlugin` that stands in for it.
+
+- Helpers: on a Mac, `Contents/Helpers/Togeda Plug-ins.app`
+  (`src/mac/PluginHelper.mm`, an agent app: no Dock icon, but its plug-in
+  windows open, take the keyboard and follow Keep plug-in windows in front,
+  the `front` setting from `setPluginHelperSetting`). It's a second helper
+  because the scan helper is background-only and can't show windows. The
+  headless bridge is its own helper (`--plugins <format> <dataDir>`;
+  `DAW_BRIDGE_PLUGIN_HELPER` points it at another, e.g. the app's, for tests).
+  Windows: plug-ins stay in the bridge's process for now.
+- Grouping (`DAW_BRIDGE_PLUGIN_PROCESS`): `plugin` (default: one helper per
+  plug-in, all its instances in it, as Logic does), `instance`, `together`
+  (one for all) or `off` (in the bridge's process, as before). There's no
+  setting in the UI.
+- A helper needs to make a plug-in without scanning: `Host::recipe()` gives
+  one line (VST3: bundle, vendor, name; CLAP: the file) and the helper's
+  host `learn()`s it before `create()`. AU and Test make it from the id.
+- Audio: one shared-memory block per instance (both channels, the block's
+  time, the result). The chain thread writes the input, bumps a counter and
+  wakes the helper's thread for that instance (real time, `RealtimeThread`),
+  which processes in place and bumps the answer (`core/ShmWait.h`: a shared
+  futex on Linux, `__ulock_wait`/`__ulock_wake` on macOS; one syscall each
+  way). Everything else (parameters, state, presets, latency, editors) is
+  JSON over a socket pair (fd 3 in the helper).
+- A helper that dies closes its socket: every instance in it fails its next
+  blocks at once, so the chain stops the slot after `Slot::kFailsToStop`
+  blocks and plays it dry with its latency ("its process ended (the plug-in
+  crashed)"). One that doesn't answer a block for 2 s is killed the same
+  way. Reload makes a new instance in a new helper; the other helpers go on.
+- Cost (`tests/remote-host-test.cpp`, M3 Pro, two plug-ins, blocks of 128):
+  a round trip of 0.017 ms median, 0.072 ms worst, against 0.001 ms in
+  process; the same samples out as in. `native-load-bench` with
+  `NATIVE_BENCH_MODES=rt1,oop`, 16 tracks × 2 plug-ins, load 300, all 12
+  cores busy, 15 s: 0 dropouts, 0 late cycles, 0 overruns in both.
+- Tests: `remote-host-test` (no window or page: same samples, parameters,
+  state, presets, latency, a crashing helper, Reload) and `stopped-e2e.mjs`
+  (`DAW_BRIDGE_TEST_CRASH=n[:file]` makes a Test Delay abort its process
+  after n blocks: the slot stops, the bridge and the track go on in time,
+  Reload works).
+- Not yet: the helper's threads don't join the output device's workgroup
+  (they run in their own real-time interval); a plug-in window asking to
+  come in front over Togeda may be refused by macOS 14's cooperative
+  activation (it's still ordered front).
+
 ## Build
 
 ```sh

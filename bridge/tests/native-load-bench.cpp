@@ -16,6 +16,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +33,8 @@
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #include "Realtime.h"
+#include "RemoteHost.h"
+#include "Util.h"
 
 using namespace bridge;
 
@@ -97,10 +103,33 @@ int run(double seconds, int tracks, bool device) {
     }
     const std::string hash(64, 'a');
 
-    auto host = makeTestHost();
+    // NATIVE_BENCH_PROCESS=plugin|instance|together: the plug-ins in helper
+    // processes (core/RemoteHost.h), this program being the helper.
+    const char* oop = std::getenv("NATIVE_BENCH_PROCESS");
+    std::unique_ptr<Host> host = makeTestHost();
+    if (oop && std::string(oop) != "off") {
+        setPluginProcess(std::string(oop) == "instance" ? PluginProcess::PerInstance
+                         : std::string(oop) == "together" ? PluginProcess::Together
+                                                          : PluginProcess::PerPlugin);
+        host = makeRemoteHost(std::move(host), selfPath(), fs::temp_directory_path());
+    } else {
+        setPluginProcess(PluginProcess::Off);
+    }
     const auto make = [&](const std::string& id, float param) {
         std::shared_ptr<Plugin> got;
-        host->create(id, kRate, 4096, [&](std::unique_ptr<Plugin> p, std::string) { got = std::move(p); });
+        std::mutex m;
+        std::condition_variable cv;
+        bool done = false;
+        host->create(id, kRate, 4096, [&](std::unique_ptr<Plugin> p, std::string) {
+            std::lock_guard<std::mutex> lock(m);
+            got = std::move(p);
+            done = true;
+            cv.notify_all();
+        });
+        {
+            std::unique_lock<std::mutex> lock(m);
+            cv.wait_for(lock, std::chrono::seconds(10), [&] { return done; });
+        }
         auto slot = std::make_shared<Slot>();
         slot->key = id;
         slot->pluginId = id;
@@ -179,7 +208,40 @@ int run(double seconds, int tracks, bool device) {
 
 }  // namespace
 
+// The helper side (NATIVE_BENCH_PROCESS): plug-ins made here, a small main loop.
+std::mutex gM;
+std::condition_variable gCv;
+std::deque<std::function<void()>> gQ;
+bool gQuit = false;
+void post(std::function<void()> f) {
+    {
+        std::lock_guard<std::mutex> l(gM);
+        gQ.push_back(std::move(f));
+    }
+    gCv.notify_one();
+}
+void loop(const std::function<void(std::function<void()>)>& setQuit) {
+    setQuit([] {
+        std::lock_guard<std::mutex> l(gM);
+        gQuit = true;
+        gCv.notify_all();
+    });
+    for (;;) {
+        std::function<void()> f;
+        {
+            std::unique_lock<std::mutex> l(gM);
+            gCv.wait(l, [] { return gQuit || !gQ.empty(); });
+            if (gQ.empty()) return;
+            f = std::move(gQ.front());
+            gQ.pop_front();
+        }
+        f();
+    }
+}
+
 int main(int argc, char** argv) {
+    if (int rc = 0; runPluginHelper(argc, argv, rc, {[](const std::string&, const fs::path&) { return makeTestHost(); }, post, loop, {}}))
+        return rc;
     const double seconds = argc > 1 ? std::atof(argv[1]) : 15;
     const int tracks = argc > 2 ? std::atoi(argv[2]) : 16;
     if (argc > 3) setenv("DAW_BRIDGE_TEST_LOAD", argv[3], 1);
@@ -187,9 +249,26 @@ int main(int argc, char** argv) {
     const bool device = std::getenv("NATIVE_OUT_DEVICE") != nullptr;
     // RealtimeThread::enabled() is read once per process: each mode is its own run.
     if (!std::getenv("NATIVE_BENCH_CHILD")) {
-        for (const char* rt : {"0", "1"}) {
-            std::string cmd = std::string("NATIVE_BENCH_CHILD=1 DAW_BRIDGE_RT=") + rt + " \"" + argv[0] + "\" " +
-                              std::to_string(seconds) + " " + std::to_string(tracks);
+        // NATIVE_BENCH_MODES: which runs ("rt0,rt1" by default; "rt1,oop" compares plug-ins in and out of process).
+        const char* m = std::getenv("NATIVE_BENCH_MODES");
+        const std::string modes = m ? m : "rt0,rt1";
+        std::vector<std::string> list;
+        for (size_t a = 0; a <= modes.size();) {
+            const size_t b = std::min(modes.find(',', a), modes.size());
+            if (b > a) list.push_back(modes.substr(a, b - a));
+            a = b + 1;
+        }
+        for (const std::string& mode : list) {
+            const std::string env = mode == "rt0" ? "DAW_BRIDGE_RT=0 NATIVE_BENCH_PROCESS=off"
+                                    : mode == "rt1" ? "DAW_BRIDGE_RT=1 NATIVE_BENCH_PROCESS=off"
+                                    : mode == "oop" ? "DAW_BRIDGE_RT=1 NATIVE_BENCH_PROCESS=plugin"
+                                    : mode == "oop-instance" ? "DAW_BRIDGE_RT=1 NATIVE_BENCH_PROCESS=instance"
+                                                             : "";
+            if (env.empty()) continue;
+            std::printf("[%s]\n", mode.c_str());
+            std::fflush(stdout);
+            std::string cmd = "NATIVE_BENCH_CHILD=1 " + env + " \"" + argv[0] + "\" " + std::to_string(seconds) + " " +
+                              std::to_string(tracks);
             if (std::system(cmd.c_str()) != 0) return 1;
         }
         return 0;

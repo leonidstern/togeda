@@ -410,7 +410,7 @@ follow, add one line here in the same PR.
   take keys (the page keeps them); Edit's Undo/Cut/Copy/Paste/Select All go
   to Togeda unless a text field or a plug-in window has the keyboard.
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
-  recs 1-6; 8, plug-ins in their own process, is next): Togeda is a normal
+  recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
   Togeda Cmd+0); no Bridge menu; the menu bar icon only while a browser is
   paired or Settings › General asks; one Togeda Settings window (General,
@@ -418,7 +418,10 @@ follow, add one line here in the same PR.
   "<browser> wants to use Togeda's plug-ins" with Show Code when a browser
   asks; inside the window the page says "Plug-ins" (info bar "Plug-ins ·
   214", Audio menu Plug-ins section). On a Mac the app never says "Togeda
-  Bridge"; Windows keeps it.
+  Bridge"; Windows keeps it. Plug-ins run in their own process (rec 8,
+  `core/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper
+  per plug-in by default; a crash stops only that plug-in's card ("Stopped
+  working · Reload"), never the window or the song. Windows: in process.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
   "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback
