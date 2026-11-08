@@ -114,6 +114,7 @@ export class Engine {
     if (n) {
       this.mod?._daw_stop();
       n.loop(...this.loopNow);
+      n.mono(this.monoOn);
       this.sendSong();
     }
   }
@@ -828,14 +829,16 @@ export class Engine {
   /** Main's loudness while playing (LUFS; true peak in dBTP), -Infinity before there is any. reset: integrated and true peak start again. */
   loudness(reset = false): { momentary: number; shortTerm: number; integrated: number; truePeak: number } | null {
     const m = this.mod;
-    if (!m || this.native) return null; // the app's engine has no live loudness yet (phase 1)
+    if (this.native) return this.native.loudness(reset); // measured in the app's engine
+    if (!m) return null;
     if (!this.loudBuf) this.loudBuf = m._malloc(32);
     m._daw_loudness(this.loudBuf, reset ? 1 : 0);
     const v = m.HEAPF64.subarray(this.loudBuf >> 3, (this.loudBuf >> 3) + 4);
     return { momentary: v[0], shortTerm: v[1], integrated: v[2], truePeak: v[3] };
   }
   /** Main folded to mono, for me only (a mono check). */
-  setMono(on: boolean) { this.mod?._daw_set_mono(on ? 1 : 0); }
+  setMono(on: boolean) { this.monoOn = on; this.mod?._daw_set_mono(on ? 1 : 0); this.native?.mono(on); }
+  private monoOn = false;
   /** Peak since the last call, linear. null id is the master. */
   peak(trackId: string | null): number {
     if (!this.mod) return 0;

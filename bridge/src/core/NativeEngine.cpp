@@ -344,6 +344,7 @@ NativeEngine::State NativeEngine::take() {
     st.peaks.resize(std::size_t(n) + 1);
     for (int t = 0; t < n; ++t) st.peaks[std::size_t(t)] = peaks_[t].exchange(0.0f, std::memory_order_relaxed);
     st.peaks[std::size_t(n)] = peaks_[daw::kMaxTracks].exchange(0.0f, std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) st.loud[i] = loud_[i].load(std::memory_order_relaxed);
     std::lock_guard<std::mutex> l(mutex_);
     st.missing.swap(newlyMissing_);
     return st;
@@ -405,6 +406,18 @@ void NativeEngine::render(float* l, float* r, int frames) {
             player_.hold(s, outL, outR, B);  // fades out what played before the locate
             std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
         }
+        // Main's loudness, measured on the mix before Mono folds it (as arrange_main.cpp).
+        if (restart) loudness_.clear();
+        if (loudReset_.exchange(0, std::memory_order_relaxed)) loudness_.reset();
+        if (transport_.playing) {
+            loudness_.add(outL, outR, B);
+            loud_[0].store(loudness_.momentary(), std::memory_order_relaxed);
+            loud_[1].store(loudness_.shortTerm(), std::memory_order_relaxed);
+            loud_[2].store(loudness_.integrated(), std::memory_order_relaxed);
+            loud_[3].store(loudness_.truePeakDb(), std::memory_order_relaxed);
+        }
+        if (mono_.load(std::memory_order_relaxed))
+            for (int i = 0; i < B; ++i) outL[i] = outR[i] = 0.5f * (outL[i] + outR[i]);
         if (want >= B) {
             done += B;
         } else {

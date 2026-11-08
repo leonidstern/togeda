@@ -29,6 +29,9 @@ export interface NativeOut {
   position(): number;
   /** Peak since the last read, linear; -1 is Main. */
   peak(i: number): number;
+  /** Main's loudness while playing (as Engine.loudness); reset starts integrated and true peak again. */
+  loudness(reset: boolean): { momentary: number; shortTerm: number; integrated: number; truePeak: number };
+  mono(on: boolean): void;
 }
 
 function base64(b: Uint8Array): string {
@@ -87,6 +90,12 @@ export class BridgePlayback implements NativeOut {
       pos = this.loopStart + ((pos - this.loopEnd) % (this.loopEnd - this.loopStart));
     return pos;
   }
+  loudness(reset: boolean) {
+    if (reset) this.bridge.send({ t: "nativeLoudReset" });
+    const [momentary, shortTerm, integrated, truePeak] = this.bridge.nativeLoud;
+    return { momentary, shortTerm, integrated, truePeak };
+  }
+  mono(on: boolean) { this.bridge.send({ t: "nativeMono", on }); }
   peak(i: number): number {
     const k = i < 0 ? this.bridge.nativeMain : i;
     const p = this.bridge.nativePeaks[k] ?? 0;

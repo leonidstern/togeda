@@ -164,6 +164,31 @@ int main() {
                             std::to_string(2 * kTotal) + ")");
     const auto st = engine.take();
     expect(st.playing && st.position >= 100000 && st.position < 150000, "the playhead loops (at " + std::to_string(st.position) + ")");
+    // Main's loudness: the same meter on the same samples.
+    {
+        daw::LiveLoudness ref(kRate);
+        for (int at = 0; at < kTotal; at += 128) ref.add(wantL.data() + at, wantR.data() + at, 128);
+        char line[200];
+        std::snprintf(line, sizeof line, "Main's loudness is measured (integrated %.2f LUFS, short-term %.2f, true peak %.2f dBTP)",
+                      st.loud[2], st.loud[1], st.loud[3]);
+        expect(std::isfinite(st.loud[2]) && st.loud[2] == ref.integrated() && st.loud[1] == ref.shortTerm() &&
+                   st.loud[3] == ref.truePeakDb(), line);
+    }
+    // Mono folds Main for this person.
+    {
+        engine.setMono(true);
+        engine.play(20000);  // inside the first clip (the loop's end is silent: its file is missing)
+        std::vector<float> ml(512), mr(512);
+        engine.render(ml.data(), mr.data(), 512);  // what's left of a block rendered before, and the play's fade in
+        engine.render(ml.data(), mr.data(), 512);
+        bool same = true, sound = false;
+        for (int i = 0; i < 512; ++i) {
+            same = same && ml[std::size_t(i)] == mr[std::size_t(i)];
+            sound = sound || ml[std::size_t(i)] != 0;
+        }
+        expect(same && sound, std::string("Mono plays both sides the same") + (same ? "" : " (sides differ)") + (sound ? "" : " (silent)"));
+        engine.setMono(false);
+    }
     expect(st.peaks.size() == 2 && st.peaks[0] > 0 && st.peaks[1] > 0, "track and Main meters move");
 
     engine.stop();

@@ -183,8 +183,11 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   the chain exactly as in Browser. Native epochs are offset (`kEpochBase`) so
   they never equal the page's own on the same chain. `nativePlay` carries
   the tempo (`bpm`, `num`, `den`) the plug-ins see.
-- Limits: warped clips unwarped, no Session View clips, recording, picture
-  sound or live loudness. Not on Windows (CMake leaves it out there).
+- Main's live loudness (`daw::LiveLoudness`, before Mono as in
+  arrange_main.cpp) comes back as `nativeState.loud` (null for none yet);
+  `nativeLoudReset`, `nativeMono {on}`.
+- Limits: warped clips unwarped, no Session View clips, recording or
+  picture sound. Not on Windows (CMake leaves it out there).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track

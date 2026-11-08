@@ -22,6 +22,7 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
@@ -37,6 +38,7 @@
 #include "Chain.h"
 #include "Util.h"
 #include "daw/bridge.h"
+#include "daw/export.h"
 #include "daw/player.h"
 
 namespace bridge {
@@ -63,12 +65,19 @@ public:
     void setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links);
     // A fader (what 0), pan (1) or send to return r (2 + r) dragged on track i (-1 Main).
     void live(int i, int what, float v);
+    // Main folded to mono for this person (a mono check), after the loudness meter as in Browser.
+    void setMono(bool on) { mono_.store(on ? 1 : 0, std::memory_order_relaxed); }
+    // Integrated loudness and true peak start again.
+    void resetLoudness() { loudReset_.store(1, std::memory_order_relaxed); }
 
     struct State {
         bool playing = false;
         int64_t position = 0;
         std::vector<float> peaks;  // per track since the last take, then Main last
         std::vector<std::string> missing;  // files not in the song's folder (new since the last take)
+        // Main's loudness while playing (daw::LiveLoudness): momentary, short-term,
+        // integrated (LUFS) and true peak (dBTP); -inf before there is any.
+        double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     };
     State take();
 
@@ -153,6 +162,9 @@ private:
     std::atomic<int64_t> position_{0};
     std::atomic<float> peaks_[daw::kMaxTracks + 1] = {};
     std::atomic<int> tracks_{0};
+    daw::LiveLoudness loudness_{kRate};
+    std::atomic<double> loud_[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+    std::atomic<int> loudReset_{0}, mono_{0};
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;

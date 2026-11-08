@@ -926,6 +926,8 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         native_->live(int(num(msg, "i", -1)), int(num(msg, "what", 0)), float(num(msg, "v", 0)));
         return true;
     }
+    if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
+    if (t == "nativeLoudReset") return native_->resetLoudness(), true;
     return fail("unsupported", "Togeda Bridge doesn't know " + t + ".");
 }
 
@@ -962,7 +964,10 @@ void Bridge::flushNative() {
     // Quiet while stopped: one state when it stops, then only news.
     if (!st.playing && !nativePlayed_ && missing.empty()) return;
     nativePlayed_ = st.playing;
-    send(*it->second, {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks}, {"missing", missing}});
+    json loud = json::array();  // null for -inf (none yet)
+    for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
+    send(*it->second, {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
+                       {"missing", missing}, {"loud", loud}});
 }
 #endif
 
