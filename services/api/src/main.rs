@@ -236,6 +236,7 @@ async fn main() -> std::io::Result<()> {
             "/v1/projects/{id}/comment-reads",
             get(projects::comment_reads).put(projects::put_comment_reads),
         )
+        .route("/v1/projects/{id}/peers", get(projects::peers))
         .route(
             "/v1/projects/{id}/versions",
             get(projects::versions).post(projects::create_version),

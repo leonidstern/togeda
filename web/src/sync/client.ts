@@ -78,6 +78,14 @@ export interface SyncClient<P extends { colorIdx: number }> {
   flush(): Promise<void>;
   /** Nobody else has the project open (no one else's presence). */
   alone(): boolean;
+  /**
+   * Peers whose edits came in from a file (../arrange/songMerge.ts): sent
+   * up like this browser's other peers' edits from now on, never used as
+   * this tab's own.
+   */
+  adoptPeers(ids: string[]): Promise<void>;
+  /** This browser's own peers for this project (its tabs, now and before). */
+  ownPeers(): string[];
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
   auth(): Promise<Record<string, string>>;
   connect(): void;
@@ -622,6 +630,22 @@ export async function openProject<P extends { colorIdx: number }>(
       return t ? { ...h, Authorization: `Bearer ${t}` } : h;
     },
     connect,
+    async adoptPeers(ids: string[]) {
+      const add = ids.filter((p) => p !== me && /^\d+$/.test(p));
+      if (!add.length) return;
+      const tx = idb.transaction("kv", "readwrite"), kv = tx.objectStore("kv");
+      const nowPeers: string[] = (await req(kv.get("peers"))) ?? [];
+      const nowRetired: string[] = (await req(kv.get("retired"))) ?? [];
+      kv.put([...new Set([...nowPeers, ...add])], "peers");
+      kv.put([...new Set([...nowRetired, ...add])], "retired");
+      await done(tx);
+      peers = [...new Set([...peers, ...add])];
+      retired = [...new Set([...retired, ...add])];
+      for (const p of add) if (!sentTo.has(p)) sentTo.set(p, 0);
+      pushOwn();
+      changed();
+    },
+    ownPeers: () => [...new Set([...peers, me])],
     async close() {
       stale = true; // no reconnect
       life.abort();
@@ -683,6 +707,8 @@ export async function openSnapshot<P extends { colorIdx: number }>(
       return t ? { ...h, Authorization: `Bearer ${t}` } : h;
     },
     connect: () => {},
+    adoptPeers: async () => {},
+    ownPeers: () => [],
     close: async () => {},
   };
 }

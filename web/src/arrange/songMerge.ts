@@ -1,0 +1,130 @@
+// Bringing a .togeda's edits into a song this computer already has (Togeda
+// for Mac, Leo 2026-11-08 "do 1-4", item 4): a backup, or the same song
+// worked on another Mac or by someone with no network. Loro merges the
+// histories itself: the file's song and comments come in as edits this song
+// doesn't have yet, nothing on either side is lost, and edits made at the
+// same time settle as any two collaborators' do (collab-data CD rules).
+//
+// - Nothing new: the song just opens, "Already up to date".
+// - It asks first, in plain words: how many changes, by whom.
+// - Imported edits can't be one Undo step (Undo only takes this tab's own
+//   edits), so Togeda saves a version first, "Before bringing in <file>",
+//   and History > Versions goes back.
+// - The file's authors' peers are adopted (sync/client.ts adoptPeers): their
+//   edits go up like this browser's own other tabs' do.
+// - A song still only on this computer takes any file's edits: they go up
+//   with it at Share, as a song opened from a copied file does.
+// - An online song only takes edits whose authors the server already knows
+//   as this person (CD-55: a peer belongs to the first account that sent it,
+//   and the relay refuses another account's peers). Edits by someone else,
+//   or from a copy that never went online, can't go up from here: they
+//   would be refused, or pinned to this account for good and refuse their
+//   real author later. Those files open as a separate song instead.
+
+import { LoroDoc, type VersionVector } from "loro-crdt/web";
+import type { SyncClient } from "../sync/client";
+import type { SongParts } from "./songFile";
+
+/** What a file's history has that a doc doesn't: edits (ops) by peer. */
+export type NewEdits = { total: number; byPeer: Map<string, number> };
+
+const none = (): NewEdits => ({ total: 0, byPeer: new Map() });
+
+/** The changes in `file` (a Loro snapshot) that `have` doesn't include, counted by author peer. */
+export function newEdits(have: VersionVector, file: Uint8Array): NewEdits {
+  const f = new LoroDoc();
+  f.import(file);
+  const json = f.exportJsonUpdates(have, f.oplogVersion(), false);
+  const out = none();
+  // Loro joins a peer's back-to-back commits into one change, so edits are counted by op (a value set, a clip moved).
+  for (const ch of json.changes) {
+    const peer = String(ch.id).split("@")[1];
+    if (!peer) continue;
+    const n = Math.max(1, ch.ops.length);
+    out.byPeer.set(peer, (out.byPeer.get(peer) ?? 0) + n);
+    out.total += n;
+  }
+  return out;
+}
+
+/** Song and comments together. */
+export function bothNew(song: SyncClient<{ colorIdx: number }>, comments: SyncClient<{ colorIdx: number }> | null, parts: SongParts) {
+  const s = newEdits(song.doc.oplogVersion(), parts.song);
+  const c = comments && parts.comments ? newEdits(comments.doc.oplogVersion(), parts.comments) : none();
+  const peers = new Set([...s.byPeer.keys(), ...c.byPeer.keys()]);
+  return { song: s, comments: c, total: s.total + c.total, peers };
+}
+
+/** Whose a song's peers are (services/api `GET /v1/projects/{id}/peers`): this person's, someone else's (with a name), or nobody's yet (left out). */
+export type PeerOwners = Map<string, { mine: boolean; name: string }>;
+
+export type MergeHost = {
+  project: string;
+  /** Still only on this computer (../localProjects.ts): any file's edits go up with it at Share. */
+  local: boolean;
+  /** For an online song: who its peers belong to on the server. */
+  owners: (peers: string[]) => Promise<PeerOwners>;
+  song: SyncClient<{ colorIdx: number }>;
+  comments: SyncClient<{ colorIdx: number }> | null;
+  /** Save Version with a name (../arrange/collab.ts saveNamedVersion). */
+  saveVersion: (name: string) => Promise<void>;
+  /** Plug-in settings into this song (kept here, and up with it: ./fxstates.ts). */
+  storeSetting: (b64: string) => Promise<unknown>;
+  /** The file's sounds into this song (Audio Files beside it). */
+  importSounds: () => Promise<number>;
+  /** Opens the file as a separate song on this computer instead (./openFile.ts). */
+  openAsNew: () => Promise<void>;
+  ask: (o: { title: string; message: string; ok: string; cancel: string }) => Promise<boolean>;
+  say: (text: string) => void;
+};
+
+const list = (names: string[]) => names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
+
+/**
+ * Asks, then brings `parts` (a .togeda named `name`) into the open song. The
+ * answer: "merged", "same" (nothing new), "copy" (opened as a separate
+ * song), or "kept" (the person said no).
+ */
+export async function bringIn(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept"> {
+  const add = bothNew(h.song, h.comments, parts);
+  if (!add.total) { h.say(`“${name}” is already up to date.`); return "same"; }
+  const peers = [...add.peers];
+  const own = new Set(h.song.ownPeers());
+  let who = "";
+  if (!h.local) {
+    const owners = await h.owners(peers).catch(() => null);
+    if (!owners) { h.say(`Couldn't check “${name}” with Togeda. Try again when you're online.`); return "kept"; }
+    // Only this account's edits can go up from here (CD-55).
+    const theirs = peers.filter((p) => !(owners.get(p)?.mine || (!owners.has(p) && own.has(p))));
+    if (theirs.length) {
+      const names = [...new Set(theirs.map((p) => owners.get(p)?.name).filter((n): n is string => !!n))];
+      const by = names.length ? `${list(names)}'s` : "from a copy that never went online";
+      const copy = await h.ask({
+        title: `Open “${name}”`,
+        message: `This file has ${changes(add.total)} this song doesn't have, and some are ${by}. Only their own Togeda can send those to this song. Open the file as a separate song on this computer instead?`,
+        ok: "Open as New Song", cancel: "Open Without",
+      });
+      if (!copy) return "kept";
+      await h.openAsNew();
+      return "copy";
+    }
+    who = " by you";
+  }
+  const ok = await h.ask({
+    title: `Bring in “${name}”?`,
+    message: `This file has ${changes(add.total)} this song doesn't have${who}. Togeda saves a version first, so History › Versions can go back.`,
+    ok: "Bring In", cancel: "Open Without",
+  });
+  if (!ok) return "kept";
+  await h.saveVersion(`Before bringing in ${name}`);
+  h.song.doc.import(parts.song);
+  if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
+  // Their authors' edits go up with this browser's, never taken as this tab's own peer.
+  await h.song.adoptPeers([...add.song.byPeer.keys()]);
+  if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);
+  for (const b64 of parts.plugins.values()) await h.storeSetting(b64).catch(() => {});
+  const sounds = await h.importSounds().catch(() => 0);
+  h.say(`Brought in ${changes(add.total)} from “${name}”${sounds ? ` and ${sounds} sound${sounds === 1 ? "" : "s"}` : ""}.`);
+  return "merged";
+}

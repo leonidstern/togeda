@@ -70,7 +70,9 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { startSongFolder } from "./songFolder";
-import { runPendingOpen, takeOpens } from "./openFile";
+import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
+import { bringIn, type PeerOwners } from "./songMerge";
+import type { SongParts } from "./songFile";
 import { BridgePlayback } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
@@ -7096,7 +7098,24 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
   collab: () => collab,
   /** Tests: Share's Put Online for a song that's only here. */
   putOnline: () => putOnline(project),
-  /** Tests: what waits for the network (../outbox.ts). */
+  /** Tests: a .togeda's bytes brought into the open song as if opened from the Finder (./songMerge.ts); the window only. */
+  bringIn: async (bytes: Uint8Array, name: string) => {
+    const { readSongFile } = await import("./songFile");
+    const parts = await readSongFile(bytes);
+    return bringIn({
+      project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
+      saveVersion: async (n) => { await collab?.saveNamedVersion(n); },
+      storeSetting: (b64) => storeFxState(project, b64), importSounds: async () => 0,
+      openAsNew: async () => {}, ask: async () => true, say: toast,
+    }, parts, name);
+  },
+  /** Tests: the open song as a .togeda file (./songFile.ts). */
+  songFileBytes: async () => {
+    const { songFileBlob } = await import("./songFile");
+    const blob = songFileBlob({ project, name: projectName(), song: sync.doc.export({ mode: "snapshot" }), comments: collab?.commentsClient()?.doc.export({ mode: "snapshot" }) ?? null, plugins: new Map() });
+    return new Uint8Array(await blob.arrayBuffer());
+  },
+
   outbox: { waiting, flushOutbox, sendOrKeep },
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
@@ -7228,14 +7247,37 @@ if (inApp && isMac && !REVIEW && (() => { try { return localStorage.getItem(PLAY
   }, 500);
 }
 
+/** Whose this song's peers are on the server (./songMerge.ts: only this person's edits can go up from here). */
+async function peerOwners(peers: string[]): Promise<PeerOwners> {
+  const r = await api(`/v1/projects/${project}/peers?ids=${peers.join(",")}`, { project, raw: true });
+  const json = JSON.parse(new TextDecoder().decode(r)) as { peers: Record<string, { mine: boolean; name: string }> };
+  return new Map(Object.entries(json.peers));
+}
+
 // Song files opened from the Finder (./openFile.ts): the window opens them,
 // and a new song made from one gets its tracks or sounds once it's open.
 if (inApp && !REVIEW) {
+  // A .togeda of a song this computer has: its new edits brought in, after asking (./songMerge.ts).
+  const mergeFile = (song: SongParts, f: Offer) => bringIn({
+    project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
+    saveVersion: async (name) => { await collab?.saveNamedVersion(name); },
+    storeSetting: (b64) => storeFxState(project, b64),
+    importSounds: async () => {
+      let n = 0;
+      for (const name of f.audio) {
+        try { await media.importFile(new File([await bridge.openRead(f.token, name) as BlobPart], name)); n++; } catch { /* the rest still come */ }
+      }
+      return n;
+    },
+    openAsNew: () => openAsNewSong(song, f, (id) => location.assign(projectUrl(id))),
+    ask: (o) => askConfirm(o),
+    say: toast,
+  }, song, f.name);
   let opening = false;
   const take = async () => {
     if (opening || bridge.state !== "ready") return;
     opening = true;
-    try { await takeOpens(bridge, (id) => { if (id !== project) location.assign(projectUrl(id)); }, toast); } finally { opening = false; }
+    try { await takeOpens(bridge, project, (id) => { if (id !== project) location.assign(projectUrl(id)); }, toast, mergeFile); } finally { opening = false; }
   };
   bridge.onOpensWaiting = () => void take();
   let pendingRan = false;
@@ -7248,6 +7290,7 @@ if (inApp && !REVIEW) {
       void runPendingOpen(project, bridge, {
         importProject: importProjectFile,
         importAudio: (f) => media.importFile(f),
+        merge: mergeFile,
         say: toast,
       });
     }

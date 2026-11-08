@@ -70,8 +70,14 @@ studio.togeda.app, and:
   Projects, the open song's menu has **Show in Finder**. Renaming the song
   renames its folder.
 - **Open a song from the Finder.** Double-click a `.togeda`, drop it on the
-  Dock icon, or choose **File › Open…** (Cmd+O). A song this Mac has opens
-  as it is. One from another Mac or a backup opens as a new song on this Mac,
+  Dock icon, or choose **File › Open…** (Cmd+O). A song this Mac has opens,
+  and if the file has changes the song doesn't (a backup, or the same song
+  worked on another Mac), Togeda says how many and offers **Bring In**: it
+  saves a version first, so **History › Versions** goes back, then adds the
+  file's changes without losing any of yours. A song that's online only takes
+  your own changes from a file; a file with someone else's changes, or from a
+  copy that never went online, opens as a separate song instead. One from
+  another Mac or a backup that this Mac doesn't have opens as a new song on this Mac,
   with its history, comments, plug-in settings and the sounds in its Audio
   Files. A `.dawproject` from another DAW opens the same ways and comes in as
   a new song.

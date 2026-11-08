@@ -1299,3 +1299,50 @@ pub async fn unlock_restore(
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[derive(Deserialize)]
+pub struct PeersQuery {
+    #[serde(default)]
+    ids: String,
+}
+
+/// Who a song's peers belong to (CD-55: a peer is the first user who sent
+/// it), for bringing a .togeda's edits into an online song
+/// (web/src/arrange/songMerge.ts): only edits by the person's own peers can
+/// go up from their account. `ids` are Loro peer ids as decimal u64, comma
+/// separated (at most 200); peers nobody has sent yet are left out.
+pub async fn peers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Query(q): Query<PeersQuery>,
+) -> Result<Json<Value>> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    let ids: Vec<i64> = q
+        .ids
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .take(200)
+        .map(|s| s.trim().parse::<u64>().map(|v| v as i64))
+        .collect::<std::result::Result<_, _>>()
+        .map_err(|_| bad("bad ids"))?;
+    let rows: Vec<(i64, String, String)> = sqlx::query_as(&format!(
+        "select p.peer, p.\"user\"::text, {DISPLAY} from peers p join users u on u.id = p.\"user\"
+         where p.project = $1::uuid and p.peer = any($2)"
+    ))
+    .bind(&project)
+    .bind(&ids)
+    .fetch_all(state.db()?)
+    .await?;
+    let mut out = serde_json::Map::new();
+    for (peer, user, name) in rows {
+        out.insert(
+            (peer as u64).to_string(),
+            json!({ "mine": me.as_deref() == Some(user.as_str()), "name": name }),
+        );
+    }
+    Ok(Json(json!({ "peers": out })))
+}
