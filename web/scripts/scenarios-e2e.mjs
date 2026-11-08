@@ -13,13 +13,18 @@
 //        [BRIDGE_BIN=build-bridge/daw-bridge-headless] [MEDIA_URL=http://localhost:8787] [OUT=folder] [FIXTURES=folder] \
 //        node web/scripts/scenarios-e2e.mjs http://localhost:4173/ [LP-04 MX-08 ...]
 // Without BRIDGE_BIN the scenarios that need Togeda Bridge are skipped.
+//
+// In the Mac app: APP_DRIVER=1 TOGEDA_APP=…/Togeda.app (a local build; ./app/)
+// runs each scenario's person in the Togeda window, with real AppKit input,
+// and its collaborators in headless Chromium. The window's own Bridge (its
+// test plug-ins) stands in for BRIDGE_BIN for the person.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, inApp } from "./app/playwright.mjs";
 import { Result, sleep } from "./scenarios/lib.mjs";
 import { fixtures } from "./scenarios/fixtures.mjs";
 import { report } from "./scenarios/report.mjs";
@@ -55,7 +60,8 @@ const media = await fetch(MEDIA).then(() => true, () => false);
 // Comments and reviews need the api (with the dev sign-in).
 const API = process.env.API_URL ?? "http://localhost:8081";
 const apiUp = await fetch(`${API}/healthz`).then((x) => x.ok, () => false);
-const env = { app: APP, media, api: apiUp ? API : null, relay: `ws://localhost:${PORT}/v1`, browser, fix: FIX, out: OUT, bridge: BRIDGE_BIN ? { code: CODE } : null, contexts: [] };
+const env = { app: APP, media, api: apiUp ? API : null, relay: `ws://localhost:${PORT}/v1`, browser, fix: FIX, out: OUT, bridge: BRIDGE_BIN || inApp() ? { code: CODE } : null, contexts: [], inApp: inApp() };
+if (env.inApp) console.log("In the Togeda window (Mac app): the person in the app, collaborators in headless Chromium.");
 
 const results = [];
 const t0 = Date.now();

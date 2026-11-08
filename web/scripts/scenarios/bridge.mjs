@@ -17,6 +17,9 @@ async function trackView(page, id) {
 /** Pairs from a track's Track View (Connect, the code, Pair). */
 export async function pair(page, env, trackId) {
   await trackView(page, trackId);
+  // The Togeda window is paired with its own app already (no code): just wait for its plug-ins.
+  if (await page.evaluate(() => document.documentElement.classList.contains("in-app")))
+    return until(page, () => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length >= 2, null, 15000);
   await page.waitForSelector("[data-fx=connect]", { timeout: 10000 });
   await page.click("[data-fx=connect]");
   await until(page, () => __arrange.bridge.state === "pairing");

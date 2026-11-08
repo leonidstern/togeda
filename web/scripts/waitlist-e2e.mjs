@@ -10,7 +10,7 @@
 //   node web/scripts/waitlist-e2e.mjs http://localhost:4173/ [screenshot dir]
 
 import { spawn } from "node:child_process";
-import { chromium } from "playwright";
+import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
 
 const APP = process.argv[2];
 const SHOTS = process.argv[3];

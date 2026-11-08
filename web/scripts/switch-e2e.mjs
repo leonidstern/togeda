@@ -4,7 +4,7 @@
 // between the two. Uses the api and relay the app was built for (dev sign-in).
 // Usage: node web/scripts/switch-e2e.mjs http://localhost:4173/
 
-import { chromium } from "playwright";
+import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
 
 const APP = process.argv[2];
 const API = process.env.API_URL ?? "http://localhost:8081";
