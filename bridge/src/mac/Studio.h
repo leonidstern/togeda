@@ -50,7 +50,6 @@ extern TBStudioTest* gStudioTest;
 - (void)flushThen:(void (^)(void))done;
 // What quitting or an update's restart would cut off on the page ("An export", "Playback").
 - (void)busyThen:(void (^)(NSArray<NSString*>*))done;
-@property(readonly) NSWindow* window;
 // Runs one of the page's menu commands (its id from studioMenus).
 - (void)runCommand:(NSString*)commandId;
 // Loads the page again (a newer Togeda is being served).

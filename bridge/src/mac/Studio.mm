@@ -460,8 +460,6 @@ bool outsideScheme(NSURL* u) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ once(@[]); });
 }
 
-- (NSWindow*)window { return _window; }
-
 // window.open and target=_blank: the person's browser.
 - (WKWebView*)webView:(WKWebView*)w
     createWebViewWithConfiguration:(WKWebViewConfiguration*)c
