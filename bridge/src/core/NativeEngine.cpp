@@ -500,19 +500,48 @@ void NativeEngine::pager() {
         const int64_t ls = loopStart_.load(std::memory_order_relaxed), le = loopEnd_.load(std::memory_order_relaxed);
         // Play asked from elsewhere: there first.
         const int64_t from = playCmd_.load(std::memory_order_relaxed) == 1 ? playFrom_.load(std::memory_order_relaxed) : pos;
-        std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, from - daw::kPageFrames), from + kAhead}};
-        if (loop && le > ls && from < le && from + kAhead > le) windows.push_back({ls, ls + (from + kAhead - le)});
-        // Wanted pages, nearest first.
+        // Wanted pages, the ones heard first first: a page at a time across
+        // the files, so no track waits behind another's whole window, and the
+        // window shortened until it fits the pool with room to spare, as the
+        // page's streamer does (web/src/arrange/streamer.ts fitRuns). Without
+        // that, from about 32 files on the last files got no pages at all and
+        // their tracks played silent (Ardour benchmark 2026-11-09).
+        struct Run {
+            int64_t heard;
+            std::shared_ptr<Decoded> d;
+            int64_t first, last;
+        };
         std::vector<std::pair<std::shared_ptr<Decoded>, int64_t>> order;
-        want.clear();
-        for (const auto& [w0, w1] : windows)
-            for (const Use& u : uses) {
-                const int64_t a = std::max(w0, u.start), b = std::min(w1, u.start + u.length);
-                if (b <= a) continue;
-                const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
-                for (int64_t p = s0 >> daw::kPageShift; p <= ((s1 - 1) >> daw::kPageShift) && s1 > s0; ++p)
-                    if (want.insert({u.d.get(), p}).second) order.push_back({u.d, p});
+        const auto plan = [&](int64_t ahead) {
+            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, from - daw::kPageFrames), from + ahead}};
+            if (loop && le > ls && from < le && from + ahead > le) windows.push_back({ls, ls + (from + ahead - le)});
+            order.clear();
+            want.clear();
+            for (const auto& [w0, w1] : windows) {
+                std::vector<Run> runs;
+                for (const Use& u : uses) {
+                    const int64_t a = std::max(w0, u.start), b = std::min(w1, u.start + u.length);
+                    if (b <= a) continue;
+                    const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
+                    if (s1 > s0) runs.push_back({a, u.d, s0 >> daw::kPageShift, (s1 - 1) >> daw::kPageShift});
+                }
+                std::stable_sort(runs.begin(), runs.end(), [](const Run& x, const Run& y) { return x.heard < y.heard; });
+                for (bool more = true; more;) {
+                    more = false;
+                    for (Run& r : runs) {
+                        if (r.first > r.last) continue;
+                        if (want.insert({r.d.get(), r.first}).second) order.push_back({r.d, r.first});
+                        ++r.first;
+                        more = true;
+                    }
+                }
             }
+        };
+        plan(kAhead);
+        for (int64_t ahead = kAhead; order.size() > std::size_t(kWindowPages) && ahead > daw::kPageFrames;) {
+            ahead = std::max<int64_t>(daw::kPageFrames, int64_t(double(ahead) * std::min(0.9, double(kWindowPages) / double(order.size()))));
+            plan(ahead);
+        }
         bool did = false;
         for (const auto& [d, p] : order) {
             if (std::size_t(p) >= d->pages.size() || __atomic_load_n(&d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) continue;

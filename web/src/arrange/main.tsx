@@ -74,7 +74,7 @@ import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
 import { bringIn, type PeerOwners } from "./songMerge";
 import type { SongParts } from "./songFile";
-import { BridgePlayback } from "./native";
+import { BridgePlayback, BUFFER_SIZES } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, reloadWouldStop, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
@@ -1001,6 +1001,8 @@ const ctx: Ctx = {
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
     setPlaybackEngine: (which) => void setPlaybackEngine(which),
     playbackEngine: () => (inApp && isMac && !REVIEW ? (engine.nativeOn ? "native" : "browser") : null),
+    nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
+    setNativeBuffer: (frames) => setNativeBuffer(frames),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
@@ -1204,6 +1206,8 @@ function playheadTick(): number {
 }
 /** How long after the engine plays a sample it is heard: the output latency (Bluetooth 150-250 ms). */
 function heardLagMs(): number {
+  const o = engine.nativeOn ? bridge.nativeOutInfo : null;  // Native: the Mac output's buffer and its own latency
+  if (o && o.rate > 0) return (o.buffer / o.rate) * 1000 + o.deviceMs;
   const a = engine.audioStatus();
   return (a.baseMs ?? 0) + (a.outputMs ?? 0);
 }
@@ -2200,6 +2204,13 @@ setInterval(() => {
   if (heard) drops.add({ tick: heardTick(), cause: "output", n: heard });
   const slow = engine.takeDiskMisses();
   if (slow) drops.add({ tick: heardTick(), cause: "disk" }); // frames played silent this second: one dropout
+  // Native: what the app heard (the Mac's overloads, plug-ins back late, long files not read in time).
+  const nd = bridge.takeNativeDrops();
+  if (engine.nativeOn) {
+    if (nd.over) drops.add({ tick: heardTick(), cause: "output", n: nd.over });
+    if (nd.plugins) drops.add({ tick: heardTick(), cause: "plugins", n: nd.plugins });
+    if (nd.disk) drops.add({ tick: heardTick(), cause: "disk" });
+  }
   for (const l of linkDrops.take(bridge.linkStats)) drops.add({ tick: heardTick(), cause: "plugins", track: l.track, n: l.n, plugin: bridge.heaviest(l.track) });
   if (engine.prune(media, neededAudio)) invalidate();
 }, 1000);
@@ -7370,7 +7381,7 @@ const menuBar = (() => {
     const hasVideo = !!model.video();
     const picItems = picEdit.setupItems();
     const sections = model.sections().filter((s) => s.key !== "all" && s.key !== "start");
-    const pe = ctx.act.playbackEngine(), audio = ctx.audio();
+    const pe = ctx.act.playbackEngine(), audio = ctx.audio(), nout = ctx.act.nativeOut();
     const missing = missingPlugins(model, bridge) ?? [];
     return [
       { title: "File", items: [
@@ -7478,10 +7489,12 @@ const menuBar = (() => {
           act("audio:engine:browser", "Browser", () => void setPlaybackEngine("browser"), { checked: pe === "browser" }),
           act("audio:engine:native", "Native", () => void setPlaybackEngine("native"), { checked: pe === "native" }),
         ])] : []),
-        sub("audio:latency", "Latency", [
+        ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
+          act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max })))]
+        : [sub("audio:latency", "Latency", [
           act("audio:latency:low", "Low", () => ctx.act.setLatency("low"), { checked: audio.mode === "low", enabled: !audio.recording }),
           act("audio:latency:safe", "Safe", () => ctx.act.setLatency("safe"), { checked: audio.mode === "safe", enabled: !audio.recording }),
-        ]),
+        ])]),
         act("audio:settings", "Audio Settings…", () => audioAt("audio-status")), "-",
         cmdItem("mono"), cmdItem("bypass-all"), "-",
         act("audio:rescan", "Rescan Plug-ins", () => bridge.rescan(), { enabled: bridge.state === "ready" }),
@@ -7679,7 +7692,7 @@ const PLAYBACK_KEY = "togeda.playbackEngine";
 async function setPlaybackEngine(which: "browser" | "native") {
   if (which === "native") {
     if (!inApp || !isMac || REVIEW || engine.nativeOn) return;
-    if (!(await bridge.nativeOn(project))) return;
+    if (!(await bridge.nativeOn(project, nativeBuffer()))) return;
     engine.setNative(new BridgePlayback(bridge));
   } else {
     if (!engine.nativeOn) return;
@@ -7687,6 +7700,19 @@ async function setPlaybackEngine(which: "browser" | "native") {
     bridge.nativeOff();
   }
   try { localStorage.setItem(PLAYBACK_KEY, which); } catch { /* storage blocked: this visit only */ }
+  ui.bump();
+}
+// Buffer Size in Native (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): frames per cycle at the Mac's
+// output, 256 to start (5.3 ms), remembered on this Mac. The browser engine can't pick one (Web Audio): Low and Safe there.
+const BUFFER_KEY = "togeda.nativeBuffer";
+function nativeBuffer(): number {
+  try { const n = Number(localStorage.getItem(BUFFER_KEY)); if (BUFFER_SIZES.includes(n)) return n; } catch { /* storage blocked */ }
+  return 256;
+}
+function setNativeBuffer(frames: number) {
+  if (!BUFFER_SIZES.includes(frames)) return;
+  try { localStorage.setItem(BUFFER_KEY, String(frames)); } catch { /* storage blocked: this visit only */ }
+  if (engine.nativeOn) bridge.nativeBuffer(frames);
   ui.bump();
 }
 bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this project isn't" : `${hashes.length} files of this project aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);

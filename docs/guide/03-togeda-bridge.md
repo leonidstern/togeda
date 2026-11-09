@@ -127,8 +127,8 @@ them:
   **Position**.
 - **Transport:** play, go to, sections (Go to Section lists them by name),
   comments, cut marks and Loop Playback.
-- **Audio:** Playback Engine, Latency, Mono, Bypass All Plug-ins, Rescan
-  Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
+- **Audio:** Playback Engine, Latency (Buffer Size in Native), Mono, Bypass
+  All Plug-ins, Rescan Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
 - **Window:** Togeda (**Cmd+0**), Picture Window and Keep Plug-in Windows in
   Front.
 - **Help:** Togeda Guide, Keyboard Shortcuts and Send Feedback….

@@ -7,6 +7,8 @@ import * as z from "zod/mini";
 
 /** JSON has no NaN: the bridge's JSON library writes a plug-in's NaN as null. */
 const num = z.pipe(z.nullable(z.number()), z.transform((v) => v ?? 0));
+/** The Mac output in Native (bridge core/NativeOut.h Info). */
+const nativeOut = z.object({ buffer: z.int(), min: z.int(), max: z.int(), rate: num, deviceMs: num, device: z.string().check(z.maxLength(300)) });
 const str = z.string().check(z.maxLength(10_000));
 const id = z.string().check(z.maxLength(200));
 
@@ -86,13 +88,19 @@ const message = z.discriminatedUnion("t", [
   // The native engine (bridge core/NativeEngine.h): Native on or off, and
   // 20 times a second while it plays: the playhead, peaks (tracks, then Main),
   // files not in the song's folder (said once each).
-  z.object({ t: z.literal("native"), on: z.boolean(), rate: z.int() }),
+  // out: the Mac output's Buffer Size (frames per cycle, in the device's
+  // frames), the range it allows, its rate, its own latency past the buffer
+  // and its name (Leo 2026-11-09); nativeOut again when it changes.
+  z.object({ t: z.literal("native"), on: z.boolean(), rate: z.int(), out: z.optional(nativeOut) }),
+  z.object({ t: z.literal("nativeOut"), out: nativeOut }),
   z.object({
     t: z.literal("nativeState"), playing: z.boolean(), pos: num,
     peaks: z.array(num).check(z.maxLength(257)),
     missing: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(4096)),
     // Main's loudness: momentary, short-term, integrated (LUFS), true peak (dBTP); null before there is any.
     loud: z.optional(z.array(z.nullable(num)).check(z.maxLength(4))),
+    // Dropouts since the last state, while playing: the Mac's overloads, plug-in blocks back late, frames not read from disk in time.
+    drops: z.optional(z.object({ over: num, plugins: num, disk: num })),
   }),
   z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
@@ -108,6 +116,7 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("midiSent"), port: str, d: midiBytes }),
 ]);
 export type BridgeMessage = z.infer<typeof message>;
+export type NativeOutInfo = z.infer<typeof nativeOut>;
 
 const warned = new Set<string>();
 /** The message, or null when it isn't one the page knows how to handle. */

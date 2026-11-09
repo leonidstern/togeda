@@ -511,6 +511,22 @@ Togeda says so. It's there within a minute.
 - The picture's guide audio plays like any other track.
 - Recording needs Browser for now.
 
+**Dial in your latency.** In Native, **Buffer Size** takes the place of Low
+and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
+**Audio › Buffer Size** on the Mac's menu bar: 64, 128, 256 (to start), 512,
+1024 or 2048 samples.
+
+- A smaller buffer answers sooner: Play, faders, plug-in knobs and MIDI
+  controllers.
+- A larger one leaves more room for plug-ins. Pick it if you hear clicks.
+- Sizes your output can't use are greyed out. Bluetooth headphones often
+  start at 1024.
+- Togeda remembers your size on this Mac.
+
+The Audio menu shows the latency it makes, the output device, and the
+dropouts the app heard while playing: the Mac running out of time, plug-ins
+coming back late, and long files not read in time.
+
 ### Long files play from disk
 
 **Hour-long takes play as easily as loops.** A file longer than 30 seconds

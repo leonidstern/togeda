@@ -162,7 +162,8 @@ private:
     // ---- Long files from disk ----
     static constexpr int64_t kDiskFrames = 30LL * kRate;  // 30 s and longer, as the page
     static constexpr int kSlots = 768;                    // pages in the pool: 96 MB
-    static constexpr int64_t kAhead = 8LL * kRate;        // read this far past the playhead
+    static constexpr int64_t kAhead = 8LL * kRate;        // read this far past the playhead, less with many files:
+    static constexpr int kWindowPages = kSlots * 6 / 10;  // the most pages the window asks for (room for cues and pages just played)
     struct SlotUse {
         std::shared_ptr<Decoded> d;  // keeps it alive while its page is in the slot
         int64_t page = -1;

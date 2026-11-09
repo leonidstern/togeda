@@ -218,11 +218,26 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   isn't in the folder plays silent and is reported once; Play looks again.
 - `core/NativeOut.h`: the Mac output, or a real-time null clock
   (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
-- Messages (only from the window's own connection): `nativeOn {project}`,
-  `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
+- Messages (only from the window's own connection): `nativeOn {project, buffer}`,
+  `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
-  back `native {on, rate}` and, 20 times a second while it plays,
-  `nativeState {playing, pos, peaks, missing}`.
+  back `native {on, rate, out}` and, 20 times a second while it plays,
+  `nativeState {playing, pos, peaks, missing, drops}`.
+- Buffer Size (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): the
+  page asks for 64 to 2048 frames (256 to start, remembered per Mac in
+  `togeda.nativeBuffer`); `NativeOut::setBuffer` sets
+  `kAudioDevicePropertyBufferFrameSize` on the output unit within the
+  device's `BufferFrameSizeRange`, fading out and back in over 128 frames
+  while it runs, and again when another output is picked in System Settings
+  (the unit's `CurrentDevice` changes). `out` says `{buffer, min, max, rate,
+  deviceMs, device}`: deviceMs is the device's latency, safety offset and
+  stream latency, so the page's heard playhead (`heardLagMs`) lines up with
+  Native's output. `drops {over, plugins, disk}` are the dropouts since the
+  last state while playing: `kAudioDeviceProcessorOverload`s, plug-in blocks
+  back late, frames of long files not read in time; the Audio menu lists
+  them with the page's own. The engine still mixes in 128-frame blocks, so
+  at 64 every other cycle does the work; 32 isn't offered until Native
+  records. No automatic step up (Leo didn't pick it).
 - The page (`web/src/arrange/native.ts`): `Engine.setNative` keeps writing
   snapshots and hands them over (when they change) with its source table;
   transport, fader drags and meters go to the app; the Wasm engine stays
@@ -260,7 +275,12 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   float32 at 48 kHz, kept for next time) and paged by a pager thread into a
   96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
   of the playhead (and the loop's start when it wraps inside that); late
-  pages fade (`pageFades`). Pages of files no song uses go back to the pool.
+  pages fade (`pageFades`). As in the page's streamer, pages are read a page
+  at a time across files, heard first first, and with many files the window
+  shortens until it asks for at most 60% of the pool (`kWindowPages`: 8 s
+  for up to ~18 stereo files, about 0.6 s at 256); before that, from about
+  32 files the last ones got no pages and played silent (Ardour benchmark
+  2026-11-09). Pages of files no song uses go back to the pool.
   The cache folder is kept under 4 GB (`setCacheLimit`, `trimCache` after
   each new copy and at start): least recently used copies go first (a copy's
   time is when it was last decoded or opened), never one a song here uses;

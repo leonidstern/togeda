@@ -17,6 +17,8 @@ import type { BridgeClient } from "./bridge/client";
 import type { RenderSpec } from "./warp";
 
 const RATE = 48000;
+/** Buffer Size in Native (Leo 2026-11-09): what the Audio menu offers, in samples; the output may allow fewer. */
+export const BUFFER_SIZES = [64, 128, 256, 512, 1024, 2048];
 
 export interface NativeOut {
   /** sources: [engine source id, sha256 or render key]; renders: how each render key is made from its file. */

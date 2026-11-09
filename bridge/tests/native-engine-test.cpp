@@ -5,6 +5,7 @@
 // same snapshot. Every sample must be the same, and a file that isn't there
 // plays silent and is reported.
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include "Host.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
+#include "daw/player.h"
 #include "daw/snapshot_io.h"
 
 using namespace bridge;
@@ -436,6 +438,70 @@ int main() {
         disk.setCacheLimit(1);
         expect(!fs::exists(old2, ec) && fs::is_regular_file(cache / (kLongHash + ".f32"), ec),
                "a copy a song here uses never goes, whatever the cap");
+    }
+
+    // ---- Many tracks from disk at once (Ardour benchmark 2026-11-09): 40 tracks
+    // each play a different part of one long file, more than the pool holds 8 s
+    // of. The pager reads a page at a time across the tracks and shortens its
+    // window to fit, so no track goes silent (before, the last tracks got no
+    // pages at all). Mono at 8 kHz keeps the file small; paced in real time.
+    {
+        constexpr int kSrcRate = 8000, kSecs = 300, kTracks = 40;
+        std::vector<int16_t> mp(std::size_t(kSecs) * kSrcRate);
+        for (std::size_t i = 0; i < mp.size(); ++i) mp[i] = int16_t(std::lround(9000 * std::sin(2 * 3.14159265358979323846 * 210 * double(i) / kSrcRate)));
+        const fs::path manyFile = dir / "many.wav";
+        {
+            Bytes w;
+            const uint32_t bytes = uint32_t(mp.size() * 2);
+            w.b = {'R', 'I', 'F', 'F'};
+            w.put(uint32_t(36 + bytes));
+            for (char c : std::string("WAVEfmt ")) w.put(c);
+            w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(1)), w.put(uint32_t(kSrcRate)), w.put(uint32_t(kSrcRate * 2));
+            w.put(uint16_t(2)), w.put(uint16_t(16));
+            for (char c : std::string("data")) w.put(c);
+            w.put(bytes);
+            const auto* p = reinterpret_cast<const uint8_t*>(mp.data());
+            w.b.insert(w.b.end(), p, p + bytes);
+            writeFile(manyFile, std::string(w.b.begin(), w.b.end()));
+        }
+        Bytes s;
+        s.b = {'E', 'S', 'N', '1'};
+        s.put(uint16_t(1)), s.put(uint16_t(0));
+        Bytes f;
+        f.put(uint32_t(kTracks)), f.put(uint32_t(kTracks));
+        record(s, 1, f);
+        for (int k = 0; k < kTracks; ++k) {
+            f = {};
+            f.put(uint32_t(k)), f.put(0.02f), f.put(0.0f), f.put(uint8_t(0)), f.put(uint8_t(0)), f.put(int32_t(-1));
+            record(s, 2, f);
+        }
+        f = {};
+        f.put(1.0f);
+        record(s, 8, f);
+        for (int k = 0; k < kTracks; ++k) {  // track k plays the file from 7 s * k
+            f = {};
+            f.put(int32_t(k)), f.put(0.0), f.put(30.0 * kRate), f.put(int32_t(0)), f.put(7.0 * kRate * k), f.put(int32_t(-1));
+            f.put(1.0f), f.put(int32_t(0)), f.put(int32_t(0)), f.put(2.0f), f.put(0.0f), f.put(double(k));
+            f.put(int32_t(-1)), f.put(uint8_t(0)), f.put(int32_t(-1)), f.put(0.0);
+            record(s, 11, f);
+        }
+        const std::string kManyHash(64, 'd');
+        NativeEngine many(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kManyHash ? manyFile : fs::path(); }),
+                          dir / "cache");
+        many.setSong(s.b, {{0, kManyHash}});
+        for (int i = 0; i < 2000 && many.held() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        many.play(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));  // the cue, as Play waits for its first pages
+        (void)daw::Player::takeDiskMisses();
+        auto due = std::chrono::steady_clock::now();
+        for (int at = 0; at < 3 * kRate; at += 128) {
+            float l[128], r[128];
+            many.render(l, r, 128);
+            due += std::chrono::microseconds(128 * 1000000 / kRate);
+            std::this_thread::sleep_until(due);
+        }
+        const uint32_t misses = daw::Player::takeDiskMisses();
+        expect(misses == 0, "40 tracks from disk at once: no track goes silent (" + std::to_string(misses) + " frames missed)");
     }
 
     // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)

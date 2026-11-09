@@ -854,12 +854,17 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 // The Togeda window's Playback Engine switch (Mac, phase 1): the page sends the
 // engine snapshot and transport here instead of to its own Wasm engine, and
 // gets the playhead, meters and missing files back 20 times a second.
-//   nativeOn {project}            starts the output; answers native {on, rate}
+//   nativeOn {project, buffer}    starts the output (buffer: frames per cycle, 256 when not said);
+//                                 answers native {on, rate, out}
 //   nativeOff                     stops it
+//   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
+//   out: {buffer, min, max, rate, deviceMs, device}, sent again as nativeOut when another output is picked
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
 //   nativeLive {i, what, v}       a fader (0), pan (1) or send (2 + r) dragged; i -1 Main
-// to the page: nativeState {playing, pos, peaks: [tracks..., Main], missing: [sha256...]}
+// to the page: nativeState {playing, pos, peaks: [tracks..., Main], missing: [sha256...],
+//   drops: {over, plugins, disk}}: dropouts heard since the last state while playing: the Mac's
+//   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time
 
 #if !DAW_BRIDGE_NATIVE
 bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json&) {
@@ -889,6 +894,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             return songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
         }, options_.dataDir / "Native Cache");  // long files play from their decoded copy there
         nativeOut_ = NativeOut::make(options_.nativeNullOut);
+        nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         std::string error;
         NativeEngine* engine = native_.get();
         if (!nativeOut_->start([engine](float* l, float* r, int n) { engine->render(l, r, n); }, error)) {
@@ -896,13 +902,22 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
         }
         nativeConn_ = s.conn->id;
-        return send(s, {{"t", "native"}, {"on", true}, {"rate", NativeEngine::kRate}}), true;
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        nativeOver_ = nativeOut_->overloads();
+        nativeLate_ = native_->dropouts();
+        (void)daw::Player::takeDiskMisses();
+        return send(s, {{"t", "native"}, {"on", true}, {"rate", NativeEngine::kRate}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeOff") {
         if (nativeConn_ == s.conn->id) nativeOff();
         return send(s, {{"t", "native"}, {"on", false}, {"rate", NativeEngine::kRate}}), true;
     }
     if (!native_ || nativeConn_ != s.conn->id) return fail("native", "Native playback isn't on.");
+    if (t == "nativeBuffer") {
+        nativeOut_->setBuffer(int(std::clamp(num(msg, "frames", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
+    }
     if (t == "nativeSong") {
         std::vector<uint8_t> bytes;
         if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The project didn't arrive whole.");
@@ -979,6 +994,13 @@ void Bridge::wireNative(const Session& s) {
     native_->setLinks(links);
 }
 
+// What the output does now, for the Audio menu: frames per cycle, the range the device allows, its rate, its own
+// latency past the buffer and its name.
+json Bridge::nativeOutJson() const {
+    const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
+    return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device}};
+}
+
 void Bridge::nativeOff() {
     if (nativeOut_) nativeOut_->stop();  // nothing renders after this
     nativeLinks_.clear();
@@ -994,6 +1016,20 @@ void Bridge::flushNative() {
     auto st = native_->take();
     const auto it = sessions_.find(nativeConn_);
     if (it == sessions_.end()) return;
+    // Another output picked in System Settings: its buffer size, range and latency.
+    if (nativeOut_ && nativeOut_->infoVersion() != nativeOutVersion_) {
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        send(*it->second, {{"t", "nativeOut"}, {"out", nativeOutJson()}});
+    }
+    // Dropouts since the last look, counted while playing only (as the page's own).
+    const long over = nativeOut_ ? nativeOut_->overloads() : 0;
+    const int late = native_->dropouts();
+    const uint32_t disk = daw::Player::takeDiskMisses();
+    json drops = nullptr;
+    if (st.playing && (over > nativeOver_ || late != nativeLate_ || disk))
+        drops = {{"over", std::max(0L, over - nativeOver_)}, {"plugins", late >= nativeLate_ ? late - nativeLate_ : late}, {"disk", disk}};
+    nativeOver_ = over;
+    nativeLate_ = late;
     json missing = json::array();
     for (auto& h : st.missing)
         if (nativeMissing_.insert(h).second) missing.push_back(h);
@@ -1002,8 +1038,10 @@ void Bridge::flushNative() {
     nativePlayed_ = st.playing;
     json loud = json::array();  // null for -inf (none yet)
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
-    send(*it->second, {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
-                       {"missing", missing}, {"loud", loud}});
+    json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
+                  {"missing", missing}, {"loud", loud}};
+    if (!drops.is_null()) state["drops"] = drops;
+    send(*it->second, state);
 }
 #endif
 

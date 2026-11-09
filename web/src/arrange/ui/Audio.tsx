@@ -17,17 +17,25 @@ import { isMac, keyLabel } from "../keys";
 import { dropText } from "../dropouts";
 import { BRIDGE } from "../bridge/name";
 import { inApp } from "../../app";
+import { BUFFER_SIZES } from "../native";
+import type { NativeOutInfo } from "../bridge/messages";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
+/** Native's buffer in ms at the device's rate. */
+const bufMs = (o: NativeOutInfo) => (o.rate > 0 ? (o.buffer / o.rate) * 1000 : 0);
+/** Native's whole output latency: the buffer and the device's own. */
+const outMs = (o: NativeOutInfo) => bufMs(o) + o.deviceMs;
 
 /** The info bar's Audio button: the gauge and the latency it reads, opening the menu upward. */
 export function AudioMenu() {
-  const a = useApp().audio();
+  const app = useApp();
+  const a = app.audio(), nout = app.act.nativeOut();
   const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
+  const what = nout ? `Buffer Size ${nout.buffer} · ${outMs(nout).toFixed(1)} ms` : a.started ? `${a.mode === "low" ? "Low" : "Safe"}${ms}` : "";
   return (
     <DialogTrigger>
       {/* Just the icon, as its neighbours in the info bar (Leo 2026-10-28); pointing at it names it with the latency. */}
-      <Tip text={`Audio: latency${a.started ? ` (${a.mode === "low" ? "Low" : "Safe"}${ms})` : ""}, output device and MIDI controllers`}><Button id="audio-toggle" aria-label="Audio"
+      <Tip text={`Audio: latency${what ? ` (${what})` : ""}, output device and MIDI controllers`}><Button id="audio-toggle" aria-label="Audio"
         className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text data-pressed:bg-ctl">
         <Icon name="gauge" />
       </Button></Tip>
@@ -74,7 +82,9 @@ function AudioBody() {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const a = app.audio();
+  const nout = app.act.nativeOut();
   const total = a.baseMs !== null && a.outputMs !== null ? a.baseMs + a.outputMs : null;
+  if (nout) return <NativeBody out={nout} />;
   return (
     <>
       <div className="flex items-center gap-2">
@@ -129,6 +139,58 @@ function AudioBody() {
       {RECORDING && <p className="m-0 text-text2 text-sm border-t border-white/10 pt-2.5">
         Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
       </p>}
+      <PluginLoad />
+      {inApp && <PluginsHere />}
+      <MidiPorts />
+    </>
+  );
+}
+
+/**
+ * The Audio menu in Native (Leo 2026-11-09, picks 1-3): Buffer Size at the
+ * Mac's output instead of Low and Safe, the latency it makes, the dropouts
+ * the app heard (the Mac's overloads among them) and the output device.
+ */
+function NativeBody({ out }: { out: NativeOutInfo }) {
+  const app = useApp();
+  const total = outMs(out);
+  return (
+    <>
+      <PlaybackEngine />
+      <section id="audio-buffer" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+        <div className="flex items-center gap-2">
+          <span className="flex-1 font-medium">Buffer Size</span>
+          <span className="text-text2 tabular-nums" data-field="buffer">{out.buffer} samples · {bufMs(out).toFixed(1)} ms</span>
+        </div>
+        <Seg role="group" aria-label="Buffer Size" className="!grid grid-cols-6">
+          {BUFFER_SIZES.map((n) => (
+            <Button key={n} data-buffer={n} aria-pressed={out.buffer === n} isDisabled={n < out.min || n > out.max}
+              className={cx(segItem, "px-0 tabular-nums", out.buffer === n && segOn)} onPress={() => app.act.setNativeBuffer(n)}>
+              <span className="lbl">{n}</span>
+            </Button>
+          ))}
+        </Seg>
+        <p className="m-0 text-text2">
+          Smaller answers sooner: Play, faders, plug-in knobs and MIDI controllers. Larger leaves more room for plug-ins: pick it if you hear clicks.
+          {out.min > BUFFER_SIZES[0] && ` ${out.device || "This output"} can't go below ${out.min} samples.`}
+        </p>
+      </section>
+      <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dt className="text-text2">Output latency</dt>
+        <dd className="m-0" data-field="latency">
+          {total.toFixed(1)} ms <span className="text-text3">({bufMs(out).toFixed(1)} buffer + {out.deviceMs.toFixed(1)} device)</span>
+        </dd>
+        <dt className="text-text2">Dropouts</dt>
+        <dd className="m-0" data-field="dropouts">{app.drops.list.length ? `${app.drops.total()} while playing` : "None while playing"}</dd>
+        <dt className="text-text2">Output device</dt>
+        <dd className="m-0" data-field="rate">{out.device ? `${out.device} · ` : ""}{khz(out.rate)}</dd>
+      </dl>
+      <DropList />
+      {total > HIGH_LATENCY_MS && (
+        <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
+          This output is slow, likely Bluetooth. Use wired headphones or your audio interface to play in time.
+        </p>
+      )}
       <PluginLoad />
       {inApp && <PluginsHere />}
       <MidiPorts />
