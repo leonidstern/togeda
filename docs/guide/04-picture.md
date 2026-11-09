@@ -1,46 +1,45 @@
 # Working to picture
 
-For music to picture, sound for TV and film, and post. Put the cut you're
-scoring or mixing on a picture track at the top of the project. The picture
-plays in sync with the sound, the ruler and the toolbar show timecode, and
-the picture's cuts show as yellow marks that edits snap to.
+**Score and mix to picture.** Put the cut on a picture track at the top of
+the project. The picture plays in sync with the sound, the ruler and toolbar
+show timecode, and the editor's cuts show as yellow marks your edits snap
+to.
 
 The whole team works to the same picture. Spot clips to timecode, move by a
-single frame, keep every cut the editor sends, and pull the editor's guide
-audio from the video. The video file stays on your computer; a smaller copy
-can be shared so collaborators see the picture without hunting for the
-file.
+single frame, keep every cut the editor sends, and pull guide audio from the
+video. The video file stays on your computer. Share a smaller copy, and
+collaborators see the picture too.
 
 ![Reel 1 plays: the picture window, the picture track and the timecode move together](videos/picture.mp4)
 
 ## Add a video
 
-Click **Add Video…** above the track headers and choose an **.mp4**, **.mov**
+**Drop in the cut and start.** Click **Add Video…** above the track headers and choose an **.mp4**, **.mov**
 or **.m4v** file. Togeda reads its frame rate, size, length and start
-timecode (from the file's timecode track; 00:00:00:00 when it has none).
+timecode from the file's timecode track. With none, it starts at 00:00:00:00.
 
 ![A picture track with its window](images/picture-track.png)
 
 The video file stays on your computer. Only its name, size, frame rate,
 start timecode and cut marks go into the project, so a 4 GB cut costs the
 project nothing. To let your collaborators see it too, share a smaller copy
-from the track's menu ([Sharing the picture](#sharing-the-picture)). Nothing
-uploads unless you choose **Share Copy**.
+from the track's menu. See [Sharing the picture](#sharing-the-picture).
+Nothing uploads unless you choose **Share Copy**.
 
 The picture has to be in a format your browser plays. H.264 plays
-everywhere. ProRes plays only in Safari on a Mac; if your browser can't play
+everywhere. ProRes plays only in Safari on a Mac. If your browser can't play
 the file, ask the editor for an H.264 review export.
 
 ## Sharing the picture
 
-Adding a video uploads nothing. To let collaborators see the picture, choose
+**Everyone sees the same picture.** Adding a video uploads nothing. To let collaborators see the picture, choose
 **Share Picture Copy…** in the track's menu.
 
 ![Share the Picture with Collaborators?](images/share-picture.png)
 
-**Share Copy** makes a copy of the picture at up to 720 lines (about 180 MB
-for 20 minutes) on your computer and uploads it. Everyone in the project
-then sees the picture without finding the file. The copy keeps every frame,
+**Share Copy** makes a copy of the picture at up to 720 lines on your
+computer and uploads it. That's about 180 MB for 20 minutes. Everyone in the
+project then sees the picture without hunting for the file. The copy keeps every frame,
 the frame rate and the start timecode, so spotting and sync stay
 frame-accurate. Your original stays on your computer.
 
@@ -53,13 +52,13 @@ frame-accurate. Your original stays on your computer.
   shared it, such as **720p copy from Ana**.
 - **Link Your Original…** swaps the copy for your own file, at full quality.
 - Making the copy needs a browser that can read the file's picture. H.264
-  works in every current browser; ProRes can't be shared this way yet.
+  works in every current browser. ProRes can't be shared this way yet.
 
 ![A collaborator playing the shared copy](images/picture-copy.png)
 
 ## Linking your own file
 
-Each person can also link the same file on their own computer:
+**Full quality, from your own drive.** Each person can also link the same file on their own computer:
 
 - The picture track says **Link Video…** until you do. Choose your copy of
   the file. If its name or size differs from the project's video, Togeda asks
@@ -71,35 +70,36 @@ Each person can also link the same file on their own computer:
   open the project. The copy takes as much disk space as the video. If there
   isn't room, Togeda says so, and you link the file again next time.
 
-**Unlink on This Computer** forgets your copy (and the copy kept in Safari or
-Firefox) without changing the project.
+**Unlink on This Computer** forgets your copy, and the copy kept in Safari or
+Firefox, without changing the project.
 **Delete Picture Track** deletes the picture for everyone.
 
 ## The picture track
 
-The picture track's header is laid out like a track's: the name with the
-cut playing, then a line each for the file, its frame rate and size, where it
-starts, and the guide audio. On the right, where a track has its number and
-**S** over volume and pan, are four boxes:
+**Your picture, right in the timeline.** The picture track's header is laid
+out like a track's: the name with the cut playing, then a line each for the
+file, its frame rate and size, where it starts, and the guide audio. On the
+right are four boxes:
 
 ![The picture track's header](images/picture-header.png)
 
 - **Show** shows or hides the picture window (**Option+V**).
-- **Lock** holds the picture for everyone: **Spot Video**, the frame rate,
-  new cuts and removing the track wait until someone presses **Lock** again,
-  and so does an **Undo** that would move the picture. Lock the picture once
-  it is spotted, so a stray click can't move it.
-- **+0 f** is your offset in frames ([Offset for you](#offset-for-you)).
-  Drag or scroll it, or click it and type.
+- **Lock** holds the picture for everyone. **Spot Video**, the frame rate,
+  new cuts, removing the track and an **Undo** that would move the picture
+  all wait until someone presses **Lock** again. Lock the picture once it's
+  spotted, so a stray click can't move it.
+- **+0 f** is your offset in frames. Drag or scroll it, or click it and
+  type. See [Offset for you](#offset-for-you).
 - **Sync** stays gray while the picture plays in time. When your computer
-  can't keep up it turns red and shows the frames, such as **−2 f** when the
-  picture is two frames behind the sound (**+** when it runs ahead).
+  can't keep up, it turns red and shows the frames, such as **−2 f** when
+  the picture is two frames behind the sound, or **+** when it runs ahead.
 
-After a play in which the picture dropped frames or fell out of sync, a line
-in orange stays under the name until the next play, as Pro Tools' dropped
-frames counter does: **4 frames dropped at 01:00:12:04** (the picture
-window's title bar says it in full). Click it to go where it started. Closing other tabs and apps, a smaller
-picture window, or a shared copy instead of a 4K original usually helps.
+**Know when sync slips.** If the picture dropped frames or fell out of sync
+during a play, an orange line stays under the name until the next play, as
+Pro Tools' dropped frames counter does: **4 frames dropped at
+01:00:12:04**. The picture window's title bar says it in full. Click it to
+go where it started. Closing other tabs and apps, a smaller picture window,
+or a shared copy instead of a 4K original usually helps.
 
 Under the header:
 
@@ -109,13 +109,13 @@ Under the header:
   on the computer of the first editor who links the file, and shares them.
   With Snap on, clips you drag snap to a cut when they come within a few
   pixels of it. While you drag a clip, the picture window shows the frame
-  at the clip's dragged edge, so you can line a sound up with what you see;
-  it goes back to the playhead's frame when you let go.
+  at the clip's dragged edge, so you can line a sound up with what you see.
+  It goes back to the playhead's frame when you let go.
   **Option+Shift+.** and **Option+Shift+,** move the playhead to the next
-  or previous cut mark (and to the picture's first and last frames), as Tab
+  or previous cut mark, and to the picture's first and last frames, as Tab
   does on a video track in Pro Tools. **Sections from Cut Marks** in **File** ›
-  **Picture** adds a section at each cut, named **Shot 1**, **Shot 2**…;
-  with time selected, only the cuts in it. One **Cmd+Z** takes them out.
+  **Picture** adds a section at each cut, named **Shot 1**, **Shot 2**…
+  With time selected, only the cuts in it. One **Cmd+Z** takes them out.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
   the playhead is outside the video. There the picture window and the
@@ -124,7 +124,7 @@ Under the header:
 
 ## Cuts of the picture
 
-Editors send new cuts: v12, then v13. Click the cut next to **Picture**
+**Keep up with every recut.** Editors send new cuts: v12, then v13. Click the cut next to **Picture**
 (**v12**) and choose **Add New Cut…** to link the new file. It plays for
 everyone from then on. The previous cut stays in the list with its own cut
 marks and shared copy, so you can go back to it to compare. The list names
@@ -139,11 +139,11 @@ linking.
 
 ### Conform to a new cut
 
-When the editor recuts, the sound has to follow the picture. After **Add New
+**Your sound follows the picture, in one step.** When the editor recuts, the sound has to follow the picture. After **Add New
 Cut…**, Togeda compares the new cut with the one before, frame by frame, and
 lists what changed: where the picture comes earlier or later, new picture,
 shots that moved and picture taken out. It works even when the new cut is
-regraded, recompressed or has a new burn-in, and needs no EDL.
+regraded, recompressed or has a new burn-in. No EDL needed.
 
 ![Conform to v2: what changed from v1](images/picture-conform.png)
 
@@ -154,31 +154,31 @@ picture it was on, for every track:
 - New picture gets silence on every track, ready for new sound.
 - A shot that moved takes its sound along.
 
-One **Cmd+Z** puts everything back. **Not Now** leaves the session as it is;
+One **Cmd+Z** puts everything back. **Not Now** leaves the session as it is.
 **Compare with Earlier Cut and Conform…** in the track's menu opens the list
 again later. When nothing changed, Togeda just says so.
 
-Togeda needs both cuts' frames on your computer: the cut before is read when
-its cut marks were found, the new one when you link it. Comparing a long film
+Togeda needs both cuts' frames on your computer. The cut before was read when
+its cut marks were found, and the new one is read when you link it. Comparing a long film
 takes about as long as finding its cut marks.
 
 ## Guide audio
 
-**+ Guide Audio** under the picture's name puts the video's own sound (the
-editor's temp mix or production sound) on a new track at the top of the
-project, starting on the picture's first frame. It is an ordinary track: mute
-it, lower it or delete it when you no longer need it. **Spot Video…** moves
+**Hear the editor's temp mix.** **+ Guide Audio** under the picture's name
+puts the video's own sound, the temp mix or production sound, on a new track
+at the top of the project. It starts on the picture's first frame. It's an
+ordinary track: mute it, lower it or delete it when you're done with it. **Spot Video…** moves
 it with the picture, and it stays on the picture when the tempo changes,
 also after you switch to a new cut.
 
-The sound comes from your linked file, so link your original first if you
-play a shared copy (copies have no sound). AAC, Opus and the uncompressed
+The sound comes from your linked file. Shared copies have no sound, so link
+your original first. AAC, Opus and the uncompressed
 sound in an editor's .mov (16, 24 and 32-bit, and float) all work, however
 long the film.
 
 ## The editor's tracks (AAF)
 
-Ask the editor for an AAF of the sequence with the audio embedded, and drop
+**Start from the editor's timeline.** Ask the editor for an AAF of the sequence with the audio embedded, and drop
 the `.aaf` onto the timeline or choose it with **Import…**. Premiere Pro
 (**Embed Audio**), Media Composer (**Embed Media**), DaVinci Resolve and Pro
 Tools all write one. Each of the editor's audio tracks comes in as a track
@@ -188,9 +188,9 @@ of its own, with its clips where the editor cut them.
 
 - **Lined up by timecode.** With a picture track, the sequence lands on the
   picture's frames: a sequence starting at 01:00:01:00 starts on the picture's
-  01:00:01:00, wherever the picture starts in the project. Without one, it plays
-  from the project's start; add the video afterwards with its first frame at the
-  sequence's start timecode.
+  01:00:01:00, wherever the picture starts in the project. Without one, it
+  plays from the project's start. Add the video afterwards with its first
+  frame at the sequence's start timecode.
 - **Spotted.** The clips keep their time when the tempo changes, as the
   picture does (see [Spot](#spot)).
 - **What comes across:** clip gain and gain keyframes, fades, crossfades
@@ -200,7 +200,7 @@ of its own, with its clips where the editor cut them.
   editor's audio effects. The report after the import lists what was left
   out.
 - **Linked audio.** An AAF that only points to its audio files brings in no
-  clips yet; the report says which. Ask for it again with the audio
+  clips yet. The report says which. Ask for it again with the audio
   embedded.
 
 One **Cmd+Z** removes the whole import.
@@ -210,19 +210,21 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 
 ## Timecode
 
+**Frame-accurate, at every rate.**
+
 - The middle of the toolbar shows the playhead's timecode in yellow, and
   its right side the frame rate. Pick another rate there if the file's rate
-  is wrong; it changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
+  is wrong. It changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
   59.94 Drop and 60 fps. Drop-frame rates count with semicolons.
 - The bottom row of the ruler shows timecode under the bar numbers.
 - **Go to Position…** (**Option+G**) moves the playhead to the timecode you
   type.
-- **Set Picture Timecode…** (**File** › **Picture** in the menu bar; in a
-  browser, the toolbar's **More** › **File** › **Picture**) is for a video without a
-  timecode track (it reads 00:00:00:00) or with the wrong one, as Pro Tools'
-  **Current Timecode Position**. Put the playhead on a frame, read its
-  timecode off the burn-in and type it; every frame of the picture is
-  labeled from it. Nothing moves; the ruler, the toolbar and exports follow.
+- **Set Picture Timecode…**, in **File** › **Picture**, fixes a video with
+  no timecode track (it reads 00:00:00:00) or the wrong one, as Pro Tools'
+  **Current Timecode Position** does. Put the playhead on a frame, read its
+  timecode off the burn-in and type it. Every frame is labeled from it.
+  Nothing moves, and the ruler, the toolbar and exports follow. In a
+  browser, it's in the toolbar's **More** › **File** › **Picture**.
 - **Shift+,** and **Shift+.** (the **<** and **>** keys, next to the
   **,** and **.** that step by a bar) move the playhead one frame. With clips
   selected they move the clips one frame instead.
@@ -230,15 +232,16 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 
 ## Spot
 
-Spot puts a clip on an exact frame, as in Pro Tools.
+**Land every hit on the frame.** Spot puts a clip on an exact frame, as in
+Pro Tools.
 
 1. Select a clip and press **Option+P** (or **Spot Clip…**).
 2. Type the **Start** timecode, or press **Use Playhead**.
-3. Optionally set a **Sync point**: how far into the clip the moment is that
-   should land on the start, such as a door's impact rather than the clip's
-   first sample. Put the playhead on that moment in the clip and press the
-   sync point's **Use Playhead** to set it to the sample, or type frames with
-   hundredths (**00:00:00:12.40**) or milliseconds (**520 ms**).
+3. Optionally set a **Sync point**: the moment in the clip that should land
+   on the start, such as a door's impact rather than the clip's first
+   sample. Put the playhead on that moment and press the sync point's **Use
+   Playhead** to set it to the sample. Or type frames with hundredths
+   (**00:00:00:12.40**) or milliseconds (**520 ms**).
 
 ![The door slam spotted to 01:00:02:12](videos/spot.mp4)
 
@@ -247,60 +250,62 @@ does, even on a track that follows the bars. So you can try another tempo
 for the score without moving the effects you spotted.
 
 In a project with a picture, audio tracks are **Time** tracks and sections
-are locked to their time unless you choose otherwise, so a tempo change
-moves nothing off the picture, and cue points you put on hits stay on them.
-Set a music track to **Bars** (right-click its header, **Timebase**) to keep
-it on the grid; see [Timebase](05-arrangement.md#timebase-bars-or-time).
+are locked to their time, unless you choose otherwise. A tempo change moves
+nothing off the picture, and cue points on hits stay on them. To keep a
+music track on the grid, set it to **Bars**: right-click its header and
+choose **Timebase**. See [Timebase](05-arrangement.md#timebase-bars-or-time).
 
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
 
 ## Head and tail pops
 
-**Add Head and Tail Pops…** in **File** › **Picture** adds the 2-pop and the tail
-pop, as on a dub stage: one frame of 1 kHz tone at −20 dBFS two seconds before
-the first frame of action (FFOA) and two seconds after the last (LFOA). They
-go on a track of their own, **Pops**, spotted so a tempo change can't move
-them, with sections at **FFOA** and **LFOA**. Togeda suggests the hour after
-the leader (01:00:00:00) and the picture's last frame; type others if the
-reel starts or ends elsewhere. They play in every export, so the next room
-can check sync.
+**Sync checks, ready for the dub stage.** **Add Head and Tail Pops…** in
+**File** › **Picture** adds the 2-pop and the tail pop: one frame of 1 kHz
+tone at −20 dBFS, two seconds before the first frame of action (FFOA) and
+two seconds after the last (LFOA).
 
-Then Togeda checks the 2-pop against the picture: the leader's 2 flash is one
-white frame. The line under the picture's name says **2-pop in sync with the
+- They go on a track of their own, **Pops**, spotted so a tempo change
+  can't move them, with sections at **FFOA** and **LFOA**.
+- Togeda suggests the hour after the leader (01:00:00:00) and the picture's
+  last frame. Type others if the reel starts or ends elsewhere.
+- They play in every export, so the next room can check sync.
+
+Then Togeda checks the 2-pop against the picture. The leader's 2 flash is
+one white frame. The line under the picture's name says **2-pop in sync with the
 picture's flash**, or how far off it is, such as **2-pop 2 frames late: the
 flash is at 00:59:58:00**. Click the line, or choose **Check 2-Pop Sync**, to
 check again after a change.
 
 ## Start timecode and time stamps
 
-The project's **Start Timecode** is the timecode at bar 1, as Pro Tools'
-Session Start. With a picture, the picture sets it (Spot Video moves it).
-Without one, set it in **Project Settings…** (right-click the open project
-in **Projects** on the left), with its frame rate; it is 00:00:00:00 until
-you do. It is the same for everyone in the project.
+**Everything lands where it was recorded.** The project's **Start
+Timecode** is the timecode at bar 1, as Pro Tools' Session Start. With a
+picture, the picture sets it, and Spot Video moves it. Without one, set it
+and its frame rate in **Project Settings…**: right-click the open project in
+**Projects**. Until then it's 00:00:00:00. It's the same for everyone in the
+project.
 
 ![Project Settings](images/project-settings.png)
 
 Time stamps count from it:
 
-- WAVs with a time stamp land at their time when you add them
-  ([Files with a time stamp](01-getting-started.md#files-with-a-time-stamp)).
-- **Spot to Original Time Stamp** in the **Clip** menu (in a browser, the
-  toolbar's **More** › **Clip**) puts the
-  selected clips back at the time their files were stamped with, as in Pro
-  Tools. Clips whose files have no time stamp stay where they are.
-- Every WAV Togeda makes carries a time stamp at its first sample: exports
-  ([Export](09-export.md)), Commit Track, Render with Plug-in, Consolidate
-  and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**
-  (or dragging them in with **Spot** mode) puts them in the same place.
+- WAVs with a time stamp land at their time when you add them. See [Files
+  with a time stamp](01-getting-started.md#files-with-a-time-stamp).
+- **Spot to Original Time Stamp**, in the **Clip** menu, puts the selected
+  clips back at their files' time stamps, as in Pro Tools. Clips whose files have no time stamp stay where they are.
+- Every WAV Togeda makes carries a time stamp at its first sample:
+  [exports](09-export.md), Commit Track, Render with Plug-in, Consolidate
+  and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**,
+  or dragging them in with **Spot** mode, puts them in the same place.
 
 ![The boom and lav WAVs from the shoot land at their time stamps under the picture](videos/stamps.mp4)
 
 ## The picture window
 
-Click **Show** on the picture track (or press **Option+V**) to show or
-hide the picture. In its title bar:
+**Watch it your way: floating, docked or full screen.** Click **Show** on
+the picture track, or press **Option+V**, to show or hide the picture. In its
+title bar:
 
 - **Dock** puts the picture in the Detail View at the bottom, next to the
   clip or track. **Float** takes it out again.
@@ -308,19 +313,17 @@ hide the picture. In its title bar:
   picture):
   - **Quarter Size**, **Half Size**, **Actual Size** and **Double Size** of
     the video's own pixels.
-  - **Enter Full Screen** fills this screen; **Esc** goes back.
+  - **Enter Full Screen** fills this screen. **Esc** goes back.
   - **Add Comment Here** starts a comment at the frame shown.
   - **Timecode Overlay** turns the timecode over the picture on or off, and
     **Overlay Style** sets how it looks (below).
   - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
     Window**.
-  - In a browser (not in the Togeda app, whose window has no others):
-    **Pop Out to Its Own Window** opens the picture in a browser window of
-    its own, with the timecode; double-click it (or press **F**) for full
-    screen. **Pop Out to Another Display** puts that window on your second
-    screen, filling it (Chrome and Edge; the browser asks once). **Keep on
-    Top of Other Apps** keeps the picture over every app, also when you
-    switch to another one (Chrome and Edge).
+  - In a browser only: **Pop Out to Its Own Window** opens the picture in a
+    browser window of its own, with the timecode. Double-click it, or press
+    **F**, for full screen. **Pop Out to Another Display** fills your second
+    screen with it (Chrome and Edge; the browser asks once). **Keep on Top
+    of Other Apps** keeps the picture over every app (Chrome and Edge).
 - Drag the title bar to move the window, and its bottom-right corner to
   resize it.
 
@@ -328,35 +331,36 @@ hide the picture. In its title bar:
 
 ### Timecode overlay
 
-The timecode over the picture is yours to set (only for you): on or off, at
-the top or the bottom, small, medium or large (it grows with the window), on
-no box, a light, dark or black box, and optionally the position in bars
-under it. The pop-out window uses the same, and so does **Burn in timecode**
+**Timecode on the picture, the way you like it.** The overlay is yours to
+set, only for you: on or off, at the top or the bottom, small, medium or
+large (it grows with the window), on no box or a light, dark or black box,
+and with the bar position under it if you like. The pop-out window uses the same, and so does **Burn in timecode**
 when you export a video to share.
 
 ## Offset for you
 
-Some screens and TVs show the picture slightly late. The **+0 f** box on the
-picture track, **Set Offset…** in the picture window, or **Offset for You…**
-in **File** › **Picture** moves the picture by a number of frames on your computer
-only: positive shows it later, negative earlier. Only the picture you see
-moves: the filmstrip, cut marks, timecode and your edits stay on the same
-frames as everyone else's.
+**Match your screen.** Some screens and TVs show the picture slightly late.
+Move the picture by a number of frames, on your computer only, with the
+**+0 f** box on the picture track, **Set Offset…** in the picture window, or
+**Offset for You…** in **File** › **Picture**. Positive shows it later,
+negative earlier. Only the picture you see moves. The filmstrip, cut marks,
+timecode and your edits stay on the same frames as everyone else's.
 
 ## The track's menu
 
-Click the file name on the picture track, or right-click the row.
+**Every picture tool in reach.** Click the file name on the picture track, or right-click the row.
 
 ![The picture track's menu](images/picture-menu.png)
 
-It holds what you use while working: **Show** or **Hide Picture Window**,
+It holds what you use while you work: **Show** or **Hide Picture Window**,
 **Float** or **Dock**, **Go to Next** and **Previous Cut Mark**, **Picture
 Cut** (the cuts, with **Add New Cut…**; see [Cuts of the
 picture](#cuts-of-the-picture)), **Compare with Earlier Cut and
 Conform…**, **Spot Video…**, **Lock Picture**, **Share Picture Copy…** and
-**Delete Picture Track**. The setup you do once is in **File** › **Picture**
-in the menu bar (in a browser, the toolbar's **More** › **File** ›
-**Picture**): **Set Picture Timecode…**, **Offset for You…**, **Frame
+**Delete Picture Track**.
+
+The setup you do once is in **File** › **Picture** in the menu bar. In a
+browser, it's in the toolbar's **More** › **File** › **Picture**: **Set Picture Timecode…**, **Offset for You…**, **Frame
 Rate**, **Sections from Cut Marks**, **Add Head and Tail Pops…**, **Check
 2-Pop Sync**, **Add Guide Audio from Video**, **Replace with New Cut…** and
 **Unlink on This Computer**.

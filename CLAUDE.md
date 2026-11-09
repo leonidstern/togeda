@@ -11,6 +11,11 @@ TV/film post-production ("we support all they need"), not a generic DAW.
 Docs, videos and feature research lead with working together (share,
 comment, review, history) and picture work (spot, stamps, AAF, conform,
 deliver, loudness).
+Offline first (Leo 2026-11-09, "now its offline first with online
+possibility"): docs, README and intro pages present Togeda as working on your
+computer first (the Mac app: no account, projects on the Mac) and online when
+you share (Share › Put Online and Share); studio.togeda.app in a browser is
+the other way in, where projects are online from the start.
 
 Keep this file current: when Leo makes a decision that later work must
 follow, add one line here in the same PR.
@@ -40,6 +45,12 @@ follow, add one line here in the same PR.
   role) stay as they are.
 - **US spelling** everywhere: Color, Quantize, center, canceled.
 - Mac notation in docs and UI: Cmd, Option (not Alt), Shift, Control.
+- Guide and README tone (Leo 2026-11-09, "in tone of marketing websites",
+  then "do all docs like this"): read like ableton.com and avid.com. Every
+  chapter and every section opens with a short bold headline ("Bring the
+  plug-ins you already own.", "Seamless edits."), then "you", what it does
+  for you, short sentences. Steps stay plain like their manuals: "To …:" and
+  numbered steps. New guide text follows the same pattern.
 - Pro Tools wording first when naming editing features (Render with
   Plug-in…, Clip FX, Delete Time, Commit Track), Live wording for Session
   View and racks. A track's routing is **Output** and **Input** (Pro Tools'
@@ -64,7 +75,7 @@ follow, add one line here in the same PR.
 - **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
   comment, review, history, picture, cut, spot, stamps, aaf, deliver,
-  loudness, comping). A PR that changes
+  loudness, comping, album, tracks). A PR that changes
   what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
   its header maps each clip to the UI it shows. Keep each under ~500 KB.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and

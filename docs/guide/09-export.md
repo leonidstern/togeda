@@ -1,19 +1,21 @@
 # Export
 
-Export delivers what the next person in the chain needs: stems that line up
-from the same start, a mix for mastering, the picture with your mix for the
-editor or to share, a DAWproject file that opens in another DAW, or an AAF
-for Pro Tools and the video editor. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
-float, and print plug-ins through Togeda Bridge or leave them out.
+**Deliver exactly what the next person needs.** Stems that line up from the
+same start, a mix for mastering, the picture with your mix for the editor,
+a DAWproject for another DAW, or an AAF for Pro Tools and the video editor.
+Choose 48 or 44.1 kHz and 24-bit, 16-bit with dither or 32-bit float. Print
+your plug-ins, or leave them out.
 
-**Export** in the toolbar (the arrow out of a page) (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
-settings are on the left. On the right are the files you'll get, with their
-names, mono or stereo, and the plug-ins in each.
+**See every file before you export.** **Export** in the toolbar opens the
+Export window. Or press **Cmd+Option+B**, Bounce Mix in Pro Tools
+(**Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys). The settings
+are on the left. On the right are the files you'll get, with their names,
+mono or stereo, and the plug-ins in each.
 
 ![Export](images/export.png)
 
-**Export** (top left) gives these choices (**Video** only when the project
-has a picture):
+**Export**, at the top left, gives these choices. **Video** shows only when
+the project has a picture.
 
 - **Stems**: one ZIP with a WAV per track, all from the same start and the
   same length, mono tracks as mono files, plus the reference mix and
@@ -109,8 +111,8 @@ Anyone who can view a project can export it.
 
 ## AAF
 
-Send your tracks to a post house's Pro Tools, or back to the editor, as an
-AAF. Choose **AAF** under **Export** and press **Export**.
+**Hand off to Pro Tools.** Send your tracks to a post house's Pro Tools, or
+back to the editor, as an AAF. Choose **AAF** under **Export** and press **Export**.
 
 ![Export as AAF](images/aaf-export.png)
 
@@ -133,8 +135,8 @@ AAF. Choose **AAF** under **Export** and press **Export**.
 
 ## Video
 
-For music to picture and post: the picture with your mix in it. **For**
-picks who it's for:
+**Your mix, married to the picture.** Export the picture with your mix in
+it. **For** picks who it's for:
 
 - **For the Editor**: a .mov they drop into their timeline, as Pro Tools'
   Bounce with **Same as Source** video.
@@ -144,48 +146,51 @@ picks who it's for:
 
 ### For the Editor
 
+**Drops straight into their timeline.**
+
 ![Export Video](images/export-video.png)
 
 - **The picture is copied as it is**, frame for frame, not re-encoded: any
   codec your file has (H.264, ProRes, DNxHR) at full quality, with its
-  timecode track, so it starts at the same timecode in the editor's timeline.
+  timecode track. So it starts at the same timecode in the editor's timeline.
   It takes about as long as copying the file.
 - **The sound is the Main mix** as stereo PCM at 48 kHz, **24-bit** or
   **16-bit** (with dither), from the picture's first frame to its last. The
   video's own sound is left out. Plug-ins are printed or left out as in a Mix
   export.
-- **The whole picture**: a copied picture can only be cut on a keyframe, so
+- **The whole picture**: a copied picture can only be cut on a keyframe. So
   the file is always the whole cut, wherever it starts in the project.
-- It needs your linked original (**Link Video…** on the picture track). The
+- It needs your linked original: **Link Video…** on the picture track. The
   shared 720p copy isn't enough, and the window says so.
-- **Loudness**: pick a target, **−24** (ATSC A/85, US broadcast), **−23**
-  (EBU R128, European broadcast), **−16** (Apple) or **−14** (YouTube and
-  streaming), or **Off**. After the export Togeda shows the integrated
-  loudness, true peak and loudness range, and how far the mix is from the
-  target. If it's louder, **Turn Down and Export Again** lowers it by exactly
+- **Loudness**: hit broadcast specs. Pick a target: **−24** (ATSC A/85, US
+  broadcast), **−23** (EBU R128, European broadcast), **−16** (Apple), **−14**
+  (YouTube and streaming) or **Off**. After the export, Togeda shows the
+  integrated loudness, true peak and loudness range, and how far the mix is
+  from the target. If it's louder, **Turn Down and Export Again** lowers it by exactly
   that much. Togeda never turns it up or limits it.
 
 ![A mix 11.6 dB over the −24 LUFS target, turned down and exported again](videos/loudness.mp4)
 
 ### To Share
 
+**A small file that plays anywhere.**
+
 ![Export Video To Share](images/export-video-share.png)
 
-- **The picture is made on your computer**: H.264 at **1080p** or **720p**
-  (never bigger than the picture you have), about 8 Mbps at 1080p and 4 Mbps
-  at 720p. It works from your linked original or from the shared 720p copy,
+- **The picture is made on your computer**: H.264 at **1080p** or **720p**,
+  never bigger than the picture you have. That's about 8 Mbps at 1080p and 4
+  Mbps at 720p. It works from your linked original or the shared 720p copy,
   so collaborators without the original can make it too. A 20-minute cut
-  takes several minutes; the bar shows how far along it is, and **Cancel**
+  takes several minutes. The bar shows how far along it is, and **Cancel**
   stops it.
 - **The sound is the Main mix** as AAC at 256 kbps. The video's own sound is
   left out.
 - **Range**: the **Whole Picture**, the **Loop** or the **Selection**, in
   whole frames of the picture. The window shows the first and last timecode.
-- **Burn in timecode** (on unless you turn it off) draws each frame's
-  timecode in white on a dark box, so reviewers can name the exact frame. It
-  sits at the bottom or the top, small, medium or large, as you set your
-  picture window's timecode overlay
-  ([Timecode overlay](04-picture.md#timecode-overlay)).
+- **Burn in timecode**, on by default, draws each frame's timecode in white
+  on a dark box, so reviewers can name the exact frame. It looks the way you
+  set your picture window's [timecode
+  overlay](04-picture.md#timecode-overlay).
 - **Loudness** works as for the editor.
 - Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
   and Safari make both.

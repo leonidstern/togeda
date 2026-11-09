@@ -1,49 +1,52 @@
 # Togeda
 
-Make music together in the browser. Togeda is a studio that several people
-can work in at once: arrange, warp, launch clips, mix and export a song, each
-from their own computer, with everyone's changes showing up as they happen.
-Plug-ins people already own (AU, VST3, CLAP) run through **Togeda Bridge**, a
-small app for Mac and Windows.
+**Make music together.** Togeda is a DAW for bands, producers, mixers and
+post teams. Work in one project at the same time, each on your own
+computer, and hear every change as it happens.
 
-- App: https://studio.togeda.app
+Start on your Mac, with no account and no internet. When you're ready to
+bring people in, **Share** puts the project online. Or open Togeda in any
+browser. Bring the plug-ins you already own (AU, VST3, CLAP): they run in
+the Mac app, or in **Togeda Bridge** on Windows.
+
+- Togeda for Mac: [Togeda-Bridge-macos.zip](https://bridge.togeda.app/Togeda-Bridge-macos.zip)
+  (the app is called Togeda; Togeda Bridge is inside)
+- In a browser: https://studio.togeda.app, and Togeda Bridge for Windows:
+  [Togeda-Bridge-windows.zip](https://bridge.togeda.app/Togeda-Bridge-windows.zip)
 - User guide: https://togeda.app/docs (source in [docs/guide](docs/guide/README.md))
-- Togeda Bridge: [Mac](https://bridge.togeda.app/Togeda-Bridge-macos.zip),
-  [Windows](https://bridge.togeda.app/Togeda-Bridge-windows.zip)
 
 ![Togeda](docs/guide/images/arrangement.png)
 
 ## What it does
 
-- **Start playing at once**: the first sign-in opens your own demo song;
-  later visits open the project you had open last.
-- **Projects you share**: a link or invites, each person can view, comment or
-  edit; live cursors, comments pinned to the timeline, version history.
-- **Arrangement View**: clips, clip gain lines with points, takes with swipe comping, bendable fades,
-  sections, a Live-style ruler and loop, an info bar that explains what is
-  under the pointer.
-- **Session View** (Cmd+=): a clip grid with scenes, launching on the bar, and
-  scenes made from the song's sections.
-- **Warping**: loops follow the project tempo; Complex, Re-Pitch and Beats
-  modes, warp markers, Transpose and Formants, Auto-Warp for whole songs.
-- **Mixing**: mixer, sends and up to four returns, track-to-track routing,
-  plug-in chains and racks with eight macros through Togeda Bridge; on Main,
-  a live loudness meter (LUFS, true peak), Mono and Bypass all plug-ins;
-  volume, pan and Main automation lanes with Touch, Latch and Write to
-  Selection.
-- **Working to picture**: a video on a picture track (the file stays on each
-  person's computer), timecode on the ruler and toolbar, cut marks found
-  automatically, a floating, docked or popped-out picture window, Spot and
-  frame nudges; Share Copy uploads a 720p copy (made in the browser) only
-  when you choose to, so collaborators see the picture without the file.
-- **Audio in and out**: drag in files, My Library, Places (folders on your
-  computer), shared project folders; `.dawproject` import and export; stems
-  and mix export as 24-bit or 32-bit float WAV.
-- **Jams from the Session app**: a room in the Session app on iPhone or iPad
-  can record into a Togeda project, a clip per player.
+- **Start on your Mac.** No sign-in, no upload. Each project gets its own
+  folder (`.togeda` file, Audio Files, Bounced Files, Backups), and
+  versions, Trash and presets work offline.
+- **Go online when you share.** **Share › Put Online and Share** signs in
+  with Google and takes the project online. Invite people to listen,
+  comment or edit, with live cursors, comments on the timeline and version
+  history.
+- **Get feedback.** Review links for a mix or a whole album. No account
+  needed, and it works on a phone.
+- **Edit like Pro Tools.** Clips, clip gain, takes and comping, fades,
+  sections, Strip Silence and Beat Detective.
+- **Jam with clips.** Session View, a clip grid with scenes, is also the
+  mixer (Cmd+=).
+- **Any loop, any tempo.** Complex, Re-Pitch and Beats warping, warp
+  markers and Auto-Warp.
+- **Mix together.** Sends and up to four returns, routing, plug-in racks
+  with eight macros, a loudness meter on Main, and automation.
+- **Score to picture.** A video on a picture track, timecode, cut marks,
+  Spot and frame nudges. The video file stays on each person's computer.
+- **Any file in, the right file out.** Audio files, `.dawproject` and
+  `.aaf` in and out, stems and mixes as WAV (24-bit, 16-bit dithered or
+  32-bit float, 48 or 44.1 kHz) and M4A, with plug-ins printed.
+- **Made for the Mac.** Togeda's menus in the menu bar, each plug-in in its
+  own process, and a native Playback Engine (Core Audio).
+- **Jam with the Session app.** A room in the Session app on iPhone or iPad
+  records into a Togeda project, one clip per player.
 
-Not yet: recording (built, hidden for now), MIDI, plug-ins rendered into WAV
-exports.
+Not yet: recording (built, hidden for now), MIDI tracks and instruments.
 
 ## For developers
 
@@ -53,7 +56,7 @@ AGPL code is reading material only.
 - [Run Togeda locally](docs/dev/setup.md)
 - [How the code is laid out](docs/dev/architecture.md)
 - [CI and deploy](docs/dev/deploy.md), [staging setup](deploy/STAGING.md)
-- [Building Togeda Bridge](docs/dev/bridge.md)
+- [Building Togeda Bridge and the Mac app](docs/dev/bridge.md)
 
 The quickest start, against the staging servers (no Postgres, Rust or
 Emscripten):

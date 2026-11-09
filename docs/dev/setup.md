@@ -244,6 +244,7 @@ brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once; emsdk 4
 web/scripts/local-tests.sh                  # builds, starts its own stack, about 15 to 20 min
 web/scripts/local-tests.sh --e2e            # only the browser tests
 web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
+web/scripts/local-tests.sh --app            # only the Togeda window tests (Mac; part of --e2e too)
 web/scripts/local-tests.sh --perf           # only the performance numbers, about 10 min
 PERF=1 web/scripts/local-tests.sh           # everything, then the performance numbers
 web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main changed, with PERF=1 (--nightly-off)
@@ -257,6 +258,13 @@ scenarios that need Bridge are skipped, and the summary says so: quit it to
 run them. It finds Homebrew, Postgres 16 (keg-only), cargo and nvm's node
 by itself, also when launchd runs it, and makes a `togeda_tests` database on
 the local Postgres (or set `DATABASE_URL`).
+
+On a Mac it also builds the Togeda app (`build-bridge/Togeda.app`) and drives
+the Togeda window with real AppKit input through the app's test driver
+(`bridge/src/mac/TestControl.mm`, only in local builds; `web/scripts/app/`).
+That app runs on its own ports (47961 to 47963) and data, beside your own
+Togeda. If it doesn't build, the window tests are skipped and the summary
+says so.
 
 It cleans up after itself: the services it starts are stopped by PID (each
 browser test in a process group of its own), the temp folder with the local
