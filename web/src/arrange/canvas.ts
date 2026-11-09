@@ -13,6 +13,7 @@ import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
 import { fadeGain, PPQ, Sorted, type FadeShape } from "./model";
 import { fromPcm, fromPeaks, fromReads, peakIn, rmsIn, type Levels } from "./peaks";
+import { rulerMarks } from "./rulerMarks";
 import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 
 /** As tall as the bar above the track headers (the bar size token). */
@@ -1468,23 +1469,37 @@ export class ArrangeCanvas {
         this.text(c, label, (a + b - lw) / 2, top + h - 2.5, Infinity, this.smallFont);
       }
     }
-    // Bar numbers, as Live draws them: a numbered bar gets a short hooked tick, the others a notch at the bottom.
-    // Each signature numbers its own bars, every bar or every few as the zoom allows.
-    for (const sg of scene.map?.sigStarts() ?? [{ bar: 0, tick: 0, n: 0, d: 0 }]) {
-      if (sg.tick > t1) break;
-      const tb = scene.map ? barTicks(sg.n, sg.d) : scene.ticksPerBar, end = scene.map?.sigStarts().find((x) => x.bar > sg.bar)?.tick ?? Infinity;
-      if (end <= view.scrollTick) continue;
-      const every = Math.max(1, Math.ceil(36 / (tb * view.pxPerTick)));
-      for (let b = Math.max(0, Math.floor((view.scrollTick - sg.tick) / tb)); ; b++) {
-        const t = sg.tick + b * tb;
-        if (t >= end || t > t1) break;
-        const x = Math.round(this.x(view, t)), bar = sg.bar + b, numbered = bar % every === 0 && (end - t) * view.pxPerTick >= 14;
-        p.setColor(hex(ck, C.rulerTick));
-        c.drawRect(ck.XYWHRect(x, numbered ? BARS_END - 8 : BARS_END - 2, 1, numbered ? 8 : 2), p);
-        if (!numbered) continue;
-        c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
+    // Bar numbers, as Live draws them: a numbered place gets a short hooked tick, the other bars a notch at the bottom.
+    // Each signature numbers its own bars, every bar or every few as the zoom allows; zoomed in, the beats and
+    // sixteenths inside them too ("3.1.3"), and the place at the left edge stays there, so the ruler always says where it is.
+    const sigs = (scene.map?.sigStarts() ?? [{ bar: 0, tick: 0, n: 0, d: 0 }]).map((sg) => scene.map
+      ? { bar: sg.bar, tick: sg.tick, tpb: barTicks(sg.n, sg.d), beat: (PPQ * 4) / sg.d }
+      : { bar: 0, tick: 0, tpb: scene.ticksPerBar, beat: scene.ticksPerBeat });
+    p.setColor(hex(ck, C.rulerTick));
+    sigs.forEach((sg, i) => {
+      const end = Math.min(sigs[i + 1]?.tick ?? Infinity, t1 + 1);
+      for (let t = sg.tick + Math.max(0, Math.ceil((view.scrollTick - sg.tick) / sg.tpb)) * sg.tpb; t < end; t += sg.tpb)
+        c.drawRect(ck.XYWHRect(Math.round(this.x(view, t)), BARS_END - 2, 1, 2), p);
+    });
+    const { marks, held } = rulerMarks(sigs, view.scrollTick, t1, view.pxPerTick, (s) => this.width(s, this.smallFont));
+    const taken: [number, number][] = [];
+    for (const m of marks) {
+      const x = Math.round(this.x(view, m.t));
+      p.setColor(hex(ck, C.rulerTick));
+      c.drawRect(ck.XYWHRect(x, BARS_END - 8, 1, 8), p);
+      c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
+      p.setColor(hex(ck, C.rulerText));
+      this.text(c, m.text, x + 5, BARS_END - 3, Infinity, this.smallFont);
+      taken.push([x, x + 5 + this.width(m.text, this.smallFont)]);
+    }
+    if (held && held.t < view.scrollTick) {
+      // Pushed off to the left by the next number as it comes in, like a list's sticky heading.
+      const hw = this.width(held.text, this.smallFont), next = marks.length ? Math.round(this.x(view, marks[0].t)) : Infinity;
+      const hx = Math.min(5, next - hw - 10);
+      if (hx + hw > 0) {
         p.setColor(hex(ck, C.rulerText));
-        this.text(c, String(bar + 1), x + 5, BARS_END - 3, Infinity, this.smallFont);
+        this.text(c, held.text, hx, BARS_END - 3, Infinity, this.smallFont);
+        taken.push([hx, hx + hw]);
       }
     }
     // Zoomed in past the sixteenths (the super zoom): the song time.
@@ -1499,12 +1514,13 @@ export class ArrangeCanvas {
         const ms = i * stepMs, x = this.x(view, tickOf(ms));
         if (x > w) break;
         if (ms < 0) continue;
+        const label = `${Math.floor(ms / 60_000)}:${((ms % 60_000) / 1000).toFixed(dec).padStart(dec + 3, "0")}`, lx = Math.round(x) + 5, lw = this.width(label, this.smallFont);
+        if (taken.some(([a, b]) => lx - 5 < b + 8 && lx + lw > a - 8)) continue; // the bar numbers come first
         p.setColor(hex(ck, C.rulerTick));
         c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 1, 8), p);
         c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 3, 1), p);
-        const min = Math.floor(ms / 60_000), sec = (ms - min * 60_000) / 1000;
         p.setColor(hex(ck, C.rulerText));
-        this.text(c, `${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 5, BARS_END - 3, Infinity, this.smallFont);
+        this.text(c, label, lx, BARS_END - 3, Infinity, this.smallFont);
       }
     }
     // Markers (PUX-77) as pills.
