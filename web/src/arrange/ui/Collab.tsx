@@ -14,7 +14,8 @@ import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../co
 import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
-import { useApp } from "./ctx";
+import { lifted, useApp } from "./ctx";
+import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
@@ -69,6 +70,8 @@ export function CollabBanner() {
 export function CollabSheets({ project }: { project: string }) {
   const { ui, collab, model, act, picture } = useApp();
   useSignal(ui);
+  useSignal(albumMixChanged);
+  const mix = albumMix();
   const c = collab();
   if (!c) return null;
   return (
@@ -76,7 +79,10 @@ export function CollabSheets({ project }: { project: string }) {
       <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
           sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
-          clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff } : undefined} />
+          clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff,
+          albums: (lifted.albums?.() ?? []).filter((a) => a.songs.some((x) => x.id === project)).map((a) => ({ id: a.id, name: a.name, count: a.songs.length })),
+          openAlbum: (id) => lifted.openAlbum?.(id),
+          forAlbum: mix?.project === project ? { id: mix.album, name: mix.name } : null, endAlbum: () => setAlbumMix(null) } : undefined} />
       <SignInSheet c={c} />
     </>
   );

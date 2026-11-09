@@ -5,6 +5,9 @@
 // project. Gaps after each song, a cover, reviewers and how long the links
 // work, then one link per reviewer (/a/<album-name>/<code>). Below: what was
 // sent, with each person's link, opens and the album comments to answer.
+// Album sharing (Leo 2026-11-09, A2 and A3): a project with no mix sent has
+// Send Mix… (its Share sends one for the album, then ‹ Back comes here), and
+// the window says plainly what goes: each project's mix, in this order.
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
@@ -25,16 +28,16 @@ type Row = { name: string; email: string };
 const GAPS = ["0", "1", "2", "3", "4", "5"].map((g) => ({ id: g, label: g === "0" ? "No gap" : `Gap ${g} s` }));
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject }: {
+export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
   album: AlbumRow; isOpen: boolean; onOpenChange: (open: boolean) => void;
   /** The album changed (its order): the panel loads it again. */
   onChange: () => void;
-  openProject: (id: string) => void;
+  /** A2: that project's Send for Review, for this album (../albumMix.ts). */
+  sendMix: (id: string) => void;
 }) {
   const [mixes, setMixes] = useState<Map<string, Mix[] | "none">>(new Map());
   const [pick, setPick] = useState<Record<string, string>>({});
   const [gaps, setGaps] = useState<Record<string, string>>({});
-  const [name, setName] = useState(album.name);
   const [rows, setRows] = useState<Row[]>([{ name: "", email: "" }]);
   const [days, setDays] = useState("14");
   const [cover, setCover] = useState<{ blob: Blob; url: string } | null>(null);
@@ -48,12 +51,11 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
   const loadSent = async () => { try { setSent((await api(`/v1/albums/${album.id}/reviews`, { schema: albumReviewsReply })).reviews); } catch { /* shown empty */ } };
   useEffect(() => {
     if (!isOpen) return;
-    setName(album.name);
     void loadSent();
     // Each song's mixes sent for review, newest first (the newest is picked).
     for (const s of album.songs) {
       void api(`/v1/projects/${s.id}/reviews`, { project: s.id, schema: reviewsReply }).then((r) => {
-        const list = r.reviews.map((v) => ({ id: v.id, title: `v${v.n}${v.label ? ` · ${v.label}` : ""}, sent ${whenAt(v.at * 1000)} · ${clock(v.duration)}` }));
+        const list = r.reviews.map((v) => ({ id: v.id, title: `Mix v${v.n}${v.label ? ` · ${v.label}` : ""}, sent ${whenAt(v.at * 1000)} · ${clock(v.duration)}` }));
         setMixes((m) => new Map(m).set(s.id, list.length ? list : "none"));
         setPick((p) => (p[s.id] || !list.length ? p : { ...p, [s.id]: list[0].id }));
       }).catch(() => setMixes((m) => new Map(m).set(s.id, "none")));
@@ -70,14 +72,14 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
   const ready = album.songs.filter((s) => pick[s.id]);
   const send = async () => {
     const people = rows.map((r) => ({ name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
-    if (!ready.length) { setMsg({ text: "No project on this album has a mix sent yet. Send each one for review from its project first.", err: true }); return; }
+    if (!ready.length) { setMsg({ text: "No project on this album has a mix yet. Use Send Mix… on each one first.", err: true }); return; }
     if (!people.length || people.some((r) => !r.name)) { setMsg({ text: "Enter each reviewer's name. The email is optional.", err: true }); return; }
     if (people.some((r) => r.email && !r.email.includes("@"))) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
     setBusy(true);
     setMsg(null);
     try {
       const made = await api(`/v1/albums/${album.id}/reviews`, { method: "POST", schema: albumSentReply, body: {
-        name: name.trim() || album.name, days: Number(days), reviewers: people,
+        name: album.name, days: Number(days), reviewers: people,
         songs: ready.map((s) => ({ review: pick[s.id], gap: Number(gaps[s.id] ?? "2") })),
       } });
       if (cover) {
@@ -96,12 +98,9 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
   return (
     <Sheet isOpen={isOpen} onOpenChange={onOpenChange} id="album-sheet" label="Send Album for Review" className="w-[min(560px,calc(100vw-32px))]">
       <div className={sheetBody}>
-        <h2 className={sheetH2}>Send “{album.name}” for Review</h2>
+        <h2 className={sheetH2}>Send Album for Review: “{album.name}”</h2>
         <form className="flex flex-col gap-2" data-album-form onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <div className="flex gap-2 items-center">
-            <span className={label}>Album name</span>
-            <input className={cx(fieldClass, "flex-1")} name="album-name" aria-label="Album name" autoComplete="off" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
+          <p className="m-0 text-sm text-text2" data-album-what>Reviewers hear the mix you last sent from each project, in this order, and comment on each one or on the whole album. They need no account.</p>
           <div className="flex gap-2 items-center">
             <span className={label}>Cover</span>
             {cover && <img src={cover.url} alt="" data-album-cover-thumb className="size-ctl flex-none rounded-1 object-cover bg-lane" />}
@@ -121,12 +120,12 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
                 <span className="flex-1 min-w-0 flex flex-col gap-1">
                   <span className="break-words">{s.name}</span>
                   {m === undefined ? <span className={muted}>Loading its mixes…</span>
-                    : m === "none" ? <span className="text-xs text-yellow" data-no-mix>No mix sent yet, so it's left out</span>
+                    : m === "none" ? <span className="text-xs text-yellow" data-no-mix>No mix yet, so it's left out until you send one</span>
                     : <Select small className="w-full" name={`album-mix-${i}`} data-name={`album-mix-${i}`} label={`${s.name}: mix`} value={pick[s.id] ?? ""} onChange={(v) => setPick((p) => ({ ...p, [s.id]: v }))}
                         options={m.map((x) => ({ id: x.id, label: x.title }))} />}
                 </span>
                 {m === "none"
-                  ? <Push small onPress={() => { onOpenChange(false); openProject(s.id); }}>Open Project</Push>
+                  ? <Push small data-send-mix={i} onPress={() => { onOpenChange(false); sendMix(s.id); }}>Send Mix…</Push>
                   : i < album.songs.length - 1
                     ? <Select small name={`album-gap-${i}`} data-name={`album-gap-${i}`} label={`Gap after ${s.name}`} value={gaps[s.id] ?? "2"} onChange={(v) => setGaps((g) => ({ ...g, [s.id]: v }))} options={GAPS} />
                     : <span className={cx(muted, "w-[72px] text-center")}>End</span>}
@@ -158,8 +157,8 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
             <span className={muted}>until {dateOf(Date.now() / 1000 + Number(days) * 86400)}</span>
           </div>
           <div className="flex gap-2 items-center">
-            <span className={cx(note, "flex-1")}>Reviewers hear the mixes you sent, in this order, and comment on each one or on the whole album. They need no account.</span>
-            <Push primary type="submit" data-album-send isDisabled={busy || !ready.length}>{busy ? "Sending…" : `Send ${ready.length} Project${ready.length === 1 ? "" : "s"}`}</Push>
+            <span className={cx(note, "flex-1")}>{ready.length < album.songs.length ? `${album.songs.length - ready.length} of ${album.songs.length} ${album.songs.length - ready.length === 1 ? "has" : "have"} no mix yet and ${album.songs.length - ready.length === 1 ? "is" : "are"} left out.` : ""}</span>
+            <Push primary type="submit" data-album-send isDisabled={busy || !ready.length}>{busy ? "Sending…" : ready.length < album.songs.length ? `Send ${ready.length} of ${album.songs.length}` : "Send Album"}</Push>
           </div>
           <Msg m={msg} />
         </form>

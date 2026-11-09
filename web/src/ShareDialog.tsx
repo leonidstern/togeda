@@ -68,6 +68,14 @@ export type ReviewSender = {
   /** A sent review's cover, or null. */
   loadCover(id: string): Promise<Blob | null>;
   setOff(reviewer: string, off: boolean): Promise<void>;
+  /** Albums this project is on (Leo 2026-11-09, A1): Review offers to send one of them instead. */
+  albums: { id: string; name: string; count: number }[];
+  /** Opens an album's Send Album for Review window. */
+  openAlbum(id: string): void;
+  /** A mix for this album (A2, ./albumMix.ts): no reviewers of its own, the album's hear it. */
+  forAlbum: { id: string; name: string } | null;
+  /** The album mix is done or dropped. */
+  endAlbum(): void;
 };
 
 /** A row of our own segmented buttons for a choice of two or three. */
@@ -154,9 +162,13 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, project]);
 
+  const forAlbum = tab === "review" ? review?.forAlbum ?? null : null;
+  // Closing Share drops a pending album mix; ‹ Back to the album opens its window.
+  const setOpen = (open: boolean) => { if (!open && review?.forAlbum) review.endAlbum(); onOpenChange(open); };
+  const backToAlbum = forAlbum && (() => { const id = forAlbum.id; setOpen(false); review!.openAlbum(id); });
   return (
-    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className="w-[min(480px,calc(100vw-32px))]">
-      {local && <PutOnline project={project} close={() => onOpenChange(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />}
+    <Sheet isOpen={isOpen} onOpenChange={setOpen} label="Share" className="w-[min(480px,calc(100vw-32px))]">
+      {local && <PutOnline project={project} close={() => setOpen(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />}
       {!local && !info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
@@ -169,11 +181,20 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
           <h2 className={sheetH2}>Share “{info.name}”</h2>
           {review && <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
             options={[{ id: "people", label: "People" }, { id: "review", label: "Review" }]} />}
+          {/* A1 (Leo 2026-11-09): an album this project is on is sent from here too. */}
+          {tab === "review" && review && !forAlbum && review.albums.length > 0 && !review.job && !review.sent && (
+            <div className="flex gap-2 items-center" data-review-what>
+              <span className={label}>Send</span>
+              <Pick name="review-what" value="project" onChange={(v) => { if (v === "project") return; setOpen(false); review.openAlbum(v); }}
+                options={[{ id: "project", label: "This Project" }, ...review.albums.map((a) => ({ id: a.id, label: `${a.name} (Album, ${a.count})` }))]} />
+            </div>
+          )}
           {tab === "review" && review
-            ? <ReviewTab review={review} name={info.name} close={() => onOpenChange(false)} />
+            ? <ReviewTab review={review} name={info.name} close={() => setOpen(false)} />
             : <PeopleTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
           <div className="foot flex gap-2 justify-end items-center">
-            {tab === "review" && review?.sent && <><Push data-sent-done onPress={() => review.clearSent()}>Send New Version…</Push><span className="flex-1" /></>}
+            {tab === "review" && review?.sent && !forAlbum && <><Push data-sent-done onPress={() => review.clearSent()}>Send New Version…</Push><span className="flex-1" /></>}
+            {backToAlbum && <><Push primary={!!review?.sent} data-back-to-album onPress={backToAlbum}>‹ Back to {forAlbum!.name}</Push><span className="flex-1" /></>}
             <Push slot="close">Done</Push>
           </div>
         </div>
@@ -354,6 +375,7 @@ const blank = (): Row => ({ name: "", email: "" });
 
 function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: string; close: () => void }) {
   const open = review.reviews.filter((r) => r.expires * 1000 > Date.now());
+  const album = review.forAlbum;
   const [to, setTo] = useState<string>("new");
   const [name, setName] = useState("");
   const [rows, setRows] = useState<Row[]>([blank()]);
@@ -383,7 +405,7 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
   const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
   const [copied, setCopied] = useState("");
   const first = useRef<HTMLInputElement>(null);
-  const target = open.find((r) => r.id === to) ?? null;
+  const target = album ? null : open.find((r) => r.id === to) ?? null;
   const isNew = !target;
   const times = timesPick || (review.hasPicture ? "timecode" : "bars");
   const pictureBlocks = isNew && review.pictureUnshared && !noPicture;
@@ -392,12 +414,13 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
   const copyText = (key: string, text: string) => void navigator.clipboard?.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied((k) => (k === key ? "" : k)), 1500); }, () => {});
 
   async function send() {
-    const people = rows.map((r) => ({ ...r, name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
-    if (!people.length || people.some((r) => !r.name)) { setMsg({ text: "Enter each reviewer's name. The email is optional.", err: true }); return; }
+    const people = album ? [] : rows.map((r) => ({ ...r, name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
+    if (!album && (!people.length || people.some((r) => !r.name))) { setMsg({ text: "Enter each reviewer's name. The email is optional.", err: true }); return; }
     if (people.some((r) => r.email && !r.email.includes("@"))) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
     setMsg(null);
     try {
-      await review.send({ to: target?.id ?? null, label: name.trim(), days: Number(days), times, reviewers: people,
+      // An album's mix plays as long as the album's links work: the longest the menu offers.
+      await review.send({ to: target?.id ?? null, label: name.trim(), days: album ? 90 : Number(days), times, reviewers: people,
         cover: cover && cover !== "last" ? cover.blob : null, coverFrom: cover === "last" ? lastCover?.id ?? null : null });
       setRows([blank()]); setName(""); setTo("new");
       if (cover && cover !== "last") { URL.revokeObjectURL(cover.url); setCover("last"); }
@@ -431,18 +454,18 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
         // Design A (Leo 2026-10-28, https://claude.ai/artifact/RKf5TyqrgY6A7Jw5Sm87mE): no separate card;
         // the new people are marked in the list below, with Copy Link in blue (no Copy Message: Leo 13:36).
         <div data-review-sent={sent.n} className="px-2.5 py-2 rounded-2 bg-accent/15 shadow-[inset_0_0_0_1px_rgba(10,132,255,0.35)] flex flex-col gap-0.5">
-          <span className="text-base font-medium">{title(sent)} is ready to send.</span>
-          <span className={cx(muted, "text-sm")}>Togeda doesn't email reviewers yet. Copy each link and send it yourself.</span>
+          <span className="text-base font-medium">{album ? `${title(sent)} is ready for ${album.name}.` : `${title(sent)} is ready to send.`}</span>
+          <span className={cx(muted, "text-sm")}>{album ? `Back to ${album.name} sends the album with it.` : "Togeda doesn't email reviewers yet. Copy each link and send it yourself."}</span>
         </div>
       ) : (
         <form className="flex flex-col gap-2" data-review-form onSubmit={(e) => { e.preventDefault(); if (!pictureBlocks) void send(); }}>
-          <h3 className={sheetH3}>Send for review</h3>
-          <div className="flex gap-2 items-center">
+          <h3 className={sheetH3}>{album ? `Send a mix for “${album.name}”` : "Send for review"}</h3>
+          {!album && <div className="flex gap-2 items-center">
             <span className={label}>Mix</span>
             <Pick name="review-mix" value={isNew ? "new" : "sent"} disabled={busy}
               onChange={(v) => setTo(v === "new" ? "new" : open[0]?.id ?? "new")}
               options={[{ id: "new", label: "New Mix" }, { id: "sent", label: "One Already Sent", disabled: !open.length }]} />
-          </div>
+          </div>}
           {isNew
             ? <div className="flex gap-2 items-center">
                 <span className={label}>Version name</span>
@@ -454,7 +477,7 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
                 <Select className="flex-1" name="review-to" data-name="review-to" label="Version" value={target.id} onChange={setTo}
                   options={open.map((r) => ({ id: r.id, label: `${title(r)}, sent ${whenAt(r.at * 1000)}` }))} />
               </div>}
-          {rows.map((r, i) => (
+          {!album && rows.map((r, i) => (
             <div key={i} className="flex gap-2 items-center" data-reviewer-row={i}>
               <span className={label}>{i === 0 ? "Reviewers" : ""}</span>
               <input ref={i === 0 ? first : undefined} className={cx(fieldClass, "w-[110px]")} name={`reviewer-name-${i}`} placeholder="Name" aria-label="Reviewer's name"
@@ -464,11 +487,11 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
               {rows.length > 1 && <Push small aria-label="Remove this reviewer" onPress={() => setRows(rows.filter((_, j) => j !== i))}>Remove</Push>}
             </div>
           ))}
-          <div className="flex gap-2 items-center">
+          {!album && <div className="flex gap-2 items-center">
             <span className={label} />
             <Push small data-add-row onPress={() => setRows([...rows, blank()])}>+ Add Reviewer</Push>
             <span className={note}>Each reviewer gets their own link. Reviewers of the same version see each other's comments.</span>
-          </div>
+          </div>}
           {isNew && <>
             <div className="flex gap-2 items-center" data-review-cover>
               <span className={label}>Cover</span>
@@ -484,11 +507,11 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
               <Pick name="review-times" value={times} onChange={setTimes}
                 options={[{ id: "bars", label: "Bars" }, { id: "minutes", label: "Minutes" }, ...(review.hasPicture ? [{ id: "timecode", label: "Timecode" }] : [])]} />
             </div>
-            <div className="flex gap-2 items-center">
+            {!album && <div className="flex gap-2 items-center">
               <span className={label}>Link works for</span>
               <Select name="review-days" data-name="review-days" label="Link works for" value={days} onChange={setDays} options={DAYS} />
               <span className={muted}>until {dateOf(Date.now() / 1000 + Number(days) * 86400)}</span>
-            </div>
+            </div>}
           </>}
           {pictureBlocks && (
             <div className="flex gap-2 items-center px-2.5 py-2 rounded-2 bg-yellow/10 shadow-[inset_0_0_0_1px_rgba(255,214,10,0.35)]" data-picture-warning>
@@ -498,10 +521,12 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
             </div>
           )}
           <div className="flex gap-2 items-center">
-            <span className={cx(note, "flex-1")}>{isNew
+            <span className={cx(note, "flex-1")}>{album
+              ? `Togeda bounces Main as you hear it now and uploads it. ${album.name}'s reviewers hear it, in the album's order.`
+              : isNew
               ? `Togeda bounces Main as you hear it now and uploads it. Reviewers see ${review.hasPicture && !review.pictureUnshared ? "the picture and the mix" : "the mix"}, not the tracks, and need no account.`
               : `They hear the same mix as the others on v${target.n}.`}</span>
-            <Push primary type="submit" data-send isDisabled={busy || pictureBlocks}>{isNew ? "Make Mix and Send" : `Add to v${target.n}`}</Push>
+            <Push primary type="submit" data-send isDisabled={busy || pictureBlocks}>{album ? "Make Mix" : isNew ? "Make Mix and Send" : `Add to v${target.n}`}</Push>
           </div>
           <Msg m={msg} />
         </form>

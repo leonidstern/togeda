@@ -103,6 +103,7 @@ import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject } from "../localProjects";
+import { albumMix } from "../albumMix";
 import { setBusy, setMenus, type AppMenu, type AppMenuItem } from "../app";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
@@ -891,6 +892,10 @@ const ctx: Ctx = {
     },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     openProject: (id) => void switchProject(id),
+    sendAlbumMix: (id) => void (async () => {
+      if (id !== project) await switchProject(id);
+      if (id === project) collab?.openShare("review");
+    })(),
     async renameProject(name: string) {
       const n = name.trim(), info = collab?.info;
       if (!n || !info || n === info.name) return;
@@ -7663,6 +7668,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   },
 });
 collab = await mountCollab(collabHooks());
+if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
 sweepExportFiles();
 // ---------- Playback Engine (./native.ts) ----------

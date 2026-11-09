@@ -318,16 +318,27 @@ hears them in order as songs and comments on each one and on the whole album.
 2. Add the other projects from each project's menu (**Add to Night Drive EP**).
    Open the album to see its projects; each one's menu has **Move Up**, **Move
    Down** and **Remove from Album**. A project can be on more than one album.
-3. Send each project for review on its own first (see [Sending for
-   review](#sending-for-review)): an album uses the mixes already sent, so
-   nothing bounces again.
-4. In the album's menu, choose **Send for Review…**. Each project shows the
-   newest mix sent from it (pick another in its menu); a project with none is
-   left out, with **Open Project**. Set the gap after each one (no gap runs
-   one song into the next), a cover, the reviewers and how long the links
-   work, then **Send**.
+3. In the album's menu, choose **Send Album for Review…**. In a project on
+   an album, **Share › Review** (or **File › Send for Review…**) also offers
+   it beside **This Project**. Each project plays the newest mix sent from
+   it (pick another in its menu); nothing bounces again.
+4. A project with no mix yet shows **Send Mix…**. It opens that project's
+   **Share › Review** to make one for the album, with no reviewers of its
+   own (the album's hear it); when it's made, **‹ Back to Night Drive EP**
+   brings you back.
+5. Set the gap after each one (no gap runs one song into the next), a cover,
+   the reviewers and how long the links work, then **Send Album** (**Send 3
+   of 4** while one still has no mix: it's left out).
 
-![Send for Review for an album](images/album-send.png)
+![Send Album for Review](images/album-send.png)
+
+To work on the album's projects with someone, choose **Invite People…** in
+the album's menu: one email and **Can edit** or **Can comment** invites them
+to every project on the album now, each with its own **Copy Link**. Projects
+you add to the album later aren't shared by it, and each project's **Share**
+still lists and changes who's in it.
+
+![Invite People to an album](images/album-invite.png)
 
 Each reviewer gets one link, `/a/night-drive-ep/<code>`. On a computer it
 opens with the songs on the left and the song page beside them; the album
@@ -335,7 +346,7 @@ plays straight through with the gaps you set. Comments on a moment go on the
 song, so they land in that song's project like any reviewer comment, marked
 with the album's name. **Album Comments** are about the whole album (the
 running order, one song quieter than the rest): they come back to the
-album's **Send for Review…** window, where you reply or **Mark Done**.
+album's **Send Album for Review…** window, where you reply or **Mark Done**.
 
 ![An album on a computer](images/album-page.png)
 
@@ -344,7 +355,7 @@ On a phone the link opens the list of songs; a song opens full screen with
 
 ![An album on a phone](images/album-phone.png)
 
-The **Send for Review…** window lists every album sent with each person's
+The **Send Album for Review…** window lists every album sent with each person's
 **Copy Link**, opens and **On/Off** switch, like a project's review.
 
 ## Version history

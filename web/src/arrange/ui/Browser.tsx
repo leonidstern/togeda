@@ -28,6 +28,8 @@ import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
 import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } from "../../replies";
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
+import { AlbumInvite } from "../../AlbumInvite";
+import { setAlbumMix } from "../../albumMix";
 import { addLocalProject, isLocalProject, localProjects, renameLocalProject } from "../../localProjects";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../../outbox";
 import { BridgeStatus } from "./TrackView";
@@ -107,7 +109,11 @@ export function Browser() {
   const places = usePlaces(bridge);
   const projects = useProjects(app.projectId(), app.act.openProject);
   // File › New Album… in the Mac menu bar.
-  useEffect(() => { lifted.newAlbum = projects.newAlbum; return () => { lifted.newAlbum = undefined; }; });
+  // Share's Review tab sends an album this project is on (Leo 2026-11-09, A1), and ‹ Back to the album opens it (A2).
+  useEffect(() => {
+    Object.assign(lifted, { newAlbum: projects.newAlbum, albums: () => projects.albums, openAlbum: projects.openAlbum });
+    return () => { lifted.newAlbum = undefined; lifted.albums = undefined; lifted.openAlbum = undefined; };
+  });
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setCollState(null); setQuery(""); setSel(null); store(SECTION_KEY, s); store(COLL_KEY, ""); };
@@ -632,7 +638,8 @@ export function Browser() {
 
       <PreviewBar current={current} />
       {projects.sheet && <AlbumSheet album={projects.sheet} isOpen onOpenChange={(o) => { if (!o) projects.closeSheet(); }}
-        onChange={() => void projects.load()} openProject={app.act.openProject} />}
+        onChange={() => void projects.load()} sendMix={(id) => { setAlbumMix({ album: projects.sheet!.id, name: projects.sheet!.name, project: id }); app.act.sendAlbumMix(id); }} />}
+      {projects.inviting && <AlbumInvite album={projects.inviting} isOpen onOpenChange={(o) => { if (!o) projects.closeInvite(); }} />}
 
       <div role="separator" aria-orientation="vertical" aria-label="Resize the browser" aria-valuenow={width} aria-valuemin={220} aria-valuemax={420}
         className="absolute top-0 bottom-0 -right-[3px] w-[6px] cursor-col-resize z-10" onPointerDown={resize}
@@ -908,6 +915,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
   // Albums (Leo 2026-11-08, album reviews): the person's own groups of projects, in order.
   const [albums, setAlbums] = useState<AlbumRow[]>([]);
   const [sheetId, setSheetId] = useState<string | null>(null);
+  const [inviteId, setInviteId] = useState<string | null>(null);
   // Waitlist (services/api/src/waitlist.rs): who may make projects.
   const [allowed, setAllowed] = useState(cached?.allowed ?? true);
   const load = async () => {
@@ -1004,7 +1012,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
       return [
         { key: k, title: a.name, sub: `${a.songs.length} project${a.songs.length === 1 ? "" : "s"}`, icon: "album", color: "var(--color-accent)", open: o, toggle: () => toggle(k),
           menu: [
-            { id: "b-album-send", label: "Send for Review…", run: () => setSheetId(a.id) },
+            { id: "b-album-send", label: "Send Album for Review…", run: () => setSheetId(a.id) },
+            // A5 (Leo 2026-11-09): one invite to every project on the album.
+            { id: "b-album-invite", label: "Invite People…", disabled: !a.songs.length, run: () => setInviteId(a.id) },
             ...(ids.includes(current) ? [] : [{ id: "b-album-add-here", label: "Add This Project", run: () => void run(() => albumPatch(a, { songs: [...ids, current] }))() }]),
             "-",
             { id: "b-album-rename", label: "Rename Album…", run: () => void run(async () => {
@@ -1036,6 +1046,10 @@ function useProjects(current: string, openHere: (id: string) => void) {
     message,
     sheet: albums.find((a) => a.id === sheetId) ?? null,
     closeSheet: () => setSheetId(null),
+    albums,
+    openAlbum: (id: string) => setSheetId(id),
+    inviting: albums.find((a) => a.id === inviteId) ?? null,
+    closeInvite: () => setInviteId(null),
     newAlbum,
     count: list ? list.mine.length + list.shared.length : 0,
     allowed,

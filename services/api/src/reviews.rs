@@ -208,7 +208,10 @@ pub async fn create(
         d @ 1..=90 => d,
         _ => return Err(bad("bad days")),
     };
-    check_reviewers(&req.reviewers, 0)?;
+    // No reviewers is fine for a mix sent for an album (Leo 2026-11-09, A2): the album's reviewers hear it.
+    if !req.reviewers.is_empty() {
+        check_reviewers(&req.reviewers, 0)?;
+    }
     let info = req.info.clone().unwrap_or_else(|| json!({}));
     if !info.is_object() || info.to_string().len() > INFO_MAX {
         return Err(bad("bad info"));
