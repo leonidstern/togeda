@@ -1,140 +1,125 @@
 # Togeda user guide
 
-Togeda is a DAW for working together. Several people can work in one
-project at the same time, on music or on sound for picture.
+**Make music together.** Togeda is a DAW for bands, producers, mixers and
+post teams. Work in one project at the same time, each on your own
+computer, and hear every change as it happens.
 
-Togeda works on your computer first. On a Mac, the **Togeda app** keeps your
-projects on your Mac. You need no account and no internet to make music.
-When you share a project, it goes online. Your collaborators can then
-arrange, mix and export with you, each on their own computer.
-
-Togeda also runs in a browser at **https://studio.togeda.app**. See [Get
+Start on your Mac, with no account and no internet. When you're ready to
+bring people in, put the project online from **Share**. Or open Togeda in
+any browser at **https://studio.togeda.app**. [Get
 Togeda](01-getting-started.md#get-togeda).
 
 ![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
 
-## On your Mac first, online when you share
+## Start on your Mac
 
-- **Projects stay on your Mac** until you share them. Versions, Trash and
-  presets work offline too.
-- **Each project has a folder** in **Music › Togeda**, like a Pro Tools
-  session. It holds the project file (`.togeda`), Audio Files, Bounced Files
-  and Backups. Double-click a `.togeda` file to open it on another Mac.
-- **Share › Put Online and Share** puts a project online. You sign in with
-  Google first. After that, every change goes online as you make it, and
-  the project opens on any computer you sign in on.
-- **Online projects keep working offline.** Your changes wait on your
-  computer and go online when you are back.
-- **Plug-ins run in the app.** Each plug-in runs in its own process. The
-  Audio menu's **Playback Engine** can play the project through Core Audio.
+The **Togeda app** opens straight into your music. No sign-up, no upload,
+no waiting.
 
-See [Getting started](01-getting-started.md#on-your-computer-first-online-when-you-share)
-and [Togeda on your Mac](03-togeda-bridge.md#togeda-on-your-mac).
+- **Your projects, on your Mac.** Each one gets its own folder in **Music ›
+  Togeda**, like a Pro Tools session: the project file, Audio Files, Bounced
+  Files and Backups.
+- **Works offline.** Versions, Trash and presets work with no internet.
+- **Your plug-ins, ready to go.** Each runs in its own process, so a crash
+  never takes your project down.
+- **Native playback.** Play the project through Core Audio with the Audio
+  menu's **Playback Engine**.
 
-## Work together in real time
+[Togeda on your Mac](03-togeda-bridge.md#togeda-on-your-mac)
 
-Everyone in an online project works in it at the same time. Each change
-shows up for everyone as it is made. Two people can work on the same track.
+## Go online when you share
 
-- **Presence:** each person's name is on their cursor and playhead. The
-  toolbar shows who else is here.
-- **Comments:** a comment is pinned to a moment and a track. People reply,
-  and **Resolve** closes it.
-- **History:** Togeda saves versions as you work. You can name a version,
-  and **Restore This Version** brings it back for everyone.
+Choose **Share › Put Online and Share**, sign in with Google, and your
+project is online with all its history. Open it on any computer. Lose the
+connection, and keep working: your changes catch up when you're back.
 
-See [Working together](02-working-together.md).
+[On your computer first, online when you share](01-getting-started.md#on-your-computer-first-online-when-you-share)
 
-## Share projects, albums and tracks
+## Work together, live
 
-You can share a whole project, a mix, an album of mixes, or only a few
-tracks.
+Everyone works in the same project at the same time. No files to send back
+and forth, no "final_v7".
 
-- **A project:** choose **Share › Put Online and Share**. Then invite people
-  by email, as **Can comment** or **Can edit**. You can also turn on a
-  project link. See [Share](01-getting-started.md#share).
-- **A mix for review:** **Share › Review** sends one version to a client,
-  director or artist. They get their own link and need no account. They
-  can listen and comment on a phone, and their comments land in your
-  project. See [Sending for review](02-working-together.md#sending-for-review).
-- **An album:** an album is a group of projects. Make one in **Projects**,
-  then choose **Send Album for Review…**. Each reviewer gets one link that
-  plays the newest mix of every project, in order. See [Sending an album for
-  review](02-working-together.md#sending-an-album-for-review).
-- **Tracks:** select tracks and choose **Save as New Project…** to make a
-  project with only those tracks. For example, send the drummer only the
-  drums. **Import Tracks…** brings tracks in from another project. The
-  audio is not uploaded again. See [Tracks from another
-  project](02-working-together.md#tracks-from-another-project).
-- **The sound itself:** **Commit Track** prints a track's plug-ins into
-  audio, for collaborators who don't own them. **Export** writes stems, a
-  mix, a `.dawproject` or an `.aaf` for people who use another DAW.
+- **See who's here.** Each person's name rides on their cursor and
+  playhead.
+- **Talk on the timeline.** Pin a comment to a moment and a track, reply,
+  and resolve it when it's done.
+- **Go back in time.** Togeda saves versions as you work. **Restore This
+  Version** brings one back for everyone.
+
+[Working together](02-working-together.md)
+
+## Share exactly what each person needs
+
+A whole project, one mix, an album, or just the drums.
+
+- **Invite your band.** Invite people as **Can comment** or **Can edit**,
+  or send a project link. Pasted into Messages or Slack, it shows a picture
+  of the arrangement. [Share](01-getting-started.md#share)
+- **Get feedback on a mix.** **Share › Review** gives a client, director or
+  artist their own link. No account needed, it works on a phone, and their
+  comments land right in your project. [Sending for
+  review](02-working-together.md#sending-for-review)
+- **Send the whole album.** Group projects into an album and **Send Album
+  for Review…**. One link plays every song's newest mix, in order.
+  [Sending an album for review](02-working-together.md#sending-an-album-for-review)
+- **Hand over just the tracks.** **Save as New Project…** makes a project
+  of only the tracks you pick. Send the drummer just the drums. No audio is
+  uploaded twice. [Tracks from another
+  project](02-working-together.md#tracks-from-another-project)
+- **Share the sound itself.** **Commit Track** prints plug-ins into audio
+  for people who don't own them. **Export** writes stems, a mix, a
+  DAWproject or an AAF for any other DAW.
 
 ![Anna sends the Night Drive EP album to Priya: one link for both projects' mixes, in order](videos/album.mp4)
 
 ![Anna saves the Drums and Bass as a new project of their own, and it opens with only those two tracks](videos/tracks.mp4)
 
-## Your plug-ins
+## Bring your plug-ins
 
-Togeda plays your **Audio Units** (Mac), **VST3** and **CLAP** plug-ins. On
-a Mac, they run in the **Togeda app**. On Windows, they run in **Togeda
-Bridge**, a small free app next to your browser. The plug-in windows open on
-your desktop, and their sound plays in Togeda. The app also connects your
-MIDI controllers. See [Togeda Bridge](03-togeda-bridge.md).
+Use the **Audio Units**, **VST3** and **CLAP** plug-ins you already own.
+They run in the Togeda app on a Mac, or in **Togeda Bridge** on Windows,
+with their own windows on your desktop. Your MIDI controllers come along
+too. [Togeda Bridge](03-togeda-bridge.md)
 
-## Working to picture
+## Score and mix to picture
 
-Togeda is made for TV, film and post work too. You put the cut on a picture
-track at the top of the project and work in timecode.
+Built for TV, film and post. Put the cut on a picture track and work in
+timecode, frame by frame.
 
-- **Picture track:** the video plays in sync with the sound. A filmstrip
-  shows the cut marks, and edits snap to them.
-- **Timecode:** the toolbar and ruler show timecode, from 23.976 to 60 fps,
-  drop-frame included.
-- **Spot:** place a clip at a timecode, with a sync point.
-- **New cuts:** link v13 when the editor sends it, and keep v12 to compare.
-- **Guide audio:** use the video's own sound as a guide track.
-- **AAF:** open the editor's tracks from an AAF, and send your tracks back
-  as an AAF for Pro Tools.
+- **Picture in sync.** A filmstrip with the cut marks, and edits that snap
+  to them.
+- **Timecode everywhere.** From 23.976 to 60 fps, drop-frame included.
+- **Spot to the frame.** Place a clip at a timecode, with a sync point.
+- **Keep up with the edit.** Link v13 when the editor sends it, and keep
+  v12 to compare.
+- **Talk to the editor in AAF.** Open their tracks, and send yours back for
+  Pro Tools.
 
-See [Working to picture](04-picture.md).
+[Working to picture](04-picture.md)
 
-## Files in and out
+## Any file in, the right file out
 
-**In**
+Bring in WAV, AIFF, FLAC, MP3, OGG and M4A, video, DAWproject and AAF.
+Time-stamped WAVs land right where they belong.
 
-- **Audio:** WAV, AIFF, FLAC, MP3, OGG and M4A. A WAV with a BWF time stamp
-  lands at its time.
-- **Picture:** .mp4, .mov or .m4v.
-- **Projects:** `.dawproject` from Bitwig Studio, Cubase or Studio One, and
-  `.aaf` from Premiere Pro, Media Composer, Resolve or Pro Tools.
+Deliver stems that line up from the same start, a mix in 24-bit, 16-bit or
+32-bit float WAV with an M4A for phones, a video with your mix, a
+DAWproject or an AAF. Every WAV carries a BWF time stamp.
 
-**Out**
+[Add audio](01-getting-started.md#add-audio) · [Export](09-export.md)
 
-- **Stems:** one WAV per track, all from the same start.
-- **Mix:** one WAV, and an M4A copy if you want one. WAVs are 24-bit,
-  16-bit with dither or 32-bit float, at 48 or 44.1 kHz.
-- **Video:** a `.mov` with your mix for the editor, or an `.mp4` to share.
-- **Projects:** `.dawproject`, or `.aaf` for Pro Tools.
-- **Comments:** markers for Pro Tools, Cubase or Logic (`.mid`), or a
-  spreadsheet (`.csv`).
+## Fast, the way you already work
 
-See [Add audio](01-getting-started.md#add-audio), [Export](09-export.md) and
-[Comments](02-working-together.md#comments).
-
-## Small tools that save time
-
-- **Key sets:** use Pro Tools, Live, Logic, Cubase, Studio One or REAPER
-  shortcuts. See [Key sets](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper).
-- **Strip Silence** (**Cmd+U**) and **Quantize Audio**, like Beat Detective.
-- **Delete Time** and **Insert Silence** across the whole project.
-- **Repeat**, **Paste to Fill Selection** and **Consolidate**.
-- **Render with Plug-in** renders a plug-in onto a clip. Earlier versions
-  are kept.
-- **Spot to Original Time Stamp** and **Go to Position** (**Option+G**).
-- **Measure Loudness** of a range, a clip or the project.
-- **Duplicate Track**, **Make Inactive**, **Protect Track**, **Find Track**
-  (**Cmd+Option+F**) and **Center Playhead** (**Option+C**).
+- **Your keys.** Pro Tools, Live, Logic, Cubase, Studio One or REAPER
+  shortcuts. [Key sets](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)
+- **Edit like a pro.** Strip Silence, Quantize Audio (Beat Detective),
+  Delete Time, Repeat and Consolidate.
+- **Render with Plug-in** onto a clip, with every earlier version kept.
+- **Check your loudness.** Measure LUFS, true peak and loudness range of a
+  range, a clip or the whole project.
+- **Stay in control.** Protect Track, Make Inactive, Find Track and Center
+  Playhead.
 
 ## In this guide
 

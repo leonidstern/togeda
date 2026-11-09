@@ -1,9 +1,9 @@
 # Mixing
 
-Togeda's mixer provides volume and pan, up to four returns with pre- or
-post-fader sends, routing, volume and pan automation with Touch and Latch,
-plug-in racks with macros, Commit Track, and checks on Main for mono,
-plug-in bypass, LUFS and true peak.
+**Mix together, in one place.** Volume and pan, up to four returns with pre-
+or post-fader sends, routing, automation with Touch and Latch, plug-in racks
+with macros, and Commit Track. On Main, check mono, bypass every plug-in,
+and watch LUFS and true peak.
 
 ## Mixer
 

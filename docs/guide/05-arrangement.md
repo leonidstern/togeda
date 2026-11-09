@@ -1,10 +1,10 @@
 # Arrangement View
 
-Arrangement View is the timeline of the project: tracks top to bottom, time left
-to right. Editing follows the conventions engineers already know from Pro
+**Edit the way you already know.** Arrangement View is the project's
+timeline: tracks top to bottom, time left to right. Editing works as in Pro
 Tools: the Selector, Separate, Heal, Batch Fades, Strip Silence, Tab to
-Transients, Beat Detective (Quantize Audio) and clip gain. Zoom goes down to
-single samples.
+Transients, Beat Detective (Quantize Audio) and clip gain. Zoom all the way
+down to single samples.
 
 ![Arrangement View](images/arrangement.png)
 

@@ -1,9 +1,9 @@
 # MIDI controllers
 
-Map the knobs, faders, buttons and pads of a MIDI controller to Togeda's
-volume, pan, sends, mutes, solos, rack macros, plug-in knobs, clip slots,
-scenes and transport. With feedback on, Togeda lights the controller's
-buttons and moves its motor faders to match the screen. Controllers come in
+**Get your hands on the mix.** Map the knobs, faders, buttons and pads of
+your MIDI controller to volume, pan, sends, mutes, solos, rack macros,
+plug-in knobs, clip slots, scenes and transport. With feedback on, buttons
+light up and motor faders move to match the screen. Controllers come in
 through [Togeda Bridge](03-togeda-bridge.md), so they work the same in
 Chrome, Edge, Safari and Firefox, on Mac and Windows.
 

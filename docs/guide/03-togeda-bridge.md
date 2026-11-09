@@ -1,18 +1,17 @@
 # Togeda Bridge
 
-Browsers can't load plug-ins. Togeda Bridge hosts the plug-ins you already
-own, **Audio Units** (Mac), **VST3** and **CLAP**, for Togeda. Their audio
-goes to and from Togeda; their windows open on your desktop as usual.
+**Bring the plug-ins you already own.** Togeda plays your **Audio Units**
+(Mac), **VST3** and **CLAP** plug-ins. Their sound plays in Togeda, and
+their windows open on your desktop as usual.
 
-- **Mac:** it's all one app, **Togeda**. Open it and it opens Togeda in its
-  own window, with your plug-ins ready and no pairing code, even when the
-  internet drops (see [Togeda on your Mac](#togeda-on-your-mac)). The same
-  app runs your plug-ins for Togeda in any browser; there, Togeda calls it
-  the **Togeda app**.
-- **Windows:** Togeda Bridge is a small free app that runs next to your
+- **Mac:** it's all one app, **Togeda**. Open it and your plug-ins are
+  ready, with no pairing code, even offline. See [Togeda on your
+  Mac](#togeda-on-your-mac). The same app runs your plug-ins for Togeda in
+  any browser. There, Togeda calls it the **Togeda app**.
+- **Windows:** **Togeda Bridge** is a small free app that runs next to your
   browser.
 
-Bridge also brings in your [MIDI controllers](10-midi-controllers.md), prints
+It also brings in your [MIDI controllers](10-midi-controllers.md), prints
 plug-ins into [exports](09-export.md) and [Commit
 Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
 (folders on your computer).

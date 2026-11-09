@@ -1,9 +1,9 @@
 # Warping
 
-Warping makes audio follow the project's tempo, so a loop at 90 BPM plays in
-time in a 120 BPM project, and changes speed when you change the tempo. Loops
-come in warped; whole songs and stems are warped with one click, with a warp
-marker on every bar so a live performance stays on the grid.
+**Any loop, any tempo.** Warping makes audio follow the project's tempo. A
+90 BPM loop plays in time in a 120 BPM project, and follows when you change
+the tempo. Loops come in warped. Warp a whole song or stem with one click,
+with a warp marker on every bar, so a live performance stays on the grid.
 
 ## Loops and songs
 

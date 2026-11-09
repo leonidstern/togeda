@@ -1,14 +1,15 @@
 # Getting started
 
-This chapter shows how to get Togeda, where your projects are kept, and how
-to add audio and share a project.
+**Open Togeda and start making music.** On a Mac, the **Togeda app** needs
+no account and no internet. Your projects stay on your Mac until you choose
+to share them. Then **Share** puts a project online, and your collaborators
+join you in it.
 
-Togeda works on your computer first. On a Mac, the **Togeda app** keeps your
-projects on your Mac. You need no account and no internet to make music.
-When you want to work with someone, **Share** puts the project online.
+Prefer a browser? Open **https://studio.togeda.app** and sign in. There,
+your projects are online from the start.
 
-Togeda also runs in a browser at **https://studio.togeda.app**. There, you
-sign in, and your projects are online from the start.
+This chapter gets you set up, then shows you how to add audio and share a
+project.
 
 ## Get Togeda
 

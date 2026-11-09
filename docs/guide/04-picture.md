@@ -1,15 +1,14 @@
 # Working to picture
 
-For music to picture, sound for TV and film, and post. Put the cut you're
-scoring or mixing on a picture track at the top of the project. The picture
-plays in sync with the sound, the ruler and the toolbar show timecode, and
-the picture's cuts show as yellow marks that edits snap to.
+**Score and mix to picture.** Put the cut on a picture track at the top of
+the project. The picture plays in sync with the sound, the ruler and toolbar
+show timecode, and the editor's cuts show as yellow marks your edits snap
+to.
 
 The whole team works to the same picture. Spot clips to timecode, move by a
-single frame, keep every cut the editor sends, and pull the editor's guide
-audio from the video. The video file stays on your computer; a smaller copy
-can be shared so collaborators see the picture without hunting for the
-file.
+single frame, keep every cut the editor sends, and pull guide audio from the
+video. The video file stays on your computer. Share a smaller copy, and
+collaborators see the picture too.
 
 ![Reel 1 plays: the picture window, the picture track and the timecode move together](videos/picture.mp4)
 

@@ -1,10 +1,10 @@
 # Export
 
-Export delivers what the next person in the chain needs: stems that line up
-from the same start, a mix for mastering, the picture with your mix for the
-editor or to share, a DAWproject file that opens in another DAW, or an AAF
-for Pro Tools and the video editor. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
-float, and print plug-ins through Togeda Bridge or leave them out.
+**Deliver exactly what the next person needs.** Stems that line up from the
+same start, a mix for mastering, the picture with your mix for the editor,
+a DAWproject for another DAW, or an AAF for Pro Tools and the video editor.
+Choose 48 or 44.1 kHz and 24-bit, 16-bit with dither or 32-bit float. Print
+your plug-ins, or leave them out.
 
 **Export** in the toolbar (the arrow out of a page) (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
 settings are on the left. On the right are the files you'll get, with their
