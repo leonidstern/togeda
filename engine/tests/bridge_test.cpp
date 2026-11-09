@@ -3,6 +3,7 @@
 #include "daw/bridge.h"
 #include "rt_alloc.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,9 +22,9 @@ void check(bool ok, const char* what) {
 // The worker and the bridge in one: takes every sent block of the current
 // epoch, scales it (halves by default) and writes it back at the same stream
 // position.
-void fakeBridge(daw::BridgeLink& b, float gain = 0.5f) {
+void fakeBridge(daw::BridgeLink& b, float gain = 0.5f, int most = 1 << 30) {
     int32_t r = b.sendR.load();
-    const int32_t w = b.sendW.load();
+    const int32_t w = std::min(b.sendW.load(), r + most);
     for (; r < w; ++r) {
         const daw::BridgeSendSlot& s = b.send[uint32_t(r) % daw::kBridgeSlots];
         if (s.epoch != b.epoch.load()) continue;
@@ -68,15 +69,15 @@ struct Rig {
 
     // Plays `quanta` blocks; the fake bridge runs every `every` quanta (0: never).
     // Returns the left output and counts cue quanta.
-    std::vector<float> play(int quanta, int every, bool restart, int* cue = nullptr) {
+    std::vector<float> play(int quanta, int every, bool restart, int* cue = nullptr, int perCall = 1 << 30) {
         std::vector<float> out;
         const float* ext[1];
         for (int q = 0; q < quanta; ++q) {
-            if (every && q % every == 0) fakeBridge(*link);
+            if (every && q % every == 0) fakeBridge(*link, 0.5f, perCall);
             float l[128], r[128];
             if (!RT(streams.prepare(snap, t, restart && q == 0, 128, {}, ext, 1))) {
                 if (cue) ++*cue;
-                if (every) fakeBridge(*link);
+                if (every) fakeBridge(*link, 0.5f, perCall);
                 continue;
             }
             RT(player.process(snap, t, l, r, 128, peaks, master, ext));
@@ -101,6 +102,26 @@ int main() {
         for (std::size_t i = 0; i < out.size(); ++i)
             if (std::fabs(out[i] - 0.5f * rig.audio[48000 + i]) > 1e-6f) good = false;
         check(good && rig.link->dropouts == 0, "plays the processed audio, aligned, no dropouts");
+    }
+    {
+        // Outboard gear (bridge core/Hardware.h): a chain that hands back one
+        // block at a time, as gear in real time does, asks for a lead (cue).
+        // Play waits until that much has come back, then plays without a gap.
+        const auto run = [](int lead, int& cue) {
+            Rig rig;
+            rig.link->cue = lead;
+            rig.t.playing = true;
+            rig.t.position = 48000;
+            const auto out = rig.play(600, 1, true, &cue, 1);
+            bool good = true;
+            for (std::size_t i = 0; i < out.size(); ++i)
+                if (std::fabs(out[i] - 0.5f * rig.audio[48000 + i]) > 1e-6f) good = false;
+            return good && rig.link->dropouts == 0;
+        };
+        int plain = 0, led = 0;
+        const bool a = run(0, plain), b = run(8192, led);
+        check(a && b && led >= 8192 / daw::kBridgeBlock && led > plain,
+              "a chain's lead (outboard gear) holds play until that much is back, then plays aligned");
     }
     {
         // A loop shorter than the horizon: the stream follows the wrap.

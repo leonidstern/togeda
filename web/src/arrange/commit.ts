@@ -71,7 +71,9 @@ export type CommitDeps = {
 /** The track's clips, plug-ins and routing, to notice edits made while it prints. */
 function signature(model: Model, trackId: string): string {
   const t = model.track(trackId);
-  return JSON.stringify([t?.fx, t?.comp, t?.lanes, model.clips().filter((c) => c.span.t === trackId)]);
+  // A plug-in's settings saved meanwhile (a moment after a change, or as the print starts) aren't an edit.
+  const fx = t?.fx.map(({ state: _s, stateHash: _h, info: _i, ...rest }) => rest);
+  return JSON.stringify([fx, t?.comp, t?.lanes, model.clips().filter((c) => c.span.t === trackId)]);
 }
 
 /** Commits a track; returns the new track's id. Throws with a message for the person. */

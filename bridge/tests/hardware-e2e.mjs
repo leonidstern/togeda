@@ -180,7 +180,9 @@ try {
     slots: [{ key: "hw", plugin: "Hardware:Instrument", state: Buffer.from(JSON.stringify({ v: 1, in: 3, port: "Togeda Test Synth", delay: LOOP + 300 })).toString("base64") }] });
   chain = await chainOf("render:t3", (m) => m.slots.every((s) => s.status === "ok"));
   const silent = { l: new Float32Array(1024 * 60), r: new Float32Array(1024 * 60) };  // a track with no clips: 1.28 s at 120 BPM
-  got = await stream(ws, chain.stream, 1, 0, silent, silent.l.length - (LOOP + 300 + PIPE));
+  const t1i = Date.now();
+  got = await stream(ws, chain.stream, 1, 0, silent, silent.l.length - (LOOP + 300 + PIPE), 4096);
+  console.log(`  (instrument render: ${Date.now() - t1i} ms for ${silent.l.length} frames)`);
   const hits = [];
   for (let k = 0; k < silent.l.length - (LOOP + 300 + PIPE); k++) if (Math.abs(got.get(k)?.[0] ?? 0) > 0.25) hits.push(k);
   ok(JSON.stringify(hits) === JSON.stringify([0, 24000, 48000]), `MIDI Clock puts the synth's beats on the song's beats (120 BPM: 0, 24000, 48000): ${hits}, latency ${lat3?.samples}`);

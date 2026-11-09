@@ -506,6 +506,15 @@ follow, add one line here in the same PR.
   writes `hangs.log` in Bridge's data folder (`bridge/src/mac/AppBasics.mm`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
+- Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page):
+  Hardware Insert (Pro Tools' H/W Insert: Output/Input pairs, Send, Return,
+  Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and
+  Start/Stop to a synth's own sequencer, its audio back into an audio track;
+  no MIDI notes, MIDI tracks stay parked) are built-in plug-ins of the Togeda
+  app (`bridge/src/core/Hardware.h`, docs/dev/bridge.md), Mac only, with the
+  Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
+  Export) run through the gear in real time; the gear stays on the Mac it was
+  set up on, others play the track without it and hear it through Commit.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
   (Leo 2026-10-28).
 - The plug-in picker keeps favorites only: no Recent or By Type lists

@@ -86,13 +86,17 @@ export function HardwareBody({ t, s, params, ok }: { t: Track; s: FxSlot; params
         <Select small label="Input" data-hw-in={s.key} value={String(stepOf("in"))} isDisabled={!edit}
           options={pairs("In", dev?.ins ?? 32)} onChange={(v) => stepTo("in", Number(v))} />
       </div>
-      <div className="grid grid-cols-4 gap-x-1 justify-items-center">
-        {instrument ? <>{knob("return", "Return")}</> : <>{knob("send", "Send")}{knob("return", "Return")}{knob("mix", "Mix")}</>}
+      {/* Knobs, then the switches beside them (an instrument has one knob) or under them. */}
+      <div className="grid grid-cols-4 gap-x-1 items-center justify-items-center">
+        {instrument ? knob("return", "Return") : <>{knob("send", "Send")}{knob("return", "Return")}{knob("mix", "Mix")}</>}
+        {instrument && <div className="col-span-3 justify-self-start flex flex-col gap-1 text-xs pl-1">
+          <Checkbox data-hw-clock={s.key} isDisabled={!edit} isSelected={stepOf("clock") === 1} onChange={(on) => set("clock", on ? 1 : 0)}>MIDI Clock</Checkbox>
+          <Checkbox data-hw-invert={s.key} isDisabled={!edit} isSelected={stepOf("invert") === 1} onChange={(on) => set("invert", on ? 1 : 0)}>Invert</Checkbox>
+        </div>}
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-        {instrument && <Checkbox data-hw-clock={s.key} isDisabled={!edit} isSelected={stepOf("clock") === 1} onChange={(on) => set("clock", on ? 1 : 0)}>MIDI Clock</Checkbox>}
+      {!instrument && <div className="text-xs">
         <Checkbox data-hw-invert={s.key} isDisabled={!edit} isSelected={stepOf("invert") === 1} onChange={(on) => set("invert", on ? 1 : 0)}>Invert</Checkbox>
-      </div>
+      </div>}
       <div className="flex items-center gap-1.5 text-xs">
         <span className="text-text2">Delay</span>
         <span className="flex-1 min-w-0 tabular-nums" data-hw-delay={s.key}>{p("delay")?.text}</span>
@@ -104,7 +108,7 @@ export function HardwareBody({ t, s, params, ok }: { t: Track; s: FxSlot; params
       {ping && !ping.busy && (
         <p data-hw-ping-result={s.key} className={cx("m-0 text-xs leading-[1.4] flex gap-1", ping.ok ? "text-text2" : "text-orange")}>
           <Icon name="info" />
-          <span className="min-w-0">{ping.ok ? `Round trip ${ping.frames} samples (${((ping.frames ?? 0) / 48).toFixed(1)} ms): Delay set.` : ping.error}</span>
+          <span className="min-w-0">{ping.ok ? `Round trip ${ping.frames} samples: Delay set.` : ping.error}</span>
         </p>
       )}
       {instrument && !hw?.port && <p className="m-0 text-xs leading-[1.4] text-text2">Pick the synth's MIDI port: it plays its own pattern in the song's tempo while the song plays.</p>}

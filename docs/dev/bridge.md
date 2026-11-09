@@ -441,6 +441,43 @@ wraps each format's Host: listing and scanning stay as they were, but
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
 
+## Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page)
+
+Hardware Insert and Hardware Instrument are plug-ins of the built-in format
+"Hardware" (`src/core/Hardware.h`), made in the app's own process (never in
+Togeda Plug-ins), so cards, presets, Commit Track, Render with Plug-in and
+exports go through them as through any plug-in.
+
+- `HardwareHub` opens the audio interface (`AudioDuplex`: one Core Audio
+  IOProc on the device at 48 kHz, `src/mac/HardwareMac.cpp`) while any
+  hardware plug-in exists, and keeps 1.37 s of every channel each way by io
+  frame. The interface picked is saved in `hardware.json` with this Mac's id.
+- Chains run ahead of playback and plug-ins as fast as they can; gear can't.
+  `Plugin::pace` (called by `Chain::run` outside the slot lock) waits until
+  the interface has played a block's audio out and recorded what came back.
+  The plug-in's latency is the round trip (Delay, measured by Ping) plus a
+  pipe of one block and two interface cycles, so the chain lines it up as
+  any latency. `Plugin::lead` goes to the engine as `BridgeLink::cue`
+  (worker.ts word 14, `NativeEngine::linkThread`): at play the engine waits
+  that much longer for the first blocks. A live stream's pre-roll isn't sent
+  to the gear.
+- A render chain (export, Commit) takes an output pair over from live
+  playback while it runs, and paces in real time.
+- Hardware Instrument sends MIDI Clock (24 a beat at the block's tempo) for
+  the moment each place goes out, timed on the host clock
+  (`MidiPorts::sendAt`, a CoreMIDI timestamp), starting on a sixteenth with
+  Song Position and Continue; the hub sends Stop once playback passes the
+  last clock.
+- A hardware plug-in's settings keep the Mac it was set up on. On another
+  computer it passes the track through with no latency, its card says where
+  the gear is, and a render chain with it reports the slot `away` (the page
+  fails the export naming it). The page's `hw` message (`here`, `port`,
+  `ping`) does what parameters can't.
+- Tests: `DAW_BRIDGE_HW=loop:<frames>` makes the headless build's test gear
+  (8 in, 8 out, outputs back into inputs at half level, a test synth on
+  inputs 7-8); `tests/hardware-e2e.mjs` checks Ping, alignment to the frame,
+  real time, collaborators and MIDI Clock.
+
 ## Build
 
 ```sh

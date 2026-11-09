@@ -760,7 +760,10 @@ export class BridgeClient {
       // Settings stored by hash come from the bucket first (fxstates.ts).
       const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => ({
         key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params,
-        state: s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state })));
+        // Outboard gear: its settings as they are now (a MIDI port, a Ping's Delay are saved a moment later).
+        state: (s.plugin.startsWith("Hardware:") && this.chains.get(trackId)?.slots.some((x) => x.key === s.key && x.status === "ok")
+          ? (await this.slotState(trackId, s.key).catch(() => null))?.data : undefined)
+          ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) })));
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
