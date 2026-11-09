@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, RawQuery, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::{any, get};
 use axum::Router;
@@ -17,6 +17,9 @@ use super::*;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../db/migrations");
 const SECRET: &str = "proxy-test";
+/// The tests share the job queues (each run claims the oldest job, and setup
+/// empties them), so they run one at a time.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Clone, Default)]
 struct Edge {
@@ -24,33 +27,50 @@ struct Edge {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     /// Derived files stored: "<hash>/<name>".
     stored: Arc<Mutex<Vec<String>>>,
+    /// Bytes written over a staged upload just before it's promoted, as
+    /// someone holding its upload token could try.
+    swap: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+}
+
+/// The fake edge's ETag for some bytes (R2's is an MD5).
+fn etag(bytes: &[u8]) -> String {
+    hex::encode(&Sha256::digest(bytes)[..16])
 }
 
 async fn internal(
     State(e): State<Edge>,
     method: Method,
     UrlPath(path): UrlPath<String>,
+    RawQuery(query): RawQuery,
     body: Bytes,
-) -> (StatusCode, Vec<u8>) {
+) -> (StatusCode, [(&'static str, String); 1], Vec<u8>) {
     let parts: Vec<&str> = path.split('/').collect();
+    let none = [("x-none", String::new())];
     match (method.as_str(), parts.as_slice()) {
         ("GET", ["staging", id]) => match e.files.lock().unwrap().get(*id) {
-            Some(b) => (StatusCode::OK, b.clone()),
-            None => (StatusCode::NOT_FOUND, vec![]),
+            Some(b) => (StatusCode::OK, [("etag", etag(b))], b.clone()),
+            None => (StatusCode::NOT_FOUND, none, vec![]),
         },
         ("POST", ["promote", id, hash]) => {
             let mut files = e.files.lock().unwrap();
+            if let Some(b) = e.swap.lock().unwrap().remove(*id) {
+                files.insert(id.to_string(), b);
+            }
             let bytes = files.get(*id).cloned().unwrap_or_default();
+            let want = query.unwrap_or_default();
+            if want.strip_prefix("etag=") != Some(etag(&bytes).as_str()) {
+                return (StatusCode::PRECONDITION_FAILED, none, vec![]);
+            }
             files.insert(hash.to_string(), bytes);
-            (StatusCode::OK, vec![])
+            (StatusCode::OK, none, vec![])
         }
         ("PUT", ["derived", hash, name]) => {
             assert!(!body.is_empty());
             e.stored.lock().unwrap().push(format!("{hash}/{name}"));
-            (StatusCode::OK, vec![])
+            (StatusCode::OK, none, vec![])
         }
-        ("DELETE", ["staging", _]) => (StatusCode::OK, vec![]),
-        _ => (StatusCode::NOT_FOUND, vec![]),
+        ("DELETE", ["staging", _]) => (StatusCode::OK, none, vec![]),
+        _ => (StatusCode::NOT_FOUND, none, vec![]),
     }
 }
 
@@ -80,6 +100,7 @@ struct Setup {
     edge: Edge,
     /// The fake daw-media's log: one line of "<peaks-out> <proxy-out>" per run.
     log: PathBuf,
+    _serial: tokio::sync::MutexGuard<'static, ()>,
 }
 
 async fn setup() -> Option<Setup> {
@@ -87,6 +108,7 @@ async fn setup() -> Option<Setup> {
         eprintln!("DATABASE_URL not set: skipping proxy tests");
         return None;
     };
+    let serial = SERIAL.lock().await;
     let raw = PgPool::connect(&url).await.unwrap();
     sqlx::query("select pg_advisory_lock(4242)")
         .execute(&raw)
@@ -157,7 +179,12 @@ async fn setup() -> Option<Setup> {
         tool: tool.display().to_string(),
         tmp: dir.join("tmp"),
     };
-    Some(Setup { jobs, edge, log })
+    Some(Setup {
+        jobs,
+        edge,
+        log,
+        _serial: serial,
+    })
 }
 
 async fn uuid(db: &PgPool) -> String {
@@ -199,6 +226,11 @@ async fn project(db: &PgPool, owner: &str) -> String {
 /// Stages `bytes` as an upload of `user` into `project` and queues its job,
 /// as the api does on /complete. Returns the hash.
 async fn upload(s: &Setup, project: &str, user: &str, bytes: &[u8]) -> String {
+    upload_id(s, project, user, bytes).await.0
+}
+
+/// As `upload`, also answering the upload's id.
+async fn upload_id(s: &Setup, project: &str, user: &str, bytes: &[u8]) -> (String, String) {
     let db = &s.jobs.db;
     let hash = hex::encode(Sha256::digest(bytes));
     sqlx::query(
@@ -231,8 +263,12 @@ async fn upload(s: &Setup, project: &str, user: &str, bytes: &[u8]) -> String {
         .execute(db)
         .await
         .unwrap();
-    s.edge.files.lock().unwrap().insert(id, bytes.to_vec());
-    hash
+    s.edge
+        .files
+        .lock()
+        .unwrap()
+        .insert(id.clone(), bytes.to_vec());
+    (hash, id)
 }
 
 /// Runs every queued upload job, then every proxy job, as the worker does.
@@ -395,5 +431,93 @@ async fn proxies_only_once_a_project_is_shared() {
     drain(&s).await;
     assert!(proxy_flag(&db, &d).await, "a view link shares");
 
+    let _ = std::fs::remove_dir_all(s.log.parent().unwrap());
+}
+
+#[tokio::test]
+async fn bytes_written_after_the_check_never_reach_the_content_key() {
+    let Some(s) = setup().await else {
+        return;
+    };
+    let db = s.jobs.db.clone();
+    let anna = user(&db).await;
+    let song = project(&db, &anna).await;
+    let run = uuid(&db).await;
+    let good = format!("the real take {run}").into_bytes();
+    let (hash, id) = upload_id(&s, &song, &anna, &good).await;
+    // Hashed as the real take, then other bytes land before the copy.
+    s.edge
+        .swap
+        .lock()
+        .unwrap()
+        .insert(id, format!("someone else's bytes {run}").into_bytes());
+    drain(&s).await;
+    assert!(
+        !s.edge.files.lock().unwrap().contains_key(&hash),
+        "nothing copied to the content key"
+    );
+    let state: String =
+        sqlx::query_scalar("select state::text from blobs where hash = decode($1, 'hex')")
+            .bind(&hash)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(state, "failed");
+    let _ = std::fs::remove_dir_all(s.log.parent().unwrap());
+}
+
+#[tokio::test]
+async fn a_claim_as_another_kind_does_not_keep_a_file_out() {
+    let Some(s) = setup().await else {
+        return;
+    };
+    let db = s.jobs.db.clone();
+    let (anna, eve) = (user(&db).await, user(&db).await);
+    let (song, other) = (project(&db, &anna).await, project(&db, &eve).await);
+    let run = uuid(&db).await;
+    let take = format!("RIFF a take {run}").into_bytes();
+    let hash = hex::encode(Sha256::digest(&take));
+    let state = |db: PgPool, hash: String| async move {
+        sqlx::query_as::<_, (String, String)>(
+            "select state::text, kind from blobs where hash = decode($1, 'hex')",
+        )
+        .bind(&hash)
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    };
+    // Eve knows the hash and claims it first as a voice note, then sends the
+    // bytes as one: they aren't a recording, so her upload fails, nothing more.
+    sqlx::query("insert into blobs (hash, size, kind) values (decode($1, 'hex'), $2, 'voice')")
+        .bind(&hash)
+        .bind(take.len() as i64)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, eves) = upload_id(&s, &other, &eve, &take).await;
+    sqlx::query("update uploads set kind = 'voice' where id = $1::uuid")
+        .bind(&eves)
+        .execute(&db)
+        .await
+        .unwrap();
+    drain(&s).await;
+    assert_eq!(
+        state(db.clone(), hash.clone()).await.0,
+        "failed",
+        "not invalid for everyone"
+    );
+
+    // Anna's upload of the same file as audio checks out and sets the kind.
+    let (_, annas) = upload_id(&s, &song, &anna, &take).await;
+    sqlx::query("update uploads set kind = 'audio' where id = $1::uuid")
+        .bind(&annas)
+        .execute(&db)
+        .await
+        .unwrap();
+    drain(&s).await;
+    assert_eq!(
+        state(db.clone(), hash.clone()).await,
+        ("ready".into(), "audio".into())
+    );
     let _ = std::fs::remove_dir_all(s.log.parent().unwrap());
 }

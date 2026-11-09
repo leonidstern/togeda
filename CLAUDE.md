@@ -630,6 +630,15 @@ auto-numbered split names, and pencil waveform repair.
   the comments doc, the song or the reviews change (`pinTicks()` for the
   overview); don't read the comments doc per frame. The overview draws its
   tracks into a kept image and only the box, loop, pins and playhead on top.
+- Uploads (security review 2026-11-09): a staged file is written once (the
+  edge answers 409 to a second PUT, multipart start or complete; uploaders
+  treat 409 as sent), media-jobs promotes only with the ETag it hashed
+  (`?etag=`, 412 means it changed), staged files older than 9 days are swept,
+  and the page hashes every original it downloads before keeping, playing or
+  saving it. An upload's `kind` is its own claim until one checks out.
+  `/v1/blobs/adopt` needs membership of `from`, not a link; a file's holder
+  shows only to their own project. Outbox calls go only as the account that
+  made them. Bridge reads no symbolic links from a song's Audio Files.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

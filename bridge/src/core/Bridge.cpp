@@ -1125,6 +1125,18 @@ bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>
     f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
     return f.gcount() == std::streamsize(out.size());
 }
+// A file the song's own Audio Files folder holds, neither of them a symbolic
+// link: a .togeda from someone else (a zip, a shared drive) could carry
+// "Audio Files/take.wav" -> ~/.ssh/id_ed25519, and the page reads what it
+// names, and may upload it (security review 2026-11-09).
+bool inAudioFiles(const fs::path& dir, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
+    const fs::path real = fs::canonical(file, ec);
+    if (ec) return false;
+    const fs::path home = fs::canonical(dir, ec);
+    return !ec && real.parent_path() == home;
+}
 }  // namespace
 
 void Bridge::offerFile(const fs::path& given) {
@@ -1167,10 +1179,11 @@ bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json&
             if (o.kind == "togeda") {
                 const fs::path dir = o.file.parent_path() / "Audio Files";
                 size_t n = 0;
+                if (fs::is_directory(fs::symlink_status(dir, ec)))
                 for (const auto& e : fs::directory_iterator(dir, ec)) {
                     std::error_code e2;
                     const std::string name = e.path().filename().string();
-                    if (!e.is_regular_file(e2) || name.empty() || name[0] == '.' || ++n > 5000) continue;
+                    if (!fs::is_regular_file(e.symlink_status(e2)) || name.empty() || name[0] == '.' || ++n > 5000) continue;
                     audio.push_back({{"name", name}, {"size", uint64_t(e.file_size(e2))}});
                 }
             }
@@ -1191,8 +1204,9 @@ bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json&
         if (audio.find('/') != std::string::npos || audio.find('\\') != std::string::npos || audio == "." || audio == ".." ||
             audio[0] == '.' || it->second.kind != "togeda")
             return fail("unreadable", "Togeda can't read that file.");
-        file = file.parent_path() / "Audio Files" / audio;
-        if (!fs::is_regular_file(file, ec)) return fail("unreadable", "That audio file isn't there.");
+        const fs::path dir = file.parent_path() / "Audio Files";
+        file = dir / audio;
+        if (!inAudioFiles(dir, file)) return fail("unreadable", "That audio file isn't there.");
     }
     const double offset = num(msg, "offset", 0);
     std::vector<uint8_t> data;

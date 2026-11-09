@@ -53,13 +53,16 @@ async function retry<T>(f: () => Promise<T>, tries = 5): Promise<T> {
 async function send(url: string, init: RequestInit): Promise<Response> {
   const res = await fetch(url, init);
   if (res.ok) return res;
-  const err = new Error(`${init.method} ${new URL(url).pathname}: ${res.status}`);
+  const err = Object.assign(new Error(`${init.method} ${new URL(url).pathname}: ${res.status}`), { status: res.status, fatal: false });
   // 4xx other than 408/429 will not get better by retrying.
   if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-    (err as Error & { fatal: boolean }).fatal = true;
+    err.fatal = true;
   }
   throw err;
 }
+
+/** The edge keeps a staged file once (409 after that): an earlier try, whose answer got lost, already sent it. */
+const already = (e: unknown) => (e as { status?: number }).status === 409;
 
 export async function uploadBlob(
   edge: string,
@@ -70,14 +73,15 @@ export async function uploadBlob(
   const base = `${edge}/upload/${a.upload}`;
   const headers = { "X-Upload-Token": a.token, "Content-Type": "application/octet-stream" };
   if (!a.multipart) {
-    await retry(() => send(base, { method: "PUT", headers, body: blob }));
+    await retry(() => send(base, { method: "PUT", headers, body: blob })).catch((e: unknown) => { if (!already(e)) throw e; });
     onProgress(1);
     return;
   }
 
   let state = await idb<Resume | undefined>("mpu", "readonly", (s) => s.get(a.upload));
   if (!state || Date.now() - state.at > RESUME_DAYS * 86400e3) {
-    const r = await retry(() => send(`${base}/mpu`, { method: "POST", headers }));
+    const r = await retry(() => send(`${base}/mpu`, { method: "POST", headers })).catch((e: unknown) => { if (already(e)) return null; throw e; });
+    if (!r) { onProgress(1); return; }
     state = { mpu: ((await r.json()) as { mpu: string }).mpu, parts: {}, at: Date.now() };
     await idb("mpu", "readwrite", (s) => s.put(state, a.upload));
   }
@@ -106,6 +110,6 @@ export async function uploadBlob(
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ parts }),
     }),
-  );
+  ).catch((e: unknown) => { if (!already(e)) throw e; });
   await idb("mpu", "readwrite", (st) => st.delete(a.upload));
 }

@@ -339,7 +339,16 @@ export class MediaPipeline extends EventTarget {
       got += value.byteLength;
       if (total) onProgress(Math.min(1, got / total));
     }
-    return new Blob(parts as BlobPart[], { type });
+    return this.checked(hash, new Blob(parts as BlobPart[], { type }));
+  }
+
+  /**
+   * The blob if its bytes are the file `hash` names, else null: what comes
+   * from the server is checked before anyone sees, plays or saves it
+   * (security review 2026-11-09).
+   */
+  private async checked(hash: string, blob: Blob): Promise<Blob | null> {
+    return (await this.call<string>({ op: "hash", blob }).catch(() => null)) === hash ? blob : null;
   }
 
   /** The file as it came in (Save to Computer): this browser's copy, else the server's. */
@@ -347,7 +356,7 @@ export class MediaPipeline extends EventTarget {
     const local = this.memory.get(hash) ?? (await this.call<Blob | null>({ op: "original", hash }).catch(() => null));
     if (local) return local;
     const res = await this.download(hash, "").catch(() => null);
-    return res ? res.blob() : null;
+    return res ? this.checked(hash, await res.blob()) : null;
   }
 
   /** A BLOB frame from the relay: media-jobs finished with a hash. */
@@ -578,7 +587,7 @@ export class MediaPipeline extends EventTarget {
     const res = await this.download(t.hash, "");
     if (!res) throw new Error("no original yet");
     const blob = await res.blob();
-    await this.call({ op: "import", blob, name: meta?.name ?? t.hash.slice(0, 8), rate, hash: t.hash });
+    await this.call({ op: "import", blob, name: meta?.name ?? t.hash.slice(0, 8), rate, hash: t.hash, check: true });
     this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "original" } }));
   }
 

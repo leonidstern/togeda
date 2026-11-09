@@ -7,9 +7,13 @@
 //
 // A call the server turns away for good (a 4xx other than 401, 408, 409 and
 // 429) is dropped and said once in a toast; 409 "not here yet" (a version
-// whose edits haven't gone up yet) waits for the next try.
+// whose edits haven't gone up yet) waits for the next try, without holding
+// up calls about other things, and is dropped after a week of 409s.
+// Each call is sent only as the person who made it (another account signed
+// in on this computer leaves it waiting); one made signed out goes as
+// whoever signs in, as the song it's about does (security review 2026-11-09).
 
-import { api, ApiError } from "./account";
+import { api, ApiError, knownUserId, myUserId } from "./account";
 import { isLocalProject } from "./localProjects";
 import { signal } from "./ui/store";
 
@@ -26,7 +30,14 @@ export type OutItem = {
   bytes?: Uint8Array;
   /** What the person did, for the toast if the server turns it away ("Save Version “Mix 2”"). */
   what: string;
+  /** Who made it (their id), if known then. */
+  user?: string;
+  /** When the server first answered 409 "not here yet". */
+  waitingSince?: number;
 };
+
+/** How long a call may keep getting 409 before it's dropped. */
+const WAIT_409_MS = 7 * 86_400_000;
 
 /** Bumped whenever the outbox changes: lists that show waiting items re-render. */
 export const outboxChanged = signal();
@@ -87,7 +98,8 @@ export async function sendOrKeep(item: Omit<OutItem, "id" | "at">): Promise<bool
   if (!items.length && navigator.onLine && !(item.project && isLocalProject(item.project))) {
     try { await call(item); return true; } catch (e) { if (!later(e)) throw e; }
   }
-  const kept: OutItem = { ...item, id: crypto.randomUUID(), at: Date.now() };
+  const user = knownUserId();
+  const kept: OutItem = { ...item, id: crypto.randomUUID(), at: Date.now(), ...(user ? { user } : {}) };
   items.push(kept);
   outboxChanged.bump();
   await store("readwrite", (s) => s.put(kept)).catch(() => {});
@@ -105,14 +117,27 @@ export async function flushOutbox(): Promise<void> {
   if (flushing || !items.length || !navigator.onLine) return;
   flushing = true;
   try {
+    const me = await myUserId();
+    if (!me) return; // signed out, or the api can't be reached: nothing can go
+    // A 409 holds back only the calls of its kind about its project (a
+    // preset's settings before the preset, a version before the next).
+    const held = new Set<string>();
+    const lane = (x: OutItem) => `${x.kind}|${x.project ?? ""}`;
     for (;;) {
-      // In order, skipping songs that are only on this computer (they wait for Share).
-      const i = items.find((x) => !(x.project && isLocalProject(x.project)));
+      // In order, skipping songs that are only on this computer (they wait
+      // for Share) and calls someone else made.
+      const i = items.find((x) => !(x.project && isLocalProject(x.project)) && (!x.user || x.user === me) && !held.has(lane(x)));
       if (!i) return;
       try {
         await call(i);
       } catch (e) {
-        if (later(e)) return;
+        const stuck = e instanceof ApiError && e.status === 409;
+        if (stuck && Date.now() - (i.waitingSince ??= Date.now()) < WAIT_409_MS) {
+          held.add(lane(i));
+          await store("readwrite", (s) => s.put(i)).catch(() => {});
+          continue;
+        }
+        if (later(e) && !stuck) return;
         toast?.(`Couldn't ${i.what.charAt(0).toLowerCase()}${i.what.slice(1)}: ${e instanceof Error ? e.message : String(e)}.`);
       }
       items = items.filter((x) => x !== i);

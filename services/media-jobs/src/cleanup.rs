@@ -6,7 +6,9 @@
 //! - A blob no project has referenced for 30 days is deleted with its derived
 //!   files. Refs are per project and trashed projects keep theirs, so a file
 //!   another project uses always stays.
-//! - Staged uploads that never verified are deleted once they expire (7 days).
+//! - Staged uploads that never verified are deleted once they expire (7 days),
+//!   and any staged file older than 9 days (one written again after its job,
+//!   or never completed), which the edge finds by listing `staging/`.
 //! - Feedback context (what someone was doing when they sent feedback, issue
 //!   #218) and its voice note are emptied 180 days after they came; the
 //!   feedback itself stays.
@@ -31,6 +33,8 @@ pub struct Counts {
     pub projects: usize,
     pub blobs: usize,
     pub uploads: usize,
+    /// Rounds of the edge's stale staging sweep (each up to 10,000 files).
+    pub staging: usize,
     pub contexts: usize,
 }
 
@@ -73,6 +77,7 @@ impl Jobs {
             projects: self.purge_projects().await?,
             blobs: self.purge_blobs().await?,
             uploads: self.purge_uploads().await?,
+            staging: self.purge_stale_staging().await?,
             contexts: self.forget_contexts().await?,
         })
     }
@@ -207,6 +212,18 @@ impl Jobs {
                 return Ok(done);
             }
         }
+    }
+
+    async fn purge_stale_staging(&self) -> Result<usize, String> {
+        // Bounded: a bucket with very many young staged files answers `more`
+        // every round; the rest waits for tomorrow.
+        for round in 1..=20 {
+            let r = self.edge_delete("staging-stale").await?;
+            if !r.json::<More>().await.map(|m| m.more).unwrap_or(false) {
+                return Ok(round);
+            }
+        }
+        Ok(20)
     }
 
     async fn purge_uploads(&self) -> Result<usize, String> {
