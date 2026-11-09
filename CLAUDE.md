@@ -45,6 +45,10 @@ follow, add one line here in the same PR.
   role) stay as they are.
 - **US spelling** everywhere: Color, Quantize, center, canceled.
 - Mac notation in docs and UI: Cmd, Option (not Alt), Shift, Control.
+- Guide and README text is simple, in the tone of the Ableton Live and Pro
+  Tools manuals (Leo 2026-11-09, "do simple texts"): a section opens with what
+  the thing is, short sentences, one fact each, "you", the control's name in
+  bold, and "To …:" with numbered steps for a procedure. No selling.
 - Pro Tools wording first when naming editing features (Render with
   Plug-in…, Clip FX, Delete Time, Commit Track), Live wording for Session
   View and racks. A track's routing is **Output** and **Input** (Pro Tools'

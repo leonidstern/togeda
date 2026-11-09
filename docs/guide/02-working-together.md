@@ -1,20 +1,20 @@
 # Working together
 
-Togeda is a DAW built for several people in one project at once: a band writing
-from different cities, a producer and an artist, a mixer and a client. There
-is no session to send back and forth: everyone with access works on the same
-project, live.
+Togeda is made for several people working in one project at once: a band
+in different cities, a producer and an artist, a mixer and a client.
+Everyone works on the same project, so there are no files to send back and
+forth.
 
-In the Togeda app on a Mac, a project starts on your computer and only you
-work in it. **Share › Put Online and Share** puts it online, and from then
-on everyone you invite works in it with you (see
-[Share](01-getting-started.md#share)).
+In the Togeda app on a Mac, a new project is only on your computer. To work
+on it with others, choose **Share › Put Online and Share**. See
+[Share](01-getting-started.md#share).
 
-Changes appear for everyone as they happen, with each person's name on their
-cursor and playhead. Edits merge, so two people can work on the same project,
-even on the same track. If you go offline, your changes wait on your
-computer and are sent when you are back; the info bar says how many are
-still unsaved.
+In an online project, each change shows up for everyone as it happens. Each
+person's name is on their cursor and playhead. Two people can edit the same
+track at the same time, and their edits merge.
+
+If you go offline, your changes wait on your computer and are sent when you
+are back. The info bar shows how many are not saved yet.
 
 ![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
 
