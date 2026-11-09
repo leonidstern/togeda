@@ -28,6 +28,13 @@ follow, add one line here in the same PR.
 - **Session** = the separate jam app (VST3 plug-in, iPhone/iPad AUv3, repo
   LeonidStern/o11-session). Never rename Session to Togeda. App Store name
   "Session: Jam Online".
+- What you open, share and save is a **project** in all UI text, the Mac
+  app, chat cards and the guide, never a "song" (Leo 2026-11-09, "1 q2 1"):
+  the .togeda file, its folder, Open as New Project, and the timeline too
+  ("Comment on Whole Project", "Fit Project in Window", "the project's
+  start"). An **album** is a group of projects. Only reviewers' pages say
+  "song" (an album plays songs). "Demo Song" stays the demo's name; code
+  names (`songFile.ts`, `albums.songs`) stay.
 - The main output is **Main** in all UI text (as in Live 12), never "Master".
   Code identifiers (`master`, `masterTrack`, track id "master", DAWproject
   role) stay as they are.

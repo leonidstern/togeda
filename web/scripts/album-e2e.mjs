@@ -5,7 +5,10 @@
 // songs in order with the gap between, a comment on a song lands in that
 // song's project (named with the album), and an album comment comes back to
 // Anna's album window, where she replies. A phone gets the list; a link
-// turned off ends.
+// turned off ends. Album sharing (Leo 2026-11-09): Night Drive has no mix of
+// its own yet, so the album window's Send Mix… sends one from its Share and
+// ‹ Back returns (A2); Share's Review tab offers the album (A1); Invite
+// People… invites Ben to both projects (A5).
 // Starts and kills its own relay (:8106), media-jobs (:8107) and the media
 // edge (wrangler dev, local R2); expects the api with MEDIA_TOKEN_SECRET and
 // the web app built with VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
@@ -68,7 +71,7 @@ async function page(url, size = { width: 1440, height: 860 }, who = "") {
   return p;
 }
 
-// Two songs, each sent for review on its own first (the album uses those mixes).
+// Two songs; Static Hearts is sent for review on its own first (the album uses that mix).
 const songs = [randomUUID(), randomUUID()];
 const names = ["Static Hearts", "Night Drive"];
 let anna;
@@ -78,6 +81,7 @@ for (const [i, id] of songs.entries()) {
   await anna.click("#demo");
   await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending).length >= 6, null, { timeout: 30000 });
   await api("anna", `/v1/projects/${id}`, "PATCH", { name: names[i] });
+  if (i === 1) break; // Night Drive's mix comes from the album window (A2)
   await anna.click("#share");
   await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
   await anna.fill("[role=dialog] [name=reviewer-name-0]", "Tom");
@@ -85,7 +89,7 @@ for (const [i, id] of songs.entries()) {
   await anna.click("[role=dialog] [data-send]");
   ok(`${names[i]} is sent for review on its own`, await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000));
   await anna.keyboard.press("Escape");
-  if (i === 0) await anna.close();
+  await anna.close();
 }
 
 // Night Drive is open: New Album puts it in; Static Hearts is added from its menu, then moved up.
@@ -101,7 +105,7 @@ await anna.waitForSelector(`[data-item='al:${album.id}']`);
 await anna.waitForSelector(`[data-item='p:${songs[0]}']`);
 await anna.click(`[data-item='p:${songs[0]}']`, { button: "right" });
 await anna.getByRole("menuitem", { name: "Add to Night Drive EP", exact: true }).click();
-await until(anna, (id) => /2 songs/.test(document.querySelector(`[data-item='al:${id}']`)?.textContent ?? ""), album.id);
+await until(anna, (id) => /2 projects/.test(document.querySelector(`[data-item='al:${id}']`)?.textContent ?? ""), album.id);
 await anna.click(`[data-item='al:${album.id}'] button`);
 await anna.waitForSelector(`[data-item='als:${album.id}:${songs[0]}']`);
 await anna.click(`[data-item='als:${album.id}:${songs[0]}']`, { button: "right" });
@@ -111,12 +115,32 @@ album = (await api("anna", "/v1/albums")).albums.find((a) => a.id === album.id);
 ok("Add to and Move Up set the order", album.songs.map((s) => s.name).join() === "Static Hearts,Night Drive", album.songs.map((s) => s.name).join());
 if (SHOTS) await anna.locator("#browser").screenshot({ path: `${SHOTS}/album-panel.png` });
 
-// Send for Review…: each song with the mix sent from it, a gap, a cover, Priya.
-await anna.click(`[data-item='al:${album.id}']`, { button: "right" });
-await anna.getByRole("menuitem", { name: "Send for Review…", exact: true }).click();
+// A1: Share's Review tab in Night Drive offers the album, which opens its window.
+await anna.click("#share");
+await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
+await anna.waitForSelector("[role=dialog] [data-review-what]");
+ok("Share's Review offers the album this project is on", /Night Drive EP \(Album, 2\)/.test(await anna.textContent("[role=dialog] [data-review-what]")));
+if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/share-album.png` });
+await anna.click(`[role=dialog] [data-review-what] [data-pick='${album.id}']`);
+await anna.waitForSelector("#album-sheet [data-album-row='0'] [data-name='album-mix-0']", { timeout: 15000 });
+// A2: Night Drive has no mix yet: Send Mix… sends one from its Share, with no reviewers of its own.
+await anna.waitForSelector("#album-sheet [data-album-row='1'] [data-send-mix]");
+ok("a project with no mix has Send Mix…, and Send counts what goes", (await anna.textContent("#album-sheet [data-album-send]")) === "Send 1 of 2");
+await anna.click("#album-sheet [data-album-row='1'] [data-send-mix]");
+await anna.waitForSelector("[role=dialog] [data-review-form]");
+ok("Share opens to send a mix for the album, with no reviewer rows",
+  /for “Night Drive EP”/.test(await anna.textContent("[role=dialog] [data-review-form]")) && await anna.locator("[role=dialog] [name=reviewer-name-0]").count() === 0);
+await anna.fill("[role=dialog] [name=review-label]", "Final Mix");
+if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/album-mix.png` });
+await anna.click("[role=dialog] [data-send]");
+ok("the mix is made", await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000));
+if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/album-mix-sent.png` });
+await anna.click("[role=dialog] [data-back-to-album]");
+
+// The album window again: each song with the mix sent from it, a gap, a cover, Priya.
 await anna.waitForSelector("#album-sheet [data-album-row='1'] [data-name='album-mix-1']", { timeout: 15000 });
-ok("each song shows the mix sent from it", (await anna.textContent("#album-sheet [data-album-row='0']")).includes("v1 · Mix 2")
-  && (await anna.textContent("#album-sheet [data-album-row='1']")).includes("v1 · Final Mix"));
+ok("each song shows the mix sent from it", (await anna.textContent("#album-sheet [data-album-row='0']")).includes("Mix v1 · Mix 2")
+  && (await anna.textContent("#album-sheet [data-album-row='1']")).includes("Mix v1 · Final Mix") && (await anna.textContent("#album-sheet [data-album-send]")) === "Send Album");
 const [cf] = await Promise.all([anna.waitForEvent("filechooser"), anna.click("#album-sheet [data-album-cover]")]);
 await cf.setFiles(COVER);
 await anna.waitForSelector("#album-sheet [data-album-cover-thumb]");
@@ -159,7 +183,7 @@ const who = nd.reviewers.find((p) => p.id === c?.reviewer);
 ok("the song comment is a review comment of that song, from the album", !!c && who?.album === "Night Drive EP" && who?.name === "Priya", JSON.stringify(who));
 await anna.locator("#album-sheet").getByRole("button", { name: "Done", exact: true }).click();
 await anna.click(`[data-item='al:${album.id}']`, { button: "right" });
-await anna.getByRole("menuitem", { name: "Send for Review…", exact: true }).click();
+await anna.getByRole("menuitem", { name: "Send Album for Review…", exact: true }).click();
 ok("Anna sees the album comment in the album window", await until(anna, () => /Night Drive is the single/.test(document.querySelector("#album-sheet [data-album-team-comments]")?.textContent ?? ""), null, 15000));
 await anna.click("#album-sheet [data-album-team-comments] button:has-text('Reply')");
 await anna.fill("#album-sheet [aria-label=Reply]", "Good call, swapping them.");
@@ -167,6 +191,21 @@ await anna.click("#album-sheet [data-album-team-reply]");
 ok("Anna's reply reaches Priya", await until(priya, () => /swapping them/.test(document.querySelector("#album-comments")?.textContent ?? ""), null, 30000));
 if (SHOTS) await anna.locator("#album-sheet").screenshot({ path: `${SHOTS}/album-sent.png` });
 await anna.locator("#album-sheet").getByRole("button", { name: "Done", exact: true }).click();
+
+// A5: Invite People… on the album invites Ben to both projects at once.
+await api("ben", "/v1/projects");
+await anna.click(`[data-item='al:${album.id}']`, { button: "right" });
+await anna.getByRole("menuitem", { name: "Invite People…", exact: true }).click();
+await anna.fill("#album-invite [name=album-invite-email]", "ben@dev.local");
+await anna.click("#album-invite [data-album-invite]");
+await anna.waitForSelector("#album-invite [data-album-invited]");
+if (SHOTS) await anna.locator("#album-invite").screenshot({ path: `${SHOTS}/album-invite.png` });
+const inBoth = await Promise.all(songs.map(async (id) => {
+  const i = await api("anna", `/v1/projects/${id}`);
+  return [...(i.people ?? []), ...(i.invites ?? [])].some((m) => m.email === "ben@dev.local" && m.role === "editor");
+}));
+ok("Ben is in both projects as Can edit", inBoth.every(Boolean), JSON.stringify(inBoth));
+await anna.locator("#album-invite").getByRole("button", { name: "Done", exact: true }).click();
 // The song's own Share window doesn't list Priya's hidden song link, it names the album.
 await anna.reload();
 await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });

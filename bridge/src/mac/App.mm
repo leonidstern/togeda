@@ -704,7 +704,7 @@ static CGFloat panelHeight(CGFloat top) {
 - (void)openDocument:(id)sender {
     NSOpenPanel* panel = [NSOpenPanel openPanel];
     panel.allowsMultipleSelection = NO;
-    panel.message = @"Open a Togeda song (.togeda) or a DAWproject (.dawproject).";
+    panel.message = @"Open a Togeda project (.togeda) or a DAWproject (.dawproject).";
     if (@available(macOS 11.0, *)) {
         NSMutableArray* types = [NSMutableArray new];
         for (NSString* ext in @[ @"togeda", @"dawproject" ])
@@ -1480,7 +1480,7 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
             [boxes addObject:b];
         }
         [s addArrangedSubview:[self row:boxes]];
-        [s addArrangedSubview:[self text:@"Songs that already use a format you turn off still load its plug-ins." secondary:YES]];
+        [s addArrangedSubview:[self text:@"Projects that already use a format you turn off still load its plug-ins." secondary:YES]];
         gap(10);
         [s addArrangedSubview:[self check:@"Keep plug-in windows in front" on:_bridge->pluginWindowsInFront() action:@selector(inFrontToggled:)]];
         [s addArrangedSubview:[self text:@"Plug-in windows stay above Togeda and the browser, and open where you left them." secondary:YES]];

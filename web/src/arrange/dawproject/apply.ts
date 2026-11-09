@@ -61,7 +61,7 @@ export async function importDawproject(file: File, h: {
   if (!empty && Math.abs(plan.bpm - bpm) > 1e-6) {
     report.changed.push(`The project keeps its tempo of ${+bpm.toFixed(2)} BPM (the file is at ${+plan.bpm.toFixed(2)}); the audio still plays at the times it was heard.`);
   }
-  if (!empty && plan.tempo.length) report.changed.push(`The song's tempo changes were left out (the project keeps its own tempo); clips stay where they were heard.`);
+  if (!empty && plan.tempo.length) report.changed.push(`The file's tempo changes were left out (the project keeps its own tempo); clips stay where they were heard.`);
   if (!empty && plan.sigs.length > 1) report.changed.push("Time signature changes were left out; the project keeps its own.");
   const ticks = (sec: number) => map.tickAt(sec * rate);
   /** Beats from a clip's start at `start` seconds to `t` seconds after it. */

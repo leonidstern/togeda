@@ -537,7 +537,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const ok = ready && status?.status === "ok";
   const warn = ready && (bridge.noLink(t.id) || (!!status && status.status !== "ok" && status.status !== "loading"));
   const badge = !ready ? `Plays without it: ${BRIDGE} isn't running`
-    : bridge.safe ? "Plays without it: plug-ins are off for this song (safe mode, in the Audio menu)"
+    : bridge.safe ? "Plays without it: plug-ins are off for this project (safe mode, in the Audio menu)"
     : bridge.noLink(t.id) ? `Plays without it: Togeda runs plug-ins on ${LINKS} tracks at most`
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
     : status.status === "failed" ? `Didn't load: ${status.error ?? ""}`

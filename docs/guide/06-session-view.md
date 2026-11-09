@@ -1,6 +1,6 @@
 # Session View
 
-Session View is a grid of clips you start and stop while the song plays, as
+Session View is a grid of clips you start and stop while the project plays, as
 in Ableton Live. Use it to jam over the parts of a song, try arrangements, or
 audition ideas without touching the timeline. Press **Cmd+=** (or click the view icon at the bottom right:
 horizontal lines in the arrangement, vertical in Session) to open it, as Pro Tools' Mix window. With

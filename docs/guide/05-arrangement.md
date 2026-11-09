@@ -1,6 +1,6 @@
 # Arrangement View
 
-Arrangement View is the timeline of the song: tracks top to bottom, time left
+Arrangement View is the timeline of the project: tracks top to bottom, time left
 to right. Editing follows the conventions engineers already know from Pro
 Tools: the Selector, Separate, Heal, Batch Fades, Strip Silence, Tab to
 Transients, Beat Detective (Quantize Audio) and clip gain. Zoom goes down to
@@ -10,7 +10,7 @@ single samples.
 
 ## The overview
 
-The strip above the ruler shows the whole song: a thin line per track with
+The strip above the ruler shows the whole project: a thin line per track with
 its clips, the sections, the loop along the top, comment pins along the
 bottom and the playhead. With more tracks than the strip has lines, nearby
 tracks share a line, so every track still shows.
@@ -18,7 +18,7 @@ tracks share a line, so every track still shows.
 - The **blue box** is what you see below. Drag it to scroll; it keeps its
   size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** to fit the
-  whole song.
+  whole project.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
 
 ![The overview](images/overview.png)
@@ -27,27 +27,27 @@ tracks share a line, so every track still shows.
 
 The ruler has three rows:
 
-- **Sections** (top): named parts of the song such as Intro or Chorus.
+- **Sections** (top): named parts of the project such as Intro or Chorus.
   Double-click the strip to add or rename one; right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one. **Keypad Enter** adds one at the playhead and opens its name; while
-  the song plays it adds one without the name, so you can keep marking.
+  the project plays it adds one without the name, so you can keep marking.
   **Lock to Time** in a section's right-click menu keeps it at its time when
   the tempo changes (Logic's Lock SMPTE Position); a locked section shows a
   padlock. A click on a section goes there; **drag** it to move it, and
   **Option**-click it to delete it. **Section Color** in its menu colors the
   tag, and a faint line runs down the tracks where each section starts.
   **Option+,** and **Option+.** go to the section before or after the
-  playhead. A section's menu also edits the song by sections, as Ardour
+  playhead. A section's menu also edits the project by sections, as Ardour
   does: **Duplicate Section** puts a copy right after it, **Move Section
   Earlier** and **Later** swap it with its neighbor, and **Delete Section and
-  Its Time** takes it out of the song. Each moves every track's clips and
+  Its Time** takes it out of the project. Each moves every track's clips and
   automation with it, in one undo step. The **Sections** list in the browser
   panel shows them in order: click one to go there, or drag it above or below
-  another to move it in the song. **Option**-drag copies it there instead
+  another to move it in the project. **Option**-drag copies it there instead
   (drop it on its own lower half for a copy right after it).
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
-  to fit the whole song. A click moves the playhead there. With a range
+  to fit the whole project. A click moves the playhead there. With a range
   selected, a small blue flag marks its start and its end at the top of the
   bar numbers: drag one to move that end.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
@@ -75,12 +75,12 @@ cyan line on that track, on the grid (hold **Shift** to place it freely),
 that slowly fades in and out so you can find it. Over a selected clip the
 line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
-This line is the **insert line**, Pro Tools' edit cursor: while the song is
+This line is the **insert line**, Pro Tools' edit cursor: while the project is
 stopped, the edits that work at one point use it instead of the playhead.
 **Cmd+E** (or **B**) splits the clip under it, **Cmd+V** pastes there (on the
 track under the mouse, if it's over one), **D**
 and **G** fade to and from it, and **Option+Shift+[** and **Option+Shift+]**
-trim a clip's start or end to it. Without one, or while the song plays, they
+trim a clip's start or end to it. Without one, or while the project plays, they
 use the playhead.
 
 **Space** (and the **Play** button) starts there too, as in Live: the
@@ -103,9 +103,9 @@ there edits the tempo or signature in force at that point.
 
 ## The tempo track
 
-A song can change tempo and time signature as it goes, as with Pro Tools'
+A project can change tempo and time signature as it goes, as with Pro Tools'
 Tempo and Meter rulers or Logic's global tracks. The tempo track sits under
-the ruler. It shows by itself once the song has a change; to add the first
+the ruler. It shows by itself once the project has a change; to add the first
 one, right-click the ruler and choose **Show Tempo Track** (the same item
 hides it again, as does **Hide Tempo Track** in the track's own menu).
 
@@ -304,13 +304,13 @@ The edit keys on a range:
   (**Range: Selection**).
 - **Remove Gaps…** (also on empty space without a range) shrinks the
   silences on the range's tracks, or on the selected tracks, or the whole
-  song: where nothing plays for longer than the first time you type (1 s to
+  project: where nothing plays for longer than the first time you type (1 s to
   start with), the gap shrinks to the second (0.3 s). On every track the
   sections and automation move too; otherwise only those tracks' clips move.
 
-### Deleting or adding time in the whole song
+### Deleting or adding time in the whole project
 
-To cut a bar out of the song or make room for a new intro, select a range of
+To cut a bar out of the project or make room for a new intro, select a range of
 that length (on any track) and use:
 
 - **Delete Time** (**Cmd+Shift+Delete**): takes that time out of every track.
@@ -321,7 +321,7 @@ that length (on any track) and use:
   there moves later, comments too.
 
 Both are in a range's right-click menu and undo in one step; the range stays
-selected after the undo. The loop moves with the song. Comments stay where
+selected after the undo. The loop moves with the project. Comments stay where
 they were. When two people use them at the same moment, both apply, and a clip
 someone moves meanwhile keeps its move.
 
@@ -425,7 +425,7 @@ open it:
 - **Method**: **Slices** cuts the audio at each hit and moves the pieces.
   **Warp Markers** puts a warp marker at each hit instead and stretches the
   audio between them; nothing is cut, and a clip that wasn't warped is warped
-  in Beats mode at the song's tempo, so it plays as before.
+  in Beats mode at the project's tempo, so it plays as before.
 - **Find Hits In**: **All Tracks**, or one track (the kick or the snare)
   whose hits decide. Every selected track is cut, or pinned, at the same
   places, so tracks recorded together, such as a multitrack drum kit, stay
@@ -514,7 +514,7 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   nothing. Its name and color stay free. Anyone who can edit can choose
   **Protect Track** again to unprotect it; the message says who protected
   it. The tempo track's menu has it too, so nobody changes the tempo by
-  accident. Delete Time and Insert Time across the song wait until no track
+  accident. Delete Time and Insert Time across the project wait until no track
   is protected, since they would move it.
 
   ![A protected Drums track](images/protected-track.png)
@@ -632,7 +632,7 @@ track's own clip, as Pro Tools' main playlist keeps copies.
 | Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** (each **X** goes back one zoom) |
 | Zoom the waveforms, not the tracks | **Cmd+Option+]** and **Cmd+Option+[**, or **Option+Shift+scroll** |
-| Fit the song in the window | **W** |
+| Fit the project in the window | **W** |
 | Grab the timeline | hold **Space** and drag, or drag with the middle button |
 
 All of them are in [Keyboard shortcuts](11-shortcuts.md).
@@ -646,13 +646,13 @@ Click the **Position** display in the toolbar to type where to go, in bars
 (`17.2.3`) or time (`1:23.5`); right-click it to show **Bars and Beats** or
 **Minutes and Seconds**.
 
-While the song plays, the view pages along with the playhead. **Follow
+While the project plays, the view pages along with the playhead. **Follow
 Playback** in the ruler's right-click menu can keep the playhead in the
 middle instead, or turn following off (**Cmd+Shift+F** turns it on and off).
 When the playhead is off screen, a **Playhead** tag at the window's edge
 brings it back into view.
 
 You can zoom in all the way to single samples. Past sixteenth notes the
-waveform becomes the curve the samples play, the ruler shows song time
+waveform becomes the curve the samples play, the ruler shows project time
 (minutes, seconds and milliseconds), and edits no longer snap to the grid.
 Use it to check a click at a clip edge or the start of a fade.

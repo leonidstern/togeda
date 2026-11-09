@@ -11,7 +11,7 @@ Bridge**, a small free app for Mac and Windows.
 
 ## Work together in real time
 
-Everyone in a project works on the same song at once. Edits appear for
+Everyone in a project works in it at once. Edits appear for
 everyone as they are made and merge, so two people can work on the same
 track.
 
@@ -27,9 +27,10 @@ track.
 - **Roles and links**: invite people as **Can comment** or **Can edit**, or
   turn on a project link that lets anyone with it listen, comment or edit.
 - **Send for review**: a director, client or artist gets their own link to
-  one version, with the picture and the mix (or, for a song, its cover and
-  sections), and comments pinned to a time. No account needed, and it works
-  on a phone. An **album** sends several songs on one link, played in order.
+  one version, with the picture and the mix (or, without a picture, its cover
+  and sections), and comments pinned to a time. No account needed, and it works
+  on a phone. An **album** sends the mixes of several projects on one
+  link, played in order.
 
 See [Working together](02-working-together.md).
 
@@ -54,7 +55,7 @@ Bridge](03-togeda-bridge.md).
 
 ## Working to picture
 
-For TV, film and post. Put the cut on a picture track at the top of the song
+For TV, film and post. Put the cut on a picture track at the top of the project
 and work in timecode, frame by frame.
 
 - **Picture track** in sync with the sound, with a filmstrip and the cut
@@ -105,20 +106,20 @@ See [Add audio](01-getting-started.md#add-audio), [Export](09-export.md) and
   shortcuts ([Key sets](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)).
 - **Strip Silence** (**Cmd+U**), **Quantize Audio** (Beat Detective), and
   **Tab** to the next hit.
-- **Delete Time** and **Insert Silence** across the whole song, and
+- **Delete Time** and **Insert Silence** across the whole project, and
   **Option-drag** a section in the Sections list to copy it with its music.
 - **Repeat**, **Paste to Fill Selection** and **Consolidate**.
 - **Render with Plug-in** onto a clip (Clip FX), with earlier versions kept.
 - **Spot** to a timecode, **Spot to Original Time Stamp**, and **Go to
   Position** (**Option+G**).
-- **Measure Loudness** of a range, a clip or the song: LUFS, true peak and
+- **Measure Loudness** of a range, a clip or the project: LUFS, true peak and
   loudness range.
 - **Duplicate Track**, **Make Inactive**, **Protect Track**, **Find Track**
   (**Cmd+Option+F**) and **Center Playhead** (**Option+C**).
 
 ## In this guide
 
-1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo song, projects, the project window, updates, adding audio, sharing
+1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo project, projects, the project window, updates, adding audio, sharing
 2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, Project Audio, Session app jams
 3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot

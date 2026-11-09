@@ -226,7 +226,7 @@ function EmptyHint() {
   const { session, canEdit } = useApp();
   return (
     <div className="px-2 pt-4 flex flex-col items-start gap-2.5 text-text2 max-w-[560px]">
-      <p className="m-0">No scenes yet. Drop audio from the Browser onto a slot, or make scenes from the song's sections.</p>
+      <p className="m-0">No scenes yet. Drop audio from the Browser onto a slot, or make scenes from the project's sections.</p>
       <Push id="scenes-from-sections" isDisabled={!canEdit()} onPress={session.fromSections}>Make Scenes from Sections</Push>
     </div>
   );

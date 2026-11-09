@@ -1,7 +1,7 @@
 # Warping
 
 Warping makes audio follow the project's tempo, so a loop at 90 BPM plays in
-time in a 120 BPM song, and changes speed when you change the tempo. Loops
+time in a 120 BPM project, and changes speed when you change the tempo. Loops
 come in warped; whole songs and stems are warped with one click, with a warp
 marker on every bar so a live performance stays on the grid.
 
@@ -21,9 +21,9 @@ marker on every bar so a live performance stays on the grid.
   warp marker on every bar, so a band that speeds up or slows down stays on
   the grid. A clip already in time stays where it is; otherwise it moves so
   its first downbeat sits on a bar line. If the beats it hears are twice or
-  half the song's speed (a kick read as 200 BPM in a 100 BPM song), it takes
-  the one nearer the song's tempo, and the tempo it finds is a whole number.
-  One **Cmd+Z** undoes it. If the song has no steady beat, Togeda says so and
+  half the project's tempo (a kick read as 200 BPM in a 100 BPM project), it takes
+  the one nearer the project's tempo, and the tempo it finds is a whole number.
+  One **Cmd+Z** undoes it. If the file has no steady beat, Togeda says so and
   Warp comes on at a guessed tempo; set **Seg. BPM** or add markers by hand.
 
 ## Clip View

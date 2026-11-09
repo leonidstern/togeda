@@ -14,7 +14,8 @@ import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../co
 import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
-import { useApp } from "./ctx";
+import { lifted, useApp } from "./ctx";
+import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
@@ -69,6 +70,8 @@ export function CollabBanner() {
 export function CollabSheets({ project }: { project: string }) {
   const { ui, collab, model, act, picture } = useApp();
   useSignal(ui);
+  useSignal(albumMixChanged);
+  const mix = albumMix();
   const c = collab();
   if (!c) return null;
   return (
@@ -76,7 +79,10 @@ export function CollabSheets({ project }: { project: string }) {
       <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
           sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
-          clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff } : undefined} />
+          clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff,
+          albums: (lifted.albums?.() ?? []).filter((a) => a.songs.some((x) => x.id === project)).map((a) => ({ id: a.id, name: a.name, count: a.songs.length })),
+          openAlbum: (id) => lifted.openAlbum?.(id),
+          forAlbum: mix?.project === project ? { id: mix.album, name: mix.name } : null, endAlbum: () => setAlbumMix(null) } : undefined} />
       <SignInSheet c={c} />
     </>
   );
@@ -475,7 +481,7 @@ function History({ c }: { c: Collab }) {
         <Seg role="group" aria-label="History" className="mx-2.5 mb-1.5">
           {(["undo", "versions"] as const).map((t) => (
             <Button key={t} id={`history-${t}`} aria-pressed={tab === t} onPress={() => c.setHistoryTab(t)} className={cx("flex-1", segItemSm, tab === t && segOn)}
-              data-info={t === "undo" ? "Your undo steps in this tab, to go back or forward to" : "Every saved version of the song, and going back to one"}>
+              data-info={t === "undo" ? "Your undo steps in this tab, to go back or forward to" : "Every saved version of the project, and going back to one"}>
               {t === "undo" ? "Undo" : "Versions"}
             </Button>
           ))}
@@ -499,7 +505,7 @@ function UndoList() {
   const { undo: back, redo } = undo.steps();
   const row = (id: number | null, name: string, at: number, kind: "redo" | "now" | "back" | "start", n: number) => (
     <Button key={id ?? "start"} data-step={id ?? "start"} onPress={() => undoTo(id)}
-      data-info={kind === "now" ? `${name}: where the song is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
+      data-info={kind === "now" ? `${name}: where the project is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
         : kind === "start" ? `Click to undo all ${n === 1 ? "1 step" : `${n} steps`} made in this tab` : `Click to go back to just after “${name}”: undoes ${n === 1 ? "1 step" : `${n} steps`}`}
       className={cx("undo-step w-full flex items-baseline gap-2 px-[9px] py-[5px] border-0 rounded-2 text-left text-base cursor-default",
         kind === "redo" ? "redo bg-transparent text-text3" : kind === "start" ? "bg-transparent text-text2 text-sm" : "bg-panel text-text",
@@ -631,7 +637,7 @@ export function Pins() {
       {c.commentMode && (
         <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-panel/95 text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
-          <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Song</Push>
+          <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Project</Push>
         </div>
       )}
     </>

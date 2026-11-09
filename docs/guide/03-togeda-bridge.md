@@ -39,8 +39,8 @@ Togeda Bridge for Windows**.
 
 **Togeda** is a normal Mac app with a Dock icon. Opening it opens a Togeda
 window. You don't need an account to make music in the app: it opens your
-last song, or a Demo Song the first time. Togeda asks you to sign in with
-Google only when you share a song (**Share → Put Online and Share**); Apple's
+last project, or a Demo Song the first time. Togeda asks you to sign in with
+Google only when you share a project (**Share → Put Online and Share**); Apple's
 sign-in sheet opens over the window, and after that the app stays signed in.
 Everything works as on studio.togeda.app, and:
 
@@ -52,41 +52,41 @@ Everything works as on studio.togeda.app, and:
   first and go out to everyone when you're back online.
 - **Save Version, Move to Trash and presets work offline too.** A version
   saved with no internet shows **Waiting to upload** at the top of History
-  and keeps the song exactly as it was when you saved it; a song moved to
+  and keeps the project exactly as it was when you saved it; a project moved to
   Trash moves at once; a preset you save loads straight away. They all go up
   by themselves when you're back online. Restoring an old version still
   needs the internet.
-- **New songs stay on your Mac until you share them.** A song you make in
+- **New projects stay on your Mac until you share them.** A project you make in
   the Togeda window says **Only on this computer** under its name and in
-  Projects. Nothing about it goes to Togeda, not the song, its audio,
+  Projects. Nothing about it goes to Togeda, not the project, its audio,
   comments or versions, until you open **Share** and choose **Put Online and
-  Share**. From then on it works like every shared song, and every change
+  Share**. From then on it works like every shared project, and every change
   goes up. Its folder in ~/Music/Togeda is its copy on disk meanwhile.
 - **New versions** download quietly. When one is ready the bar under the
   toolbar says **New version is ready**; **Restart** saves everything and
   opens Togeda again.
-- **Your song in a folder, like a Pro Tools session.** The app keeps a copy
-  of the open song in **Music › Togeda › (song name)**: the song file
-  (`.togeda`: the song with its whole history, its comments and every
-  plug-in setting), **Audio Files** with every sound the song uses that's on
+- **Your project in a folder, like a Pro Tools session.** The app keeps a copy
+  of the open project in **Music › Togeda › (project name)**: the project file
+  (`.togeda`: the project with its whole history, its comments and every
+  plug-in setting), **Audio Files** with every sound the project uses that's on
   this Mac, **Bounced Files**, and **Backups** (a copy at most every 5
   minutes, the newest 10). Time Machine backs it up. In the browser panel's
-  Projects, the open song's menu has **Show in Finder**. Renaming the song
+  Projects, the open project's menu has **Show in Finder**. Renaming the project
   renames its folder.
-- **Open a song from the Finder.** Double-click a `.togeda`, drop it on the
-  Dock icon, or choose **File › Open…** (Cmd+O). A song this Mac has opens,
-  and if the file has changes the song doesn't (a backup, or the same song
+- **Open a project from the Finder.** Double-click a `.togeda`, drop it on the
+  Dock icon, or choose **File › Open…** (Cmd+O). A project this Mac has opens,
+  and if the file has changes the project doesn't (a backup, or the same project
   worked on another Mac), Togeda says how many and offers **Bring In**: it
   saves a version first, so **History › Versions** goes back, then adds the
-  file's changes without losing any of yours. A song that's online only takes
+  file's changes without losing any of yours. A project that's online only takes
   your own changes from a file; a file with someone else's changes, or from a
-  copy that never went online, opens as a separate song instead. One from
-  another Mac or a backup that this Mac doesn't have opens as a new song on this Mac,
+  copy that never went online, opens as a separate project instead. One from
+  another Mac or a backup that this Mac doesn't have opens as a new project on this Mac,
   with its history, comments, plug-in settings and the sounds in its Audio
   Files. A `.dawproject` from another DAW opens the same ways and comes in as
-  a new song.
+  a new project.
 - **Exports and Save to Computer** ask where to save the file, starting in the
-  song's **Bounced Files**.
+  project's **Bounced Files**.
 - **Links** you share still point to studio.togeda.app, so anyone can open
   them in a browser.
 
@@ -98,7 +98,7 @@ keeps the same things:
 - **File:** New Project, Open…, Open Recent, Save Version…, **Import**
   (audio, DAWproject or AAF, tracks from another project, video), **Picture**
   (the picture track's tools), Export…, Share…, Send for Review…, New Album…,
-  Project Settings… and Show in Finder (the song's folder).
+  Project Settings… and Show in Finder (the project's folder).
 - **Edit:** Undo and Redo (they name the step: **Undo Split**), cut, copy,
   paste, split, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
   Delete Time, **Select** and **Automation**.
@@ -276,8 +276,8 @@ each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
   the toolbar names them and the tracks they're on ("Pro-Q 4 on Vocals and
   Bass"). **Show List** lists each one with who added it; click a line to open
   that track in Track View. The **Audio** menu in the info bar keeps the same
-  list. Without Bridge running, the Audio menu says how many plug-ins the song
-  uses. It's only for you, and nothing in the song changes.
+  list. Without Bridge running, the Audio menu says how many plug-ins the project
+  uses. It's only for you, and nothing in the project changes.
 - A plug-in's settings are saved with the project a moment after you stop
   changing them, so they open the same for everyone and in every saved
   version. Settings up to 4 MB are kept; offline, up to 180 KB.
@@ -298,7 +298,7 @@ each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
 ![A plug-in card that stopped working](images/plugin-stopped.png)
 - On a Mac, plug-ins run in their own process, **Togeda Plug-ins**, so a
   plug-in that crashes while it plays never closes the Togeda window or the
-  song: its card says **Stopped working**, the text bar says its process
+  project: its card says **Stopped working**, the text bar says its process
   ended, and **Reload** starts it again.
 - Bridge scans your plug-ins in small background helpers, so a plug-in that
   crashes or never finishes loading can't take Bridge down. Such plug-ins are

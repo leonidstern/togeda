@@ -48,7 +48,7 @@ Projects**, **Shared with Me** and **Trash**.
   After 30 days it is deleted for good, with its history and versions. Audio
   it shares with your other projects stays in those.
 - Right-click the open project and choose **Project Settings…** for the
-  song's Start Timecode (see [Start timecode and time
+  project's Start Timecode (see [Start timecode and time
   stamps](04-picture.md#start-timecode-and-time-stamps)).
 - **Sign Out** is in the same place.
 
@@ -188,13 +188,13 @@ selection's start on its first track.
 
 WAVs from Pro Tools, field recorders and most DAWs carry a time stamp (BWF):
 the time of day they were recorded, or where they sat in the session. Such
-files land at that time, counted from the song's **Start Timecode**
+files land at that time, counted from the project's **Start Timecode**
 ([Start timecode and time stamps](04-picture.md#start-timecode-and-time-stamps)),
 so stems from another session line up on their own. Files without one land
 where you drop or paste them. Pasted files with a time stamp land at it too.
 
-If the time stamps are before the song's start, or an hour or more after it
-(a Pro Tools session at 01:00:00:00 dropped on a song that starts at
+If the time stamps are before the project's start, or an hour or more after it
+(a Pro Tools session at 01:00:00:00 dropped on a project that starts at
 00:00:00:00), the files keep their spacing from where you dropped them, and
 the message at the bottom says which Start Timecode would place them.
 
@@ -207,7 +207,7 @@ name.
 
 ![A clip filling up as its audio loads](images/loading-clip.png)
 
-### Songs from another DAW
+### Projects from another DAW
 
 **Import** also opens a `.dawproject` file from Bitwig Studio, Cubase,
 Studio One and others.
@@ -243,21 +243,21 @@ name on their cursor.
 - **Project link** can be off, or let anyone with it listen, comment or
   edit. A listen link needs no account. With a comment or edit link, people
   sign in, then land in the project.
-- The link names the song: `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`.
-  Only the code at the end counts, so renaming the song doesn't break it,
+- The link names the project: `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`.
+  Only the code at the end counts, so renaming the project doesn't break it,
   and links copied before this format keep working.
 - The owner changes roles, removes people and sets the link. **Make New
   Link** makes the old link stop working: whoever opens it is told it's off
   and to ask for a new one.
 
 Pasted into Messages, Slack, WhatsApp or an email, the link shows a preview:
-the song's name, who shared it, its length, tracks and tempo, and a picture
+the project's name, who shared it, its length, tracks and tempo, and a picture
 of the arrangement in the tracks' colors. Togeda draws the picture when you
-copy the link, and again only if the song has changed since.
+copy the link, and again only if the project has changed since.
 
 ![A project link's preview picture](images/share-card.png)
 
-People who open a listen link can still play the song, solo tracks and
+People who open a listen link can still play the project, solo tracks and
 export. See [Working together](02-working-together.md) for what each role
 can do.
 

@@ -113,7 +113,13 @@ export type LocalState = {
 };
 
 /** What a panel owns that the Mac's menu bar also runs (File › New Album…): set while the panel is mounted. */
-export const lifted: { newAlbum?: () => Promise<void> } = {};
+export const lifted: {
+  newAlbum?: () => Promise<void>;
+  /** The person's albums (Share's Review tab offers the ones this project is on). */
+  albums?: () => { id: string; name: string; songs: { id: string }[] }[];
+  /** Opens an album's Send Album for Review window. */
+  openAlbum?: (id: string) => void;
+} = {};
 
 /** A right-click menu entry; "-" is a separator. */
 export type MenuEntry = "-"
@@ -323,6 +329,8 @@ export type Ctx = {
     /** The project's name, for everyone (owners and editors). */
     /** Opens another project in this page, the browser panel staying as it is (main.tsx switchProject). */
     openProject(id: string): void;
+    /** Album A2: opens that project (switching to it here) with Share's Review tab for the album in ../../albumMix.ts. */
+    sendAlbumMix(id: string): void;
     renameProject(name: string): Promise<void>;
     /** Mute or solo a track (and the other selected ones); all: every track, as Option-click in Pro Tools. */
     fold(track: string): void; mute(track: string, all?: boolean): void; solo(track: string, all?: boolean): void; arm(track: string): void;

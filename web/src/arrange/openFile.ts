@@ -143,7 +143,7 @@ export async function runPendingOpen(project: string, bridge: BridgeClient, step
         n++;
       } catch { /* one unreadable file: the rest still come */ }
     }
-    steps.say(`Opened “${p.name}” as a song on this computer${n ? ` with ${n} sound${n === 1 ? "" : "s"} from its folder` : ""}. Share puts it online.`);
+    steps.say(`Opened “${p.name}” as a project on this computer${n ? ` with ${n} sound${n === 1 ? "" : "s"} from its folder` : ""}. Share puts it online.`);
   } catch (e) {
     steps.say(`Couldn't finish opening “${p.name}”: ${e instanceof Error ? e.message : String(e)}`);
   }

@@ -52,8 +52,8 @@ function SettingsBody() {
       </div>
       <p className="m-0 text-text2 text-xs leading-[1.45]">
         {now.fromPicture
-          ? "The picture sets the timecode at the song's start. Spot Video in the picture track's menu moves it. "
-          : "The timecode at the song's start, as Pro Tools' Session Start (often 01:00:00:00 for picture). "}
+          ? "The picture sets the timecode at the project's start. Spot Video in the picture track's menu moves it. "
+          : "The timecode at the project's start, as Pro Tools' Session Start (often 01:00:00:00 for picture). "}
         Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.
       </p>
       {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}

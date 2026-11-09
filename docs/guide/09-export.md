@@ -35,7 +35,7 @@ has a picture):
 - **AAF**: one `.aaf` file for Pro Tools, Media Composer, Premiere Pro and
   DaVinci Resolve, with the audio inside it ([AAF](#aaf)).
 
-**Range** (stems and mix): **Whole Song** from bar 1 to the end of the last
+**Range** (stems and mix): **Whole Project** from bar 1 to the end of the last
 clip, the **Loop**, the **Selection** (a range, or from the first selected
 clip to the end of the last), or **Bars** you type in. The line under it says
 which bars and how long. The file names and `Session info.txt` say which bars.
@@ -70,9 +70,9 @@ is grayed out and says so.
 DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 
 **Time stamp**: every WAV carries a BWF time stamp at its first sample,
-counted from the song's Start Timecode (see [Start timecode and time
+counted from the project's Start Timecode (see [Start timecode and time
 stamps](04-picture.md#start-timecode-and-time-stamps)). In Pro Tools,
-**Spot to Original Time Stamp** puts the files where they were in the song,
+**Spot to Original Time Stamp** puts the files where they were in the project,
 also when you export from bar 9 rather than bar 1.
 
 **File name**: Togeda names the file from the project, the bars, the tempo
@@ -123,7 +123,7 @@ AAF. Choose **AAF** under **Export** and press **Export**.
   Pro Tools copies the audio into the session's Audio Files when you import
   it (**File > Import > Session Data**).
 - **Timecode:** with a picture track, the sequence starts at the picture's
-  timecode at the song's start, so it lands on the editor's frames. Without
+  timecode at the project's start, so it lands on the editor's frames. Without
   one it starts at 00:00:00:00.
 - **What stays here:** plug-ins, sends and returns, Output routing and
   Main. Each track goes dry, at its volume and pan. AAF has no track mute,
@@ -155,7 +155,7 @@ picks who it's for:
   video's own sound is left out. Plug-ins are printed or left out as in a Mix
   export.
 - **The whole picture**: a copied picture can only be cut on a keyframe, so
-  the file is always the whole cut, wherever it starts in the song.
+  the file is always the whole cut, wherever it starts in the project.
 - It needs your linked original (**Link Video…** on the picture track). The
   shared 720p copy isn't enough, and the window says so.
 - **Loudness**: pick a target, **−24** (ATSC A/85, US broadcast), **−23**

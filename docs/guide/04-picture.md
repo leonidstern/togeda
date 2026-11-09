@@ -1,7 +1,7 @@
 # Working to picture
 
 For music to picture, sound for TV and film, and post. Put the cut you're
-scoring or mixing on a picture track at the top of the song. The picture
+scoring or mixing on a picture track at the top of the project. The picture
 plays in sync with the sound, the ruler and the toolbar show timecode, and
 the picture's cuts show as yellow marks that edits snap to.
 
@@ -166,7 +166,7 @@ takes about as long as finding its cut marks.
 
 **+ Guide Audio** under the picture's name puts the video's own sound (the
 editor's temp mix or production sound) on a new track at the top of the
-song, starting on the picture's first frame. It is an ordinary track: mute
+project, starting on the picture's first frame. It is an ordinary track: mute
 it, lower it or delete it when you no longer need it. **Spot Video…** moves
 it with the picture, and it stays on the picture when the tempo changes,
 also after you switch to a new cut.
@@ -188,8 +188,8 @@ of its own, with its clips where the editor cut them.
 
 - **Lined up by timecode.** With a picture track, the sequence lands on the
   picture's frames: a sequence starting at 01:00:01:00 starts on the picture's
-  01:00:01:00, wherever the picture starts in the song. Without one, it plays
-  from the song's start; add the video afterwards with its first frame at the
+  01:00:01:00, wherever the picture starts in the project. Without one, it plays
+  from the project's start; add the video afterwards with its first frame at the
   sequence's start timecode.
 - **Spotted.** The clips keep their time when the tempo changes, as the
   picture does (see [Spot](#spot)).
@@ -274,7 +274,7 @@ check again after a change.
 
 ## Start timecode and time stamps
 
-The song's **Start Timecode** is the timecode at bar 1, as Pro Tools'
+The project's **Start Timecode** is the timecode at bar 1, as Pro Tools'
 Session Start. With a picture, the picture sets it (Spot Video moves it).
 Without one, set it in **Project Settings…** (right-click the open project
 in **Projects** on the left), with its frame rate; it is 00:00:00:00 until
@@ -324,13 +324,13 @@ hide the picture. In its title bar:
 - Drag the title bar to move the window, and its bottom-right corner to
   resize it.
 
-![The picture window's menu, with the timecode at the top and the song position under it](images/picture-overlay.png)
+![The picture window's menu, with the timecode at the top and the bar position under it](images/picture-overlay.png)
 
 ### Timecode overlay
 
 The timecode over the picture is yours to set (only for you): on or off, at
 the top or the bottom, small, medium or large (it grows with the window), on
-no box, a light, dark or black box, and optionally the song position in bars
+no box, a light, dark or black box, and optionally the position in bars
 under it. The pop-out window uses the same, and so does **Burn in timecode**
 when you export a video to share.
 

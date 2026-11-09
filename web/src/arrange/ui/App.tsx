@@ -52,7 +52,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
           {/* The song overview (arrange/overview.ts), over the timeline only; View > Overview hides it. */}
           <div id="overview-row" className="h-[38px] flex-none flex border-b border-line">
             <div className="w-[260px] max-[699px]:w-[132px] flex-none bg-panel border-r border-line" />
-            <canvas id="overview" aria-label="Song overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
+            <canvas id="overview" aria-label="Project overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
           </div>
           <div className="flex-1 min-h-0 flex relative">
             <Headers key={k("Headers")} />

@@ -3,10 +3,10 @@
 Togeda is a DAW built for several people in one project at once: a band writing
 from different cities, a producer and an artist, a mixer and a client. There
 is no session to send back and forth: everyone with access works on the same
-song, live.
+project, live.
 
 Changes appear for everyone as they happen, with each person's name on their
-cursor and playhead. Edits merge, so two people can work on the same song,
+cursor and playhead. Edits merge, so two people can work on the same project,
 even on the same track. If you go offline, your changes wait on your
 computer and are sent when you are back; the info bar says how many are
 still unsaved.
@@ -20,9 +20,9 @@ Each person, and the share link, has a role. Set it in **Share** (see
 
 | Role | Can |
 |---|---|
-| **Can listen** (link only) | Play the song, solo tracks, export, and map the **In every project** list to a MIDI controller |
+| **Can listen** (link only) | Play the project, solo tracks, export, and map the **In every project** list to a MIDI controller |
 | **Can comment** | All of the above, plus comment, reply and resolve |
-| **Can edit** | Edit the song, invite people, and add an exported mix to Project Audio |
+| **Can edit** | Edit the project, invite people, and add an exported mix to Project Audio |
 | **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
 
 **Can listen** is only for the project link: people you invite can comment
@@ -31,7 +31,7 @@ for review](#sending-for-review).
 
 ## Shared and personal
 
-What you change in the song is shared. Some things play only for you, so each
+What you change in the project is shared. Some things play only for you, so each
 person can check and audition on their own:
 
 - **Session View launching**: what you launch plays in your browser only.
@@ -58,10 +58,10 @@ further, or to undo everyone's edits, restore a version (see
 [Version history](#version-history)).
 
 The **Undo** tab of the History panel (**Option+H**) lists your steps in
-this tab by name and time, newest on top. The blue **Now** line marks where the song is; the grayed steps above it are the
+this tab by name and time, newest on top. The blue **Now** line marks where the project is; the grayed steps above it are the
 ones Redo can put back. Click a step to go back, or forward, to just after
 it; **Opened in this tab** undoes them all. Collaborators' newer changes are
-kept, as with Cmd+Z. A long jump runs while you watch the song change, with
+kept, as with Cmd+Z. A long jump runs while you watch the project change, with
 "Going back 37 steps: 12 done" at the bottom of the window; **Esc** stops it
 where it is. You can't edit until it's done or stopped.
 
@@ -78,10 +78,10 @@ timeline while you type:
 - **Selection** or **Clip**: the range or the clip you have selected. A
   comment on a clip moves with the clip.
 - **Playhead**: the moment the playhead is at, on the selected track.
-  Delete Time and Insert Silence move it with the song. When the tempo
+  Delete Time and Insert Silence move it with the project. When the tempo
   changes it stays on its bar, unless the project has a picture or the track
   is a Time track: then it keeps its time, as sections do.
-- **Whole Song**: a note that isn't about one place.
+- **Whole Project**: a note that isn't about one place.
 
 Type the comment and choose **Comment**.
 
@@ -92,7 +92,7 @@ Spot on the Timeline…** in the pop-up). With
 [Logic keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper) it's **Shift+C**,
 because C is Cycle there. Then **click** a moment, or **drag**
 across a range such as "bars 12 to 15". A range shows as a band on the
-ruler. While placing, **Comment on Whole Song** is there too.
+ruler. While placing, **Comment on Whole Project** is there too.
 
 People can reply, give a comment a 👍, and **Resolve** it. The 👍 shows
 who gave it as their avatars; open the thread to see their names. Type **@** to
@@ -119,7 +119,7 @@ The **Notes** tab beside **Comments** holds one text for the whole project:
 lyrics, credits, the mic list, delivery specs, to-dos. Everyone sees it as it
 is typed, and two people can write in it at once. People who can edit the
 project write in it; everyone else reads it. A Stems export puts it in
-`Session info.txt`. Typing here isn't a step of the song's Undo.
+`Session info.txt`. Typing here isn't a step of the project's Undo.
 
 ![The Notes tab in the Comments panel](images/notes-tab.png)
 
@@ -127,7 +127,7 @@ project write in it; everyone else reads it. A Stems export puts it in
 
 Click a person's picture in the toolbar and choose **Follow Ben**: when Ben
 plays, stops or jumps, your playhead does the same, and while he's stopped
-you see what he sees. You hear the song on your own computer, with your own
+you see what he sees. You hear the project on your own computer, with your own
 solo and plug-ins. The info bar says **Following Ben** with **Stop
 Following**; your own Space or Stop also stops it. **Go to Ben's Playhead**
 puts your playhead where he is playing, once.
@@ -149,7 +149,7 @@ sees](#what-a-reviewer-sees)).
 
 Sometimes it's quicker to hum the line or say "more like this". **Record**
 in the New Comment box (and next to **Reply**) records a voice note of up to
-a minute. The song keeps playing, so you can talk or hum along; the
+a minute. The project keeps playing, so you can talk or hum along; the
 browser's echo cancellation keeps the speakers out of the note as well as it
 can, and headphones keep it out entirely. The first time, the browser asks
 to use the microphone.
@@ -168,7 +168,7 @@ back to it. A reviewer's phone asks the same.
 ![A voice note before it's sent](images/voice-take.png)
 
 In the comment, the note shows under the text with its length. Playing it
-stops the song, and the line fills in blue as it plays. Find, the exports
+stops the project, and the line fills in blue as it plays. Find, the exports
 and **Session info.txt** read a note as "(voice note 0:12)", or "Voice note,
 0:12" when it has no text, and the spreadsheet has a **Voice Note** column.
 
@@ -191,10 +191,10 @@ project at that comment.
 The panel's **⋯** menu exports the comments the panel shows:
 
 - **Markers for Pro Tools, Cubase or Logic (.mid)**: a MIDI file with one
-  marker per comment, at the song's tempo, starting at bar 1. Import it in
-  your DAW at the start of the song, and the markers land on its marker
+  marker per comment, at the project's tempo, starting at bar 1. Import it in
+  your DAW at the start of the project, and the markers land on its marker
   track (in Pro Tools, as memory locations). With a picture, the file also
-  carries the song's start timecode (an SMPTE offset, such as 00:59:58:00):
+  carries the project's start timecode (an SMPTE offset, such as 00:59:58:00):
   Logic and Cubase place it there, and in Pro Tools you import it with
   **Spot** at that timecode, which the message after the export shows.
 - **Spreadsheet (.csv)**: every comment with its bars, time, track, author,
@@ -248,7 +248,7 @@ the mix alone.
 When it's done, the Review tab says the version is ready to send: Togeda
 doesn't email reviewers yet, so you send each link yourself. The people you
 just added are marked **New**, with **Copy Link**. A reviewer's link names
-the song and version (`/r/night-drive-v2/<code>`), and pasted in a chat it
+the project and version (`/r/night-drive-v2/<code>`), and pasted in a chat it
 shows the mix's waveform with "For review", the length and the picture's
 start timecode. Every version
 sent is listed with its reviewers: whether and when they opened it, and how
@@ -260,14 +260,14 @@ form again.
 
 ### What a reviewer sees
 
-A song with no picture opens as a music page: the cover, the song's name
+A project with no picture opens as a music page: the cover, the project's name
 and version, one big waveform with the comment pins, and the comments
-beside it. The song's sections (Intro, Verse, Chorus…) are named under the
+beside it. The project's sections (Intro, Verse, Chorus…) are named under the
 waveform, the toolbar names the one playing, and every comment says where
 it is ("13.1 · Chorus"). **Space** plays and stops, **C** comments at the
 playhead, and a click on the waveform moves there.
 
-![A song review on a computer](images/review-song.png)
+![A music review on a computer](images/review-song.png)
 
 With a picture, the link opens the project page in review mode: the picture
 track, one **Mix v1** track with your mix, the ruler and the comments. The
@@ -310,24 +310,35 @@ other's comments; reviewers of one version don't see comments on another.
 
 ## Sending an album for review
 
-An album sends several songs on one link: the artist or label hears them in
-order and comments on each song and on the whole album.
+An album sends the mixes of several projects on one link: the artist or label
+hears them in order as songs and comments on each one and on the whole album.
 
 1. In the browser panel's **Projects**, choose **New Album…** under
-   **Albums**. The song open now goes in first.
-2. Add the other songs from each project's menu (**Add to Night Drive EP**).
-   Open the album to see its songs; a song's menu has **Move Up**, **Move
-   Down** and **Remove from Album**. A song can be on more than one album.
-3. Send each song for review from its own project first (see [Sending for
-   review](#sending-for-review)): an album uses the mixes already sent, so
-   nothing bounces again.
-4. In the album's menu, choose **Send for Review…**. Each song shows the
-   newest mix sent from it (pick another in its menu); a song with none is
-   left out, with **Open Project**. Set the gap after each song (no gap runs
-   one song into the next), a cover, the reviewers and how long the links
-   work, then **Send**.
+   **Albums**. The project open now goes in first.
+2. Add the other projects from each project's menu (**Add to Night Drive EP**).
+   Open the album to see its projects; each one's menu has **Move Up**, **Move
+   Down** and **Remove from Album**. A project can be on more than one album.
+3. In the album's menu, choose **Send Album for Review…**. In a project on
+   an album, **Share › Review** (or **File › Send for Review…**) also offers
+   it beside **This Project**. Each project plays the newest mix sent from
+   it (pick another in its menu); nothing bounces again.
+4. A project with no mix yet shows **Send Mix…**. It opens that project's
+   **Share › Review** to make one for the album, with no reviewers of its
+   own (the album's hear it); when it's made, **‹ Back to Night Drive EP**
+   brings you back.
+5. Set the gap after each one (no gap runs one song into the next), a cover,
+   the reviewers and how long the links work, then **Send Album** (**Send 3
+   of 4** while one still has no mix: it's left out).
 
-![Send for Review for an album](images/album-send.png)
+![Send Album for Review](images/album-send.png)
+
+To work on the album's projects with someone, choose **Invite People…** in
+the album's menu: one email and **Can edit** or **Can comment** invites them
+to every project on the album now, each with its own **Copy Link**. Projects
+you add to the album later aren't shared by it, and each project's **Share**
+still lists and changes who's in it.
+
+![Invite People to an album](images/album-invite.png)
 
 Each reviewer gets one link, `/a/night-drive-ep/<code>`. On a computer it
 opens with the songs on the left and the song page beside them; the album
@@ -335,7 +346,7 @@ plays straight through with the gaps you set. Comments on a moment go on the
 song, so they land in that song's project like any reviewer comment, marked
 with the album's name. **Album Comments** are about the whole album (the
 running order, one song quieter than the rest): they come back to the
-album's **Send for Review…** window, where you reply or **Mark Done**.
+album's **Send Album for Review…** window, where you reply or **Mark Done**.
 
 ![An album on a computer](images/album-page.png)
 
@@ -344,8 +355,8 @@ On a phone the link opens the list of songs; a song opens full screen with
 
 ![An album on a phone](images/album-phone.png)
 
-The **Send for Review…** window lists every album sent with each person's
-**Copy Link**, opens and **On/Off** switch, like a song's review.
+The **Send Album for Review…** window lists every album sent with each person's
+**Copy Link**, opens and **On/Off** switch, like a project's review.
 
 ## Version history
 
@@ -365,7 +376,7 @@ each day stays.
 
 A version's **···** menu has **Rename…** and **Delete Version…** (for people
 who can edit). An automatic version you rename counts as named, so it is
-kept. A deleted version is gone for everyone; the song itself doesn't change.
+kept. A deleted version is gone for everyone; the project itself doesn't change.
 A version a review was sent from can't be deleted, because reviewers listen
 to it.
 
@@ -380,7 +391,7 @@ work. **Bring Back Tracks…** in a version's **···** menu (or in the
 since: **deleted since**, **changed since** or **same as now**. The deleted
 ones are ticked. Tick the ones you want and choose **Bring Back**: they come
 back as they were then, with their clips, takes, plug-ins with their
-settings, sends and automation, as one **Cmd+Z**. The rest of the song stays
+settings, sends and automation, as one **Cmd+Z**. The rest of the project stays
 as it is now. A track that's still here comes back as a second track next to
 it, named after the version ("Bass (Mix v3)"), so you can compare the two.
 
@@ -418,7 +429,7 @@ for everyone. Make folders with **New Folder…** and drag files into them.
 
 While audio you added is still uploading, the info bar says so (**Uploading
 2 files, 40%**): the others can't hear those files yet, and closing the tab
-asks first. While the song's audio is still coming to your browser it says
+asks first. While the project's audio is still coming to your browser it says
 how much has arrived and whom the rest waits for (**Loading audio: 12 of 40
 files, 3 waiting for Ben**). Both lines go away when they're done. **Delete from Project**
 removes one for everyone (Undo brings it back).

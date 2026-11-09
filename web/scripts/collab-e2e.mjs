@@ -145,7 +145,7 @@ await B2.fill("#draft-body", "Mix is great overall");
 await B2.click("[data-post]");
 ok("whole-song comment comes first, with no pin", await until(A, () => {
   const first = document.querySelector("#panel .thread");
-  return first?.textContent.includes("Whole song") && first.textContent.includes("Mix is great") && document.querySelectorAll("#pins .pin").length === 1;
+  return first?.textContent.includes("Whole project") && first.textContent.includes("Mix is great") && document.querySelectorAll("#pins .pin").length === 1;
 }));
 await pick(A, "[data-cperson]", "ben");
 ok("person filter keeps Ben's two", await until(A, () => document.querySelectorAll("#panel .thread").length === 2));
@@ -171,10 +171,10 @@ await L.close();
 await B2.click("[data-new-comment]");
 ok("New Comment offers the playhead first", await until(B2, () => /^Playhead: (\d+\.\d+\.\d+|\d+:\d\d\.\d\d)/.test(document.querySelector("#new-comment [data-where]")?.textContent ?? "")),
   await B2.evaluate(() => document.querySelector("#new-comment [data-where]")?.textContent));
-await pick(B2, "#new-comment [data-where]", "Whole Song");
+await pick(B2, "#new-comment [data-where]", "Whole Project");
 await B2.fill("#new-comment-body", "Vocals sit well");
 await B2.click("[data-post-new]");
-ok("New Comment posts at the spot picked", await until(A, () => [...document.querySelectorAll("#panel .thread")].some((t) => t.textContent.includes("Vocals sit well") && t.textContent.includes("Whole song"))));
+ok("New Comment posts at the spot picked", await until(A, () => [...document.querySelectorAll("#panel .thread")].some((t) => t.textContent.includes("Vocals sit well") && t.textContent.includes("Whole project"))));
 
 // 5. A signed-out visitor opens the view link.
 const V = await context("visitor");

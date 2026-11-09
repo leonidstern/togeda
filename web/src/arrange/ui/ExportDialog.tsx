@@ -318,7 +318,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     saved.current = null;
     const clips = seq.out.tracks.reduce((n, t) => n + t.clips.length, 0);
     const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
-      ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the song or fewer tracks if it won't open."] : [])];
+      ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the project or fewer tracks if it won't open."] : [])];
     setDetail(<div className={ok}><b>Saved {name}</b><br />{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
       {notes.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
@@ -434,10 +434,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           : segOf("range", [["picture", "Whole Picture"]], "picture", () => {})}
         <span className={subRow}>{toShare
           ? shareRange ? `${shareTc(shareRange.first)} to ${shareTc(shareRange.first + shareRange.count)} (${clock(seconds)})${opts.range === "loop" ? ": the loop" : opts.range === "selection" ? ": the selection" : ""}, whole frames of the picture.` : "Nothing of the picture is in it."
-          : `${picture.tc} to ${picture.endTc} (${clock(seconds)}), from the picture's first frame, where it starts in the song. A copied picture can only be cut on a keyframe, so the editor's file is always the whole picture.`}</span>
+          : `${picture.tc} to ${picture.endTc} (${clock(seconds)}), from the picture's first frame, where it starts in the project. A copied picture can only be cut on a keyframe, so the editor's file is always the whole picture.`}</span>
       </>}
       {!asFile && !video && <>
-        <span className={label}>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
+        <span className={label}>Range</span>{seg("range", [["song", "Whole Project"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
         {opts.range === "bars"
           ? <div className="col-start-2 flex items-center gap-1.5 text-sm text-text2 mb-1">Bars {barField(0)} to {barField(1)} <span className="tabular-nums">{rangeText()}</span></div>
           : <span className={subRow}>{rangeText()}</span>}

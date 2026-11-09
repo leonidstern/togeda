@@ -174,7 +174,7 @@ export function Toolbar() {
           <Button id="share" aria-label="Share" className={cx(segBtn, "hover:bg-white/6 max-[699px]:hidden")} onPress={() => collab.openShare()}><Icon name="share" /></Button></Tip>}
         {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")}): the mix, stems or a DAWproject.`}>
           <Button id="export" aria-label="Export" className={cx(segBtn, "hover:bg-white/6")} onPress={act.exportDialog}><Icon name="export" /></Button></Tip>}
-        {!folded.has("import") && <Tip text="Import: audio files, a whole song from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.">
+        {!folded.has("import") && <Tip text="Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.">
           <Button id="import" aria-label="Import" className={cx(segBtn, "hover:bg-white/6")} onPress={() => file.current?.click()}><Icon name="import" /></Button></Tip>}
       </Seg>
       {/* In a browser (no Mac menu bar) More always holds the menu bar's menus too, so whatever the menus have is reachable. */}

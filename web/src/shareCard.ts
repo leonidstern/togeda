@@ -142,7 +142,7 @@ export async function songCard(c: SongCard): Promise<Blob> {
     g.textAlign = "left";
   }
   const y = title(g, c.name, CARD_W - PAD);
-  facts(g, [by ? `${by} shared a song` : "A song", ...c.facts], y);
+  facts(g, [by ? `${by} shared a project` : "A project", ...c.facts], y);
 
   const x0 = PAD, w = CARD_W - 2 * PAD, total = Math.max(1, c.total);
   const top = y + 102, bottom = CARD_H - 24;

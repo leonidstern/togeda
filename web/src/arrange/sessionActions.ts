@@ -156,7 +156,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
   function fromSections() {
     if (!canEdit()) return;
     const made = group(() => data.fromSections());
-    toast(made ? `Made ${made} scene${made === 1 ? "" : "s"} from the song's sections` : "The arrangement has no audio to make scenes from");
+    toast(made ? `Made ${made} scene${made === 1 ? "" : "s"} from the project's sections` : "The arrangement has no audio to make scenes from");
   }
 
   return {
