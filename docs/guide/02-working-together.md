@@ -337,6 +337,8 @@ hears them in order as songs and comments on each one and on the whole album.
 
 ![Send Album for Review](images/album-send.png)
 
+![Anna sends the Night Drive EP album to Priya: one link for both projects' mixes, in order](videos/album.mp4)
+
 To work on the album's projects with someone, choose **Invite People…** in
 the album's menu: one email and **Can edit** or **Can comment** invites them
 to every project on the album now, each with its own **Copy Link**. Projects
@@ -423,6 +425,8 @@ range selected, **Only bars 33 to 49 (the selection)** keeps only that time.
 Comments stay behind unless you tick **Bring their comments**. The new
 project is yours and opens right away, with the same tempo, signature and
 markers; invite who you like.
+
+![Anna saves the Drums and Bass as a new project of their own, and it opens with only those two tracks](videos/tracks.mp4)
 
 ![New Project from 2 Tracks](images/save-as-project.png)
 

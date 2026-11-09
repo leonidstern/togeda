@@ -69,7 +69,7 @@ follow, add one line here in the same PR.
 - **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
   comment, review, history, picture, cut, spot, stamps, aaf, deliver,
-  loudness, comping). A PR that changes
+  loudness, comping, album, tracks). A PR that changes
   what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
   its header maps each clip to the UI it shows. Keep each under ~500 KB.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and

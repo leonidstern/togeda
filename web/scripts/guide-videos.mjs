@@ -15,12 +15,14 @@
 //   cut       the picture's cut list, Add New Cut…, the Conform sheet (Working to picture › Cuts of the picture)
 //   loudness  Export Video with a loudness target, Turn Down and Export Again (Export › Video)
 //   comping   take lanes, Copy to Main (Shift+Option+Up), Used tags (Arrangement View › Takes)
+//   album     an album's menu, Send Album for Review…, a reviewer, Send Album, the link (README, Working together › Sending an album)
+//   tracks    two track headers selected, Save as New Project…, the new project with only them (README, Working together › Tracks from another project)
 //
 // Keys pressed show as a small keycap next to the pointer.
 //
 // Usage: node web/scripts/guide-videos.mjs http://localhost:4173/ [clip ...]
-// Needs the api on :8081 and the relay on :8080; review also needs the media
-// edge and media-jobs with MEDIA_TOKEN_SECRET (docs/dev/setup.md), and ffmpeg.
+// Needs the api on :8081 and the relay on :8080; review and album also need the
+// media edge and media-jobs with MEDIA_TOKEN_SECRET (docs/dev/setup.md), and ffmpeg.
 // OUT_DIR puts the files elsewhere.
 
 import { execFileSync } from "node:child_process";
@@ -764,6 +766,102 @@ const clips = {
       { frames: fp, crop: { x: 0, y: 0, w: 390, h: 760 }, phone: await phoneFrame(phone, 390, 760), label: "Tom’s phone" },
       { frames: fa, crop: fit({ x: panel.x - 420, y: panel.y, w: panel.w + 420, h: 860 - panel.y }), label: "Anna" },
     ], { poster: 7 });
+  },
+
+  // Anna sends an album of two projects, each with a mix already sent: the album's menu, Send Album for Review…, Priya, Send Album.
+  async album() {
+    const ids = [randomUUID(), randomUUID()], names = ["Static Hearts", "Night Drive"];
+    let A;
+    for (const [i, id] of ids.entries()) {
+      A = await open("anna", id);
+      if (i === 0) await A.evaluate(() => { try { localStorage.clear(); } catch { /* fine */ } });
+      await A.click("#demo");
+      await A.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
+      await api("anna", `/v1/projects/${id}`, "PATCH", { name: names[i] });
+      await A.click("#share");
+      await A.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
+      await A.fill("[role=dialog] [name=reviewer-name-0]", "Tom");
+      await A.fill("[role=dialog] [name=review-label]", i ? "Final Mix" : "Mix 2");
+      await A.click("[role=dialog] [data-send]");
+      await A.waitForSelector("[role=dialog] [data-review-sent]", { timeout: 180000 });
+      await A.keyboard.press("Escape");
+      if (i === 0) await A.close();
+    }
+    await A.reload(); // the toolbar takes the name given through the api
+    await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+    // Night Drive is open: New Album puts it in; Static Hearts is added and moved up.
+    if (!(await A.locator("[data-item='al:new']").count())) await A.click('#browser [data-section="projects"]');
+    await A.click("[data-item='al:new']");
+    await A.fill("#ask [name=answer]", "Night Drive EP");
+    await sleep(400);
+    await A.press("#ask [name=answer]", "Enter");
+    let album = null;
+    for (let i = 0; i < 40 && !album; i++) { album = (await api("anna", "/v1/albums")).albums?.find((a) => a.name === "Night Drive EP"); if (!album) await sleep(250); }
+    await A.waitForSelector(`[data-item='p:${ids[0]}']`);
+    await A.click(`[data-item='p:${ids[0]}']`, { button: "right" });
+    await A.getByRole("menuitem", { name: "Add to Night Drive EP", exact: true }).click();
+    await A.waitForFunction((id) => /2 projects/.test(document.querySelector(`[data-item='al:${id}']`)?.textContent ?? ""), album.id);
+    await A.click(`[data-item='al:${album.id}'] button`);
+    await A.waitForSelector(`[data-item='als:${album.id}:${ids[0]}']`);
+    await A.click(`[data-item='als:${album.id}:${ids[0]}']`, { button: "right" });
+    await A.getByRole("menuitem", { name: "Move Up", exact: true }).click();
+    await sleep(800);
+    await A.keyboard.press("Alt+D");
+    await pointer(A);
+    await park(A, { x: 700, y: 600 });
+    await sleep(600);
+    const stop = await record(A);
+    await sleep(600);
+    await glide(A, await center(A, `[data-item='al:${album.id}']`), 800);
+    await sleep(150);
+    await A.mouse.down({ button: "right" }); await sleep(60); await A.mouse.up({ button: "right" });
+    await sleep(500);
+    await tap(A, "[role=menuitem]:has-text('Send Album for Review…')", 600);
+    await A.waitForSelector("#album-sheet [data-album-row='1'] [data-name='album-mix-1']", { timeout: 15000 });
+    await sleep(900);
+    await tap(A, "#album-sheet [name=album-reviewer-0]", 700);
+    await type(A, "Priya");
+    await sleep(500);
+    await tap(A, "#album-sheet [data-album-send]", 700);
+    await A.waitForSelector("#album-sheet [data-album-sent='1'] [data-copy-album]", { timeout: 20000 });
+    await sleep(600);
+    await tap(A, "#album-sheet [data-album-sent='1'] [data-copy-album]", 700);
+    await sleep(1600);
+    const frames = await stop();
+    encode("album", [{ frames, crop: fit({ x: 0, y: 0, w: 1440, h: 860 }) }], { poster: 5 });
+  },
+
+  // Anna picks the Drums and Bass headers, Save as New Project…, and the new project opens with only those two.
+  async tracks() {
+    const { A } = await music();
+    const ids = await A.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((t) => [t.name, t.id])));
+    await pointer(A);
+    await park(A, { x: 700, y: 650 });
+    await sleep(600);
+    const stop = await record(A);
+    await sleep(600);
+    await tap(A, `.th[data-track="${ids.Drums}"] .name`, 800);
+    await sleep(300);
+    await A.keyboard.down("Meta");
+    await tap(A, `.th[data-track="${ids.Bass}"] .name`, 500);
+    await A.keyboard.up("Meta");
+    await sleep(500);
+    await glide(A, await center(A, `.th[data-track="${ids.Drums}"] .name`), 500);
+    await sleep(150);
+    await A.mouse.down({ button: "right" }); await sleep(60); await A.mouse.up({ button: "right" });
+    await sleep(600);
+    await tap(A, "[data-menu=save-as-project]", 700);
+    await A.waitForSelector("#save-as-project");
+    await sleep(700);
+    await tap(A, "#save-as-name", 500);
+    await A.keyboard.press("Control+A"); // the field's own select-all (Chromium on Linux)
+    await type(A, "Night Drive rhythm");
+    await sleep(500);
+    await tap(A, "#save-as-project [data-act=create]", 700);
+    await A.waitForFunction(() => window.__arrange?.status().joined && __arrange.model.tracks().filter((t) => !t.ret).length <= 3, null, { timeout: 30000 });
+    await sleep(2200);
+    const frames = await stop();
+    encode("tracks", [{ frames, crop: fit({ x: 0, y: 0, w: 1440, h: 860 }) }], { poster: 4 });
   },
 };
 
