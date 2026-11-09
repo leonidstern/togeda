@@ -353,6 +353,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     run_e2e bridge-e2e "$R" "$B"
     run_e2e prints-e2e "$R" "$B"
     run_e2e process-e2e "$R" "$B"
+    # The app uploads from a project's folder (its own media edge on $EDGE).
+    run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"
     # The project keeps each plug-in's settings in storage: the api with the media edge for
     # this one, then as before. Last, since share-links starts its own edge on $EDGE.
     edge_up

@@ -154,6 +154,7 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/Uploads.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
   src/core/Panel.cpp
@@ -184,6 +185,8 @@ add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
 add_executable(panel-test tests/panel-test.cpp)
 target_link_libraries(panel-test PRIVATE daw_bridge_core)
+add_executable(uploads-test tests/uploads-test.cpp)
+target_link_libraries(uploads-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
   add_executable(remote-host-test tests/remote-host-test.cpp)
   target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
@@ -256,7 +259,7 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
     "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers")

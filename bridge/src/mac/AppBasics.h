@@ -28,9 +28,11 @@
 // ---- The window's frame is remembered per screen setup (a laptop alone, with a monitor...).
 + (NSString*)windowAutosaveName;
 
-// ---- Before Quit or an update's restart: `busy` from the page (app.ts busy()).
-// Empty: `go` at once. Else an alert naming what would stop.
+// ---- Before Quit or an update's restart: `busy` from the page (app.ts busy()),
+// and `uploads`, files the app still has to upload (they go on next time).
+// Nothing: `go` at once. Else an alert naming what would stop or pause.
 + (void)confirmStopping:(NSArray<NSString*>*)busy
+                uploads:(int)uploads
                   title:(NSString*)title
                      ok:(NSString*)ok
                  cancel:(NSString*)cancel

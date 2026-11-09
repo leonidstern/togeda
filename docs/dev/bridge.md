@@ -128,6 +128,23 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
+- Quick copies and uploads from the folder (cloud upload picks 5 and 6):
+  `songQuick` makes a sound's opus-v1 once (kept in `quick/` in Bridge's data
+  folder) for the window to send before the originals. The window claims each
+  original (`POST /v1/blobs/check`) and hands the claim over with
+  `songUpload`; `core/Uploads.h` sends it from Audio Files (hashed again
+  first) to Togeda's own edge and api only (`kUploadHosts`;
+  `DAW_BRIDGE_UPLOAD_HOSTS` adds a local stack's), one at a time, in parts
+  above 16 MB, with only the upload token
+  (the edge, and the api's complete with `X-Upload-Token`), through
+  NSURLSession on a Mac (`mac/Http.mm`, nothing in Low Data Mode) and plain
+  HTTP in the headless build. The queue is `uploads.json` in the data folder
+  (a multipart upload's parts too), so it goes on after a restart; network
+  failures try again up to 5 minutes apart; a refused token is `failed` and
+  the window claims it again. `uploads` messages tell the window how each
+  goes; `songUploadsPause` holds new ones while the window exports; Quit says
+  how many are left. Tests: `tests/uploads-test.cpp` (Linux CI),
+  `web/scripts/app-upload-e2e.mjs` (local).
 - The song file (`web/src/arrange/songFile.ts`): `<Song>.togeda` is a zip
   (the DAWproject exporter's writer, stored) of `togeda.json` (format,
   project id, name), `song.loro` (the song with its history), `comments.loro`

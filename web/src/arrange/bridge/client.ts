@@ -108,6 +108,10 @@ function localAccess(): Promise<PermissionStatus | null> {
 const PROBE_MS = 4000;
 const ASKING_MS = 120_000; // the prompt is open: the socket waits for the answer
 
+/** A claim (POST /v1/blobs/check) the app sends from the project's folder. */
+export interface AppUpload { project: string; hash: string; upload: string; token: string; size: number; multipart: boolean; partSize: number; edge: string; api: string }
+export type AppUploadState = Extract<BridgeMessage, { t: "uploads" }>["items"][number];
+
 export class BridgeClient {
   state: BridgeState = "off";
   message = "";
@@ -480,6 +484,10 @@ export class BridgeClient {
       case "opensWaiting":
         this.onOpensWaiting();
         return;
+      case "uploads":
+        if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
+        this.onUploads(msg.items);
+        return;
       case "listing":
       case "file":
       case "song":
@@ -487,6 +495,7 @@ export class BridgeClient {
       case "opens":
       case "openFile":
       case "songQuick":
+      case "songUploading":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;
@@ -625,6 +634,19 @@ export class BridgeClient {
     for (const p of parts) { out.set(p, at); at += p.length; }
     return out;
   }
+  /**
+   * Hands a claimed file of the project to the app, which sends it from the
+   * project's Audio Files (cloud upload pick 6, bridge core/Uploads.h). False
+   * when it can't (an older app, the file not in the folder yet): the page sends it.
+   */
+  async songUpload(job: AppUpload): Promise<boolean> {
+    const m = await this.request({ t: "songUpload", ...job }, 10_000).catch(() => null);
+    return m?.t === "songUploading";
+  }
+  /** No new upload starts while the window exports (or imports, or saves a project): it's on until said off or the window closes. */
+  songUploadsPause(on: boolean) { this.send({ t: "songUploadsPause", on }); }
+  /** The app's uploads changed: each file's state and bytes sent. */
+  onUploads: (items: AppUploadState[]) => void = () => {};
   /** Song files were opened from the Finder: the page asks for them (opens). */
   onOpensWaiting: () => void = () => {};
   songReveal(project: string) { this.send({ t: "songReveal", project }); }

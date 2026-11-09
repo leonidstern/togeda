@@ -668,6 +668,16 @@ auto-numbered split names, and pencil waveform repair.
   in that project only (never global by hash, never adopted elsewhere);
   `/v1/blobs/status` names it as `quick` and collaborators play it until
   the original is ready. Test: `web/scripts/quick-copy-e2e.mjs`.
+- App uploads (cloud upload pick 6): in the Togeda window the page claims
+  each original and hands the claim to the app (`songUpload`,
+  `bridge/src/core/Uploads.h`), which sends it from the project's Audio
+  Files with the upload token alone (the api's complete takes
+  `X-Upload-Token`), queued in `uploads.json`, through NSURLSession on a Mac
+  (Low Data Mode: originals wait). The page sends it itself only when the
+  app can't (not in the folder yet, an older app). The app uploads only to
+  the addresses in `kUploadHosts` (bridge/src/core/Bridge.cpp): a new api or
+  media domain goes there too. Tests:
+  `bridge/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
