@@ -202,6 +202,9 @@ jobs:
       - name: Waveform levels (peaks and loudness over any range)
         run: node scripts/peaks-test.mjs
         working-directory: web
+      - name: Ruler numbers (at every zoom, bars.beats.sixteenths zoomed in)
+        run: node scripts/ruler-test.mjs
+        working-directory: web
       - name: Dropout log (lines, counts per Play)
         run: node scripts/dropouts-test.mjs
         working-directory: web

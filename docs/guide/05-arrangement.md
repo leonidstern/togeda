@@ -58,7 +58,10 @@ The ruler has three rows:
   or turns the loop on and off.
 
 The bar numbers and the play strip are lighter than the tracks, as in Live.
-When zoomed out, every other bar is numbered; the play strip carries the
+When zoomed out, every few bars are numbered; zoomed in,
+the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
+(**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
+on the ruler, so it always says where you are. The play strip carries the
 grid's lines, darker at each bar.
 
 Selected clips and selected time are light blue, as in Live: a selected

@@ -28,6 +28,7 @@ import { dragEnded, dragStarted } from "../drags";
 import { DEFAULT_FADE_FRAMES, GAIN_PTS_MAX, PPQ, bendOf, fadeGain, gainLineDb, isWarped, tidyGainPts, type Clip, type FadeShape, type Fades, type GainPt, type Span } from "../model";
 import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
 import { info } from "../info";
+import { rulerMarks } from "../rulerMarks";
 import { isMac } from "../keys";
 import { useApp } from "./ctx";
 import { clipPreviewAt } from "./ProcessView";
@@ -148,8 +149,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     // `base`, so playing redraws only those (S4: the waveform went pixel by
     // pixel every frame).
     const wave = clip.blob ? media.wave(clip.blob) : undefined;
-    const tpb = model.ticksPerBar();
-    const key = JSON.stringify([el.width, el.height, v0, v1, span, gainDb, gp, grab.current?.kind === "gain-pt" ? grab.current.pt : -1, fades, color, wave?.peaks.length ?? -1, audio?.frames ?? -1, tpb,
+    const sigs = model.tempoMap().sigStarts().map((sg) => ({ bar: sg.bar, tick: sg.tick, tpb: (PPQ * 4 * sg.n) / sg.d, beat: (PPQ * 4) / sg.d }));
+    const key = JSON.stringify([el.width, el.height, v0, v1, span, gainDb, gp, grab.current?.kind === "gain-pt" ? grab.current.pt : -1, fades, color, wave?.peaks.length ?? -1, audio?.frames ?? -1, sigs,
       warped && map?.sig(), onsets?.length ?? -1, grab.current?.kind === "marker" ? grab.current.marker : -1]);
     if (!base.current || base.current.key !== key) {
       const c = base.current?.canvas ?? document.createElement("canvas");
@@ -164,19 +165,22 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.fillStyle = C.line;
       g.fillRect(0, RULER - 1, w, 1);
 
-      // Bars: every bar, or every 2, 4 … when they get close.
-      let every = 1;
-      while (((tpb * every) / (v1 - v0)) * w < 48) every *= 2;
+      // Bars: every bar, or every few when they get close; zoomed in, beats and sixteenths ("3.1.3") as on the
+      // timeline's ruler, and the place at the left edge held there (../rulerMarks.ts).
       g.font = font;
       g.textBaseline = "middle";
-      for (let bar = Math.floor(v0 / tpb / every) * every; bar * tpb <= v1; bar += every) {
-        const bx = Math.round(x(bar * tpb)) + 0.5;
-        g.fillStyle = C.panel;
-        g.fillRect(bx, RULER, 1, h - RULER);
+      const { marks, held: pinned } = rulerMarks(sigs, v0, v1, w / (v1 - v0), (t) => g.measureText(t).width);
+      for (const m of marks) {
+        const bx = Math.round(x(m.t)) + 0.5;
+        if (!m.sub) { g.fillStyle = C.panel; g.fillRect(bx, RULER, 1, h - RULER); }
         g.fillStyle = C.ctl;
-        g.fillRect(bx, 0, 1, RULER);
+        g.fillRect(bx, m.sub ? RULER / 2 : 0, 1, m.sub ? RULER / 2 : RULER);
         g.fillStyle = C.text2;
-        g.fillText(String(bar + 1), bx + 4, RULER / 2);
+        g.fillText(m.text, bx + 4, RULER / 2);
+      }
+      if (pinned && pinned.t < v0) {
+        const hw = g.measureText(pinned.text).width, hx = Math.min(4, (marks.length ? x(marks[0].t) : Infinity) - hw - 10);
+        if (hx + hw > 0) { g.fillStyle = C.text2; g.fillText(pinned.text, hx, RULER / 2); }
       }
 
       // The source: dimmed outside the clip; inside, a dark wave on the clip
