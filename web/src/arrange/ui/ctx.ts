@@ -112,6 +112,9 @@ export type LocalState = {
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
+/** What a panel owns that the Mac's menu bar also runs (File › New Album…): set while the panel is mounted. */
+export const lifted: { newAlbum?: () => Promise<void> } = {};
+
 /** A right-click menu entry; "-" is a separator. */
 export type MenuEntry = "-"
   | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string;
@@ -175,6 +178,8 @@ export type Ctx = {
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
   audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
+  /** In a browser: the Mac menu bar's menus, for the toolbar's More menu (main.tsx browserMenus). */
+  menuTree: () => MenuEntry[];
   /** Dropouts heard while playing, with where and why (../dropouts.ts). */
   drops: DropoutLog;
   /** A lane's node: the track id, or Main's for "master". */

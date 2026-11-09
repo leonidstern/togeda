@@ -23,7 +23,7 @@ import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
 import { inTextField } from "../../ui/nativeMenu";
 import { IMPORT_TRACKS, isMac, keyLabel } from "../keys";
-import { useApp, type MenuEntry } from "./ctx";
+import { lifted, useApp, type MenuEntry } from "./ctx";
 import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
 import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } from "../../replies";
@@ -105,6 +105,8 @@ export function Browser() {
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
   const projects = useProjects(app.projectId(), app.act.openProject);
+  // File › New Album… in the Mac menu bar.
+  useEffect(() => { lifted.newAlbum = projects.newAlbum; return () => { lifted.newAlbum = undefined; }; });
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setCollState(null); setQuery(""); setSel(null); store(SECTION_KEY, s); store(COLL_KEY, ""); };

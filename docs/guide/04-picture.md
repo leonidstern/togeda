@@ -73,7 +73,7 @@ Each person can also link the same file on their own computer:
 
 **Unlink on This Computer** forgets your copy (and the copy kept in Safari or
 Firefox) without changing the project.
-**Remove Picture Track** removes the picture for everyone.
+**Delete Picture Track** deletes the picture for everyone.
 
 ## The picture track
 

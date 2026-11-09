@@ -92,10 +92,33 @@ Everything works as on studio.togeda.app, and:
 
 The window has no separate title bar: Togeda's toolbar is the title bar,
 with the window's three buttons at its left. Drag its empty space to move
-the window; double-click it to zoom. The Mac's menu bar has Togeda's menus:
-**File** (New Project, Save Version, Project Settings, Import, Export,
-Share, Open…), **Edit**, **View**, **Track** and **Transport**, each command
-with its shortcut beside it.
+the window; double-click it to zoom. The Mac's menu bar has Togeda's menus, where Pro Tools
+keeps the same things:
+
+- **File:** New Project, Open…, Open Recent, Save Version…, **Import**
+  (audio, DAWproject or AAF, tracks from another project, video), **Picture**
+  (the picture track's tools), Export…, Share…, Send for Review…, New Album…,
+  Project Settings… and Show in Finder (the song's folder).
+- **Edit:** Undo and Redo (they name the step: **Undo Split**), cut, copy,
+  paste, split, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
+  Delete Time, **Select** and **Automation**.
+- **Clip:** rename, color, Mute Clip, Lock Clip, Clip Gain, Spot, quantize,
+  Nudge, Reverse, Render with Plug-in…, Save to Computer….
+- **Track:** new tracks, groups, rename, color, timebase, Solo Safe, Make
+  Inactive, Protect Track, takes, Commit Track.
+- **View:** Session View, Detail View, the Browser, Comments, Notes, Version
+  History, Undo History, Automation, zoom, Track Height, **Grid** and
+  **Position**.
+- **Transport:** play, go to, sections (Go to Section lists them by name),
+  comments, cut marks, Loop Playback.
+- **Audio:** Playback Engine, Latency, Mono, Bypass All Plug-ins, Rescan
+  Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
+- **Window** and **Help:** Togeda (**Cmd+0**), Picture Window, Keep Plug-in
+  Windows in Front; Togeda Guide, Keyboard Shortcuts, Send Feedback….
+
+A check mark shows a setting that's on (Snap to Grid, Mute Clip), and an item
+that can't run now is grey. Shortcuts follow your key set: Cmd shortcuts are
+in the menus' shortcut column, single keys are written beside the name.
 
 Close the window with **Cmd+W**: Togeda keeps running, so plug-ins keep
 working in your browser. Its Dock icon or **Window › Togeda** (**Cmd+0**)

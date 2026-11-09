@@ -57,18 +57,32 @@ if (inApp) {
   addEventListener("dblclick", (e) => { if (onBar(e)) tell({ t: "zoomWindow" }); }, true);
 }
 
-// The Mac's menu bar (Leo 2026-11-08, "also add menus"): the page names its
-// menus (File, Edit, View, Track, Transport) and their commands with the
-// shortcut each has in the key set in use; Bridge builds them and sends the
-// chosen id back. The keys stay the page's own: menus show them, they don't
-// take them. Whether a text field has the keyboard goes along, so the Edit
-// menu's Undo, Copy and Paste go to the text there instead.
-export type AppMenuItem = { id: string; label: string; keys?: string } | "-";
+// The Mac's menu bar (Leo 2026-11-08, "also add menus"; reorganized after
+// UX reviews, "run ux agents and critics on menu bars and reorganize it"):
+// the page sends its menus in order, with submenus, check marks, whether
+// each item can run now and the shortcut each has in the key set in use;
+// Bridge builds them and sends the chosen id back. The Mac's own items (Open,
+// Undo, Minimize…) are placeholders ({native}) the page puts in place.
+// Cmd chords show in the shortcut column but stay the page's keys (`own`:
+// the page doesn't take this key, so the menu runs it); other keys are
+// written in grey. Sent again only when something changed: the same shape
+// updates in place, so an open menu stays open. Whether a text field has the
+// keyboard goes along, so Edit's Undo, Copy and Paste go to the text there.
+export type NativeItem = "open" | "openRecent" | "close" | "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll" | "fullScreen"
+  | "togeda" | "minimize" | "zoom" | "inFront" | "bringAll" | "guide";
+export type AppMenuItem = "-"
+  | { id: string; label: string; keys?: string; key?: { k: string; m: ("cmd" | "shift" | "alt" | "ctrl")[] }; own?: boolean; enabled?: boolean; checked?: boolean }
+  | { id: string; label: string; items: AppMenuItem[] }
+  | { native: NativeItem; label?: string; enabled?: boolean };
 export type AppMenu = { title: string; items: AppMenuItem[] };
 let menuRunner: ((id: string) => void) | null = null;
+let menusSent = "";
 export function setMenus(menus: AppMenu[], run: (id: string) => void): void {
   if (!inApp) return;
   menuRunner = run;
+  const json = JSON.stringify(menus);
+  if (json === menusSent) return;
+  menusSent = json;
   tell({ t: "menus", menus });
 }
 if (inApp) {

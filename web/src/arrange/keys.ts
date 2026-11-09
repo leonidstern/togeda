@@ -25,7 +25,13 @@ export type Command = {
   viewer?: boolean;
   /** What Undo calls the step the command makes, when the label won't do ("Paste at Playhead": "Paste"). */
   step?: string;
+  /** The label in menus, when `label` names a choice ("Snap On or Off" is "Snap to Grid"); a function when it flips (Show/Hide). */
+  menuLabel?: string | (() => string);
+  /** A setting's state, for a check mark in menus (property words and one-of-N picks; never a verb). */
+  checked?: () => boolean;
 };
+/** A command's words in a menu. */
+export const menuLabel = (c: Command): string => (typeof c.menuLabel === "function" ? c.menuLabel() : c.menuLabel) ?? c.label;
 
 const CODES: Record<string, string[]> = {
   Delete: ["Delete", "Backspace"], Return: ["Enter"], Space: ["Space"],
