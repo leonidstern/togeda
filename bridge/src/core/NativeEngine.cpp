@@ -1,6 +1,7 @@
 #include "NativeEngine.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -482,6 +483,24 @@ void NativeEngine::trimCache() {
 // Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):
 // the clips of paged files over the next kAhead frames (and the loop's start
 // when the loop wraps inside them), a page behind; anything else can be reused.
+namespace {
+int64_t steadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
+// Every page the clips play from `from` for kCueFrames is in the pool.
+bool NativeEngine::cued(const std::vector<Use>& uses, int64_t from) {
+    for (const Use& u : uses) {
+        const int64_t a = std::max(from, u.start), b = std::min(from + kCueFrames, u.start + u.length);
+        if (b <= a) continue;
+        const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
+        for (int64_t p = s0 >> daw::kPageShift; s1 > s0 && p <= (s1 - 1) >> daw::kPageShift; ++p)
+            if (std::size_t(p) < u.d->pages.size() && !__atomic_load_n(&u.d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) return false;
+    }
+    return true;
+}
+
 void NativeEngine::pager() {
     audio_priority::userInitiated();  // keeps 8 s ahead, never before sound
     std::set<std::pair<Decoded*, int64_t>> want;
@@ -492,6 +511,8 @@ void NativeEngine::pager() {
             if (!pool_.empty()) uses = uses_;
         }
         if (uses.empty()) {
+            int c = 3;
+            playCmd_.compare_exchange_strong(c, 1, std::memory_order_acq_rel);
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
@@ -499,7 +520,8 @@ void NativeEngine::pager() {
         const bool loop = loopOn_.load(std::memory_order_relaxed) != 0;
         const int64_t ls = loopStart_.load(std::memory_order_relaxed), le = loopEnd_.load(std::memory_order_relaxed);
         // Play asked from elsewhere: there first.
-        const int64_t from = playCmd_.load(std::memory_order_relaxed) == 1 ? playFrom_.load(std::memory_order_relaxed) : pos;
+        const int cmd = playCmd_.load(std::memory_order_acquire);
+        const int64_t from = cmd == 1 || cmd == 3 ? playFrom_.load(std::memory_order_relaxed) : pos;
         // Wanted pages, the ones heard first first: a page at a time across
         // the files, so no track waits behind another's whole window, and the
         // window shortened until it fits the pool with room to spare, as the
@@ -570,6 +592,13 @@ void NativeEngine::pager() {
             slotUse_[std::size_t(slot)] = SlotUse{d, p};
             __atomic_store_n(&d->pages[std::size_t(p)], uint32_t(slot + 1), __ATOMIC_RELEASE);
             did = true;
+        }
+        // A Play waiting for its first pages goes once they're in (or after kCueMs:
+        // late pages then fade in, as on the page). Without the wait it started at
+        // once and missed a page right after Play (dropout test, 2026-11-09).
+        if (cmd == 3 && (cued(uses, from) || steadyMs() - cueSince_.load(std::memory_order_relaxed) >= kCueMs)) {
+            int c = 3;
+            playCmd_.compare_exchange_strong(c, 1, std::memory_order_acq_rel);
         }
         // Slots of files no song uses any more go back.
         for (int i = 0; i < kSlots && !pool_.empty(); ++i) {
@@ -648,10 +677,13 @@ void NativeEngine::loader() {
 
 void NativeEngine::play(int64_t from) {
     playFrom_.store(from, std::memory_order_relaxed);
-    playCmd_.store(1, std::memory_order_release);
     // A file that wasn't there is looked for again (it may have reached the folder since).
     {
         std::lock_guard<std::mutex> l(mutex_);
+        // Long files from disk: play once their first pages are in (the pager says so).
+        const bool wait = !pool_.empty() && !cued(uses_, from);
+        cueSince_.store(steadyMs(), std::memory_order_relaxed);
+        playCmd_.store(wait ? 3 : 1, std::memory_order_release);
         // Files only: a render that failed isn't made again on every Play.
         for (auto it = failed_.begin(); it != failed_.end();) {
             if (renders_.count(*it)) {
@@ -864,7 +896,10 @@ void NativeEngine::render(float* l, float* r, int frames) {
             current_ = next;
         }
         bool restart = false;
-        switch (playCmd_.exchange(0, std::memory_order_acq_rel)) {
+        // 3 (a Play cueing its pages) stays for the pager to make 1.
+        int cmd = playCmd_.load(std::memory_order_acquire);
+        if ((cmd != 1 && cmd != 2) || !playCmd_.compare_exchange_strong(cmd, 0, std::memory_order_acq_rel)) cmd = 0;
+        switch (cmd) {
             case 1:
                 restart = true;
                 transport_.playing = true;

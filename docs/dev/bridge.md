@@ -280,7 +280,11 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   shortens until it asks for at most 60% of the pool (`kWindowPages`: 8 s
   for up to ~18 stereo files, about 0.6 s at 256); before that, from about
   32 files the last ones got no pages and played silent (Ardour benchmark
-  2026-11-09). Pages of files no song uses go back to the pool.
+  2026-11-09). Pages of files no song uses go back to the pool. Play waits
+  (silent, or with the old place playing) until the pages of its first
+  `kCueFrames` are in, 400 ms at most (`kCueMs`), as the page's `cue()`:
+  before, Native started on the next cycle and missed a page right after
+  Play (dropout test 2026-11-09).
   The cache folder is kept under 4 GB (`setCacheLimit`, `trimCache` after
   each new copy and at start): least recently used copies go first (a copy's
   time is when it was last decoded or opened), never one a song here uses;
