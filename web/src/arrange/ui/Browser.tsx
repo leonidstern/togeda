@@ -413,7 +413,7 @@ export function Browser() {
   };
 
   // ----- right-click menus -----
-  const connectBridge: MenuEntry = { id: "b-bridge", label: inApp ? "Connect to Togeda Bridge" : `Open ${BRIDGE_TITLE}`, disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void (inApp ? bridge.connect() : bridge.open()) };
+  const connectBridge: MenuEntry = { id: "b-bridge", label: inApp ? "Connect Plug-ins" : `Open ${BRIDGE_TITLE}`, disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void (inApp ? bridge.connect() : bridge.open()) };
   const sectionMenu = (s: Section): MenuEntry[] => {
     const own: MenuEntry[] =
       s === "projects" ? [

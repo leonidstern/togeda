@@ -25,7 +25,7 @@ no waiting.
 - **Native playback.** Play the project through Core Audio with the Audio
   menu's **Playback Engine**.
 
-[Togeda on your Mac](03-togeda-bridge.md#togeda-on-your-mac)
+[Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac)
 
 ## Go online when you share
 
@@ -78,9 +78,9 @@ A whole project, one mix, an album, or just the drums.
 ## Bring your plug-ins
 
 Use the **Audio Units**, **VST3** and **CLAP** plug-ins you already own.
-They run in the Togeda app on a Mac, or in **Togeda Bridge** on Windows,
-with their own windows on your desktop. Your MIDI controllers come along
-too. [Togeda Bridge](03-togeda-bridge.md)
+They run in the **Togeda app** on Mac and Windows, with their own windows
+on your desktop. Your MIDI controllers come along too. [The Togeda
+app](03-togeda-app.md)
 
 ## Score and mix to picture
 
@@ -125,7 +125,7 @@ DAWproject or an AAF. Every WAV carries a BWF time stamp.
 
 1. [Getting started](01-getting-started.md): getting Togeda, projects on your Mac and online, signing in, the project window, updates, adding audio, sharing
 2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, tracks between projects, Project Audio, Session app jams
-3. [Togeda Bridge](03-togeda-bridge.md): Togeda on your Mac, Togeda Bridge on Windows, pairing a browser, your plug-ins
+3. [The Togeda app](03-togeda-app.md): Togeda on your Mac, the app on Windows, pairing a browser, your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes
 6. [Session View](06-session-view.md): the clip grid, scenes and launching

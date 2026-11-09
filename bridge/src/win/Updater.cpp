@@ -17,7 +17,7 @@ namespace {
 constexpr DWORD kFirstCheckMs = 30 * 1000, kEveryMs = 60 * 60 * 1000;
 constexpr size_t kMaxFeed = 64 * 1024, kMaxExe = 200 * 1024 * 1024;
 
-void log(const std::string& s) { OutputDebugStringW(toWide("Togeda Bridge update: " + s + "\n").c_str()); }
+void log(const std::string& s) { OutputDebugStringW(toWide("Togeda update: " + s + "\n").c_str()); }
 
 // HTTPS GET through WinHTTP (the system's TLS and proxy settings).
 bool httpGet(const std::string& url, std::vector<uint8_t>& out, size_t max) {

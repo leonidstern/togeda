@@ -159,8 +159,8 @@ keep volume, pan, Main and plug-in parameter lanes.
 **One reverb for the whole band.** **+ Return** after the last column in
 Session View, or **Cmd+Option+R**, adds a return track, up to four (A to D).
 Each track then has a send knob for each return. The letter under a knob
-switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [Togeda
-Bridge](03-togeda-bridge.md). New projects start with no returns.
+switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [the Togeda
+app](03-togeda-app.md). New projects start with no returns.
 
 ## Routing
 
@@ -349,7 +349,7 @@ same plug-ins, or to save CPU.
   automation. Reverb and delay tails ring out after the last clip.
 - The original stays, muted and with its plug-ins off, so you can go back.
 - **Cmd+Z** undoes the whole Commit in one step.
-- It needs Togeda Bridge connected. A track that other tracks play into
+- It needs the Togeda app connected. A track that other tracks play into
   through their Output can't be committed. Commit those tracks first.
 - Commit Track and Export take turns: while one runs, the other asks you to
   try again when it's done. Reload asks first while a Commit runs.
@@ -363,7 +363,7 @@ same plug-ins, or to save CPU.
 Tools. Press **Option+Shift+P**, or **Option+R** with the other key sets. It
 opens the plug-in list in the **Clip FX** column of the Clip View. The
 plug-in is rendered onto the clip's audio, so everyone hears it, with or
-without the plug-in or Togeda Bridge. Use it for dialogue cleanup, such as
+without the plug-in or the Togeda app. Use it for dialogue cleanup, such as
 a de-noiser or de-esser, or any plug-in you want on one clip and not the
 whole track.
 
@@ -400,7 +400,7 @@ render will drop later versions.
   opens the version's plug-in with its saved settings. **Render** renders it
   and the versions after it again. **Delete** takes the version out and
   renders the ones after it again. Editing a version needs its plug-in in
-  your Togeda Bridge.
+  your Togeda app.
 - Rendering on an earlier version deletes the versions after it. **Delete
   Unused** does that on purpose. **Cmd+Z** undoes each Render, version
   switch, Edit Settings or Delete in one step, and the original is always
@@ -446,7 +446,7 @@ Your choice is saved in the project, so everyone sees the same card.
 
 ![Device pictures](images/device-pictures.png)
 
-**Meters that move with the music.** While a plug-in runs in your Bridge and
+**Meters that move with the music.** While a plug-in runs in your Togeda app and
 its card is on screen:
 
 - Two thin bars at the card's right edge show the level going in and coming
@@ -471,7 +471,7 @@ its card is on screen:
 
 ![Device meters while playing](images/device-meters.png)
 
-Plug-ins need Togeda Bridge on each listener's computer. Without it, a track
+Plug-ins need the Togeda app on each listener's computer. Without it, a track
 plays dry.
 
 ## Audio settings
@@ -558,7 +558,7 @@ marks xruns:
 
 - **The computer was too busy to keep up**: the browser's audio output ran
   late. Close other apps or tabs, or pick **Safe**.
-- **Bass: plug-ins came back late (heaviest: …)**: Togeda Bridge returned
+- **Bass: plug-ins came back late (heaviest: …)**: the Togeda app returned
   that track's plug-ins too late, so it played without them for a moment. The
   heaviest plug-in on the track is named.
 - **A long file wasn't read from disk in time**: the browser's storage was
@@ -572,7 +572,7 @@ They stay in your tab, not in the project.
 
 ### Plug-ins
 
-**See what's using your CPU.** With Togeda Bridge running, the Audio menu
+**See what's using your CPU.** With the Togeda app running, the Audio menu
 also lists the **heaviest plug-ins** while playing, as a share of one core,
 like Ableton's Performance Impact. Click one to open its track in Track View.
 
@@ -581,6 +581,6 @@ like Ableton's Performance Impact. Click one to open its track in Track View.
   Processing. A reverb or delay stays awake until its tail dies away. Turn
   it off if a plug-in makes sound on its own, like noise or tape hiss.
 - **Plug-ins off for this project (safe mode)** opens the project without
-  loading its plug-ins. If Togeda Bridge closes twice in a row while loading a
+  loading its plug-ins. If the Togeda app closes twice in a row while loading a
   project's plug-ins, Togeda turns this on by itself, and a bar names the
   plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.

@@ -71,10 +71,9 @@ PanelView makePanel(const PanelInput& in) {
     const BridgeStatus& st = in.st;
     PanelView v;
     const int paired = pairedCount(st);
-    // What the app is called here: one Togeda app on a Mac, Togeda Bridge on Windows.
-    const std::string app = in.mac ? "Togeda" : "Togeda Bridge";
-    const std::string togeda = in.mac ? "In Togeda in the browser, choose Open Togeda App, then type this code."
-                                      : "In Togeda, choose Open Togeda Bridge, then type this code.";
+    // What the app is called here: Togeda, on a Mac and on Windows (Leo 2026-11-09).
+    const std::string app = "Togeda";
+    const std::string togeda = "In Togeda in the browser, choose Open Togeda App, then type this code.";
 
     if (!st.listening) {
         v.dot = PanelDot::Problem;
@@ -82,7 +81,7 @@ PanelView makePanel(const PanelInput& in) {
         v.hero = PanelHero::Message;
         v.message = st.error.empty() ? app + " couldn't start." : st.error;
         v.buttons = {{PanelAction::TryAgain, "Try Again", true}, {PanelAction::Help, "Help"}};
-        v.instruction = in.mac ? "Browsers can't use your plug-ins until it starts." : "Togeda can't reach Togeda Bridge until it starts.";
+        v.instruction = "Browsers can't use your plug-ins until it starts.";
     } else if (st.pairingPaused) {
         v.dot = PanelDot::Problem;
         v.status = "Pairing paused";
@@ -252,7 +251,7 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     } else if (state == "error") {
         st.listening = false;
         st.code.clear();
-        st.error = std::string("Port 47800 is in use, maybe by a second copy of ") + (in.mac ? "the Togeda app" : "Togeda Bridge") +
+        st.error = std::string("Port 47800 is in use, maybe by a second copy of ") + "the Togeda app" +
                    ". Quit it, then choose Try Again.";
     } else if (state == "update") {
         st.clients = {chrome};

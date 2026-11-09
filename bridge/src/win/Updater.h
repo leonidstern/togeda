@@ -1,11 +1,12 @@
 #pragma once
-// Togeda Bridge for Windows updates itself (the Mac app uses Sparkle). A
+// Togeda for Windows updates itself (the Mac app uses Sparkle). A
 // thread checks DAW_BRIDGE_WINDOWS_FEED soon after start and then hourly,
 // downloads a newer build next to the running .exe and checks its Ed25519
 // signature with the key Sparkle uses (core/Update.h). The app then calls
 // install() while no audio goes through: the running .exe is renamed to
 // "<name>.old.exe" (Windows allows renaming a running program), the new one
-// takes its name and starts with --updated, and this one quits. No installer;
+// takes its name (an install from before the rename keeps "Togeda
+// Bridge.exe") and starts with --updated, and this one quits. No installer;
 // a file the bridge downloads itself carries no "from the internet" mark, so
 // SmartScreen doesn't ask again.
 #include <atomic>

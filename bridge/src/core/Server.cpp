@@ -316,7 +316,7 @@ private:
 #ifdef __APPLE__
             return reply("200 OK", "Togeda is running. You can close this tab.\n");
 #else
-            return reply("200 OK", "Togeda Bridge is running. You can close this tab.\n");
+            return reply("200 OK", "Togeda is running. You can close this tab.\n");
 #endif
         if (path != "/v1" || lower(hdr["upgrade"]) != "websocket" || hdr["sec-websocket-key"].empty())
             return reply("404 Not Found");

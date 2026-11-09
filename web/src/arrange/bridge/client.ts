@@ -536,13 +536,13 @@ export class BridgeClient {
   /** Opens (or makes) the song's folder under ~/Music/Togeda: where, and the sounds already in it. */
   async songOpen(project: string, name: string): Promise<{ folder: string; have: string[] }> {
     const m = await this.request({ t: "songOpen", project, name }, 10_000);
-    if (m.t !== "song") throw new Error("Togeda Bridge sent something else.");
+    if (m.t !== "song") throw new Error(`${BRIDGE_START} sent something else.`);
     return { folder: m.folder, have: m.have };
   }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
     const m = await this.request({ t: "songWrite", ...piece }, 30_000);
-    if (m.t !== "songWritten") throw new Error("Togeda Bridge sent something else.");
+    if (m.t !== "songWritten") throw new Error(`${BRIDGE_START} sent something else.`);
     return { done: !!m.done, skipped: !!m.skipped };
   }
 

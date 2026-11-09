@@ -13,8 +13,8 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Togeda Bridge"
-      VALUE "ProductName", "Togeda Bridge"
+      VALUE "FileDescription", "Togeda"
+      VALUE "ProductName", "Togeda"
       VALUE "FileVersion", "0.1.0"
       VALUE "ProductVersion", "0.1.0"
     END

@@ -7,12 +7,11 @@ computer, and hear every change as it happens.
 Start on your Mac, with no account and no internet. When you're ready to
 bring people in, **Share** puts the project online. Or open Togeda in any
 browser. Bring the plug-ins you already own (AU, VST3, CLAP): they run in
-the Mac app, or in **Togeda Bridge** on Windows.
+the **Togeda** app, on Mac and Windows.
 
-- Togeda for Mac: [Togeda-Bridge-macos.zip](https://bridge.togeda.app/Togeda-Bridge-macos.zip)
-  (the app is called Togeda; Togeda Bridge is inside)
-- In a browser: https://studio.togeda.app, and Togeda Bridge for Windows:
-  [Togeda-Bridge-windows.zip](https://bridge.togeda.app/Togeda-Bridge-windows.zip)
+- Togeda for Mac: [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip)
+- In a browser: https://studio.togeda.app, and Togeda for Windows for your
+  plug-ins: [Togeda-windows.zip](https://bridge.togeda.app/Togeda-windows.zip)
 - User guide: https://togeda.app/docs (source in [docs/guide](docs/guide/README.md))
 
 ![Togeda](docs/guide/images/arrangement.png)
@@ -56,7 +55,7 @@ AGPL code is reading material only.
 - [Run Togeda locally](docs/dev/setup.md)
 - [How the code is laid out](docs/dev/architecture.md)
 - [CI and deploy](docs/dev/deploy.md), [staging setup](deploy/STAGING.md)
-- [Building Togeda Bridge and the Mac app](docs/dev/bridge.md)
+- [Building the Togeda app (bridge/)](docs/dev/bridge.md)
 
 The quickest start, against the staging servers (no Postgres, Rust or
 Emscripten):

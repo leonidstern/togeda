@@ -1,15 +1,18 @@
-# Togeda Bridge
+# The Togeda app
 
 **Bring the plug-ins you already own.** Togeda plays your **Audio Units**
 (Mac), **VST3** and **CLAP** plug-ins. Their sound plays in Togeda, and
 their windows open on your desktop as usual.
 
-- **Mac:** it's all one app, **Togeda**. Open it and your plug-ins are
-  ready, with no pairing code, even offline. See [Togeda on your
-  Mac](#togeda-on-your-mac). The same app runs your plug-ins for Togeda in
-  any browser. There, Togeda calls it the **Togeda app**.
-- **Windows:** **Togeda Bridge** is a small free app that runs next to your
-  browser.
+It all comes in one free app, **Togeda**, for Mac and Windows.
+
+- **Mac:** open it and your plug-ins are ready, with no pairing code, even
+  offline. See [Togeda on your Mac](#togeda-on-your-mac). The same app runs
+  your plug-ins for Togeda in any browser.
+- **Windows:** the app runs next to your browser and plays your plug-ins
+  for Togeda there.
+
+In a browser, Togeda calls it the **Togeda app**.
 
 It also brings in your [MIDI controllers](10-midi-controllers.md), prints
 plug-ins into [exports](09-export.md) and [Commit
@@ -22,19 +25,20 @@ Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
 
 | | Download | Needs |
 |---|---|---|
-| Mac | [Togeda-Bridge-macos.zip](https://bridge.togeda.app/Togeda-Bridge-macos.zip) | macOS 12 or later, Apple silicon or Intel |
-| Windows | [Togeda-Bridge-windows.zip](https://bridge.togeda.app/Togeda-Bridge-windows.zip) | Windows 10 (1903) or later, 64-bit |
+| Mac | [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip) | macOS 12 or later, Apple silicon or Intel |
+| Windows | [Togeda-windows.zip](https://bridge.togeda.app/Togeda-windows.zip) | Windows 10 (1903) or later, 64-bit |
 
 - **Mac:** unzip, move **Togeda** to Applications and open it. The app is
   signed and notarized by Apple. An older **Togeda Bridge** app updates
   itself into **Togeda**.
-- **Windows:** unzip and run **Togeda Bridge.exe**. It isn't code signed
+- **Windows:** unzip and run **Togeda.exe**. An older **Togeda Bridge**
+  updates itself into Togeda. It isn't code signed
   yet, so Windows SmartScreen asks first. Choose **More info**, then **Run
   anyway**.
 
 Until it runs, Track View and the browser's Plug-ins section show a download
 link for your system: **Download Togeda for Mac** or **Download Togeda
-Bridge for Windows**.
+for Windows**.
 
 ## Togeda on your Mac
 
@@ -145,7 +149,7 @@ in the background without opening its window.
 
 ## Where it lives
 
-**Always there, never in the way.** Togeda Bridge runs in the background,
+**Always there, never in the way.** Togeda runs in the background,
 like a sync app.
 
 - **Mac:** Togeda is in the **Dock**. Its icon also shows in the **menu
@@ -161,7 +165,7 @@ Closing its window doesn't stop it, so plug-ins keep playing in your
 browser. To stop it, choose **Quit Togeda** (Mac) or **Exit** (Windows).
 
 ![The Togeda menu bar panel with a connected browser](images/bridge-menu.png)
-![The Togeda Bridge panel from the Windows notification area](images/bridge-tray.png)
+![The Togeda panel from the Windows notification area](images/bridge-tray.png)
 
 ## Pair it with your browser
 
@@ -170,17 +174,16 @@ Each browser pairs once.
 
 To pair a browser:
 
-1. In a Togeda project, choose **Open Togeda App** on a Mac, or **Open
-   Togeda Bridge** on Windows. It's in Track View and in the browser's
+1. In a Togeda project, choose **Open Togeda App**. It's in Track View and in the browser's
    Plug-ins section. The first time, open the app yourself once. After
    that, this button starts it.
 2. Your browser asks once whether it may open the app. Choose **Always
    allow**. Chrome and Edge also ask whether Togeda may find apps on this
-   device. Choose **Allow**: that's how the page reaches Togeda Bridge.
+   device. Choose **Allow**: that's how the page reaches the Togeda app.
 3. **Mac:** a notice at the top right names the browser, such as **Chrome
    wants to use Togeda's plug-ins**. Choose **Show Code**, or at any time
-   **Settings › Browsers › Pair a Browser…**. **Windows:** the Togeda Bridge
-   window comes up by itself.
+   **Settings › Browsers › Pair a Browser…**. **Windows:** the Togeda window
+   comes up by itself.
 4. The window shows a six-digit code. When a Togeda page is waiting for it,
    it says **Togeda is waiting for this code** and names the site, so you
    only type it where it belongs. Type it in Togeda and choose **Pair**.
@@ -194,14 +197,14 @@ the address bar, choose **Site settings**, and set **Apps on device** (in
 older versions **Local network access**) to **Allow**. Togeda then connects
 by itself.
 
-After pairing, Togeda finds Bridge by itself, also after a reload, and
+After pairing, the page finds the app by itself, also after a reload, and
 plug-ins load without asking. To pair a second browser, choose **Pair
 Another Browser**.
 
 **Safe by design.** A code lasts 5 minutes. The bar under it runs down, and
 in the last minute it turns yellow and counts down to the new code. The old
 code still works for 30 seconds after the change. After three wrong codes,
-Bridge shows **Pairing paused** and takes no code until you choose **New
+the app shows **Pairing paused** and takes no code until you choose **New
 Code** (on Windows also **Ctrl+N**). This stops other programs or pages from
 guessing the code.
 
@@ -251,18 +254,18 @@ when no browser is connected, so it never stops a playing project.
 
 **Drag, drop, play.**
 
-- The **Plug-ins** section of the browser lists every plug-in Bridge found.
+- The **Plug-ins** section of the browser lists every plug-in the app found.
   Drag one onto a track, or into Track View.
 - **Plug-in Window** on a plug-in card opens its own window on your desktop.
 - After installing new plug-ins, choose **Rescan Plug-ins** in the Plug-ins
   section's right-click menu.
 
-**See how it's running.** The **Togeda App** button (Mac) or **Togeda
-Bridge** button (Windows) at the top right of Track View shows the
+**See how it's running.** The **Togeda App** button at the top right of
+Track View shows the
 round-trip time, dropouts and where the CPU goes. Dropouts count each gap in
 the plug-in sound once, and start at 0 when you press Play, so the button
 only turns yellow for the play you're hearing. If your computer falls
-behind, Bridge skips audio that would arrive too late, so it catches up as
+behind, the app skips audio that would arrive too late, so it catches up as
 soon as the load drops. The menu says how much it skipped.
 
 ### Collections
@@ -296,7 +299,7 @@ be in more than one.
 ### Shared projects
 
 **Everyone hears your chain.** Plug-ins run on the computer of the person
-listening. Collaborators need the same plug-ins and their own Bridge to hear
+listening. Collaborators need the same plug-ins and their own Togeda app to hear
 them. To share the sound itself, use [Commit
 Track](08-mixing.md#commit-track).
 
@@ -306,7 +309,7 @@ Track](08-mixing.md#commit-track).
   them and their tracks, such as "Pro-Q 4 on Vocals and Bass". **Show List**
   lists each one with who added it. Click a line to open that track in Track
   View. The **Audio** menu in the info bar keeps the same list. Without
-  Bridge running, the Audio menu says how many plug-ins the project uses.
+  the app running, the Audio menu says how many plug-ins the project uses.
   It's only for you, and nothing in the project changes.
 - A plug-in's settings are saved with the project a moment after you stop
   changing them, so they open the same for everyone and in every version.
@@ -334,14 +337,14 @@ Track](08-mixing.md#commit-track).
   plug-in that crashes never closes the Togeda window or the project. Its
   card says **Stopped working**, the info bar says its process ended, and
   **Reload** starts it again.
-- Bridge scans your plug-ins in small background helpers, so a plug-in that
-  crashes or never finishes loading can't take Bridge down. It's skipped.
+- Togeda scans your plug-ins in small background helpers, so a plug-in that
+  crashes or never finishes loading can't take the app down. It's skipped.
   The Plug-ins line says how many didn't load, and **Show** lists them with
   the reason. Once you've fixed them, with an update or a license for
   example, press **Try Again** or Rescan.
 - Togeda sends each plug-in's name and the names of its controls once, to
   draw better pictures on plug-in cards. It never sends audio, settings or
   who you are. To stop it, turn off **Share plug-in control names** under
-  the **Togeda Bridge** button in Track View.
+  the **Togeda App** button in Track View.
 
 See [Mixing](08-mixing.md#plug-ins-and-racks) for racks and macros.

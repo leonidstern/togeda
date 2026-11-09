@@ -518,8 +518,8 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place, each press one undo step. It's also in the header's menu.
 - **Make Inactive** in the header's menu (Pro Tools' wording) turns a track
-  off for everyone. It plays nothing, its plug-ins stop running in Togeda
-  Bridge, and it can't be soloed. Its header greys out and says
+  off for everyone. It plays nothing, its plug-ins stop running in the Togeda
+  app, and it can't be soloed. Its header greys out and says
   **Inactive**. **Make Active** brings it back. Use it for a track you want
   to keep but not hear, and to free CPU on a big project.
 
@@ -593,12 +593,12 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   **Move Left** and **Right**, **Group Plug-ins** and **Delete**. See
   [Presets](08-mixing.md#presets).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
-  on/off. It needs Togeda Bridge, which lists your plug-ins.
+  on/off. It needs the Togeda app, which lists your plug-ins.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there, racks too. Hold **Option** to copy it instead, settings and
   all. A preset dragged from the browser lands where you drop it.
 - **+**, or **+ Add Plug-in** on a track with none, lists your plug-ins to
-  add one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
+  add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
   section.
 - A track grows to show all its inserts and the **+** under them. Once you

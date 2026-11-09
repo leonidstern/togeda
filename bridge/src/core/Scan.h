@@ -52,7 +52,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
 // A skipped file's name for the window: "Overstayer Saturator.vst3" -> "Overstayer Saturator".
 std::vector<std::string> fileNames(const std::vector<std::string>& paths);
 
-// The app's helper when there is one (macOS: Contents/Helpers/Togeda Bridge
+// The app's helper when there is one (macOS: Contents/Helpers/Togeda
 // Helper.app), otherwise this executable: scans and plug-ins in their own
 // process (RemoteHost.h) run in it.
 std::string helperPath();

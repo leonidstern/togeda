@@ -24,13 +24,9 @@ namespace {
 
 const char* kVersion = DAW_BRIDGE_VERSION;
 
-// What the app is called in its messages (Leo 2026-11-08): on a Mac it's one
-// app, Togeda, with plug-ins inside; Windows still has Togeda Bridge.
-#ifdef __APPLE__
+// What the app is called in its messages (Leo 2026-11-09, "rename app to just
+// Togeda, without bridge"): the Togeda app on a Mac and on Windows.
 const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
-#else
-const std::string kApp = "Togeda Bridge", kAppStart = "Togeda Bridge";
-#endif
 
 // Pages origins of the DAW. Anything else is refused at the upgrade. Not
 // Pages preview addresses: every old deployment stays online at its own one.
@@ -484,7 +480,7 @@ void Bridge::onOpen(Connection::Ptr c) {
     sessions_[c->id] = s;
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
-    send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda Bridge"}, {"version", kVersion}, {"nonce", s->nonce},
+    send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda"}, {"version", kVersion}, {"nonce", s->nonce},
               {"formats", formats}, {"tls", c->tls}});
     if (platform_.changed) platform_.changed();
 }
@@ -800,7 +796,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     };
     if (t == "places") return send(s, placesMessage()), true;
     if (t == "addPlace") {
-        if (!platform_.pickFolder) return fail("unsupported", "This Togeda Bridge can't show a folder dialog.");
+        if (!platform_.pickFolder) return fail("unsupported", "This version of " + kApp + " can't show a folder dialog.");
         std::weak_ptr<Session> weak = sp;
         std::weak_ptr<bool> alive = alive_;
         platform_.pickFolder([this, weak, alive](std::string path) {
@@ -820,14 +816,14 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 
     const std::string id = str(msg, "place", 40), rel = str(msg, "path", 4096);
     const auto place = std::find_if(places_.begin(), places_.end(), [&](const Place& p) { return p.id == id; });
-    if (place == places_.end()) return fail("no-place", "That folder isn't in Togeda Bridge's Places any more.");
+    if (place == places_.end()) return fail("no-place", "That folder isn't in " + kApp + "'s Places any more.");
     const fs::path real = resolveInPlace(place->path, rel);
-    if (real.empty()) return fail("not-found", "Togeda Bridge can't find that in " + place->name + ".");
+    if (real.empty()) return fail("not-found", kAppStart + " can't find that in " + place->name + ".");
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
 
     if (t == "list") {
         std::vector<PlaceEntry> entries;
-        if (!listPlace(place->path, real, entries)) return fail("unreadable", "Togeda Bridge can't open that folder.");
+        if (!listPlace(place->path, real, entries)) return fail("unreadable", kAppStart + " can't open that folder.");
         json list = json::array();
         for (const auto& e : entries) {
             json j = {{"name", e.name}};
@@ -842,7 +838,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     std::vector<uint8_t> data;
     uint64_t size = 0;
     if (offset < 0 || offset > double(kMaxPlaceFile) || !readPlaceChunk(real, uint64_t(offset), kPlaceChunk, data, size))
-        return fail("unreadable", "Togeda Bridge can't read that file.");
+        return fail("unreadable", kAppStart + " can't read that file.");
     return send(s, {{"t", "file"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
            true;
 }
@@ -979,7 +975,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
     if (t == "nativeLoudReset") return native_->resetLoudness(), true;
-    return fail("unsupported", "Togeda Bridge doesn't know " + t + ".");
+    return fail("unsupported", kAppStart + " doesn't know " + t + ".");
 }
 
 // The window's chains for the links the page named (its own TrackState's,

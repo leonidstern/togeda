@@ -22,14 +22,18 @@ follow, add one line here in the same PR.
 
 ## Names and wording
 
-- **Togeda** = this browser DAW, plus **Togeda Bridge** (the plug-in host app)
-  and the domain togeda.app. Not "Togeda Studio", not "the DAW" in UI text.
-  On a Mac they are one app, **Togeda** (Togeda.app), with Togeda Bridge
-  inside (Leo 2026-11-08). Page text says "the Togeda app" on a Mac
-  ("Open Togeda App", "Download Togeda for Mac") and "Togeda Bridge" on
-  Windows, through `web/src/arrange/bridge/name.ts`; the Togeda window never
-  offers to download or open the app it is, and calls the part that runs
-  plug-ins "Plug-ins" ("the plug-in host" in sentences).
+- **Togeda** = this browser DAW, the desktop app and the domain togeda.app.
+  Not "Togeda Studio", not "the DAW" in UI text. The desktop app (bridge/)
+  is just **Togeda** on Mac and Windows (Togeda.app, Togeda.exe; Leo
+  2026-11-09, "rename app to just Togeda, without bridge"): never "Togeda
+  Bridge" in anything a user sees (app, page, downloads `Togeda-macos.zip`
+  and `Togeda-windows.zip`, guide chapter 03-togeda-app.md). "Bridge" stays
+  only as the code's name (folder, classes, `togeda-bridge://`,
+  bridge.togeda.app, Windows registry and data folder). Page text says "the
+  Togeda app" ("Open Togeda App", "Download Togeda for Mac/Windows") through
+  `web/src/arrange/bridge/name.ts`; the Togeda window never offers to
+  download or open the app it is, and calls the part that runs plug-ins
+  "Plug-ins" ("the plug-in host" in sentences).
 - **Session** = the separate jam app (VST3 plug-in, iPhone/iPad AUv3, repo
   LeonidStern/o11-session). Never rename Session to Togeda. App Store name
   "Session: Jam Online".
@@ -467,8 +471,8 @@ follow, add one line here in the same PR.
   Plug-ins, MIDI, Browsers, Places); no pairing code at launch, a notice
   "<browser> wants to use Togeda's plug-ins" with Show Code when a browser
   asks; inside the window the page says "Plug-ins" (info bar "Plug-ins ·
-  214", Audio menu Plug-ins section). On a Mac the app never says "Togeda
-  Bridge"; Windows keeps it. Plug-ins run in their own process (rec 8,
+  214", Audio menu Plug-ins section). The app never says "Togeda
+  Bridge" (Mac or Windows, since 2026-11-09). Plug-ins run in their own process (rec 8,
   `core/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper
   per plug-in by default; a crash stops only that plug-in's card ("Stopped
   working · Reload"), never the window or the song. Windows: in process.
@@ -571,7 +575,7 @@ auto-numbered split names, and pencil waveform repair.
 
 - Web: Cloudflare Pages project `browser-daw-staging`, served at
   studio.togeda.app. Docs site: Pages project `togeda-site` at
-  togeda.app (togeda.app/docs, togeda.app/privacy). Bridge downloads and
+  togeda.app (togeda.app/docs, togeda.app/privacy). App downloads and
   update feeds: Pages project `togeda-bridge` at bridge.togeda.app
   (togeda-bridge.pages.dev must keep serving for old installs).
 - Services (relay, api, media-jobs): Railway project `daw-staging`.
@@ -584,7 +588,7 @@ auto-numbered split names, and pencil waveform repair.
   exactly where to click.
 - "Deploys have been paused temporarily" in Railway logs is a Railway-wide
   pause: wait, don't change code.
-- Togeda Bridge: Mac build (Togeda.app, with the web build from
+- The Togeda app (bridge/): Mac build (Togeda.app, with the web build from
   bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
   Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
   domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.

@@ -84,11 +84,11 @@ and the format. Type your own name to use that instead.
 
 ![Plug-ins: Printed or Left Out](images/export-plugins.png)
 
-- **Printed**: Togeda Bridge runs every plug-in offline, faster than real
+- **Printed**: the Togeda app runs every plug-in offline, faster than real
   time, and prints them into the files. Each stem has its own track's
   plug-ins, and a return's stem has the return's; only the reference mix and
   a Mix export have Main's. Plug-in latency is compensated, so every file
-  still lines up from the same start. Printed needs Togeda Bridge connected
+  still lines up from the same start. Printed needs the Togeda app connected
   with the same plug-ins installed; without it the choice is grayed out and
   the window says so.
 - **Left Out**: the files are dry, as if every plug-in were off.

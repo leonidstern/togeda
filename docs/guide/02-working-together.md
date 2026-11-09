@@ -47,7 +47,7 @@ audition on their own:
 - **Following** someone (below). It moves your playhead, not theirs.
 
 Plug-ins play on the listener's own computer, through their own Togeda
-Bridge. See [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
+app. See [The Togeda app](03-togeda-app.md#use-plug-ins).
 
 ### Undo with others
 
@@ -269,7 +269,7 @@ To send a mix for review:
    picture's timecode) and how long the link works.
 7. Choose **Make Mix and Send**, or **Add to v1**.
 
-Togeda makes the mix with your plug-ins through Togeda Bridge, so connect it
+Togeda makes the mix with your plug-ins through the Togeda app, so connect it
 first if tracks use plug-ins. It uploads a small AAC copy and saves the
 project as a named version in History, such as "Review v1 · Final Mix".
 
@@ -523,8 +523,8 @@ the info bar says how much has arrived and who the rest waits for, such as
   no upload. Its clip is on the track the moment you drop it, and fills in
   as the audio arrives.
 - **Places** shows folders on your computer. Choose **Add Folder…**. Chrome
-  and Edge open folders themselves. Safari and Firefox need [Togeda
-  Bridge](03-togeda-bridge.md). Only you see your Places. A file you drag
+  and Edge open folders themselves. Safari and Firefox need [the Togeda
+  app](03-togeda-app.md). Only you see your Places. A file you drag
   from Places into the project is uploaded, so everyone in the project can
   hear it. The file in your folder stays as it is.
 - **Save to Computer…** on a file or clip saves it as a WAV.
