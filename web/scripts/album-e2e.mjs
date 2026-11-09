@@ -101,7 +101,7 @@ await anna.waitForSelector(`[data-item='al:${album.id}']`);
 await anna.waitForSelector(`[data-item='p:${songs[0]}']`);
 await anna.click(`[data-item='p:${songs[0]}']`, { button: "right" });
 await anna.getByRole("menuitem", { name: "Add to Night Drive EP", exact: true }).click();
-await until(anna, (id) => /2 songs/.test(document.querySelector(`[data-item='al:${id}']`)?.textContent ?? ""), album.id);
+await until(anna, (id) => /2 projects/.test(document.querySelector(`[data-item='al:${id}']`)?.textContent ?? ""), album.id);
 await anna.click(`[data-item='al:${album.id}'] button`);
 await anna.waitForSelector(`[data-item='als:${album.id}:${songs[0]}']`);
 await anna.click(`[data-item='als:${album.id}:${songs[0]}']`, { button: "right" });

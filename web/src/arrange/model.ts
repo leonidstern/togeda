@@ -1236,7 +1236,7 @@ export class Model {
   /** Song sections between markers; the whole song when there are none. */
   sections(): Section[] {
     const ms = this.markers();
-    if (!ms.length) return [{ key: "all", start: 0, end: Infinity, name: "Song" }];
+    if (!ms.length) return [{ key: "all", start: 0, end: Infinity, name: "Whole Project" }];
     const out: Section[] = [];
     if (ms[0].tick > 0) out.push({ key: "start", start: 0, end: ms[0].tick, name: "Start" });
     ms.forEach((m, i) => out.push({ key: m.id, start: m.tick, end: ms[i + 1]?.tick ?? Infinity, name: m.name }));

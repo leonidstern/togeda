@@ -61,7 +61,7 @@ its name. Next to its volume:
   to reset integrated and TP.
 - **Measure Loudness…** (right-click a range, or empty space) measures
   without playing: it makes the mix of the range, or of the selected clips,
-  the loop or the whole song, as an export would, and shows its integrated
+  the loop or the whole project, as an export would, and shows its integrated
   loudness, true peak, loudness range and sample peak. It changes nothing.
 
   ![Measure Loudness](images/measure-loudness.png)
@@ -468,11 +468,11 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 ### Playback Engine (Togeda app on a Mac)
 
 In the Togeda app's window the Audio menu has **Playback Engine**, as in Pro
-Tools: **Browser** (the default) plays the song in the window's web engine;
+Tools: **Browser** (the default) plays the project in the window's web engine;
 **Native** plays it in the Togeda app itself, straight to your Mac's sound
 output. Togeda remembers your choice for the next time.
 
-Native plays the audio in the song's folder (~/Music/Togeda/Song/Audio
+Native plays the audio in the project's folder (~/Music/Togeda/(project name)/Audio
 Files). A file Togeda hasn't copied there yet plays silent, and Togeda says so;
 it's there within a minute. Plug-ins run in the Togeda app too, lined up
 exactly as in Browser, and their windows and knobs work as always; Main's
@@ -523,7 +523,7 @@ marks xruns:
 
 Click a line to move the playhead there and play the spot again. Dropouts
 close together count as one line. **Clear** empties the list and the marks.
-They stay in your tab only, not in the song.
+They stay in your tab only, not in the project.
 
 ### Plug-ins
 
@@ -535,7 +535,7 @@ Impact). Click one to open its track in Track View.
   and coming out rests until sound comes, as with Pro Tools' Dynamic Plug-in
   Processing. A reverb or delay stays awake until its tail dies away. Turn
   it off if a plug-in makes sound on its own, like noise or tape hiss.
-- **Plug-ins off for this song (safe mode)** opens the song without loading
-  its plug-ins. If Togeda Bridge closes twice in a row while loading a song's
+- **Plug-ins off for this project (safe mode)** opens the project without loading
+  its plug-ins. If Togeda Bridge closes twice in a row while loading a project's
   plug-ins, Togeda turns this on by itself and a bar names the plug-in that
   was loading: choose **Keep Off** or **Load Plug-ins**.

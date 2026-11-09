@@ -60,9 +60,9 @@ export async function readSongFile(bytes: Uint8Array): Promise<SongParts> {
   let info: { format?: unknown; project?: unknown; name?: unknown } = {};
   const head = await get("togeda.json");
   try { if (head) info = JSON.parse(new TextDecoder().decode(head)) as typeof info; } catch { /* a bad index: the song still opens */ }
-  if (typeof info.format === "number" && info.format > FORMAT) throw new Error("This song was saved by a newer Togeda. Update Togeda, then open it again.");
+  if (typeof info.format === "number" && info.format > FORMAT) throw new Error("This project was saved by a newer Togeda. Update Togeda, then open it again.");
   const song = await get("song.loro");
-  if (!song) throw new Error("This .togeda has no song in it.");
+  if (!song) throw new Error("This .togeda has no project in it.");
   const plugins = new Map<string, string>();
   for (const name of z.entries.keys()) {
     const hash = name.startsWith("plugins/") ? name.slice(8) : "";

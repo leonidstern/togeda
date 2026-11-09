@@ -354,7 +354,7 @@ export function Browser() {
     : here === "places" ? places.hint
     : here === "projects" ? ""
     : here === "tracks" ? "Untick a track to hide it: only you stop seeing it, everyone else keeps it. Click a track to go to it."
-    : here === "sections" ? `Click a section to go there. Drag one above or below another to move it in the song, with every track's clips and automation; ${isMac ? "Option" : "Alt"}-drag to copy it.`
+    : here === "sections" ? `Click a section to go there. Drag one above or below another to move it in the project, with every track's clips and automation; ${isMac ? "Option" : "Alt"}-drag to copy it.`
     : "Drag onto a track, or onto empty space for a new track.";
 
   const rows = useRows(list, items);
@@ -728,7 +728,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
       data-item={i.key} draggable={!!i.type || !!i.reorder}
       // What a click, double-click or drag does with this row, in the info bar (I4).
       data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
-        : i.reorder ? `. Click to go there; drag it above or below another section to move it in the song, ${isMac ? "Option" : "Alt"}-drag to copy it.`
+        : i.reorder ? `. Click to go there; drag it above or below another section to move it in the project, ${isMac ? "Option" : "Alt"}-drag to copy it.`
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 py-1 cursor-default select-none", tall ? "min-h-10" : "min-h-ctl",
@@ -925,7 +925,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
       if (e instanceof ApiError && e.status === 401) { setList(inApp ? { mine: [], shared: [], trash: [] } : null); keep(PROJECTS_KEY, null); }
       // Offline with nothing kept: songs made on this computer still show.
       else setList((l) => l ?? { mine: [], shared: [], trash: [] });
-      setMessage(e instanceof ApiError && e.status === 401 ? (inApp ? "Songs shared with you show here once you sign in (Share signs you in)." : "Sign in to see your projects.") : "Couldn't load your projects.");
+      setMessage(e instanceof ApiError && e.status === 401 ? (inApp ? "Projects shared with you show here once you sign in (Share signs you in)." : "Sign in to see your projects.") : "Couldn't load your projects.");
     }
   };
   useEffect(() => {
@@ -1002,7 +1002,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
       const k = `al:${a.id}`, o = isOpen(k);
       const ids = a.songs.map((s) => s.id);
       return [
-        { key: k, title: a.name, sub: `${a.songs.length} song${a.songs.length === 1 ? "" : "s"}`, icon: "album", color: "var(--color-accent)", open: o, toggle: () => toggle(k),
+        { key: k, title: a.name, sub: `${a.songs.length} project${a.songs.length === 1 ? "" : "s"}`, icon: "album", color: "var(--color-accent)", open: o, toggle: () => toggle(k),
           menu: [
             { id: "b-album-send", label: "Send for Review…", run: () => setSheetId(a.id) },
             ...(ids.includes(current) ? [] : [{ id: "b-album-add-here", label: "Add This Project", run: () => void run(() => albumPatch(a, { songs: [...ids, current] }))() }]),
@@ -1012,7 +1012,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
               if (name && name !== a.name) await albumPatch(a, { name });
             })() },
             { id: "b-album-delete", label: "Delete Album…", danger: true, run: () => void run(async () => {
-              if (await askConfirm({ title: `Delete “${a.name}”?`, message: "The songs stay as they are. Links sent for this album stop working.", ok: "Delete", danger: true })) {
+              if (await askConfirm({ title: `Delete “${a.name}”?`, message: "The projects stay as they are. Links sent for this album stop working.", ok: "Delete", danger: true })) {
                 await api(`/v1/albums/${a.id}`, { method: "DELETE" });
               }
             })() },

@@ -186,7 +186,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 
 function PutOnline({ project, close, done }: { project: string; close: () => void; done: () => void }) {
   const [state, setState] = useState<"ask" | "going" | "offline" | "refused" | "signin">("ask");
-  const name = localProjects().find((p) => p.id === project)?.name ?? "This song";
+  const name = localProjects().find((p) => p.id === project)?.name ?? "This project";
   // No account needed until here (Leo 2026-11-08, "login only on share"): Share signs in first.
   const go = async () => {
     setState("going");
@@ -202,14 +202,14 @@ function PutOnline({ project, close, done }: { project: string; close: () => voi
       <h2 className={sheetH2}>Share “{name}”</h2>
       <p className={muted} data-put-online-text>
         {state === "offline"
-          ? "There's no connection now. The song goes online by itself when there is, and sharing opens then."
+          ? "There's no connection now. The project goes online by itself when there is, and sharing opens then."
           : state === "refused"
           ? (localProjectRefused(project) === "waitlist"
-            ? "You're on the waitlist, so songs can't go online yet. This one stays on this computer, and you can keep working on it."
-            : `Togeda didn't take the song: ${localProjectRefused(project)}.`)
+            ? "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it."
+            : `Togeda didn't take the project: ${localProjectRefused(project)}.`)
           : state === "signin"
-          ? "Sign-in didn't finish. The song stays on this computer; try Share again when you're ready."
-          : "This song is only on this computer. Sharing puts it online: the song with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too. You sign in with Google first if you haven't."}
+          ? "Sign-in didn't finish. The project stays on this computer; try Share again when you're ready."
+          : "This project is only on this computer. Sharing puts it online: the project with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too. You sign in with Google first if you haven't."}
       </p>
       <div className="foot flex gap-2 justify-end">
         <Push slot="close" onPress={close}>{state === "offline" ? "Done" : "Cancel"}</Push>

@@ -117,7 +117,7 @@ export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
     const replies = t.replies.map((r) => `${w.nameOf(r.author)}: ${oneLine(spoken(r.body, r.voice))}`).join("\n");
     rows.push([
       i + 1, t.resolved ? "Resolved" : "Open",
-      song ? "Whole song" : bars(model, s), song ? "" : clock(model, s), ...tc(song ? null : s),
+      song ? "Whole project" : bars(model, s), song ? "" : clock(model, s), ...tc(song ? null : s),
       e === null ? "" : bars(model, e), e === null ? "" : clock(model, e), ...tc(e),
       trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, t.voice ? voiceClock(t.voice.s) : "", likes(t, t.id), replies,
       posted(t.at),

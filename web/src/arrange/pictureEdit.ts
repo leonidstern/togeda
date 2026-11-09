@@ -310,7 +310,7 @@ export function createPictureEdit(d: PictureDeps) {
   async function spotVideo() {
     if (!d.canEdit() || locked("Spot Video")) return;
     const now = model.barsText(tickOf(model.videoAt()));
-    const v = await askText({ title: "Start the picture at", label: "A song position (bars.beats.sixteenths) or a time (minutes:seconds)", value: now, ok: "Spot" });
+    const v = await askText({ title: "Start the picture at", label: "A bar position (bars.beats.sixteenths) or a time (minutes:seconds)", value: now, ok: "Spot" });
     if (v === null) return;
     let sec: number | null = null;
     const m = /^(\d+):(\d+(?:\.\d+)?)$/.exec(v.trim());
@@ -332,7 +332,7 @@ export function createPictureEdit(d: PictureDeps) {
     if (v === null) return;
     const f = tcToFrames(v, r);
     const t = f === null ? null : timeOfFrame(shared(), f - (model.video()?.tc ?? 0));
-    if (t === null || t < 0) { d.toast(`Couldn't go to “${v}”: ${f === null ? `type a timecode such as ${framesToTc(model.video()!.tc, r)}` : "that's before the start of the song"}.`); return; }
+    if (t === null || t < 0) { d.toast(`Couldn't go to “${v}”: ${f === null ? `type a timecode such as ${framesToTc(model.video()!.tc, r)}` : "that's before the start of the project"}.`); return; }
     d.locate(tickAt(t));
   }
 
@@ -361,7 +361,7 @@ export function createPictureEdit(d: PictureDeps) {
     if (f === null) return `Type the start as a timecode, such as ${framesToTc(v.tc, r)}.`;
     if (sp === null) return "Type the sync point as a timecode into the clip, such as 00:00:00:03 or 00:00:00:03.50, or in milliseconds, such as 125 ms.";
     const t = timeOfFrame(shared(), f - v.tc) - sp / r.fps;
-    if (t < 0) return "That would put the clip before the start of the song.";
+    if (t < 0) return "That would put the clip before the start of the project.";
     d.moveClips([{ id, s: tickAt(t) }], true);
     closeSpot();
     return null;
@@ -548,7 +548,7 @@ export function createPictureEdit(d: PictureDeps) {
       "-",
       ...boxes.map(([b, label]) => ({ id: `ov-box-${b}`, label, checked: o.box === b, run: () => set({ box: b, on: true }) })),
       "-",
-      { id: "ov-bars", label: "Song Position Under It", checked: o.bars, run: () => set({ bars: !o.bars, on: true }) },
+      { id: "ov-bars", label: "Bar Position Under It", checked: o.bars, run: () => set({ bars: !o.bars, on: true }) },
     ];
   }
   /** The picture window's menu (right-click the picture, or its Window ▾): size, a comment at this frame, the overlay, where it sits. */
@@ -647,7 +647,7 @@ export function createPictureEdit(d: PictureDeps) {
     if (l < f) { d.toast("The last frame of action comes before the first. Type them again."); return; }
     const p = shared(), at = (frame: number) => timeOfFrame(p, frame - v.tc);
     const head = at(f - 2 * n), tail = at(l + 2 * n);
-    if (head < 0) { d.toast("The 2-pop would be before the start of the song. Spot the picture later (Spot Video… in its menu), then add the pops."); return; }
+    if (head < 0) { d.toast("The 2-pop would be before the start of the project. Spot the picture later (Spot Video… in its menu), then add the pops."); return; }
     const track = await d.importPops(popFile(r.fps), [tickAt(head), tickAt(tail)], "Pops", [{ tick: tickAt(at(f)), name: "FFOA" }, { tick: tickAt(at(l)), name: "LFOA" }]);
     if (!track) return;
     model.setVideoPops(track);

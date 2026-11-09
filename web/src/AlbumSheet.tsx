@@ -70,7 +70,7 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
   const ready = album.songs.filter((s) => pick[s.id]);
   const send = async () => {
     const people = rows.map((r) => ({ name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
-    if (!ready.length) { setMsg({ text: "No song has a mix sent yet. Send each song for review from its project first.", err: true }); return; }
+    if (!ready.length) { setMsg({ text: "No project on this album has a mix sent yet. Send each one for review from its project first.", err: true }); return; }
     if (!people.length || people.some((r) => !r.name)) { setMsg({ text: "Enter each reviewer's name. The email is optional.", err: true }); return; }
     if (people.some((r) => r.email && !r.email.includes("@"))) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
     setBusy(true);
@@ -111,8 +111,8 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
             <input ref={file} type="file" accept="image/jpeg,image/png,image/webp" hidden data-album-cover-file
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void squareCover(f).then((blob) => setCover({ blob, url: URL.createObjectURL(blob) })).catch(() => setMsg({ text: "That picture didn't open. Choose a JPEG or PNG.", err: true })); }} />
           </div>
-          <h3 className={cx(sheetH3, "mt-1")}>Songs, in order</h3>
-          {!album.songs.length && <p className={cx(note, "m-0")}>No songs yet. Add projects to the album from their menu in Projects (Add to {album.name}).</p>}
+          <h3 className={cx(sheetH3, "mt-1")}>Projects, in order</h3>
+          {!album.songs.length && <p className={cx(note, "m-0")}>No projects yet. Add projects to the album from their menu in Projects (Add to {album.name}).</p>}
           {album.songs.map((s, i) => {
             const m = mixes.get(s.id);
             return (
@@ -158,8 +158,8 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
             <span className={muted}>until {dateOf(Date.now() / 1000 + Number(days) * 86400)}</span>
           </div>
           <div className="flex gap-2 items-center">
-            <span className={cx(note, "flex-1")}>Reviewers hear the mixes you sent, in this order, and comment on each song or on the whole album. They need no account.</span>
-            <Push primary type="submit" data-album-send isDisabled={busy || !ready.length}>{busy ? "Sending…" : `Send ${ready.length} Song${ready.length === 1 ? "" : "s"}`}</Push>
+            <span className={cx(note, "flex-1")}>Reviewers hear the mixes you sent, in this order, and comment on each one or on the whole album. They need no account.</span>
+            <Push primary type="submit" data-album-send isDisabled={busy || !ready.length}>{busy ? "Sending…" : `Send ${ready.length} Project${ready.length === 1 ? "" : "s"}`}</Push>
           </div>
           <Msg m={msg} />
         </form>
@@ -202,7 +202,7 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, openProject 
 function TeamAlbumComments({ album, r, onDone }: { album: string; r: Sent; onDone: () => Promise<void> }) {
   const [reply, setReply] = useState<{ to: string; body: string } | null>(null);
   const top = r.comments.filter((c) => !c.parent);
-  if (!top.length) return <span className={note}>No album comments yet. Comments on a moment in a song show in that song's project.</span>;
+  if (!top.length) return <span className={note}>No album comments yet. Comments on a moment in a mix show in that project's Comments.</span>;
   const send = async () => {
     if (!reply?.body.trim()) return;
     await api(`/v1/albums/${album}/reviews/${r.id}/comments`, { method: "POST", body: { parent: reply.to, body: reply.body.trim() } }).catch(() => {});

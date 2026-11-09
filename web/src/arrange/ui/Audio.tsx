@@ -169,7 +169,7 @@ function PluginLoad() {
     return n ? (
       <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         <span className="font-medium text-base">Plug-ins</span>
-        <p className="m-0 text-text2">This song uses {n === 1 ? "1 plug-in" : `${n} plug-ins`}. They play through {BRIDGE}, which isn't running here, so the song plays without them.</p>
+        <p className="m-0 text-text2">This project uses {n === 1 ? "1 plug-in" : `${n} plug-ins`}. They play through {BRIDGE}, which isn't running here, so the project plays without them.</p>
       </section>
     ) : null;
   }
@@ -201,10 +201,10 @@ function PluginLoad() {
           )))}
         </div>
       </>}
-      <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Plug-ins off for this song (safe mode)</Checkbox>
-      <p className="m-0 text-text2">Opens the song without loading its plug-ins, for when one makes {BRIDGE} close. Togeda offers it by itself after that happens twice.</p>
+      <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Plug-ins off for this project (safe mode)</Checkbox>
+      <p className="m-0 text-text2">Opens the project without loading its plug-ins, for when one makes {BRIDGE} close. Togeda offers it by itself after that happens twice.</p>
       <Checkbox id="audio-sleep" isSelected={bridge.sleepSilent} onChange={(on) => bridge.setSleep(on)}>Sleep silent plug-ins</Checkbox>
-      <p className="m-0 text-text2">A plug-in with a second of silence in and out rests until sound comes, which saves CPU in sparse songs. Turn this off if a plug-in makes sound on its own, like noise or tape hiss.</p>
+      <p className="m-0 text-text2">A plug-in with a second of silence in and out rests until sound comes, which saves CPU in sparse projects. Turn this off if a plug-in makes sound on its own, like noise or tape hiss.</p>
     </section>
   );
 }

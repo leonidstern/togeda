@@ -102,8 +102,8 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
       const by = names.length ? `${list(names)}'s` : "from a copy that never went online";
       const copy = await h.ask({
         title: `Open “${name}”`,
-        message: `This file has ${changes(add.total)} this song doesn't have, and some are ${by}. Only their own Togeda can send those to this song. Open the file as a separate song on this computer instead?`,
-        ok: "Open as New Song", cancel: "Open Without",
+        message: `This file has ${changes(add.total)} this project doesn't have, and some are ${by}. Only their own Togeda can send those to this project. Open the file as a separate project on this computer instead?`,
+        ok: "Open as New Project", cancel: "Open Without",
       });
       if (!copy) return "kept";
       await h.openAsNew();
@@ -113,7 +113,7 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
   }
   const ok = await h.ask({
     title: `Bring in “${name}”?`,
-    message: `This file has ${changes(add.total)} this song doesn't have${who}. Togeda saves a version first, so History › Versions can go back.`,
+    message: `This file has ${changes(add.total)} this project doesn't have${who}. Togeda saves a version first, so History › Versions can go back.`,
     ok: "Bring In", cancel: "Open Without",
   });
   if (!ok) return "kept";

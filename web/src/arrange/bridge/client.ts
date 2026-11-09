@@ -458,7 +458,7 @@ export class BridgeClient {
         if (msg.for?.startsWith("native")) {
           this.nativeWait?.(false);
           this.nativeWait = null;
-          this.onNativeError(msg.message ?? `${BRIDGE_START} couldn't play the song itself.`);
+          this.onNativeError(msg.message ?? `${BRIDGE_START} couldn't play the project itself.`);
           return;
         }
         if (msg.req !== undefined && this.waiting.has(msg.req)) {

@@ -255,7 +255,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     /** "9.1.1", "9.1.1 to 11.1.1" or "Whole song". */
     whereOf(a: Anchor): string {
-      if (a.k === "song") return "Whole song";
+      if (a.k === "song") return "Whole project";
       const e = c.endOf(a);
       return e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
     },
@@ -491,7 +491,7 @@ export async function mountCollab(h: CollabHooks) {
       if (kind === "midi") download(`${name} comments.mid`, commentsMidi(model, list, c));
       else download(`${name} comments.csv`, commentsCsv(model, list, c));
       const tc = kind === "midi" ? songStartTc(model) : null;
-      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.${tc ? ` The file starts at ${tc.text}, the song's start: in Pro Tools, import it with Spot and that timecode.` : ""}`);
+      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.${tc ? ` The file starts at ${tc.text}, the project's start: in Pro Tools, import it with Spot and that timecode.` : ""}`);
     },
     /** Posts at the draft's spot; a voice note uploads first. True once posted. */
     async post(body: string, take: Take | null = null): Promise<boolean> {
@@ -682,7 +682,7 @@ export async function mountCollab(h: CollabHooks) {
     }
     const p: Anchor = { k: "time", s: Math.max(0, Math.round(here.playhead)), e: null, track: here.track };
     spots.push({ id: "playhead", anchor: p, label: `Playhead: ${c.whereOf(p)}${on(here.track)}` });
-    spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Song" });
+    spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Project" });
     c.setCommentMode(false);
     c.newComment = spots;
     c.newSpot = spots[0].id;
@@ -1118,7 +1118,7 @@ export async function mountCollab(h: CollabHooks) {
     const v = c.versions.find((x) => x.id === id);
     if (!v) return;
     const label = v.name ? `“${v.name}”` : `the version from ${whenAt(v.at)}`;
-    if (!(await askConfirm({ title: "Delete Version?", message: `Delete ${label} for everyone in the project? This can't be undone. The song itself doesn't change.`, ok: "Delete", danger: true }))) return;
+    if (!(await askConfirm({ title: "Delete Version?", message: `Delete ${label} for everyone in the project? This can't be undone. The project itself doesn't change.`, ok: "Delete", danger: true }))) return;
     try {
       await api(`/v1/projects/${project}/versions/${id}`, { method: "DELETE", project });
       h.toast(`Deleted ${label}.`);

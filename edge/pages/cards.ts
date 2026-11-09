@@ -123,8 +123,8 @@ export async function projectLink(ctx: Ctx): Promise<Response> {
   }
   const { card } = r.body, mode = LINK_MODE[r.body.mode] ?? "";
   const facts = card
-    ? [`${card.by || r.body.owner} shared a song`, clock(card.secs), `${card.tracks} track${card.tracks === 1 ? "" : "s"}`, `${card.bpm} BPM`]
-    : [`A song by ${r.body.owner}`];
+    ? [`${card.by || r.body.owner} shared a project`, clock(card.secs), `${card.tracks} track${card.tracks === 1 ? "" : "s"}`, `${card.bpm} BPM`]
+    : [`A project by ${r.body.owner}`];
   return page(ctx, "/arrange", {
     title: r.body.name,
     description: [...facts, mode].filter(Boolean).join(" · "),

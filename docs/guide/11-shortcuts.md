@@ -56,7 +56,7 @@ stays the same (Cubase, Studio One and REAPER are listed after this table):
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
 | Zoom Back | X | X | Z |
 | Zoom Toggle (Mac) | Control+E | none | Z |
-| Fit Song in Window | Control+Cmd+[ or W | W | W |
+| Fit Project in Window | Control+Cmd+[ or W | W | W |
 | Show or Hide Picture Window | Cmd+9 or Option+V | Cmd+9 or Option+V | Cmd+9 |
 | Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
@@ -67,7 +67,7 @@ Shift+M) adds a section; 1 to 9 or Shift+1 to 9 go to sections; Option+X
 splits; Cmd+K also duplicates; X crossfades; Shift+Delete deletes time;
 Option+N / Option+B go to the next and previous hit; F3 switches Arrangement
 and Session; Cmd+Option+E shows the Detail View; H / G zoom in and out;
-Option+S zooms to the selection; Shift+F fits the song; Cmd+Option+↓ fits the
+Option+S zooms to the selection; Shift+F fits the project; Cmd+Option+↓ fits the
 tracks (so Move Selected Tracks has no key); J turns Snap on or off;
 S and M solo and mute.
 
@@ -75,14 +75,14 @@ With **Studio One** keys: Keypad − / + go back or forward a bar; P or Keypad /
 loops the selection; Option+X splits; D duplicates; G heals; X crossfades;
 T adds a track; F3 switches Arrangement and Session; F2 shows the Detail View;
 E / W zoom in and out; Shift+S zooms to the selection, Z toggles zoom and
-Option+Z fits the song; N turns Snap on or off; Cmd+E exports; Cmd+Y also
+Option+Z fits the project; N turns Snap on or off; Cmd+E exports; Cmd+Y also
 redoes; S and M solo and mute.
 
 With **REAPER** keys: Space or Return plays; Home or W goes to the start; R
 loops; M or Keypad Enter adds a section; S splits; X crossfades; Tab and
 Shift+Tab go to the next and previous hit; Page Up / Page Down make tracks
 taller or shorter; Cmd+Page Up zooms to the selection and Shift+Page Down fits
-the song; Cmd+Option+R exports; ? shows this list; Shift+S and Shift+M solo and
+the project; Cmd+Option+R exports; ? shows this list; Shift+S and Shift+M solo and
 mute. On Windows, Ctrl+M switches Arrangement and Session.
 
 Some keys from other DAWs can't work in a browser: Cmd+T (Split in Logic,
@@ -138,9 +138,9 @@ Duplicate in every set where the DAW's own key can't be used.
 | Delete Fades | Cmd+Option+Delete |
 | Copy Selection to Main (from a take lane) | Shift+Option+↑ |
 | Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
-| Delete Time (whole song) | Cmd+Shift+Delete |
+| Delete Time (whole project) | Cmd+Shift+Delete |
 | Delete and Close Gap (only on the selected tracks) | Shift+Delete |
-| Insert Silence (whole song) | Cmd+Shift+E or Cmd+I |
+| Insert Silence (whole project) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+Shift+P |
 | Delete (clips, automation points, a selection on a take lane, or selected plug-ins) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
@@ -192,7 +192,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Zoom Toggle (Mac) | Control+E |
 | Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ |
 | Follow Playback On or Off | Cmd+Shift+F |
-| Fit Song in Window | Control+Cmd+[ or W (Windows: W) |
+| Fit Project in Window | Control+Cmd+[ or W (Windows: W) |
 | Fit Tracks in Window | H |
 | Center Playhead (the playhead to the middle of the view) | Option+C |
 | Taller / Shorter Tracks | Option+= / Option+- |

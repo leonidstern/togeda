@@ -41,7 +41,7 @@ export async function importAaf(file: File, h: {
     at = p.at + p.offset / p.rate.fps + plan.tc / plan.fps - p.tc / p.rate.fps;
     report.changed.push(`The sequence starts at ${tcText}, so its clips line up with the picture by timecode.`);
   } else if (tcText) {
-    report.changed.push(`The sequence starts at ${tcText}; it plays from the song's start. Add the editor's video with Add Video and it lines up when its first frame is ${tcText} too.`);
+    report.changed.push(`The sequence starts at ${tcText}; it plays from the project's start. Add the editor's video with Add Video and it lines up when its first frame is ${tcText} too.`);
   }
 
   // Each clip's audio: one file, or its channels joined into one.
@@ -127,7 +127,7 @@ export async function importAaf(file: File, h: {
         pan: 0, mute: false, fx: [], sends: [], out: null, auto: [], clips });
     }
   }
-  if (cut) report.changed.push(`${plural(cut, "clip")} started before the song's start and ${cut === 1 ? "was" : "were"} trimmed there.`);
+  if (cut) report.changed.push(`${plural(cut, "clip")} started before the project's start and ${cut === 1 ? "was" : "were"} trimmed there.`);
   if (!tracks.length) throw new Error(plan.tracks.length ? "none of its clips have audio inside the file. Ask the editor to export it again with the audio embedded." : "its sequence has no audio tracks");
 
   const empty = model.clips().length === 0 && new Session(model, h.user).clips().length === 0;

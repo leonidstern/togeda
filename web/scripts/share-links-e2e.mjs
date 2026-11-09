@@ -121,7 +121,7 @@ await A.keyboard.press("Escape");
 const html = await (await fetch(link)).text();
 if (/property="og:title"/.test(html)) {
   ok("preview title is the song", html.includes('property="og:title" content="Night Drive"'));
-  ok("preview says who shared it and what the link does", /og:description" content="anna shared a song · \d+:\d\d · \d+ tracks · \d+ BPM · Anyone with the link can comment"/.test(html),
+  ok("preview says who shared it and what the link does", /og:description" content="anna shared a project · \d+:\d\d · \d+ tracks · \d+ BPM · Anyone with the link can comment"/.test(html),
     html.match(/og:description" content="[^"]*"/)?.[0]);
   const image = html.match(/og:image" content="([^"]+)"/)?.[1] ?? "";
   const img = await fetch(image.replace(/^https?:\/\/[^/]+\//, APP));

@@ -151,7 +151,7 @@ std::string SongFolders::projectAt(const fs::path& dir) const {
 
 fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error) {
     if (project.empty() || project.size() > 100 || safeName(project, "") != project) {
-        error = "That isn't a song Togeda knows.";
+        error = "That isn't a project Togeda knows.";
         return {};
     }
     std::error_code ec;
@@ -165,7 +165,7 @@ fs::path SongFolders::open(const std::string& project, const std::string& name, 
     if (it == songs_.end()) {
         const std::string folder = freeFolderName(want, project);
         if (folder.empty() || !fs::create_directories(root_ / folder, ec)) {
-            error = "Togeda can't make the song's folder in " + root_.string() + ".";
+            error = "Togeda can't make the project's folder in " + root_.string() + ".";
             return {};
         }
         Song s;
@@ -224,7 +224,7 @@ void SongFolders::backup(Song& s) {
 bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& error) {
     done = skipped = false;
     const auto it = songs_.find(c.project);
-    if (it == songs_.end()) return error = "Open the song's folder first.", false;
+    if (it == songs_.end()) return error = "Open the project's folder first.", false;
     Song& s = it->second;
     if (c.size > kMaxSongFile || c.offset > c.size || c.data.size() > c.size - c.offset || c.data.size() > kSongChunk)
         return error = "That piece doesn't fit the file.", false;
@@ -233,10 +233,10 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
 
     if (c.kind == "song") {
         const fs::path part = dir / ("." + s.folder + ".togeda.part");
-        if (!appendTo(part, c.offset, c.data)) return error = "Togeda can't write the song file.", false;
+        if (!appendTo(part, c.offset, c.data)) return error = "Togeda can't write the project file.", false;
         if (c.offset + c.data.size() < c.size) return true;
         fs::rename(part, songFile(s), ec);
-        if (ec) return error = "Togeda can't put the song file in place.", false;
+        if (ec) return error = "Togeda can't put the project file in place.", false;
         backup(s);
         save();
         return done = true;

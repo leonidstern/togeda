@@ -882,7 +882,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return fail("unsupported", "Only the Togeda window plays in the app's own engine.");
     if (t == "nativeOn") {
         const std::string project = str(msg, "project", 100);
-        if (project.empty() || safeName(project, "") != project) return fail("native", "That isn't a song Togeda knows.");
+        if (project.empty() || safeName(project, "") != project) return fail("native", "That isn't a project Togeda knows.");
         nativeOff();
         nativeProject_ = project;
         native_ = std::make_unique<NativeEngine>([this](const std::string& hash) {
@@ -905,7 +905,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (!native_ || nativeConn_ != s.conn->id) return fail("native", "Native playback isn't on.");
     if (t == "nativeSong") {
         std::vector<uint8_t> bytes;
-        if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The song didn't arrive whole.");
+        if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The project didn't arrive whole.");
         // Warped clips' renders: made in the app from the song's files (web/src/arrange/warp.ts RenderSpec).
         std::map<std::string, NativeEngine::Render> renders;
         if (msg.contains("renders") && msg["renders"].is_array())
@@ -938,7 +938,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                 if (id < 0 || id >= 4096 || (key.size() != 64 && !renders.count(key))) continue;
                 sources.emplace_back(id, key);
             }
-        if (!native_->setSong(bytes, sources, renders)) return fail("native", "The song didn't arrive whole.");
+        if (!native_->setSong(bytes, sources, renders)) return fail("native", "The project didn't arrive whole.");
         // Which chain each engine link plays through: {track id: link}, the tracks this window runs plug-ins for.
         nativeLinks_.clear();
         if (msg.contains("links") && msg["links"].is_object())
@@ -1017,7 +1017,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     };
     // Only the Togeda window writes songs: never a browser, whatever it pairs as.
     if (!songs_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
-        return fail("unsupported", "Only the Togeda app keeps songs in a folder.");
+        return fail("unsupported", "Only the Togeda app keeps projects in a folder.");
     const std::string project = str(msg, "project", 100);
     if (t == "songClose") {
         if (songConn_ == s.conn->id) {
@@ -1117,7 +1117,7 @@ bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json&
         return true;
     };
     if (options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
-        return fail("unsupported", "Only the Togeda app opens song files.");
+        return fail("unsupported", "Only the Togeda app opens project files.");
     std::error_code ec;
     if (t == "opens") {
         json files = json::array();

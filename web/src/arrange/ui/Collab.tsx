@@ -475,7 +475,7 @@ function History({ c }: { c: Collab }) {
         <Seg role="group" aria-label="History" className="mx-2.5 mb-1.5">
           {(["undo", "versions"] as const).map((t) => (
             <Button key={t} id={`history-${t}`} aria-pressed={tab === t} onPress={() => c.setHistoryTab(t)} className={cx("flex-1", segItemSm, tab === t && segOn)}
-              data-info={t === "undo" ? "Your undo steps in this tab, to go back or forward to" : "Every saved version of the song, and going back to one"}>
+              data-info={t === "undo" ? "Your undo steps in this tab, to go back or forward to" : "Every saved version of the project, and going back to one"}>
               {t === "undo" ? "Undo" : "Versions"}
             </Button>
           ))}
@@ -499,7 +499,7 @@ function UndoList() {
   const { undo: back, redo } = undo.steps();
   const row = (id: number | null, name: string, at: number, kind: "redo" | "now" | "back" | "start", n: number) => (
     <Button key={id ?? "start"} data-step={id ?? "start"} onPress={() => undoTo(id)}
-      data-info={kind === "now" ? `${name}: where the song is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
+      data-info={kind === "now" ? `${name}: where the project is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
         : kind === "start" ? `Click to undo all ${n === 1 ? "1 step" : `${n} steps`} made in this tab` : `Click to go back to just after “${name}”: undoes ${n === 1 ? "1 step" : `${n} steps`}`}
       className={cx("undo-step w-full flex items-baseline gap-2 px-[9px] py-[5px] border-0 rounded-2 text-left text-base cursor-default",
         kind === "redo" ? "redo bg-transparent text-text3" : kind === "start" ? "bg-transparent text-text2 text-sm" : "bg-panel text-text",
@@ -631,7 +631,7 @@ export function Pins() {
       {c.commentMode && (
         <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-panel/95 text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
-          <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Song</Push>
+          <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Project</Push>
         </div>
       )}
     </>

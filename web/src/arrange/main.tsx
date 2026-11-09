@@ -1599,7 +1599,7 @@ function setFollow(v: typeof follow) {
   if (v !== "off") followLast = v;
   followPaused = false;
   try { localStorage.setItem(FOLLOW_KEY, v); } catch { /* private window */ }
-  toast(v === "off" ? "Follow is off: the view stays where you put it while playing." : v === "center" ? "Follow: the playhead stays in the middle and the song scrolls under it." : "Follow: the view pages along with the playhead.");
+  toast(v === "off" ? "Follow is off: the view stays where you put it while playing." : v === "center" ? "Follow: the playhead stays in the middle and the project scrolls under it." : "Follow: the view pages along with the playhead.");
   invalidate(false);
   ui.bump();
 }
@@ -3331,7 +3331,7 @@ function hoverText(h: Hit, x: number, y: number): string {
     return `Section ${i + 1} “${m.name}” at ${fmtPos(m.tick)}: click to go there${edit ? ` · drag to move it · double-click to rename · ${ALT}-click to delete · ${RIGHT_CLICK}: color and Lock to Time` : ""}${lock}`;
   }
   if (h.area === "bars" && rangeFlag(x, y)) return `Selection ${rangeFlag(x, y) === "s" ? "start" : "end"} at ${fmtPos(rangeFlag(x, y) === "s" ? st.range!.s : st.range!.e)}: drag to move it · Shift: off the grid`;
-  if (h.area === "bars") return `Bar numbers at ${fmtPos(snap(h.tick))}: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song`;
+  if (h.area === "bars") return `Bar numbers at ${fmtPos(snap(h.tick))}: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the project`;
   if (h.area === "play") {
     if (loopEdge(x)) return "Loop edge: drag to change the loop";
     if (st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e) return `Loop ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} long: drag to move it · double-click: loop ${st.loop.on ? "off" : "on"}`;
@@ -4586,7 +4586,7 @@ async function measureLoudness() {
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: r ? "bars" : "song", bars: r ?? undefined,
         plugins: printing ? "printed" : "off", tail: "none", notes: "", gainDb: new Map() },
       (d) => toast(`Measuring the loudness… ${Math.round(d * 100)}%`), new AbortController().signal);
-    const l = res.loudness, where = r ? `${fmtPos(r[0])} to ${fmtPos(r[1])}` : "The whole song";
+    const l = res.loudness, where = r ? `${fmtPos(r[0])} to ${fmtPos(r[1])}` : "The whole project";
     lastLoudness = l;
     toast(`Measured the loudness: ${fmtLoud(l.lufs, "LUFS")} integrated.`); // replaces the progress toast
     const skipped = chains(model).length > 0 && !printing ? `\nTracks use plug-ins and ${BRIDGE} isn't connected, so this is without them.` : "";
@@ -4611,7 +4611,7 @@ async function removeGaps() {
   const tracks = r ? r.tracks : selectedTracks().filter((t) => t !== "master").length ? selectedTracks().filter((t) => t !== "master") : all;
   const a = await askForm({
     title: "Remove Gaps",
-    message: `${r ? "In the selection" : "Across the song"} on ${tracks.length === all.length ? "every track" : tracksText(tracks.length)}: where nothing plays for longer than the first time, the gap shrinks to the second. ${tracks.length === all.length ? "Sections and automation move with it." : "Only these tracks move."}`,
+    message: `${r ? "In the selection" : "Across the project"} on ${tracks.length === all.length ? "every track" : tracksText(tracks.length)}: where nothing plays for longer than the first time, the gap shrinks to the second. ${tracks.length === all.length ? "Sections and automation move with it." : "Only these tracks move."}`,
     fields: [{ id: "over", label: "Gaps longer than (seconds)", value: gapOver }, { id: "leave", label: "Shrink them to (seconds)", value: gapLeave }],
     ok: "Remove Gaps",
   });
@@ -4873,7 +4873,7 @@ async function bringBack(versionId: string) {
   const v = list.find((x) => x.id === versionId);
   const vname = v?.name ?? (v ? whenAt(v.at) : "that version");
   const who = v?.authors.length ? `, saved by ${v.authors.join(", ")}` : "";
-  pick = { kind: "version", title: `Bring Back Tracks from “${vname}”`, sub: `${v ? whenAt(v.at) : ""}${who}. The rest of the song stays as it is now.`.replace(/^\. /, ""),
+  pick = { kind: "version", title: `Bring Back Tracks from “${vname}”`, sub: `${v ? whenAt(v.at) : ""}${who}. The rest of the project stays as it is now.`.replace(/^\. /, ""),
     rows: null, on: [], place: "time", busy: false, error: "" };
   pickSrc = null;
   ui.bump();
@@ -5035,7 +5035,7 @@ function duplicateSection(key: string) {
   const x = sectionTime(key);
   if (!x || !canEdit()) return;
   undo.step("Duplicate Section", () => model.copySongRange(x.s, x.e, x.e, x.m));
-  toast(`Duplicated “${x.m.name}”: the copy follows it and the rest of the song moved later. ${keyLabel("Mod+Z")} takes it out.`);
+  toast(`Duplicated “${x.m.name}”: the copy follows it and the rest of the project moved later. ${keyLabel("Mod+Z")} takes it out.`);
 }
 /** Moves a section's time to `to` (a section start or the song's end), on every track. One undo step. */
 function moveSectionTo(key: string, to: number) {
@@ -5054,7 +5054,7 @@ function copySectionTo(key: string, to: number) {
   const x = sectionTime(key);
   if (!x || !canEdit() || (to > x.s && to < x.e)) return;
   undo.step("Copy Section", () => model.copySongRange(x.s, x.e, to, x.m));
-  toast(`Copied “${x.m.name}” with every track's clips and automation; the rest of the song moved later. ${keyLabel("Mod+Z")} takes it out.`);
+  toast(`Copied “${x.m.name}” with every track's clips and automation; the rest of the project moved later. ${keyLabel("Mod+Z")} takes it out.`);
 }
 /** Move Section Earlier or Later: it swaps places with the section before or after it. */
 function moveSection(key: string, dir: -1 | 1) {
@@ -5070,7 +5070,7 @@ function deleteSectionTime(key: string) {
   const x = sectionTime(key);
   if (!x || !canEdit()) return;
   undo.step("Delete Section and Its Time", () => model.deleteSongRange(key, x.s, x.e));
-  toast(`Deleted “${x.m.name}” and its time: the rest of the song moved up. ${keyLabel("Mod+Z")} brings it back.`);
+  toast(`Deleted “${x.m.name}” and its time: the rest of the project moved up. ${keyLabel("Mod+Z")} brings it back.`);
 }
 // Names are edited in place on the timeline, never in a browser dialog.
 function renameSection(id: string) {
@@ -5408,7 +5408,7 @@ commands.push(
   { id: "wave-down", label: "Waveform Zoom Out", group: "View", keys: ["Mod+Alt+["], run: () => waveZoomBy(1 / 1.5), viewer: true },
   { id: "wave-reset", label: "Reset Waveform Zoom", group: "View", keys: [], run: () => waveZoomBy(0), enabled: () => waveZoom !== 1, viewer: true },
   { id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: isMac ? ["Ctl+E"] : [], run: zoomToggle, viewer: true },
-  { id: "fit", label: "Fit Song in Window", group: "View", keys: isMac ? ["Ctl+Mod+[", "W"] : ["W"], run: fitSong, viewer: true },
+  { id: "fit", label: "Fit Project in Window", group: "View", keys: isMac ? ["Ctl+Mod+[", "W"] : ["W"], run: fitSong, viewer: true },
   { id: "fit-tracks", label: "Fit Tracks in Window", group: "View", keys: ["H"], run: fitTracks, viewer: true },
   { id: "center-playhead", label: "Center Playhead", group: "View", keys: ["Alt+C"], run: centerPlayhead, viewer: true },
   { id: "picture-window", label: "Show or Hide Picture Window", group: "View", keys: ["Mod+9", "Alt+V"], run: () => picEdit.toggleWindow(), enabled: () => !!model.video(), viewer: true },
@@ -6401,7 +6401,7 @@ async function stampedPlaces(files: File[], tick: number, verb = "dropped"): Pro
   const n = known.length, them = n === 1 ? "It" : "They", files_ = n === 1 ? "The file is" : `${n} files are`;
   const note = inSong
     ? `${n === 1 ? "Placed the file" : `Placed ${n} files`} at ${n === 1 ? "its time stamp" : "their time stamps"}, from ${tc(first)}.`
-    : `${files_} stamped from ${tc(first)}, ${first < start ? "before" : "an hour or more after"} the song's start (${tc(start)}). ${them} keep${n === 1 ? "s its" : " their"} spacing from where you ${verb} ${n === 1 ? "it" : "them"}. To place ${n === 1 ? "it" : "them"} at ${n === 1 ? "its" : "their"} time, set Start Timecode in Project Settings to ${tc(Math.floor(first / 3600) * 3600)}, then choose Spot to Original Time Stamp.`;
+    : `${files_} stamped from ${tc(first)}, ${first < start ? "before" : "an hour or more after"} the project's start (${tc(start)}). ${them} keep${n === 1 ? "s its" : " their"} spacing from where you ${verb} ${n === 1 ? "it" : "them"}. To place ${n === 1 ? "it" : "them"} at ${n === 1 ? "its" : "their"} time, set Start Timecode in Project Settings to ${tc(Math.floor(first / 3600) * 3600)}, then choose Spot to Original Time Stamp.`;
   return { at, stamps, note };
 }
 /** The picture's guide track (pictureEdit addGuide): first in the song, unwarped, its clip on the picture's first frame. */
@@ -7127,7 +7127,7 @@ function spotToStamp() {
   }
   if (moves.length) select(model.placeClips(moves));
   const tc = framesToTc(Math.round(start * r.fps), r);
-  const why = [before && `${before === 1 ? "1 clip was" : `${before} clips were`} recorded before the song's start (${tc}): set an earlier Start Timecode in Project Settings`,
+  const why = [before && `${before === 1 ? "1 clip was" : `${before} clips were`} recorded before the project's start (${tc}): set an earlier Start Timecode in Project Settings`,
     none && `${none === 1 ? "1 clip has" : `${none} clips have`} no time stamp`].filter(Boolean).join("; ");
   const done = moves.length ? `Spotted ${moves.length === 1 ? "1 clip" : `${moves.length} clips`} to the time ${moves.length === 1 ? "it was" : "they were"} recorded.` : "";
   toast([done, why && `${why[0].toUpperCase()}${why.slice(1)}.`].filter(Boolean).join(" "));
@@ -7377,7 +7377,7 @@ const menuBar = (() => {
           cmdItem("import-tracks"),
           act("file:add-video", "Video…", () => { if (ed()) void picEdit.add(); }, { enabled: ed() && !hasVideo }),
         ]),
-        sub("file:picture", "Picture", picItems.length ? entries("file:picture", picItems) : [act("file:picture:none", "No Picture in This Song", () => {}, { enabled: false })]),
+        sub("file:picture", "Picture", picItems.length ? entries("file:picture", picItems) : [act("file:picture:none", "No Picture in This Project", () => {}, { enabled: false })]),
         "-",
         cmdItem("export"),
         act("file:share", "Share…", () => collab?.openShare(), { enabled: !!collab && !REVIEW }),
@@ -7683,7 +7683,7 @@ async function setPlaybackEngine(which: "browser" | "native") {
   try { localStorage.setItem(PLAYBACK_KEY, which); } catch { /* storage blocked: this visit only */ }
   ui.bump();
 }
-bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this song isn't" : `${hashes.length} files of this song aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);
+bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this project isn't" : `${hashes.length} files of this project aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);
 bridge.onNativeError = (text) => {
   toast(text);
   if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); ui.bump(); }

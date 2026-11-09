@@ -19,7 +19,7 @@ export function SignIn() {
   return (
     <section className="signin max-w-[360px] mx-auto mt-[10vh] flex flex-col gap-3 text-center">
       <h1 className="m-0 text-display font-medium">Make music together</h1>
-      <p className="m-0 text-text2">Sign in to open your projects. The first time, you start in a demo song of your own.</p>
+      <p className="m-0 text-text2">Sign in to open your projects. The first time, you start in a demo project of your own.</p>
       <Push large id="google" className="!bg-white !text-ink font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
       <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>

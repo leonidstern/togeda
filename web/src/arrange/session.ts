@@ -240,7 +240,7 @@ export class Session {
     for (const sec of m.sections()) {
       const s0 = sec.start, e0 = Math.min(sec.end, songEnd);
       if (e0 <= s0) continue;
-      const scene = this.addScene(sec.key === "all" ? "Song" : sec.name, this.list.length, false);
+      const scene = this.addScene(sec.key === "all" ? "Whole Project" : sec.name, this.list.length, false);
       made++;
       for (const t of m.tracks()) {
         // What plays on this track in the section: comp pieces for takes, else its clips.

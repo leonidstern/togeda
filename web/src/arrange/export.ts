@@ -373,7 +373,7 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   const length = m._daw_export_length(); // engine frames
   const rate = opts.rate ?? RATE;
   const frames = m._daw_export_out_frames(length, RATE, rate); // file frames
-  if (frames > 0xffffffff / 8) { m._daw_export_end(); feed?.free(); throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop."); }
+  if (frames > 0xffffffff / 8) { m._daw_export_end(); feed?.free(); throw new Error("The project is too long for one WAV file (4 GB). Export stems or a shorter loop."); }
   const share = printing ? 0.5 : 0; // of the progress bar, for the prints
   const printed = new Set<number>(feed ? feed.indices() : []);
 
@@ -506,7 +506,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   const range = rangeTicks(ctx, opts);
   const what = { loop: "the loop", selection: "the selected clips", bars: "typed in", song: "" }[opts.range];
   row("Start", range
-    ? `${rangeLabel(model, range)} of the song (${what}), from ${clock(model.ticksToFrames(range[0]) / RATE)}, for every file`
+    ? `${rangeLabel(model, range)} of the project (${what}), from ${clock(model.ticksToFrames(range[0]) / RATE)}, for every file`
     : "bar 1 (0:00.000) for every file");
   row("Length", `${clock(frames / rate)} (${frames} samples) for every file`);
   row("Tail", tail ? `${(tail / RATE).toFixed(1)} s after the end, where the printed plug-ins ring out, in every file` : "none: every file stops at the end");
