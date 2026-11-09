@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
+**Keep your hands on the keys.** Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
 list in the app, written for your computer. On Windows, read **Ctrl** for
 **Cmd** and **Alt** for **Option**. **Control** means the Control key on a Mac,
 which is its own key, as in Pro Tools.
@@ -12,11 +12,13 @@ browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
 ## Key sets: Pro Tools, Live, Logic, Cubase, Studio One or REAPER
 
-Coming from another DAW? Open the shortcut list (**Cmd+/**) and pick your DAW
-next to **Keys**. Togeda remembers the choice in your
-account, so it follows you to any browser. The tables further down are the
-Pro Tools keys; with Live or Logic keys these change and everything else
-stays the same (Cubase, Studio One and REAPER are listed after this table):
+**Bring your muscle memory.** Coming from another DAW? Open the shortcut
+list (**Cmd+/**) and pick your DAW next to **Keys**. Togeda remembers the
+choice in your account, so it follows you to any browser.
+
+The tables further down are the Pro Tools keys. With Live or Logic keys,
+these change and everything else stays the same. Cubase, Studio One and
+REAPER are listed after this table:
 
 | Action | Pro Tools keys | Live keys | Logic keys |
 |---|---|---|---|

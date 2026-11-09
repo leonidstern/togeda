@@ -45,12 +45,12 @@ follow, add one line here in the same PR.
   role) stay as they are.
 - **US spelling** everywhere: Color, Quantize, center, canceled.
 - Mac notation in docs and UI: Cmd, Option (not Alt), Shift, Control.
-- Guide and README tone (Leo 2026-11-09, "do simple texts", then "in tone
-  of marketing websites"): the guide's front page, the README and each
-  chapter's opening read like ableton.com and avid.com: a short bold headline
-  ("Bring the plug-ins you already own."), "you", what it does for you, short
-  sentences. The steps below stay plain like their manuals: "To …:" and
-  numbered steps.
+- Guide and README tone (Leo 2026-11-09, "in tone of marketing websites",
+  then "do all docs like this"): read like ableton.com and avid.com. Every
+  chapter and every section opens with a short bold headline ("Bring the
+  plug-ins you already own.", "Seamless edits."), then "you", what it does
+  for you, short sentences. Steps stay plain like their manuals: "To …:" and
+  numbered steps. New guide text follows the same pattern.
 - Pro Tools wording first when naming editing features (Render with
   Plug-in…, Clip FX, Delete Time, Commit Track), Live wording for Session
   View and racks. A track's routing is **Output** and **Input** (Pro Tools'

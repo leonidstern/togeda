@@ -7,29 +7,37 @@ and watch LUFS and true peak.
 
 ## Mixer
 
-The mixer is in **Session View** (press **Cmd+=**, the Mix window key in Pro Tools, **Tab** with Live keys or **X** with Logic keys), under the clip columns, as in
-Ableton Live. Each strip has the Out pop-up, a knob for each send, the peak
-level, volume, pan, fader and meter, the track number (turns the track on and
-off) and **S** for solo. Drag the line above the mixer to resize it; when it
-is short it folds into compact boxes. In Arrangement View each track header
-has the same number, **S**, volume and pan boxes, and lists the track's
-plug-ins under its name ([Inserts](05-arrangement.md#inserts)).
+**A full mixer, under your clips.** The mixer is in **Session View**, under
+the clip columns, as in Ableton Live. Press **Cmd+=**, the Mix window key in
+Pro Tools, or **Tab** with Live keys, or **X** with Logic keys.
 
-Every knob, fader and number box works the same way: drag up or down
-(**Shift** or **Cmd** for fine steps), or turn the scroll wheel over it (a scroll that
-starts elsewhere, or goes sideways, scrolls past it). Double-click it
-or **Option**-click it to reset (0 dB, center, or a send off). Click a number
-box to type a value. **Esc** during a drag puts the value back. A drag, a run
-of wheel turns, or a turn in a plug-in's own window is one undo step.
+Each strip has the Out pop-up, a knob for each send, the peak level, volume,
+pan, fader and meter, the track number (turns the track on and off) and
+**S** for solo. Drag the line above the mixer to resize it. When it's short,
+it folds into compact boxes. In Arrangement View, each track header has the
+same number, **S**, volume and pan boxes, and lists the track's plug-ins
+under its name. See [Inserts](05-arrangement.md#inserts).
+
+**Every control works the same way.**
+
+- Drag up or down. Hold **Shift** or **Cmd** for fine steps.
+- Scroll over it. A scroll that starts elsewhere, or goes sideways, scrolls
+  past it.
+- Double-click or **Option**-click it to reset: 0 dB, center, or a send off.
+- Click a number box to type a value.
+- **Esc** during a drag puts the value back.
+
+A drag, a run of wheel turns, or a turn in a plug-in's own window is one
+undo step.
 
 ![Mixer](images/mixer.png)
 
 ### Several tracks at once
 
-**Cmd**-click track headers (or the track names above the Session View
-columns) to select several tracks, or **Shift**-click to select every track
-from the last one you clicked. Then a change on any of them goes to all of
-them, as in Logic:
+**Change ten tracks as easily as one.** **Cmd**-click track headers, or the
+track names above the Session View columns, to select several tracks.
+**Shift**-click selects every track from the last one you clicked. Then a
+change on any of them goes to all of them, as in Logic:
 
 - **Out**: every selected track plays into the same track or return. A track
   that would make a feedback loop keeps its Out, and a message says so.
@@ -44,25 +52,26 @@ Track View shows the track you clicked last.
 
 ## Checking the mix on Main
 
-**Main** is where every track ends up: the last row in Arrangement View
-(it stays at the bottom of the view when there are more tracks than fit) and
-the last strip in Session View. Its header is laid out like a track's: Mono
-and Bypass on the right with the volume under them, and Main's plug-ins under
-its name. Next to its volume:
+**Check your mix before it leaves.** **Main** is where every track ends up:
+the last row in Arrangement View, and the last strip in Session View. With
+more tracks than fit, it stays at the bottom of the view. Its header is laid
+out like a track's, with Mono and Bypass on the right, the volume under them,
+and Main's plug-ins under its name. Next to its volume:
 
 - **Mono** folds the mix to mono, to hear what cancels or gets lost on a
   phone or a club system.
 - **Bypass** turns off every plug-in in the project, so you can hear the mix
   before and after them.
-- The **loudness** readout, next to the name in Arrangement View, shows
-  while playing the integrated loudness since you pressed Play in LUFS and
-  the highest true peak (**TP**) in dB. Session View's Main strip also shows
-  the last 3 seconds (**short**). TP turns red above −1 dB. Click the readout
-  to reset integrated and TP.
-- **Measure Loudness…** (right-click a range, or empty space) measures
-  without playing: it makes the mix of the range, or of the selected clips,
-  the loop or the whole project, as an export would, and shows its integrated
-  loudness, true peak, loudness range and sample peak. It changes nothing.
+- The **loudness** readout, next to the name in Arrangement View, shows the
+  integrated loudness since you pressed Play, in LUFS, and the highest true
+  peak (**TP**) in dB. Session View's Main strip also shows the last 3
+  seconds (**short**). TP turns red above −1 dB. Click the readout to reset
+  it.
+- **Measure Loudness…**, in the right-click menu of a range or empty space,
+  measures without playing. It makes the mix of the range, the selected
+  clips, the loop or the whole project, as an export would. Then it shows
+  the integrated loudness, true peak, loudness range and sample peak. It
+  changes nothing.
 
   ![Measure Loudness](images/measure-loudness.png)
 
@@ -73,23 +82,25 @@ them, and exports ignore them.
 
 ## Automation
 
-Automation changes a track's volume or pan, or Main's volume, over time.
-Press **A**, or click **Automation** above the track headers, to draw each
-track's automation line over its own clips, and Main's on Main, as in Live
-and Logic. No track changes height and nothing moves. The first pop-up under
-the track's name picks **Volume** or **Pan**. Right-click the line and pick
-**Show Pan in Own Lane** (or Volume) to see both at once: that lane opens
-under the track, and **Hide This Lane** in its own right-click menu closes it
-again (its points stay).
+**Make your mix move.** Automation changes a track's volume or pan, or
+Main's volume, over time. Press **A**, or click **Automation** above the
+track headers. Each track's automation line shows over its own clips, and
+Main's on Main, as in Live and Logic. No track changes height and nothing
+moves.
+
+The first pop-up under the track's name picks **Volume** or **Pan**. To see
+both at once, right-click the line and pick **Show Pan in Own Lane** (or
+Volume). That lane opens under the track. **Hide This Lane**, in its own
+right-click menu, closes it again, and its points stay.
 
 On the track, a clip's name bar still moves and trims the clip; the rest of
 the track edits the line.
 
 - **Click the line** to add a point there. **Drag the line** between two
-  points to move that stretch up or down; both points keep their time. The
+  points to move that stretch up or down. Both points keep their time. The
   line brightens under the pointer when a click would grab it.
-- **Option-drag** (the pointer becomes a crosshair) to draw the line
-  freehand, as with Pro Tools' Pencil. What you draw replaces the line under
+- **Option-drag** to draw the line freehand, as with Pro Tools' Pencil. The
+  pointer becomes a crosshair. What you draw replaces the line under
   it, and the line before and after stays as it was. Togeda keeps only the
   points the shape needs, and one **Cmd+Z** takes the whole stroke back.
 - **Drag a point** to move it. Hold **Shift** or **Cmd** for fine moves. The
@@ -100,33 +111,32 @@ the track edits the line.
 - **Double-click** a point, or **Option-click** it, to remove it.
 - **Drag across empty space** to select a time range. **Delete** removes the
   points in it. Inside the range, drag sideways to move its points, or up and
-  down to raise or lower the whole stretch: points at the range's edges keep
+  down to raise or lower the whole stretch. Points at the range's edges keep
   the line outside it where it was. Drag the range's left or right edge to
   change just that end.
-- **Write Current Volume to Selection** (right-click the line) puts the value
-  you hear now flat across the range, as in Pro Tools.
-- **Click a point** (Shift-click for more) and the Clip View shows its
-  **Time** and **Value**, to type them. With several points, a new time moves
-  them all and keeps their spacing; a new value sets them all.
+- **Write Current Volume to Selection**, in the line's right-click menu, puts
+  the value you hear now flat across the range, as in Pro Tools.
+- **Click a point**, or Shift-click for more, and the Clip View shows its
+  **Time** and **Value** to type. With several points, a new time moves them
+  all and keeps their spacing, and a new value sets them all.
 - **Hold** keeps a point's value until the next point, then the line jumps
   there, as a step. Turn it on in the Clip View or with **Hold Until Next
   Point** in the lane's right-click menu.
-- **Automation Follows Edit** (**Edit** › **Automation** in the menu bar, or
-  **More** › **Edit** in a browser), as in Pro Tools:
-  when it's on, moving or copying clips, by dragging or nudging, takes the
-  volume and pan automation under them along, to their new time and track.
-  **Cmd+D** on a selected range copies the range's automation with it. It's
-  off at first, so automation stays on the timeline when clips move. It
-  is your own setting and Togeda remembers it.
+- **Automation Follows Edit**, in **Edit** › **Automation**, works as in Pro
+  Tools. When it's on, moving or copying clips takes the volume and pan
+  automation under them along, to their new time and track. **Cmd+D** on a
+  selected range copies the range's automation with it. It's off at first,
+  so automation stays on the timeline when clips move. It's your own
+  setting, and Togeda remembers it.
 
 ![A point's Time, Value and Hold in the Clip View](images/automation-point.png)
 
-The second pop-up is the track's automation mode:
+**Ride the faders.** The second pop-up is the track's automation mode:
 
 - **Read** plays the lane. Moving the volume or pan while it plays is heard
   only until you let go.
 - **Touch** and **Latch** record what you move while playing. Touch returns to
-  the old line when you let go; Latch keeps your last value until you press
+  the old line when you let go. Latch keeps your last value until you press
   Stop.
 - **Off** stops the lane, for everyone, and the track plays at its volume and
   pan again.
@@ -135,7 +145,7 @@ Touch and Latch write where you hear the music, after your speakers' delay.
 If someone else draws points in the same stretch while you record a pass,
 your pass wins there.
 
-Touch and Latch are yours alone; others see the points you write. While a
+Touch and Latch are yours alone. Others see the points you write. While a
 lane plays, the track's volume and pan boxes follow it in blue.
 
 The mix and **As Heard** stems include automation. **For Mixing** stems leave
@@ -146,43 +156,43 @@ keep volume, pan, Main and plug-in parameter lanes.
 
 ## Sends and returns
 
-**+ Return** after the last column in Session View, or **Cmd+Option+R**, adds a
-return track (up to four, A to D). Each track then has a send knob for each
-return; the letter under a knob switches that send pre-fader (lit) or
-post-fader. Put a reverb or delay on the return through [Togeda
+**One reverb for the whole band.** **+ Return** after the last column in
+Session View, or **Cmd+Option+R**, adds a return track, up to four (A to D).
+Each track then has a send knob for each return. The letter under a knob
+switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [Togeda
 Bridge](03-togeda-bridge.md). New projects start with no returns.
 
 ## Routing
 
-The **Out** pop-up at the top of a mixer strip sends a track to another track
+**Send any track anywhere.** The **Out** pop-up at the top of a mixer strip sends a track to another track
 or a return instead of Main, for example to put several tracks through one
 plug-in. Solo keeps the path open, as in Ableton Live.
 
 ## Group tracks
 
-A group track sums the tracks inside it, like a summing stack in Logic or a
+**Bus a section with one keystroke.** A group track sums the tracks inside it, like a summing stack in Logic or a
 group track in Live: one fader, pan, plug-ins and sends for all of them.
 
 - Select the tracks (**Cmd**-click their headers) and press **Cmd+G**, or
-  right-click one of them and pick **Group 3 Tracks** (with three selected).
+  right-click one of them and pick **Group 3 Tracks**, with three selected.
   The group takes the place of the first track, in its color, with the tracks
   inside it in order.
-- The tracks inside play into the group, so their Out shows no line; give one
+- The tracks inside play into the group, so their Out shows no line. Give one
   an Out of its own to send it somewhere else. The group plays to Main, or
   wherever its own Out says. Groups can hold groups.
-- Click the arrow by the group's name to close it: its tracks are hidden, in
+- Click the arrow by the group's name to close it. Its tracks are hidden, in
   Session View too, and their clips show dimmed on the group's lane. Click it
-  again to open it. Closing is yours alone; others keep their own view.
+  again to open it. Closing is yours alone. Others keep their own view.
 - Drag a track between the tracks of an open group to put it in, or out of
-  the group to take it out (or pick **Move Out of Group** in its menu).
+  the group to take it out. **Move Out of Group** in its menu does the same.
 - A group holds no clips of its own. Soloing a track keeps its group playing.
-- **Cmd+Shift+G** (or **Ungroup Tracks** in its menu) puts the tracks back
+- **Cmd+Shift+G**, or **Ungroup Tracks** in its menu, puts the tracks back
   where the group was and removes the group. **Delete Group and Its Tracks**
-  deletes all of them; **Cmd+Z** brings them back.
+  deletes all of them. **Cmd+Z** brings them back.
 
 In **Track View**, Cmd+G still groups the selected plug-ins into a rack.
 
-DAWproject files keep groups both ways: a group from Bitwig, Cubase or Studio
+DAWproject files keep groups both ways. A group from Bitwig, Cubase or Studio
 One comes in as a group with its tracks inside.
 
 ![A group track, open](images/group-tracks.png)
@@ -191,16 +201,17 @@ One comes in as a group with its tracks inside.
 
 ## Mix groups and VCAs
 
-A **mix group** links tracks without summing them, like a mix group in Pro
-Tools: while it's on, moving the volume of one moves the others by as much,
-mute and solo go to all of them, and clicking one selects them all. Pan and
+**Move a whole section together.** A **mix group** links tracks without
+summing them, like a mix group in Pro Tools. While it's on, moving the
+volume of one moves the others by as much, mute and solo go to all of them,
+and clicking one selects them all. Pan and
 Out stay each track's own.
 
 - Select the tracks, right-click one and pick **Mix Group > New Mix Group from
   3 Tracks**. A line under each track's plug-ins says **Mix group: Mix 1**.
-- The same menu adds a track to a group or takes it out (with several tracks
-  selected, all of them), turns the group off and on (the line then says
-  **(off)**), or deletes the group. Deleting it keeps the tracks.
+- The same menu adds a track to a group or takes it out, or all of them with
+  several selected. It also turns the group off and on, and the line
+  then says **(off)**. Deleting the group keeps the tracks.
 
 A **VCA** is a fader with no audio, like a VCA Master in Pro Tools or a VCA in
 Logic. It turns the tracks that follow it up or down by as much as it moves,
@@ -210,10 +221,10 @@ balance.
 - Select the tracks, right-click one and pick **VCA > New VCA for 3 Tracks**.
   The VCA comes after the last of them, and their line says **VCA: VCA 1**.
   The same menu makes another track follow a VCA, or stop following it.
-- A VCA has volume, mute and solo, and a volume automation lane; muting or
+- A VCA has volume, mute and solo, and a volume automation lane. Muting or
   soloing it mutes or solos its tracks. It has no clips, Out, sends, pan or
   plug-ins, and it can't be inside a group track.
-- **As Heard** stems and the mix include it; **For Mixing** stems leave it
+- **As Heard** stems and the mix include it. **For Mixing** stems leave it
   out, as they leave out faders.
 
 Mix groups and VCAs are saved in the project, so everyone works with the same
@@ -225,10 +236,11 @@ ones.
 
 ## Plug-ins and racks
 
-Select a track and choose **Track** at the top left of the Detail View for
-**Track View** (or **Show in Track View** in the header's right-click menu): its plug-ins as
-cards with knobs, left to right. The track's header lists the same plug-ins
-by name ([Inserts](05-arrangement.md#inserts)).
+**Your chain, front and center.** Select a track and choose **Track** at the
+top left of the Detail View, or **Show in Track View** in the header's
+right-click menu. **Track View** shows its plug-ins as cards with knobs, left
+to right. The track's header lists the same plug-ins by name. See
+[Inserts](05-arrangement.md#inserts).
 
 ![Track View with a rack](images/rack.png)
 
@@ -236,11 +248,11 @@ by name ([Inserts](05-arrangement.md#inserts)).
   Plug-in** card. Drag a card to reorder.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
-- The power button turns a plug-in off; the swap button replaces it with
+- The power button turns a plug-in off. The swap button replaces it with
   another plug-in in the same place.
 - While playing, each card shows its CPU, and the line above the cards shows
   the track's total plug-in CPU and latency. A card that says **Asleep:
-  silent** is resting on silence (see Audio settings below).
+  silent** is resting on silence. See [Audio settings](#audio-settings).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
   **fold** it to a narrow strip with its name and preset written up the side,
   as in Live. Double-click the strip, or click its arrow, to open it again.
@@ -251,15 +263,15 @@ by name ([Inserts](05-arrangement.md#inserts)).
 
 ### Racks
 
-A rack looks like Live's: the title bar with its name and
+**Eight macros, endless sounds.** A rack looks like Live's: the title bar with its name and
 [preset](#presets), and a column of buttons down its left edge.
 
-- **Macros** shows the rack's macros in one column: only the ones in use.
+- **Macros** shows the rack's macros in one column, only the ones in use.
   **+ Macro** adds the next one, up to eight. Double-click a macro's name to
   rename it.
 - **Map** (while the macros show) links controls to a macro: pick the macro,
   then click any plug-in knob in the rack or move a control in its Plug-in
-  Window. One macro can turn several controls at once; click a mapped knob
+  Window. One macro can turn several controls at once. Click a mapped knob
   again to unmap it. **Rand** sets the mapped macros at random.
 - **Devices** shows or hides the rack's plug-ins.
 - Hide both, click the arrow by the rack's name, or double-click its title
@@ -270,21 +282,22 @@ A rack looks like Live's: the title bar with its name and
 
 ### Presets
 
-Save a rack or a single plug-in with its settings as a **preset**, and load it
+**Your best sounds, in every project.** Save a rack or a single plug-in with its settings as a **preset**, and load it
 on any track in any of your projects, as in Pro Tools and Logic. Presets are
 saved to your account, so they follow you to any computer.
 
 ![A rack's preset in its title bar](images/presets-line.png)
 
-A rack's preset sits in its title bar, after the name (under it when the rack
-is narrow):
+A rack's preset sits in its title bar, after the name, or under it when the
+rack is narrow:
 
-- **‹** and **›** step through your rack presets; the name opens the preset
+- **‹** and **›** step through your rack presets. The name opens the preset
   menu.
 - **Compare** lights once you change anything after loading or saving. Click
   it to hear the preset as it was, and again to go back to your changes.
-- The arrow at the right saves it: name it, pick any collections (click a
-  color to put it in, click again to take it out), then **Save Preset**.
+- The arrow at the right saves it. Name it, pick any collections (click a
+  color to put it in, and again to take it out), then choose **Save
+  Preset**.
   Saving under a name you already have replaces that preset. A saved rack takes
   the preset's name.
 
@@ -307,24 +320,25 @@ settings the same way.
   top, and a plug-in with presets opens to show them under it. Drag one onto a
   track, into Track View or onto the inserts, or double-click it to add it to
   the selected track. Right-click one to put it in a collection, rename or
-  delete it; keys **1** to **5** and **0** work as for plug-ins.
+  delete it. Keys **1** to **5** and **0** work as for plug-ins.
 - An insert's right-click menu has **Load Preset** and **Save Preset…** too,
   as the card's **···** does.
 - Loading a preset copies it into the project, so everyone in the project
   hears it, with or without your presets. Deleting a preset leaves tracks
   that use it as they are.
 - Drag a rack or plug-in from one track's inserts or Track View to another's
-  to move it; hold **Option** to copy it.
+  to move it. Hold **Option** to copy it.
 
 ![Rack presets in the browser](images/presets-browser.png)
 
-Select the **Main** track (the last header) for its Track View: plug-ins
+Select the **Main** track, the last header, for its Track View. Plug-ins
 there, such as a compressor or limiter, work on the whole mix. Exports print
-them into the mix (see [Export](09-export.md)).
+them into the mix. See [Export](09-export.md).
 
 ### Commit Track
 
-**Commit Track** in a track's right-click menu prints the track through its
+**Share the sound, not the plug-ins.** **Commit Track** in a track's
+right-click menu prints the track through its
 plug-ins to a new audio track right under it, called "*name* Committed", as
 in Pro Tools. Use it to share a sound with collaborators who don't have the
 same plug-ins, or to save CPU.
@@ -336,7 +350,7 @@ same plug-ins, or to save CPU.
 - The original stays, muted and with its plug-ins off, so you can go back.
 - **Cmd+Z** undoes the whole Commit in one step.
 - It needs Togeda Bridge connected. A track that other tracks play into
-  (through their Output) can't be committed; commit those tracks first.
+  through their Output can't be committed. Commit those tracks first.
 - Commit Track and Export take turns: while one runs, the other asks you to
   try again when it's done. Reload asks first while a Commit runs.
 - If someone edits the track while it commits, the Commit stops and asks you
@@ -344,21 +358,23 @@ same plug-ins, or to save CPU.
 
 ### Render a plug-in onto a clip
 
-**Render with Plug-in…** in a clip's right-click menu, under **Process** (or **Option+Shift+P**; **Option+R** with the other key sets)
-opens the plug-in list in the **Clip FX** column of the Clip View, as
-AudioSuite in Pro Tools: a plug-in is rendered onto the clip's audio, so
-everyone hears it, with or without the plug-in or Togeda Bridge. Use it for
-dialogue cleanup (a de-noiser or de-esser) or any plug-in you want printed
-onto one clip and not the whole track.
+**Print a plug-in onto one clip.** **Render with Plug-in…**, under
+**Process** in a clip's right-click menu, works like AudioSuite in Pro
+Tools. Press **Option+Shift+P**, or **Option+R** with the other key sets. It
+opens the plug-in list in the **Clip FX** column of the Clip View. The
+plug-in is rendered onto the clip's audio, so everyone hears it, with or
+without the plug-in or Togeda Bridge. Use it for dialogue cleanup, such as
+a de-noiser or de-esser, or any plug-in you want on one clip and not the
+whole track.
 
 ![The Clip FX column in the Clip View](images/process-clip.png)
 
-At the top, **Version** shows what the clip plays now; Preview and Render
+At the top, **Version** shows what the clip plays now. Preview and Render
 start from it. Below the line:
 
 1. Pick a plug-in. **Plug-in Window** opens it to set it up.
-2. **Preview** (lit yellow while on) loops the clip through it while you
-   change its settings; only you hear it. It plays again a moment after each
+2. **Preview**, lit yellow while on, loops the clip through it while you
+   change its settings. Only you hear it. It plays again a moment after each
    change. With a time selection inside the clip, it loops only that part.
    A yellow line moves over the clip where the preview plays, and your
    playhead stays where it was. Play, Space or Stop end the preview, as in
@@ -371,33 +387,34 @@ render will drop later versions.
 
 - Rendering includes **Handles 2 s** before and after the clip, so you can
   still trim and fade it. At the end of the recording, a reverb or delay
-  rings out past it until it falls silent (up to 10 s), and you can drag the
+  rings out past it until it falls silent, up to 10 s. You can drag the
   clip's end out over that tail. **End** in the clip's panel says so when it
   stops at the end of the audio. To make a clip longer than that, pick **Original**
   in the **Version** menu, trim it, then pick version 1 and **Edit
-  Settings…**: the versions render again for its new length.
+  Settings…**. The versions render again for its new length.
 - Clips split or copied from one recording share their versions. Render
-  works on **All Copies** or **This Clip** (which then gets its own versions).
+  works on **All Copies**, or on **This Clip**, which then gets its own
+  versions.
 - The **Version** menu lists the Original and each render with who made it
   and when. Picking one plays it at once, for everyone. **Edit Settings…**
-  opens the version's plug-in with its saved settings; **Render** renders it
+  opens the version's plug-in with its saved settings. **Render** renders it
   and the versions after it again. **Delete** takes the version out and
   renders the ones after it again. Editing a version needs its plug-in in
   your Togeda Bridge.
-- Rendering on an earlier version deletes the versions after it; **Delete
+- Rendering on an earlier version deletes the versions after it. **Delete
   Unused** does that on purpose. **Cmd+Z** undoes each Render, version
   switch, Edit Settings or Delete in one step, and the original is always
   kept.
 - Exports, stems and Commit Track use the version playing.
-- Tools that only work in a DAW's offline or ARA mode (VocALign, Revoice Pro,
-  CEDAR Retouch) and plug-ins that only come as AAX can't be used: a clip
+- Tools that only work in a DAW's offline or ARA mode, such as VocALign,
+  Revoice Pro or CEDAR Retouch, and AAX-only plug-ins can't be used. A clip
   plug-in runs the way it plays live.
 
 ### Pictures and meters
 
-Many plug-ins get a picture of what they do above their four main knobs:
+**See what your plug-ins do.** Many plug-ins get a picture of what they do above their four main knobs:
 
-- **EQ**: its curve; click a dot to pick a band. An EQ whose settings don't
+- **EQ**: its curve. Click a dot to pick a band. An EQ whose settings don't
   say its bands gets a curve **measured** from the sound going in and out
   while it plays.
 - **Compressor or gate**: its curve.
@@ -421,7 +438,7 @@ To choose for yourself, pick **Configure…** in a card's **…** menu:
   the kinds above. If the plug-in's controls don't fit the kind you pick, the
   card says so and shows knobs only.
 - **Knobs**: tick up to eight controls to show, in the order you tick them.
-- **Automatic** goes back to Togeda's picture and knobs; **Done** closes it.
+- **Automatic** goes back to Togeda's picture and knobs. **Done** closes it.
 
 Your choice is saved in the project, so everyone sees the same card.
 
@@ -429,7 +446,8 @@ Your choice is saved in the project, so everyone sees the same card.
 
 ![Device pictures](images/device-pictures.png)
 
-While a plug-in runs in your Bridge and its card is on screen:
+**Meters that move with the music.** While a plug-in runs in your Bridge and
+its card is on screen:
 
 - Two thin bars at the card's right edge show the level going in and coming
   out.
@@ -441,25 +459,26 @@ While a plug-in runs in your Bridge and its card is on screen:
   much louder or quieter it comes out.
 - A chorus's or tremolo's dot runs along its LFO.
 - A stereo width device's needle shows how the output's left and right
-  relate: far left is mono, toward the right is wider. Past the top it turns
-  orange: left and right start to cancel, which sounds thin in mono.
+  relate. Far left is mono, and toward the right is wider. Past the top it
+  turns orange: left and right start to cancel, which sounds thin in mono.
 - A de-noiser shows what comes out, with what it took out shaded in orange
   above it, and how many dB it removes at most.
 - A de-esser shows how much it squashes its band now (**GR ≈** when worked
   out from the sound going in and out).
 - A compressor shows how much it squashes in an orange bar hanging from the
-  top. **GR** is the plug-in's own figure; **GR ≈** is worked out from the
+  top. **GR** is the plug-in's own figure. **GR ≈** is worked out from the
   levels in and out, for plug-ins that don't report it.
 
 ![Device meters while playing](images/device-meters.png)
 
-Plug-ins need Togeda Bridge on each listener's computer; without it, a track
+Plug-ins need Togeda Bridge on each listener's computer. Without it, a track
 plays dry.
 
 ## Audio settings
 
-**Audio** in the info bar (the gauge; point at it to see your latency) opens the Audio menu: output latency
-(**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
+**Low latency, no surprises.** **Audio** in the info bar, the gauge, opens
+the Audio menu: output latency (**Low** or **Safe**), dropouts and your
+device's sample rate. Point at it to see your latency. Togeda moves to
 Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
 Audio menu then says when it did. Dropouts while nothing plays don't count.
 
@@ -467,47 +486,57 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 
 ### Playback Engine (Togeda app on a Mac)
 
-In the Togeda app's window the Audio menu has **Playback Engine**, as in Pro
-Tools: **Browser** (the default) plays the project in the window's web engine;
-**Native** plays it in the Togeda app itself, straight to your Mac's sound
-output. Togeda remembers your choice for the next time.
+**Play straight through Core Audio.** In the Togeda app, the Audio menu has
+**Playback Engine**, as in Pro Tools:
 
-Native plays the audio in the project's folder (~/Music/Togeda/(project name)/Audio
-Files). A file Togeda hasn't copied there yet plays silent, and Togeda says so;
-it's there within a minute. Plug-ins run in the Togeda app too, lined up
-exactly as in Browser, and their windows and knobs work as always; Main's
-loudness meter and Mono work too. Warped clips and Session View clips play
-in Native as well: the app makes each warped clip's audio itself, and a clip
-you have just changed plays at once, stretched live while its new audio is
-made, as in Browser.
-Long files play from disk in Native too: the app keeps a decoded copy of each
-in its own folder (at most 4 GB; the copies used longest ago go first) and
-reads a few seconds ahead of the playhead. The picture's guide audio
-plays in Native like any other track. Recording
-needs Browser for now.
+- **Browser**, the default, plays the project in the window's web engine.
+- **Native** plays it in the Togeda app itself, straight to your Mac's sound
+  output.
+
+Togeda remembers your choice.
+
+Native plays the audio in the project's folder, ~/Music/Togeda/(project
+name)/Audio Files. A file Togeda hasn't copied there yet plays silent, and
+Togeda says so. It's there within a minute.
+
+- Plug-ins run in the Togeda app too, lined up exactly as in Browser, and
+  their windows and knobs work as always.
+- Main's loudness meter and Mono work too.
+- Warped clips and Session View clips play as well. The app makes each
+  warped clip's audio itself. A clip you just changed plays at once,
+  stretched live while its new audio is made.
+- Long files play from disk. The app keeps a decoded copy of each in its own
+  folder, at most 4 GB, and the copies used longest ago go first. It reads a
+  few seconds ahead of the playhead.
+- The picture's guide audio plays like any other track.
+- Recording needs Browser for now.
 
 ### Long files play from disk
 
-A file longer than 30 seconds plays from its copy in your browser's storage,
-as Pro Tools plays from disk: Togeda reads the next few seconds ahead of the
-playhead instead of holding the whole file in memory, so an hour-long
-dialog take or a film's full mix plays as easily as a short loop. Play
-starts at once, because the start of what plays from the playhead is read
-while you are stopped. A jump while playing waits a moment for the new
-place to be read, as Play does, and what was playing goes on until then.
-With many files at once (over about 64) Togeda reads less far ahead, so
-they all fit. **From disk** in the Audio menu says how many files play this
+**Hour-long takes play as easily as loops.** A file longer than 30 seconds
+plays from its copy in your browser's storage, as Pro Tools plays from disk.
+Togeda reads the next few seconds ahead of the playhead instead of holding
+the whole file in memory.
+
+- Play starts at once, because what plays from the playhead is read while
+  you're stopped.
+- A jump while playing waits a moment for the new place to be read, as Play
+  does. What was playing goes on until then.
+- With many files at once, over about 64, Togeda reads less far ahead, so
+  they all fit.
+
+ **From disk** in the Audio menu says how many files play this
 way and how fast they are read.
 
-Warped clips and Session View clips stay in memory: they can jump anywhere
-in a file at any time. Add `?stream=0` to the page address to keep every
-file in memory (for a test).
+Warped clips and Session View clips stay in memory, because they can jump
+anywhere in a file at any time. To keep every file in memory for a test, add
+`?stream=0` to the page address.
 
 ![Audio menu with long files playing from disk](images/audio-menu-disk.png)
 
 ### Dropouts
 
-Every dropout you hear while playing gets a **yellow mark** in the ruler's
+**Find out why it clicked.** Every dropout you hear while playing gets a **yellow mark** in the ruler's
 play strip and a line in the Audio menu that says where and why, as Ardour
 marks xruns:
 
@@ -523,19 +552,19 @@ marks xruns:
 
 Click a line to move the playhead there and play the spot again. Dropouts
 close together count as one line. **Clear** empties the list and the marks.
-They stay in your tab only, not in the project.
+They stay in your tab, not in the project.
 
 ### Plug-ins
 
-With Togeda Bridge running, the Audio menu also lists the **heaviest
-plug-ins** while playing, as a share of one core (like Ableton's Performance
-Impact). Click one to open its track in Track View.
+**See what's using your CPU.** With Togeda Bridge running, the Audio menu
+also lists the **heaviest plug-ins** while playing, as a share of one core,
+like Ableton's Performance Impact. Click one to open its track in Track View.
 
 - **Sleep silent plug-ins** (on): a plug-in with a second of silence going in
   and coming out rests until sound comes, as with Pro Tools' Dynamic Plug-in
   Processing. A reverb or delay stays awake until its tail dies away. Turn
   it off if a plug-in makes sound on its own, like noise or tape hiss.
-- **Plug-ins off for this project (safe mode)** opens the project without loading
-  its plug-ins. If Togeda Bridge closes twice in a row while loading a project's
-  plug-ins, Togeda turns this on by itself and a bar names the plug-in that
-  was loading: choose **Keep Off** or **Load Plug-ins**.
+- **Plug-ins off for this project (safe mode)** opens the project without
+  loading its plug-ins. If Togeda Bridge closes twice in a row while loading a
+  project's plug-ins, Togeda turns this on by itself, and a bar names the
+  plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.

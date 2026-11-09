@@ -13,6 +13,8 @@ project.
 
 ## Get Togeda
 
+**Up and running in a minute.**
+
 **On a Mac:**
 
 1. Download [Togeda for Mac](https://bridge.togeda.app/Togeda-Bridge-macos.zip).
@@ -29,7 +31,7 @@ Windows, [Togeda Bridge](03-togeda-bridge.md) runs your plug-ins.
 
 ## On your computer first, online when you share
 
-A project you make in the Togeda app stays on your Mac. In **Projects**, its
+**Your music stays yours until you share it.** A project you make in the Togeda app stays on your Mac. In **Projects**, its
 name says **Only on this computer**. Nothing about it goes to Togeda's
 servers: not the audio, the comments or the versions. Versions, Trash and
 presets work offline.
@@ -52,7 +54,7 @@ In a browser at studio.togeda.app, every project is online from the start.
 
 ## Sign in
 
-In the Togeda app, you sign in only to share a project, or to see projects
+**No account needed to start.** In the Togeda app, you sign in only to share a project, or to see projects
 others share with you. **Share** shows Apple's sign-in sheet. The app stays
 signed in.
 
@@ -79,8 +81,8 @@ The first time you sign in in a browser, Togeda opens a project called
 
 ## Your projects
 
-Your projects are in **Projects**, at the top of the browser on the left.
-It has three lists: **My Projects**, **Shared with Me** and **Trash**.
+**All your projects, one click away.** They're in **Projects**, at the top of the browser on the left.
+Projects has three lists: **My Projects**, **Shared with Me** and **Trash**.
 
 Under each name, a project says when it was last edited. In the Togeda app,
 a project that is only on your Mac says **Only on this computer**. Projects
@@ -109,7 +111,7 @@ shared with you show once you sign in.
 
 ## The project window
 
-The project window has five parts.
+**Everything in one window.** The project window has five parts.
 
 - **Toolbar** (top):
   - On the left: the project name, **Snap** and **Nudge**.
@@ -150,7 +152,7 @@ When you reload, Togeda brings back the same view, zoom and scroll.
 
 ### Send feedback
 
-While Togeda is in beta, the bug icon at the right of the info bar opens
+**Tell us what you think.** While Togeda is in beta, the bug icon at the right of the info bar opens
 **Send Feedback**. Tell us what should work better, or which features you'd
 like, and choose **Send**. Your name and email go with it, so we can write
 back.
@@ -182,7 +184,7 @@ A voice note can go on its own, without typed words.
 
 ## When Togeda updates
 
-When a new version of Togeda is out, a bar under the toolbar says **New
+**Always up to date, never in your way.** When a new version of Togeda is out, a bar under the toolbar says **New
 version is ready**. Choose **Reload** when it suits you. The project opens
 again where you were, with all your changes.
 
@@ -197,7 +199,7 @@ are sent after the reload.
 
 ## Add audio
 
-There are four ways to add audio:
+**Bring in your sounds.** There are four ways to add audio:
 
 - Drag audio files from the desktop onto a track, or onto empty space below
   the tracks. Togeda reads WAV, AIFF, FLAC, MP3, OGG and M4A.
@@ -216,6 +218,8 @@ to the project tempo. See [Warping](07-warping.md).
 An empty project offers **Load Demo Song** to bring back the demo.
 
 ### Paste audio files
+
+**Copy in Finder, paste in Togeda.**
 
 To paste audio files:
 
@@ -246,7 +250,7 @@ If there is none, it goes on the selected track, or else on a new track.
 
 ### Files with a time stamp
 
-WAVs from Pro Tools, field recorders and most DAWs carry a time stamp
+**Stems that line up by themselves.** WAVs from Pro Tools, field recorders and most DAWs carry a time stamp
 (BWF). It is the time of day they were recorded, or where they sat in the
 session. Such a file lands at that time, counted from the project's **Start
 Timecode**. So stems from another session line up by themselves. See [Start
@@ -262,7 +266,7 @@ would place them.
 
 ### Audio that is still loading
 
-When you open a project in a new browser, or one shared with you, its audio
+**Start before everything's in.** When you open a project in a new browser, or one shared with you, its audio
 still has to download. Each clip shows in its track color, faded, and fills
 up from left to right as its audio comes in. The name bar says **Loading**
 and how far along it is ("Loading 42%"). If the audio is still on a
@@ -272,7 +276,7 @@ collaborator's computer, it says **Waiting for audio from** and their name.
 
 ### Projects from another DAW
 
-**Import** also opens a `.dawproject` file from Bitwig Studio, Cubase,
+**Bring your sessions with you.** **Import** also opens a `.dawproject` file from Bitwig Studio, Cubase,
 Studio One and other DAWs.
 
 - Audio, fades, warping, sends, volume and pan come across.
@@ -290,11 +294,11 @@ opens the same way. Its tracks line up with the picture by timecode. See
 
 ## Share
 
-**Share** puts a project online and lets you invite people.
+**Bring people in.** **Share** puts a project online and lets you invite people.
 
 ### Put a project online
 
-In the Togeda app, a project that is only on your Mac must go online before
+**One step from your Mac to the world.** In the Togeda app, a project that is only on your Mac must go online before
 you can share it.
 
 To put a project online:
@@ -314,7 +318,7 @@ From then on, every change goes online.
 
 ### Invite people
 
-Once the project is online, **Share** has two tabs: **People** and
+**Invite your band, your client, your mixer.** Once the project is online, **Share** has two tabs: **People** and
 **Review**.
 
 ![The Share window, People tab](images/share.png)
@@ -335,7 +339,7 @@ project only for people who are in it or invited, so it's safe to send.
 
 ### The project link
 
-**Project link** lets anyone with the link into the project. It can be off,
+**One link for everyone.** **Project link** lets anyone with the link into the project. It can be off,
 or let people listen, comment or edit.
 
 - A listen link needs no account. Listeners can play the project, solo
@@ -357,7 +361,7 @@ See [Working together](02-working-together.md) for what each role can do.
 
 ### Review
 
-**Review** sends a mix to people outside the project, such as a director or
+**Get notes on a mix.** **Review** sends a mix to people outside the project, such as a director or
 a client. Each gets their own link to one version, with the picture, and
 needs no account. See [Sending for
 review](02-working-together.md#sending-for-review).
