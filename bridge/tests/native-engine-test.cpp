@@ -502,6 +502,34 @@ int main() {
         }
         const uint32_t misses = daw::Player::takeDiskMisses();
         expect(misses == 0, "40 tracks from disk at once: no track goes silent (" + std::to_string(misses) + " frames missed)");
+
+        // Play somewhere none of it is read yet, rendering straight away as the
+        // output would: Play waits for the first pages (400 ms at most) instead of
+        // missing them (dropout test on the M3 Pro, 2026-11-09: one disk dropout
+        // right after every Play at 128 samples and up).
+        many.stop();
+        for (int at = 0; at < 1024; at += 128) {
+            float l[128], r[128];
+            many.render(l, r, 128);
+        }
+        (void)daw::Player::takeDiskMisses();
+        const int64_t far = 22LL * kRate;  // inside every clip, well past what was read
+        many.play(far);
+        const auto asked = std::chrono::steady_clock::now();
+        auto next = asked;
+        int64_t startedMs = -1;
+        for (int at = 0; at < kRate; at += 128) {
+            float l[128], r[128];
+            many.render(l, r, 128);
+            if (startedMs < 0 && many.take().position > far)
+                startedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked).count();
+            next += std::chrono::microseconds(128 * 1000000 / kRate);
+            std::this_thread::sleep_until(next);
+        }
+        const uint32_t startMisses = daw::Player::takeDiskMisses();
+        expect(startMisses == 0, "Play where nothing is read yet waits for its first pages: no page missed (" + std::to_string(startMisses) +
+                                     " frames missed)");
+        expect(startedMs >= 0 && startedMs <= 450, "and starts within 400 ms (" + std::to_string(startedMs) + " ms)");
     }
 
     // ---- Plug-ins (phase 2): the track through Test Delay (latency 1000, x1.5)

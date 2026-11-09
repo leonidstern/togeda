@@ -173,6 +173,11 @@ private:
         int64_t start = 0, length = 0, offset = 0;
     };
     void pager();
+    // Play waits (in silence, or with the old place playing) until the pages of
+    // the first kCueFrames are in, kCueMs at most, as the page's engine.cue().
+    static constexpr int64_t kCueFrames = daw::kPageFrames;
+    static constexpr int64_t kCueMs = 400;
+    static bool cued(const std::vector<Use>& uses, int64_t from);
     std::shared_ptr<Decoded> decodeToDisk(daw::media::Decoder& dec, const std::string& hash, std::string& error);
     fs::path cacheDir_;
     std::atomic<uint64_t> cacheLimit_{4ull << 30};
@@ -221,7 +226,8 @@ private:
     daw::Transport transport_;
     daw::LiveControls liveControls_;
     std::atomic<uint64_t> seq_{0};
-    std::atomic<int> playCmd_{0};  // 1 play, 2 stop
+    std::atomic<int> playCmd_{0};  // 1 play, 2 stop, 3 play once cued (the pager makes it 1)
+    std::atomic<int64_t> cueSince_{0};  // steady clock ms of the Play that waits
     std::atomic<int64_t> playFrom_{0};
     std::atomic<int> loopOn_{0};
     std::atomic<int64_t> loopStart_{0}, loopEnd_{0};
