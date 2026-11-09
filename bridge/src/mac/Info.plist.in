@@ -15,7 +15,7 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
   <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
-  <key>NSMicrophoneUsageDescription</key><string>Togeda records voice notes for comments and feedback.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Togeda records voice notes for comments and feedback, and brings back the sound of your outboard gear through your audio interface.</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>

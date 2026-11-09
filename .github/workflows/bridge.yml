@@ -1,7 +1,8 @@
 # The Togeda app (bridge/, once called Togeda Bridge): the core's end-to-end
 # test on Linux with the built-in test plug-ins, the VST3 SDK's sample delay and our test CLAP, and MIDI
 # through the test controller ports (tests/midi-e2e.mjs), and a plug-in that
-# stops working (tests/stopped-e2e.mjs); on macOS the
+# stops working (tests/stopped-e2e.mjs), outboard gear through the loop-back
+# test interface (tests/hardware-e2e.mjs); on macOS the
 # app, the same test against Apple's own Audio Units too, and a zipped
 # "Togeda.app" to download from the run (Developer ID signed and
 # notarized when the signing secrets are set); on Windows the same test and a
@@ -61,6 +62,7 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/hardware-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/open-file-e2e.mjs build/daw-bridge-headless

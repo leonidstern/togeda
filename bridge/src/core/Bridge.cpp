@@ -135,6 +135,7 @@ struct Bridge::Session {
     std::mutex paramMutex;         // parameter changes come from any thread
     std::map<std::pair<std::string, std::string>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
+    bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
 };
 
 Bridge::Bridge(BridgeOptions options, Platform platform)
@@ -606,6 +607,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (handleOpens(sp, t, msg)) return;
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
+    if (handleHardware(sp, t, msg)) return;
 
     const std::string track = str(msg, "track", 100);
     if (track.empty()) return fail("bad-request", "missing track");
@@ -744,7 +746,92 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         p.openEditor(title);
         return send(s, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", true}});
     }
+    // A hardware plug-in's own controls (Hardware.h): what it is, its MIDI
+    // port, Use on This Mac, and Ping. Each answers with "hw"; a change also
+    // with "dirty", so the page saves the plug-in's settings.
+    if (t == "hw") {
+        auto* hw = dynamic_cast<HardwareControl*>(slot->plugin.get());
+        if (!hw) return fail("not-hardware");
+        const std::string op = str(msg, "op", 20);
+        const auto info = [&, hw] {
+            std::string mac, port;
+            for (const auto& pi : p.params()) {
+                if (pi.id == "mac") mac = pi.text;
+                if (pi.id == "port") port = pi.text == "None" ? "" : pi.text;
+            }
+            return json{{"t", "hw"}, {"track", track}, {"key", key}, {"here", hw->here()}, {"mac", mac},
+                        {"instrument", hw->instrument()}, {"port", port}};
+        };
+        if (op == "here") {
+            hw->useHere();
+            send(s, info());
+            return send(s, {{"t", "dirty"}, {"track", track}, {"key", key}});
+        }
+        if (op == "port") {
+            hw->setPort(str(msg, "port", 300));
+            send(s, info());
+            return send(s, {{"t", "dirty"}, {"track", track}, {"key", key}});
+        }
+        if (op == "ping") {
+            std::weak_ptr<Session> weak = sp;
+            std::weak_ptr<bool> alive = alive_;
+            hw->ping([this, weak, alive, track, key](bool ok, int frames, std::string error) {
+                platform_.postMain([this, weak, alive, track, key, ok, frames, error] {
+                    auto a = alive.lock();
+                    auto s2 = weak.lock();
+                    if (!a || !*a || !s2) return;
+                    json m = {{"t", "hwPing"}, {"track", track}, {"key", key}, {"ok", ok}, {"frames", frames}};
+                    if (!ok) m["error"] = error;
+                    send(*s2, m);
+                    if (ok) send(*s2, {{"t", "dirty"}, {"track", track}, {"key", key}});
+                });
+            });
+            return;
+        }
+        return send(s, info());
+    }
     fail("unknown");
+}
+
+// ---------- Outboard gear ----------
+
+void Bridge::setHardware(std::shared_ptr<HardwareHub> hub) {
+    hardware_ = std::move(hub);
+    if (!hardware_) return;
+    addHost(makeHardwareHost(hardware_));
+    std::weak_ptr<bool> alive = alive_;
+    hardware_->onChanged([this, alive] {
+        platform_.postMain([this, alive] {
+            auto a = alive.lock();
+            if (!a || !*a) return;
+            const json m = hardwareStatus();
+            for (const auto& [id, s] : sessions_)
+                if (s->authed && s->hardware) send(*s, m);
+        });
+    });
+}
+
+json Bridge::hardwareStatus() {
+    const HardwareHub::Status st = hardware_->status();
+    json devices = json::array();
+    for (const auto& d : st.devices) devices.push_back({{"id", d.id}, {"name", d.name}, {"ins", d.ins}, {"outs", d.outs}});
+    json m = {{"t", "hwStatus"}, {"devices", devices}, {"picked", st.picked}, {"open", st.open},
+              {"mac", hardware_->machineName()}, {"midi", st.midi}};
+    if (st.open)
+        m["device"] = {{"id", st.info.id}, {"name", st.info.name}, {"ins", st.info.ins}, {"outs", st.info.outs},
+                       {"buffer", st.info.buffer}};
+    if (!st.error.empty()) m["error"] = st.error;
+    return m;
+}
+
+bool Bridge::handleHardware(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "hwStatus" && t != "hwPick") return false;
+    Session& s = *sp;
+    if (!hardware_) return send(s, {{"t", "error"}, {"code", "unsupported"}, {"for", t}}), true;
+    s.hardware = true;
+    if (t == "hwPick") hardware_->pick(str(msg, "id", 300));
+    send(s, hardwareStatus());
+    return true;
 }
 
 // ---------- Places ----------
@@ -1459,7 +1546,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                                 auto it2 = s2->tracks.find(track);
                                 if (it2 == s2->tracks.end() || !it2->second.chain) return;
                                 send(*s2, {{"t", "latency"}, {"track", track},
-                                           {"samples", it2->second.chain->refreshLatency()}, {"realign", true}});
+                                           {"samples", it2->second.chain->refreshLatency()}, {"realign", true},
+                                           {"lead", it2->second.chain->lead()}});
                             });
                         };
                         slot->plugin->onEditorClosed = [this, weak, alive, track, key] {
@@ -1493,7 +1581,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     }
     ts.chain->setSlots(std::move(next));
     send(s, {{"t", "chain"}, {"track", track}, {"stream", ts.chain->stream()}, {"latency", ts.chain->latency()},
-             {"realign", true}, {"slots", statuses}});
+             {"realign", true}, {"lead", ts.chain->lead()}, {"slots", statuses}});
     if (platform_.changed) platform_.changed();
 }
 

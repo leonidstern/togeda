@@ -105,7 +105,9 @@ public:
         ins_.erase(it);
     }
 
-    void send(const std::string& output, const uint8_t* data, size_t n) override {
+    void send(const std::string& output, const uint8_t* data, size_t n) override { sendAt(output, data, n, 0); }
+
+    void sendAt(const std::string& output, const uint8_t* data, size_t n, uint64_t when) override {
         MIDIEndpointRef ep = 0;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -116,7 +118,7 @@ public:
         alignas(8) Byte buf[MidiParser::kMaxSysex + 256];
         auto* list = reinterpret_cast<MIDIPacketList*>(buf);
         MIDIPacket* p = MIDIPacketListInit(list);
-        p = MIDIPacketListAdd(list, sizeof buf, p, 0, n, data);
+        p = MIDIPacketListAdd(list, sizeof buf, p, (MIDITimeStamp)when, n, data);
         if (p) MIDISend(outPort_, ep, list);
     }
 

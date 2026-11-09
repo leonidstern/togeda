@@ -104,6 +104,10 @@ public:
     // comparison 2026-10-29, pick 15: a restart played every track dry).
     int refreshLatency();
     int latency() const { return latency_.load(); }
+    // Frames past the play position the engine waits for before playing:
+    // the most any slot that's on asks (Plugin::lead, outboard gear), 0
+    // for plug-ins. Any thread.
+    int lead() const;
 
     // The native engine (NativeEngine.h) feeds this chain from the app's own
     // process: its processed blocks go to `tap` instead of the page's

@@ -18,6 +18,7 @@
 
 #include "Cert.h"
 #include "Chain.h"
+#include "Hardware.h"
 #include "Host.h"
 #include "Midi.h"
 #include "Places.h"
@@ -105,6 +106,9 @@ public:
     void addHost(std::unique_ptr<Host> host);
     // MIDI controllers (Midi.h); before start(). Without it pages see no ports.
     void setMidi(std::unique_ptr<MidiPorts> midi) { midi_ = std::move(midi); }
+    // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
+    // the Audio menu's Hardware Interface. Before start().
+    void setHardware(std::shared_ptr<HardwareHub> hub);
     bool start();
     void stop();
 
@@ -253,6 +257,11 @@ private:
     void sendMidiPorts();
     void sendMidiOwner();
     bool handleMidi(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+
+    // Outboard gear (Hardware.h): "hwStatus" and "hwPick"; a slot's "hw" is with the slot commands.
+    std::shared_ptr<HardwareHub> hardware_;
+    bool handleHardware(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    nlohmann::json hardwareStatus();
     std::function<void(std::function<void()>)> onMain_;  // postMain, skipped once the bridge is gone
 
     std::map<int, SessionPtr> sessions_;  // main thread

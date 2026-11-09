@@ -35,6 +35,9 @@ public:
     virtual void close(bool input, const std::string& name) = 0;
     // One complete message (MidiParser splits what the page sends).
     virtual void send(const std::string& output, const uint8_t* data, size_t n) = 0;
+    // The same at a time on the host clock (mach ticks on a Mac, 0: now), for
+    // hardware instruments' MIDI Clock. Ports without timing send now.
+    virtual void sendAt(const std::string& output, const uint8_t* data, size_t n, uint64_t) { send(output, data, n); }
     // The test ports take messages as if a controller sent them.
     virtual bool inject(const std::string&, const std::vector<uint8_t>&) { return false; }
 };
