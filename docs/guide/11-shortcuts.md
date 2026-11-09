@@ -226,6 +226,7 @@ deselects.
 | Slide the audio inside a clip | Control+Cmd+drag in the clip (Windows: Ctrl+Shift+drag) |
 | Stretch a clip (TCE Trim) | Control+Cmd+drag its edge (Windows: Ctrl+Shift+drag) |
 | Zoom | Cmd+scroll, Option+scroll or pinch |
+| Zoom in Clip View | Cmd+scroll or pinch over the waveform; drag down or up on its bar numbers; double-click them for the whole clip |
 | Scroll sideways | Shift+scroll |
 | Zoom the waveforms | Option+Shift+scroll |
 | Set the loop | Hold on the play strip, then drag |

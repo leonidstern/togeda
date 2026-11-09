@@ -261,6 +261,11 @@ range is the same as in the arrangement, so **Delete**, **Cmd+E**, **Cmd+X**
 and **Cmd+C** act on it. A click on the bar numbers above it moves the
 playhead.
 
+To look closer, **Cmd+scroll** or pinch over the waveform zooms at the
+pointer, and scroll moves along, as in the arrangement. Drag down on the bar
+numbers to zoom in and up to zoom out, sideways to move along (as in Live);
+double-click them to see the whole clip again.
+
 ![Clip View](images/clip-view.png)
 
 ## Selecting a range

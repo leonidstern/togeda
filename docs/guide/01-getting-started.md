@@ -1,37 +1,85 @@
 # Getting started
 
-Togeda runs at **https://studio.togeda.app**. Unlike a desktop DAW, it needs no installer:
-sign in, and your projects and their audio are stored online, ready on any
-computer you sign in on. This chapter covers signing in, projects, the
-project window, updates, adding audio and sharing.
+Togeda works on your computer first, and online when you want others in. On
+a Mac, the **Togeda app** is the studio: you need no account and no internet
+to make music, and your projects are saved on your Mac. When you want to work
+with someone, **Share** puts the project online, and from then on everyone in
+it works on it together. Togeda also runs in any browser at
+**https://studio.togeda.app**, where you sign in and your projects are stored
+online.
+
+This chapter covers getting Togeda, projects on your computer and online,
+signing in, the project window, updates, adding audio and sharing.
+
+## Get Togeda
+
+- **Mac:** download [Togeda for
+  Mac](https://bridge.togeda.app/Togeda-Bridge-macos.zip), move **Togeda** to
+  Applications and open it. The first time, it opens a project of your own
+  called **Demo Song**, with a short song already in it: press Space to play
+  it. After that it opens the project you had open last. Your plug-ins are
+  ready in the window, with no set-up (see [Togeda on your
+  Mac](03-togeda-bridge.md#togeda-on-your-mac)).
+- **Any browser**, on Windows or anywhere else: open
+  **https://studio.togeda.app** and sign in (see [Sign in](#sign-in)). On
+  Windows, [Togeda Bridge](03-togeda-bridge.md) runs your plug-ins next to
+  the browser.
+
+## On your computer first, online when you share
+
+A project you make in the Togeda app stays on your Mac. Projects lists it
+with **Only on this computer** under its name. Nothing about it goes to
+Togeda's servers, not the project, its audio, comments or versions, and it
+keeps a copy in a folder in **Music › Togeda**, like a Pro Tools session.
+Versions, Trash and presets work with no internet too.
+
+When you want to work on it with someone, choose **Share** and **Put Online
+and Share** (see [Share](#share)). Togeda asks you to sign in with Google
+first, then the project goes online with its history, comments, versions and
+audio. From then on it works like every shared project: each change goes up as
+you make it, collaborators see it at once, and it opens on any computer you
+sign in on.
+
+An online project keeps working when the internet drops: your changes wait on
+your computer and go up when you're back. In a browser at studio.togeda.app,
+every project is online from the start.
 
 ## Sign in
 
-Togeda is in private beta. Open **https://studio.togeda.app** and choose
-**Continue with Google**: that puts your Google address on the waitlist, and
-we write to you when it's your turn. If you've been let in already, your
-projects open straight away. Google is the only way to sign in. Someone who
-invites you to a project by email gives you access too.
+In the Togeda app you sign in only to share, or to see the projects others
+share with you: **Share** signs you in, in Apple's sign-in sheet, and the app
+stays signed in.
+
+In a browser, Togeda is in private beta. Open **https://studio.togeda.app**
+and choose **Continue with Google**: that puts your Google address on the
+waitlist, and we write to you when it's your turn. If you've been let in
+already, your projects open straight away. Google is the only way to sign in.
+Someone who invites you to a project by email gives you access too.
 
 ![The waitlist on studio.togeda.app](images/waitlist.png)
 
 Signed in but not let in yet? You can still work in any project someone
-shares with you; you just can't make projects of your own until it's your
-turn.
+shares with you; you just can't make projects of your own online until it's
+your turn. In the Togeda app your own projects keep working on your Mac
+meanwhile; they can go online once you're let in.
 
-The first time, Togeda opens a project of your own called **Demo Song**, with
-a short song already in it. Press Space to play it. After that,
-studio.togeda.app opens the project you had open last.
+The first time you sign in in a browser, Togeda opens a project of your own
+called **Demo Song**. After that, studio.togeda.app opens the project you had
+open last.
 
 ## Your projects
 
 Choose **Projects** at the top of the browser on the left. It lists **My
-Projects**, **Shared with Me** and **Trash**.
+Projects**, **Shared with Me** and **Trash**. In the Togeda app, a project
+that's only on your Mac says **Only on this computer** under its name; the
+others say when they were last edited. Projects shared with you show once
+you're signed in.
 
 ![The Projects section](images/projects.png)
 
 - Click a project to open it. **New Project** starts an empty one, with one
-  track (**Audio 1**) to drop audio on.
+  track (**Audio 1**) to drop audio on. In the Togeda app it starts on your
+  Mac, also with no internet.
 - Another project opens in the same window without loading the page again:
   the browser stays as it is, with the same section, search, open folders and
   scroll. The browser's Back and Forward buttons step between the projects
@@ -154,8 +202,9 @@ after the reload.
 
 Large files show their progress as they come in. Several files come in one at
 a time, each on its own track, and the message at the bottom counts them
-("Importing 2 of 5"). Files play at once, before they finish uploading. Short
-loops come in warped to the project tempo; see [Warping](07-warping.md).
+("Importing 2 of 5"). Files play at once; in an online project they also
+upload in the background. Short loops come in warped to the project tempo;
+see [Warping](07-warping.md).
 
 ### Paste audio files
 
@@ -227,10 +276,19 @@ the same way, with its tracks lined up with the picture by timecode; see
 
 ## Share
 
-Choose **Share**. The **People** tab is for the project itself: **Invite to
-project** by email as **Can comment** or **Can edit**, and the **Project
-link**. Changes by anyone show up for everyone straight away, with their
-name on their cursor.
+In the Togeda app, a project that's only on your Mac opens **Share** with
+**Put Online and Share**. It says what goes up (the project with its
+history, comments, versions and audio) and that every change goes up from
+then on. Choose it: if you aren't signed in, Apple's sign-in sheet asks for
+your Google account first. With no connection, the project goes online by
+itself when there is one, and sharing opens then. While you're on the
+waitlist it stays on your Mac, and you keep working on it. **Cancel** leaves
+it on your Mac.
+
+Once the project is online, **Share** has two tabs. The **People** tab is
+for the project itself: **Invite to project** by email as **Can comment** or
+**Can edit**, and the **Project link**. Changes by anyone show up for
+everyone straight away, with their name on their cursor.
 
 ![The Share window, People tab](images/share.png)
 

@@ -1,13 +1,37 @@
 # Togeda user guide
 
-Togeda is a digital audio workstation (DAW) in the browser, built for several
-people to work in one project at the same time. Open **https://studio.togeda.app** and continue
-with Google to join the waitlist or, if you have access, to sign in ([Sign in](01-getting-started.md#sign-in)).
-Arrange, warp, mix and export with your collaborators, each on their own
-computer. Your own plug-ins and MIDI controllers run through **Togeda
-Bridge**, a small free app for Mac and Windows.
+Togeda is a digital audio workstation (DAW) built for several people to
+work in one project at the same time, on music and on sound for picture. It
+works on your computer first: on a Mac, the **Togeda app** needs no account
+and no internet to make music, and keeps your projects on your Mac. Share a
+project and it goes online, where your collaborators arrange, warp, mix and
+export with you, each on their own computer. Togeda also runs in any browser
+at **https://studio.togeda.app** ([Get Togeda](01-getting-started.md#get-togeda)).
+Your own plug-ins and MIDI controllers run in the Togeda app on a Mac, or
+through **Togeda Bridge** on Windows.
 
 ![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
+
+## On your Mac first, online when you share
+
+- **Your projects stay on your Mac** until you share them: no account, no
+  upload, and no internet needed. Versions, Trash and presets work offline.
+- **A folder per project**, like a Pro Tools session: the project file
+  (`.togeda`, with its history, comments and plug-in settings), Audio Files,
+  Bounced Files and Backups in **Music › Togeda**. Double-click a `.togeda`
+  to open it on another Mac.
+- **Share › Put Online and Share** signs you in with Google and puts the
+  project online with its history. From then on every change goes up, and
+  the project opens on any computer you sign in on.
+- **Online projects keep working offline**: your changes wait on your
+  computer and go up when you're back. Audio you add plays straight away and
+  uploads once; **My Library** keeps it for your next project.
+- **Plays on your Mac**: your plug-ins are ready in the window, each in its
+  own process, and the Audio menu's **Playback Engine** can play the project
+  natively through Core Audio.
+
+See [Getting started](01-getting-started.md#on-your-computer-first-online-when-you-share)
+and [Togeda on your Mac](03-togeda-bridge.md#togeda-on-your-mac).
 
 ## Work together in real time
 
@@ -34,24 +58,14 @@ track.
 
 See [Working together](02-working-together.md).
 
-## A studio in the browser, stored online
+## Your plug-ins
 
-The studio needs no installer. Projects and their audio are stored online, so
-a project opens on any computer you sign in on. Audio you add is uploaded
-once and plays straight away, before the upload finishes. **My Library**
-keeps the audio from all your projects, ready to drag into the next one. If
-the connection drops, your changes wait on your computer and are sent when
-you are back.
-
-## Your plug-ins through Togeda Bridge
-
-Browsers can't load plug-ins. **Togeda Bridge** hosts your **Audio Units**
-(Mac), **VST3** and **CLAP** plug-ins next to the browser: their audio runs
-through Togeda, their windows open on your desktop. Bridge also brings in
-your MIDI controllers, prints plug-ins into exports and runs **Commit
-Track**. On a Mac it comes inside the **Togeda app**, which also opens
-Togeda in its own window and keeps working offline. See [Togeda
-Bridge](03-togeda-bridge.md).
+Your **Audio Units** (Mac), **VST3** and **CLAP** plug-ins run in the
+**Togeda app** on a Mac, and through **Togeda Bridge**, a small free app, on
+Windows. Browsers can't load plug-ins, so in a browser the app runs them
+next to it: their audio runs through Togeda, their windows open on your
+desktop. The app also brings in your MIDI controllers, prints plug-ins into
+exports and runs **Commit Track**. See [Togeda Bridge](03-togeda-bridge.md).
 
 ## Working to picture
 
@@ -119,9 +133,9 @@ See [Add audio](01-getting-started.md#add-audio), [Export](09-export.md) and
 
 ## In this guide
 
-1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo project, projects, the project window, updates, adding audio, sharing
+1. [Getting started](01-getting-started.md): getting Togeda, projects on your Mac and online, signing in, the project window, updates, adding audio, sharing
 2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, Project Audio, Session app jams
-3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
+3. [Togeda Bridge](03-togeda-bridge.md): Togeda on your Mac, Togeda Bridge on Windows, pairing a browser, your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes
 6. [Session View](06-session-view.md): the clip grid, scenes and launching

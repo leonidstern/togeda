@@ -5,6 +5,11 @@ from different cities, a producer and an artist, a mixer and a client. There
 is no session to send back and forth: everyone with access works on the same
 project, live.
 
+In the Togeda app on a Mac, a project starts on your computer and only you
+work in it. **Share › Put Online and Share** puts it online, and from then
+on everyone you invite works in it with you (see
+[Share](01-getting-started.md#share)).
+
 Changes appear for everyone as they happen, with each person's name on their
 cursor and playhead. Edits merge, so two people can work on the same project,
 even on the same track. If you go offline, your changes wait on your

@@ -11,6 +11,11 @@ TV/film post-production ("we support all they need"), not a generic DAW.
 Docs, videos and feature research lead with working together (share,
 comment, review, history) and picture work (spot, stamps, AAF, conform,
 deliver, loudness).
+Offline first (Leo 2026-11-09, "now its offline first with online
+possibility"): docs, README and intro pages present Togeda as working on your
+computer first (the Mac app: no account, projects on the Mac) and online when
+you share (Share › Put Online and Share); studio.togeda.app in a browser is
+the other way in, where projects are online from the start.
 
 Keep this file current: when Leo makes a decision that later work must
 follow, add one line here in the same PR.
