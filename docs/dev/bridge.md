@@ -260,7 +260,12 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   float32 at 48 kHz, kept for next time) and paged by a pager thread into a
   96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
   of the playhead (and the loop's start when it wraps inside that); late
-  pages fade (`pageFades`). Pages of files no song uses go back to the pool.
+  pages fade (`pageFades`). As in the page's streamer, pages are read a page
+  at a time across files, heard first first, and with many files the window
+  shortens until it asks for at most 60% of the pool (`kWindowPages`: 8 s
+  for up to ~18 stereo files, about 0.6 s at 256); before that, from about
+  32 files the last ones got no pages and played silent (Ardour benchmark
+  2026-11-09). Pages of files no song uses go back to the pool.
   The cache folder is kept under 4 GB (`setCacheLimit`, `trimCache` after
   each new copy and at start): least recently used copies go first (a copy's
   time is when it was last decoded or opened), never one a song here uses;
