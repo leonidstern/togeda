@@ -2134,7 +2134,8 @@ export class Model {
     const ctOf = (cid: string) => peer.or(peer.num, this.clip(cid)?.get("ct"), 0);
     for (const cid of [...this.clipMap.keys()].sort((a, b) => ctOf(a) - ctOf(b))) {
       const c = this.clip(cid);
-      const span = c?.get("span") as { t?: unknown } | undefined;
+      // Where it plays: a Delete Time counter (dt:<id>) stays with the source clip's id.
+      const span = this.spanOf(cid);
       if (!c || c.get("deleted") || span?.t !== id) continue;
       const m = this.clipMap.setContainer(newId(), new LoroMap());
       copyMap(m, c, (x) => x, (x, val) => x === "span" ? { ...span, t: nid }
@@ -2338,7 +2339,8 @@ export class Model {
     const clipsMade = new Map<string, string>();
     for (const cid of [...src.clipMap.keys()].sort((a, b) => ctOf(a) - ctOf(b))) {
       const c = src.clip(cid);
-      const span = c?.get("span") as Span | undefined;
+      // Where it plays: Delete Time and Insert Silence counters (dt:<id>) stay with the source's ids.
+      const span = src.spanOf(cid);
       const nt = span && copied.get(span.t);
       if (!c || c.get("deleted") || !span || !nt) continue;
       const piece = cut ? cut.get(cid) : null;

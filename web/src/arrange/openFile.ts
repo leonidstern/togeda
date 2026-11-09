@@ -69,6 +69,7 @@ async function seed(store: string, snapshot: Uint8Array): Promise<void> {
   kv.put(doc.export({ mode: "snapshot" }), "snap");
   kv.put(authors, "peers");
   kv.put(authors, "retired");
+  kv.put(authors, "adopted"); // someone else's: never claimed as this person's comments (claimComments.ts)
   await new Promise<void>((ok, err) => { tx.oncomplete = () => ok(); tx.onerror = () => err(tx.error); });
   db.close();
 }

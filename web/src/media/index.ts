@@ -220,9 +220,19 @@ export class MediaPipeline extends EventTarget {
   }
 
   // Pending uploads survive reloads; they are retried at start and when
-  // the browser comes back online (CD-77).
+  // the browser comes back online (CD-77). Kept per project and file: the
+  // same file in two songs is claimed by each (older entries are keyed by
+  // the hash alone).
+  private pendingKey(hash: string): string { return `${this.opts.project}/${hash}`; }
+
+  private async donePending(hash: string): Promise<void> {
+    await idb("pending", "readwrite", (s) => s.delete(this.pendingKey(hash)));
+    const old = await idb<{ project: string } | undefined>("pending", "readonly", (s) => s.get(hash));
+    if (old?.project === this.opts.project) await idb("pending", "readwrite", (s) => s.delete(hash));
+  }
+
   private async queueUpload(hash: string, name: string, size: number): Promise<void> {
-    await idb("pending", "readwrite", (s) => s.put({ project: this.opts.project, name, size }, hash));
+    await idb("pending", "readwrite", (s) => s.put({ project: this.opts.project, name, size }, this.pendingKey(hash)));
     this.set(hash, { state: "local" });
     void this.upload(hash, size, name);
   }
@@ -238,7 +248,7 @@ export class MediaPipeline extends EventTarget {
       const a = check.files[hash];
       if (a.action === "refused") {
         this.set(hash, { state: a.reason === "invalid" ? "invalid" : "failed", error: a.reason });
-        await idb("pending", "readwrite", (s) => s.delete(hash));
+        await this.donePending(hash);
         return;
       }
       if (a.action === "upload") {
@@ -251,7 +261,7 @@ export class MediaPipeline extends EventTarget {
       } else {
         this.set(hash, { state: "ready" });
       }
-      await idb("pending", "readwrite", (s) => s.delete(hash));
+      await this.donePending(hash);
     } catch (e) {
       this.set(hash, { state: "failed", error: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -264,7 +274,8 @@ export class MediaPipeline extends EventTarget {
     const keys = await idb<IDBValidKey[]>("pending", "readonly", (s) => s.getAllKeys());
     for (const k of keys) {
       const p = await idb<{ project: string; size: number; name?: string } | undefined>("pending", "readonly", (s) => s.get(k));
-      if (p?.project === this.opts.project) void this.upload(String(k), p.size, p.name);
+      const key = String(k), hash = key.slice(key.indexOf("/") + 1);
+      if (p?.project === this.opts.project) void this.upload(hash, p.size, p.name);
     }
   }
 

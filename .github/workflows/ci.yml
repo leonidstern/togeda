@@ -221,6 +221,10 @@ jobs:
         working-directory: web
       - run: node scripts/song-file-test.mjs
         working-directory: web
+      - run: node scripts/claim-comments-test.mjs
+        working-directory: web
+      - run: node scripts/track-copy-test.mjs
+        working-directory: web
       - name: AAF import (editor sequences with embedded audio)
         run: node scripts/aaf-test.mjs
         working-directory: web

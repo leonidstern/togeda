@@ -421,6 +421,21 @@ follow, add one line here in the same PR.
   offline is the song as it was then (`vv`, `at`) and shows "Waiting to
   upload"; presets are kept on the computer (`web/src/kept.ts`). Restoring an
   old version offline was not taken (pick 4).
+  What goes up and when (Leo 2026-11-09, picks 1-9 of the cloud upload
+  page): only on sharing. Send for Review and Albums from a song on the Mac
+  send only the mix, cover and section names (a review-only entry; reviewer
+  comments come back into the song). Put Online makes a clean copy by
+  default (the song as it is now, only the audio it uses, a "Not sent" list);
+  the whole history goes only when "Include history" is ticked, and the song
+  with its history stays on the Mac. A file the shared song starts using
+  later uploads by itself. Quick copies (Opus, made on the Mac, per song,
+  never global by hash) go before originals; the app, not the window,
+  uploads from the song folder. Stop Sharing (any time): collaborators'
+  audio comes down first, the song is local again, the online copy goes to
+  Trash or Delete Now. A per-song lock keeps a song on the Mac. Collaborators'
+  Macs ask before downloading originals over 2 GB. Not taken: quick copies
+  only, FLAC originals, backup without sharing, history trimmed inside one
+  song (breaks versions and Bring In).
 - Togeda window chrome (Leo 2026-11-08, "reuse topnav for app", "also add
   menus"): no separate title bar, Togeda's toolbar is it (transparent title
   bar, the window buttons centered in its 52 px, `html.in-app` pads #toolbar
