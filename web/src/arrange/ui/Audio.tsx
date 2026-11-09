@@ -19,6 +19,7 @@ import { BRIDGE } from "../bridge/name";
 import { inApp } from "../../app";
 import { BUFFER_SIZES } from "../native";
 import type { NativeOutInfo } from "../bridge/messages";
+import { HardwareInterface } from "./Hardware";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 /** Native's buffer in ms at the device's rate. */
@@ -141,6 +142,7 @@ function AudioBody() {
       </p>}
       <PluginLoad />
       {inApp && <PluginsHere />}
+      <HardwareInterface />
       <MidiPorts />
     </>
   );
@@ -193,6 +195,7 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
       )}
       <PluginLoad />
       {inApp && <PluginsHere />}
+      <HardwareInterface />
       <MidiPorts />
     </>
   );

@@ -20,8 +20,9 @@
 // positions to the interface's frame count (the io frame): stream position p
 // goes out at io frame A + p and comes back at A + p + R, R being the round
 // trip (Delay: measured by Ping, or typed). The plug-in reports a latency of
-// R + kPipe, so the chain lines its output up as for any plug-in; kPipe keeps
-// the next blocks going out while earlier ones are still away. At play the
+// R + a pipe (a block and two interface cycles, about 0.1 s), so the chain
+// lines its output up as for any plug-in; the pipe keeps the next blocks
+// going out while earlier ones are still away. At play the
 // engine waits for its lead (BridgeLink::cue) so the first sound is back in
 // time; a live stream's pre-roll isn't sent to the gear (it would take a
 // quarter of a second of real time).

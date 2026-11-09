@@ -16,7 +16,7 @@ import type { DawArrange } from "../engine";
 import { fxState, loadFxState } from "../fxstates";
 import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
-import type { BridgeMessage, NativeOutInfo } from "./messages";
+import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
 
@@ -52,7 +52,8 @@ export type SlotStatus = { key: string; plugin: string; name?: string; status: s
   latency?: number; editor?: boolean };
 /** Why a render can't use a slot, for the message that names it. */
 const notUsable = (x: SlotStatus) => `${x.name ?? x.plugin}: ${x.status === "failed" ? `didn't load (${x.error ?? ""})` : x.status === "missing" ? "not installed"
-  : x.status === "limit" ? "too many plug-ins open" : x.status === "stopped" ? `stopped working (${x.error ?? ""})` : x.status}`;
+  : x.status === "limit" ? "too many plug-ins open" : x.status === "stopped" ? `stopped working (${x.error ?? ""})`
+  : x.status === "away" ? x.error ?? "its gear is on another Mac" : x.status}`;
 /** One block's levels after a device, in dB: what went in, what came out, and the gain reduction the plug-in reports (null when it doesn't). */
 export type Level = { epoch: number; pos: number; frames: number; in: number; out: number; gr: number | null;
   /** With the spectrum on: band levels in dB, 48 log-spaced bands from 20 Hz to 20 kHz. */
@@ -157,6 +158,14 @@ export class BridgeClient {
   onMidiChange: () => void = () => {};
   /** Tests: feedback that went out to a test port. */
   onMidiSent: (data: number[]) => void = () => {};
+  /** The app's plug-in formats (hello): "Hardware" when it runs outboard gear (bridge core/Hardware.h). */
+  formats: string[] = [];
+  /** Outboard gear: the Audio menu's Hardware Interface, as the app last said. */
+  hardware: HardwareStatus | null = null;
+  /** A hardware plug-in's own state, "track|key": on this Mac or where the gear is, and its MIDI port. */
+  hw = new Map<string, { here: boolean; mac: string; instrument: boolean; port: string }>();
+  /** Ping on a hardware plug-in, "track|key": running, or how it went. */
+  hwPings = new Map<string, { busy: boolean; ok?: boolean; frames?: number; error?: string }>();
 
   private worker: Worker | null = null;
   private nonce = "";
@@ -283,6 +292,9 @@ export class BridgeClient {
       this.midiIns = [];
       this.midiOuts = [];
       this.midiMine = false;
+      this.hardware = null;
+      this.hw.clear();
+      this.hwPings.clear();
       this.onMidiChange();
       for (const w of this.waiting.values()) w.fail(new Error(`${BRIDGE_START} closed the connection.`));
       this.waiting.clear();
@@ -311,6 +323,7 @@ export class BridgeClient {
       case "hello": {
         this.nonce = msg.nonce;
         this.version = msg.version ?? "";
+        this.formats = msg.formats ?? [];
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
         const mine = toHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
@@ -333,6 +346,7 @@ export class BridgeClient {
         this.send({ t: "plugins" });
         this.send({ t: "midiOn" });
         this.send({ t: "sleep", on: this.sleepSilent });
+        if (this.formats.includes("Hardware")) this.send({ t: "hwStatus" });
         return;
       }
       case "plugins":
@@ -341,6 +355,10 @@ export class BridgeClient {
         return this.onChange();
       case "chain": {
         this.chains.set(msg.track, { stream: msg.stream, latency: msg.latency, slots: msg.slots });
+        // A hardware plug-in that just loaded: where its gear is and its MIDI port.
+        for (const sl of msg.slots)
+          if (sl.status === "ok" && sl.plugin.startsWith("Hardware:") && !this.hw.has(`${msg.track}|${sl.key}`))
+            this.send({ t: "hw", track: msg.track, key: sl.key });
         if (this.project.id && !this.loadingSlot() && readCrash(this.project.id)) writeCrash(this.project.id, null);  // all loaded: the count starts again
         this.syncLinks();
         return this.onChange();
@@ -429,6 +447,15 @@ export class BridgeClient {
         return;
       case "midiSent":
         return this.onMidiSent(msg.d);
+      case "hwStatus":
+        this.hardware = msg;
+        return this.onChange();
+      case "hw":
+        this.hw.set(`${msg.track}|${msg.key}`, { here: msg.here, mac: msg.mac, instrument: msg.instrument, port: msg.port });
+        return this.onChange();
+      case "hwPing":
+        this.hwPings.set(`${msg.track}|${msg.key}`, { busy: false, ok: msg.ok, frames: msg.frames, error: msg.error });
+        return this.onChange();
       case "native":
         this.nativeOnNow = msg.on;
         this.nativeOutInfo = msg.on ? msg.out ?? null : null;
@@ -911,6 +938,20 @@ export class BridgeClient {
   midiFocus() { if (this.state === "ready" && !this.midiMine) this.send({ t: "midiFocus" }); }
   /** Switches a port on or off for Togeda; Bridge remembers it on this computer. */
   midiSet(port: string, dir: "in" | "out", on: boolean) { this.send({ t: "midiSet", port, dir, on }); }
+
+  // ---- Outboard gear (bridge core/Hardware.h) ----
+  /** The Audio menu's Hardware Interface: "" picks the first interface with inputs and outputs. */
+  hwPick(id: string) { this.send({ t: "hwPick", id }); }
+  /** Use the gear of a hardware plug-in set up on another Mac on this one. */
+  hwHere(track: string, key: string) { this.send({ t: "hw", track, key, op: "here" }); }
+  /** A Hardware Instrument's MIDI port ("" none). */
+  hwPort(track: string, key: string, port: string) { this.send({ t: "hw", track, key, op: "port", port }); }
+  /** Ping: the round trip through the gear, which becomes its Delay. */
+  hwPing(track: string, key: string) {
+    this.hwPings.set(`${track}|${key}`, { busy: true });
+    this.send({ t: "hw", track, key, op: "ping" });
+    this.onChange();
+  }
   /** Feedback to a controller: one or more complete messages. */
   midiOut(port: string, d: number[]) { if (this.midiMine) this.send({ t: "midiOut", port, d }); }
   openEditor(track: string, key: string) { this.send({ t: "editor", track, key }); }

@@ -21,13 +21,21 @@ export function commitProblem(model: Model, t: Track, bridge: BridgeClient): str
   if (t.kind !== "audio") return "Only audio tracks can be committed.";
   if (!chains(model).some((x) => x.id === t.id)) return `${t.name} has no plug-ins on, so there is nothing to commit.`;
   if (model.sourcesOf(t.id).length) return `Other tracks play into ${t.name}. Commit those first, or change their Output.`;
-  if (!model.clips().some((c) => c.span.t === t.id)) return `${t.name} has no clips to commit.`;
+  if (!model.clips().some((c) => c.span.t === t.id)) {
+    // A Hardware Instrument plays without clips: its print runs the project's length.
+    if (!playsHardwareInstrument(t)) return `${t.name} has no clips to commit.`;
+    if (model.songEndTick() <= 0) return `Add a clip to any track first: ${t.name}'s print runs as long as the project.`;
+  }
   if (bridge.state !== "ready") return `Connect ${BRIDGE} to commit: it runs the plug-ins.`;
   return null;
 }
 
-/** The track's audio from its first clip to its last clip's end, in ticks. */
+/** A track with a Hardware Instrument on (bridge core/Hardware.h): a synth that plays in the song's tempo, with or without clips. */
+export const playsHardwareInstrument = (t: Track) => t.fx.some((s) => s.plugin === "Hardware:Instrument" && !fxOff(t, s));
+
+/** The track's audio from its first clip to its last clip's end, in ticks; a Hardware Instrument's without clips, the whole project. */
 function extent(model: Model, t: Track): [number, number] {
+  if (playsHardwareInstrument(t) && !model.clips().some((c) => c.span.t === t.id && !c.lane)) return [0, model.songEndTick()];
   let s = Infinity, e = 0;
   for (const c of model.clips()) {
     if (c.span.t !== t.id || c.lane) continue;

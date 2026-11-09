@@ -22,8 +22,9 @@ constexpr int kMask = HardwareHub::kRing - 1;
 // those frames are never sent to the gear.
 constexpr int kPreroll = 12000;
 // Frames between a block going out and its audio coming back to the chain,
-// on top of the round trip: the next blocks go out while one is away.
-constexpr int kPipe = 6144;
+// on top of the round trip, so the next blocks go out while one is away: a
+// block (up to maxFrames), two of the interface's cycles that may already be
+// read, and a margin. See HardwarePlugin::pipe().
 constexpr int kMaxDelay = 12000;  // 250 ms: the longest round trip Delay takes
 constexpr int kDryRing = 1 << 16;
 
@@ -369,7 +370,9 @@ namespace {
 class HardwarePlugin final : public Plugin, public HardwareControl {
 public:
     enum Kind { kInsert, kInstrument };
-    HardwarePlugin(std::shared_ptr<HardwareHub> hub, Kind kind, int maxFrames) : hub_(std::move(hub)), kind_(kind) {
+    HardwarePlugin(std::shared_ptr<HardwareHub> hub, Kind kind, int maxFrames)
+        : hub_(std::move(hub)), kind_(kind), maxFrames_(std::max(maxFrames, 1)) {
+        pipe_ = pipe();
         for (auto* b : {&sendL_, &sendR_, &wetL_, &wetR_}) b->assign(size_t(std::max(maxFrames, 1)), 0.0f);
         owner_ = hub_->machineId();
         ownerName_ = hub_->machineName();
@@ -389,7 +392,7 @@ public:
     }
 
     // ---- Plugin ----
-    int latency() override { return here_ ? delay_.load() + kPipe : 0; }
+    int latency() override { return here_ ? delay_.load() + pipe_.load() : 0; }
     double tailSeconds() override { return 0; }
     void reset() override {}
     bool maySleep() const override { return false; }
@@ -414,6 +417,11 @@ public:
             anchor_ = hub_->now() + 4 * hub_->buffer() + 512 - first;
             anchored_ = true;
             for (auto& d : dry_) std::fill(d.begin(), d.end(), 0.0f);
+            // Another interface buffer: the pipe follows, and the chain lines up again.
+            if (const int pp = pipe(); pp != pipe_.load()) {
+                pipe_ = pp;
+                if (onLatencyChanged) onLatencyChanged();
+            }
             if (clockOn_) hub_->clockRan(port(), -1);  // a jump: the synth stops, and starts again in step
             clockOn_ = false;
             timeline_ = NAN;
@@ -632,6 +640,7 @@ private:
         HardwarePlugin* p = nullptr;
     };
     static float gain(float db) { return std::pow(10.0f, db / 20.0f); }
+    int pipe() const { return maxFrames_ + 2 * std::max(256, hub_->buffer()) + 512; }
     std::vector<std::string> ids() const {
         if (kind_ == kInsert) return {"out", "in", "send", "return", "mix", "invert", "delay", "mac"};
         return {"port", "channel", "in", "return", "clock", "invert", "delay", "mac"};
@@ -725,6 +734,8 @@ private:
 
     std::shared_ptr<HardwareHub> hub_;
     const Kind kind_;
+    const int maxFrames_;
+    std::atomic<int> pipe_{0};
     std::shared_ptr<Life> life_;
 
     // Settings (any thread).

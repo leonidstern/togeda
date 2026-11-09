@@ -1479,6 +1479,15 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                 st["status"] = "stopped";
                 st["error"] = std::string(slot->why);
             }
+            // A render (an export, Commit) needs the gear itself: on another
+            // Mac a hardware plug-in would only pass the track through.
+            if (auto* hw = dynamic_cast<HardwareControl*>(slot->plugin.get()); hw && !hw->here() && track.rfind("render:", 0) == 0) {
+                std::string where;
+                for (const auto& pi : slot->plugin->params())
+                    if (pi.id == "mac") where = pi.text;
+                st["status"] = "away";
+                st["error"] = "its gear is on " + where + ". Commit the track on that Mac, or turn it off";
+            }
         } else if (!desc) {
             st["status"] = scanning_ ? "loading" : "missing";  // it may not be listed yet
         } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {

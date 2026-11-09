@@ -21,7 +21,8 @@ import { block, connect as wsConnect, parseOut } from "./ws.mjs";
 
 const bin = process.argv[2];
 const PORT = 47916, CODE = "246802", ORIGIN = "http://localhost:5173";
-const LOOP = 2000, PIPE = 6144, PREROLL = 12000;
+const LOOP = 2000, PREROLL = 12000;
+let PIPE = 0;  // a block (up to 4096 frames) and two interface cycles: the chain's latency at Delay 0
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-hw-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -38,11 +39,11 @@ const signal = (seed, n) => {
   return { l, r };
 };
 
-/** Streams `sig` from `pos` in 1024-frame blocks (bpm, timeline = pos); output by stream position once `expect` frames are back. */
-async function stream(ws, s, epoch, pos, sig, expect, timeout = 6000) {
+/** Streams `sig` from `pos` in blocks of `size` (the page's renders send 4096) (bpm, timeline = pos); output by stream position once `expect` frames are back. */
+async function stream(ws, s, epoch, pos, sig, expect, size = 1024, timeout = 6000) {
   const got = new Map();
-  for (let o = 0; o < sig.l.length; o += 1024)
-    ws.send(block({ stream: s, epoch, pos: pos + o, left: sig.l.subarray(o, o + 1024), right: sig.r.subarray(o, o + 1024) }), true);
+  for (let o = 0; o < sig.l.length; o += size)
+    ws.send(block({ stream: s, epoch, pos: pos + o, left: sig.l.subarray(o, o + size), right: sig.r.subarray(o, o + size) }), true);
   let total = 0;
   try {
     while (total < expect) {
@@ -103,7 +104,8 @@ try {
   ws.send(spec("t1", insertState()));
   let chain = await chainOf("t1", (m) => m.slots.every((s) => s.status === "ok"));
   const t1 = chain.stream;
-  ok(chain.latency === PIPE && chain.lead > 0, `an insert loads: latency ${chain.latency} (the pipe, Delay 0), lead ${chain.lead}`);
+  PIPE = chain.latency;
+  ok(PIPE >= 4096 + 512 && PIPE < 8192 && chain.lead > 0, `an insert loads: latency ${chain.latency} (the pipe, Delay 0), lead ${chain.lead}`);
   st = await ws.next((m) => m.t === "hwStatus" && m.open, false, 5000).catch(() => null);
   ok(st?.device?.name === "Togeda Test Interface", "the interface opens while a hardware plug-in exists, and the page hears so");
 
@@ -121,9 +123,9 @@ try {
   ws.send(spec("render:t1", insertState({ delay: LOOP })));
   chain = await chainOf("render:t1", (m) => m.slots.every((s) => s.status === "ok"));
   const sig = signal(3, 1024 * 40);
-  const latency = LOOP + PIPE;
+  const latency = chain.latency;  // Delay (the round trip) and the pipe
   const t0 = Date.now();
-  let got = await stream(ws, chain.stream, 1, 0, sig, sig.l.length - latency);
+  let got = await stream(ws, chain.stream, 1, 0, sig, sig.l.length - latency, 4096);
   const took = Date.now() - t0;
   let r = compare(got, 0, sig, 0.5, 0, sig.l.length - latency);
   ok(r.bad === 0 && r.missing === 0, `a render comes back from the gear lined up (${r.bad} frames off from ${r.first}, ${r.missing} missing)`);
@@ -153,6 +155,11 @@ try {
   got = await stream(ws, chain.stream, 1, 0, dry, dry.l.length);
   r = compare(got, 0, dry, 1, 0, dry.l.length);
   ok(r.bad === 0 && r.missing === 0, `and passes the track through untouched (${r.bad} off)`);
+  ws.send(spec("render:t2", insertState({ mac: "0123456789abcdef0123", macName: "Anna's Mac Studio", delay: LOOP })));
+  const away = await chainOf("render:t2", (m) => m.slots.every((s) => s.status !== "loading"));
+  ok(away.slots[0].status === "away" && /Anna's Mac Studio/.test(away.slots[0].error),
+    `an export or Commit here fails, naming where the gear is: ${JSON.stringify(away.slots[0])}`);
+  ws.send({ t: "unchain", track: "render:t2" });
   ws.send({ t: "hw", track: "t2", key: "hw", op: "here" });
   info = await ws.next((m) => m.t === "hw" && m.track === "t2", false, 3000);
   const lat2 = await ws.next((m) => m.t === "latency" && m.track === "t2", false, 3000).catch(() => null);
