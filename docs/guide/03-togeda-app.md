@@ -75,6 +75,16 @@ Everything works as on studio.togeda.app, and more:
   Tick **Include history**. From then on every change goes online.
 
   ![The Share window for a project that's only on this Mac](images/share-put-online.png)
+- **Send for review, keep the project here.** The **Review** tab in
+  **Share** works for a project that's only on this Mac. Only the mix, its
+  cover and the project's section names go up. Reviewers' comments come
+  back into **Comments**. The project, its audio and its history stay
+  here, with the version you sent. The links work with your Mac off. Such a
+  project can go on an album too. Put it online later with **Include
+  history**, and its reviews stay with it. With a clean copy, they stay
+  with **(project name) (before sharing)**.
+
+  ![Send for Review from a project that's only on this Mac](images/share-review-local.png)
 - **Updates in the background.** When a new version is ready, the bar under
   the toolbar says **New version is ready**. **Restart** saves everything
   and opens Togeda again.

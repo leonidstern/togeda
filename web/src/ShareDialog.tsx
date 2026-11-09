@@ -11,7 +11,7 @@
 //   version already sent. Every version sent is listed with its people.
 // Only people who can edit get the Review tab.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Switch } from "react-aria-components";
 import { whenAt } from "./arrange/browser";
 import type { TeamReview } from "./arrange/collab";
@@ -176,9 +176,40 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   // Closing Share drops a pending album mix; ‹ Back to the album opens its window.
   const setOpen = (open: boolean) => { if (!open && review?.forAlbum) review.endAlbum(); onOpenChange(open); };
   const backToAlbum = forAlbum && (() => { const id = forAlbum.id; setOpen(false); review!.openAlbum(id); });
+  const tabs = review && (
+    <>
+      <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
+        options={[{ id: "people", label: "People" }, { id: "review", label: "Review" }]} />
+      {/* A1 (Leo 2026-11-09): an album this project is on is sent from here too. */}
+      {tab === "review" && !forAlbum && review.albums.length > 0 && !review.job && !review.sent && (
+        <div className="flex gap-2 items-center" data-review-what>
+          <span className={label}>Send</span>
+          <Pick name="review-what" value="project" onChange={(v) => { if (v === "project") return; setOpen(false); review.openAlbum(v); }}
+            options={[{ id: "project", label: "This Project" }, ...review.albums.map((a) => ({ id: a.id, label: `${a.name} (Album, ${a.count})` }))]} />
+        </div>
+      )}
+    </>
+  );
+  const foot = (
+    <div className="foot flex gap-2 justify-end items-center">
+      {tab === "review" && review?.sent && !forAlbum && <><Push data-sent-done onPress={() => review.clearSent()}>Send New Version…</Push><span className="flex-1" /></>}
+      {backToAlbum && <><Push primary={!!review?.sent} data-back-to-album onPress={backToAlbum}>‹ Back to {forAlbum!.name}</Push><span className="flex-1" /></>}
+      <Push slot="close">Done</Push>
+    </div>
+  );
+  const localName = localProjects().find((p) => p.id === project)?.name ?? "This project";
   return (
     <Sheet isOpen={isOpen} onOpenChange={setOpen} label="Share" className="w-[min(480px,calc(100vw-32px))]">
-      {local && <PutOnline project={project} copy={copyOnline} close={() => setOpen(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />}
+      {local && (tab === "review" && review ? (
+        // Send for Review from a project that stays here (Leo 2026-11-09, cloud upload pick 2).
+        <div className={cx(sheetBody, "in")}>
+          <h2 className={sheetH2}>Share “{localName}”</h2>
+          {tabs}
+          <p className={muted} data-local-review>The project stays on this computer. Only the mix, its cover and the project's section names go up to Togeda, for the reviewers. Their comments come back here.</p>
+          <ReviewTab review={review} name={localName} close={() => setOpen(false)} />
+          {foot}
+        </div>
+      ) : <PutOnline project={project} copy={copyOnline} tabs={tabs} close={() => setOpen(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />)}
       {!local && !info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
@@ -189,24 +220,11 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
       {!local && info && (
         <div className={cx(sheetBody, "in")}>
           <h2 className={sheetH2}>Share “{info.name}”</h2>
-          {review && <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
-            options={[{ id: "people", label: "People" }, { id: "review", label: "Review" }]} />}
-          {/* A1 (Leo 2026-11-09): an album this project is on is sent from here too. */}
-          {tab === "review" && review && !forAlbum && review.albums.length > 0 && !review.job && !review.sent && (
-            <div className="flex gap-2 items-center" data-review-what>
-              <span className={label}>Send</span>
-              <Pick name="review-what" value="project" onChange={(v) => { if (v === "project") return; setOpen(false); review.openAlbum(v); }}
-                options={[{ id: "project", label: "This Project" }, ...review.albums.map((a) => ({ id: a.id, label: `${a.name} (Album, ${a.count})` }))]} />
-            </div>
-          )}
+          {tabs}
           {tab === "review" && review
             ? <ReviewTab review={review} name={info.name} close={() => setOpen(false)} />
             : <PeopleTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
-          <div className="foot flex gap-2 justify-end items-center">
-            {tab === "review" && review?.sent && !forAlbum && <><Push data-sent-done onPress={() => review.clearSent()}>Send New Version…</Push><span className="flex-1" /></>}
-            {backToAlbum && <><Push primary={!!review?.sent} data-back-to-album onPress={backToAlbum}>‹ Back to {forAlbum!.name}</Push><span className="flex-1" /></>}
-            <Push slot="close">Done</Push>
-          </div>
+          {foot}
         </div>
       )}
     </Sheet>
@@ -220,7 +238,7 @@ const mbText = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} G
 const sizeText = (bytes: number) => (bytes ? `, ${mbText(bytes)}` : "");
 const filesText = (n: number) => `${n} audio file${n === 1 ? "" : "s"}`;
 
-function PutOnline({ project, copy, close, done }: { project: string; copy?: CopyOnline; close: () => void; done: () => void }) {
+function PutOnline({ project, copy, tabs, close, done }: { project: string; copy?: CopyOnline; tabs?: ReactNode; close: () => void; done: () => void }) {
   const [state, setState] = useState<"ask" | "going" | "offline" | "refused" | "signin">("ask");
   const [plan, setPlan] = useState<SharePlan | null>(null);
   const [history, setHistory] = useState(false);
@@ -249,6 +267,7 @@ function PutOnline({ project, copy, close, done }: { project: string; copy?: Cop
   return (
     <div className={sheetBody}>
       <h2 className={sheetH2}>Share “{name}”</h2>
+      {tabs}
       <p className={muted} data-put-online-text>
         {state === "offline"
           ? (clean

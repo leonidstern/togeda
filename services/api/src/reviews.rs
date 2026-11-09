@@ -246,7 +246,17 @@ pub async fn create(
     } else {
         format!("Review v{n} · {label}")
     };
-    let version = new_version(db, &project, "named", &vname, "", Some(&me)).await?;
+    // A song that stays on the Mac has no history here: its version is kept there (cloud upload pick 2).
+    let review_only: bool =
+        sqlx::query_scalar("select review_only from projects where id = $1::uuid")
+            .bind(&project)
+            .fetch_one(db)
+            .await?;
+    let version = if review_only {
+        None
+    } else {
+        Some(new_version(db, &project, "named", &vname, "", Some(&me)).await?)
+    };
 
     let mut tx = db.begin().await?;
     let id: String = sqlx::query_scalar(

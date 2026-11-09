@@ -388,6 +388,18 @@ async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
             .await
             .map_err(Fail::Busy)?
             .ok_or_else(|| refused("no access to this project"))?;
+        // A song that stays on its owner's Mac and only sends mixes for review
+        // (cloud upload pick 2) has no song here: never open or start one.
+        let review_only: bool =
+            sqlx::query_scalar("select review_only from projects where id = $1::uuid")
+                .bind(&q.project)
+                .fetch_optional(&app.db)
+                .await
+                .map_err(|e| Fail::Busy(e.to_string()))?
+                .unwrap_or(false);
+        if review_only {
+            return Err(refused("this project is only on its owner's computer"));
+        }
         let kind = DocKind::parse(&q.doc).unwrap_or(DocKind::Project);
         let room = app.room(&q.project, kind).await.map_err(Fail::Busy)?;
         // A signed-out visitor only views; the name keeps presence apart.

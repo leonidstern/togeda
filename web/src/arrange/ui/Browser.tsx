@@ -30,7 +30,7 @@ import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } 
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
 import { AlbumInvite } from "../../AlbumInvite";
 import { setAlbumMix } from "../../albumMix";
-import { addLocalProject, isLocalProject, localProjects, renameLocalProject } from "../../localProjects";
+import { addLocalProject, isLocalProject, localProjects, renameLocalProject, reviewOnly } from "../../localProjects";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../../outbox";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
@@ -977,7 +977,12 @@ function useProjects(current: string, openHere: (id: string) => void) {
   ];
   /** The album's songs with one moved by `by` places. */
   const moved = (ids: string[], i: number, by: number) => { const out = ids.filter((_, j) => j !== i); out.splice(i + by, 0, ids[i]); return out; };
-  const albumPatch = (a: AlbumRow, body: Record<string, unknown>) => api(`/v1/albums/${a.id}`, { method: "PATCH", body });
+  // A song that stays on this computer goes on an album as a review-only song (cloud upload pick 2): only its mixes go up.
+  const onServer = async (songs: string[]) => { for (const id of songs) if (isLocalProject(id)) await reviewOnly(id); };
+  const albumPatch = async (a: AlbumRow, body: { name?: string; songs?: string[] }) => {
+    if (body.songs) await onServer(body.songs);
+    return api(`/v1/albums/${a.id}`, { method: "PATCH", body });
+  };
   const toAlbum = (p: ProjectRow): MenuEntry[] => albums.filter((a) => !a.songs.some((s) => s.id === p.id))
     .map((a) => ({ id: `b-album-add-${a.id}`, label: `Add to ${a.name}`, run: () => void run(() => albumPatch(a, { songs: [...a.songs.map((s) => s.id), p.id] }))() }));
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
@@ -1001,7 +1006,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
     const name = (await askText({ title: "New Album", label: "Album name", value: "", ok: "Create" }))?.trim();
     if (!name) return;
     // The project open here goes in first: an album is usually started from one of its songs.
-    await run(() => api("/v1/albums", { method: "POST", body: { name, songs: current ? [current] : [] }, schema: albumCreatedReply }))();
+    const songs = current ? [current] : [];
+    await run(async () => { await onServer(songs); return api("/v1/albums", { method: "POST", body: { name, songs }, schema: albumCreatedReply }); })();
   };
   // An album: a folder of its songs in order; its menu sends it for review.
   const albumItems = (isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => [

@@ -643,6 +643,13 @@ auto-numbered split names, and pencil waveform repair.
   the comments doc, the song or the reviews change (`pinTicks()` for the
   overview); don't read the comments doc per frame. The overview draws its
   tracks into a kept image and only the box, loop, pins and playhead on top.
+- Review-only projects (cloud upload pick 2): Send for Review or an album
+  from a project only on the Mac makes `projects.review_only` with the
+  project's own id (`POST /v1/projects {only: "reviews"}`, `localProjects.ts
+  reviewOnly`). The relay refuses to open it, Projects doesn't list it, its
+  reviews have no server version (the window keeps one) and no picture; Put
+  Online with history turns it into the full project in place, so reviews
+  and links stay. The page's api() lets only review calls through for it.
 - Uploads (security review 2026-11-09): a staged file is written once (the
   edge answers 409 to a second PUT, multipart start or complete; uploaders
   treat 409 as sent), media-jobs promotes only with the ETag it hashed

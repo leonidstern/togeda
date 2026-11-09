@@ -930,3 +930,38 @@ async fn a_snapshot_that_wont_open_falls_back_to_the_one_before() {
     assert_eq!((opened.base, opened.newest), (before, 26));
     assert_eq!(opened.doc.get_map("clips").len(), 25);
 }
+
+#[tokio::test]
+async fn a_review_only_song_is_never_opened() {
+    // Send for Review from a song that stays on the Mac (cloud upload pick 2):
+    // the server has its reviews, never the song, even for its owner.
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let anna = dev_id(&db, "anna").await;
+    sqlx::query("insert into users (id, email, name) values ($1::uuid, 'anna@dev.local', 'anna') on conflict do nothing")
+        .bind(&anna)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into projects (id, owner, name, client_genesis, review_only) values ($1::uuid, $2::uuid, 'Night Drive', true, true)",
+    )
+    .bind(&project)
+    .bind(&anna)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, 'owner')",
+    )
+    .bind(&project)
+    .bind(&anna)
+    .execute(&db)
+    .await
+    .unwrap();
+    let (_ws, joined) = join_q(&url, &project, "&dev_user=anna", 3101).await;
+    assert!(joined.is_none(), "the owner can't open it either");
+    assert_eq!(rows(&db, &project).await, 0, "nothing was started for it");
+}

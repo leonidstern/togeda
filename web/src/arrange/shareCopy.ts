@@ -14,7 +14,7 @@
 import { LoroDoc, LoroMap } from "loro-crdt/web";
 import { cleanComments, cleanSong } from "./cleanCopy";
 import { getKept } from "../kept";
-import { addLocalProject, localProjects, putOnline, renameLocalProject, setLocalProject } from "../localProjects";
+import { addLocalProject, localProjects, putOnline, setLocalProject } from "../localProjects";
 import { queueUploadFor } from "../media";
 import { waiting } from "../outbox";
 import { storeFxState } from "./fxstates";
@@ -155,8 +155,8 @@ export async function shareCleanCopy(o: ShareCopyOpts): Promise<{ id: string; on
   // The song stays here under a new name; the copy takes its name (and its folder's).
   const name = local.name;
   await o.renameFolder?.(o.project, beforeSharing(name)).catch(() => {});
-  renameLocalProject(o.project, beforeSharing(name));
-  setLocalProject(o.project, { sharedAs: id });
+  // Its review links keep the song's name (renameLocalProject would rename them too).
+  setLocalProject(o.project, { name: beforeSharing(name), sharedAs: id });
   addLocalProject(name, id);
   return { id, online: await putOnline(id) };
 }
