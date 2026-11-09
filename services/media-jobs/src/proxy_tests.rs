@@ -162,7 +162,7 @@ async fn setup() -> Option<Setup> {
     std::fs::write(
         &tool,
         format!(
-            "#!/bin/sh\necho \"$3 $4\" >> '{}'\n[ \"$3\" = - ] || printf peaks > \"$3\"\n[ \"$4\" = - ] || printf opus > \"$4\"\necho '{{\"format\":\"wav\",\"rate\":48000,\"channels\":2,\"frames\":48000}}'\n",
+            "#!/bin/sh\nif [ \"$1\" = check-proxy ]; then [ \"$(head -c 4 \"$2\")\" = OPX1 ] && exit 0; echo '{{\"error\":\"no\"}}'; exit 2; fi\necho \"$3 $4\" >> '{}'\n[ \"$3\" = - ] || printf peaks > \"$3\"\n[ \"$4\" = - ] || printf opus > \"$4\"\necho '{{\"format\":\"wav\",\"rate\":48000,\"channels\":2,\"frames\":48000}}'\n",
             log.display()
         ),
     )
@@ -518,6 +518,74 @@ async fn a_claim_as_another_kind_does_not_keep_a_file_out() {
     assert_eq!(
         state(db.clone(), hash.clone()).await,
         ("ready".into(), "audio".into())
+    );
+    let _ = std::fs::remove_dir_all(s.log.parent().unwrap());
+}
+
+#[tokio::test]
+async fn a_quick_copy_plays_for_its_original_in_its_project_only() {
+    // Cloud upload pick 5: a Mac's quick copy is a blob of its own (kind
+    // proxy), checked, with no peaks or proxy of its own, and kept for its
+    // original in that project only.
+    let Some(s) = setup().await else {
+        return;
+    };
+    let db = s.jobs.db.clone();
+    let anna = user(&db).await;
+    let song = project(&db, &anna).await;
+    let run = uuid(&db).await;
+    let original = hex::encode(Sha256::digest(format!("RIFF the take {run}")));
+    let quick = format!("OPX1 a quick copy {run}").into_bytes();
+    let junk = format!("not opus {run}").into_bytes();
+    for (bytes, of) in [(&quick, &original), (&junk, &original)] {
+        let (_, id) = upload_id(&s, &song, &anna, bytes).await;
+        sqlx::query(
+            "update uploads set kind = 'proxy', quick_of = decode($2, 'hex') where id = $1::uuid",
+        )
+        .bind(&id)
+        .bind(of)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    let runs = derives(&s).len();
+    drain(&s).await;
+    let q = hex::encode(Sha256::digest(&quick));
+    let (state, kind): (String, String) =
+        sqlx::query_as("select state::text, kind from blobs where hash = decode($1, 'hex')")
+            .bind(&q)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!((state.as_str(), kind.as_str()), ("ready", "proxy"));
+    assert_eq!(
+        derives(&s).len(),
+        runs,
+        "no peaks or proxy for a quick copy"
+    );
+    assert!(stored(&s, &q).is_empty());
+    let kept: Option<String> = sqlx::query_scalar(
+        "select encode(proxy, 'hex') from client_proxies where project = $1::uuid and hash = decode($2, 'hex')",
+    )
+    .bind(&song)
+    .bind(&original)
+    .fetch_optional(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept.as_deref(),
+        Some(q.as_str()),
+        "kept for its original here"
+    );
+    let bad: String =
+        sqlx::query_scalar("select state::text from blobs where hash = decode($1, 'hex')")
+            .bind(hex::encode(Sha256::digest(&junk)))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        bad, "failed",
+        "bytes that aren't a quick copy are turned away"
     );
     let _ = std::fs::remove_dir_all(s.log.parent().unwrap());
 }

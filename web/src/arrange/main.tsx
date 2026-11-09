@@ -179,7 +179,17 @@ let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
-const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project) });
+// In the Togeda window on a Mac the app makes each file's quick copy from the song's folder (cloud upload pick 5).
+const quickCopies = inApp && isMac && !REVIEW ? {
+  make: (hash: string) => (bridge.state === "ready" ? bridge.songQuick(project, hash) : Promise.resolve(null)),
+  order(hashes: string[]) {
+    const first = new Map<string, number>();
+    for (const c of model.clips()) if (c.blob && !c.lane && (first.get(c.blob) ?? Infinity) > c.span.s) first.set(c.blob, c.span.s);
+    const at = (h: string) => first.get(h) ?? Number.MAX_SAFE_INTEGER;
+    return hashes.sort((a, b) => at(a) - at(b));
+  },
+} : undefined;
+const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies });
 let pipe = newPipe();
 // Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
 function newMedia() {

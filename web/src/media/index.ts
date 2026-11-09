@@ -63,6 +63,13 @@ export interface MediaOptions {
    * here, kept as pending uploads, until Share puts the song online.
    */
   localOnly?: () => boolean;
+  /**
+   * Quick copies (cloud upload pick 5): on a Mac the app makes an opus-v1 of
+   * each original (null when it can't), which goes up before any original so
+   * collaborators can play the song sooner. `order` puts files in the order
+   * the song plays them.
+   */
+  quick?: { make(hash: string): Promise<Uint8Array | null>; order?(hashes: string[]): string[] };
 }
 
 export interface Peaks {
@@ -260,7 +267,9 @@ export class MediaPipeline extends EventTarget {
       const local = () => this.memory.get(hash) ?? (kind ? getKept<Blob>(`voice:${hash}`) : this.call<Blob | null>({ op: "original", hash }));
       // Queued without its size (a clean copy's file this browser has no notes on): the file says.
       if (!size) size = (await local())?.size ?? 0;
-      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size, ...(kind ? { kind } : { name }) }] }, blobCheckReply);
+      this.checking++;
+      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size, ...(kind ? { kind } : { name }) }] }, blobCheckReply)
+        .finally(() => this.checking--);
       const a = check.files[hash];
       if (a.action === "refused") {
         this.set(hash, { state: a.reason === "invalid" ? "invalid" : "failed", error: a.reason });
@@ -268,6 +277,7 @@ export class MediaPipeline extends EventTarget {
         return;
       }
       if (a.action === "upload") {
+        if (!kind && this.opts.quick) await this.quickFirst(hash);
         const blob = await local();
         if (!blob) throw new Error("the original is no longer in this browser");
         this.set(hash, { state: "uploading", progress: 0 });
@@ -283,6 +293,52 @@ export class MediaPipeline extends EventTarget {
     } finally {
       this.uploading.delete(hash);
     }
+  }
+
+  private checking = 0; // originals being claimed: their quick copies go first too
+  private quickWanted: string[] = [];
+  private quickRunning = 0;
+  private quickAsked = new Set<string>();
+
+  /**
+   * Sends `hash`'s quick copy (made by the app), then waits until no
+   * original is being claimed and no quick copy is waiting or going up, so
+   * every original goes after them. A quick copy that can't be made or sent
+   * is skipped: the original still goes.
+   */
+  private async quickFirst(hash: string): Promise<void> {
+    if (!this.quickAsked.has(hash)) {
+      this.quickAsked.add(hash);
+      this.quickWanted.push(hash);
+      this.quickPump();
+    }
+    while (this.checking || this.quickWanted.length || this.quickRunning) await new Promise((ok) => setTimeout(ok, 200));
+  }
+
+  // Two at a time (the app encodes each on its own thread), in the order the song plays them.
+  private quickPump() {
+    while (this.quickRunning < 2 && this.quickWanted.length) {
+      const first = this.opts.quick?.order?.([...this.quickWanted])[0];
+      const next = first && this.quickWanted.includes(first) ? first : this.quickWanted[0];
+      this.quickWanted.splice(this.quickWanted.indexOf(next), 1);
+      this.quickRunning++;
+      void this.sendQuick(next).catch((e) => console.warn("quick copy", next.slice(0, 12), e)).finally(() => {
+        this.quickRunning--;
+        this.quickPump();
+      });
+    }
+  }
+
+  private async sendQuick(of: string): Promise<void> {
+    const bytes = await this.opts.quick?.make(of);
+    if (!bytes?.length) return;
+    const blob = new Blob([bytes as BlobPart]);
+    const hash = await this.call<string>({ op: "hash", blob });
+    const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size: blob.size, kind: "proxy", of }] }, blobCheckReply);
+    const a = check.files[hash];
+    if (a?.action !== "upload") return; // already up, or refused (an older server, not this song's file)
+    await uploadBlob(this.opts.media, blob, a, () => {});
+    await this.api(`/v1/blobs/${hash}/complete`, { upload: a.upload });
   }
 
   private offered = new Set<string>();
@@ -434,6 +490,15 @@ export class MediaPipeline extends EventTarget {
   private async ask(hashes: string[]): Promise<void> {
     const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes }, blobStatusReply);
     for (const [hash, b] of Object.entries(r.blobs)) {
+      // A quick copy came first (cloud upload pick 5): play it while the file is on its way.
+      if (b.quick && b.state !== "ready" && this.quick.get(hash) !== b.quick) {
+        this.quick.set(hash, b.quick);
+        const waiting = this.deferred.filter((d) => d.hash === hash && d.phase === 1);
+        this.deferred = this.deferred.filter((d) => !waiting.includes(d));
+        this.queue.push(...waiting);
+        this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+        this.kick();
+      }
       const mine = this.status.get(hash)?.state;
       const state: BlobState =
         b.state === "ready" ? "ready"
@@ -603,6 +668,8 @@ export class MediaPipeline extends EventTarget {
   // about 6 minutes), while the original is still on its way. A proxy that
   // comes first plays first.
   private proxyTimer = 0;
+  /** Each file's quick copy from a Mac (its hash), while the file isn't here yet. */
+  private quick = new Map<string, string>();
   private proxyWait = 5000;
   private proxyTries = 0;
   private retryProxies(): void {
@@ -632,8 +699,16 @@ export class MediaPipeline extends EventTarget {
     if (t.phase === 1) {
       if (meta?.proxies.includes(rate)) return;
       const res = await this.download(t.hash, "/opus-v1");
-      if (!res) throw new Error("no proxy yet");
-      const bytes = await this.readAll(t.hash, res);
+      let bytes: Uint8Array;
+      if (res) bytes = await this.readAll(t.hash, res);
+      else {
+        // The Mac's quick copy (an opus-v1 of its own hash), checked before it plays.
+        const quick = this.quick.get(t.hash);
+        const q = quick ? await this.download(quick, "") : null;
+        const blob = q && quick ? await this.checked(quick, new Blob([await this.readAll(t.hash, q)] as BlobPart[])) : null;
+        if (!blob) throw new Error("no proxy yet");
+        bytes = new Uint8Array(await blob.arrayBuffer());
+      }
       if (await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} }, [bytes.buffer])) {
         this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "proxy" } }));
       }

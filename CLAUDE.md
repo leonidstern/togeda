@@ -659,6 +659,15 @@ auto-numbered split names, and pencil waveform repair.
   `/v1/blobs/adopt` needs membership of `from`, not a link; a file's holder
   shows only to their own project. Outbox calls go only as the account that
   made them. Bridge reads no symbolic links from a song's Audio Files.
+- Quick copies (cloud upload pick 5): in the Togeda window on a Mac the app
+  makes an opus-v1 of each file in the song's Audio Files (`songQuick`,
+  kept in Bridge's data folder `quick/`), and the page's MediaPipeline
+  (`quick` option) claims and sends them as blob kind `proxy` with `of`
+  before any original's bytes, in timeline order. media-jobs checks one
+  with `daw-media check-proxy`; `client_proxies` ties it to its original
+  in that project only (never global by hash, never adopted elsewhere);
+  `/v1/blobs/status` names it as `quick` and collaborators play it until
+  the original is ready. Test: `web/scripts/quick-copy-e2e.mjs`.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

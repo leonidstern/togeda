@@ -7,7 +7,9 @@
 //!   the same user, project and hash is reused, so uploads resume. `kind` is
 //!   `audio` (the default), `video`, a picture copy (video design B), or
 //!   `voice`, a voice note on a comment, which commenters may upload too (at
-//!   most VOICE_MAX_BYTES each).
+//!   most VOICE_MAX_BYTES each), or `proxy` with `of`: a quick copy of the
+//!   file `of` that a Mac made before its original goes up (cloud upload
+//!   pick 5), kept for this project only (`client_proxies`).
 //! - `POST /v1/blobs/{hash}/complete {upload}`: the bytes are staged; queue
 //!   verification (CD-79).
 //! - `POST /v1/blobs/tokens {project, hashes}` (any role): 1-hour download
@@ -40,6 +42,8 @@ const LIBRARY_NAME_MAX: usize = 200;
 const LIBRARY_MAX: i64 = 2000;
 /// A minute of voice: about 250 KB as Opus, more as Safari's AAC.
 pub(crate) const VOICE_MAX_BYTES: i64 = 2_000_000;
+/// A quick copy at 80 kbps a channel: a 2 GB original makes far less.
+const QUICK_MAX_BYTES: i64 = 512 << 20;
 
 pub struct ApiError(pub StatusCode, pub &'static str);
 
@@ -85,10 +89,13 @@ pub struct FileClaim {
     /// The file's name, for the caller's library.
     #[serde(default)]
     name: Option<String>,
-    /// `video` for a picture copy, `voice` for a comment's voice note;
-    /// anything else is audio.
+    /// `video` for a picture copy, `voice` for a comment's voice note,
+    /// `proxy` for a quick copy; anything else is audio.
     #[serde(default)]
     kind: Option<String>,
+    /// A quick copy's original (kind `proxy`).
+    #[serde(default)]
+    of: Option<String>,
 }
 
 impl FileClaim {
@@ -99,6 +106,7 @@ impl FileClaim {
             size,
             name: None,
             kind: Some("voice".into()),
+            of: None,
         }
     }
 
@@ -106,6 +114,7 @@ impl FileClaim {
         match self.kind.as_deref() {
             Some("video") => "video",
             Some("voice") => "voice",
+            Some("proxy") => "proxy",
             _ => "audio",
         }
     }
@@ -158,19 +167,41 @@ pub async fn check(
         } else if f.size <= 0
             || f.size > MAX_FILE_BYTES
             || (f.kind() == "voice" && f.size > VOICE_MAX_BYTES)
+            || (f.kind() == "proxy" && f.size > QUICK_MAX_BYTES)
         {
             Answer::Refused {
                 reason: "too_large",
             }
+        } else if f.kind() == "proxy" && !quick_for(db, &req.project, f.of.as_deref()).await? {
+            // A quick copy only of a file this song has.
+            Answer::Refused { reason: "of" }
         } else {
             claim(db, &req.project, &user, &f, &secret).await?
         };
-        if let (Some(name), false) = (&f.name, matches!(answer, Answer::Refused { .. })) {
+        if let (Some(name), false) = (
+            &f.name,
+            matches!(answer, Answer::Refused { .. }) || f.kind() == "proxy",
+        ) {
             remember(db, &user, &req.project, &f.hash, name).await?;
         }
         out.insert(f.hash, answer);
     }
     Ok(Json(json!({ "files": out })))
+}
+
+/// `of` names a file the project has (any state: its quick copy goes up first).
+async fn quick_for(db: &PgPool, project: &str, of: Option<&str>) -> Result<bool> {
+    let Some(of) = of.filter(|h| is_hash(h)) else {
+        return Ok(false);
+    };
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from blob_refs r join blobs b on b.hash = r.hash
+                        where r.project = $1::uuid and r.hash = decode($2, 'hex') and b.kind = 'audio')",
+    )
+    .bind(project)
+    .bind(of)
+    .fetch_one(db)
+    .await?)
 }
 
 /// Adds a file to the caller's library; the first name it came with stays.
@@ -288,14 +319,15 @@ pub(crate) async fn claim(
         Some(id) => id,
         None => {
             sqlx::query_scalar(
-                "insert into uploads (hash, project, \"user\", size, kind)
-                 values (decode($1, 'hex'), $2::uuid, $3::uuid, $4, $5) returning id::text",
+                "insert into uploads (hash, project, \"user\", size, kind, quick_of)
+                 values (decode($1, 'hex'), $2::uuid, $3::uuid, $4, $5, decode($6, 'hex')) returning id::text",
             )
             .bind(&f.hash)
             .bind(project)
             .bind(user)
             .bind(f.size)
             .bind(f.kind())
+            .bind(f.of.as_deref().filter(|_| f.kind() == "proxy"))
             .fetch_one(&mut *tx)
             .await?
         }
@@ -387,6 +419,8 @@ struct StatusRow {
     channels: Option<i32>,
     frames: Option<i64>,
     error: Option<String>,
+    /// Its quick copy, checked and readable here (cloud upload pick 5).
+    quick: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -459,6 +493,7 @@ pub async fn adopt(
     let ready: Vec<String> = sqlx::query_scalar(
         "select encode(r.hash, 'hex') from blob_refs r join blobs b on b.hash = r.hash
          where r.project = $1::uuid and r.state = 'verified' and b.state = 'ready'
+           and b.kind <> 'proxy' -- a quick copy stays with the song it was made for
            and encode(r.hash, 'hex') = any($2)
            and exists (select 1 from members m where m.project = $1::uuid and m.\"user\" = $3::uuid)",
     )
@@ -490,7 +525,11 @@ pub async fn status(
     let rows: Vec<StatusRow> = sqlx::query_as(
         "select encode(b.hash, 'hex') as hash, b.state::text as blob, r.state::text as reference,
                 hm.\"user\"::text as holder, u.name as holder_name, b.format, b.rate, b.channels,
-                b.frames, b.error
+                b.frames, b.error,
+                (select encode(cp.proxy, 'hex') from client_proxies cp
+                 join blob_refs qr on qr.project = cp.project and qr.hash = cp.proxy and qr.state = 'verified'
+                 join blobs qb on qb.hash = cp.proxy and qb.state = 'ready' and qb.kind = 'proxy'
+                 where cp.project = r.project and cp.hash = r.hash) as quick
          from blob_refs r join blobs b on b.hash = r.hash
          -- Who holds the file only when they're in this project: anyone can
          -- add a hash to a project they edit, and mustn't learn who has it elsewhere.
@@ -516,7 +555,7 @@ pub async fn status(
             let v = json!({
                 "state": st, "holder": r.holder, "holderName": r.holder_name,
                 "format": r.format, "rate": r.rate, "channels": r.channels,
-                "frames": r.frames, "error": r.error,
+                "frames": r.frames, "error": r.error, "quick": r.quick,
             });
             (r.hash, v)
         })

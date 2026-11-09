@@ -15,6 +15,9 @@
 #include "AudioPriority.h"
 #include "Panel.h"
 #include "Protocol.h"
+#if DAW_BRIDGE_NATIVE
+#include "daw/media.h"
+#endif
 
 using nlohmann::json;
 
@@ -605,6 +608,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (handlePlaces(sp, t, msg)) return;
     if (handleSongs(sp, t, msg)) return;
     if (handleOpens(sp, t, msg)) return;
+    if (handleQuick(sp, t, msg)) return;
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
     if (handleHardware(sp, t, msg)) return;
@@ -1298,6 +1302,129 @@ bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json&
         return fail("unreadable", "Togeda can't read that file.");
     return send(s, {{"t", "openFile"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
            true;
+}
+
+// ---------- Quick copies (cloud upload pick 5) ----------
+//
+//   songQuick {project, hash, offset}   one piece of the quick copy of a sound
+//                                       in the song's Audio Files: songQuick
+//                                       {offset, size, data}
+// When a song goes online, the window uploads each file's quick copy (opus-v1,
+// as media-jobs makes, 160 kbps stereo) before the originals, so collaborators
+// hear the song in minutes. Made here the first time, on a thread of its own,
+// and kept in quick/<hash>.opx in the data folder. Only the window's own
+// connection; only a sound of the song's Audio Files (not a symbolic link).
+
+namespace {
+#if DAW_BRIDGE_NATIVE
+class QuickReader : public daw::media::Reader {
+public:
+    explicit QuickReader(std::FILE* f) : f_(f) {}
+    size_t read(void* dst, size_t n) override { return std::fread(dst, 1, n, f_); }
+    bool seek(int64_t off, int origin) override {
+        return fseeko(f_, off_t(off), origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END) == 0;
+    }
+    int64_t tell() override { return int64_t(ftello(f_)); }
+
+private:
+    std::FILE* f_;
+};
+
+// The sound's opus-v1 at `out` (written beside it, then moved in place); "" or why not.
+std::string makeQuick(const fs::path& file, const fs::path& out) {
+    std::FILE* f = std::fopen(file.string().c_str(), "rb");
+    if (!f) return "That audio file can't be read.";
+    QuickReader reader(f);
+    std::string error;
+    auto dec = daw::media::Decoder::open(reader, error);
+    if (!dec) {
+        std::fclose(f);
+        return "That audio file can't be read: " + error + ".";
+    }
+    const auto info = dec->info();
+    daw::media::ProxyEncoder enc(info.rate, info.channels);
+    if (!enc.ok()) {
+        std::fclose(f);
+        return "The quick copy couldn't be made.";
+    }
+    std::vector<float> buf(size_t(16384) * info.channels);
+    for (size_t n; (n = dec->read(buf.data(), 16384)) > 0;) enc.add(buf.data(), n);
+    std::fclose(f);
+    const auto bytes = enc.finish();
+    if (bytes.empty()) return "The quick copy couldn't be made.";
+    std::error_code ec;
+    fs::create_directories(out.parent_path(), ec);
+    const fs::path tmp = out.string() + ".part";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        if (!o) return "The quick copy couldn't be saved.";
+    }
+    fs::rename(tmp, out, ec);
+    return ec ? "The quick copy couldn't be saved." : "";
+}
+#endif
+
+bool isHash(const std::string& h) {
+    return h.size() == 64 && std::all_of(h.begin(), h.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+}  // namespace
+
+bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "songQuick") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}, {"req", req}});
+        return true;
+    };
+    if (!songs_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
+        return fail("unsupported", "Only the Togeda app makes quick copies.");
+#if !DAW_BRIDGE_NATIVE
+    return fail("unsupported", "Quick copies aren't made on this computer yet.");
+#else
+    const std::string project = str(msg, "project", 100), hash = str(msg, "hash", 64);
+    if (!isHash(hash)) return fail("bad-request", "That isn't a file of the song.");
+    const fs::path file = songs_->audioFile(project, hash);
+    if (file.empty() || !inAudioFiles(file.parent_path(), file)) return fail("missing", "That audio file isn't in the song's folder.");
+    const fs::path out = options_.dataDir / "quick" / (hash + ".opx");
+    const double offset = num(msg, "offset", 0);
+    std::error_code ec;
+    if (fs::is_regular_file(out, ec)) {
+        std::vector<uint8_t> data;
+        uint64_t size = 0;
+        if (offset < 0 || offset > double(kMaxSongFile) || !readOpenedChunk(out, uint64_t(offset), data, size))
+            return fail("unreadable", "The quick copy can't be read.");
+        return send(s, {{"t", "songQuick"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
+               true;
+    }
+    if (offset != 0) return fail("unreadable", "The quick copy isn't there any more.");
+    auto& waiting = quickWaiting_[hash];
+    waiting.push_back({s.conn->id, req});
+    if (waiting.size() > 1) return true;  // being made: it answers them all
+    auto onMain = onMain_;
+    std::weak_ptr<bool> alive = alive_;
+    std::thread([this, onMain, alive, file, out, hash] {
+        const std::string error = makeQuick(file, out);
+        if (auto a = alive.lock(); !a || !*a) return;  // the app is quitting
+        onMain([this, out, hash, error] {
+            const auto them = std::move(quickWaiting_[hash]);
+            quickWaiting_.erase(hash);
+            for (const auto& [conn, req] : them) {
+                const auto it = sessions_.find(conn);
+                if (it == sessions_.end()) continue;
+                std::vector<uint8_t> data;
+                uint64_t size = 0;
+                if (!error.empty() || !readOpenedChunk(out, 0, data, size))
+                    send(*it->second, {{"t", "error"}, {"code", "quick"}, {"for", "songQuick"}, {"req", req},
+                                       {"message", error.empty() ? "The quick copy can't be read." : error}});
+                else
+                    send(*it->second, {{"t", "songQuick"}, {"req", req}, {"offset", 0}, {"size", size}, {"data", base64Encode(data)}});
+            }
+        });
+    }).detach();
+    return true;
+#endif
 }
 
 // ---------- MIDI controllers ----------

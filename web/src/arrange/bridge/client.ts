@@ -486,6 +486,7 @@ export class BridgeClient {
       case "songWritten":
       case "opens":
       case "openFile":
+      case "songQuick":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;
@@ -594,6 +595,30 @@ export class BridgeClient {
       size = m.size;
       offset += bytes.length;
       if (!bytes.length && offset < size) throw new Error(`${BRIDGE_START} stopped reading the file.`);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  }
+  /**
+   * The quick copy (opus-v1) the app makes of a sound in the song's Audio
+   * Files, made once and kept (cloud upload pick 5). Null when the app can't
+   * (an older app, not in the folder yet, a file it can't read).
+   */
+  async songQuick(project: string, hash: string): Promise<Uint8Array | null> {
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    for (let offset = 0, size = 1; offset < size;) {
+      const m = await this.request({ t: "songQuick", project, hash, offset }, 120_000).catch(() => null);
+      if (m?.t !== "songQuick" || m.offset !== offset) return null;
+      const bin = atob(m.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      parts.push(bytes);
+      total += bytes.length;
+      size = m.size;
+      offset += bytes.length;
+      if (!bytes.length && offset < size) return null;
     }
     const out = new Uint8Array(total);
     let at = 0;

@@ -17,7 +17,10 @@
 //! `NOTIFY blob_state`, which the relay turns into `blob` frames (CD-79).
 //! A picture copy (blob kind `video`, video design B) gets the same hash
 //! check and an MP4 check, and no peaks or proxy; a comment's voice note
-//! (kind `voice`) a WebM, Ogg or MP4 check, and none either.
+//! (kind `voice`) a WebM, Ogg or MP4 check, and none either; a quick copy
+//! a Mac made (kind `proxy`, cloud upload pick 5) must decode as opus-v1
+//! (`daw-media check-proxy`), and plays for its original in its project
+//! only (`client_proxies`).
 //! Storage is reached only through the media edge's internal routes.
 //! cleanup.rs deletes trashed projects and unused files once a day.
 
@@ -65,6 +68,8 @@ struct Job {
     kind: String,
     /// The blob's kind: what the first upload that checked out said.
     stored: String,
+    /// A quick copy's original (kind `proxy`, cloud upload pick 5).
+    quick_of: Option<String>,
 }
 
 /// A proxy to make for a file whose peaks are already stored.
@@ -100,7 +105,17 @@ enum Outcome {
 impl Jobs {
     async fn claim(&self) -> Result<Option<Job>, sqlx::Error> {
         #[allow(clippy::type_complexity)]
-        let row: Option<(String, String, String, i64, i32, bool, String, String)> = sqlx::query_as(
+        let row: Option<(
+            String,
+            String,
+            String,
+            i64,
+            i32,
+            bool,
+            String,
+            String,
+            Option<String>,
+        )> = sqlx::query_as(
             "with next as (
                select upload from media_jobs
                where locked_until is null or locked_until < now()
@@ -110,12 +125,13 @@ impl Jobs {
              from next, uploads u, blobs b
              where j.upload = next.upload and u.id = j.upload and b.hash = u.hash
              returning u.id::text, encode(u.hash, 'hex'), u.project::text, u.size,
-                       j.attempts, b.state = 'ready', coalesce(u.kind, b.kind), b.kind",
+                       j.attempts, b.state = 'ready', coalesce(u.kind, b.kind), b.kind,
+                       encode(u.quick_of, 'hex')",
         )
         .fetch_optional(&self.db)
         .await?;
         Ok(row.map(
-            |(upload, hash, project, size, attempts, ready, kind, stored)| Job {
+            |(upload, hash, project, size, attempts, ready, kind, stored, quick_of)| Job {
                 upload,
                 hash,
                 project,
@@ -124,6 +140,7 @@ impl Jobs {
                 ready,
                 kind,
                 stored,
+                quick_of,
             },
         ))
     }
@@ -327,6 +344,29 @@ impl Jobs {
         }
         let probe = if job.ready {
             None
+        } else if job.kind == "proxy" {
+            // A quick copy a Mac made (opus-v1): it must decode, and it gets
+            // no peaks or proxy of its own.
+            let out = match tokio::process::Command::new(&self.tool)
+                .arg("check-proxy")
+                .arg(&original)
+                .output()
+                .await
+            {
+                Ok(o) => o,
+                Err(e) => return Outcome::Retry(format!("{}: {e}", self.tool)),
+            };
+            if out.status.code() != Some(0) {
+                let _ = self
+                    .edge(
+                        reqwest::Method::DELETE,
+                        &format!("staging/{}", job.upload),
+                        None,
+                    )
+                    .await;
+                return Outcome::Failed("not a quick copy".into());
+            }
+            None
         } else if job.kind != "audio" {
             // A picture copy is an MP4 (ISO media starts with its ftyp box);
             // a voice note is WebM (EBML), Ogg or MP4, as browsers record.
@@ -472,6 +512,19 @@ impl Jobs {
                 .bind(&job.hash)
                 .execute(&mut *tx)
                 .await?;
+                // A quick copy plays for its original in this project only.
+                if let (Some(of), "proxy") = (&job.quick_of, job.kind.as_str()) {
+                    sqlx::query(
+                        "insert into client_proxies (project, hash, proxy)
+                         values ($1::uuid, decode($2, 'hex'), decode($3, 'hex'))
+                         on conflict (project, hash) do update set proxy = excluded.proxy",
+                    )
+                    .bind(&job.project)
+                    .bind(of)
+                    .bind(&job.hash)
+                    .execute(&mut *tx)
+                    .await?;
+                }
                 ("ready", None)
             }
             Outcome::Invalid(e) => ("invalid", Some(e.clone())),

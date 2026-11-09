@@ -1,6 +1,7 @@
 // daw-media: the media-jobs side of the media library (CD-79, CD-81).
 //
 //   daw-media derive <input> <peaks-out> <proxy-out>
+//   daw-media check-proxy <input>
 //
 // Decodes the input once, writes peaks-v1 and opus-v1, and prints one JSON
 // line: {"format","rate","channels","frames","bits","float","bwf"}. An output
@@ -8,6 +9,10 @@
 // its proxy later, once the project is shared (media-jobs). An input
 // that is not valid audio prints {"error": "..."} and exits with 2; other
 // failures exit with 1.
+//
+// check-proxy: a quick copy a Mac made (opus-v1, cloud upload pick 5) must
+// decode whole; prints {"format":"opus-v1","rate":48000,"channels","frames"},
+// or {"error"} and exits with 2.
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -44,9 +49,35 @@ int invalid(const std::string& why) {
     return 2;
 }
 
+
+int checkProxy(const char* path) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) {
+        std::perror(path);
+        return 1;
+    }
+    std::vector<uint8_t> data;
+    uint8_t buf[1 << 16];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) {
+        data.insert(data.end(), buf, buf + n);
+        if (data.size() > (size_t(512) << 20)) {
+            std::fclose(f);
+            return invalid("larger than 512 MB");
+        }
+    }
+    std::fclose(f);
+    uint32_t channels = 0;
+    std::vector<float> pcm;
+    if (!decodeProxy(data.data(), data.size(), channels, pcm) || channels == 0 || pcm.empty()) return invalid("not an opus-v1 file");
+    std::printf("{\"format\":\"opus-v1\",\"rate\":48000,\"channels\":%u,\"frames\":%llu}\n", channels,
+                (unsigned long long)(pcm.size() / channels));
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "check-proxy") return checkProxy(argv[2]);
     if (argc != 5 || std::string(argv[1]) != "derive") {
         std::fprintf(stderr, "usage: daw-media derive <input> <peaks-out> <proxy-out>\n");
         return 1;

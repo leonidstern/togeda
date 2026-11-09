@@ -87,6 +87,7 @@ const message = z.discriminatedUnion("t", [
     })).check(z.maxLength(100)),
   }),
   z.object({ t: z.literal("openFile"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
+  z.object({ t: z.literal("songQuick"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
   // The native engine (bridge core/NativeEngine.h): Native on or off, and
   // 20 times a second while it plays: the playhead, peaks (tracks, then Main),
   // files not in the song's folder (said once each).

@@ -224,6 +224,9 @@ private:
     std::vector<std::string> offersWaiting_;
     std::map<std::string, Offer> offers_;
     bool handleOpens(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // Quick copies of a song's sounds (cloud upload pick 5): who waits for one being made.
+    std::map<std::string, std::vector<std::pair<int, nlohmann::json>>> quickWaiting_;
+    bool handleQuick(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;
