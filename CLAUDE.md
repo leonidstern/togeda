@@ -455,6 +455,9 @@ follow, add one line here in the same PR.
   plug-ins are the window's own Bridge chains, fed in-process (phase 2,
   "1,2,3,4,6"); a warped clip just edited plays a live warp stream until its
   render is made in the app (part 3).
+  Buffer Size in Native (Leo 2026-11-09, "do 1-3"): 64-2048 samples in the
+  Audio menu and Audio › Buffer Size instead of Low/Safe, 256 to start, per
+  Mac; the Mac's overloads go in Dropouts; no automatic step up, no 32.
   CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be
   best"): every thread that makes sound for the output joins the device's
   audio workgroup at real time (the link, warp workers, and plug-in chains

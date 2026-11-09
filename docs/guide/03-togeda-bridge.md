@@ -111,7 +111,7 @@ keeps the same things:
   **Position**.
 - **Transport:** play, go to, sections (Go to Section lists them by name),
   comments, cut marks, Loop Playback.
-- **Audio:** Playback Engine, Latency, Mono, Bypass All Plug-ins, Rescan
+- **Audio:** Playback Engine, Latency (Buffer Size in Native), Mono, Bypass All Plug-ins, Rescan
   Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
 - **Window** and **Help:** Togeda (**Cmd+0**), Picture Window, Keep Plug-in
   Windows in Front; Togeda Guide, Keyboard Shortcuts, Send Feedback….

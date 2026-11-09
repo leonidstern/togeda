@@ -1,7 +1,10 @@
 #include "NativeOut.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -30,20 +33,28 @@ public:
     bool start(Render render, std::string&) override {
         stop();
         run_ = true;
+        overloads_ = 0;
         thread_ = std::thread([this, render = std::move(render)] {
-            constexpr int kFrames = 480;  // 10 ms
             RealtimeThread rt(NativeEngine::kRate);
-            rt.begin(kFrames);
+            int frames = buffer_.load();
+            rt.begin(frames);
             rt.end();
-            audio_priority::setDevice(rt.workgroup(), double(kFrames) / NativeEngine::kRate);
-            std::vector<float> l(kFrames), r(kFrames);
+            audio_priority::setDevice(rt.workgroup(), double(frames) / NativeEngine::kRate);
+            std::vector<float> l(kMax), r(kMax);
             auto next = std::chrono::steady_clock::now();
             while (run_) {
-                rt.begin(kFrames);
+                if (const int f = buffer_.load(); f != frames) {
+                    frames = f;
+                    audio_priority::setDevice(rt.workgroup(), double(frames) / NativeEngine::kRate);
+                }
+                const auto period = std::chrono::nanoseconds(int64_t(1e9 * frames / NativeEngine::kRate));
+                const auto t0 = std::chrono::steady_clock::now();
+                rt.begin(frames);
                 audio_priority::beat();
-                render(l.data(), r.data(), kFrames);
+                render(l.data(), r.data(), frames);
                 rt.end();
-                next += std::chrono::milliseconds(10);
+                if (std::chrono::steady_clock::now() - t0 > period) overloads_.fetch_add(1, std::memory_order_relaxed);
+                next += period;
                 std::this_thread::sleep_until(next);
             }
             audio_priority::clearDevice();
@@ -54,21 +65,40 @@ public:
         run_ = false;
         if (thread_.joinable()) thread_.join();
     }
+    void setBuffer(int frames) override { buffer_ = std::clamp(frames, kMin, kMax); }
+    Info info() const override {
+        Info i;
+        i.buffer = buffer_.load();
+        i.min = kMin, i.max = kMax;
+        i.rate = NativeEngine::kRate;
+        i.device = "No output (null clock)";
+        return i;
+    }
+    long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
+    int infoVersion() const override { return 0; }
 
 private:
+    static constexpr int kMin = 32, kMax = 4096;
+    std::atomic<int> buffer_{480};  // 10 ms until asked
+    std::atomic<long> overloads_{0};
     std::atomic<bool> run_{false};
     std::thread thread_;
 };
 
 #ifdef __APPLE__
 // The default output unit, fed non-interleaved 48 kHz float: Core Audio
-// converts to whatever the device runs at.
+// converts to whatever the device runs at. It follows the output picked in
+// System Settings; the buffer size asked for and the overload count follow
+// it there too.
 class MacOut : public NativeOut {
 public:
     ~MacOut() override { stop(); }
     bool start(Render render, std::string& error) override {
         stop();
         render_ = std::move(render);
+        overloads_ = 0;
+        gain_ = 1.0f;
+        target_ = 1.0f;
         AudioComponentDescription d{};
         d.componentType = kAudioUnitType_Output;
         d.componentSubType = kAudioUnitSubType_DefaultOutput;
@@ -89,21 +119,127 @@ public:
         AURenderCallbackStruct cb{&MacOut::callback, this};
         if (AudioUnitSetProperty(unit_, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb) != noErr)
             return fail("couldn't attach to the output", error);
-        if (AudioUnitInitialize(unit_) != noErr || AudioOutputUnitStart(unit_) != noErr)
-            return fail("the output didn't start", error);
+        if (AudioUnitInitialize(unit_) != noErr) return fail("the output didn't start", error);
+        {
+            std::lock_guard<std::recursive_mutex> l(mutex_);
+            follow();  // the device, its buffer size and overloads
+        }
+        if (AudioOutputUnitStart(unit_) != noErr) return fail("the output didn't start", error);
+        running_ = true;
         publishWorkgroup();
+        AudioUnitAddPropertyListener(unit_, kAudioOutputUnitProperty_CurrentDevice, &MacOut::deviceChanged, this);
         return true;
     }
     void stop() override {
         if (!unit_) return;
+        AudioUnitRemovePropertyListenerWithUserData(unit_, kAudioOutputUnitProperty_CurrentDevice, &MacOut::deviceChanged, this);
+        {
+            std::lock_guard<std::recursive_mutex> l(mutex_);
+            unwatch();
+        }
+        running_ = false;
         audio_priority::clearDevice();
         AudioOutputUnitStop(unit_);
         AudioUnitUninitialize(unit_);
         AudioComponentInstanceDispose(unit_);
         unit_ = nullptr;
     }
+    void setBuffer(int frames) override {
+        std::lock_guard<std::recursive_mutex> l(mutex_);
+        want_ = frames;
+        if (!unit_) return;
+        // Out quietly, change, back in: Core Audio may drop a cycle or two while it changes.
+        if (running_) {
+            target_ = 0.0f;
+            for (int i = 0; i < 100 && gain_.load() > 0.0f; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        applyBuffer();
+        target_ = 1.0f;
+        publishWorkgroup();
+    }
+    Info info() const override {
+        std::lock_guard<std::recursive_mutex> l(mutex_);
+        return info_;
+    }
+    long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
+    int infoVersion() const override { return version_.load(std::memory_order_relaxed); }
 
 private:
+    template <typename T>
+    static bool get(AudioObjectID o, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope, T& out) {
+        const AudioObjectPropertyAddress a{sel, scope, kAudioObjectPropertyElementMain};
+        UInt32 size = sizeof(T);
+        return AudioObjectGetPropertyData(o, &a, 0, nullptr, &size, &out) == noErr;
+    }
+    // Under mutex_: the device the unit plays to now, the buffer asked for, its numbers, and its overloads.
+    void follow() {
+        unwatch();
+        AudioDeviceID dev = 0;
+        UInt32 size = sizeof dev;
+        if (AudioUnitGetProperty(unit_, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, &size) != noErr) dev = 0;
+        device_ = dev;
+        if (dev) {
+            const AudioObjectPropertyAddress over{kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+            AudioObjectAddPropertyListener(dev, &over, &MacOut::overloaded, this);
+        }
+        applyBuffer();
+    }
+    void unwatch() {
+        if (!device_) return;
+        const AudioObjectPropertyAddress over{kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        AudioObjectRemovePropertyListener(device_, &over, &MacOut::overloaded, this);
+        device_ = 0;
+    }
+    // Under mutex_: asks for want_ frames (within the device's range) and reads back what the device does.
+    void applyBuffer() {
+        Info i;
+        AudioValueRange range{0, 0};
+        if (device_ && get(device_, kAudioDevicePropertyBufferFrameSizeRange, kAudioObjectPropertyScopeGlobal, range)) {
+            i.min = int(std::ceil(range.mMinimum));
+            i.max = int(range.mMaximum);
+        }
+        if (want_ > 0) {
+            UInt32 frames = UInt32(i.max >= i.min && i.max > 0 ? std::clamp(want_, i.min, i.max) : want_);
+            AudioUnitSetProperty(unit_, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &frames, sizeof frames);
+        }
+        UInt32 frames = 0, size = sizeof frames;
+        AudioUnitGetProperty(unit_, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &frames, &size);
+        i.buffer = int(frames);
+        Float64 rate = 0;
+        if (device_ && get(device_, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, rate)) i.rate = rate;
+        UInt32 latency = 0, safety = 0, stream = 0;
+        if (device_) {
+            get(device_, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput, latency);
+            get(device_, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput, safety);
+            AudioStreamID streams[16];
+            const AudioObjectPropertyAddress sa{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
+            UInt32 ss = sizeof streams;
+            if (AudioObjectGetPropertyData(device_, &sa, 0, nullptr, &ss, streams) == noErr && ss >= sizeof(AudioStreamID))
+                get(streams[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, stream);
+            CFStringRef name = nullptr;
+            if (get(device_, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, name) && name) {
+                char buf[256] = {};
+                if (CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingUTF8)) i.device = buf;
+                CFRelease(name);
+            }
+        }
+        if (i.rate > 0) i.deviceMs = 1000.0 * double(latency + safety + stream) / i.rate;
+        info_ = i;
+        version_.fetch_add(1, std::memory_order_relaxed);
+    }
+    static OSStatus overloaded(AudioObjectID, UInt32, const AudioObjectPropertyAddress*, void* self) {
+        static_cast<MacOut*>(self)->overloads_.fetch_add(1, std::memory_order_relaxed);
+        return noErr;
+    }
+    // Another output picked in System Settings: the unit moves there by itself (and says so here); the buffer
+    // size asked for and the overload count follow it.
+    static void deviceChanged(void* self, AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement) {
+        auto* me = static_cast<MacOut*>(self);
+        std::lock_guard<std::recursive_mutex> l(me->mutex_);
+        if (!me->unit_ || !me->running_) return;
+        me->follow();
+        me->publishWorkgroup();
+    }
     // The device's I/O workgroup and buffer period, for the engine's helper
     // threads to join (AudioPriority.h). macOS 11+; without it they keep their
     // own time constraint only.
@@ -135,11 +271,33 @@ private:
         auto* me = static_cast<MacOut*>(self);
         audio_priority::beat();  // the hang watchdog's heartbeat
         if (io->mNumberBuffers < 2) return noErr;
-        me->render_(static_cast<float*>(io->mBuffers[0].mData), static_cast<float*>(io->mBuffers[1].mData), int(frames));
+        auto* l = static_cast<float*>(io->mBuffers[0].mData);
+        auto* r = static_cast<float*>(io->mBuffers[1].mData);
+        me->render_(l, r, int(frames));
+        // A buffer size change fades out first and back in after (2.7 ms each way).
+        float g = me->gain_.load(std::memory_order_relaxed);
+        const float to = me->target_.load(std::memory_order_relaxed);
+        if (g != 1.0f || to != 1.0f) {
+            const float step = 1.0f / 128.0f;
+            for (UInt32 i = 0; i < frames; ++i) {
+                g = to > g ? std::min(to, g + step) : std::max(to, g - step);
+                l[i] *= g;
+                r[i] *= g;
+            }
+            me->gain_.store(g, std::memory_order_relaxed);
+        }
         return noErr;
     }
     AudioUnit unit_ = nullptr;
     Render render_;
+    mutable std::recursive_mutex mutex_;  // a property change may call back while it's held
+    AudioDeviceID device_ = 0;
+    int want_ = 0;  // 0: the device's own until asked
+    Info info_;
+    std::atomic<int> version_{0};
+    std::atomic<long> overloads_{0};
+    std::atomic<float> gain_{1.0f}, target_{1.0f};
+    std::atomic<bool> running_{false};
 };
 #endif
 

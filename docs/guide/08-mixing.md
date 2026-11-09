@@ -486,6 +486,17 @@ reads a few seconds ahead of the playhead. The picture's guide audio
 plays in Native like any other track. Recording
 needs Browser for now.
 
+**Buffer Size** (Pro Tools' H/W Buffer Size) takes the place of Low and Safe
+in Native, in the Audio menu and in Audio › Buffer Size on the Mac's menu
+bar: 64, 128, 256 (to start), 512, 1024 or 2048 samples. A smaller buffer
+answers sooner (Play, faders, plug-in knobs, MIDI controllers); a larger one
+leaves more room for plug-ins, so pick it if you hear clicks. Sizes your
+output can't use are greyed out (Bluetooth headphones often start at 1024),
+and Togeda remembers your size on this Mac. The Audio menu shows the latency
+it makes, the output device, and the dropouts the app heard while playing:
+the Mac running out of time, plug-ins coming back late, and long files not
+read in time.
+
 ### Long files play from disk
 
 A file longer than 30 seconds plays from its copy in your browser's storage,

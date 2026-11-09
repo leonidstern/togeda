@@ -11,6 +11,7 @@ import type { SyncClient } from "../../sync/client";
 import type { Undo } from "../undo";
 import type { PanelSignal, Signal } from "../../ui/store";
 import type { BridgeClient } from "../bridge/client";
+import type { NativeOutInfo } from "../bridge/messages";
 import type { createPluginPanel } from "../bridge/panel";
 import type { Row } from "../canvas";
 import type { Media } from "../media";
@@ -383,6 +384,10 @@ export type Ctx = {
     setPlaybackEngine(which: "browser" | "native"): void;
     /** Which plays now; null where there's no choice (a browser, not a Mac, a review). */
     playbackEngine(): "browser" | "native" | null;
+    /** Native's Mac output (Buffer Size, its range, rate, latency, name); null in Browser or with an app too old to say. */
+    nativeOut(): NativeOutInfo | null;
+    /** Buffer Size in Native: frames per cycle at the Mac's output (64 to 2048), remembered on this Mac. */
+    setNativeBuffer(frames: number): void;
     closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
     /** An insert's right-click menu in a track header: `sel` selects the track ("master" for Main), `track` holds the chain. */
