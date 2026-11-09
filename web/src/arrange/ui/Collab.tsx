@@ -79,7 +79,7 @@ export function CollabSheets({ project }: { project: string }) {
   const here = isLocalProject(project);
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard} copyOnline={act.copyOnline}
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard} copyOnline={act.copyOnline} stopSharing={act.stopSharing}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !here && !!model.videoCopy(), pictureUnshared: !here && !!model.video() && !model.videoCopy(),
           sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
           clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff,

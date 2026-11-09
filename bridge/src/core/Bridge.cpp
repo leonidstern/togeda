@@ -1149,7 +1149,8 @@ void Bridge::flushNative() {
 #endif
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose") return false;
+    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock")
+        return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     const auto fail = [&](const std::string& code, const std::string& text) {
@@ -1167,6 +1168,17 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         }
         return true;
     }
+    if (t == "songMove") {
+        // Stop Sharing: the project made on this Mac from the shared one keeps its folder.
+        if (!songs_->move(project, str(msg, "to", 100))) return fail("song-folder", "The project's folder can't move to it.");
+        return send(s, {{"t", "songMoved"}, {"req", req}}), true;
+    }
+    if (t == "songLock") {
+        const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
+        if (songs_->folder(project).empty()) return fail("song-folder", "The project has no folder on this Mac.");
+        songs_->setLocked(project, on);
+        return send(s, {{"t", "songLocked"}, {"req", req}, {"locked", songs_->locked(project)}}), true;
+    }
     if (t == "songReveal") {
         const fs::path dir = songs_->folder(project);
         if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
@@ -1178,7 +1190,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (dir.empty()) return fail("song-folder", error);
         songConn_ = s.conn->id;
         if (platform_.songFolder) platform_.songFolder(dir.string());
-        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)}}),
+        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
+                        {"locked", songs_->locked(project)}}),
                true;
     }
     SongFolders::Chunk c;
@@ -1401,6 +1414,7 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
 #else
     const std::string project = str(msg, "project", 100), hash = str(msg, "hash", 64);
     if (!isHash(hash)) return fail("bad-request", "That isn't a file of the song.");
+    if (songs_->locked(project)) return fail("locked", "The project is locked to this Mac.");
     const fs::path file = songs_->audioFile(project, hash);
     if (file.empty() || !inAudioFiles(file.parent_path(), file)) return fail("missing", "That audio file isn't in the song's folder.");
     const fs::path out = options_.dataDir / "quick" / (hash + ".opx");
@@ -1466,7 +1480,7 @@ void Bridge::startUploads() {
         auto promise = std::make_shared<std::promise<fs::path>>();
         auto file = promise->get_future();
         onMain([this, promise, project, hash] {
-            fs::path f = songs_ ? songs_->audioFile(project, hash) : fs::path();
+            fs::path f = songs_ && !songs_->locked(project) ? songs_->audioFile(project, hash) : fs::path();
             if (!f.empty() && !inAudioFiles(f.parent_path(), f)) f.clear();
             promise->set_value(f);
         });
@@ -1542,6 +1556,7 @@ bool Bridge::handleUploads(const SessionPtr& sp, const std::string& t, const jso
                                      std::find(options_.uploadHosts.begin(), options_.uploadHosts.end(), url) != options_.uploadHosts.end());
     };
     if (!ours(j.edge) || !ours(j.api)) return fail("bad-request", "Togeda only uploads to its own servers.");
+    if (songs_->locked(j.project)) return fail("locked", "The project is locked to this Mac.");
     const fs::path file = songs_->audioFile(j.project, j.hash);
     std::error_code ec;
     if (file.empty() || !inAudioFiles(file.parent_path(), file) || fs::file_size(file, ec) != j.size)

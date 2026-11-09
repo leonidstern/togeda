@@ -22,7 +22,7 @@ import { Avatar, Checkbox, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, 
 import type { SharePlan } from "./arrange/shareCopy";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
-import { isLocalProject, localProjectRefused, localProjects, putOnline } from "./localProjects";
+import { isLocalProject, isLocked, localProjectRefused, localProjects, putOnline } from "./localProjects";
 import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./app";
 
@@ -138,8 +138,18 @@ export type CopyOnline = {
   share: (keep: string[]) => Promise<boolean>;
 };
 
-export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, review, card, copyOnline }: {
+/**
+ * Stop Sharing (cloud upload pick 7, the Togeda window on a Mac, owner only):
+ * brings the project back to this Mac and opens it there. False when the
+ * person stopped at the missing files.
+ */
+export type StopSharer = {
+  run(o: { deleteNow: boolean; progress: (text: string) => void; ask: (missing: string[]) => Promise<boolean> }): Promise<boolean>;
+};
+
+export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, review, card, copyOnline, stopSharing }: {
   project: string; isOpen: boolean; onOpenChange: (open: boolean) => void; onChange?: () => void;
+  stopSharing?: StopSharer;
   /** A song that's only here: Put Online makes a clean copy unless Include History is ticked. */
   copyOnline?: CopyOnline;
   /** Draws and keeps the link's preview card (../shareCard.ts), when the song changed since the last one. */
@@ -150,6 +160,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   review?: ReviewSender;
 }) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
+  const [stopping, setStopping] = useState(false);
   // A song that's only on this computer (./localProjects.ts): Share first puts it online.
   const [local, setLocal] = useState(() => isLocalProject(project));
   const tab = review ? review.tab : "people";
@@ -160,7 +171,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   };
 
   useEffect(() => {
-    if (!isOpen) { setInfo(null); return; }
+    if (!isOpen) { setInfo(null); setStopping(false); return; }
     const isLocal = isLocalProject(project);
     setLocal(isLocal);
     if (isLocal) return;
@@ -217,13 +228,25 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
           <div className="foot flex justify-end"><Push slot="close">Cancel</Push></div>
         </div>
       )}
-      {!local && info && (
+      {!local && info && stopping && stopSharing && (
+        <StopSharing info={info} stop={stopSharing} back={() => setStopping(false)} />
+      )}
+      {!local && info && !stopping && (
         <div className={cx(sheetBody, "in")}>
           <h2 className={sheetH2}>Share “{info.name}”</h2>
           {tabs}
           {tab === "review" && review
             ? <ReviewTab review={review} name={info.name} close={() => setOpen(false)} />
             : <PeopleTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
+          {tab === "people" && info.role === "owner" && stopSharing && (
+            <div data-stop-sharing-row>
+              <h3 className={sheetH3}>Keep it on this Mac</h3>
+              <div className="flex gap-2 items-center">
+                <span className={cx(muted, "flex-1")}>Stop sharing brings the project back to this Mac, and nobody else can open it.</span>
+                <Push small danger data-stop-sharing onPress={() => setStopping(true)}>Stop Sharing…</Push>
+              </div>
+            </div>
+          )}
           {foot}
         </div>
       )}
@@ -245,7 +268,8 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
   const [keep, setKeep] = useState<Set<string>>(new Set());
   const [choosing, setChoosing] = useState(false);
   const name = localProjects().find((p) => p.id === project)?.name ?? "This project";
-  useEffect(() => { void copy?.plan().then(setPlan).catch(() => {}); }, [copy, project]);
+  const locked = isLocked(project);
+  useEffect(() => { if (!locked) void copy?.plan().then(setPlan).catch(() => {}); }, [copy, project, locked]);
   const clean = !!copy && !history;
   // No account needed until here (Leo 2026-11-08, "login only on share"): Share signs in first.
   const go = async () => {
@@ -269,7 +293,9 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
       <h2 className={sheetH2}>Share “{name}”</h2>
       {tabs}
       <p className={muted} data-put-online-text>
-        {state === "offline"
+        {locked
+          ? "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix."
+          : state === "offline"
           ? (clean
             ? "There's no connection now. The copy goes online by itself when there is, and sharing opens then."
             : "There's no connection now. The project goes online by itself when there is, and sharing opens then.")
@@ -283,7 +309,7 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
           ? `This project is only on this computer. Sharing puts a copy online: the project as it is now, its comments, and the audio it plays. Its history and versions stay on this computer, in “${name} (before sharing)”. You sign in with Google first if you haven't.`
           : "This project is only on this computer. Sharing puts it online: the project with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too. You sign in with Google first if you haven't."}
       </p>
-      {copy && (state === "ask" || state === "going") && (
+      {copy && !locked && (state === "ask" || state === "going") && (
         <div className="flex flex-col items-start gap-2" data-put-online-plan>
           {clean && plan && <p data-put-online-sends>Sends {filesText(plan.used.length + keep.size)}{sizeText(sentBytes)}.</p>}
           {clean && plan && sentBytes > 5e9 && (
@@ -311,8 +337,81 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
         </div>
       )}
       <div className="foot flex gap-2 justify-end">
-        <Push slot="close" onPress={close}>{state === "offline" ? "Done" : "Cancel"}</Push>
-        {(state === "ask" || state === "going") && <Push primary data-put-online isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Putting Online…" : "Put Online and Share"}</Push>}
+        <Push slot="close" onPress={close}>{state === "offline" || locked ? "Done" : "Cancel"}</Push>
+        {!locked && (state === "ask" || state === "going") && <Push primary data-put-online isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Putting Online…" : "Put Online and Share"}</Push>}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Stop Sharing (cloud upload pick 7) ----------
+
+/** "Anna", "Anna and Ben", "Anna, Ben and Cleo". */
+const names = (list: string[]) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`);
+
+function StopSharing({ info, stop, back }: { info: ProjectInfo; stop: StopSharer; back: () => void }) {
+  const [state, setState] = useState<"ask" | "going" | "missing" | "failed">("ask");
+  const [deleteNow, setDeleteNow] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [missing, setMissing] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const answer = useRef<((go: boolean) => void) | null>(null);
+  const others = info.people.filter((p) => p.id !== info.me && p.role !== "owner").map((p) => p.name);
+  const invited = (info.invites ?? []).length;
+  const linkOn = !!info.link && info.link.mode !== "off";
+  const who = [
+    ...(others.length ? [names(others)] : []),
+    ...(invited ? [`${invited} invited ${invited === 1 ? "person" : "people"}`] : []),
+    ...(linkOn ? ["anyone with the project link"] : []),
+  ];
+  const go = async () => {
+    setState("going");
+    try {
+      const done = await stop.run({
+        deleteNow,
+        progress: setProgress,
+        ask: (list) => new Promise<boolean>((ok) => { setMissing(list); setState("missing"); answer.current = ok; }),
+      });
+      if (!done) setState("ask");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setState("failed");
+    }
+  };
+  const reply = (yes: boolean) => { setState(yes ? "going" : "ask"); answer.current?.(yes); answer.current = null; };
+  return (
+    <div className={sheetBody} data-stop-sharing-sheet>
+      <h2 className={sheetH2}>Stop sharing “{info.name}”?</h2>
+      {state === "missing" ? (
+        <p className="m-0" data-stop-missing>
+          {missing.length === 1 ? "1 file couldn't" : `${missing.length} files couldn't`} be copied to this Mac: {names(missing.slice(0, 5))}{missing.length > 5 ? ` and ${missing.length - 5} more` : ""}.
+          {" "}They were never uploaded, or there's no connection. Stop sharing without {missing.length === 1 ? "it" : "them"}?
+        </p>
+      ) : (
+        <ul className="m-0 pl-4 flex flex-col gap-1 list-disc" data-stop-sharing-text>
+          <li>{who.length ? `${names(who)} can't open it anymore.` : "Nobody else has access now."} Copies already on their computers stay with them.</li>
+          <li>Every file of the project comes to this Mac first. The project stays here with its history, comments and named versions, and Share can put it online again.</li>
+          <li>Review links of this project stop working.</li>
+          <li>{deleteNow ? "The online copy is deleted for good." : "The online copy goes to Trash and is deleted after 30 days."}</li>
+        </ul>
+      )}
+      {state === "ask" && (
+        <Checkbox isSelected={deleteNow} onChange={setDeleteNow} data-stop-delete-now>Delete the online copy now</Checkbox>
+      )}
+      {state === "going" && <p className={muted} role="status" data-stop-progress>{progress || "Starting…"}</p>}
+      {state === "failed" && <p className="m-0 text-sm text-red" role="status" data-stop-failed>Couldn't stop sharing: {error}. The project is still shared as it was.</p>}
+      <div className="foot flex gap-2 justify-end">
+        {state === "missing" ? (
+          <>
+            <Push onPress={() => reply(false)}>Keep Sharing</Push>
+            <Push danger data-stop-without onPress={() => reply(true)}>Stop Sharing Without {missing.length === 1 ? "It" : "Them"}</Push>
+          </>
+        ) : (
+          <>
+            <Push isDisabled={state === "going"} onPress={back}>{state === "failed" ? "Back" : "Cancel"}</Push>
+            {state !== "failed" && <Push danger data-stop-sharing-ok isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Stopping…" : "Stop Sharing"}</Push>}
+          </>
+        )}
       </div>
     </div>
   );

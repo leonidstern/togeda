@@ -29,6 +29,8 @@ import { chains, exportJob } from "../prints";
 import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
 import { BRIDGE } from "../bridge/name";
+import { useApp } from "./ctx";
+import { gbText } from "./OriginalsBar";
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -66,6 +68,8 @@ const goal = (t: [number, string, string]) => `${String(t[0]).replace("-", "−"
 
 export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: () => void }) {
   const { model, media } = ctx;
+  const { act } = useApp();
+  const [originals, setOriginals] = useState(() => media.originalsHeld());
   const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
   const [{ channels, songFrames }] = useState(() => {
@@ -576,6 +580,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           {asFile ? `They're left out of the ${aaf ? ".aaf" : ".dawproject"} file.` : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {noVideo && <div data-no-video className={warn}>{noVideo}</div>}
+      {originals && (
+        <div data-originals-held className={cx(warn, "flex flex-wrap items-center gap-2")}>
+          <span className="flex-1 min-w-0">The originals ({gbText(originals.bytes)}) aren't on this Mac yet, so the export uses quick copies.</span>
+          <Push small className={square} data-act="download-originals" onPress={() => { act.downloadOriginals(); setOriginals(null); }}>Download Originals</Push>
+        </div>
+      )}
       {detail}
       <div className="foot flex flex-wrap items-center justify-end gap-2 mt-3">
         {stage === "running" ? <>

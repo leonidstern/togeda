@@ -53,7 +53,7 @@ async function haveHere(id: string): Promise<boolean> {
 }
 
 /** Puts a doc's history into this computer's storage for a new song (what sync/client.ts opens: `daw-<id>`, `daw-<id>-comments`). */
-async function seed(store: string, snapshot: Uint8Array): Promise<void> {
+export async function seed(store: string, snapshot: Uint8Array): Promise<void> {
   const doc = new LoroDoc();
   doc.import(snapshot);
   // Its authors' edits go up when it's shared, as other tabs' unsent edits do; none is taken over as this tab's own.

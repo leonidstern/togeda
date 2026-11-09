@@ -81,7 +81,9 @@ export const blobCheckReply = z.object({ files: z.record(z.string(), blobAnswer)
 export const blobStatusReply = z.object({
   blobs: z.record(z.string(), z.object({ state: z.string(), holderName: z.nullable(z.string()), error: z.nullable(z.string()),
     /** A quick copy a Mac made, until the file itself is here (cloud upload pick 5). */
-    quick: z.catch(z.optional(z.nullable(z.string().check(z.regex(/^[0-9a-f]{64}$/)))), null) })),
+    quick: z.catch(z.optional(z.nullable(z.string().check(z.regex(/^[0-9a-f]{64}$/)))), null),
+    /** Bytes of the original (Download Originals above 2 GB, cloud upload pick 9). */
+    size: z.catch(z.optional(z.number()), undefined) })),
 });
 export const blobTokensReply = z.object({ expires: z.number(), tokens: z.record(z.string(), z.string()) });
 

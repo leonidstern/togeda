@@ -17,8 +17,17 @@ import { createdReply } from "./replies";
  * `online`: the person chose to share it, so it goes up as soon as the network lets it.
  * `sharedAs`: its clean copy went online as that song (../arrange/shareCopy.ts); this one stays here.
  * `reviews`: it sends mixes for review from here (reviewOnly): the server has its reviews, not the song.
+ * `locked`: Lock to This Mac (cloud upload pick 8): it never goes online
+ *   (Send for Review still sends the mix only); the app keeps the lock too
+ *   and uploads nothing of it (bridge core/SongFolders.h).
  */
-export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean };
+export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean; locked?: boolean };
+
+/** Locked to this Mac: Put Online, Import Tracks into an online project and the app's uploads refuse it. */
+export function isLocked(id: string): boolean {
+  return !!localProjects().find((p) => p.id === id)?.locked;
+}
+export const LOCKED_TEXT = "This project is locked to this Mac. Unlock it in Projects first.";
 
 const KEY = "togeda.localProjects";
 
@@ -43,6 +52,11 @@ export function addLocalProject(name: string, id: string = crypto.randomUUID()):
   const p = { id, name, at: Date.now() };
   save([...localProjects(), p]);
   return p;
+}
+
+/** Takes a project off this computer's list (Stop Sharing that didn't finish). */
+export function forgetLocalProject(id: string): void {
+  save(localProjects().filter((p) => p.id !== id));
 }
 
 export function renameLocalProject(id: string, name: string): void {
@@ -80,7 +94,7 @@ const pending = new Map<string, Promise<boolean>>();
 export function publishLocalProject(id: string): Promise<boolean> {
   const p = localProjects().find((x) => x.id === id);
   if (!p) return Promise.resolve(true);
-  if (!p.online || !navigator.onLine) return Promise.resolve(false); // stays on this computer until shared
+  if (!p.online || p.locked || !navigator.onLine) return Promise.resolve(false); // stays on this computer until shared
   const running = pending.get(id);
   if (running) return running;
   const req = api("/v1/projects", { method: "POST", body: { name: p.name, id: p.id, genesis: "client" }, schema: createdReply })
@@ -102,6 +116,7 @@ export function publishLocalProject(id: string): Promise<boolean> {
  * pipeline, the outbox) send what waited at once.
  */
 export async function putOnline(id: string): Promise<boolean> {
+  if (isLocked(id)) throw new Error(LOCKED_TEXT);
   save(localProjects().map((p) => (p.id === id ? { ...p, online: true } : p)));
   const ok = await publishLocalProject(id);
   if (ok) window.dispatchEvent(new CustomEvent("togeda:online", { detail: id }));

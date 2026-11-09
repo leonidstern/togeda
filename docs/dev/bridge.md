@@ -118,7 +118,11 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   (`web/src/arrange/songFolder.ts`) sends `songOpen` (project id and name;
   answers the folder and the hashes already in Audio Files), `songWrite`
   (the song file or one sound, base64 pieces of at most 4 MB in order, the
-  last puts the file in place), `songReveal` and `songClose`. Only the
+  last puts the file in place), `songReveal` and `songClose`; `songMove
+  {project, to}` hands a folder to the project Stop Sharing made on this Mac
+  and `songLock {project, on}` is Lock to This Mac (`song` answers `locked`;
+  a locked project's files are never uploaded or made into quick copies by
+  the app). Only the
   window's connection (`appOrigin`) may; names go through `safeName`, folders
   are kept by project id in `song-folders.json` in Bridge's data folder (a
   renamed song renames its folder when the name is free; a folder deleted in

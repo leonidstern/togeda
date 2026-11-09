@@ -23,6 +23,7 @@ import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
 import { SafeBar } from "./SafeBar";
 import { MissingBar } from "./MissingBar";
+import { OriginalsBar } from "./OriginalsBar";
 import { ConformSheet, PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 import { FadesSheet } from "./FadesSheet";
 import { StripPanel } from "./StripPanel";
@@ -45,6 +46,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <UpdateBar key={k("UpdateBar")} />
       <SafeBar key={k("SafeBar")} />
       <MissingBar key={k("MissingBar")} />
+      <OriginalsBar key={k("OriginalsBar")} />
       <CollabBanner key={k("CollabBanner")} />
       <div id="middle" className="flex-1 min-h-0 flex relative">
         {!REVIEW && <Browser />}

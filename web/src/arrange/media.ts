@@ -52,6 +52,9 @@ export class Media {
   private progressListeners: ((hash: string) => void)[] = [];
   /** A download moved on (downloading()). */
   onProgress(cb: (hash: string) => void) { this.progressListeners.push(cb); }
+  /** A shared project's originals waiting for Download Originals (cloud upload pick 9), else null. */
+  originalsHeld(): { bytes: number; files: number } | null { return this.pipe.originalsHeld(); }
+  releaseOriginals(): void { this.pipe.releaseOriginals(); }
   /** How much of `hash`'s audio has come in (0..1) while it downloads, else undefined. */
   downloading(hash: string): number | undefined { return this.pipe.downloading(hash); }
 

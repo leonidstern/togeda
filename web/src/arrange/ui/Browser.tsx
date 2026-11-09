@@ -7,7 +7,7 @@
 // space. Right-click (or Shift+F10) gives our own menus: a row's, a
 // section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
 
-import { showSongInFinder, songFolderShown } from "../songFolder";
+import { lockProject, showSongInFinder, songFolderShown } from "../songFolder";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
@@ -30,7 +30,7 @@ import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } 
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
 import { AlbumInvite } from "../../AlbumInvite";
 import { setAlbumMix } from "../../albumMix";
-import { addLocalProject, isLocalProject, localProjects, renameLocalProject, reviewOnly } from "../../localProjects";
+import { addLocalProject, isLocalProject, isLocked, localProjects, renameLocalProject, reviewOnly } from "../../localProjects";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../../outbox";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
@@ -965,12 +965,22 @@ function useProjects(current: string, openHere: (id: string) => void) {
     const me = await api("/v1/me", { schema: meReply });
     await api(`/v1/projects/${p.id}/members/${me.id}`, { method: "DELETE", project: p.id });
   });
+  // Lock to This Mac (cloud upload pick 8): a project only here never goes online.
+  const lock = (p: ProjectRow, on: boolean) => run(async () => {
+    const ok = await askConfirm(on
+      ? { title: `Lock “${p.name}” to This Mac?`, message: "Togeda won't put it online or upload any of its audio until you unlock it. Send for Review still sends only the mix. Locking doesn't stop copies of its files made in Finder.", ok: "Lock" }
+      : { title: `Unlock “${p.name}”?`, message: "Share can put it online again.", ok: "Unlock" });
+    if (ok) await lockProject(p.id, on);
+  });
   const manage = (p: ProjectRow): MenuEntry[] => [
     pins.includes(p.id) ? { id: "b-unpin-project", label: "Unpin", run: () => pin(p.id, false) } : { id: "b-pin-project", label: "Pin to Top", run: () => pin(p.id, true) },
     ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     // The Togeda window: the song's folder in ~/Music/Togeda (../songFolder.ts).
     ...(p.id === current && songFolderShown(p.id) ? [{ id: "b-show-in-finder", label: "Show in Finder", run: () => showSongInFinder(p.id) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename Project…", run: () => void rename(p)() }] : []),
+    ...(inApp && isLocalProject(p.id) ? [isLocked(p.id)
+      ? { id: "b-unlock-project", label: "Unlock…", run: () => void lock(p, false)() }
+      : { id: "b-lock-project", label: "Lock to This Mac…", run: () => void lock(p, true)() }] : []),
     ...(p.id === current || isLocalProject(p.id) ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void trash(p, true)() }]
       : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
@@ -986,9 +996,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const toAlbum = (p: ProjectRow): MenuEntry[] => albums.filter((a) => !a.songs.some((s) => s.id === p.id))
     .map((a) => ({ id: `b-album-add-${a.id}`, label: `Add to ${a.name}`, run: () => void run(() => albumPatch(a, { songs: [...a.songs.map((s) => s.id), p.id] }))() }));
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
-    ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
+    ? { key: `p:${p.id}`, title: p.name, sub: isLocked(p.id) ? "Open now · Locked to this Mac" : "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
-      key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? "Only on this computer" : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
+      key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? (isLocked(p.id) ? "Locked to this Mac" : "Only on this computer") : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
       // No new tab in the Mac app's window: it has none.
       menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, ...(inApp ? [] : [{ id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }]),
         // Tracks from it into the song open here (../trackCopy.ts).

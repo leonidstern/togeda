@@ -491,6 +491,8 @@ export class BridgeClient {
       case "listing":
       case "file":
       case "song":
+      case "songMoved":
+      case "songLocked":
       case "songWritten":
       case "opens":
       case "openFile":
@@ -571,10 +573,21 @@ export class BridgeClient {
   // ---------- The Togeda window's song folder (../songFolder.ts) ----------
 
   /** Opens (or makes) the song's folder under ~/Music/Togeda: where, and the sounds already in it. */
-  async songOpen(project: string, name: string): Promise<{ folder: string; have: string[] }> {
+  async songOpen(project: string, name: string): Promise<{ folder: string; have: string[]; locked?: boolean }> {
     const m = await this.request({ t: "songOpen", project, name }, 10_000);
     if (m.t !== "song") throw new Error(`${BRIDGE_START} sent something else.`);
-    return { folder: m.folder, have: m.have };
+    return { folder: m.folder, have: m.have, locked: m.locked };
+  }
+  /** Stop Sharing: the project made on this Mac from `project` takes its folder (and its Audio Files). */
+  async songMove(project: string, to: string): Promise<void> {
+    const m = await this.request({ t: "songMove", project, to }, 10_000);
+    if (m.t !== "songMoved") throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  /** Lock to This Mac (cloud upload pick 8): the app then never uploads the project's audio. */
+  async songLock(project: string, on: boolean): Promise<boolean> {
+    const m = await this.request({ t: "songLock", project, on }, 10_000);
+    if (m.t !== "songLocked") throw new Error(`${BRIDGE_START} sent something else.`);
+    return m.locked;
   }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
