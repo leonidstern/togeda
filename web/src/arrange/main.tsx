@@ -105,6 +105,7 @@ import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject } from "../localProjects";
 import { setBusy, setMenus, type AppMenu, type AppMenuItem } from "../app";
 import { lifted } from "./ui/ctx";
+import { menuProblems, tidy } from "./menuRules";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -287,7 +288,6 @@ const newAutoEdit = () => createAutoEdit({
   model, st, rec: autoRec, rows: () => rows, view: () => view(), snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
   invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
   staticValue: staticAuto, heardValue: heardAuto,
-  follows: () => st.autoFollows, toggleFollows: () => toggleFollows(),
 });
 let autoEdit = newAutoEdit();
 // The tempo track (./tempoEdit.ts): tempo and signature changes.
@@ -309,6 +309,7 @@ function newPic() {
 }
 let pic = newPic();
 const newPicEdit = () => createPictureEdit({
+  commentHere: () => collab?.commentAt(heardTick()), canComment: () => !!collab?.canComment(), inApp, keyOf: (id) => keyOfId(id),
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
@@ -976,9 +977,9 @@ const ctx: Ctx = {
       // With several tracks selected, every one of them goes to the same place (Logic), except the place itself.
       const ids = editTargets(track).filter((x) => x !== to && model.track(x)?.kind === "audio");
       const bad = ids.filter((x) => to !== null && !model.canRoute(x, to));
-      if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
-      undo.step("Audio To", () => { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); });
-      if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Audio To stays as it was.`);
+      if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so the Output stays as it was."); return; }
+      undo.step("Output", () => { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); });
+      if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Output stays as it was.`);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),
@@ -997,7 +998,8 @@ const ctx: Ctx = {
     playbackEngine: () => (inApp && isMac && !REVIEW ? (engine.nativeOn ? "native" : "browser") : null),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
-    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, insertMenu(sel, track, unit)); invalidate(); },
+    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
+    fxMenu: (track, unit, o) => forRole(fxMenu(track === model.masterId() ? "master" : track, track, unit, o)),
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
@@ -3436,7 +3438,7 @@ canvasEl.addEventListener("contextmenu", (ev) => {
   const h = canvas.hit(scene, view(), x, y);
   if (REVIEW) { // a reviewer's page: comment or play here, nothing of the project's
     openMenu(ev.clientX, ev.clientY, [
-      { id: "review-comment-here", label: "Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
+      { id: "comment-here", label: "Add Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
       { id: "review-play-here", label: "Play from Here", run: () => { locate(Math.max(0, h.tick)); if (!engine.playing()) play(); } },
     ]);
     return;
@@ -3599,7 +3601,7 @@ function protectTracks(id: string) {
 }
 function protectItem(ids: string[]): MenuEntry {
   const id = ids[0];
-  return { id: "protect-track", label: "Protect Track", checked: !!model.protectedBy(id), disabled: !canEdit(), run: () => protectTracks(id) };
+  return { id: "protect-track", label: "Protect Track", checked: !!model.protectedBy(id), edit: true, run: () => protectTracks(id) };
 }
 /** An edit a protected track turned away (Model.refused) says so; the same words once a second at most (a fader drag). */
 let refused = { text: "", at: 0 };
@@ -5086,7 +5088,8 @@ function renameClip(id: string) {
     commit: (name) => model.setClip(id, { name }) });
 }
 function editInPlace(e: NonNullable<LocalState["inlineEdit"]>) { closeMenu(); st.inlineEdit = e; ui.bump(); }
-const selected = () => model.tracks().find((t) => t.id === st.selectedTrack);
+// A return too: the track menu's Mute and Solo run these commands on a return.
+const selected = () => model.track(st.selectedTrack);
 
 // ---------- Racks (Track View's device groups, model.ts FxRack) ----------
 
@@ -5272,7 +5275,8 @@ commands.push(
   { id: "quantize-audio", label: "Quantize Audio…", group: "Edit", keys: [], run: () => openQuantize(), enabled: hasSel },
   { id: "fade-in", label: "Fade In to Insert Line", group: "Edit", keys: ["D"], run: () => fadeTo("in") },
   { id: "fade-out", label: "Fade Out from Insert Line", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
-  { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
+  // Pro Tools' Delete Fades: the fades and crossfades in the selection go.
+  { id: "remove-crossfade", label: "Delete Fades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
   // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
   { id: "clip-mute", label: "Mute or Unmute Clips", step: "Clip Mute", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
   { id: "clip-lock", label: "Lock or Unlock Clips", step: "Clip Lock", group: "Edit", keys: [], run: lockClips, enabled: hasSel },
@@ -5449,9 +5453,14 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "picture-window": { menuLabel: () => (pic.mode !== "hidden" && !!model.video() ? "Hide Picture Window" : "Show Picture Window") },
   "info-help": { menuLabel: () => (info.help() ? "Hide Info Bar Help" : "Show Info Bar Help") },
   "undo-history": { menuLabel: () => (panelOn("history", "undo") ? "Hide Undo History" : "Show Undo History") },
+  "split": { menuLabel: () => (st.range ? "Split at Selection" : "Split at Insert Line") },
   "clip-mute": { menuLabel: "Mute Clip", checked: () => allSelected((c) => !!c.mute) },
   "clip-lock": { menuLabel: "Lock Clip", checked: () => allSelected((c) => !!c.lock) },
   "fold": { menuLabel: () => (st.selectedTrack && st.takesShown.has(st.selectedTrack) ? "Hide Takes" : "Show Takes") },
+  // The selected track's state (the clicked one in a right-click menu); running it sets the selected tracks so.
+  "mute": { menuLabel: "Mute", checked: () => trackIs((t) => !!t.mute) },
+  "solo": { menuLabel: "Solo", checked: () => !!st.selectedTrack && st.solo.has(st.selectedTrack) },
+  "rename-track": { menuLabel: () => (trackIs((t) => t.kind === "return") ? "Rename Return Track…" : trackIs((t) => !!t.vca) ? "Rename VCA…" : "Rename Track…") },
   "group-fx": { menuLabel: () => (fxGrouping() ? "Group Plug-ins" : "Group Tracks") },
   "ungroup-fx": { menuLabel: () => (fxUngrouping() ? "Ungroup Plug-ins" : "Ungroup Tracks") },
 };
@@ -5834,19 +5843,57 @@ addEventListener("keydown", (ev) => {
 // ---------- Right-click menus ----------
 
 let keyMenuAt = -1e9; // a menu opened from the keyboard: the browser's contextmenu event follows it
-function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) {
+function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false, label?: string) {
   if (keyboard) keyMenuAt = performance.now();
-  st.menu = { x, y, items, keyboard }; ui.bump();
+  st.menu = { x, y, items: forRole(items), keyboard, label }; ui.bump();
+  // A dev build checks each menu as it opens (./menuRules.ts): keys from the key set, no choice-naming labels.
+  if (import.meta.env.DEV) { const p = menuProblems(items, menuRuleDeps()); if (p.length) console.warn(`Menu rules:\n${p.join("\n")}`); }
+}
+const menuRuleDeps = () => ({ keyOf: keyOfId, isCommand: (id: string) => commands.some((c) => c.id === id), commandLabel: (id: string) => commands.find((c) => c.id === id)?.label });
+/** Tests (menus-e2e): every right-click menu as it would open now, and what breaks the rules across them (one label per id). */
+function menuReport() {
+  const clip = scene.clips.find((c) => c.editable);
+  const track = st.selectedTrack ?? model.tracks()[0]?.id ?? null;
+  const menus: Record<string, MenuEntry[]> = {
+    ...(track ? { track: trackMenu(track) } : {}),
+    ...(model.returns()[0] ? { return: trackMenu(model.returns()[0].id) } : {}),
+    ruler: rulerMenu(playheadTick()),
+    lane: canvasMenu({ area: "lane", tick: playheadTick(), row: null, clip: null, part: null }),
+    ...(clip ? { clip: canvasMenu({ area: "lane", tick: clip.s, row: clip.row, clip, part: "body" }) } : {}),
+    ...(model.video() ? { picture: picEdit.menu(), "picture-window": picEdit.windowItems() } : {}),
+  };
+  const labels = new Map<string, string>(), deps = { ...menuRuleDeps(), labels };
+  const problems = Object.entries(menus).flatMap(([k, m]) => menuProblems(m, deps).map((p) => `${k}: ${p}`));
+  const count = (m: MenuEntry[]) => tidy(m).filter((e) => e !== "-").length;
+  return { counts: Object.fromEntries(Object.entries(menus).map(([k, m]) => [k, count(forRole(m))])), problems };
+}
+/** Someone who can never edit here: a viewer, a commenter, a reviewer, an old version open. */
+const viewOnly = () => !!REVIEW || !!version || sync.role() >= 2;
+/**
+ * A menu for who is looking: edits are left out for someone who can only view (Mac menus hide what never applies)
+ * and greyed out while editing is paused for a moment (a project opening, an Undo History jump), so the menu doesn't change shape.
+ */
+function forRole(items: MenuEntry[]): MenuEntry[] {
+  const never = viewOnly(), off = !canEdit();
+  return items.flatMap((e): MenuEntry[] => {
+    if (e === "-") return [e];
+    if ("items" in e) { const sub = forRole(e.items); return sub.some((x) => x !== "-") ? [{ ...e, items: sub }] : []; }
+    if (!e.edit) return [e];
+    return never ? [] : [{ ...e, disabled: e.disabled || off }];
+  });
 }
 function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A command's first key as menus write it, "" without one. */
 const keyOfId = (id: string) => { const k = commands.find((x) => x.id === id)?.keys[0]; return k ? keyLabel(k) : undefined; };
 /** A menu entry for a command, with its shortcut. */
-function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
+function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean; keys?: string; swatch?: string; hint?: string } = {}): MenuEntry {
   const c = commands.find((x) => x.id === id)!;
+  const checked = c.checked?.();
   return {
-    id, label: over.label ?? c.label, keys: c.keys[0] ? keyLabel(c.keys[0]) : undefined, run: over.run ?? c.run,
-    disabled: over.disabled ?? ((!c.viewer && !canEdit()) || (c.enabled ? !c.enabled() : false)),
+    id, label: over.label ?? menuLabel(c), keys: over.keys ?? (c.keys[0] ? keyLabel(c.keys[0]) : undefined), run: over.run ?? c.run,
+    ...(over.swatch ? { swatch: over.swatch } : {}), ...(over.hint ? { hint: over.hint } : {}),
+    disabled: over.disabled ?? (c.enabled ? !c.enabled() : false), edit: !c.viewer,
+    ...(checked !== undefined ? { checked } : {}),
   };
 }
 
@@ -5857,7 +5904,6 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
-  const ro = !canEdit();
   const takeItems: MenuEntry[] = [];
   if (row?.kind === "lane" && row.laneId) {
     const t = model.tracks().find((x) => x.id === row.trackId);
@@ -5865,7 +5911,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     if (t && lane) {
       const sel = st.laneSel?.track === t.id && st.laneSel.lane === lane.id;
       takeItems.push(
-        cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: ro, run: () => copyToMain(t.id, lane.id) }), "-");
+        cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: false, run: () => copyToMain(t.id, lane.id) }), "-");
       // Inside the take's selection its menu, and the selection stays: Delete takes that part of the take out.
       if (sel && h.tick >= st.laneSel!.s && h.tick < st.laneSel!.e) return [...takeItems, cmd("delete")];
     }
@@ -5873,170 +5919,202 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   const tick = snap(h.tick);
   const track = row?.kind === "track" ? row.trackId : null;
   const inRange = st.range && h.tick >= st.range.s && h.tick < st.range.e && !!track && st.range.tracks.includes(track);
+  const commenting = !!collab?.canComment();
+  const process = (more: MenuEntry[] = []): MenuEntry => ({ id: "process-menu", label: "Process", items: [
+    cmd("normalize"), cmd("reverse"), cmd("consolidate"), cmd("strip-silence"), cmd("quantize-audio"), cmd("process"), ...more,
+  ] });
+  const fades: MenuEntry = { id: "fades-menu", label: "Fades", items: [cmd("fades"), cmd("crossfade"), "-", cmd("remove-crossfade")] };
   if (h.clip && !inRange) { // inside a range the range's menu, and the range stays
     if (!st.selection.includes(h.clip.key)) select([h.clip.key]);
     const one = h.clip.editable ? h.clip.clipId : null;
     const c = one ? model.clipById(one) : undefined;
     const at = snap(h.tick);
+    // Pro Tools' clip menu: split and trim, the clipboard, gain, spot and processing, then the clip's name and look.
     return [
       ...takeItems,
-      cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
-      "-",
-      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), cmd("remove-crossfade"),
-      ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
-      { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
-      cmd("repeat"),
+      { id: "split-here", label: "Split Here", edit: true, disabled: !one, run: () => { if (one) splitKeep([one], at); } },
       { id: "trim", label: "Trim", items: [
-        { id: "trim-start-here", label: "Trim Start to Here", disabled: ro || !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
-        { id: "trim-end-here", label: "Trim End to Here", disabled: ro || !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
-        "-",
-        cmd("trim-start"), cmd("trim-end"),
+        { id: "trim-start-here", label: "Trim Start to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
+        { id: "trim-end-here", label: "Trim End to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
         "-",
         cmd("trim-prev"), cmd("trim-next"),
       ] },
+      fades,
       "-",
-      cmd("spot"), cmd("quantize-starts"), cmd("close-gaps"),
-      { id: "start-to-playhead", label: "Move Clip Start to Playhead", disabled: ro, run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.min(...sel.map((x) => x.span.s))); } },
-      { id: "end-to-playhead", label: "Move Clip End to Playhead", disabled: ro, run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.max(...sel.map((x) => x.span.s + model.lengthTicks(x)))); } },
-      cmd("spot-stamp", { disabled: ro || !selectedClips().some((x) => stampOf(x) !== null) }),
-      cmd("rename-clip", { disabled: ro || !one, run: () => { if (one) renameClip(one); } }),
-      { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
-      cmd("clip-mute", { label: selectedClips().length && selectedClips().every((x) => x.mute) ? "Unmute Clip" : "Mute Clip", disabled: ro }),
-      cmd("clip-lock", { label: selectedClips().length && selectedClips().every((x) => x.lock) ? "Unlock Clip" : "Lock Clip", disabled: ro }),
-      cmd("normalize", { disabled: ro || !c?.blob }),
-      clipColorMenu(c, ro),
-      cmd("reverse", { disabled: ro || !c?.blob }),
-      cmd("consolidate", { disabled: ro }),
-      cmd("process", { disabled: ro || !c?.blob }),
-      cmd("quantize-audio", { disabled: ro || !c?.blob }),
+      cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("repeat"), cmd("delete"),
       "-",
-      { id: "save-clip", label: "Save to Computer…", disabled: !c?.blob || !media.get(c.blob), run: () => { if (c) saveClip(c); } },
+      { id: "clip-gain", label: "Clip Gain", items: [
+        cmd("gain-up"), cmd("gain-down"),
+        "-",
+        { id: "reset-gain", label: "Reset Clip Gain", edit: true, disabled: !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
+      ] },
+      cmd("spot"),
+      process(),
       "-",
-      cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"),
+      cmd("rename-clip", { run: () => { if (one) renameClip(one); }, disabled: !one }),
+      clipColorMenu(c),
+      cmd("clip-mute"), cmd("clip-lock"),
+      "-",
+      { id: "comment-clip", label: "Add Comment to Clip", disabled: !commenting, run: () => collab?.openNewComment() },
     ];
   }
+  if (inRange) return [
+    ...takeItems,
+    { id: "comment-selection", label: "Add Comment to Selection", disabled: !commenting, run: () => collab?.openNewComment() },
+    { id: "loop-selection", label: "Loop Selection", run: loopSelection },
+    { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
+    "-",
+    cmd("split"), cmd("heal"), cmd("trim-sel"), fades, process([cmd("measure-loudness")]),
+    "-",
+    cmd("cut"), cmd("copy"), cmd("paste-fill"), cmd("duplicate"), cmd("repeat"), cmd("delete"),
+    "-",
+    cmd("insert-time"), cmd("delete-time"),
+    { id: "time-menu", label: "Time", items: [cmd("insert-time-here"), cmd("shuffle-delete"), "-", cmd("remove-gaps")] },
+  ];
   return [
     ...takeItems,
-    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("repeat"), cmd("paste-fill"), cmd("delete"), "-", cmd("split"), cmd("trim-sel"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), "-",
-      cmd("reverse"), cmd("consolidate"), cmd("quantize-audio"), cmd("normalize"), cmd("measure-loudness"), "-",
-      cmd("shuffle-delete"), cmd("delete-time"), cmd("insert-time-here"), cmd("insert-time"), cmd("remove-gaps"), "-",
-      cmd("play-sel"), cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
-    cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
-    cmd("select-all"), cmd("select-after"), cmd("restore-sel"), cmd("restore-sel-fwd"),
-    ...(inRange ? [] : [cmd("remove-gaps"), cmd("measure-loudness")]),
+    // Here, not at the insert line: no ⌘V beside it (that key pastes at the insert line).
+    { id: "paste-here", label: "Paste Here", edit: true, disabled: clipboard.length === 0, run: () => paste(tick, track ?? st.selectedTrack) },
+    { id: "import-here", label: "Import Audio…", edit: true, gesture: true, run: () => document.getElementById("import")?.click() },
+    "-",
+    ...(track ? [cmd("track-clips", { run: () => selectTrackClips(track) })] : []),
+    cmd("select-all"),
     "-",
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
-    { id: "section-here", label: "Add Section Here", disabled: ro, run: () => addSection(tick) },
+    { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(tick) },
+    { id: "comment-here", label: "Add Comment Here", disabled: !commenting, run: () => collab?.commentAt(tick) },
     "-",
-    cmd("new-track"), cmd("fit"), ...(waveZoom !== 1 ? [cmd("wave-reset")] : []),
-    "-",
-    cmd("shortcuts"),
+    cmd("new-track"),
   ];
 }
 
 /** Color for the selected clips: a track color, or back to the track's. */
-function clipColorMenu(c: Clip | undefined, ro: boolean): MenuEntry {
-  return { id: "clip-color", label: "Clip Color", items: [
-    { id: "clip-color-track", label: "Track Color", checked: c?.color === undefined, disabled: ro, run: () => colorClips(null) },
+function clipColorMenu(c: Clip | undefined): MenuEntry {
+  return { id: "clip-color", label: "Clip Color", items: colorItems("clip-color", c?.color, (i) => colorClips(i), "Track Color") };
+}
+/**
+ * The 12 colors as menu entries (clips, sections): each with its swatch, the one in use checked; `none` first
+ * names going back to no color of its own ("Track Color", "Gray").
+ */
+function colorItems(at: string, current: number | undefined, apply: (i: number | null) => void, none: string): MenuEntry[] {
+  return [
+    { id: `${at}-none`, label: none, checked: current === undefined, edit: true, run: () => apply(null) },
     "-",
-    ...TRACK.map((hex, i) => ({ id: `clip-color-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: c?.color === i, disabled: ro, run: () => colorClips(i) })),
-  ] };
+    ...TRACK.map((hex, i) => ({ id: `${at}-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: current === i, edit: true, run: () => apply(i) })),
+  ];
 }
 
+/**
+ * The ruler's menu (section strip, bar numbers, play strip): what to do at this time, then the section under it.
+ * Loop, the tempo track, Follow Playback and Stop Returns are settings: the menu bar's View and Transport.
+ */
 function rulerMenu(tick: number): MenuEntry[] {
-  const ro = !canEdit();
   const t = snap(tick);
   const sec = model.sections().find((s) => tick >= s.start && tick < s.end && s.key !== "all" && s.key !== "start");
   const items: MenuEntry[] = [
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(t) },
-    { id: "section-here", label: "Add Section Here", disabled: ro, run: () => addSection(t) },
+    { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(t) },
+    { id: "comment-here", label: "Add Comment Here", disabled: !collab?.canComment(), run: () => collab?.commentAt(t) },
+    tempoEdit.addItem(tick),
   ];
   if (sec) {
     const end = Number.isFinite(sec.end) ? sec.end : Math.max(model.songEndTick(), sec.start + 4 * model.ticksPerBar());
+    const mk = model.markers().find((m) => m.id === sec.key);
     items.push("-",
       { id: "play-section", label: `Play from “${sec.name}”`, run: () => { locate(sec.start); if (!engine.playing()) play(); } },
       { id: "loop-section", label: `Loop “${sec.name}”`, run: () => { st.loop = { on: true, s: sec.start, e: end }; applyLoop(); ui.bump(); } },
-      { id: "rename-section", label: "Rename Section…", disabled: ro, run: () => renameSection(sec.key) },
+      "-",
+      { id: "rename-section", label: "Rename Section…", edit: true, run: () => renameSection(sec.key) },
+      { id: "section-color", label: "Section Color", items: colorItems("section-color", mk?.color, (i) => model.setMarker(sec.key, { color: i }), "Gray") },
       // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
-      { id: "lock-section", label: "Lock to Time", checked: !!model.markers().find((m) => m.id === sec.key)?.time, disabled: ro,
-        run: () => model.setMarkerLock([sec.key], !model.markers().find((m) => m.id === sec.key)?.time) },
-      (() => { const mc = model.markers().find((m) => m.id === sec.key)?.color; return { id: "section-color", label: "Section Color", items: [
-        { id: "section-color-none", label: "Gray", checked: mc === undefined, disabled: ro, run: () => model.setMarker(sec.key, { color: null }) },
-        "-",
-        ...TRACK.map((hex, i) => ({ id: `section-color-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: mc === i, disabled: ro, run: () => model.setMarker(sec.key, { color: i }) })),
-      ] } as MenuEntry; })(),
+      { id: "lock-section", label: "Lock to Time", checked: !!mk?.time, edit: true, run: () => model.setMarkerLock([sec.key], !mk?.time) },
+      { id: "duplicate-section", label: "Duplicate Section", edit: true, run: () => duplicateSection(sec.key) },
+      { id: "section-earlier", label: "Move Section Earlier", edit: true, disabled: model.sections()[0]?.key === sec.key, run: () => moveSection(sec.key, -1) },
+      { id: "section-later", label: "Move Section Later", edit: true, disabled: !Number.isFinite(sec.end), run: () => moveSection(sec.key, 1) },
       "-",
-      { id: "duplicate-section", label: "Duplicate Section", disabled: ro, run: () => duplicateSection(sec.key) },
-      { id: "section-earlier", label: "Move Section Earlier", disabled: ro || model.sections()[0]?.key === sec.key, run: () => moveSection(sec.key, -1) },
-      { id: "section-later", label: "Move Section Later", disabled: ro || !Number.isFinite(sec.end), run: () => moveSection(sec.key, 1) },
-      "-",
-      { id: "delete-section", label: "Delete Section Marker", danger: true, disabled: ro, run: () => model.deleteMarker(sec.key) },
-      { id: "delete-section-time", label: "Delete Section and Its Time", danger: true, disabled: ro, run: () => deleteSectionTime(sec.key) });
+      { id: "delete-section", label: "Delete Section Marker", danger: true, edit: true, run: () => model.deleteMarker(sec.key) },
+      { id: "delete-section-time", label: "Delete Section and Its Time", danger: true, edit: true, run: () => deleteSectionTime(sec.key) });
   }
-  items.push("-", { id: "loop-toggle", label: st.loop.on ? "Turn Loop Off" : "Turn Loop On", keys: keyLabel("L"), run: toggleLoop },
-    { id: "tempo-track-show", label: "Show Tempo Track", checked: tempoEdit.shown(), run: tempoEdit.toggle },
-    "-",
-    // Pro Tools' scrolling options and Insertion Follows Playback, this browser's.
-    { id: "follow-menu", label: "Follow Playback", items: [
-      { id: "follow-page", label: "Page by Page", checked: follow === "page", run: () => setFollow("page") },
-      { id: "follow-center", label: "Playhead in the Middle", checked: follow === "center", run: () => setFollow("center") },
-      { id: "follow-off", label: "Off", checked: follow === "off", run: () => setFollow("off") },
-    ] },
-    { id: "stop-return", label: "Stop Returns to Play Start", checked: stopReturns(), keys: keyOfId("stop-return"), run: toggleStopReturn });
   return items;
 }
 
-// Audio To and Audio From (Live's I/O): the master or the mic first, then
+// Output and Input (Pro Tools' words, Leo 2026-11-08 "output input"): Main or the mic first, then
 // the other tracks; a route that would make a loop is greyed out.
-function ioMenu(id: string, ro: boolean): MenuEntry[] {
-  const t = model.tracks().find((x) => x.id === id);
+function ioMenu(id: string): MenuEntry[] {
+  const t = model.track(id);
   if (!t) return [];
   const routes = model.routes();
   const to = routes.get(id)?.to ?? null;
   const others = model.allTracks().filter((x) => x.id !== id);
   return [
-    { id: "audio-to", label: "Audio To", items: [
-      { id: "to-master", label: "Main", checked: to === null, disabled: ro, run: () => ctx.act.audioTo(id, null) },
-      ...(others.length ? ["-" as const] : []),
-      ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id,
-        disabled: ro || !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
+    { id: "audio-to", label: "Output", items: [
+      { id: "to-master", label: "Main", checked: to === null, edit: true, run: () => ctx.act.audioTo(id, null) },
+      "-" as const,
+      ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id, edit: true,
+        disabled: !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
     ] },
-    ...(RECORDING ? [{ id: "audio-from", label: "Audio From", items: [
-      { id: "from-mic", label: "Microphone", checked: !t.input, disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, null) },
-      ...(others.length ? ["-" as const] : []),
-      ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id,
-        disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
+    ...(RECORDING && t.kind === "audio" ? [{ id: "audio-from", label: "Input", items: [
+      { id: "from-mic", label: "Microphone", checked: !t.input, edit: true, disabled: rec.on, run: () => ctx.act.audioFrom(id, null) },
+      "-" as const,
+      ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id, edit: true,
+        disabled: rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
     ] }] : []),
   ];
 }
-/** An insert in a track header (Inserts.tsx): the same words as Track View. */
-function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
+/**
+ * A plug-in's or rack's menu: its card's ··· in Track View and its insert line in a track header show the same
+ * items in the same words (one list). `o` brings what only that place has: the card's Configure and Swap, the rack's
+ * name field and fold; the header adds Show in Track View.
+ */
+function fxMenu(sel: string, track: string, unit: string, o: { configure?: (() => void) | null; swap?: () => void; rename?: () => void; fold?: () => void } = {}): MenuEntry[] {
   const t = track === model.masterId() ? model.masterTrack() : model.track(track);
   if (!t) return [];
   const ro = !canEdit();
   const rack = unit.startsWith("rack:") ? t.racks.find((r) => r.id === unit.slice(5)) : undefined;
   const s = rack ? undefined : t.fx.find((x) => x.key === unit);
   if (!rack && !s) return [];
+  const name = rack ? rack.name : s!.name;
   const off = rack ? rack.bypass : s!.bypass;
+  const folded = rack ? rack.folded : !!s!.folded;
   const ok = !!s && bridge.state === "ready" && bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)?.status === "ok";
+  // One place left or right: a plug-in among the chain (past a rack's edge it leaves it), a rack among the units.
+  const list = units(t), at = rack ? list.findIndex((u) => u.rack?.id === rack.id) : -1;
+  const i = s ? t.fx.indexOf(s) : -1;
+  const move = (d: -1 | 1) => (rack ? model.moveRack(t.id, rack.id, d) : model.placeUnit(t.id, s!.key, i + d));
+  const first = rack ? at <= 0 : i <= 0, last = rack ? at === list.length - 1 : i === t.fx.length - 1;
+  const several = st.fxSel.includes(unit) && st.fxSel.length > 1;
+  const header = o.configure === undefined && !o.rename;
   return [
-    ...(s ? [{ id: "insert-window", label: "Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
-    { id: "insert-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
+    ...(s ? [{ id: "fx-window", label: "Show Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
+    { id: "fx-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
       run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
-    // Swap happens on the insert's line in the header (Inserts.tsx).
-    ...(s ? [{ id: "insert-swap", label: "Swap…", disabled: ro, run: () => {
+    ...(s ? [{ id: "fx-swap", label: "Swap…", disabled: ro, run: o.swap ?? (() => {
       if (bridge.state !== "ready") toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`);
       else { st.insertEdit = { track: t.id, unit }; ui.bump(); }
-    } }] : []),
-    { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
+    }) }] : []),
+    // The card's Configure (which parameters it shows); null: none to show yet.
+    ...(o.configure !== undefined ? [{ id: "fx-configure", label: "Configure…", disabled: ro || !o.configure, run: o.configure ?? (() => {}) }] : []),
+    ...(o.rename ? [{ id: "fx-rename", label: "Rename Rack…", disabled: ro, run: o.rename }] : []),
+    ...(header ? [{ id: "fx-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } }] : []),
     "-",
-    ...presetEntries(t, unit, sel, ro),
+    // The rack's own presets are on its title bar's preset line (Design A); a plug-in's are here.
+    ...(rack && !header ? [] : presetEntries(t, unit, sel, ro)),
     "-",
-    { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
+    { id: "fx-fold", label: folded ? "Unfold" : "Fold", disabled: ro,
+      run: o.fold ?? (() => rack ? model.setRack(t.id, rack.id, { folded: !folded }) : model.setFxFolded(t.id, s!.key, !folded)) },
+    { id: "fx-left", label: "Move Left", disabled: ro || first, run: () => move(-1) },
+    { id: "fx-right", label: "Move Right", disabled: ro || last, run: () => move(1) },
+    "-",
+    ...(rack ? [] : [{ id: "fx-group", label: several ? "Group Selected Plug-ins" : "Group Plug-ins", keys: keyOfId("group-fx"), disabled: ro,
+      run: () => { st.selectedTrack = sel; st.fx = true; if (!st.fxSel.includes(unit)) st.fxSel = [unit]; groupFx(unit); } }]),
+    ...(rack || s!.rack ? [{ id: "fx-ungroup", label: "Ungroup Plug-ins", keys: keyOfId("ungroup-fx"), disabled: ro,
+      run: () => { st.selectedTrack = sel; st.fx = true; ungroupFx(unit); } }] : []),
+    "-",
+    { id: "fx-delete", label: rack ? `Delete ${name} and Its Plug-ins` : `Delete ${name}`, keys: rack ? undefined : keyOfId("delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
 }
-/** An insert's presets (./presets.ts): Load Preset › (yours) and Save as New Preset…. */
+/** A plug-in's presets (./presets.ts): Load Preset › (yours, the one in use checked) and Save Preset…. */
 function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEntry[] {
   const s = unit.startsWith("rack:") ? undefined : t.fx.find((x) => x.key === unit);
   const mine = s ? presetsFor(s).here : rackPresets();
@@ -6046,50 +6124,56 @@ function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEn
   const at = unitIndex(t, unit);
   return [
     mine.length && !ro
-      ? { id: "insert-presets", label: "Load Preset", items: mine.map((e): MenuEntry => ({ id: `insert-preset-${e.id}`, label: e.name, run: () => done(loadPreset(h, e, t.id, at, unit)) })) }
+      ? { id: "insert-presets", label: "Load Preset", items: mine.map((e): MenuEntry => ({ id: `insert-preset-${e.id}`, label: e.name, data: { "card-preset": e.name },
+          checked: presetState(t, unit).ref?.id === e.id, run: () => done(loadPreset(h, e, t.id, at, unit)) })) }
       : { id: "insert-presets", label: "Load Preset", disabled: true, run: () => {} },
-    { id: "insert-save-preset", label: "Save as New Preset…", disabled: !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
+    { id: "insert-save-preset", label: "Save Preset…", data: { "card-save-preset": "" }, disabled: ro || !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
   ];
 }
 /** Every clip on a track selected (the track menu's and the menu bar's Select All Clips on Track). */
 function selectTrackClips(id: string | null) {
   if (id) select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key));
 }
+/**
+ * A track header's menu (Pro Tools' track name menu). It acts on the clicked track, or on every selected track
+ * when the clicked one is among them (the menu selects it as it opens); check marks show the clicked track.
+ * Order: name and color, state, routing and views, grouping, then the big ones last. Height, moving tracks and
+ * New Track are in the menu bar's Track and View menus (the toolbar's More in a browser).
+ */
 function trackMenu(id: string): MenuEntry[] {
   const t = model.track(id);
   if (!t) return [];
-  const ro = !canEdit();
+  const showFx: MenuEntry = { id: "plugins", label: "Show in Track View", run: () => ctx.act.openFx(id) };
+  const state: MenuEntry[] = [
+    cmd("mute"), cmd("solo"),
+    // Solo Safe's click on S is a mouse gesture, not a key: it's a hint beside the name, not in the key column.
+    ...(t.vca ? [] : [cmd("solo-safe", { hint: `${isMac ? "⌘" : "Ctrl+"}click S` }), cmd("make-inactive")]),
+    ...(t.group || t.vca || t.kind === "return" ? [] : [cmd("protect-track")]),
+    ...(RECORDING && t.kind === "audio" && !t.group && !t.vca ? [{ id: "arm", label: "Record Enable", checked: st.armed === id, edit: true, disabled: rec.on, run: () => ctx.act.arm(id) }] : []),
+  ];
+  const deleteOne: MenuEntry = { id: "delete-here", label: "", keys: keyOfId("delete-track"), danger: true, edit: true, run: () => deleteTracks([id]) };
   if (t.kind === "return") return [
-    { id: "rename-track", label: "Rename Return Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    cmd("rename-track"),
     "-",
-    { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
-    { id: "solo", label: "Solo", checked: st.solo.has(id), run: () => toggleSolo(id) },
-    { id: "solo-safe", label: "Solo Safe", keys: `${isMac ? "Cmd" : "Ctrl"}-click S`, checked: !!t.safe, disabled: ro, run: () => toggleSoloSafe(id) },
-    { id: "inactive", label: t.off ? "Make Active" : "Make Inactive", disabled: ro, run: () => toggleInactive(id) },
+    ...state,
     "-",
-    { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
+    ...ioMenu(id),
+    showFx,
     "-",
-    cmd("new-return"),
-    { id: "delete-track", label: "Delete Return Track", danger: true, disabled: ro, run: () => {
+    { ...deleteOne, id: "delete-return", label: "Delete Return Track", run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
       toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
-  const colorMenu: MenuEntry = { id: "color", label: "Color", items: TRACK.map((c, i) => ({
-    id: `color-${i}`, label: COLOR_NAMES[i], swatch: c, checked: ((t.color % 12) + 12) % 12 === i, disabled: ro,
-    run: () => model.setTrack(id, { color: i }),
-  })) };
   if (t.vca) return [
-    { id: "rename-track", label: "Rename VCA…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
-    colorMenu,
+    cmd("rename-track"), trackColors(),
     "-",
-    { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
-    { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
+    ...state,
     "-",
     { id: "vca-select", label: "Select Its Tracks", run: () => { const m = model.vcaMembers(id); if (m.length) { st.trackSel = m.length > 1 ? m : []; st.selectedTrack = m[0]; invalidate(); } } },
     "-",
-    { id: "delete-track", label: "Delete VCA", danger: true, disabled: ro, run: () => {
+    { ...deleteOne, id: "delete-vca", label: "Delete VCA", run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
       toast(`Deleted ${t.name}; its tracks keep their own volume. ${keyLabel("Mod+Z")} brings it back.`);
@@ -6102,78 +6186,58 @@ function trackMenu(id: string): MenuEntry[] {
   const mg = model.mixGroup(t.mix);
   const vcas = model.tracks().filter((x) => x.vca);
   const mixMenu: MenuEntry = { id: "mix-group", label: "Mix Group", items: [
-    { id: "mix-new", label: n > 1 ? `New Mix Group from ${n} Tracks` : "New Mix Group", disabled: ro, run: () => newMixGroup(id) },
-    ...(model.mixGroups().length ? ["-" as const] : []),
-    ...model.mixGroups().map((g) => ({ id: `mix-${g.id}`, label: g.name, swatch: TRACK[((g.color % 12) + 12) % 12], checked: t.mix === g.id, disabled: ro,
+    { id: "mix-new", label: n > 1 ? `New Mix Group from ${n} Tracks` : "New Mix Group", edit: true, run: () => newMixGroup(id) },
+    "-" as const,
+    ...model.mixGroups().map((g) => ({ id: `mix-${g.id}`, label: g.name, swatch: TRACK[((g.color % 12) + 12) % 12], checked: t.mix === g.id, edit: true,
       run: () => forPicked((x) => model.setMix(x, t.mix === g.id ? null : g.id)) })),
     ...(mg ? ["-" as const,
-      { id: "mix-on", label: mg.on ? `Turn Off ${mg.name}` : `Turn On ${mg.name}`, disabled: ro, run: () => model.setMixGroup(mg.id, { on: !mg.on }) },
-      { id: "mix-delete", label: `Delete ${mg.name}`, danger: true, disabled: ro, run: () => model.deleteMixGroup(mg.id) }] : []),
+      { id: "mix-on", label: mg.on ? `Turn Off ${mg.name}` : `Turn On ${mg.name}`, edit: true, run: () => model.setMixGroup(mg.id, { on: !mg.on }) },
+      { id: "mix-delete", label: `Delete ${mg.name}`, danger: true, edit: true, run: () => model.deleteMixGroup(mg.id) }] : []),
   ] };
   const vcaMenu: MenuEntry = { id: "vca", label: "VCA", items: [
-    { id: "vca-new", label: n > 1 ? `New VCA for ${n} Tracks` : "New VCA for This Track", disabled: ro, run: () => newVca(id) },
-    ...(vcas.length ? ["-" as const] : []),
-    ...vcas.map((v) => ({ id: `vca-${v.id}`, label: v.name, checked: t.vcaOf === v.id, disabled: ro,
+    { id: "vca-new", label: n > 1 ? `New VCA for ${n} Tracks` : "New VCA for This Track", edit: true, run: () => newVca(id) },
+    "-" as const,
+    ...vcas.map((v) => ({ id: `vca-${v.id}`, label: v.name, checked: t.vcaOf === v.id, edit: true,
       run: () => forPicked((x) => model.setVca(x, t.vcaOf === v.id ? null : v.id)) })),
   ] };
-  // Several selected tracks: color, height, hide and delete go to all of them (Pro Tools).
+  // Several selected tracks: color, hide and delete go to all of them (Pro Tools).
   const sel = selectedTracks().includes(id) ? selectedTracks().filter((x) => x !== "master") : [id];
   const many = sel.length > 1 ? ` ${sel.length} Tracks` : " Track";
   return [
-    { id: "rename-track", label: "Rename Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
-    { id: "color", label: sel.length > 1 ? `Color of ${sel.length} Tracks` : "Color", items: TRACK.map((c, i) => ({
-      id: `color-${i}`, label: COLOR_NAMES[i], swatch: c, checked: ((t.color % 12) + 12) % 12 === i, disabled: ro,
-      run: () => undo.step("Track Color", () => { for (const x of sel) model.setTrack(x, { color: i }); }),
-    })) },
-    { id: "height", label: "Height", items: [
-      { id: "height-taller", label: "Taller", keys: keyOfId("taller-sel"), run: () => heightSelected(1.25, sel) },
-      { id: "height-shorter", label: "Shorter", keys: keyOfId("shorter-sel"), run: () => heightSelected(0.8, sel) },
-      cmd("height-standard", { run: () => heightSelected(0, sel), disabled: false }),
-      cmd("height-fit", { run: () => fitSelected(sel), disabled: false }),
-    ] },
-    { id: "hide-track", label: `Hide${many}`, run: () => hideTracks(sel, true) },
-    cmd("track-move-up"), cmd("track-move-down"),
+    cmd("rename-track"), trackColors(sel.length),
     "-",
-    { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
-    { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
-    { id: "solo-safe", label: "Solo Safe", keys: `${isMac ? "Cmd" : "Ctrl"}-click S`, checked: !!t.safe, disabled: ro, run: () => toggleSoloSafe(id) },
-    { id: "inactive", label: t.off ? "Make Active" : "Make Inactive", disabled: ro, run: () => toggleInactive(id) },
-    ...(t.group || t.vca ? [] : [protectItem([id])]),
-    ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
-    ...ioMenu(id, ro),
+    ...state,
+    "-",
+    ...ioMenu(id),
     // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
-    { id: "timebase", label: "Timebase", items: [
-      { id: "tb-bars", label: "Bars: Follows the Tempo", checked: t.timebase === "bars", disabled: ro, run: () => model.setTimebase([id], "bars") },
-      { id: "tb-time", label: "Time: Stays at Its Time", checked: t.timebase === "time", disabled: ro, run: () => model.setTimebase([id], "time") },
-      "-",
-      { id: "tb-all-bars", label: "Set All Tracks to Bars", disabled: ro, run: () => model.setTimebase(model.tracks().map((x) => x.id), "bars") },
-      { id: "tb-all-time", label: "Set All Tracks to Time", disabled: ro, run: () => model.setTimebase(model.tracks().map((x) => x.id), "time") },
-    ] },
-    ...(t.lanes.length ? [{ id: "fold", label: st.takesShown.has(id) ? "Hide Takes" : "Show Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
+    { id: "timebase", label: "Timebase", items: [cmd("timebase-bars"), cmd("timebase-time"), "-", cmd("timebase-all-bars"), cmd("timebase-all-time")] },
+    showFx,
+    // Takes are the arrangement's: not on a Session View column head.
+    ...(t.lanes.length && st.view !== "session" ? [cmd("fold")] : []),
     "-",
     ...(t.group ? [
       { id: "fold-group", label: st.closedGroups.has(id) ? "Open Group" : "Close Group", run: () => ctx.act.foldGroup(id) },
-      { id: "ungroup", label: "Ungroup Tracks", keys: keyLabel("Mod+Shift+G"), disabled: ro, run: () => { st.selectedTrack = id; ungroupSelected(); } },
+      { id: "ungroup", label: "Ungroup Tracks", keys: keyOfId("ungroup-fx"), edit: true, run: () => { st.selectedTrack = id; ungroupSelected(); } },
     ] : [
-      { id: "group-tracks", label: selectedTracks().length > 1 && selectedTracks().includes(id) ? `Group ${selectedTracks().length} Tracks` : "Group Track",
-        keys: keyLabel("Mod+G"), disabled: ro, run: () => { if (!selectedTracks().includes(id)) selectTrack(id); groupSelectedTracks(); } },
-      ...(t.parent ? [{ id: "out-of-group", label: "Move Out of Group", disabled: ro, run: () => model.moveIntoGroup(id, null) }] : []),
+      { id: "group-fx", label: selectedTracks().length > 1 && selectedTracks().includes(id) ? `Group ${selectedTracks().length} Tracks` : "Group Tracks",
+        keys: keyOfId("group-fx"), edit: true, run: () => { if (!selectedTracks().includes(id)) selectTrack(id); groupSelectedTracks(); } },
+      ...(t.parent ? [{ id: "out-of-group", label: "Move Out of Group", edit: true, run: () => model.moveIntoGroup(id, null) }] : []),
     ]),
     mixMenu,
     vcaMenu,
     "-",
-    ...(t.group ? [] : [cmd("track-clips", { run: () => selectTrackClips(id), disabled: false }),
-    ]),
-    { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
-    ...(!t.group && chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
-    "-",
-    cmd("new-track"),
-    ...(t.group || t.vca ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro }),
-      { id: "save-as-project", label: "Save as New Project…", disabled: ro, run: () => saveAsProject(id) }]),
-    cmd("new-return"),
-    { id: "delete-track", label: sel.length > 1 ? `Delete ${sel.length} Tracks` : t.group ? "Delete Group and Its Tracks" : "Delete Track", keys: keyOfId("delete-track"), danger: true, disabled: ro,
-      run: () => deleteTracks(sel) },
+    ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
+    ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),
+    // Tracks between projects (CLAUDE.md, package 2): from the track headers.
+    ...(t.group ? [] : [cmd("save-as-project")]),
+    { id: "hide-here", label: `Hide${many}`, run: () => hideTracks(sel, true) },
+    { ...deleteOne, label: sel.length > 1 ? `Delete ${sel.length} Tracks` : t.group ? "Delete Group and Its Tracks" : "Delete Track", run: () => deleteTracks(sel) },
   ];
+}
+/** Track Color ▸ for the selected tracks (the commands the menu bar's Track › Track Color has). */
+function trackColors(n = 1): MenuEntry {
+  return { id: "color", label: n > 1 ? `Color of ${n} Tracks` : "Track Color",
+    items: TRACK.map((hex, i) => cmd(`track-color-${i}`, { swatch: hex })) };
 }
 // Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it.
 const committing = new Set<string>();
@@ -7271,7 +7335,7 @@ const menuBar = (() => {
   const entries = (at: string, list: MenuEntry[]): AppMenuItem[] => list.map((e): AppMenuItem => {
     if (e === "-") return "-";
     if ("items" in e) return sub(`${at}:${e.id}`, e.label, entries(`${at}:${e.id}`, e.items));
-    return act(`${at}:${e.id}`, e.label, e.run, { enabled: !e.disabled, checked: e.checked, keys: e.keys });
+    return act(`${at}:${e.id}`, e.label, e.run, { enabled: !e.disabled && (!e.edit || ed()), checked: e.checked, keys: e.keys });
   });
   const ed = () => canEdit() && !REVIEW;
   /** The Audio menu in the info bar, at one of its sections. */
@@ -7345,7 +7409,8 @@ const menuBar = (() => {
       ] },
       { title: "Clip", items: [
         cmdItem("rename-clip"),
-        sub("clip:color", "Clip Color", entries("clip:color", (clipColorMenu(c0, !ed() || !c0) as { items: MenuEntry[] }).items)), "-",
+        sub("clip:color", "Clip Color", entries("clip:color", (clipColorMenu(c0) as { items: MenuEntry[] }).items
+          .map((e) => (e === "-" || "items" in e ? e : { ...e, disabled: !c0 })))), "-",
         cmdItem("clip-mute"), cmdItem("clip-lock"), "-",
         sub("clip:gain", "Clip Gain", [cmdItem("gain-up"), cmdItem("gain-down"),
           act("clip:reset-gain", "Reset Clip Gain", () => { if (ed()) undo.step("Reset Clip Gain", () => { for (const c of selectedClips()) if (c.gainDb) model.setClip(c.id, { gainDb: 0 }); }); },
@@ -7505,6 +7570,7 @@ function browserMenus(): MenuEntry[] {
   revealTrack: (id: string) => reveal(id, null),
   /** Tests: the toolbar's More menu tree in a browser (the menu bar's menus). */
   menuTree: () => browserMenus(),
+  menus: () => menuReport(),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => { const c = commands.find((x) => x.id === id); if (c) { cmdFrom = "panel"; c.run(); } },
   rulerH: RULER_H,

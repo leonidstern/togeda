@@ -113,8 +113,8 @@ Under the header:
   it goes back to the playhead's frame when you let go.
   **Option+Shift+.** and **Option+Shift+,** move the playhead to the next
   or previous cut mark (and to the picture's first and last frames), as Tab
-  does on a video track in Pro Tools. **Sections from Cut Marks** in the
-  track's menu adds a section at each cut, named **Shot 1**, **Shot 2**…;
+  does on a video track in Pro Tools. **Sections from Cut Marks** in **File** ›
+  **Picture** adds a section at each cut, named **Shot 1**, **Shot 2**…;
   with time selected, only the cuts in it. One **Cmd+Z** takes them out.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
@@ -217,7 +217,8 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 - The bottom row of the ruler shows timecode under the bar numbers.
 - **Go to Position…** (**Option+G**) moves the playhead to the timecode you
   type.
-- **Set Picture Timecode…** in the track's menu is for a video without a
+- **Set Picture Timecode…** (**File** › **Picture** in the menu bar; in a
+  browser, the toolbar's **More** › **File** › **Picture**) is for a video without a
   timecode track (it reads 00:00:00:00) or with the wrong one, as Pro Tools'
   **Current Timecode Position**. Put the playhead on a frame, read its
   timecode off the burn-in and type it; every frame of the picture is
@@ -256,7 +257,7 @@ its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
 
 ## Head and tail pops
 
-**Add Head and Tail Pops…** in the track's menu adds the 2-pop and the tail
+**Add Head and Tail Pops…** in **File** › **Picture** adds the 2-pop and the tail
 pop, as on a dub stage: one frame of 1 kHz tone at −20 dBFS two seconds before
 the first frame of action (FFOA) and two seconds after the last (LFOA). They
 go on a track of their own, **Pops**, spotted so a tempo change can't move
@@ -285,7 +286,8 @@ Time stamps count from it:
 
 - WAVs with a time stamp land at their time when you add them
   ([Files with a time stamp](01-getting-started.md#files-with-a-time-stamp)).
-- **Spot to Original Time Stamp** in a clip's right-click menu puts the
+- **Spot to Original Time Stamp** in the **Clip** menu (in a browser, the
+  toolbar's **More** › **Clip**) puts the
   selected clips back at the time their files were stamped with, as in Pro
   Tools. Clips whose files have no time stamp stay where they are.
 - Every WAV Togeda makes carries a time stamp at its first sample: exports
@@ -306,15 +308,19 @@ hide the picture. In its title bar:
   picture):
   - **Quarter Size**, **Half Size**, **Actual Size** and **Double Size** of
     the video's own pixels.
-  - **Full Screen** fills this screen; **Esc** goes back.
-  - **Pop Out to Its Own Window** opens the picture in a browser window of
-    its own, with the timecode. Double-click it (or press **F**) for full
-    screen.
-  - **Pop Out to Another Display** puts that window on your second screen,
-    filling it (Chrome and Edge; the browser asks once).
-  - **Keep on Top of Other Apps** keeps the picture over every app, also
-    when you switch to another one (Chrome and Edge).
-  - **Timecode Overlay** (below).
+  - **Enter Full Screen** fills this screen; **Esc** goes back.
+  - **Add Comment Here** starts a comment at the frame shown.
+  - **Timecode Overlay** turns the timecode over the picture on or off, and
+    **Overlay Style** sets how it looks (below).
+  - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
+    Window**.
+  - In a browser (not in the Togeda app, whose window has no others):
+    **Pop Out to Its Own Window** opens the picture in a browser window of
+    its own, with the timecode; double-click it (or press **F**) for full
+    screen. **Pop Out to Another Display** puts that window on your second
+    screen, filling it (Chrome and Edge; the browser asks once). **Keep on
+    Top of Other Apps** keeps the picture over every app, also when you
+    switch to another one (Chrome and Edge).
 - Drag the title bar to move the window, and its bottom-right corner to
   resize it.
 
@@ -332,7 +338,7 @@ when you export a video to share.
 
 Some screens and TVs show the picture slightly late. The **+0 f** box on the
 picture track, **Set Offset…** in the picture window, or **Offset for You…**
-in the track's menu moves the picture by a number of frames on your computer
+in **File** › **Picture** moves the picture by a number of frames on your computer
 only: positive shows it later, negative earlier. Only the picture you see
 moves: the filmstrip, cut marks, timecode and your edits stay on the same
 frames as everyone else's.
@@ -343,12 +349,17 @@ Click the file name on the picture track, or right-click the row.
 
 ![The picture track's menu](images/picture-menu.png)
 
-**Replace with New Cut…** does the same as **Add New Cut…** in the cut list
-([Cuts of the picture](#cuts-of-the-picture)). **Picture Window** (sizes,
-Full Screen, Pop Out, Keep on Top, the overlay), **Set Picture Timecode…**,
-the cut mark moves, **Sections from Cut Marks**, **Compare with Earlier Cut
-and Conform…**, **Add Head and Tail Pops…**, **Check 2-Pop Sync**, **Lock
-Picture** and **Add Guide Audio from Video** are here too.
+It holds what you use while working: **Show** or **Hide Picture Window**,
+**Float** or **Dock**, **Go to Next** and **Previous Cut Mark**, **Picture
+Cut** (the cuts, with **Add New Cut…**; see [Cuts of the
+picture](#cuts-of-the-picture)), **Compare with Earlier Cut and
+Conform…**, **Spot Video…**, **Lock Picture**, **Share Picture Copy…** and
+**Delete Picture Track**. The setup you do once is in **File** › **Picture**
+in the menu bar (in a browser, the toolbar's **More** › **File** ›
+**Picture**): **Set Picture Timecode…**, **Offset for You…**, **Frame
+Rate**, **Sections from Cut Marks**, **Add Head and Tail Pops…**, **Check
+2-Pop Sync**, **Add Guide Audio from Video**, **Replace with New Cut…** and
+**Unlink on This Computer**.
 
 To send the picture and the mix to a director or client, see [Sending for
 review](02-working-together.md#sending-for-review). To give the editor the

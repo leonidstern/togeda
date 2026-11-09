@@ -119,9 +119,19 @@ export const lifted: { newAlbum?: () => Promise<void> } = {};
 export type MenuEntry = "-"
   | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string;
       /** Runs inside the click, not after focus returns: file and folder pickers need the click (Safari). */
-      gesture?: boolean }
+      gesture?: boolean;
+      /** Quieter text after the label (who and when). */
+      hint?: string;
+      /** A heading over the items after it, not an item (the menu bar shows it greyed out). */
+      header?: boolean;
+      /** data-* attributes on the item, for tests (`{ "card-preset": name }`). */
+      data?: Record<string, string>;
+      /** It changes the song: left out for someone who can only view or comment, greyed out while editing is paused. */
+      edit?: boolean }
   | { id: string; label: string; items: MenuEntry[] };
-export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: boolean }; // keyboard: opened with Shift+F10 or the Menu key
+/** A menu as drawn: no separator first, last or next to another (../menuRules.ts). */
+export { tidy } from "../menuRules";
+export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: boolean; /** What the menu is for, for screen readers ("Track Bass"). */ label?: string }; // keyboard: opened with Shift+F10 or the Menu key
 
 export type Ctx = {
   ui: PanelSignal;
@@ -369,6 +379,8 @@ export type Ctx = {
     trackMenu(track: string, x: number, y: number): void;
     /** An insert's right-click menu in a track header: `sel` selects the track ("master" for Main), `track` holds the chain. */
     insertMenu(sel: string, track: string, unit: string, x: number, y: number): void;
+    /** A plug-in's or rack's menu entries, as its card's ··· in Track View shows them (the insert line's, with the card's own items). */
+    fxMenu(track: string, unit: string, o: { configure?: (() => void) | null; swap?: () => void; rename?: () => void; fold?: () => void }): MenuEntry[];
     /** Track View's devices (Live's racks): select one (`add`: Shift or Cmd held), group the selection (Cmd+G), ungroup (Cmd+Shift+G). */
     selectFx(unit: string | null, add?: boolean): void;
     groupFx(only?: string): void;

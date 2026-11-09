@@ -355,7 +355,7 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
   const tail = [
     ...(toName ? [<TailLine key="to" data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</TailLine>] : []),
     ...(route?.problem === "loop" ? [<TailLine key="loop" data-to-tag={t.id} className="loop !text-red"
-      data-info="Audio To would make a feedback loop, so this track plays to the Main track.">Loop: plays to Main</TailLine>] : []),
+      data-info="Its Output would make a feedback loop, so this track plays to the Main track.">Loop: plays to Main</TailLine>] : []),
     ...(mix ? [<TailLine key="mix" data-mix-tag={t.id} className={cx(!mix.on && "!text-text3")}
       data-info={mix.on ? `In mix group ${mix.name}: its volume, mute, solo and selection move with the group's other tracks.` : `In mix group ${mix.name}, which is off: the track moves on its own.`}>
       Mix group: {mix.name}{mix.on ? "" : " (off)"}</TailLine>] : []),

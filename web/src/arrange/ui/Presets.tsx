@@ -124,9 +124,8 @@ function presetMenu(h: ReturnType<typeof usePresetHost>, t: Track, unit: string,
   const { ref } = presetState(t, unit);
   const own = ref?.id ? choices.find((e) => e.id === ref.id) ?? null : null;
   const edit = h.canEdit();
-  const head = (id: string, label: string): MenuEntry => ({ id, label, disabled: true, run: () => {} });
-  const out: MenuEntry[] = [head("h-mine", "Your rack presets")];
-  if (!choices.length) out.push(head("none", "None saved yet: save this rack with the arrow"));
+  const out: MenuEntry[] = [{ id: "h-mine", label: "Your Rack Presets", header: true, run: () => {} }];
+  if (!choices.length) out.push({ id: "none", label: "No Presets", disabled: true, run: () => {} });
   choices.forEach((e, i) => out.push({ id: `p${i}`, label: e.name, checked: i === at, disabled: !edit, run: () => load(e) }));
   const name = ref?.name ?? "";
   const run = (p: Promise<unknown>) => void p.catch((e: unknown) => h.toast(e instanceof Error ? e.message : String(e)));

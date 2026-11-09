@@ -702,7 +702,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const nested = isGroup && infos.some((x) => x.parent === info);
     if (isGroup && !nested) {
       const n = infos.filter((x) => x.channel?.attrs.destination && x.channel.attrs.destination === info.channel?.attrs.id).length;
-      change(`Group “${info.name}” comes in as a track that its ${plural(n, "track")} play into (Audio To), with its volume, pan, plug-ins and automation.`);
+      change(`Group “${info.name}” comes in as a track that its ${plural(n, "track")} play into (their Output), with its volume, pan, plug-ins and automation.`);
     }
     const audioClips = nested ? [] : t?.audio ?? [];
     if (nested && t?.audio.length) skip(`${info.name}: ${plural(t.audio.length, "clip")} on a group track`);

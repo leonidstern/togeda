@@ -96,16 +96,27 @@ export function sessionActions(d: Deps): Ctx["session"] {
 
   function clipMenu(track: string, scene: string): MenuEntry[] {
     const clip = data.at(track, scene);
-    const ro = !canEdit();
     if (!clip) return [
-      { id: "s-add-scene", label: "Insert Scene Here", disabled: ro, run: () => insertSceneAt(scene) },
+      { id: "s-add-scene", label: "Insert Scene Here", edit: true, run: () => insertSceneAt(scene) },
+      { id: "sc-add", label: "Add Scene", edit: true, run: () => data.addScene() },
     ];
     return [
-      { id: "s-rename", label: "Rename…", disabled: ro, run: () => rename(`clip:${clip.id}`) },
-      { id: "s-duplicate", label: "Duplicate to Slot Below", disabled: ro, run: () => duplicateDown(clip.id) },
+      { id: "s-rename", label: "Rename Clip…", edit: true, run: () => rename(`clip:${clip.id}`) },
+      { id: "s-duplicate", label: "Duplicate to Slot Below", edit: true, run: () => duplicateDown(clip.id) },
       "-",
-      { id: "s-delete", label: "Delete", danger: true, disabled: ro, run: () => { data.deleteClips([clip.id]); select([], { track, scene }); } },
+      { id: "s-delete", label: "Delete Clip", danger: true, edit: true, run: () => { data.deleteClips([clip.id]); select([], { track, scene }); } },
     ];
+  }
+  function launchScene(scene: string) {
+    const at = when(data.quantTicks("global"));
+    let any = false;
+    for (const t of model.tracks()) {
+      const clip = data.at(t.id, scene);
+      if (clip) { launcher.launch(t.id, launchable(clip), at); any = true; }
+      else launcher.stopTrack(t.id, at); // an empty slot in a launched scene stops its track (Live)
+    }
+    select([], { track: "main", scene });
+    go(any);
   }
   function insertSceneAt(before: string) {
     const i = data.scenes().findIndex((s) => s.id === before);
@@ -194,18 +205,22 @@ export function sessionActions(d: Deps): Ctx["session"] {
       if (!clip || !st.sessionSel.includes(clip.id)) select(clip ? [clip.id] : [], { track, scene });
       openMenu(x, y, clipMenu(track, scene));
     },
+    // A scene: launch it, name and add scenes, then Delete Scene last. Main's column head: adding scenes only.
     sceneMenu(scene, x, y) {
-      const ro = !canEdit();
       if (scene) select([], { track: "main", scene });
       openMenu(x, y, [
         ...(scene ? [
-          { id: "sc-rename", label: "Rename Scene…", disabled: ro, run: () => rename(`scene:${scene}`) },
-          { id: "sc-insert", label: "Insert Scene Above", disabled: ro, run: () => insertSceneAt(scene) },
-          { id: "sc-delete", label: "Delete Scene", danger: true, disabled: ro, run: () => { data.deleteScenes([scene]); select([], null); } },
+          { id: "sc-launch", label: "Launch Scene", run: () => launchScene(scene) },
           "-",
+          { id: "sc-rename", label: "Rename Scene…", edit: true, run: () => rename(`scene:${scene}`) },
+          { id: "sc-insert", label: "Insert Scene Above", edit: true, run: () => insertSceneAt(scene) },
         ] as MenuEntry[] : []),
-        { id: "sc-add", label: "Add Scene", disabled: ro, run: () => data.addScene() },
-        { id: "sc-sections", label: "Make Scenes from Sections", disabled: ro, run: fromSections },
+        { id: "sc-add", label: "Add Scene", edit: true, run: () => data.addScene() },
+        { id: "sc-sections", label: "Make Scenes from Sections", edit: true, run: fromSections },
+        ...(scene ? [
+          "-",
+          { id: "sc-delete", label: "Delete Scene", danger: true, edit: true, run: () => { data.deleteScenes([scene]); select([], null); } },
+        ] as MenuEntry[] : []),
       ]);
     },
     hover(slot) {
@@ -221,17 +236,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
       launcher.launch(track, launchable(clip), when(data.quantTicks(clip.lq)));
       go(true);
     },
-    launchScene(scene) {
-      const at = when(data.quantTicks("global"));
-      let any = false;
-      for (const t of model.tracks()) {
-        const clip = data.at(t.id, scene);
-        if (clip) { launcher.launch(t.id, launchable(clip), at); any = true; }
-        else launcher.stopTrack(t.id, at); // an empty slot in a launched scene stops its track (Live)
-      }
-      select([], { track: "main", scene });
-      go(any);
-    },
+    launchScene,
     stopTrack,
     stopAll() { launcher.stopAll(when(data.quantTicks("global"))); go(false); },
     backToArrangement() { launcher.backToArrangement(transport.playing() ? transport.position() + LEAD : 0); go(false); },

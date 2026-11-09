@@ -125,7 +125,7 @@ AAF. Choose **AAF** under **Export** and press **Export**.
 - **Timecode:** with a picture track, the sequence starts at the picture's
   timecode at the song's start, so it lands on the editor's frames. Without
   one it starts at 00:00:00:00.
-- **What stays here:** plug-ins, sends and returns, Audio To routing and
+- **What stays here:** plug-ins, sends and returns, Output routing and
   Main. Each track goes dry, at its volume and pan. AAF has no track mute,
   so a muted track's clips go muted.
 - Some apps can't open AAF files over 2 GB. Togeda says so when a file is

@@ -43,12 +43,11 @@ await sleep(300);
 const rowKinds = () => page.evaluate(() => __arrange.rows().map((r) => r.kind));
 ok("a song with one tempo has no tempo track", !(await rowKinds()).includes("tempo"));
 
-// Show it from the ruler's menu.
+// Show it from View › Show Tempo Track (the ruler's menu leaves settings to the menu bar, or More in a browser).
 const cv = await page.locator("#canvas").boundingBox();
 const xOf = (tick) => page.evaluate((t) => (t - __arrange.st.scrollTick) * __arrange.st.pxPerTick, tick);
 const P = 960, BAR = 4 * P;
-await page.mouse.click(cv.x + (await xOf(2 * BAR)), cv.y + 8, { button: "right" });
-await page.getByRole("menuitem", { name: "Show Tempo Track" }).click();
+await page.evaluate(() => __arrange.command("tempo-track"));
 await sleep(200);
 ok("Show Tempo Track adds the row under the ruler", (await rowKinds())[0] === "tempo");
 ok("its header shows the tempo and signature at the playhead", /120 BPM · 4\/4/.test(await page.locator("[data-tempo-here]").innerText()));

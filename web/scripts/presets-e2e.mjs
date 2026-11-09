@@ -180,12 +180,12 @@ await page.dragAndDrop(`.th[data-track="${ids.Bass}"] [data-insert="${bassRack}"
 ok("a rack moves to another track's inserts", await until((a) => __arrange.model.track(a.keys).racks.length === 1 && __arrange.model.track(a.bass).racks.length === 0, { keys: ids.Keys, bass: ids.Bass }));
 ok("keeping its preset", (await racks(ids.Keys))[0]?.preset === "Drum Bus", JSON.stringify(await racks(ids.Keys)));
 
-// The inserts' right-click menu: Load Preset and Save as New Preset.
+// The inserts' right-click menu: Load Preset and Save Preset (the card's words).
 const keysRack = `rack:${(await racks(ids.Keys))[0].id}`;
 await page.click(`.th[data-track="${ids.Keys}"] [data-insert="${keysRack}"]`, { button: "right" });
 await page.waitForSelector("[data-menu]");
 const im = await menuItems();
-ok("inserts offer Load Preset and Save as New Preset", im.includes("Load Preset") && im.includes("Save as New Preset…"), JSON.stringify(im));
+ok("inserts offer Load Preset and Save Preset", im.includes("Load Preset") && im.includes("Save Preset…"), JSON.stringify(im));
 await page.keyboard.press("Escape");
 
 // Collaborators hear it without the owner's presets: the project holds the settings.

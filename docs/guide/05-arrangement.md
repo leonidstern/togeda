@@ -195,7 +195,7 @@ A clip has two zones, as in Live:
   trimmed until **Unlock Clip**, and a note says so if you try. A locked clip
   says **Locked** before its name. The lock is for everyone in the project;
   an **Option**-drag still copies a locked clip.
-- **Normalize…** (right-click menu) sets clip gain so each selected clip
+- **Normalize…** (right-click menu, under **Process**) sets clip gain so each selected clip
   peaks at the level you type (−1 dBFS to start with), or so the loudest of
   them does and the others keep their balance. The audio file doesn't change.
 - **Quantize Clip Starts to Grid** moves the selected clips' starts to the
@@ -361,7 +361,7 @@ the second clip's start and just after the first clip's end, so it reaches
 only as far as those clips have more audio. Between two different sounds it
 is equal power. At a cut in one recording, where both sides are the same
 sound, it is equal gain, so the level stays even. To extend it past the edit,
-drag the square at the top of the second clip. **Remove Crossfades** in the
+drag the square at the top of the second clip. **Fades › Delete Fades** in the
 right-click menu (**Cmd+Option+Delete**) takes the crossfades off the
 selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.
@@ -458,7 +458,7 @@ even out a part before any plug-in, for example a loud word in a vocal.
   the line. The level goes straight from one point to the next, and holds the
   first and last points' levels before and after them.
 - **Double-click** a point, or **Option**-click it, to remove it. Right-click
-  for **Add Gain Point** and **Remove All Gain Points**.
+  for **Add Gain Point** and **Clear Gain Points**.
 - **Control+Shift+↑** and **Control+Shift+↓** (Windows: **Ctrl+Shift+↑** and
   **↓**) raise or lower the selected clips' gain by 1 dB, as in Pro Tools.
 
@@ -477,7 +477,7 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
   copy right under the track, named like "Bass.dup1", as Pro Tools does. The
   copy has the track's clips, takes, Session View clips, plug-ins with their
-  settings, racks, sends, Audio From and To, automation, volume, pan and
+  settings, racks, sends, Input and Output, automation, volume, pan and
   color. **Cmd+D** with a track selected and no clips or time selected
   duplicates the track too, as in Live.
 - On the right of each header: the track number turns the track on and off
@@ -487,9 +487,9 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   level meter.
 - **Option+=** and **Option+-** make all tracks taller or shorter. Drag a
   header's bottom edge for one track, or **Option+Shift**-drag it to resize
-  every selected track. **Cmd+Option+=** and **Cmd+Option+-**, or **Height**
-  in the header's menu (Taller, Shorter, Standard, Fit in Window), change the
-  selected tracks.
+  every selected track. **Cmd+Option+=** and **Cmd+Option+-**, or **View** ›
+  **Track Height** (Taller, Shorter, Standard, Fit Track in Window; in a
+  browser, the toolbar's **More** › **View**), change the selected tracks.
 - **Option**-click a track's number or **S** to mute or solo every track.
   **Cmd**-click **S** makes a track **Solo Safe** (also in the header's
   menu): soloing other tracks never mutes it, handy for a reverb return or a
@@ -566,9 +566,11 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 
 ![An insert with its latency](images/insert-latency.png)
 - Click a name to see that plug-in in **Track View**; double-click it to open
-  its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
-  **Swap…**, **Show in Track View**, **Load Preset**, **Save as New Preset…**
-  and **Delete** (see [Presets](08-mixing.md#presets)).
+  its **Plug-in Window**. Right-click for the same menu as the plug-in's
+  **···** in Track View: **Show Plug-in Window**, **Turn Off**, **Swap…**,
+  **Show in Track View**, **Load Preset**, **Save Preset…**, **Fold**,
+  **Move Left** and **Right**, **Group Plug-ins** and **Delete** (see
+  [Presets](08-mixing.md#presets)).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
   on/off (it needs Togeda Bridge, which lists your plug-ins).
 - Drag an insert up or down to reorder it, or onto another track's header to

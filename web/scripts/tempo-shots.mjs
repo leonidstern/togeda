@@ -33,7 +33,9 @@ const head = page.locator(`[data-timebase]`).first();
 await head.click({ button: "right" });
 await page.getByRole("menuitem", { name: "Timebase" }).hover();
 await page.waitForTimeout(600);
-await page.screenshot({ path: `${OUT}timebase.png`, clip: { x: 0, y: 0, width: 1000, height: 560 } });
+// As tall as the menu and its Timebase submenu reach (the track menu grew with Output and Show in Track View).
+const reach = await page.evaluate(() => Math.max(560, ...[...document.querySelectorAll("[role=menu]")].map((m) => Math.ceil(m.getBoundingClientRect().bottom) + 12)));
+await page.screenshot({ path: `${OUT}timebase.png`, clip: { x: 0, y: 0, width: 1000, height: Math.min(860, reach) } });
 await page.keyboard.press("Escape");
 await page.keyboard.press("Escape");
 console.log("saved", `${OUT}timebase.png`);

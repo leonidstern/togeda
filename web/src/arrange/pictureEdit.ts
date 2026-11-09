@@ -17,7 +17,6 @@ import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nomin
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, PictureTrack, type Overlay } from "./video";
 import { compareCuts, findFlash, unchanged, type Comparison } from "./conform";
-import { keyLabel } from "./keys";
 import { C } from "../palette";
 
 export type PictureDeps = {
@@ -39,6 +38,12 @@ export type PictureDeps = {
   importPops: (file: File, ticks: number[], name: string, markers: { tick: number; name: string }[]) => Promise<string | null>;
   /** Imports a guide track's file at `tick` as a new track first in the song; returns the track, or null. */
   importGuide: (file: File, tick: number) => Promise<string | null>;
+  /** A comment at the frame shown (the picture window's Add Comment Here), and whether this person may comment. */
+  commentHere: () => void; canComment: () => boolean;
+  /** A command's key in the chosen key set, as menus write it. */
+  keyOf: (id: string) => string | undefined;
+  /** In the Togeda window on a Mac: its web view can't pop the picture out or keep it on top (no window.open there). */
+  inApp: boolean;
 };
 
 /** Pixels within which an edit lands on a picture cut. */
@@ -253,9 +258,9 @@ export function createPictureEdit(d: PictureDeps) {
   function versionItems(): MenuEntry[] {
     const ro = !d.canEdit();
     return [
-      ...versions().map((x) => ({ id: `pic-cut-${x.id}`, label: `${x.label} · ${x.name}`, checked: x.playing, disabled: ro, run: () => useVersion(x.id) })),
+      ...versions().map((x) => ({ id: `pic-cut-${x.id}`, label: `${x.label} · ${x.name}`, checked: x.playing, disabled: ro, edit: true, run: () => useVersion(x.id) })),
       "-",
-      { id: "pic-cut-new", label: "Add New Cut…", disabled: ro, run: () => void replace(), gesture: true },
+      { id: "pic-cut-new", label: "Add New Cut…", disabled: ro, edit: true, run: () => void replace(), gesture: true },
     ];
   }
   /** Lock: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked, for everyone. */
@@ -425,18 +430,19 @@ export function createPictureEdit(d: PictureDeps) {
     ];
     const timecode: MenuEntry[] = [
       { id: "pic-settc", label: "Set Picture Timecode…", disabled: ro || lock, run: () => void setTimecode() },
-      { id: "pic-lock", label: lock ? "Unlock Picture" : "Lock Picture", disabled: ro, run: () => toggleLock() },
+      { id: "pic-lock", label: "Lock Picture", checked: lock, disabled: ro, edit: true, run: () => toggleLock() },
     ];
     const sections: MenuEntry = { id: "pic-sections", label: d.range() ? "Sections from Cut Marks in Selection" : "Sections from Cut Marks", disabled: ro || !model.videoCuts().length, run: () => void sectionsFromCuts() };
     const rest: MenuEntry[] = [
-      { id: "pic-cuts", label: `Cut (${versions().find((x) => x.playing)?.label ?? ""})`, items: versionItems() },
-      { id: "pic-compare", label: comparing ? `Comparing with ${comparing}…` : "Compare with Earlier Cut and Conform…", disabled: ro || versions().length < 2 || !!comparing, run: () => void compare() },
+      cutMenu(),
+      // While a comparison runs the item waits (the info bar says what it compares); it isn't a status line.
+      { id: "pic-compare", label: "Compare with Earlier Cut and Conform…", disabled: ro || versions().length < 2 || !!comparing, edit: true, run: () => void compare() },
       { id: "pic-pops", label: "Add Head and Tail Pops…", disabled: ro || !!model.videoPops(), run: () => void addPops() },
       { id: "pic-pop-check", label: "Check 2-Pop Sync", disabled: !model.videoPops(), run: () => void checkPops() },
       { id: "pic-guide", label: "Add Guide Audio from Video", disabled: ro || !!model.videoGuide() || pic.source !== "original" || pic.guiding !== null, run: () => void addGuide() },
       model.videoCopy()
         ? { id: "pic-stop-share", label: "Stop Sharing the Picture…", disabled: ro, run: () => void stopSharing() }
-        : { id: "pic-share", label: pic.sharing ? "Sharing the Picture…" : "Share Picture Copy…", disabled: ro || !pic.canShare() || !!pic.sharing, run: () => openShare() },
+        : { id: "pic-share", label: "Share Picture Copy…", disabled: ro || !pic.canShare() || !!pic.sharing, run: () => openShare() },
       pic.source === "original" ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro || lock, run: () => void replace(), gesture: true }
         : { id: "pic-link", label: pic.source === "copy" ? "Link Your Original…" : "Link Video…", run: () => void link(), gesture: true },
       { id: "pic-unlink", label: "Unlink on This Computer", disabled: pic.source !== "original", run: () => void pic.unlink() },
@@ -444,25 +450,32 @@ export function createPictureEdit(d: PictureDeps) {
     ];
     return { place, timecode, sections, rest };
   }
-  /** The picture track's right-click menu: the window, the setup, going to cut marks. */
+  /** Picture Cut ▸: the cuts (the one playing checked), adding a new one, comparing. "Picture Cut", so it isn't read as the clipboard's Cut. */
+  function cutMenu(): MenuEntry {
+    return { id: "pic-cuts", label: "Picture Cut", items: versionItems() };
+  }
+  /**
+   * The picture track's right-click menu: what's used while working (the window, cut marks, the cut, spotting,
+   * the lock, sharing), then Delete. The one-time setup (timecode, offset, frame rate, pops, guide audio,
+   * linking) is in File › Picture ▸ (the Mac's menu bar; More in a browser).
+   */
   function menu(): MenuEntry[] {
     if (!model.video()) return [];
     const shown = pic.mode !== "hidden";
     const p = setupParts();
+    const by = (id: string) => [...p.place, ...p.timecode, ...p.rest].find((e) => e !== "-" && e.id === id)!;
     return [
-      { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: keyLabel("Alt+V"), run: () => toggleWindow() },
+      { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: d.keyOf("picture-window"), run: () => toggleWindow() },
       { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
-      { id: "pic-winmenu", label: "Picture Window", items: windowItems() },
       "-",
-      ...p.place,
-      { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
-      ...p.timecode,
+      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: d.keyOf("cut-next"), run: () => goToCut(1) },
+      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: d.keyOf("cut-prev"), run: () => goToCut(-1) },
       "-",
-      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: keyLabel("Alt+Shift+."), run: () => goToCut(1) },
-      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: keyLabel("Alt+Shift+,"), run: () => goToCut(-1) },
-      p.sections,
+      cutMenu(), by("pic-compare"), by("pic-spot"), by("pic-lock"),
       "-",
-      ...p.rest,
+      by(model.videoCopy() ? "pic-stop-share" : "pic-share"),
+      "-",
+      by("pic-remove"),
     ];
   }
   /** File › Picture in the Mac's menu bar: the setup only (the window is in Window, going to cut marks in Transport). */
@@ -522,13 +535,12 @@ export function createPictureEdit(d: PictureDeps) {
     }
     if (await pic.popOut({ screen: other })) d.toast(`The picture is on ${other.label}. Double-click it there (or press F) for full screen.`);
   }
+  /** How the timecode overlay looks; on or off is its own item beside this (Timecode Overlay ✓). */
   function overlayItems(): MenuEntry[] {
     const o = pic.overlay, set = (x: Partial<Overlay>) => pic.setOverlay(x);
     const sizes = [["small", "Small"], ["medium", "Medium"], ["large", "Large"]] as const;
     const boxes = [[0, "No Box"], [35, "Light Box"], [65, "Dark Box"], [100, "Black Box"]] as const;
     return [
-      { id: "ov-on", label: "Show Timecode Overlay", checked: o.on, run: () => set({ on: !o.on }) },
-      "-",
       { id: "ov-top", label: "At the Top", checked: o.top, run: () => set({ top: true, on: true }) },
       { id: "ov-bottom", label: "At the Bottom", checked: !o.top, run: () => set({ top: false, on: true }) },
       "-",
@@ -539,7 +551,7 @@ export function createPictureEdit(d: PictureDeps) {
       { id: "ov-bars", label: "Song Position Under It", checked: o.bars, run: () => set({ bars: !o.bars, on: true }) },
     ];
   }
-  /** The picture window's menu (right-click the picture), also under Picture Window in the track's menu. */
+  /** The picture window's menu (right-click the picture, or its Window ▾): size, a comment at this frame, the overlay, where it sits. */
   function windowItems(): MenuEntry[] {
     const v = model.video();
     if (!v) return [];
@@ -552,14 +564,23 @@ export function createPictureEdit(d: PictureDeps) {
     const top = PictureTrack.canKeepOnTop();
     return [
       size(0.25, "Quarter Size"), size(0.5, "Half Size"), size(1, "Actual Size"), size(2, "Double Size"),
-      { id: "pic-full", label: "Full Screen", disabled: !linked, run: () => fullScreen(), gesture: true },
+      { id: "pic-full", label: "Enter Full Screen", disabled: !linked, run: () => fullScreen(), gesture: true },
       "-",
-      { id: "pic-pop", label: "Pop Out to Its Own Window", disabled: !linked, run: () => { void pic.popOut(); }, gesture: true },
-      { id: "pic-pop-screen", label: "Pop Out to Another Display", disabled: !linked || !("getScreenDetails" in window), run: () => void popToScreen(), gesture: true },
-      { id: "pic-top", label: top ? "Keep on Top of Other Apps" : "Keep on Top (Chrome and Edge)", checked: pic.onTop, disabled: !linked || !top,
-        run: () => { if (pic.onTop) pic.setMode("float"); else void pic.popOut({ top: true }); }, gesture: true },
+      { id: "pic-comment", label: "Add Comment Here", disabled: !d.canComment(), run: () => d.commentHere() },
       "-",
-      { id: "pic-overlay", label: "Timecode Overlay", items: overlayItems() },
+      { id: "ov-on", label: "Timecode Overlay", checked: pic.overlay.on, run: () => pic.setOverlay({ on: !pic.overlay.on }) },
+      { id: "pic-overlay", label: "Overlay Style", items: overlayItems() },
+      "-",
+      { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
+      { id: "pic-hide", label: "Hide Picture Window", run: () => pic.setMode("hidden") },
+      // A browser only: the Mac app's web view has no other windows to put the picture in.
+      ...(d.inApp ? [] : [
+        "-" as const,
+        { id: "pic-pop", label: "Pop Out to Its Own Window", disabled: !linked, run: () => { void pic.popOut(); }, gesture: true },
+        { id: "pic-pop-screen", label: "Pop Out to Another Display", disabled: !linked || !("getScreenDetails" in window), run: () => void popToScreen(), gesture: true },
+        { id: "pic-top", label: top ? "Keep on Top of Other Apps" : "Keep on Top (Chrome and Edge)", checked: pic.onTop, disabled: !linked || !top,
+          run: () => { if (pic.onTop) pic.setMode("float"); else void pic.popOut({ top: true }); }, gesture: true },
+      ]),
     ];
   }
 

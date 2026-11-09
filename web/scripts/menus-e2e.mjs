@@ -57,6 +57,11 @@ await page.click("#demo");
 ok("demo song loads", await until(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, 15000));
 await watch();
 
+// 0. Every right-click menu of the song keeps the menu rules (../src/arrange/menuRules.ts) and stays short.
+const rules = await page.evaluate(() => __arrange.menus());
+ok("every right-click menu keeps the rules: keys from the key set, one label per id", rules.problems.length === 0, rules.problems.join(" | "));
+ok("each is short enough to scan (18 items at most)", Object.values(rules.counts).every((n) => n <= 18), JSON.stringify(rules.counts));
+
 // 1. A section in the list: switches to it and opens its menu.
 await rightClick(page.locator("[data-section=recordings]"));
 let items = await menuItems();

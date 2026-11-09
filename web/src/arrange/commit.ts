@@ -20,7 +20,7 @@ const TAIL = 6 * RATE;
 export function commitProblem(model: Model, t: Track, bridge: BridgeClient): string | null {
   if (t.kind !== "audio") return "Only audio tracks can be committed.";
   if (!chains(model).some((x) => x.id === t.id)) return `${t.name} has no plug-ins on, so there is nothing to commit.`;
-  if (model.sourcesOf(t.id).length) return `Other tracks play into ${t.name}. Commit those first, or change their Audio To.`;
+  if (model.sourcesOf(t.id).length) return `Other tracks play into ${t.name}. Commit those first, or change their Output.`;
   if (!model.clips().some((c) => c.span.t === t.id)) return `${t.name} has no clips to commit.`;
   if (bridge.state !== "ready") return `Connect ${BRIDGE} to commit: it runs the plug-ins.`;
   return null;

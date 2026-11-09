@@ -12,6 +12,8 @@
 #
 #   web/scripts/local-tests.sh                 everything, about 15 to 20 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
+#   E2E_ONLY="menus-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
+#   E2E_SHOTS=/tmp/shots ...                   their screenshots there (guide images)
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
 #   web/scripts/local-tests.sh --app           only the Togeda window tests (Mac: a local build of the app,
 #                                              on its own ports beside your own Togeda; part of --e2e too)
@@ -282,10 +284,13 @@ E2E_RESULTS=()
 E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
+  # E2E_ONLY="menus-e2e presets-e2e": only the browser tests named (a change that touches a few).
+  if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
   local t=$(date +%s)
   # In a process group of its own: what a test leaves behind (wrangler's
   # workerd outlives pnpm) is stopped with it, so the next test gets the port.
-  set -m; env "$@" node "scripts/$name.mjs" "$APP" >"$OUT/e2e/$name.log" 2>&1 & local pid=$!; set +m
+  # E2E_SHOTS=<dir>: the tests that take a screenshots folder write theirs there (guide images to re-shoot).
+  set -m; env "$@" node "scripts/$name.mjs" "$APP" ${E2E_SHOTS:+"$E2E_SHOTS"} >"$OUT/e2e/$name.log" 2>&1 & local pid=$!; set +m
   TEST_PID=$pid
   if wait "$pid"; then r=Pass; else r=Fail; fi
   kill -- "-$pid" 2>/dev/null || true

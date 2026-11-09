@@ -184,6 +184,9 @@ jobs:
       - name: Redo keeps a track's id
         run: node scripts/undo-test.mjs
         working-directory: web
+      - name: Menus keep their rules (keys from the key set, no choice-naming labels)
+        run: node scripts/menu-rules-test.mjs
+        working-directory: web
       - name: Project Audio files and folders merge
         run: node scripts/folders-test.mjs
         working-directory: web

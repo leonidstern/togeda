@@ -2,7 +2,7 @@
 // (product-ux.md sections 3, 10 and 11). State and actions: ../collab.ts.
 
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator } from "react-aria-components";
+import { Button } from "react-aria-components";
 import { ago, homeUrl, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
@@ -15,6 +15,7 @@ import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
+import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
 import { newerUrl } from "../../review/data";
@@ -166,23 +167,17 @@ function Comments({ c }: { c: Collab }) {
             onPress={() => c.setSearch("")}><Icon name="clear" /></Button>}
         </label>
         }>
-        <MenuTrigger>
+        <ButtonMenu label="More for comments" placement="bottom end" className="w-[350px]" items={[
+          { id: "next", label: "Go to Next Comment", keys: keyLabel(COMMENT_NEXT), data: { "comments-next": "" }, run: () => c.stepThread(1) },
+          { id: "prev", label: "Go to Previous Comment", keys: keyLabel(COMMENT_PREV), data: { "comments-prev": "" }, run: () => c.stepThread(-1) },
+          { id: "read", label: `Mark All Read${unread ? ` (${unread} New)` : ""}`, disabled: !unread, data: { "mark-read": "" }, run: () => c.markAllRead() },
+          "-",
+          { id: "export", label: list.length === 1 ? "Export the Comment Shown" : `Export the ${list.length} Comments Shown`, header: true, run: () => {} },
+          { id: "midi", label: "As Markers for Pro Tools, Cubase or Logic (.mid)", disabled: !list.length, data: { export: "midi" }, run: () => c.exportComments("midi") },
+          { id: "csv", label: "As a Spreadsheet (.csv)", disabled: !list.length, data: { export: "csv" }, run: () => c.exportComments("csv") },
+        ]}>
           <Tool dim small data-comments-more aria-label="More for comments"><Icon name="dots" /></Tool>
-          <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
-            <Menu className="outline-none" disabledKeys={[...(unread ? [] : ["read"]), ...(list.length ? [] : ["midi", "csv"])]}
-              onAction={(k) => { if (k === "read") c.markAllRead(); else if (k === "next") c.stepThread(1); else if (k === "prev") c.stepThread(-1); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
-              <MenuItem id="next" data-comments-next className={menuItem}>Go to Next Comment<span className="flex-1" /><span className="text-text2">{keyLabel(COMMENT_NEXT)}</span></MenuItem>
-              <MenuItem id="prev" data-comments-prev className={menuItem}>Go to Previous Comment<span className="flex-1" /><span className="text-text2">{keyLabel(COMMENT_PREV)}</span></MenuItem>
-              <MenuItem id="read" data-mark-read className={menuItem}>Mark All Read{unread ? ` (${unread} New)` : ""}</MenuItem>
-              <Separator className="my-1 border-t border-white/10" />
-              <MenuSection>
-                <Header className="px-2 pt-0.5 pb-1 text-xs text-text2">Export the {list.length === 1 ? "comment" : `${list.length} comments`} shown</Header>
-                <MenuItem id="midi" data-export="midi" className={menuItem}>As Markers for Pro Tools, Cubase or Logic (.mid)</MenuItem>
-                <MenuItem id="csv" data-export="csv" className={menuItem}>As a Spreadsheet (.csv)</MenuItem>
-              </MenuSection>
-            </Menu>
-          </Popover>
-        </MenuTrigger>
+        </ButtonMenu>
       </PanelHead>
       <CommentsTabs c={c} />
       {/* Which threads and from whom; Find sits in the header (Leo 2026-10-28). */}
@@ -550,16 +545,14 @@ function Versions({ c }: { c: Collab }) {
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
               {c.canEditProject() && (
-                <MenuTrigger>
+                <ButtonMenu label="More for this version" placement="bottom end" items={[
+                  { id: "bring", label: "Bring Back Tracks…", data: { "version-bring": v.id }, run: () => copy.bringBack(v.id) },
+                  { id: "rename", label: "Rename Version…", data: { "version-rename": v.id }, run: () => c.renameVersion(v.id) },
+                  "-",
+                  { id: "delete", label: "Delete Version…", danger: true, data: { "version-delete": v.id }, run: () => c.deleteVersion(v.id) },
+                ]}>
                   <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Bring back tracks from this version, rename it or delete it"><Icon name="dots" /></Tool>
-                  <Popover placement="bottom end" className={menuPop}>
-                    <Menu className="outline-none" onAction={(k) => { if (k === "bring") copy.bringBack(v.id); else if (k === "rename") c.renameVersion(v.id); else if (k === "delete") c.deleteVersion(v.id); }}>
-                      <MenuItem id="bring" data-version-bring={v.id} className={menuItem}>Bring Back Tracks…</MenuItem>
-                      <MenuItem id="rename" data-version-rename={v.id} className={menuItem}>Rename…</MenuItem>
-                      <MenuItem id="delete" data-version-delete={v.id} className={menuItem}>Delete Version…</MenuItem>
-                    </Menu>
-                  </Popover>
-                </MenuTrigger>
+                </ButtonMenu>
               )}
             </div>}
           </div>

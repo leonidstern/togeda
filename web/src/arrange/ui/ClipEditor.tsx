@@ -638,12 +638,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       gi >= 0
         ? { id: "gain-delete", label: "Delete Gain Point", run: () => removeGainPt(gi) }
         : { id: "gain-add", label: "Add Gain Point", disabled: !inside, run: () => addGainPt(px) },
-      { id: "gain-clear", label: "Remove All Gain Points", disabled: !clip.gp.length, run: () => model.setClip(clip.id, { gp: [] }) },
+      { id: "gain-clear", label: "Clear Gain Points", disabled: !clip.gp.length, run: () => model.setClip(clip.id, { gp: [] }) },
       ...(warped ? ["-" as const,
         i >= 0
           ? { id: "warp-delete", label: "Delete Warp Marker", run: () => deleteMarker(i) }
           : { id: "warp-add", label: "Add Warp Marker", run: () => addMarker(t) },
-        { id: "warp-straighten", label: "Remove All Warp Markers", disabled: !clip.wm.length,
+        { id: "warp-straighten", label: "Clear Warp Markers", disabled: !clip.wm.length,
           run: () => model.setWarpMarkers(clip.id, [], audio?.frames) },
         { id: "warp-auto", label: "Auto-Warp", run: () => app.act.autoWarp(clip.id) }] : []),
     ]);

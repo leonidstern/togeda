@@ -35,7 +35,9 @@ follow, add one line here in the same PR.
 - Mac notation in docs and UI: Cmd, Option (not Alt), Shift, Control.
 - Pro Tools wording first when naming editing features (Render with
   Plug-in…, Clip FX, Delete Time, Commit Track), Live wording for Session
-  View and racks.
+  View and racks. A track's routing is **Output** and **Input** (Pro Tools'
+  words, Leo 2026-11-08 "output input"), not Live's Audio To / Audio From,
+  in every menu, the strips and the guide.
 - The repo is GitHub `LeonidStern/togeda` (renamed from `browser-daw`; the
   old name redirects).
 
