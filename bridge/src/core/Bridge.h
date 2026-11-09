@@ -229,10 +229,14 @@ private:
     std::string nativeProject_;    // whose song folder it plays from
     std::set<std::string> nativeMissing_;  // said once
     bool nativePlayed_ = false;            // the last state sent said it played
+    int nativeOutVersion_ = 0;             // the output's info last sent
+    long nativeOver_ = 0;                  // the output's overloads, and the engine's late plug-in blocks, last seen
+    int nativeLate_ = 0;
     bool handleNative(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     std::map<std::string, int> nativeLinks_;  // track id -> engine link, as the page last said
     void wireNative(const Session& s);
     void nativeOff();
+    nlohmann::json nativeOutJson() const;
     void flushNative();
 
     // MIDI (Midi.h). Ports are open while a paired page wants them; input

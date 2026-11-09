@@ -105,6 +105,15 @@ try {
   app.send({ t: "nativeOn", project: "p1" });
   const on = await app.msg("native");
   ok(on.on === true && on.rate === 48000, "Native turns on at 48 kHz");
+  ok(on.out?.buffer === 256 && on.out.min > 0 && on.out.max >= 2048, "its output starts at a 256-sample buffer, and says the range", JSON.stringify(on.out));
+  // Buffer Size (Leo 2026-11-09): asked while on, the output changes and says so; what it can't do is clamped.
+  app.send({ t: "nativeBuffer", frames: 128 });
+  const b128 = await app.msg("nativeOut");
+  app.send({ t: "nativeBuffer", frames: 1 << 20 });
+  const bBig = await app.msg("nativeOut");
+  ok(b128.out.buffer === 128 && bBig.out.buffer === bBig.out.max, "Buffer Size changes it, within what the output allows", `${b128.out.buffer}, ${bBig.out.buffer}`);
+  app.send({ t: "nativeBuffer", frames: 512 });
+  await app.msg("nativeOut");
 
   const absent = "f".repeat(64);
   app.send({ t: "nativeSong", snap: snapshot([[0, 0, 96000], [1, 96000, 48000]]).toString("base64"), sources: [[0, sum], [1, absent]] });

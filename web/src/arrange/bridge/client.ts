@@ -16,7 +16,7 @@ import type { DawArrange } from "../engine";
 import { fxState, loadFxState } from "../fxstates";
 import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
-import type { BridgeMessage } from "./messages";
+import type { BridgeMessage, NativeOutInfo } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
 
@@ -431,6 +431,7 @@ export class BridgeClient {
         return this.onMidiSent(msg.d);
       case "native":
         this.nativeOnNow = msg.on;
+        this.nativeOutInfo = msg.on ? msg.out ?? null : null;
         this.nativeWait?.(msg.on);
         this.nativeWait = null;
         return this.onChange();
@@ -440,7 +441,15 @@ export class BridgeClient {
         this.nativeMain = msg.peaks.length - 1;
         if (msg.loud) this.nativeLoud = msg.loud.map((v) => v ?? -Infinity);
         if (msg.missing.length) this.onNativeMissing(msg.missing);
+        if (msg.drops) {
+          this.nativeDrops.over += msg.drops.over;
+          this.nativeDrops.plugins += msg.drops.plugins;
+          this.nativeDrops.disk += msg.drops.disk;
+        }
         return;
+      case "nativeOut":
+        this.nativeOutInfo = msg.out;
+        return this.onChange();
       case "opensWaiting":
         this.onOpensWaiting();
         return;
@@ -581,18 +590,26 @@ export class BridgeClient {
   nativeLoud: number[] = [-Infinity, -Infinity, -Infinity, -Infinity];
   /** Files the song uses that aren't in its folder (each said once). */
   onNativeMissing: (hashes: string[]) => void = () => {};
+  /** The Mac output's Buffer Size, range, rate, latency and name; null with an app too old to say. */
+  nativeOutInfo: NativeOutInfo | null = null;
+  /** Dropouts the app heard since the page last took them (takeNativeDrops). */
+  private nativeDrops = { over: 0, plugins: 0, disk: 0 };
+  takeNativeDrops() { const d = this.nativeDrops; this.nativeDrops = { over: 0, plugins: 0, disk: 0 }; return d; }
+  /** Buffer Size (Leo 2026-11-09): frames per cycle at the Mac's output; the app answers with nativeOut. */
+  nativeBuffer(frames: number) { this.send({ t: "nativeBuffer", frames }); }
   onNativeError: (text: string) => void = () => {};
   private nativeWait: ((on: boolean) => void) | null = null;
   /** Turns the app's engine on for this song; false when it couldn't (the message says why). */
-  nativeOn(project: string): Promise<boolean> {
+  nativeOn(project: string, buffer: number): Promise<boolean> {
     return new Promise((ok) => {
       const timer = setTimeout(() => { this.nativeWait = null; ok(false); }, 5000);
       this.nativeWait = (on) => { clearTimeout(timer); ok(on); };
-      this.send({ t: "nativeOn", project });
+      this.send({ t: "nativeOn", project, buffer });
     });
   }
   nativeOff() {
     this.nativeOnNow = false;
+    this.nativeOutInfo = null;
     this.send({ t: "nativeOff" });
   }
   songClose() { this.send({ t: "songClose" }); }
