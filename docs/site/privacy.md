@@ -3,7 +3,7 @@
 Last updated 31 October 2026
 
 This policy covers the Togeda studio at https://studio.togeda.app, this site
-(https://togeda.app, including the user guide), the Togeda Bridge app for Mac
+(https://togeda.app, including the user guide), the Togeda app for Mac
 and Windows, and jams that the Session app uploads into Togeda.
 
 ## In short
@@ -64,11 +64,11 @@ recorded tracks of that jam are uploaded into the project.
 
 ### Plug-in names
 
-When Togeda Bridge loads a plug-in, Togeda sends that plug-in's name, vendor,
+When the Togeda app loads a plug-in, Togeda sends that plug-in's name, vendor,
 version, format, tags and the names of its controls, so we can draw controls
 for the most used plug-ins. It never sends who you are, your projects, audio
-or settings. Turn it off with **Share plug-in control names** in the Togeda
-Bridge settings of Track View.
+or settings. Turn it off with **Share plug-in control names** under the Togeda
+App button in Track View.
 
 ### Server logs
 
@@ -78,12 +78,12 @@ browser type) to keep Togeda secure and to fix problems.
 ### On your computer
 
 Togeda keeps some data in your browser: your sign-in session, settings such
-as panel layout and the last project you opened, the pairing with Togeda
-Bridge, and a local copy of your audio so projects open fast and keep playing
+as panel layout and the last project you opened, the pairing with the Togeda
+app, and a local copy of your audio so projects open fast and keep playing
 offline. These are not tracking cookies. Clearing your browser's site data
 for studio.togeda.app removes them.
 
-Togeda Bridge keeps its settings and plug-in scan results on your computer,
+The Togeda app keeps its settings and plug-in scan results on your computer,
 and checks for updates at https://bridge.togeda.app.
 
 ## Why we use it
@@ -108,7 +108,7 @@ We use these companies to run Togeda. They process data only on our behalf.
 |---|---|---|
 | Supabase | Sign-in and the database | EU |
 | Railway | Servers for sync and the API | EU |
-| Cloudflare | Hosting togeda.app and the studio, file storage, Togeda Bridge downloads and updates | Files stored in Western Europe; served worldwide |
+| Cloudflare | Hosting togeda.app and the studio, file storage, Togeda app downloads and updates | Files stored in Western Europe; served worldwide |
 | Google | Sign in with Google; the Inter font on devices that have neither SF Pro nor Inter | USA |
 
 Cloudflare and Google are US companies. Transfers to them rely on the EU-US
@@ -151,7 +151,7 @@ Togeda is not meant for children under 16.
 
 All traffic is encrypted (HTTPS and secure WebSockets). Files are only handed
 out to signed-in members and valid share links. Share links and app codes are
-stored only as fingerprints. Togeda Bridge accepts connections only from the
+stored only as fingerprints. The Togeda app accepts connections only from the
 Togeda studio and only after you pair it.
 
 ## Changes

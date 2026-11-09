@@ -43,13 +43,13 @@ std::set<std::string> stringSet(const json& cache, const char* key) {
 }
 }  // namespace
 
-// The app's helper when there is one (macOS: Contents/Helpers/Togeda Bridge
+// The app's helper when there is one (macOS: Contents/Helpers/Togeda
 // Helper.app, never in the Dock; mac/Helper.cpp), otherwise this executable.
 std::string helperPath() {
     const std::string self = selfPath();
 #ifdef __APPLE__
-    const fs::path helper = fs::path(self).parent_path().parent_path() / "Helpers" / "Togeda Bridge Helper.app" /
-                            "Contents" / "MacOS" / "Togeda Bridge Helper";
+    const fs::path helper = fs::path(self).parent_path().parent_path() / "Helpers" / "Togeda Helper.app" /
+                            "Contents" / "MacOS" / "Togeda Helper";
     if (std::error_code ec; fs::exists(helper, ec)) return helper.string();
 #endif
     return self;

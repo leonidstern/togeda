@@ -1,6 +1,10 @@
-# Building Togeda Bridge
+# Building the Togeda app (bridge/)
 
-`bridge/` is the desktop helper that hosts plug-ins for the browser. The
+`bridge/` is the desktop app, called just **Togeda** on Mac and Windows (Leo
+2026-11-09, "rename app to just Togeda, without bridge"; it was Togeda Bridge).
+"Bridge" stays the code's name for the part that hosts plug-ins for the
+browser: the folder, class names, `togeda-bridge://`, bridge.togeda.app, the
+Windows registry key and data folder `Togeda Bridge` (so settings carry over). The
 browser talks to it over a WebSocket on `127.0.0.1:47800` (`wss` and `ws`;
 Safari needs `wss`). A browser pairs once with a six-digit code and then
 authenticates with an HMAC of a shared token.
@@ -33,7 +37,7 @@ skipped until Rescan (`Host::retrySkipped`), and the window lists them
 named "Hangs" and "Crashes" (`DAW_BRIDGE_SCAN_TIMEOUT_MS` shortens the wait).
 
 Offline rendering (exports, Commit) goes through `bridge.render()` in
-`web/src/arrange/bridge/client.ts`: Togeda Bridge loads its own copy of the
+`web/src/arrange/bridge/client.ts`: the app loads its own copy of the
 track's chain (track id `render:<n>:<track>`) and the page streams blocks
 through it on the live protocol, as fast as the plug-ins go, with the
 chain's latency taken out. Live playback keeps its own chain.
@@ -78,8 +82,8 @@ Bridge).
   non-activating notice "<browser> wants to use Togeda's plug-ins" (the
   browser from the WebSocket's User-Agent, `browserOf`); Show Code opens the
   pairing window ("Pair a Browser"), as does Settings › Browsers.
-- Mac wording: messages say "the Togeda app" (`kApp` in Bridge.cpp, `app` in
-  Panel.cpp by `PanelInput::mac`); Windows keeps "Togeda Bridge". Inside the
+- Wording: messages say "the Togeda app" (`kApp` in Bridge.cpp, `app` in
+  Panel.cpp), on Windows too. Inside the
   window the page calls it "Plug-ins" (web/src/arrange/bridge/name.ts).
 - Snapshots: `DAW_BRIDGE_SNAPSHOT_STATE` takes `settings`,
   `settings-plugins|midi|browsers|places` and `notice` too;
@@ -310,7 +314,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
 
 - Every page the window loads carries the build's Content-Security-Policy:
   `web/vite.config.ts` writes `app-csp.txt` into each web build with only
-  that build's services (api, relay, media, Supabase) plus Togeda Bridge on
+  that build's services (api, relay, media, Supabase) plus the Togeda app on
   the loopback, `'wasm-unsafe-eval'` and `blob:` for the engine's Wasm,
   workers and worklets; `AppServer` reads it from the folder it serves
   (bundled or downloaded) and sends it. A build without the file sends none.
@@ -477,7 +481,10 @@ CLAP). On `main` the macOS and Windows jobs also run, and the publish job:
   and published with the update feeds to the Pages site
   https://bridge.togeda.app (`appcast.xml` for Sparkle on the Mac,
   `windows.json` for the Windows updater). The latest builds are always at
-  `/Togeda-Bridge-macos.zip` and `/Togeda-Bridge-windows.zip`; the version is
+  `/Togeda-macos.zip` (Togeda.app) and `/Togeda-windows.zip` (Togeda.exe); the
+  old `/Togeda-Bridge-macos.zip` and `/Togeda-Bridge-windows.zip` redirect
+  there. An installed "Togeda Bridge.exe" keeps its file name when it updates;
+  Sparkle renames an installed "Togeda Bridge.app" to Togeda.app. The version is
   `0.1.<run number>`. bridge.togeda.app is a custom domain on the Pages project
   `togeda-bridge`; its old address https://togeda-bridge.pages.dev keeps
   serving the same files, because builds made before the switch (2026-10-28) check there.

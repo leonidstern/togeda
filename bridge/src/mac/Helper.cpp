@@ -1,6 +1,6 @@
-// "Togeda Bridge Helper.app" (macOS): the plug-in scan helper (Scan.h), in the
+// "Togeda Helper.app" (macOS): the plug-in scan helper (Scan.h), in the
 // app's Contents/Helpers. Run as the app's own executable, every helper was
-// another "Togeda Bridge" in the Dock during a scan, and a plain tool inside
+// another app in the Dock during a scan, and a plain tool inside
 // the bundle still showed as "Running in Background" (Leo, 2026-10-27). As
 // its own app marked LSBackgroundOnly (HelperInfo.plist.in), it gets none,
 // even when a plug-in starts AppKit while it is read.

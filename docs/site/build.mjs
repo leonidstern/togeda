@@ -303,7 +303,8 @@ pages.forEach((p, n) => {
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
 const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
 writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, onPage(privacy.body, "/privacy"), head({ ...privacy, slug: "/privacy" }, `${privacy.title} · Togeda`, join(here, "privacy.md"))));
-writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
+// The app chapter was "Togeda Bridge" until Leo 2026-11-09 ("rename app to just Togeda"): old links and apps land on it.
+writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n/docs/togeda-bridge /docs/togeda-app 301\n");
 const day = (file) => gitDate(file).slice(0, 10);
 const urls = [...pages.map((p) => [pageUrl(p.slug), day(join(guide, p.file))]), [pageUrl("/privacy"), day(join(here, "privacy.md"))]];
 writeFileSync(join(out, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>

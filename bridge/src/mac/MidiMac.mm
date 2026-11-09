@@ -45,11 +45,11 @@ public:
     void start(Callbacks cb) override {
         shared_->cb = std::move(cb);
         auto shared = shared_;
-        MIDIClientCreateWithBlock(CFSTR("Togeda Bridge"), &client_, ^(const MIDINotification* n) {
+        MIDIClientCreateWithBlock(CFSTR("Togeda"), &client_, ^(const MIDINotification* n) {
           if (n->messageID == kMIDIMsgSetupChanged && shared->cb.changed) shared->cb.changed();
         });
         if (!client_) return;
-        MIDIInputPortCreateWithBlock(client_, CFSTR("Togeda Bridge In"), &inPort_, ^(const MIDIPacketList* list, void* ref) {
+        MIDIInputPortCreateWithBlock(client_, CFSTR("Togeda In"), &inPort_, ^(const MIDIPacketList* list, void* ref) {
           auto* src = static_cast<Source*>(ref);
           const MIDIPacket* p = &list->packet[0];
           for (UInt32 i = 0; i < list->numPackets; ++i) {
@@ -59,7 +59,7 @@ public:
               p = MIDIPacketNext(p);
           }
         });
-        MIDIOutputPortCreate(client_, CFSTR("Togeda Bridge Out"), &outPort_);
+        MIDIOutputPortCreate(client_, CFSTR("Togeda Out"), &outPort_);
     }
 
     std::vector<std::string> inputs() override { return names(true).first; }

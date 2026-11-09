@@ -65,7 +65,7 @@ RealtimeThread::RealtimeThread(double rate) : rate_(rate > 0 ? rate : 48000) {
     }
     setPeriod(1024);
     if (__builtin_available(macOS 14.0, *)) {
-        os_workgroup_interval_t wg = AudioWorkIntervalCreate("Togeda Bridge chain", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
+        os_workgroup_interval_t wg = AudioWorkIntervalCreate("Togeda chain", OS_CLOCK_MACH_ABSOLUTE_TIME, nullptr);
         static_assert(sizeof(os_workgroup_join_token_s) <= sizeof(token_), "token fits");
         if (wg && os_workgroup_join(wg, reinterpret_cast<os_workgroup_join_token_t>(token_)) == 0) {
             workgroup_ = wg;

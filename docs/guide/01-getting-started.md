@@ -17,17 +17,17 @@ project.
 
 **On a Mac:**
 
-1. Download [Togeda for Mac](https://bridge.togeda.app/Togeda-Bridge-macos.zip).
+1. Download [Togeda for Mac](https://bridge.togeda.app/Togeda-macos.zip).
 2. Move **Togeda** to your Applications folder and open it.
 
 The first time, Togeda opens a project called **Demo Song**. Press Space to
 play it. After that, Togeda opens the project you had open last. Your
 plug-ins are ready to use. See [Togeda on your
-Mac](03-togeda-bridge.md#togeda-on-your-mac).
+Mac](03-togeda-app.md#togeda-on-your-mac).
 
 **In a browser, on Windows or any other computer:** open
 **https://studio.togeda.app** and sign in. See [Sign in](#sign-in). On
-Windows, [Togeda Bridge](03-togeda-bridge.md) runs your plug-ins.
+Windows, [the Togeda app](03-togeda-app.md) runs your plug-ins.
 
 ## On your computer first, online when you share
 
@@ -284,7 +284,7 @@ Studio One and other DAWs.
 - A group track comes in as a [group](08-mixing.md#group-tracks), with its
   tracks inside.
 - VST3, AU and CLAP plug-ins come across with their settings, and play
-  through Togeda Bridge.
+  through the Togeda app.
 - MIDI and the other DAW's own devices are left out. A short report lists
   what was skipped.
 

@@ -35,8 +35,8 @@ const STATUS: Record<string, string> = {
 };
 const dot = (on: boolean, warn = false) => <span className={cx("size-2 rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
-/** Togeda Bridge's state and what to do about it: the Track View header and Places. */
-// Where to get it (docs/guide/03-togeda-bridge.md): said on the page, not
+/** The Togeda app's state and what to do about it: the Track View header and Places. */
+// Where to get it (docs/guide/03-togeda-app.md): said on the page, not
 // only in the guide (I1). Never in the Togeda window: it is the app.
 const linkCls = "text-accent hover:underline whitespace-nowrap";
 function GetBridge({ short = false }: { short?: boolean }) {
@@ -45,7 +45,7 @@ function GetBridge({ short = false }: { short?: boolean }) {
 }
 
 /**
- * Togeda Bridge's state with what to do next. `quiet`: nothing here needs it
+ * The Togeda app's state with what to do next. `quiet`: nothing here needs it
  * yet (no track selected), so Connect isn't the blue button. `stacked`: a
  * narrow panel, with a line on what Bridge is.
  */
@@ -75,7 +75,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
       <span className="flex flex-col items-start gap-2 text-sm text-text2">
         {!inApp && <span className="leading-[1.4]">{isMac
           ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins for Togeda in the browser, and opens Togeda in its own window."
-          : "Togeda Bridge is a small app that runs your VST3 and CLAP plug-ins next to the browser."}</span>}
+          : "The Togeda app runs your VST3 and CLAP plug-ins for Togeda in the browser."}</span>}
         {status}{connect}<GetBridge />
       </span>
     );

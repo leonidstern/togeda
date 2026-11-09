@@ -1,6 +1,7 @@
 // Togeda for macOS (Leo 2026-11-08, one app, offline first): Togeda opens in
 // its own window (Studio.h) and the app runs the plug-ins, for that window and
-// for Togeda in browsers (Togeda Bridge inside; the name stays on Windows).
+// for Togeda in browsers. Just "Togeda" on Windows too since Leo 2026-11-09
+// ("rename app to just Togeda, without bridge").
 //
 // The Bridge redesign ("do recs" on 1-6): a normal Mac app with a Dock icon;
 // closing the window keeps it running for browsers. The menu bar icon (its
@@ -90,7 +91,7 @@ NSTextField* label(CGFloat size, NSFontWeight weight, NSColor* color, NSInteger 
     return l;
 }
 
-NSString* const kGuide = @"https://togeda.app/docs/togeda-bridge";
+NSString* const kGuide = @"https://togeda.app/docs/togeda-app";
 NSString* const kShowInMenuBar = @"ShowInMenuBar";  // Settings › General: the menu bar icon with no browser paired
 NSArray<NSString*>* const kSettingsTabs = @[ @"General", @"Plug-ins", @"MIDI", @"Browsers", @"Places" ];
 
@@ -465,7 +466,7 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification*)n {
-    // togeda-bridge://open from the page's Open Togeda Bridge button
+    // togeda-bridge://open from the page's Open Togeda App button
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:self
                                                      andSelector:@selector(openLink:withReply:)
                                                    forEventClass:kInternetEventClass
@@ -507,7 +508,7 @@ static CGFloat panelHeight(CGFloat top) {
                                                             inDomains:NSUserDomainMask].firstObject;
     BridgeOptions o;
     // its data keeps the folder of the bridge's first name, so pairings, the certificate and Places
-    // survive the rename to Togeda Bridge (2026-10-27)
+    // survive the renames to Togeda Bridge (2026-10-27) and Togeda (2026-11-08)
     o.dataDir = fs::path(support.path.UTF8String) / "DAW Bridge";
     if (const char* d = getenv("DAW_BRIDGE_DATA")) o.dataDir = d;  // snapshots: a made-up Mac's pairings and folders
     if (const char* extra = getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
@@ -1778,7 +1779,7 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
 int main(int argc, const char* argv[]) {
     @autoreleasepool {
         int rc = 0;
-        // A scan helper (Scan.h), only when the app's Togeda Bridge Helper.app
+        // A scan helper (Scan.h), only when the app's Togeda Helper.app
         // is missing: run from here, each helper shows in the Dock.
         if (runScanHelper(argc, argv, rc)) return rc;
         NSApplication* app = [NSApplication sharedApplication];

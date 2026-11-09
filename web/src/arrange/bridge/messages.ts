@@ -128,7 +128,7 @@ export function parseBridgeMessage(text: string): BridgeMessage | null {
   const kind = String((raw as { t?: unknown } | null)?.t ?? "not JSON");
   if (!warned.has(kind)) {
     warned.add(kind);
-    console.warn(`Togeda Bridge: ignored a "${kind}" message that doesn't match:`, z.prettifyError(r.error));
+    console.warn(`Togeda app: ignored a "${kind}" message that doesn't match:`, z.prettifyError(r.error));
   }
   return null;
 }

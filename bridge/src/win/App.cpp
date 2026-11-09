@@ -1,4 +1,6 @@
-// Togeda Bridge for Windows: an icon in the notification area (Leo
+// Togeda for Windows (called just Togeda since Leo 2026-11-09, no more
+// "Togeda Bridge"; registry keys, the data folder and window classes keep the
+// old name so settings carry over): an icon in the notification area (Leo
 // 2026-10-28, option B of the design review). Clicking it opens a flyout with
 // the pairing code or the connected browsers, plug-ins, MIDI and updates
 // (core/Panel.h); the same panel is the window that opens at start, when a
@@ -46,7 +48,7 @@ constexpr const wchar_t* kPanelClass = L"TogedaBridgePanel";
 constexpr const wchar_t* kFlyoutClass = L"TogedaBridgeFlyout";
 constexpr const wchar_t* kSettingsClass = L"TogedaBridgeSettings";
 constexpr const wchar_t* kKey = L"Software\\Togeda Bridge";
-constexpr const wchar_t* kGuide = L"https://togeda.app/docs/togeda-bridge";
+constexpr const wchar_t* kGuide = L"https://togeda.app/docs/togeda-app";
 constexpr UINT kRun = WM_APP + 1;   // lParam: a std::function<void()>* from postMain
 constexpr UINT kTray = WM_APP + 2;  // the notification-area icon
 constexpr UINT kShow = WM_APP + 3;  // a second start asks this one to show its window
@@ -495,7 +497,7 @@ void addTrayIcon() {
     gTrayIcon.uCallbackMessage = kTray;
     gIconLevel = 0;
     gTrayIcon.hIcon = makeIcon(gIconLevel);
-    wcscpy_s(gTrayIcon.szTip, L"Togeda Bridge");
+    wcscpy_s(gTrayIcon.szTip, L"Togeda");
     Shell_NotifyIconW(NIM_ADD, &gTrayIcon);
     gTrayIcon.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &gTrayIcon);
@@ -521,8 +523,8 @@ void trayHint() {
     NOTIFYICONDATAW n = gTrayIcon;
     n.uFlags = NIF_INFO;
     n.dwInfoFlags = NIIF_NONE;
-    wcscpy_s(n.szInfoTitle, L"Togeda Bridge is still running");
-    wcscpy_s(n.szInfo, L"Your plug-ins keep playing. Togeda Bridge is next to the clock. If you don't see it, click ^ "
+    wcscpy_s(n.szInfoTitle, L"Togeda is still running");
+    wcscpy_s(n.szInfo, L"Your plug-ins keep playing. Togeda is next to the clock. If you don't see it, click ^ "
                        L"and drag it onto the taskbar.");
     Shell_NotifyIconW(NIM_MODIFY, &n);
 }
@@ -551,11 +553,11 @@ void showFlyout() {
 
 void trayMenu(POINT at) {
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, kShowWindow, L"Show Togeda Bridge");
+    AppendMenuW(m, MF_STRING, kShowWindow, L"Show Togeda");
     AppendMenuW(m, MF_STRING, kNewCode, L"New Pairing Code");
     AppendMenuW(m, MF_STRING, kRescan, L"Rescan Plug-ins");
     AppendMenuW(m, MF_STRING, kSettings, L"Settings…");
-    AppendMenuW(m, MF_STRING, kGuideItem, L"Togeda Bridge Guide");
+    AppendMenuW(m, MF_STRING, kGuideItem, L"Togeda Guide");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, kExit, L"Exit");
     SetForegroundWindow(gWindow);
@@ -603,7 +605,7 @@ void showSkipped() {
     std::snprintf(title, sizeof title, st.skipped.size() == 1 ? "%zu plug-in didn't load" : "%zu plug-ins didn't load",
                   st.skipped.size());
     const std::wstring text = w(skippedReport(st)) +
-                              L"\n\nTogeda Bridge skips them until you try again. Update or license them first if they "
+                              L"\n\nTogeda skips them until you try again. Update or license them first if they "
                               L"need it.\n\nTry again now?";
     if (MessageBoxW(gWindow, text.c_str(), w(title).c_str(), MB_RETRYCANCEL | MB_ICONINFORMATION) == IDRETRY)
         gBridge->rescan();
@@ -647,7 +649,7 @@ void refresh() {
     if (IsWindowVisible(gFlyout)) showPanel(gFlyoutPanel, panel(true));
     const bool problem = !st.listening || st.pairingPaused || !st.skipped.empty() || !in.update.empty();
     const bool attention = problem || v.dot == PanelDot::Attention;
-    updateTrayIcon((pairedCount(st) ? 1 : 0) | (attention ? 2 : 0), w("Togeda Bridge: " + v.status));
+    updateTrayIcon((pairedCount(st) ? 1 : 0) | (attention ? 2 : 0), w("Togeda: " + v.status));
 
     // The window comes up, without taking focus, when a tab waits for the code
     // or pairing paused or the bridge can't start; once each time.
@@ -853,7 +855,7 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     const std::wstring q = w("Forget " + (p.name.empty() ? std::string("this browser") : p.name) + " at " +
                                              hostOf(p.origin) + "?\n\nIt disconnects now and needs a new pairing code to "
                                                                 "connect again.");
-                    if (MessageBoxW(hwnd, q.c_str(), L"Togeda Bridge", MB_OKCANCEL | MB_ICONWARNING) == IDOK)
+                    if (MessageBoxW(hwnd, q.c_str(), L"Togeda", MB_OKCANCEL | MB_ICONWARNING) == IDOK)
                         gBridge->forgetPairing(pid);
                 }
         } else if (id >= kRemoveBase && id < kRemoveBase + gSettingsPlaces.size()) {
@@ -877,7 +879,7 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void showSettings() {
     if (!gSettings) {
-        gSettings = CreateWindowExW(WS_EX_CONTROLPARENT, kSettingsClass, L"Togeda Bridge Settings",
+        gSettings = CreateWindowExW(WS_EX_CONTROLPARENT, kSettingsClass, L"Togeda Settings",
                                     WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
                                     px(400), px(400), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         darkFrame(gSettings);
@@ -905,7 +907,7 @@ void pickFolder(std::function<void(std::string)> done) {
             DWORD options = 0;
             dialog->GetOptions(&options);
             dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-            dialog->SetTitle(L"Choose a folder of samples or stems. Browsers paired with Togeda Bridge can list and "
+            dialog->SetTitle(L"Choose a folder of samples or stems. Browsers paired with Togeda can list and "
                              L"read the audio files in it.");
             dialog->SetOkButtonLabel(L"Add to Places");
             SetForegroundWindow(gWindow);
@@ -1128,14 +1130,14 @@ void registerClass(const wchar_t* name, WNDPROC proc, HBRUSH bg) {
 
 }  // namespace
 
-// The page's "Open Togeda Bridge" button opens togeda-bridge://open
+// The page's "Open Togeda App" button opens togeda-bridge://open
 // (web/src/arrange/bridge/client.ts). Registered for this user at every
 // start, so it follows the .exe when it moves.
 void registerLink() {
     std::wstring exe(MAX_PATH, L'\0');
     exe.resize(GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size())));
     const std::wstring key = L"Software\\Classes\\togeda-bridge";
-    const std::wstring name = L"URL:Togeda Bridge", command = L"\"" + exe + L"\" \"%1\"";
+    const std::wstring name = L"URL:Togeda", command = L"\"" + exe + L"\" \"%1\"";
     const auto set = [](const std::wstring& k, const wchar_t* value, const std::wstring& data) {
         RegSetKeyValueW(HKEY_CURRENT_USER, k.c_str(), value, REG_SZ, data.c_str(), DWORD((data.size() + 1) * sizeof(wchar_t)));
     };
@@ -1209,18 +1211,18 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     RECT r{0, 0, px(kW), px(panelHeight(14))};
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_CONTROLPARENT);
     const int ww = r.right - r.left, wh = r.bottom - r.top;
-    gWindow = CreateWindowExW(WS_EX_CONTROLPARENT, kClass, L"Togeda Bridge", style, (GetSystemMetrics(SM_CXSCREEN) - ww) / 2,
+    gWindow = CreateWindowExW(WS_EX_CONTROLPARENT, kClass, L"Togeda", style, (GetSystemMetrics(SM_CXSCREEN) - ww) / 2,
                               (GetSystemMetrics(SM_CYSCREEN) - wh) / 2, ww, wh, nullptr, nullptr, instance, nullptr);
     darkFrame(gWindow);
     HMENU sys = GetSystemMenu(gWindow, FALSE);
     AppendMenuW(sys, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(sys, MF_STRING, kSysSettings, L"Settings…");
-    AppendMenuW(sys, MF_STRING, kSysExit, L"Exit Togeda Bridge");
+    AppendMenuW(sys, MF_STRING, kSysExit, L"Exit Togeda");
     buildPanel(gWindowPanel, gWindow, false);
 
     RECT fr{0, 0, px(kW), px(panelHeight(14))};
     AdjustWindowRectEx(&fr, WS_POPUP | WS_BORDER, FALSE, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT);
-    gFlyout = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, kFlyoutClass, L"Togeda Bridge",
+    gFlyout = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, kFlyoutClass, L"Togeda",
                               WS_POPUP | WS_BORDER | WS_CLIPCHILDREN, 0, 0, fr.right - fr.left, fr.bottom - fr.top, nullptr,
                               nullptr, instance, nullptr);
     darkFrame(gFlyout);

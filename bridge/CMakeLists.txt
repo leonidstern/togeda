@@ -1,4 +1,4 @@
-# Togeda Bridge: the desktop app that runs plug-ins for browser DAW tracks
+# Togeda (bridge/, once "Togeda Bridge"): the desktop app that runs plug-ins for browser DAW tracks
 # (prototype; brief in the project files, browser-daw/bridge). It only runs
 # plug-ins: search, chains and parameters live in the browser.
 #
@@ -10,7 +10,7 @@
 #   cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-bridge
 #
-# Targets: "Togeda Bridge.app" (macOS), "Togeda Bridge.exe" (Windows), and
+# Targets: "Togeda.app" (macOS), "Togeda.exe" (Windows), and
 # daw-bridge-headless (any platform: no window, set up by environment
 # variables) for tests.
 # Licences: Mbed TLS Apache-2.0, nlohmann/json MIT, VST3 SDK MIT, CLAP MIT.
@@ -235,7 +235,7 @@ if(APPLE)
   target_link_libraries(DawBridgeHelper PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
   target_compile_options(DawBridgeHelper PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
   set_target_properties(DawBridgeHelper PROPERTIES
-    OUTPUT_NAME "Togeda Bridge Helper"
+    OUTPUT_NAME "Togeda Helper"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/HelperInfo.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge.helper
     MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
@@ -276,7 +276,7 @@ if(APPLE)
   endif()
   add_custom_command(TARGET DawBridge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
-      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app"
+      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Helper.app"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawPluginHelper>"
       "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Plug-ins.app")
 
@@ -305,7 +305,7 @@ elseif(WIN32)
 
   add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES})
   target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi)
-  set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda Bridge")
+  set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)
     target_link_options(TogedaBridge PRIVATE /MANIFEST:NO)

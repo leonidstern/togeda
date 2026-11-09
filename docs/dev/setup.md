@@ -291,7 +291,7 @@ Track, typed automation and Follows Edit, slip and stretch, Cmd+V of files): eac
 persona does, with their habit keys, and measures the result on exports. They
 make their own audio and picture fixtures (`web/scenario-fixtures/`, once). A
 scenario is Pass, Gaps (works, with things Togeda doesn't have yet, listed as
-Missing), Fail or Skip (a service or Togeda Bridge wasn't there).
+Missing), Fail or Skip (a service or the Togeda app wasn't there).
 
 ### Performance numbers
 
@@ -315,7 +315,7 @@ or a browser left open slows everything; the summary names them):
   second with Postgres 10 ms away (a TCP proxy that delays each packet).
 - `bridge-cpu.mjs`: the Bridge menu's Run Plug-in Stress Test (8 tracks x 2
   test plug-ins) for 10 s: the Bridge's CPU, plug-in load, round trip and
-  dropouts. Skipped while the Togeda Bridge app holds port 47800.
+  dropouts. Skipped while the Togeda app holds port 47800.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally
 last night's) and writes `perf.txt`, also the last part of `summary.txt`:

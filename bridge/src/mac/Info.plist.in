@@ -6,7 +6,7 @@
   <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
   <key>CFBundleIdentifier</key><string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <!-- One app (Leo 2026-11-08): Togeda, with Togeda Bridge inside. -->
+  <!-- One app (Leo 2026-11-08), just Togeda (Leo 2026-11-09). -->
   <key>CFBundleName</key><string>Togeda</string>
   <key>CFBundleDisplayName</key><string>Togeda</string>
   <!-- Sparkle renames an installed "Togeda Bridge.app" to Togeda.app when it updates. -->
@@ -64,8 +64,8 @@
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
-      <!-- The page's "Open Togeda Bridge" button (web/src/arrange/bridge/client.ts) -->
-      <key>CFBundleURLName</key><string>Togeda Bridge</string>
+      <!-- The page's "Open Togeda App" button (web/src/arrange/bridge/client.ts) -->
+      <key>CFBundleURLName</key><string>Togeda</string>
       <key>CFBundleURLSchemes</key><array><string>togeda-bridge</string></array>
     </dict>
   </array>
