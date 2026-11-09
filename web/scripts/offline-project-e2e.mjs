@@ -45,6 +45,17 @@ try {
     await A.evaluate(() => window.__arrange.status().text));
   ok((await A.evaluate(() => document.title)) === "Offline Song · Togeda", "the title has the song's name");
   await A.evaluate(() => window.__arrange.model.addTrack("Made Offline"));
+  // Comments made here: one as the signed-in person, one as from before any sign-in (no author yet).
+  await A.waitForFunction(() => !!window.__arrange.collab?.()?.commentsClient?.(), null, { timeout: 20_000 });
+  ok(await A.evaluate(async () => { const c = window.__arrange.collab(); c.draft = { k: "song" }; return c.post("Written offline"); }), "a comment can be written offline");
+  await A.evaluate(() => {
+    const doc = window.__arrange.collab().commentsClient().doc, cmap = doc.getMap("comments");
+    const LoroMap = cmap.get(cmap.keys()[0]).constructor; // the page's Loro, from the comment just written
+    const m = cmap.setContainer("c-signed-out", new LoroMap());
+    m.set("author", ""); m.set("at", Date.now()); m.set("body", "Before sign-in"); m.set("mentions", []); m.set("anchor", { k: "song" }); m.set("resolved", null);
+    m.set("editedAt", null); m.set("deleted", null); m.setContainer("replies", new LoroMap()); m.ensureMergeableMap("reactions");
+    doc.commit();
+  });
   ok((await A.evaluate(() => window.__arrange.undo.canUndo?.() ?? true)), "the offline edit can be undone");
 
   // Back online: the song goes up with its own id.
@@ -74,6 +85,12 @@ try {
     return { tracks: m.tracks().map((t) => t.name).join(), masters };
   });
   ok(seen.tracks === "Audio 1,Made Offline", "another browser sees the song as made", seen.tracks);
+  // The comments went up (the relay takes a new comment only from its author), and the one from before sign-in is Anna's.
+  await B.waitForFunction(() => (window.__arrange.collab?.()?.threads?.() ?? []).length >= 2, null, { timeout: 30_000 }).catch(() => {});
+  const notes = await B.evaluate(() => { const c = window.__arrange.collab(); return c.threads().map((t) => `${t.author === c.myId() ? "anna" : t.author}:${t.body}`).sort().join("|"); });
+  const why = await A.evaluate(() => { const cc = window.__arrange.collab().commentsClient(); return `${cc.statusText?.() ?? ""} joined:${cc.joined()} unacked:${cc.unacked()}`; });
+  ok(notes === "anna:Before sign-in|anna:Written offline", "the offline comments are online, as Anna's", `${notes} / first browser: ${why}`);
+  ok((await A.evaluate(() => localStorage.length >= 0 && window.__arrange.collab().threads().length)) === 2, "the comments are still in the first browser too");
   ok(seen.masters === 1, "one Main: the relay didn't start the song again", String(seen.masters));
 } finally {
   await browser.close();

@@ -35,6 +35,13 @@ export type SyncOptions = {
    * the relay until `publish` says the server has the project.
    */
   local?: { start?: (doc: LoroDoc) => void; publish: () => Promise<boolean> };
+  /**
+   * Runs before each connection, before anything goes up: comments made in
+   * a song only on this computer before sign-in get their author here
+   * (../arrange/claimComments.ts). `adopted`: peers that came from another
+   * person's .togeda, never this person's own.
+   */
+  prepare?: (doc: LoroDoc, adopted: ReadonlySet<string>) => Promise<void> | void;
 };
 
 export type NetState = "connecting" | "online" | "offline";
@@ -163,11 +170,14 @@ export async function openProject<P extends { colorIdx: number }>(
   // only its unsaved edits sent. A tab still on the old build uses it without
   // a lock, so a tab on the new one would share it (test 2026-10-28).
   let retired: string[] = [];
+  // Peers taken in from another person's .togeda (../arrange/openFile.ts, songMerge.ts): retired, and never this person's.
+  let adopted: string[] = [];
   {
     const tx = idb.transaction("kv", "readwrite");
     const kv = tx.objectStore("kv");
     peers = (await req(kv.get("peers"))) ?? [];
     retired = (await req(kv.get("retired"))) ?? [];
+    adopted = (await req(kv.get("adopted"))) ?? [];
     if (!peers.length) {
       const legacy: { peer: string; ackedOwn: number } | undefined = await req(kv.get("meta"));
       if (legacy) {
@@ -422,6 +432,7 @@ export async function openProject<P extends { colorIdx: number }>(
   // A song made here goes up first (SyncOptions.local); tried again every 30 s and when back online.
   let published = !opts.local;
   let publishing = false;
+  let preparing = false, prepared = false;
   // Share put the song online (../localProjects.ts putOnline): go now, not at the next try.
   addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === opts.project && !published) { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } connect(); } }, on);
   function connect() {
@@ -441,6 +452,13 @@ export async function openProject<P extends { colorIdx: number }>(
     asleep = false;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
+    if (opts.prepare && !prepared) {
+      if (preparing) return;
+      preparing = true;
+      void Promise.resolve(opts.prepare(doc, new Set(adopted))).catch(() => {}).then(() => { preparing = false; prepared = true; connect(); });
+      return;
+    }
+    prepared = false; // again before the next connection
     netState = "connecting";
     const dev = opts.devUser ? `&dev_user=${encodeURIComponent(opts.devUser)}` : "";
     const link = linkToken(opts.project);
@@ -534,6 +552,14 @@ export async function openProject<P extends { colorIdx: number }>(
         // it's only the sign-in.
         canEdit = false; role = 3; attempt = 5;
         syncProblem = "No access to this project";
+        changed();
+      } else if (reason === R_FORBIDDEN && opts.doc === "comments") {
+        // A comment the relay won't take as this person's (comment_rules_ok:
+        // say one brought in from someone else's file). Never wipe the
+        // comments here: they stay in this browser and in the song file.
+        canEdit = false;
+        pendingEnds = [];
+        syncProblem = "Comments aren't saving: the server turned one down. They're kept on this computer.";
         changed();
       } else if (reason === R_FORBIDDEN) {
         // Now a viewer or commenter: stop at once, and drop the edits that
@@ -638,9 +664,12 @@ export async function openProject<P extends { colorIdx: number }>(
       const nowRetired: string[] = (await req(kv.get("retired"))) ?? [];
       kv.put([...new Set([...nowPeers, ...add])], "peers");
       kv.put([...new Set([...nowRetired, ...add])], "retired");
+      const nowAdopted: string[] = (await req(kv.get("adopted"))) ?? [];
+      kv.put([...new Set([...nowAdopted, ...add])], "adopted");
       await done(tx);
       peers = [...new Set([...peers, ...add])];
       retired = [...new Set([...retired, ...add])];
+      adopted = [...new Set([...adopted, ...add])];
       for (const p of add) if (!sentTo.has(p)) sentTo.set(p, 0);
       pushOwn();
       changed();

@@ -21,7 +21,7 @@
 //   only. Reviewers only comment (no approvals, Leo 2026-10-28).
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type Container } from "loro-crdt/web";
-import { api, ApiError, cameByLink, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
+import { api, ApiError, cameByLink, devUser, linkToken, myUserId, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
 import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
@@ -36,6 +36,7 @@ import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import { WEB_ORIGIN } from "../app";
 import { isLocalProject, localProjects, localSync } from "../localProjects";
+import { claimComments } from "./claimComments";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../outbox";
 
 /** The project's name and role from the last time the api answered, for opening offline. */
@@ -895,6 +896,8 @@ export async function mountCollab(h: CollabHooks) {
     const local = localProjects().find((p) => p.id === project);
     if (local) {
       c.info = { id: local.id, name: local.name, owner: "", role: "owner", me: null, people: [] };
+      // Signed in and online: comments carry the person's id; else "" until Share claims them (claimComments).
+      void myUserId().then((me) => { if (me && c.info?.id === local.id && !c.info.me) { c.info = { ...c.info, me }; h.changed(); } });
       document.title = `${local.name} · Togeda`;
       h.roleKnown?.(true);
       h.changed();
@@ -959,7 +962,9 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Comments doc (CD-18) ----------
 
   // It has no presence: whether anyone else is here comes from the project's socket.
-  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone(), local: localSync(project, false) }, {});
+  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone(), local: localSync(project, false),
+    // Comments made here before sign-in carry no author: the sharer's, before they first go up.
+    prepare: async (doc, adopted) => { const me = await myUserId(); if (me) claimComments(doc, me, (p) => !adopted.has(p)); } }, {});
   cmap = comments.doc.getMap("comments");
   model.timeComments = () => {
     const out: { id: string; s: number; track: string | null }[] = [];

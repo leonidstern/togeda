@@ -11,7 +11,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type * as z from "zod/mini";
 import { PROTOCOL } from "./protocol";
 import { codeIn } from "./links";
-import { checked, linkOpenReply } from "./replies";
+import { checked, linkOpenReply, meReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
 import { inApp, signInSheet } from "./app";
@@ -69,6 +69,18 @@ async function refreshedToken(): Promise<string> {
   return data.session?.access_token ?? "";
 }
 
+let meId: Promise<string | null> | null = null;
+/**
+ * The signed-in person's id as the relay and api know it (`GET /v1/me`), or
+ * null when no one is signed in or the api can't be reached (asked again
+ * next time). The relay takes a new comment only with this as its author.
+ */
+export function myUserId(): Promise<string | null> {
+  meId ??= signedIn().then((yes) => (yes ? api("/v1/me", { schema: meReply }).then((r) => r.id) : null)).catch(() => null)
+    .then((id) => { if (!id) meId = null; return id; });
+  return meId;
+}
+
 export async function signedIn(): Promise<boolean> {
   return Boolean(devUser() || (await accessToken()));
 }
@@ -115,6 +127,7 @@ async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | 
 
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
+  meId = null;
   await supabase()?.auth.signOut();
 }
 
