@@ -20,6 +20,19 @@ import type { Calibration, Meta, PcmResult, Reply, RequestBody } from "./protoco
 import type * as z from "zod/mini";
 import { blobCheckReply, blobFrame, blobStatusReply, blobTokensReply, checked } from "../replies";
 import { idb, uploadBlob } from "./upload";
+import { getKept, putKept } from "../kept";
+
+/** A pending upload: the file's name and size, and `voice` for a comment's voice note. */
+type PendingUpload = { project: string; size: number; name?: string; kind?: "voice" };
+
+/**
+ * Queues a file of this computer to go up into `project` when it's online
+ * (Put Online's clean copy, ../arrange/shareCopy.ts, names what its new song
+ * uses). Pages listening for `togeda:online` then send it.
+ */
+export async function queueUploadFor(project: string, hash: string, size: number, name?: string, kind?: "voice"): Promise<void> {
+  await idb("pending", "readwrite", (s) => s.put({ project, size, ...(name ? { name } : {}), ...(kind ? { kind } : {}) } satisfies PendingUpload, `${project}/${hash}`));
+}
 
 export type { Calibration, Meta, PcmResult } from "./protocol";
 
@@ -231,20 +244,23 @@ export class MediaPipeline extends EventTarget {
     if (old?.project === this.opts.project) await idb("pending", "readwrite", (s) => s.delete(hash));
   }
 
-  private async queueUpload(hash: string, name: string, size: number): Promise<void> {
-    await idb("pending", "readwrite", (s) => s.put({ project: this.opts.project, name, size }, this.pendingKey(hash)));
+  private async queueUpload(hash: string, name: string, size: number, kind?: "voice"): Promise<void> {
+    await queueUploadFor(this.opts.project, hash, size, name, kind);
     this.set(hash, { state: "local" });
-    void this.upload(hash, size, name);
+    void this.upload(hash, size, name, kind);
   }
 
   private uploading = new Set<string>();
 
   // The name goes into the uploader's library (My Library in the browser panel).
-  private async upload(hash: string, size: number, name?: string): Promise<void> {
+  private async upload(hash: string, size: number, name?: string, kind?: "voice"): Promise<void> {
     if (this.uploading.has(hash) || !navigator.onLine || this.opts.localOnly?.()) return;
     this.uploading.add(hash);
     try {
-      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size, name }] }, blobCheckReply);
+      const local = () => this.memory.get(hash) ?? (kind ? getKept<Blob>(`voice:${hash}`) : this.call<Blob | null>({ op: "original", hash }));
+      // Queued without its size (a clean copy's file this browser has no notes on): the file says.
+      if (!size) size = (await local())?.size ?? 0;
+      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size, ...(kind ? { kind } : { name }) }] }, blobCheckReply);
       const a = check.files[hash];
       if (a.action === "refused") {
         this.set(hash, { state: a.reason === "invalid" ? "invalid" : "failed", error: a.reason });
@@ -252,7 +268,7 @@ export class MediaPipeline extends EventTarget {
         return;
       }
       if (a.action === "upload") {
-        const blob = this.memory.get(hash) ?? (await this.call<Blob | null>({ op: "original", hash }));
+        const blob = await local();
         if (!blob) throw new Error("the original is no longer in this browser");
         this.set(hash, { state: "uploading", progress: 0 });
         await uploadBlob(this.opts.media, blob, a, (p) => this.set(hash, { state: "uploading", progress: p }));
@@ -269,13 +285,37 @@ export class MediaPipeline extends EventTarget {
     }
   }
 
+  private offered = new Set<string>();
+  /**
+   * Files that clips made in this browser play and the project doesn't have
+   * (cloud upload pick 4: a clip brought back or brought in after the song
+   * was shared): uploaded from here when this browser has the original.
+   * Cheap to call often: each file is asked about once.
+   */
+  async offerLocal(hashes: string[]): Promise<void> {
+    if (this.opts.localOnly?.() || !navigator.onLine) return;
+    const fresh = [...new Set(hashes)].filter((h) => !this.offered.has(h) && !this.uploading.has(h));
+    if (!fresh.length) return;
+    for (const h of fresh) this.offered.add(h);
+    const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes: fresh }, blobStatusReply).catch(() => null);
+    if (!r) { for (const h of fresh) this.offered.delete(h); return; }
+    for (const h of fresh) {
+      const st = r.blobs[h]?.state;
+      if (st === "ready" || st === "invalid" || st === "uploading") continue;
+      const meta = await this.meta(h).catch(() => null);
+      if (meta && (this.memory.has(h) || (await this.call<Blob | null>({ op: "original", hash: h }).catch(() => null)))) {
+        await this.queueUpload(h, meta.name, meta.size);
+      }
+    }
+  }
+
   /** Retries every pending upload of this project. */
   async resumePending(): Promise<void> {
     const keys = await idb<IDBValidKey[]>("pending", "readonly", (s) => s.getAllKeys());
     for (const k of keys) {
-      const p = await idb<{ project: string; size: number; name?: string } | undefined>("pending", "readonly", (s) => s.get(k));
+      const p = await idb<PendingUpload | undefined>("pending", "readonly", (s) => s.get(k));
       const key = String(k), hash = key.slice(key.indexOf("/") + 1);
-      if (p?.project === this.opts.project) void this.upload(hash, p.size, p.name);
+      if (p?.project === this.opts.project) void this.upload(hash, p.size, p.name, p.kind);
     }
   }
 
@@ -301,6 +341,14 @@ export class MediaPipeline extends EventTarget {
    * it. Throws with the reason.
    */
   async uploadFile(blob: Blob, hash: string, kind: "video" | "voice", onProgress: (done: number) => void): Promise<void> {
+    // A voice note in a song that's only here (cloud upload pick 1): kept on
+    // this computer, and up with the song when it's shared.
+    if (kind === "voice" && this.opts.localOnly?.()) {
+      await putKept(`voice:${hash}`, blob);
+      await this.queueUpload(hash, "", blob.size, "voice");
+      onProgress(1);
+      return;
+    }
     const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size: blob.size, kind }] }, blobCheckReply);
     const a = check.files[hash];
     if (!a || a.action === "refused") throw new Error(a?.reason ?? "refused");
@@ -326,6 +374,8 @@ export class MediaPipeline extends EventTarget {
 
   /** A verified file from the media store, with progress (0..1). Null if it can't be had (yet). */
   async fetchBlob(hash: string, onProgress: (done: number) => void, type = ""): Promise<Blob | null> {
+    const kept = await getKept<Blob>(`voice:${hash}`);
+    if (kept) { onProgress(1); return kept; }
     const res = await this.download(hash, "").catch(() => null);
     if (!res?.body) return null;
     const total = Number(res.headers.get("Content-Length") ?? 0);

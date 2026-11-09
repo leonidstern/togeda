@@ -31,7 +31,7 @@ import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
 import type { TempoEdit } from "../tempoEdit";
 import type { MidiControl } from "../midi/control";
-import type { ReviewSender } from "../../ShareDialog";
+import type { CopyOnline, ReviewSender } from "../../ShareDialog";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
@@ -319,6 +319,8 @@ export type Ctx = {
     reviewCover: ReviewSender["loadCover"];
     /** Draws the project link's preview card and keeps it with the link, when the song changed since the last one. */
     shareCard: () => void;
+    /** Share on a song that's only here: its clean copy (../shareCopy.ts). */
+    copyOnline: CopyOnline;
         /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip, the selected track (Clip | Track), or Process for the clip (Alt+R). */

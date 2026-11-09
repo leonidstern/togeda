@@ -160,9 +160,11 @@ const mentions = z.pipe(z.optional(z.array(z.string())), z.transform((v) => v ??
 const voice = z.catch(z.nullable(z.optional(z.object({
   h: sha256, s: z.number().check(z.gt(0), z.lte(61)), t: z.string().check(z.regex(/^audio\/(webm|ogg|mp4)$/)), w: z.string().check(z.regex(/^[0-9]{1,64}$/)),
 }))), null);
-const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, deleted: z.optional(z.unknown()) });
+/** Who wrote it, on a clean copy's comment made by someone else (cleanCopy.ts); shown as "Originally by …". */
+const orig = z.catch(z.optional(z.object({ id: z.string(), name: z.nullable(z.string()) })), undefined);
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()) });
 export const thread = z.object({
-  author: z.string(), at: finite, body: z.string(), anchor, mentions, voice,
+  author: z.string(), at: finite, body: z.string(), anchor, mentions, voice, orig,
   /** "<comment or reply id>|<user>": an emoji, or null once taken back. */
   reactions: z.optional(z.record(z.string(), z.nullable(z.string()))),
   resolved: z.nullable(z.optional(z.object({ by: z.string(), at: finite }))),

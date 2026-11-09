@@ -13,8 +13,11 @@
 import { api, ApiError } from "./account";
 import { createdReply } from "./replies";
 
-/** `online`: the person chose to share it, so it goes up as soon as the network lets it. */
-export type LocalProject = { id: string; name: string; at: number; online?: boolean };
+/**
+ * `online`: the person chose to share it, so it goes up as soon as the network lets it.
+ * `sharedAs`: its clean copy went online as that song (../arrange/shareCopy.ts); this one stays here.
+ */
+export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string };
 
 const KEY = "togeda.localProjects";
 
@@ -43,6 +46,10 @@ export function addLocalProject(name: string, id: string = crypto.randomUUID()):
 
 export function renameLocalProject(id: string, name: string): void {
   save(localProjects().map((p) => (p.id === id ? { ...p, name } : p)));
+}
+
+export function setLocalProject(id: string, fields: Partial<Omit<LocalProject, "id">>): void {
+  save(localProjects().map((p) => (p.id === id ? { ...p, ...fields } : p)));
 }
 
 const pending = new Map<string, Promise<boolean>>();
