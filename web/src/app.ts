@@ -12,9 +12,10 @@ export type AppEvent = { t: "updateReady"; version: string }
   | { t: "window"; maximized: boolean; fullScreen: boolean }
   | { t: "recents"; list: string[] };
 
-const g = globalThis as { webkit?: { messageHandlers?: { togeda?: Native } }; chrome?: { webview?: Native } };
-// The Windows window marks the page `in-win` before any script runs (bridge/src/win/Studio.cpp).
-const webview = typeof document !== "undefined" && document.documentElement.classList.contains("in-win") ? g.chrome?.webview : undefined;
+const g = globalThis as { webkit?: { messageHandlers?: { togeda?: Native } }; chrome?: { webview?: Native }; __togedaWin?: boolean };
+// The Windows window says so before any script runs (bridge/src/win/Studio.cpp), and marks <html> `in-win`.
+const webview = g.__togedaWin ? g.chrome?.webview : undefined;
+if (webview && typeof document !== "undefined") document.documentElement.classList.add("in-app", "in-win");
 const native: Native | undefined = g.webkit?.messageHandlers?.togeda ?? (webview ? { postMessage: (m) => webview.postMessage(m) } : undefined);
 
 /** This page runs in the Togeda window of the Togeda app (Mac or Windows). */

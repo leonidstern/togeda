@@ -555,8 +555,13 @@ void Studio::Impl::configure() {
     // The menu row's empty space is the title bar (CSS app-region: drag): move, snap, double-click to maximize.
     if (auto s9 = s.as<ICoreWebView2Settings9>(IID_ICoreWebView2Settings9)) s9->put_IsNonClientRegionSupportEnabled(TRUE);
 
-    // Before the page's first paint: the page draws the menu row (web/src/winBar.ts).
-    std::string start = "document.documentElement.classList.add('in-app','in-win');";
+    // Before any of the page's scripts: it's the Windows window, so the page
+    // draws the menu row (web/src/winBar.ts). The script runs before the
+    // document has its <html>, so the class goes on as soon as it's there.
+    std::string start =
+        "window.__togedaWin=true;(function(){var d=document,m=function(){return d.documentElement&&"
+        "(d.documentElement.classList.add('in-app','in-win'),true)};if(!m()){var o=new MutationObserver(function(){"
+        "if(m())o.disconnect()});o.observe(d,{childList:true})}})();";
     // The window's own pairing (Bridge::appPairing), where the page keeps a
     // browser's (web/src/arrange/bridge/client.ts STORE): no code to type.
     if (!pairingId.empty() && !token.empty()) {
