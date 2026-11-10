@@ -51,6 +51,14 @@ public:
     fs::path folder(const std::string& project) const;
     // A sound of the song in Audio Files, by its SHA-256; empty when it isn't there.
     fs::path audioFile(const std::string& project, const std::string& hash) const;
+    // Stop Sharing (cloud upload pick 7): the song made from `from` on this
+    // Mac takes over its folder, its Audio Files and its lock. False when
+    // `from` has no folder or `to` already has one.
+    bool move(const std::string& from, const std::string& to);
+    // Lock to This Mac (cloud upload pick 8): the app never uploads anything
+    // of a locked song (Bridge::handleUploads, handleQuick).
+    void setLocked(const std::string& project, bool on);
+    bool locked(const std::string& project) const;
     // The song whose folder `dir` is (a .togeda opened from the Finder), "" for none.
     std::string projectAt(const fs::path& dir) const;
     const fs::path& root() const { return root_; }
@@ -75,6 +83,7 @@ private:
         std::string name;                          // the song's name (cleaned) when the folder was named
         std::map<std::string, std::string> audio;  // hash -> file name in Audio Files
         double lastBackup = 0;
+        bool locked = false;
     };
     void load();
     void save() const;

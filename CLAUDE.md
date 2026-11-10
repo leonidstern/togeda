@@ -678,6 +678,21 @@ auto-numbered split names, and pencil waveform repair.
   the addresses in `kUploadHosts` (bridge/src/core/Bridge.cpp): a new api or
   media domain goes there too. Tests:
   `bridge/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
+- Stop Sharing, Lock, Download Originals (cloud upload picks 7-9): Stop
+  Sharing (`web/src/arrange/stopSharing.ts`, owner, Togeda window) brings
+  every original, voice note and plug-in setting down first, makes a new
+  local project (new id) with the doc's history, comments and named versions
+  (as outbox versions with their `vv`), hands it the song folder
+  (`songMove`), then `POST /v1/projects/{id}/stop-sharing {delete}` drops
+  members, invites, link users, app links and the link, turns reviewers off
+  and trashes the project (`delete`: trashed 31 days ago, so the next
+  cleanup deletes it; Trash lists and Restore skip anything older than 30
+  days, 410). Lock to This Mac is `locked` in localProjects and in the
+  app's song-folders.json (`songLock`; a lock on either side holds; the app
+  refuses songUpload and songQuick for it). The window holds a shared
+  project's originals when more than 2 GB aren't here (`askAbove` in
+  MediaPipeline, sizes from `/v1/blobs/status`) until Download Originals;
+  test `web/scripts/stop-sharing-e2e.mjs`.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

@@ -69,7 +69,7 @@ import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
-import { renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
@@ -99,11 +99,12 @@ import { fmtTime, REVIEW, reviewTitle } from "../review/data";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
-import type { CopyOnline, ReviewSender } from "../ShareDialog";
+import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
+import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
-import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
+import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { setBusy, setMenus, type AppMenu, type AppMenuItem } from "../app";
 import { lifted } from "./ui/ctx";
@@ -196,7 +197,21 @@ const appUploads = inApp && isMac && !REVIEW ? {
   send: (job: AppUpload) => (bridge.state === "ready" ? bridge.songUpload(job) : Promise.resolve(false)),
   on(fn: (items: AppUploadState[]) => void) { appUploadsHeard = fn; },
 } : undefined;
-const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads });
+// Download Originals (Leo 2026-11-09, cloud upload pick 9): in the Togeda
+// window a shared project asks before more than 2 GB of originals come down;
+// a yes is kept per project. Quick copies and proxies play meanwhile.
+const ORIGINALS_OK = "togeda.originalsOk";
+const originalsOk = (id: string) => { try { return (JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as unknown[]).includes(id); } catch { return false; } };
+function downloadOriginals() {
+  try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
+  media.releaseOriginals();
+}
+const newPipe = () => {
+  const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
+    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) } } : {}) });
+  p.addEventListener("originals", () => ui.bump());
+  return p;
+};
 let pipe = newPipe();
 // Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
 function newMedia() {
@@ -941,6 +956,8 @@ const ctx: Ctx = {
     reviewCover: (id) => reviewCover(id),
     shareCard: () => void sendCard(),
     get copyOnline() { return copyOnline; },
+    get stopSharing() { return stopShare; },
+    downloadOriginals,
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { newTrack(); },
     loadDemo,
@@ -4934,6 +4951,8 @@ async function bringBack(versionId: string) {
 async function importFrom(from: string, name: string) {
   if (!canEdit()) { toast("Only people who can edit can import tracks."); return; }
   if (from === project) { toast("That's this project. Duplicate Track copies a track here."); return; }
+  // Lock to This Mac (cloud upload pick 8): its audio never goes into a project that's online.
+  if (isLocked(from) && !isLocalProject(project)) { toast(`“${name}” is locked to this Mac, so its tracks can't go into a shared project.`); return; }
   pick = { kind: "project", title: `Import Tracks from “${name}”`, sub: "", rows: null, on: [], place: "time", busy: false, error: "" };
   pickSrc = null;
   ui.bump();
@@ -7866,6 +7885,25 @@ const copyOnline: CopyOnline = {
     return r.online;
   },
 };
+
+// Stop Sharing (cloud upload pick 7): the owner takes a shared project back
+// to this Mac (./stopSharing.ts), which then opens; the Togeda window only.
+const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version ? {
+  run: async (o) => {
+    const id = await stopSharing({
+      project, name: collab?.info?.name ?? "Untitled", song: sync.doc, comments: collab?.commentsDoc() ?? null,
+      keep: (h, n) => pipe.keepOriginal(h, n),
+      size: async (h) => (await pipe.meta(h).catch(() => null))?.size ?? null,
+      voice: (h) => pipe.fetchBlob(h, () => {}),
+      setting: (h) => loadFxState(project, h),
+      moveFolder: moveSongFolder,
+      ...o,
+    });
+    if (!id) return false;
+    location.assign(projectUrl(id));
+    return true;
+  },
+} : undefined;
 
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;

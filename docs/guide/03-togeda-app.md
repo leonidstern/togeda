@@ -96,6 +96,27 @@ Everything works as on studio.togeda.app, and more:
   with **(project name) (before sharing)**.
 
   ![Send for Review from a project that's only on this Mac](images/share-review-local.png)
+- **Stop sharing any time.** **Stop Sharing…**, in **Share** for the
+  project's owner, brings a shared project back to this Mac. Every file
+  comes down first. Togeda asks before it goes on without one it can't get.
+  Then the project opens as one that's only on this Mac, in the same
+  folder, with its history, comments and named versions. Nobody else can
+  open it, and its links stop working. The online copy goes to Trash for
+  30 days. Tick **Delete the online copy now** to delete it at once. Copies
+  already on collaborators' computers stay with them.
+
+  ![Stop Sharing in the Share window](images/share-stop-sharing.png)
+- **Lock a project to this Mac.** Some projects never leave the studio. In
+  **Projects**, a project that's only on this Mac has **Lock to This Mac…**
+  in its menu. A locked project can't go online, its tracks can't go into a
+  shared project, and the app uploads none of its audio. **Send for Review**
+  still works, and sends only the mix. **Unlock…** takes the lock off.
+  Copies of its files you make in the Finder aren't covered.
+- **Big projects ask first.** When more than 2 GB of a shared project's
+  original audio isn't on your Mac yet, a bar asks before downloading it.
+  Until you choose **Download Originals**, the project plays from quick
+  copies, and so do exports. The Export window says so. **Not Now** hides
+  the bar until you open the project again.
 - **Updates in the background.** When a new version is ready, the bar under
   the toolbar says **New version is ready**. **Restart** saves everything
   and opens Togeda again.

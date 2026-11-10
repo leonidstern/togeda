@@ -76,6 +76,13 @@ export interface MediaOptions {
    * app can't, the page sends it); `on` hears how each goes.
    */
   app?: { send(job: AppJob): Promise<boolean>; on(fn: (items: AppJobState[]) => void): void };
+  /**
+   * The Togeda window asks before downloading a shared project's originals
+   * when more than `bytes` of them aren't here (cloud upload pick 9): they
+   * wait (the quick copies and proxies still come) until releaseOriginals();
+   * `ok` is true once the person said yes for this project.
+   */
+  askAbove?: { bytes: number; ok(): boolean };
 }
 
 /** A claimed original the Mac app sends (bridge core/Uploads.h). */
@@ -137,6 +144,11 @@ export class MediaPipeline extends EventTarget {
   private loaded = new Set<string>(); // `${phase}:${hash}` started or done
   private deferred: Task[] = []; // failed because the blob was not ready yet
   private poller = 0;
+  /** Originals waiting for the person's yes (askAbove); null when they go. */
+  private held: Task[] | null = null;
+  private heldSize: { bytes: number; files: number } | null = null;
+  private released = false;
+  private sizes = new Map<string, number>();
   private closed = false;
   private life = new AbortController();
 
@@ -500,6 +512,22 @@ export class MediaPipeline extends EventTarget {
     return res ? this.checked(hash, await res.blob()) : null;
   }
 
+  /**
+   * Stop Sharing (cloud upload pick 7): the file's original kept in this
+   * browser, downloaded and checked first when it isn't here. False when it
+   * can't be had (never uploaded, refused, no network).
+   */
+  async keepOriginal(hash: string, name: string): Promise<boolean> {
+    if (this.memory.has(hash) || (await this.call<Blob | null>({ op: "original", hash }).catch(() => null))) return true;
+    const res = await this.download(hash, "").catch(() => null);
+    const blob = res ? await this.checked(hash, await res.blob()).catch(() => null) : null;
+    if (!blob) return false;
+    const meta = await this.call<Meta | null>({ op: "meta", hash }).catch(() => null);
+    await this.call({ op: "import", blob, name: meta?.name || name || hash.slice(0, 8), rate: this.opts.rate, hash, check: true });
+    this.dispatchEvent(new CustomEvent("pcm", { detail: { hash, quality: "original" } }));
+    return true;
+  }
+
   /** A BLOB frame from the relay: media-jobs finished with a hash. */
   onBlobFrame(json: string): void {
     let raw: unknown;
@@ -525,6 +553,7 @@ export class MediaPipeline extends EventTarget {
   private async ask(hashes: string[]): Promise<void> {
     const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes }, blobStatusReply);
     for (const [hash, b] of Object.entries(r.blobs)) {
+      if (typeof b.size === "number") this.sizes.set(hash, b.size);
       // A quick copy came first (cloud upload pick 5): play it while the file is on its way.
       if (b.quick && b.state !== "ready" && this.quick.get(hash) !== b.quick) {
         this.quick.set(hash, b.quick);
@@ -659,10 +688,14 @@ export class MediaPipeline extends EventTarget {
   /** Cold open (CD-84): set what the project shows; loading starts at once. */
   open(items: OpenItem[]): void {
     const tasks: Task[] = [];
+    const ask = this.opts.askAbove;
+    const hold = !this.released && !!ask && !ask.ok() && !this.opts.localOnly?.();
+    if (hold && !this.held) this.held = [];
     for (const it of items) {
       if (it.visible) tasks.push({ phase: 0, hash: it.hash, distance: it.distance });
       tasks.push({ phase: 1, hash: it.hash, distance: it.distance });
-      tasks.push({ phase: 2, hash: it.hash, distance: it.distance });
+      const original: Task = { phase: 2, hash: it.hash, distance: it.distance };
+      if (hold && this.held) { if (!this.held.some((t) => t.hash === it.hash)) this.held.push(original); } else tasks.push(original);
     }
     this.deferred = [];
     this.proxyTries = 0;
@@ -673,7 +706,40 @@ export class MediaPipeline extends EventTarget {
     this.kick();
     // Learn which blobs are still on their way (holder, failures).
     const hashes = [...new Set(items.map((i) => i.hash))].filter((h) => !this.status.has(h));
-    void this.refresh(hashes).catch(() => {});
+    void this.refresh(hashes).catch(() => {}).then(() => this.weigh());
+  }
+
+  /** Originals not here yet, while they wait for a yes (Download Originals); else null. */
+  originalsHeld(): { bytes: number; files: number } | null { return this.heldSize; }
+
+  /** Download Originals: what waited goes, and nothing waits again in this project. */
+  releaseOriginals(): void {
+    const h = this.held;
+    this.held = null;
+    this.heldSize = null;
+    this.released = true;
+    if (h?.length) {
+      this.queue.push(...h);
+      this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+      this.kick();
+    }
+    this.dispatchEvent(new CustomEvent("originals"));
+  }
+
+  // Small enough (or all here): they go; else the page asks ("originals").
+  private async weigh(): Promise<void> {
+    if (!this.held || !this.opts.askAbove) return;
+    let bytes = 0, files = 0;
+    for (const h of new Set(this.held.map((t) => t.hash))) {
+      const meta = await this.call<Meta | null>({ op: "meta", hash: h }).catch(() => null);
+      if (meta?.decoded.includes(this.opts.rate)) continue;
+      bytes += this.sizes.get(h) ?? 0;
+      files++;
+    }
+    if (!this.held) return;
+    if (bytes <= this.opts.askAbove.bytes) { this.releaseOriginals(); return; }
+    this.heldSize = { bytes, files };
+    this.dispatchEvent(new CustomEvent("originals"));
   }
 
   private kick(): void {

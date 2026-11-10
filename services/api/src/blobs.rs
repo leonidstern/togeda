@@ -435,6 +435,7 @@ struct StatusRow {
     error: Option<String>,
     /// Its quick copy, checked and readable here (cloud upload pick 5).
     quick: Option<String>,
+    size: i64,
 }
 
 #[derive(Deserialize)]
@@ -539,7 +540,7 @@ pub async fn status(
     let rows: Vec<StatusRow> = sqlx::query_as(
         "select encode(b.hash, 'hex') as hash, b.state::text as blob, r.state::text as reference,
                 hm.\"user\"::text as holder, u.name as holder_name, b.format, b.rate, b.channels,
-                b.frames, b.error,
+                b.frames, b.error, b.size,
                 (select encode(cp.proxy, 'hex') from client_proxies cp
                  join blob_refs qr on qr.project = cp.project and qr.hash = cp.proxy and qr.state = 'verified'
                  join blobs qb on qb.hash = cp.proxy and qb.state = 'ready' and qb.kind = 'proxy'
@@ -569,7 +570,7 @@ pub async fn status(
             let v = json!({
                 "state": st, "holder": r.holder, "holderName": r.holder_name,
                 "format": r.format, "rate": r.rate, "channels": r.channels,
-                "frames": r.frames, "error": r.error, "quick": r.quick,
+                "frames": r.frames, "error": r.error, "quick": r.quick, "size": r.size,
             });
             (r.hash, v)
         })

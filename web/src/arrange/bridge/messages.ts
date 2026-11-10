@@ -74,7 +74,12 @@ const message = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("song"), req: z.int(), project: id, folder: str,
     have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
+    /** Lock to This Mac (cloud upload pick 8); an older app says nothing. */
+    locked: z.optional(z.boolean()),
   }),
+  // Stop Sharing's project took the folder; Lock to This Mac as it is now.
+  z.object({ t: z.literal("songMoved"), req: z.int() }),
+  z.object({ t: z.literal("songLocked"), req: z.int(), locked: z.boolean() }),
   z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
   // Song files opened from the Finder (bridge Bridge::offerFile): some wait;
   // the list (and each one's Audio Files beside it); a piece of one.
