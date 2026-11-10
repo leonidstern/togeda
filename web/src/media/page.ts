@@ -2,6 +2,7 @@
 // UI: the arrangement view will use the same MediaPipeline.
 //   media.html?dev_user=anna            local dev sign-in
 //   media.html?open=<hash>,<hash>       cold open those blobs, as a collaborator would
+//   media.html?quick=1                  uploads send the test's quick copies first
 import { createClient } from "@supabase/supabase-js";
 import { MediaPipeline, type Meta } from "./index";
 import { ScratchRecorder, type EngineHandle } from "./recorder";
@@ -29,7 +30,15 @@ const who = devUser ?? (await supabase?.auth.getSession())?.data.session?.user.e
 $("#who").textContent = who ? `signed in as ${who}` : "not signed in (sign in on the start page)";
 
 // The device rate is known only once audio starts; 48 kHz is what the engine asks for.
-const media = new MediaPipeline({ api: env.api, media: env.media, project, rate: 48000, auth });
+// ?quick=1: quick copies come from the test (window.__quick), as the Mac app makes them (cloud upload pick 5).
+const quickFrom = (window as unknown as { __quick?: (hash: string) => Promise<string | null> }).__quick;
+const quick = params.get("quick") && quickFrom ? {
+  async make(hash: string) {
+    const b64 = await quickFrom(hash);
+    return b64 ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) : null;
+  },
+} : undefined;
+const media = new MediaPipeline({ api: env.api, media: env.media, project, rate: 48000, auth, quick });
 (window as unknown as { media: MediaPipeline }).media = media; // for the e2e test
 
 const rows = new Map<string, HTMLTableRowElement>();

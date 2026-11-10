@@ -121,7 +121,9 @@ bool decodeProxy(const uint8_t* data, size_t size, uint32_t& channels, std::vect
     const uint32_t preSkip = uint32_t(get(data + 20, 2));
     const int frame = int(get(data + 22, 2));
     const uint64_t frames = get(data + 24, 8);
-    if (channels == 0 || streams != streamsFor(channels) || frame != kFrame) return false;
+    if (channels == 0 || channels > 64 || streams != streamsFor(channels) || frame != kFrame) return false;
+    // A length the packets can't hold is a made-up header (a quick copy comes from a Mac, not from us).
+    if (frames > (uint64_t(size - kHeader) / (2 * streams) + 1) * kFrame) return false;
     const int perStream = streams == 1 ? int(channels) : 1;
 
     std::vector<OpusDecoder*> decs;

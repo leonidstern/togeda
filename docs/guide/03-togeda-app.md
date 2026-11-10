@@ -75,6 +75,11 @@ Everything works as on studio.togeda.app, and more:
   Tick **Include history**. From then on every change goes online.
 
   ![The Share window for a project that's only on this Mac](images/share-put-online.png)
+- **Collaborators play it within moments.** When a project goes online
+  from the Togeda app, a small quick copy of each file goes first, in the
+  order the project plays them. The full-quality files follow. Collaborators
+  hear the quick copies until the originals arrive. A quick copy stays with
+  that project only.
 - **Send for review, keep the project here.** The **Review** tab in
   **Share** works for a project that's only on this Mac. Only the mix, its
   cover and the project's section names go up. Reviewers' comments come

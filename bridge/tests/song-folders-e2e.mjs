@@ -116,6 +116,29 @@ try {
 
   const twin = await ask(app, { t: "songOpen", project: "p4", name: "Night Drive (Mix)" });
   ok(twin.folder === path.join(songs, "Night Drive (Mix) 2"), "another song with the same name gets its own folder");
+
+  // Quick copies (cloud upload pick 5): the window gets a sound's opus-v1, made here once.
+  const rate = 48000, frames = rate * 3, pcm = Buffer.alloc(frames * 4);
+  for (let i = 0; i < frames; i++) { const v = Math.round(Math.sin((2 * Math.PI * 330 * i) / rate) * 12000); pcm.writeInt16LE(v, i * 4); pcm.writeInt16LE(v, i * 4 + 2); }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + pcm.length, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(2, 22); head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 4, 28); head.writeUInt16LE(4, 32); head.writeUInt16LE(16, 34);
+  head.write("data", 36); head.writeUInt32LE(pcm.length, 40);
+  const tone = Buffer.concat([head, pcm]);
+  await ask(app, { t: "songOpen", project: "p5", name: "Quick" });
+  await put(app, { project: "p5", kind: "audio", hash: hash(tone), name: "Tone.wav" }, tone);
+  const t0 = Date.now();
+  const quick = await ask(app, { t: "songQuick", project: "p5", hash: hash(tone), offset: 0 });
+  const bytes = quick.t === "songQuick" ? Buffer.from(quick.data, "base64") : Buffer.alloc(0);
+  ok(bytes.subarray(0, 4).toString() === "OPX1" && quick.size === bytes.length && bytes.length < tone.length / 4,
+    `the window gets a sound's quick copy, an opus-v1 a fraction of its size (${bytes.length} bytes, ${Date.now() - t0} ms)`);
+  ok(bytes.readBigUInt64LE(24) === BigInt(frames), "…as long as the sound");
+  const cached = await ask(app, { t: "songQuick", project: "p5", hash: hash(tone), offset: 0 });
+  ok(cached.t === "songQuick" && cached.data === quick.data, "the second time it's the same file, kept");
+  const theirs = await ask(browser, { t: "songQuick", project: "p5", hash: hash(tone), offset: 0 });
+  ok(theirs.t === "error" && theirs.code === "unsupported", "a browser can't ask for one");
+  const none = await ask(app, { t: "songQuick", project: "p5", hash: "0".repeat(64), offset: 0 });
+  ok(none.t === "error" && none.code === "missing", "only of a sound in the song's folder");
   app.close();
   browser.close();
 } catch (e) {

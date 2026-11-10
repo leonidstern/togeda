@@ -335,6 +335,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e review-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e local-review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e quick-copy-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
   run_e2e solo-sync-e2e
   run_e2e offline-history-e2e

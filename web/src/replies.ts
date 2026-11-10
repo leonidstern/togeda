@@ -79,7 +79,9 @@ const blobAnswer = z.discriminatedUnion("action", [
 ]);
 export const blobCheckReply = z.object({ files: z.record(z.string(), blobAnswer) });
 export const blobStatusReply = z.object({
-  blobs: z.record(z.string(), z.object({ state: z.string(), holderName: z.nullable(z.string()), error: z.nullable(z.string()) })),
+  blobs: z.record(z.string(), z.object({ state: z.string(), holderName: z.nullable(z.string()), error: z.nullable(z.string()),
+    /** A quick copy a Mac made, until the file itself is here (cloud upload pick 5). */
+    quick: z.catch(z.optional(z.nullable(z.string().check(z.regex(/^[0-9a-f]{64}$/)))), null) })),
 });
 export const blobTokensReply = z.object({ expires: z.number(), tokens: z.record(z.string(), z.string()) });
 
