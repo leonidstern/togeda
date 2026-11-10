@@ -10,6 +10,7 @@
 #include "Protocol.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
+#include "daw/words.h"
 
 namespace bridge {
 
@@ -496,7 +497,7 @@ bool NativeEngine::cued(const std::vector<Use>& uses, int64_t from) {
         if (b <= a) continue;
         const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
         for (int64_t p = s0 >> daw::kPageShift; s1 > s0 && p <= (s1 - 1) >> daw::kPageShift; ++p)
-            if (std::size_t(p) < u.d->pages.size() && !__atomic_load_n(&u.d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) return false;
+            if (std::size_t(p) < u.d->pages.size() && !daw::loadAcquire(&u.d->pages[std::size_t(p)])) return false;
     }
     return true;
 }
@@ -566,7 +567,7 @@ void NativeEngine::pager() {
         }
         bool did = false;
         for (const auto& [d, p] : order) {
-            if (std::size_t(p) >= d->pages.size() || __atomic_load_n(&d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) continue;
+            if (std::size_t(p) >= d->pages.size() || daw::loadAcquire(&d->pages[std::size_t(p)])) continue;
             int slot = -1;
             if (!freeSlots_.empty()) {
                 slot = freeSlots_.back();
@@ -578,7 +579,7 @@ void NativeEngine::pager() {
                 }
                 if (slot < 0) break;  // every page in the pool is wanted now
                 SlotUse& old = slotUse_[std::size_t(slot)];
-                __atomic_store_n(&old.d->pages[std::size_t(old.page)], 0u, __ATOMIC_RELEASE);
+                daw::storeRelease(&old.d->pages[std::size_t(old.page)], uint32_t(0u));
                 old = SlotUse{};
             }
             if (!d->file) d->file = openFile(d->cache, "rb");
@@ -590,7 +591,7 @@ void NativeEngine::pager() {
                 got = std::fread(to, sizeof(float) * std::size_t(d->channels), n, d->file);
             if (got < std::size_t(daw::kPageFrames)) std::fill(to + got * std::size_t(d->channels), to + std::size_t(daw::kPageFrames) * std::size_t(d->channels), 0.0f);
             slotUse_[std::size_t(slot)] = SlotUse{d, p};
-            __atomic_store_n(&d->pages[std::size_t(p)], uint32_t(slot + 1), __ATOMIC_RELEASE);
+            daw::storeRelease(&d->pages[std::size_t(p)], uint32_t(slot + 1));
             did = true;
         }
         // A Play waiting for its first pages goes once they're in (or after kCueMs:
