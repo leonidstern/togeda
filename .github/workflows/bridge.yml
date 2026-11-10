@@ -112,7 +112,11 @@ jobs:
           cmake -S bridge -B build -A x64 -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
           "-DDAW_BRIDGE_WEB_DIR=$(cygpath -m "$PWD/web/dist")"
           && cmake --build build --config Release
-      - run: build/Release/web-pack-test.exe
+      - name: The web build is inside Togeda.exe, and its unpacking works
+        run: |
+          ls -l build/Release/Togeda.exe
+          test "$(stat -c %s build/Release/Togeda.exe)" -gt 4000000
+          build/Release/web-pack-test.exe
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: End-to-end with the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/Release/daw-bridge-headless.exe vst3,clap,test
@@ -141,6 +145,8 @@ jobs:
           cat shots/togeda-window-windows.png.json
           test -s shots/togeda-window-windows.png
           grep -q '"isolated":true' shots/togeda-window-windows.png.json
+          grep -q '"app":true' shots/togeda-window-windows.png.json
+          grep -q '"bridge":"paired"' shots/togeda-window-windows.png.json
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-windows-screens

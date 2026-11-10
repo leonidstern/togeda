@@ -566,7 +566,6 @@ void Studio::Impl::configure() {
     }
     if (const char* port = std::getenv("DAW_BRIDGE_PORT"); port && std::atoi(port) && std::atoi(port) != 47800)
         start += "window.__togedaBridgePort=" + std::to_string(std::atoi(port)) + ";";
-    web->AddScriptToExecuteOnDocumentCreated(w(start).c_str(), nullptr);
 
     EventRegistrationToken t;
     // The page's messages: only from our own page.
@@ -769,7 +768,15 @@ void Studio::Impl::configure() {
                 .get(),
             &t);
 
-    web->Navigate(w(url).c_str());
+    // The page loads once the script is in: added without waiting, the first
+    // load ran without it (no in-win class, no pairing: the page wasn't the app's).
+    web->AddScriptToExecuteOnDocumentCreated(w(start).c_str(),
+                                             TB_CALLBACK(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+                                                         [this](HRESULT, LPCWSTR) -> HRESULT {
+                                                             if (web) web->Navigate(w(url).c_str());
+                                                             return S_OK;
+                                                         })
+                                                 .get());
 }
 
 void Studio::Impl::download(ICoreWebView2DownloadStartingEventArgs* a) {

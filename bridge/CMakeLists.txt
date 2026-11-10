@@ -330,13 +330,20 @@ elseif(WIN32)
       COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web.py" "${DAW_BRIDGE_WEB_DIR}" "${web_pack}"
       DEPENDS ${web_files} "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web.py"
       COMMENT "Packing the web build into Togeda.exe")
+    # One .rc for Togeda.exe, TogedaBridge.rc plus the pack (found through
+    # src/win in its include path): with two .rc files in the Visual Studio
+    # target the pack was left out of the .exe.
     file(TO_NATIVE_PATH "${web_pack}" web_pack_native)
     string(REPLACE "\\" "\\\\" web_pack_native "${web_pack_native}")
-    file(WRITE "${CMAKE_BINARY_DIR}/web-pack.rc" "2 RCDATA \"${web_pack_native}\"\n")
-    set_source_files_properties("${CMAKE_BINARY_DIR}/web-pack.rc" PROPERTIES OBJECT_DEPENDS "${web_pack}")
-    set(WEB_PACK_SOURCES "${CMAKE_BINARY_DIR}/web-pack.rc" "${web_pack}")
+    file(WRITE "${CMAKE_BINARY_DIR}/Togeda.rc"
+      "#include \"TogedaBridge.rc\"\n2 RCDATA \"${web_pack_native}\"\n")
+    set_source_files_properties("${CMAKE_BINARY_DIR}/Togeda.rc" PROPERTIES OBJECT_DEPENDS "${web_pack}")
+    set(WEB_PACK_SOURCES "${CMAKE_BINARY_DIR}/Togeda.rc" "${web_pack}")
+  else()
+    set(WEB_PACK_SOURCES src/win/TogedaBridge.rc)
   endif()
 
+  list(REMOVE_ITEM WIN_SOURCES src/win/TogedaBridge.rc)
   add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Studio.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES} ${WEB_PACK_SOURCES})
   target_include_directories(TogedaBridge PRIVATE src/win "${webview2_SOURCE_DIR}/build/native/include")
   target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi shlwapi propsys version
