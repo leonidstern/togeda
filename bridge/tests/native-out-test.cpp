@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -38,7 +39,7 @@ int main() {
     auto out = NativeOut::make(false);
     std::atomic<long> frames{0};
     double phase = 0;
-    const auto render = [&](float* l, float* r, int n) {
+    const auto render = [&](float* l, float* r, int n, uint64_t) {
         for (int i = 0; i < n; ++i) {
             const float v = float(0.05 * std::sin(phase));
             phase += 2 * 3.14159265358979 * 440 / NativeEngine::kRate;

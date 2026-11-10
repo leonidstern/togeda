@@ -51,7 +51,9 @@ public:
                 const auto t0 = std::chrono::steady_clock::now();
                 rt.begin(frames);
                 audio_priority::beat();
-                render(l.data(), r.data(), frames);
+                const uint64_t host = clock_ ? clock_() : uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
+                render(l.data(), r.data(), frames, host);
+                if (speaker_) speaker_(l.data(), r.data(), frames, host);
                 rt.end();
                 if (std::chrono::steady_clock::now() - t0 > period) overloads_.fetch_add(1, std::memory_order_relaxed);
                 next += period;
@@ -66,6 +68,10 @@ public:
         if (thread_.joinable()) thread_.join();
     }
     void setBuffer(int frames) override { buffer_ = std::clamp(frames, kMin, kMax); }
+    void setTestSpeaker(std::function<uint64_t()> clock, Speaker speaker) override {  // before start()
+        clock_ = std::move(clock);
+        speaker_ = std::move(speaker);
+    }
     Info info() const override {
         Info i;
         i.buffer = buffer_.load();
@@ -76,6 +82,7 @@ public:
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
     int infoVersion() const override { return 0; }
+    double hostRate() const override { return 1e9; }  // steady clock nanoseconds, or the test speaker's (the loop gear's, also 1e9)
 
 private:
     static constexpr int kMin = 32, kMax = 4096;
@@ -83,6 +90,8 @@ private:
     std::atomic<long> overloads_{0};
     std::atomic<bool> run_{false};
     std::thread thread_;
+    std::function<uint64_t()> clock_;
+    Speaker speaker_;
 };
 
 #ifdef __APPLE__
@@ -163,6 +172,11 @@ public:
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
     int infoVersion() const override { return version_.load(std::memory_order_relaxed); }
+    double hostRate() const override {
+        mach_timebase_info_data_t tb{};
+        mach_timebase_info(&tb);
+        return tb.numer ? 1e9 * double(tb.denom) / double(tb.numer) : 1e9;
+    }
 
 private:
     template <typename T>
@@ -266,14 +280,14 @@ private:
         stop();
         return false;
     }
-    static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp*, UInt32, UInt32 frames,
+    static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp* ts, UInt32, UInt32 frames,
                              AudioBufferList* io) {
         auto* me = static_cast<MacOut*>(self);
         audio_priority::beat();  // the hang watchdog's heartbeat
         if (io->mNumberBuffers < 2) return noErr;
         auto* l = static_cast<float*>(io->mBuffers[0].mData);
         auto* r = static_cast<float*>(io->mBuffers[1].mData);
-        me->render_(l, r, int(frames));
+        me->render_(l, r, int(frames), ts && (ts->mFlags & kAudioTimeStampHostTimeValid) ? ts->mHostTime : mach_absolute_time());
         // A buffer size change fades out first and back in after (2.7 ms each way).
         float g = me->gain_.load(std::memory_order_relaxed);
         const float to = me->target_.load(std::memory_order_relaxed);

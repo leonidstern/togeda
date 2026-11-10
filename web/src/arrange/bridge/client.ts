@@ -457,6 +457,9 @@ export class BridgeClient {
       case "hw":
         this.hw.set(`${msg.track}|${msg.key}`, { here: msg.here, mac: msg.mac, instrument: msg.instrument, port: msg.port });
         return this.onChange();
+      case "hwCalibrated":
+        this.hwCalibration = msg.ok ? { state: "done", frames: msg.frames } : { state: "error", text: msg.error ?? "It didn't work." };
+        return this.onChange();
       case "hwPing":
         this.hwPings.set(`${msg.track}|${msg.key}`, { busy: false, ok: msg.ok, frames: msg.frames, error: msg.error });
         return this.onChange();
@@ -700,7 +703,37 @@ export class BridgeClient {
       this.send({ t: "nativeOn", project, buffer, exclusive });
     });
   }
+  /** Recording in Native: a take of an engine track's output ({track}) or an interface input pair ({pair}) from the next block that plays. */
+  async nativeRecord(from: { track: number } | { pair: number }): Promise<void> {
+    const m = await this.request({ t: "nativeRec", ...from }, 5000);
+    if (m.t !== "nativeRec") throw new Error(m.t === "error" && m.message ? m.message : `${BRIDGE_START} didn't start recording.`);
+  }
+  /** Stops it: where the take starts in the song (frames) and its stereo samples, interleaved. */
+  async nativeRecordStop(): Promise<{ start: number; pcm: Float32Array; lost: boolean }> {
+    const t = await this.request({ t: "nativeRecStop" }, 10_000);
+    if (t.t !== "nativeTake") throw new Error(`${BRIDGE_START} didn't stop recording.`);
+    const bytes = new Uint8Array(t.frames * 8);
+    for (let offset = 0; offset < bytes.length;) {
+      const m = await this.request({ t: "nativeTakeRead", offset }, 30_000);
+      if (m.t !== "nativeTakeData" || m.offset !== offset) throw new Error(`${BRIDGE_START} sent the wrong part of the take.`);
+      const bin = atob(m.data);
+      if (!bin.length) break;
+      for (let i = 0; i < bin.length && offset + i < bytes.length; i++) bytes[offset + i] = bin.charCodeAt(i);
+      offset += bin.length;
+    }
+    this.send({ t: "nativeTakeDone" });
+    return { start: t.start, pcm: new Float32Array(bytes.buffer), lost: t.lost };
+  }
+  /** Input monitoring in Native: interface pair `pair` plays into Main at engine track `track`'s fader and pan; -1 off. */
+  nativeMonitor(track: number, pair: number) {
+    const key = `${track}|${pair}`;
+    if (key === this.monitorSent) return;
+    this.monitorSent = key;
+    this.send({ t: "nativeMonitor", track, pair });
+  }
+  private monitorSent = "-1|-1";
   nativeOff() {
+    this.monitorSent = "-1|-1";
     this.nativeOnNow = false;
     this.nativeOutInfo = null;
     this.send({ t: "nativeOff" });
@@ -1011,6 +1044,13 @@ export class BridgeClient {
   // ---- Outboard gear (bridge core/Hardware.h) ----
   /** The Audio menu's Hardware Interface: "" picks the first interface with inputs and outputs. */
   hwPick(id: string) { this.send({ t: "hwPick", id }); }
+  /** Calibrate in Native: the interface's round trip, a click out of Out 1-2 back into In 1-2 through a cable. */
+  hwCalibrate(out = 0, inPair = 0) {
+    this.hwCalibration = { state: "running" };
+    this.send({ t: "hwCalibrate", out, in: inPair });
+    this.onChange();
+  }
+  hwCalibration: { state: "idle" | "running" } | { state: "done"; frames: number } | { state: "error"; text: string } = { state: "idle" };
   /** Use the gear of a hardware plug-in set up on another Mac on this one. */
   hwHere(track: string, key: string) { this.send({ t: "hw", track, key, op: "here" }); }
   /** A Hardware Instrument's MIDI port ("" none). */

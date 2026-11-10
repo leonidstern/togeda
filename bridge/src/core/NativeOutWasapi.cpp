@@ -236,6 +236,7 @@ public:
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
     int infoVersion() const override { return version_.load(std::memory_order_relaxed); }
+    double hostRate() const override { return qpcRate_; }  // QueryPerformanceCounter ticks per second
 
 private:
     static constexpr int kMax = 4096;  // frames the engine renders at once
@@ -493,8 +494,8 @@ private:
             const auto t0 = std::chrono::steady_clock::now();
             audio_priority::beat();  // the hang watchdog's heartbeat
             UINT32 frames = s.bufferFrames;
+            UINT32 padding = 0;  // frames still queued ahead of these
             if (!s.exclusive) {
-                UINT32 padding = 0;
                 if (FAILED(s.client->GetCurrentPadding(&padding))) return;
                 if (padding == 0 && !firstEvent) overloads_.fetch_add(1, std::memory_order_relaxed);  // it ran dry
                 frames = s.bufferFrames - padding;
@@ -503,9 +504,13 @@ private:
             if (!frames) continue;
             BYTE* data = nullptr;
             if (FAILED(s.renderClient->GetBuffer(frames, &data))) return;  // gone: open again
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            const double ticksPerFrame = qpcRate_ / double(s.format.wf.Format.nSamplesPerSec);
             for (UINT32 done = 0; done < frames;) {
                 const int n = int(std::min<UINT32>(frames - done, kMax));
-                render_(l.data(), r.data(), n);
+                // The host time (QueryPerformanceCounter) when the first of these frames goes out.
+                render_(l.data(), r.data(), n, uint64_t(now.QuadPart) + uint64_t(double(padding + done) * ticksPerFrame));
                 fade(l.data(), r.data(), n);
                 writeFrames(s.format, l.data(), r.data(), n, data + size_t(done) * s.format.wf.Format.nBlockAlign);
                 done += UINT32(n);
@@ -531,6 +536,7 @@ private:
     }
 
     Render render_;
+    const double qpcRate_ = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return double(f.QuadPart); }();
     std::thread thread_;
     HANDLE wake_ = nullptr;
     mutable std::mutex mutex_;

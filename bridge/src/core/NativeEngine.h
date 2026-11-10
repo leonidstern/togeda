@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "Chain.h"
+#include "Hardware.h"
 #include "Util.h"
 #include "daw/bridge.h"
 #include "daw/export.h"
@@ -111,10 +112,55 @@ public:
         return files_.size();
     }
 
-    // Audio thread: `frames` of stereo at kRate into l and r (overwritten).
-    void render(float* l, float* r, int frames);
+    // Audio thread: `frames` of stereo at kRate into l and r (overwritten);
+    // `host`: the host clock when the first of them goes out.
+    void render(float* l, float* r, int frames, uint64_t host = 0);
+    // The output's host clock ticks per second (NativeOut::hostRate). Before play.
+    void setHostRate(double perSecond) { hostPerFrame_ = perSecond / kRate; }
+
+    // ---- Recording (Leo 2026-11-10, recording recs 1 and 2) ----
+    // Main thread. A take starts with the next block that plays: track
+    // `track`'s output after its fader (an engine track index, as the page's
+    // Input from a track), or interface input pair `pair` of `hub` (In 1-2
+    // is 0), each frame read `roundTrip` frames after the moment it was
+    // heard, so it lands where it was played. False with a sentence.
+    bool recordStart(int track, int pair, std::shared_ptr<HardwareHub> hub, int roundTrip, std::string& error);
+    struct Take {
+        int64_t start = -1;      // the timeline frame of its first frame; -1: nothing played
+        std::vector<float> pcm;  // stereo, interleaved
+        bool lost = false;       // the recorder fell behind and audio is missing
+    };
+    // Main thread: stops and hands over the take.
+    Take recordStop();
+    bool recording() const { return recThread_.joinable(); }
+    // Input monitoring (rec 8): interface pair `pair` plays into Main at
+    // track `track`'s fader and pan (its gain, pan and mute as the snapshot
+    // says), as soon as it comes in. track < 0: off.
+    void monitor(int track, int pair, std::shared_ptr<HardwareHub> hub);
 
 private:
+    // ---- Recording ----
+    void recorder();
+    double hostPerFrame_ = 1e9 / kRate;
+    std::thread recThread_;
+    std::atomic<bool> recQuit_{false};
+    std::atomic<int> recState_{0};  // 0 off, 1 waiting for a block that plays, 2 recording
+    int recTrack_ = -1, recPair_ = -1, recRoundTrip_ = 0;
+    std::shared_ptr<HardwareHub> recHub_;
+    std::atomic<int64_t> recStart_{-1};
+    std::atomic<uint64_t> recHost_{0};
+    std::atomic<int64_t> recStopAt_{INT64_MAX};  // io frame the interface take ends at
+    static constexpr uint64_t kRecRing = 1u << 20;  // floats: 10 s of stereo
+    std::unique_ptr<float[]> recRing_;
+    std::atomic<uint64_t> recW_{0}, recR_{0};
+    std::atomic<bool> recLost_{false};
+    Take take_;  // the recorder thread's until it ends
+    // Monitoring: the pair and track, set together (seq odd while changing).
+    std::atomic<int> monTrack_{-1}, monPair_{-1};
+    std::shared_ptr<HardwareHub> monHub_;  // main thread; the audio thread reads monHubRaw_
+    std::atomic<HardwareHub*> monHubRaw_{nullptr};
+    int64_t monIo_ = 0;  // audio thread: the next io frame monitoring reads
+
     // ---- Plug-in links (see the top) ----
     // A chain's processed blocks reach the link thread's receive() through
     // this, which outlives the engine as long as a chain holds it.

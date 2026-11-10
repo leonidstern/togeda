@@ -159,7 +159,7 @@ int run(double seconds, int tracks, bool device) {
     std::chrono::steady_clock::time_point last{};
     auto out = NativeOut::make(!device);
     std::string error;
-    const bool started = out->start([&](float* l, float* r, int n) {
+    const bool started = out->start([&](float* l, float* r, int n, uint64_t) {
         const auto t0 = std::chrono::steady_clock::now();
         engine.render(l, r, n);
         const auto t1 = std::chrono::steady_clock::now();

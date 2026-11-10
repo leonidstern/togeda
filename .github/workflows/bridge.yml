@@ -71,6 +71,7 @@ jobs:
       - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/hardware-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/open-file-e2e.mjs build/daw-bridge-headless
 

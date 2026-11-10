@@ -57,6 +57,8 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
 }
 
 NativeEngine::~NativeEngine() {
+    if (recording()) recordStop();
+    monitor(-1, -1, nullptr);
     linkQuit_ = true;
     if (linkThread_.joinable()) linkThread_.join();
     if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
@@ -879,7 +881,7 @@ NativeEngine::State NativeEngine::take() {
     return st;
 }
 
-void NativeEngine::render(float* l, float* r, int frames) {
+void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
     constexpr int B = daw::Player::kMaxBlock;
     int done = 0;
     // What's left of the last block first.
@@ -932,12 +934,54 @@ void NativeEngine::render(float* l, float* r, int frames) {
         const daw::BridgeTempo tempo{bpm_.load(std::memory_order_relaxed), sigNum_.load(std::memory_order_relaxed),
                                      sigDen_.load(std::memory_order_relaxed)};
         if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
-            player_.process(s, transport_, outL, outR, B, peaks, master, ext, -1, nullptr, streams_->master(),
-                            streams_->masterPeaks());
+            // Recording: the take starts with the first block that plays,
+            // where it is in the song and when it is heard.
+            const int rec = recState_.load(std::memory_order_acquire);
+            const int64_t at = transport_.position;
+            const int tap = rec && transport_.playing && recTrack_ >= 0 ? recTrack_ : -1;
+            float tapped[2 * B];
+            player_.process(s, transport_, outL, outR, B, peaks, master, ext, tap, tap >= 0 ? tapped : nullptr,
+                            streams_->master(), streams_->masterPeaks());
             streams_->advance(B);
+            if (rec == 1 && transport_.playing) {
+                recStart_.store(at, std::memory_order_relaxed);
+                recHost_.store(host + uint64_t(double(done) * hostPerFrame_), std::memory_order_relaxed);
+                recState_.store(2, std::memory_order_release);
+            }
+            if (tap >= 0 && recState_.load(std::memory_order_relaxed) == 2) {
+                const uint64_t w = recW_.load(std::memory_order_relaxed);
+                if (w + 2 * B - recR_.load(std::memory_order_acquire) > kRecRing) {
+                    recLost_.store(true, std::memory_order_relaxed);
+                } else {
+                    for (int i = 0; i < B; ++i) {
+                        recRing_[(w + 2 * uint64_t(i)) % kRecRing] = tapped[i];
+                        recRing_[(w + 2 * uint64_t(i) + 1) % kRecRing] = tapped[B + i];
+                    }
+                    recW_.store(w + 2 * B, std::memory_order_release);
+                }
+            }
         } else {
             player_.hold(s, outL, outR, B);  // fades out what played before the locate
             std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
+        }
+        // Input monitoring: the newest frames from the interface, at the track's fader and pan.
+        if (HardwareHub* hub = monHubRaw_.load(std::memory_order_acquire)) {
+            const int mt = monTrack_.load(std::memory_order_relaxed), mp = monPair_.load(std::memory_order_relaxed);
+            if (mt >= 0 && mp >= 0 && std::size_t(mt) < s.tracks.size() && hub->running()) {
+                const int64_t now = hub->now(), lag = int64_t(B) + hub->buffer();
+                if (monIo_ + B > now || monIo_ < now - 4 * lag) monIo_ = now - lag;  // (re)start, or caught up with
+                float il[B], ir[B];
+                hub->read(mp, monIo_, il, ir, B);
+                monIo_ += B;
+                const daw::TrackPlay& tp = s.tracks[std::size_t(mt)];
+                const float g = tp.mute ? 0.0f : tp.gain * s.master;
+                const float gl = g * (tp.pan > 0 ? 1.0f - tp.pan : 1.0f), gr = g * (tp.pan < 0 ? 1.0f + tp.pan : 1.0f);
+                for (int i = 0; i < B; ++i) {
+                    outL[i] += il[i] * gl;
+                    outR[i] += ir[i] * gr;
+                    master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));  // Main's meter hears it
+                }
+            }
         }
         // Main's loudness, measured on the mix before Mono folds it (as arrange_main.cpp).
         if (restart) loudness_.clear();
@@ -970,6 +1014,110 @@ void NativeEngine::render(float* l, float* r, int frames) {
             peaks_[daw::kMaxTracks].store(master, std::memory_order_relaxed);
         playing_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
         position_.store(transport_.position, std::memory_order_relaxed);
+    }
+}
+
+// ---------- Recording ----------
+
+bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub> hub, int roundTrip, std::string& error) {
+    if (recording()) recordStop();
+    if (track < 0 && (pair < 0 || pair >= HardwareHub::kPairs || !hub)) {
+        error = "Pick the track's Input first.";
+        return false;
+    }
+    if (track >= daw::kMaxTracks) {
+        error = "That track isn't in the project.";
+        return false;
+    }
+    recTrack_ = track;
+    recPair_ = track >= 0 ? -1 : pair;
+    recHub_ = track >= 0 ? nullptr : std::move(hub);
+    recRoundTrip_ = std::max(0, roundTrip);
+    if (recHub_) recHub_->retain();  // the interface stays open while it records
+    if (!recRing_) recRing_ = std::make_unique<float[]>(kRecRing);
+    recW_ = 0, recR_ = 0;
+    recLost_ = false;
+    recStart_ = -1;
+    recStopAt_ = INT64_MAX;
+    take_ = Take{};
+    recQuit_ = false;
+    recState_.store(1, std::memory_order_release);
+    recThread_ = std::thread([this] { recorder(); });
+    return true;
+}
+
+NativeEngine::Take NativeEngine::recordStop() {
+    if (!recording()) return {};
+    // The interface: what's heard now comes back a round trip from now.
+    if (recHub_ && recState_.load(std::memory_order_acquire) == 2)
+        recStopAt_.store(recHub_->now() + 2 * recHub_->buffer() + recRoundTrip_, std::memory_order_release);
+    recState_.store(0, std::memory_order_release);
+    recQuit_ = true;
+    recThread_.join();
+    if (recHub_) recHub_->release();
+    recHub_.reset();
+    Take t = std::move(take_);
+    take_ = Take{};
+    t.lost = t.lost || recLost_.load();
+    return t;
+}
+
+// Moves the take out of the audio thread's ring, or reads it from the
+// interface's input as it comes in, until stopped.
+void NativeEngine::recorder() {
+    std::vector<float> l(4096), r(4096);
+    int64_t io = INT64_MIN;
+    bool started = false;
+    for (;;) {
+        const bool quit = recQuit_.load(std::memory_order_acquire);
+        if (quit) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // the last block lands
+        if (!started && recStart_.load(std::memory_order_relaxed) >= 0) {
+            started = true;
+            take_.start = recStart_.load(std::memory_order_relaxed);
+        }
+        if (started && recTrack_ >= 0) {
+            const uint64_t w = recW_.load(std::memory_order_acquire);
+            for (uint64_t p = recR_.load(std::memory_order_relaxed); p < w; ++p) take_.pcm.push_back(recRing_[p % kRecRing]);
+            recR_.store(w, std::memory_order_release);
+        } else if (started && recHub_) {
+            if (io == INT64_MIN) io = recHub_->frameAt(recHost_.load(std::memory_order_relaxed)) + recRoundTrip_;
+            int64_t upTo = recHub_->now();
+            if (quit) {
+                const int64_t end = recStopAt_.load(std::memory_order_acquire);
+                if (end != INT64_MAX) recHub_->waitUntil(end + 1, 1000);
+                upTo = std::min(recHub_->now(), end);
+            }
+            if (upTo - io > HardwareHub::kRing - 8192) take_.lost = true;  // fell behind: the oldest are gone
+            while (io < upTo) {
+                const int n = int(std::min<int64_t>(4096, upTo - io));
+                recHub_->read(recPair_, io, l.data(), r.data(), n);
+                for (int i = 0; i < n; ++i) {
+                    take_.pcm.push_back(l[size_t(i)]);
+                    take_.pcm.push_back(r[size_t(i)]);
+                }
+                io += n;
+            }
+        }
+        if (quit) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+
+void NativeEngine::monitor(int track, int pair, std::shared_ptr<HardwareHub> hub) {
+    if (track < 0 || pair < 0 || pair >= HardwareHub::kPairs) hub.reset();
+    if (hub == monHub_ && monTrack_.load() == track && monPair_.load() == pair) return;
+    monHubRaw_.store(nullptr, std::memory_order_release);
+    // The audio thread may still read through the old one this block: hold it a moment.
+    if (monHub_) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        monHub_->release();
+    }
+    monHub_ = std::move(hub);
+    monTrack_ = monHub_ ? track : -1;
+    monPair_ = monHub_ ? pair : -1;
+    if (monHub_) {
+        monHub_->retain();
+        monHubRaw_.store(monHub_.get(), std::memory_order_release);
     }
 }
 

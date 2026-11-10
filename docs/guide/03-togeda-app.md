@@ -510,6 +510,18 @@ To play your synth in the project:
 
 ![Hardware Instrument on a track](images/hardware-instrument.png)
 
+**Record it as you play it.** To keep a pass where you ride the synth's
+knobs, record it as a take:
+
+1. Add an audio track and set its **Input** to the synth's track, in its
+   right-click menu or its strip in Session View.
+2. Click its red dot (**Record Enable**), then **Record**.
+
+Each pass lands as a take, in time, ready to comp (see
+[Recording](05-arrangement.md#recording)).
+
+![A track recording the synth's track](images/record-gear.png)
+
 ### Print it
 
 **Real gear, real time.** Commit Track, Render with Plug-in and Export send

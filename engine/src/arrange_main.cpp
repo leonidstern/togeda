@@ -213,7 +213,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
     // a take's start frame is where it sits in the song.
     if (numInputs > 0)
         daw::gInput.capture(inputs[0].data, int(inputs[0].numberOfChannels), kQuantum,
-                            uint64_t(gTransport.position));
+                            uint64_t(gTransport.position), gQuanta.load(std::memory_order_relaxed) * uint64_t(kQuantum));
     // Plug-in tracks: processed audio from the bridge, or dry when it is late.
     // While the streams cue up at play the transport waits, in silence.
     const float* ext[kMaxTracks];

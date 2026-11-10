@@ -7,8 +7,15 @@
 // round trip, and the Audio menu's Hardware Interface shows the open
 // interface; Hardware Instrument goes on a new track with the test synth's
 // MIDI port, and Commit Track prints it (no clips) with its clicks on the
-// beats. With a folder, saves the user guide's hardware-insert.png,
-// hardware-instrument.png and hardware-interface.png.
+// beats; a track with Synth as its Input records it as a take, its clicks
+// on the beats too, and the Input menu offers the interface's In 1-2 to In
+// 7-8 (they record in Native; Browser says so). Recording recs 3 and 4 (Leo
+// 2026-11-10): Calibrate measures the input's latency (the engine's output
+// as the "microphone"), and recording over a loop puts each pass on its own
+// take lane with its clicks on the beats. With a folder, saves the user
+// guide's hardware-insert.png, hardware-instrument.png,
+// hardware-interface.png, record-gear.png, input-pairs.png, calibrate.png,
+// loop-record.png and loop-takes.png.
 // Local only (CI's smoke job has no bridge).
 // Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
 //        node web/scripts/hardware-e2e.mjs http://localhost:4173/ [screenshot dir]
@@ -90,8 +97,8 @@ if (SHOTS) {  // Track View with the card
 await page.evaluate(() => { __arrange.locate(0); __arrange.play(); });
 await sleep(3000);
 await page.evaluate(() => __arrange.stop());
-const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins").length);
-ok("playback goes through the gear without plug-in dropouts", drops === 0, `${drops} dropout lines`);
+const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins"));
+ok("playback goes through the gear without plug-in dropouts", drops.length === 0, JSON.stringify(drops));
 
 // Audio menu: Hardware Interface.
 await page.click("#audio-toggle");
@@ -132,6 +139,136 @@ if (SHOTS) {
   await sleep(300);
   await page.screenshot({ path: join(SHOTS, "hardware-instrument.png"), clip: { x: tv.x, y: tv.y, width: Math.min(tv.width, box.x + box.width + 260 - tv.x), height: tv.height } });
 }
+
+// Calibrate (recs 4): the input is a cable from the engine's own output
+// (a MediaStream loop inside the browser), so the round trip is measured.
+await page.evaluate(() => {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const h = __arrange.engine.handle(), ctx = h.emscriptenGetAudioObject(h._daw_context()), node = h.emscriptenGetAudioObject(h._daw_node());
+    const d = ctx.createMediaStreamDestination();
+    node.connect(d);
+    return d.stream;
+  };
+});
+await page.click("#audio-toggle");
+await page.click("[data-calibrate]");
+ok("Calibrate measures the round trip", await until(() => document.querySelector("[data-calibration]")?.dataset.calibration === "done", null, 15000),
+  await page.evaluate(() => document.querySelector("#record-latency")?.textContent));
+ok("and takes from the input move back by it", await page.evaluate(() => /Now [\d.]+ ms, calibrated\./.test(document.querySelector("#record-latency")?.textContent ?? "")));
+if (SHOTS) {
+  await page.mouse.move(0, 0);
+  await sleep(300);
+  const sec = await page.locator("#record-latency").boundingBox(), menu = await page.locator("#audio-menu").boundingBox();
+  await page.screenshot({ path: join(SHOTS, "calibrate.png"), clip: { x: menu.x, y: sec.y - 4, width: menu.width, height: sec.height + 14 } });
+}
+await page.keyboard.press("Escape");
+
+// Record the gear's return (Leo 2026-11-10, "add it back"): a new track
+// whose Input is Synth records it as a take while it plays, in time.
+const view = (v) => page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, v);
+const take = await page.evaluate((synth) => { const m = __arrange.model, id = m.addTrack("Synth Take", undefined, synth); m.doc.commit(); return id; }, synth);
+await view("session");
+await page.click(`[data-audio-from="${take}"]`);
+// The interface's input pairs are offered too (recs 1 and 2): In 1-2 to In 7-8 on the test gear.
+const pairs = await page.evaluate(() => [...document.querySelectorAll("[role=option]")].map((o) => o.textContent.trim()).filter((t) => /^In \d+-\d+$/.test(t)));
+ok("the Input menu offers the interface's inputs", pairs.join() === "In 1-2,In 3-4,In 5-6,In 7-8", pairs.join());
+if (SHOTS) {
+  await sleep(300);
+  const lb = await page.getByRole("listbox", { name: "Input for Synth Take" }).boundingBox(), sel = await page.locator(`[data-audio-from="${take}"]`).boundingBox();
+  const x = Math.min(lb.x, sel.x) - 8, y = Math.min(lb.y, sel.y) - 8;
+  await page.screenshot({ path: join(SHOTS, "input-pairs.png"), clip: { x, y, width: Math.max(lb.x + lb.width, sel.x + sel.width) - x + 8, height: Math.max(lb.y + lb.height, sel.y + sel.height) - y + 8 } });
+}
+await page.getByRole("option", { name: "Synth", exact: true }).click();
+await view("arrange");
+await page.evaluate((id) => __arrange.revealTrack(id), take);
+await page.click(`[data-arm="${take}"]`);
+ok("Synth Take records from Synth", await until((id) => document.querySelector(`[data-from-tag="${id}"]`)?.textContent?.includes("Synth"), take));
+await page.evaluate(() => __arrange.locate(0));
+await page.click("#record");
+ok("recording starts", await until(() => __arrange.rec.on, null, 10000));
+await sleep(4000);
+await page.click("#record");
+ok("the take lands on Synth Take", await until((id) => __arrange.model.tracks().find((t) => t.id === id)?.lanes.length === 1
+  && __arrange.model.clips().some((c) => c.span.t === id && c.lane), take, 20000));
+await sleep(800);
+if (SHOTS) {
+  const hd = await page.locator(`.th[data-track="${synth}"]`).boundingBox(), tk = await page.locator(`.th[data-track="${take}"]`).boundingBox();
+  await page.screenshot({ path: join(SHOTS, "record-gear.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: tk.y + tk.height - hd.y + 8 } });
+}
+const rec = await page.evaluate(async (id) => {
+  const m = __arrange.model, t = m.track(id), c = m.clips().find((x) => x.span.t === id && x.lane);
+  const pcm = c && await __arrange.media.pcm(c.blob);
+  if (!pcm) return null;
+  const l = pcm[0], perBeat = 48000 * 60 / m.bpm(), at = m.ticksToFrames(c.span.s) - (c.span.o ?? 0), hits = [];
+  for (let i = 0; i < l.length; i++) if (Math.abs(l[i]) > 0.25) { hits.push(at + i); i += 1000; }
+  return { src: t.lanes[0].src, channels: pcm.length, secs: +(l.length / 48000).toFixed(2), hits: hits.slice(0, 6), perBeat };
+}, take);
+ok("its clicks are on the beats", rec && rec.src === "Recorded from Synth" && rec.hits.length > 2
+  && rec.hits.every((h) => Math.abs(h / rec.perBeat - Math.round(h / rec.perBeat)) * rec.perBeat < 2), JSON.stringify(rec));
+
+// Loop recording (recs 3): Loop on over bar 2, two passes and most of a third:
+// each pass is a take on its own lane at the loop's start, clicks on the
+// beats, and the newest whole pass plays on the track.
+await page.evaluate(() => {
+  const m = __arrange.model, st = __arrange.st;
+  st.loop = { on: false, s: m.ticksPerBar(), e: 2 * m.ticksPerBar() };
+  st.scrollTick = 0;
+  st.pxPerTick = 520 / (2.2 * m.ticksPerBar()); // two bars in the guide's picture
+});
+await page.click("#loop");
+await page.evaluate(() => __arrange.locate(__arrange.st.loop.s));
+await page.click("#record");
+ok("loop recording starts with Loop on", await until(() => __arrange.rec.on && __arrange.rec.loop, null, 10000) && await page.evaluate(() => __arrange.st.loop.on));
+// Where the timeline's recording box is: its pass and the playhead (ticks).
+const at = (pass, part) => until(([pass, part]) => {
+  const r = __arrange.canvas().rec, st = __arrange.st;
+  return r.pass > pass || (r.pass === pass && r.last > st.loop.s + part * (st.loop.e - st.loop.s));
+}, [pass, part], 15000);
+await at(2, 0.25);
+if (SHOTS) {
+  const hd = await page.locator(`.th[data-track="${synth}"]`).boundingBox(), tk = await page.locator(`.th[data-track="${take}"]`).boundingBox();
+  await page.screenshot({ path: join(SHOTS, "loop-record.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: tk.y + tk.height - hd.y + 8 } });
+}
+await at(3, 0.7); // two passes and most of a third
+await page.click("#record");
+ok("each pass lands as a take of its own (Take 2 on)", await until((id) => __arrange.model.track(id)?.lanes.length >= 4, take, 20000),
+  await page.evaluate((id) => JSON.stringify(__arrange.model.track(id)?.lanes.map((l) => l.name)), take));
+const passes = await page.evaluate(async (id) => {
+  const m = __arrange.model, t = m.track(id), out = [], perBeat = 48000 * 60 / m.bpm(), s = m.ticksPerBar();
+  for (const lane of t.lanes.slice(1)) {
+    const c = m.clips().find((x) => x.span.t === id && x.lane === lane.id);
+    const pcm = c && await __arrange.media.pcm(c.blob);
+    if (!pcm) { out.push(null); continue; }
+    const l = pcm[0], o = c.span.o ?? 0, at = m.ticksToFrames(c.span.s), hits = [];
+    for (let i = o; i < o + c.span.n; i++) if (Math.abs(l[i]) > 0.25) { hits.push(at + i - o); i += 1000; }
+    out.push({ name: lane.name, src: lane.src, start: c.span.s === s, whole: c.span.n === m.ticksToFrames(s), bars: +(c.span.n / m.ticksToFrames(s)).toFixed(2), hits: hits.length, onBeat: hits.every((h) => Math.abs(h / perBeat - Math.round(h / perBeat)) * perBeat < 2) });
+  }
+  // What Main plays over the loop: the newest copy there (Copy to Main).
+  const comp = t.comps.filter((c) => c.s <= s && c.e >= 2 * s).sort((a, b) => a.at - b.at).at(-1);
+  const whole = t.lanes.slice(1).filter((l, i) => out[i]?.whole).at(-1);
+  return { out, main: t.lanes.find((l) => l.id === comp?.lane)?.name, whole: whole?.name };
+}, take);
+// The last pass may be cut short by Stop; every other pass is the loop's bar.
+ok("each pass starts at the loop, a bar long, clicks on the beats", passes.out.length >= 3 && passes.out.every((p, i) => p && p.start
+  && (p.whole || i === passes.out.length - 1) && p.hits >= 2 && p.onBeat && p.src === `Recorded from Synth, loop pass ${i + 1}`), JSON.stringify(passes.out));
+ok("the newest whole pass plays on the track", passes.main && passes.main === passes.whole, JSON.stringify(passes));
+if (SHOTS) {
+  await page.click(`.th[data-track="${take}"] [aria-label="Show takes"]`);
+  await sleep(500);
+  const hd = await page.locator(`.th[data-track="${take}"]`).boundingBox();
+  const rows = await page.evaluate((id) => __arrange.rows().filter((r) => r.trackId === id).reduce((h, r) => h + r.h, 0), take);
+  await page.screenshot({ path: join(SHOTS, "loop-takes.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: rows + 8 } });
+  await page.click(`.th[data-track="${take}"] [aria-label="Hide takes"]`);
+}
+await page.click("#loop");
+
+// In Browser, a take from In 1-2 points to Native, where it lands exactly
+// (the toast is in textContent: toasts are hidden for the pictures).
+await page.evaluate((id) => __arrange.act.audioFrom(id, "hw:0"), take);
+await page.click("#record");
+ok("in Browser, In 1-2 asks for Playback Engine: Native", await until(() => /In 1-2 records in Playback Engine: Native/.test(document.body.textContent))
+  && !(await page.evaluate(() => __arrange.rec.on)));
+await page.evaluate((id) => __arrange.act.audioFrom(id, null), take);
 
 // Commit Track prints the synth (no clips) over the project's length, in
 // real time: the project is cut to its first 4 bars first, to keep it short.

@@ -619,7 +619,7 @@ int main() {
         std::atomic<long> pulled{0};
         auto out = NativeOut::make(false);
         std::string error;
-        const bool started = out->start([&](float* l, float* r, int n) {
+        const bool started = out->start([&](float* l, float* r, int n, uint64_t) {
             std::fill(l, l + n, 0.0f);
             std::fill(r, r + n, 0.0f);
             pulled += n;

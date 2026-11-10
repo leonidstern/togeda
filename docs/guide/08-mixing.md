@@ -512,7 +512,8 @@ Togeda says so. It's there within a minute.
   folder, at most 4 GB, and the copies used longest ago go first. It reads a
   few seconds ahead of the playhead.
 - The picture's guide audio plays like any other track.
-- Recording needs Browser for now.
+- Recording works too: from another track, or from your interface's inputs
+  (see below).
 
 **Dial in your latency.** In Native, **Buffer Size** takes the place of Low
 and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
@@ -543,6 +544,41 @@ does:
   output's **Advanced** tab, **Exclusive Mode**), or the output can't run
   at 48 kHz.
 - Togeda remembers it on this PC. It starts off.
+
+### Record from your interface
+
+**Record your gear and your mics, right on time.** In Native, a track's
+**Input** can be your interface's own inputs: **In 1-2**, **In 3-4** and so
+on, in stereo. The Togeda app plays and records on the interface's own
+clock, so a take lands where you played it, to the sample.
+
+To record from your interface:
+
+1. Pick the interface under **Hardware Interface** in the Audio menu, and
+   set your Mac's sound output to it too.
+2. Set a track's **Input** to the pair your mic or gear is plugged into.
+3. Click its red dot (**Record Enable**), then **Record**.
+
+**Calibrate once.** Under **Recording** in the Audio menu, in Native, **Calibrate** measures your
+interface's round trip, from a sound going out to it coming back in:
+
+1. Connect a cable from **Out 1-2** to **In 1-2**.
+2. Click **Calibrate**. Togeda plays a click and listens for it.
+
+Togeda keeps the number for this interface at this buffer size, and moves
+every take back by it. Until you calibrate it uses an estimate, and the
+Audio menu says so.
+
+**Hear yourself through Togeda.** With **Input Monitoring** on (it is, to
+start), the armed track's input plays through its fader and pan to Main
+while you're stopped, playing or recording. Its plug-ins don't run on it
+yet. To hear yourself with no delay at all, turn it off and use your
+interface's direct monitoring.
+
+- The microphone (your Mac's input) records in Browser. In Native, a
+  track records from the interface or from another track.
+
+![In 1-2 to In 7-8 in a track's Input](images/input-pairs.png)
 
 ### Long files play from disk
 
