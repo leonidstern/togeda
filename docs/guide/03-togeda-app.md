@@ -56,7 +56,7 @@ Everything works as on studio.togeda.app, and more:
 
 - **Plug-ins, ready at once.** No pairing and no code. The info bar says
   **Plug-ins · 214**. The Audio menu shows how many were found, the CPU
-  they take, any that stopped working, and **Rescan Plug-ins**.
+  they take, any that stopped working, and **Rescan**.
 - **Keep working offline.** Your edits are saved on this Mac first, and go
   out to everyone when you're back online.
 - **Versions, Trash and presets work offline too.** A version saved offline

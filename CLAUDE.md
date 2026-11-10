@@ -169,6 +169,9 @@ follow, add one line here in the same PR.
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
 - Pop-ups are at least as wide as their button, same font size.
+- Short settings text (Leo 2026-11-10, "suppose user know details"): menus and popovers
+  like the Audio menu show settings and numbers, and a line only where something needs doing
+  (a short warning); explanations live in the guide.
 - The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
 - Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
   Nudge left; frame rate, people and one icon strip (Comments, History,
