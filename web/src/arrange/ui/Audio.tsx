@@ -1,8 +1,8 @@
 // Audio menu in the info bar (Leo 2026-10-28: Audio as an icon there): latency mode (Low or Safe, ../latency.ts), the
 // output latency the browser reports, the dropouts heard while playing with where and why (../dropouts.ts), long files
-// playing from disk (../streamer.ts), a warning when
-// the output device is not at 48 kHz, the direct monitoring tip, and the
-// MIDI controllers Togeda Bridge sees (../midi, MIDI Map mode).
+// playing from disk (../streamer.ts), a warning when the output device is not at 48 kHz, and the MIDI controllers
+// Togeda Bridge sees (../midi, MIDI Map mode). Text is short (Leo 2026-11-10, "suppose user know details"): settings
+// and numbers, plus a line only where something needs doing; the guide explains the rest.
 
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
@@ -68,11 +68,7 @@ function PlaybackEngine() {
           ))}
         </Seg>
       </div>
-      <p className="m-0 text-text2">
-        Native plays the song in the Togeda app itself, straight to {isMac ? "the Mac's" : "your computer's"} sound output, outside the web view.
-        Plug-ins, warped clips, Session View clips and the loudness meter run in the app too. A warped clip you change is silent for a moment while the app makes it again.
-        {RECORDING && " Takes from your audio interface's inputs record in Native; the microphone records in Browser."}
-      </p>
+      {RECORDING && pe === "native" && <p className="m-0 text-text2">The microphone records in Browser only.</p>}
     </section>
   );
 }
@@ -85,29 +81,23 @@ function PlaybackEngine() {
 function RecordLatency() {
   const app = useApp();
   const c = app.act.calibration();
-  const source = c.source === "calibrated" ? "calibrated" : c.source === "estimate" ? "the browser's estimate" : "a guess, until you calibrate";
+  const source = c.source === "calibrated" ? "calibrated" : c.source === "estimate" ? "the browser's estimate" : "a guess";
   return (
     <section id="record-latency" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <div className="flex items-center gap-2">
-        <span className="flex-1 font-medium">Recording Latency</span>
+        <span className="flex-1 font-medium">Recording</span>
         <Push small data-calibrate isDisabled={c.state === "running" || app.audio().recording} onPress={() => app.act.calibrate()}>
           {c.state === "running" ? "Calibrating…" : "Calibrate"}
         </Push>
       </div>
-      <p className="m-0 text-text2">
-        Takes from your input move back by the time sound takes to go out and come back in.
-        {c.takeMs !== null && <> Now {c.takeMs.toFixed(1)} ms, {source}.</>}
-      </p>
-      <p className="m-0 text-text2">
-        To calibrate: connect an output of your interface to an input with a cable, turn your speakers down, and click Calibrate. Togeda plays a short sound and measures it.
-      </p>
-      <p data-calibration={c.state} className={cx("m-0", c.state === "done" ? "text-text" : "text-yellow")} hidden={c.state === "idle" || c.state === "running"}>
-        {c.state === "done" && `Measured ${c.ms.toFixed(1)} ms. Takes from this input land exactly now.`}
-        {c.state === "no-signal" && "The sound didn't come back. Check the cable and that the input is the one it's plugged into."}
-        {c.state === "unreliable" && "The measurements didn't agree. Turn off effects on the input, make the room quiet, and try again."}
+      {c.takeMs !== null && <p className="m-0 text-text2">Takes move back {c.takeMs.toFixed(1)} ms, {source}.</p>}
+      <p className="m-0 text-text2">To calibrate, cable an output to an input and turn your speakers down.</p>
+      {/* Done needs no line: the one above says "calibrated". */}
+      <p data-calibration={c.state} className="m-0 text-yellow" hidden={c.state === "idle" || c.state === "running" || c.state === "done"}>
+        {c.state === "no-signal" && "No sound came back: check the cable and the input."}
+        {c.state === "unreliable" && "Readings didn't agree: turn off input effects and try again."}
         {c.state === "error" && `Couldn't calibrate: ${c.text}`}
       </p>
-      <p className="m-0 text-text2">To hear yourself without delay, use your audio interface's direct monitoring.</p>
     </section>
   );
 }
@@ -135,15 +125,11 @@ function AudioBody() {
           ))}
         </Seg>
       </div>
-      <p className="m-0 text-text2 text-sm">
-        Low uses the smallest buffer your browser allows. Safe uses a larger one: pick it if you hear clicks.
-        {a.dropouts !== null && " Togeda switches to Safe by itself after repeated dropouts while playing."}
-      </p>
       <PlaybackEngine />
       {a.backedOff !== null && a.mode === "safe" && (
         <p id="audio-backed-off" className="m-0 text-sm text-yellow">
           Switched to Safe at {new Date(a.backedOff).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} after
-          {BACKOFF_EVENTS} dropouts in {BACKOFF_WINDOW_MS / 1000} seconds at Low. Pick Low to try it again.
+          {BACKOFF_EVENTS} dropouts in {BACKOFF_WINDOW_MS / 1000} s.
         </p>
       )}
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
@@ -154,28 +140,26 @@ function AudioBody() {
         </dd>
         <dt className="text-text2">Dropouts</dt>
         <dd className="m-0" data-field="dropouts">{app.drops.list.length ? `${app.drops.total()} while playing`
-          : a.dropouts === null ? (a.started ? "None from plug-ins; this browser doesn't report its own" : "–") : "None while playing"}</dd>
+          : a.dropouts === null ? (a.started ? "None from plug-ins (not reported by this browser)" : "–") : "None while playing"}</dd>
         {a.disk && <><dt className="text-text2">From disk</dt><dd className="m-0" data-field="disk">
           {a.disk.files} long {a.disk.files === 1 ? "file" : "files"}{a.disk.mbs >= 0.05 ? ` · reading ${a.disk.mbs.toFixed(1)} MB/s` : ""}
-          {a.disk.broken > 0 && <span className="text-yellow"> · {a.disk.broken} couldn't be read and play silent: reload the page</span>}
+          {a.disk.broken > 0 && <span className="text-yellow"> · {a.disk.broken} unreadable: reload the page</span>}
         </dd></>}
         {a.deviceRate !== null && <><dt className="text-text2">Output device</dt><dd className="m-0" data-field="rate">{khz(a.deviceRate)}</dd></>}
       </dl>
       <DropList />
       {total !== null && total > HIGH_LATENCY_MS && (
         <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
-          This output is slow, likely Bluetooth. Use wired headphones or your audio interface to record and play in time.
+          Slow output, likely Bluetooth: use wired headphones or your interface.
         </p>
       )}
       {a.deviceRate !== null && a.deviceRate !== ENGINE_RATE && (
         <p id="audio-rate-warning" className="m-0 text-sm text-yellow">
-          Your output device runs at {khz(a.deviceRate)}, so the browser converts Togeda's 48 kHz audio, which adds latency.
-          Set the device to 48 kHz (on a Mac: Audio MIDI Setup), then reload.
+          Output at {khz(a.deviceRate)} adds latency: set it to 48 kHz{isMac ? " in Audio MIDI Setup" : ""}, then reload.
         </p>
       )}
       {RECORDING && <RecordLatency />}
-      <PluginLoad />
-      {inApp && <PluginsHere />}
+      <Plugins />
       <HardwareInterface />
       <MidiPorts />
     </>
@@ -207,25 +191,18 @@ function NativeRecording({ out }: { out: NativeOutInfo }) {
           {cal.state === "running" ? "Calibrating…" : "Calibrate"}
         </Push>
       </div>
-      <p className="m-0 text-text2">
-        Pick In 1-2, In 3-4… as a track's Input to record from your audio interface.
-        {hw.roundTrip !== undefined
-          ? ` Takes move back by its round trip, ${ms(hw.roundTrip)} ms${hw.measured ? ", measured" : ", an estimate until you calibrate"}.`
-          : " Takes move back by its round trip."}
-      </p>
-      <p className="m-0 text-text2">To calibrate: connect Out 1-2 to In 1-2 with a cable, turn your speakers down, and click Calibrate.</p>
-      {(cal.state === "done" || cal.state === "error") && (
-        <p data-hw-calibration={cal.state} className={cx("m-0", cal.state === "done" ? "text-text" : "text-yellow")}>
-          {cal.state === "done" ? `Measured ${ms(cal.frames)} ms. Takes from the interface land exactly now.` : cal.text}
-        </p>
+      {hw.roundTrip !== undefined && (
+        <p className="m-0 text-text2">Takes move back {ms(hw.roundTrip)} ms, {hw.measured ? "measured" : "estimated"}.</p>
       )}
+      <p className="m-0 text-text2">To calibrate, cable Out 1-2 to In 1-2 and turn your speakers down.</p>
+      {cal.state === "error" && <p data-hw-calibration={cal.state} className="m-0 text-yellow">{cal.text}</p>}
       {other && (
         <p className="m-0 text-yellow">
-          The Mac plays to {out.device}, not {hw.device!.name}. Takes from the interface land exactly when it is the Mac's output too (System Settings › Sound).
+          Make {hw.device!.name} the Mac's output (System Settings › Sound) so takes land on time.
         </p>
       )}
       <Checkbox id="input-monitoring" isSelected={app.act.inputMonitoring()} onChange={(on) => app.act.setInputMonitoring(on)}>
-        Input Monitoring: hear an armed track's input at its fader and pan
+        Input Monitoring
       </Checkbox>
     </section>
   );
@@ -250,10 +227,9 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
             </Button>
           ))}
         </Seg>
-        <p className="m-0 text-text2">
-          Smaller answers sooner: Play, faders, plug-in knobs and MIDI controllers. Larger leaves more room for plug-ins: pick it if you hear clicks.
-          {out.min > BUFFER_SIZES[0] && ` ${out.device || "This output"} can't go below ${out.min} samples${out.canExclusive && !out.exclusive ? " shared with other apps" : ""}.`}
-        </p>
+        {out.min > BUFFER_SIZES[0] && (
+          <p className="m-0 text-text2">{out.device || "This output"} can't go below {out.min}{out.canExclusive && !out.exclusive ? " when shared" : ""}.</p>
+        )}
       </section>
       {out.canExclusive && <LowLatency out={out} />}
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
@@ -269,12 +245,11 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
       <DropList />
       {total > HIGH_LATENCY_MS && (
         <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
-          This output is slow, likely Bluetooth. Use wired headphones or your audio interface to play in time.
+          Slow output, likely Bluetooth: use wired headphones or your interface.
         </p>
       )}
       {RECORDING && <NativeRecording out={out} />}
-      <PluginLoad />
-      {inApp && <PluginsHere />}
+      <Plugins />
       <HardwareInterface />
       <MidiPorts />
     </>
@@ -291,9 +266,7 @@ function LowLatency({ out }: { out: NativeOutInfo }) {
   return (
     <section id="audio-exclusive" className="flex flex-col gap-1.5 text-sm">
       <Checkbox isSelected={on} onChange={(v) => app.act.setNativeExclusive(v)}>Low Latency (Exclusive)</Checkbox>
-      <p className="m-0 text-text2">
-        Togeda takes the output for itself: other apps go quiet while it's on, and the Buffer Size can go lower. Turn it off to hear other apps again.
-      </p>
+      <p className="m-0 text-text2">Other apps go quiet while it's on.</p>
       {on && !out.exclusive && out.note && (
         <p id="audio-exclusive-note" className="m-0 text-yellow">Playing shared: {out.note}.</p>
       )}
@@ -310,7 +283,7 @@ function DropList() {
   return (
     <section id="audio-drops" className="flex flex-col gap-1 text-sm">
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-text2">Yellow marks on the ruler show where. Click a line to go there.</span>
+        <span className="flex-1 text-text2">Click one to go there.</span>
         <Button id="audio-drops-clear" className="p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => app.drops.clear()}>Clear</Button>
       </div>
       <div className="flex flex-col max-h-[132px] overflow-y-auto -mx-1">
@@ -326,25 +299,48 @@ function DropList() {
   );
 }
 
-/** Togeda Bridge's plug-ins: the heaviest ones while playing (Ableton 12's Performance Impact, Ardour's DSP load) and sleeping on silence. */
-function PluginLoad() {
+/**
+ * One Plug-ins section (Leo 2026-11-10, there were two): in the Togeda window
+ * how many were found and Rescan (Bridge redesign rec 5); the heaviest while
+ * playing (Ableton 12's Performance Impact, Ardour's DSP load), the missing
+ * ones, safe mode and sleeping on silence.
+ */
+function Plugins() {
   const { bridge, model, act } = useApp();
+  const head = (
+    <div className="flex items-center gap-2">
+      <span className="flex-1 font-medium text-base">Plug-ins</span>
+      {inApp && bridge.state === "ready" && <Push small onPress={() => bridge.rescan()}>Rescan</Push>}
+    </div>
+  );
   if (bridge.state !== "ready") {
     const n = songPluginCount(model);
-    return n ? (
+    if (!n && !inApp) return null;
+    return (
       <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
-        <span className="font-medium text-base">Plug-ins</span>
-        <p className="m-0 text-text2">This project uses {n === 1 ? "1 plug-in" : `${n} plug-ins`}. They play through {BRIDGE}, which isn't running here, so the project plays without them.</p>
+        {head}
+        <p className="m-0 text-text2">
+          {inApp ? "The plug-in host isn't running. Quit and open Togeda again." : `Open ${BRIDGE} to hear this project's ${n === 1 ? "plug-in" : `${n} plug-ins`}.`}
+        </p>
       </section>
-    ) : null;
+    );
   }
   const missing = missingPlugins(model, bridge) ?? [];
   const top = bridge.heaviestList(5).filter((x) => x.load >= 0.001 || bridge.asleep.has(`${x.track}|${x.key}`));
+  const st = inApp ? bridge.stats() : null;
+  const stopped = inApp ? [...bridge.chains.values()].reduce((n, c) => n + c.slots.filter((x) => x.status === "stopped").length, 0) : 0;
   return (
     <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
-      <span className="font-medium text-base">Plug-ins</span>
+      {head}
+      {inApp && (
+        <p className="m-0 text-text2 tabular-nums">
+          {bridge.plugins.length} found{bridge.scanning ? ", looking for more" : ""}
+          {st?.cpu != null ? ` · CPU ${st.cpu.toFixed(0)}% of one core` : ""}
+          {stopped ? <span className="text-yellow"> · {stopped} stopped working</span> : ""}
+        </p>
+      )}
       {top.length > 0 && <>
-        <span className="text-text2">Heaviest while playing, as a share of one core. Click one to open its track.</span>
+        <span className="text-text2">Heaviest, share of one core</span>
         <div className="flex flex-col -mx-1">
           {top.map((x) => (
             <Button key={`${x.track}|${x.key}`} data-heavy={x.key} onPress={() => { act.selectTrack(x.track); act.setDetail("track"); }}
@@ -355,8 +351,7 @@ function PluginLoad() {
           ))}
         </div>
       </>}
-      {missing.length > 0 && <>
-        <span className="text-text2">Not on {isMac ? "this Mac" : "this computer"}, so these tracks play without them. Click one to open its track.</span>
+      {missing.length > 0 && (
         <div id="audio-missing" className="flex flex-col -mx-1">
           {missing.flatMap((m) => m.tracks.map((t) => (
             <Button key={`${m.name}|${t.id}`} data-missing={m.name} onPress={() => { act.selectTrack(t.id); act.setDetail("track"); }}
@@ -365,34 +360,9 @@ function PluginLoad() {
             </Button>
           )))}
         </div>
-      </>}
-      <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Plug-ins off for this project (safe mode)</Checkbox>
-      <p className="m-0 text-text2">Opens the project without loading its plug-ins, for when one makes {BRIDGE} close. Togeda offers it by itself after that happens twice.</p>
+      )}
+      <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Safe mode: plug-ins off for this project</Checkbox>
       <Checkbox id="audio-sleep" isSelected={bridge.sleepSilent} onChange={(on) => bridge.setSleep(on)}>Sleep silent plug-ins</Checkbox>
-      <p className="m-0 text-text2">A plug-in with a second of silence in and out rests until sound comes, which saves CPU in sparse projects. Turn this off if a plug-in makes sound on its own, like noise or tape hiss.</p>
-    </section>
-  );
-}
-
-/**
- * The Togeda window's plug-ins at a glance (Bridge redesign rec 5): how many,
- * what they cost and which stopped, here instead of a separate Bridge panel.
- */
-function PluginsHere() {
-  const { bridge } = useApp();
-  const st = bridge.stats();
-  const stopped = [...bridge.chains.values()].reduce((n, c) => n + c.slots.filter((x) => x.status === "stopped").length, 0);
-  return (
-    <section id="plugins-here" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
-      <span className="font-medium text-base">Plug-ins</span>
-      {bridge.state !== "ready" ? <p className="m-0 text-text2">The plug-in host isn't running. Quit and open Togeda again.</p> : <>
-        <p className="m-0 text-text2 tabular-nums">
-          {bridge.plugins.length} found{bridge.scanning ? ", looking for more" : ""}
-          {st?.cpu != null ? ` · CPU ${st.cpu.toFixed(0)}% of one core` : ""}
-          {stopped ? ` · ${stopped} stopped working` : ""}
-        </p>
-        <Push small onPress={() => bridge.rescan()}>Rescan Plug-ins</Push>
-      </>}
     </section>
   );
 }
@@ -404,8 +374,8 @@ function MidiPorts() {
   return (
     <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <span className="font-medium text-base">MIDI Controllers</span>
-      {bridge.state !== "ready" ? <p className="m-0 text-text2">MIDI controllers come in through {BRIDGE}. Open it to use yours.</p>
-        : !names.length ? <p className="m-0 text-text2">None found. Plug one in and it shows up here by itself.</p>
+      {bridge.state !== "ready" ? <p className="m-0 text-text2">Open {BRIDGE} to use them.</p>
+        : !names.length ? <p className="m-0 text-text2">None connected.</p>
         : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
             <span className="text-text3">Controller</span><span className="text-text3">Use</span><span className="text-text3">Feedback</span>
             {names.map((n) => {
@@ -420,7 +390,7 @@ function MidiPorts() {
               );
             })}
           </div>}
-      <p className="m-0 text-text2">Map knobs, faders and buttons in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
+      <p className="m-0 text-text2">Map controls in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
     </section>
   );
 }

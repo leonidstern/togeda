@@ -154,7 +154,7 @@ await page.click("#audio-toggle");
 await page.click("[data-calibrate]");
 ok("Calibrate measures the round trip", await until(() => document.querySelector("[data-calibration]")?.dataset.calibration === "done", null, 15000),
   await page.evaluate(() => document.querySelector("#record-latency")?.textContent));
-ok("and takes from the input move back by it", await page.evaluate(() => /Now [\d.]+ ms, calibrated\./.test(document.querySelector("#record-latency")?.textContent ?? "")));
+ok("and takes from the input move back by it", await page.evaluate(() => /Takes move back [\d.]+ ms, calibrated\./.test(document.querySelector("#record-latency")?.textContent ?? "")));
 if (SHOTS) {
   await page.mouse.move(0, 0);
   await sleep(300);

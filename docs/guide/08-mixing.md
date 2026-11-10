@@ -633,7 +633,7 @@ like Ableton's Performance Impact. Click one to open its track in Track View.
   and coming out rests until sound comes, as with Pro Tools' Dynamic Plug-in
   Processing. A reverb or delay stays awake until its tail dies away. Turn
   it off if a plug-in makes sound on its own, like noise or tape hiss.
-- **Plug-ins off for this project (safe mode)** opens the project without
+- **Safe mode: plug-ins off for this project** opens the project without
   loading its plug-ins. If the Togeda app closes twice in a row while loading a
   project's plug-ins, Togeda turns this on by itself, and a bar names the
   plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.

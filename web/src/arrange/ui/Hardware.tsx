@@ -130,9 +130,8 @@ export function HardwareInterface() {
       <p className="m-0 text-text2" data-field="hardware">
         {st.error ? <span className="text-yellow">{st.error}</span>
           : st.open && st.device ? `${st.device.name} is open at 48 kHz, buffer ${st.device.buffer}.`
-          : st.devices.length ? "Opens while a track has Hardware Insert or Hardware Instrument."
-          : "No interface with inputs and outputs is connected."}
-        {" "}Your compressors, EQs and synths play through it on {st.mac}.
+          : st.devices.length ? "Opens with a Hardware Insert or Instrument."
+          : "No interface connected."}
       </p>
     </section>
   );
