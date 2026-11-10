@@ -44,10 +44,37 @@ std::string readFile(const fs::path& p) {
     return s.str();
 }
 
+std::FILE* openFile(const fs::path& p, const char* mode) {
+#ifdef _WIN32
+    std::wstring m;
+    for (const char* c = mode; *c; ++c) m += wchar_t(*c);
+    return _wfopen(p.c_str(), m.c_str());
+#else
+    return std::fopen(p.c_str(), mode);
+#endif
+}
+
+bool seekFile(std::FILE* f, int64_t offset, int origin) {
+#ifdef _WIN32
+    return _fseeki64(f, offset, origin) == 0;
+#else
+    return fseeko(f, off_t(offset), origin) == 0;
+#endif
+}
+
+int64_t tellFile(std::FILE* f) {
+#ifdef _WIN32
+    return _ftelli64(f);
+#else
+    return int64_t(ftello(f));
+#endif
+}
+
 bool writeFile(const fs::path& p, const std::string& data, bool privateFile) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
-    const fs::path tmp = p.string() + ".tmp";
+    fs::path tmp = p;
+    tmp += ".tmp";  // not p.string(): Windows' narrow names lose what the code page can't write
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;

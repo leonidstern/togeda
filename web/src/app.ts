@@ -1,18 +1,27 @@
-// Togeda in its own window inside Togeda Bridge (Leo 2026-11-08: the offline
-// main DAW is a window in Bridge on Apple's web view, not Electron). Bridge
-// serves this build from http://127.0.0.1:47801 (bridge/src/core/AppServer.h)
-// and talks to the page through a WebKit message handler; the page answers
-// through window.togedaApp. Everywhere else (studio.togeda.app, dev) inApp is
-// false and nothing here does anything.
+// Togeda in its own window inside the Togeda app (Leo 2026-11-08: the offline
+// main DAW is a window in the app on Apple's web view, not Electron; Leo
+// 2026-11-10: on Windows, WebView2). The app serves this build from
+// http://127.0.0.1:47801 (bridge/src/core/AppServer.h) and talks to the page
+// through a WebKit message handler on a Mac, chrome.webview on Windows; the
+// page answers through window.togedaApp. Everywhere else (studio.togeda.app,
+// dev) inApp is false and nothing here does anything.
 
 type Native = { postMessage(msg: unknown): void };
 type Reply = { id: number; error?: string } & Record<string, unknown>;
-type AppEvent = { t: "updateReady"; version: string };
+export type AppEvent = { t: "updateReady"; version: string }
+  | { t: "window"; maximized: boolean; fullScreen: boolean }
+  | { t: "recents"; list: string[] };
 
-const native = (globalThis as { webkit?: { messageHandlers?: { togeda?: Native } } }).webkit?.messageHandlers?.togeda;
+const g = globalThis as { webkit?: { messageHandlers?: { togeda?: Native } }; chrome?: { webview?: Native }; __togedaWin?: boolean };
+// The Windows window says so before any script runs (bridge/src/win/Studio.cpp), and marks <html> `in-win`.
+const webview = g.__togedaWin ? g.chrome?.webview : undefined;
+if (webview && typeof document !== "undefined") document.documentElement.classList.add("in-app", "in-win");
+const native: Native | undefined = g.webkit?.messageHandlers?.togeda ?? (webview ? { postMessage: (m) => webview.postMessage(m) } : undefined);
 
-/** This page runs in the Togeda window of Togeda Bridge. */
+/** This page runs in the Togeda window of the Togeda app (Mac or Windows). */
 export const inApp = native !== undefined;
+/** The Togeda window on Windows: the page draws the menus and the window's buttons (./winBar.ts). */
+export const inWinApp = inApp && !!webview;
 
 /** Where people open shared projects and review links: never the window's own local address. */
 // No `location` outside a page (node tests that load these modules).
@@ -30,8 +39,8 @@ if (inApp) {
     event(e: AppEvent) { for (const f of listeners) f(e); },
     /** What quitting or restarting would stop now ("An export", "Playback"); [] when nothing (setBusy). */
     busy(): string[] { try { return busyNow?.() ?? []; } catch { return []; } },
-    /** A menu in the Mac's menu bar was chosen (setMenus). */
-    command(id: string) { menuRunner?.(id); },
+    /** A menu in the Mac's menu bar was chosen (setMenus), or the Jump List's New Project: kept until the menus exist. */
+    command(id: string) { if (menuRunner) menuRunner(id); else pendingCommands.push(id); },
     /** Before the window closes or Bridge quits: every edit on disk. */
     async flush() { await Promise.all(flushes.map((f) => f().catch(() => {}))); },
   };
@@ -76,10 +85,13 @@ export type AppMenuItem = "-"
   | { native: NativeItem; label?: string; enabled?: boolean };
 export type AppMenu = { title: string; items: AppMenuItem[] };
 let menuRunner: ((id: string) => void) | null = null;
+const pendingCommands: string[] = [];
 let menusSent = "";
 export function setMenus(menus: AppMenu[], run: (id: string) => void): void {
   if (!inApp) return;
   menuRunner = run;
+  for (const id of pendingCommands.splice(0)) run(id);
+  if (inWinApp) return; // Windows: the page draws its menus (./winBar.ts)
   const json = JSON.stringify(menus);
   if (json === menusSent) return;
   menusSent = json;
@@ -156,5 +168,33 @@ export function checkForUpdates(): void {
 export async function pendingUpdate(): Promise<string | null> {
   if (!inApp) return null;
   const r = await ask({ t: "hello" });
+  if (Array.isArray(r.recents)) recentList = r.recents.filter((x): x is string => typeof x === "string");
+  if (typeof r.maximized === "boolean") windowNow = { ...windowNow, maximized: r.maximized };
+  for (const f of listeners) f({ t: "window", ...windowNow });
   return typeof r.update === "string" && r.update ? r.update : null;
 }
+
+// ---------- The Windows window (bridge/src/win/Studio.cpp) ----------
+
+let recentList: string[] = [];
+let windowNow = { maximized: false, fullScreen: false };
+if (inWinApp) {
+  onAppEvent((e) => {
+    if (e.t === "recents") recentList = e.list;
+    if (e.t === "window") windowNow = { maximized: e.maximized, fullScreen: e.fullScreen };
+  });
+}
+/** File › Open Recent: the projects opened last, newest first (full paths). */
+export function recentProjects(): string[] { return recentList; }
+/** Whether the window fills the screen's work area, or the whole screen. */
+export function windowState(): { maximized: boolean; fullScreen: boolean } { return windowNow; }
+/** The window's own buttons and File menu on Windows. */
+export const win = {
+  minimize: () => tell({ t: "minimize" }),
+  maximize: () => tell({ t: "maximize" }),
+  close: () => tell({ t: "closeWindow" }),
+  quit: () => tell({ t: "quit" }),
+  fullScreen: () => tell({ t: "fullScreen" }),
+  openDialog: () => tell({ t: "openDialog" }),
+  openRecent: (path: string) => tell({ t: "openRecent", path }),
+};

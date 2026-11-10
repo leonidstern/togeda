@@ -1,7 +1,9 @@
 // Where the native engine (NativeEngine.h) plays: the Mac's default output
 // through Apple's output unit (it converts the engine's 48 kHz to the
-// device's rate), or, for tests and builds without audio, a clock that pulls
-// the engine in real time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
+// device's rate), Windows' default output through WASAPI
+// (NativeOutWasapi.cpp: shared, or Low Latency (Exclusive) when asked), or,
+// for tests and builds without audio, a clock that pulls the engine in real
+// time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
 #pragma once
 
 #include <cstdint>
@@ -28,12 +30,18 @@ public:
     // doesn't click); clamped to what the device allows.
     static constexpr int kDefaultBuffer = 256;
     virtual void setBuffer(int frames) = 0;
+    // Low Latency (Exclusive) on Windows (Leo 2026-11-10, pick 4d): the
+    // output to Togeda alone. Elsewhere nothing to switch.
+    virtual void setExclusive(bool) {}
     struct Info {
         int buffer = 0;        // frames per cycle now
         int min = 0, max = 0;  // what the device allows
         double rate = 0;       // the device's rate (Core Audio converts the engine's 48 kHz to it)
         double deviceMs = 0;   // the device's own latency past the buffer: its latency, safety offset and stream's
         std::string device;    // its name
+        bool canExclusive = false;  // Windows: Low Latency (Exclusive) can be asked for
+        bool exclusive = false;     // running exclusive now
+        std::string note;           // asked for exclusive but playing shared: why ("another app is using the output on its own")
     };
     virtual Info info() const = 0;
     // Cycles the output ran out of time on since start (Core Audio's processor

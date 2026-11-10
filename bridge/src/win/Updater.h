@@ -13,8 +13,14 @@
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <vector>
+#include <cstdint>
 
 namespace bridge {
+
+// HTTPS GET through WinHTTP (the system's TLS and proxy settings): false on
+// any failure, a status other than 200 or more than `max` bytes.
+bool httpGet(const std::string& url, std::vector<uint8_t>& out, size_t max);
 
 class Updater {
 public:

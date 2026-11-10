@@ -1,14 +1,17 @@
 #include "AppServer.h"
 #include "AudioPriority.h"
 
-#ifndef _WIN32
-
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -22,10 +25,33 @@ namespace bridge {
 
 namespace {
 
+#ifdef _WIN32
+// Winsock (the Togeda window on Windows, 2026-11-10): the same server.
+constexpr int MSG_NOSIGNAL_FLAG = 0;
+int pollOne(Sock s, short events, int ms) {
+    WSAPOLLFD p{s, events, 0};
+    return WSAPoll(&p, 1, ms);
+}
+void closeSock(Sock s) { ::closesocket(s); }
+void shutSock(Sock s) { ::shutdown(s, SD_BOTH); }
+bool retry() { return WSAGetLastError() == WSAEINTR; }
+bool blocked() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+using ioret = int;
+#else
 #ifdef MSG_NOSIGNAL
 constexpr int MSG_NOSIGNAL_FLAG = MSG_NOSIGNAL;  // Linux
 #else
 constexpr int MSG_NOSIGNAL_FLAG = 0;  // macOS: SO_NOSIGPIPE on the socket
+#endif
+int pollOne(Sock s, short events, int ms) {
+    pollfd p{s, events, 0};
+    return ::poll(&p, 1, ms);
+}
+void closeSock(Sock s) { ::close(s); }
+void shutSock(Sock s) { ::shutdown(s, SHUT_RDWR); }
+bool retry() { return errno == EINTR; }
+bool blocked() { return errno == EAGAIN || errno == EWOULDBLOCK; }
+using ioret = ssize_t;
 #endif
 
 // Idle keep-alive connections close after this long.
@@ -89,14 +115,13 @@ std::string cleanPath(const std::string& target) {
     return out;
 }
 
-bool sendAll(int fd, const char* data, size_t n) {
+bool sendAll(Sock fd, const char* data, size_t n) {
     while (n > 0) {
-        const ssize_t w = ::send(fd, data, n, MSG_NOSIGNAL_FLAG);
+        const ioret w = ::send(fd, data, int(std::min<size_t>(n, 1 << 20)), MSG_NOSIGNAL_FLAG);
         if (w < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                pollfd p{fd, POLLOUT, 0};
-                if (::poll(&p, 1, kIdleMs) <= 0) return false;
+            if (retry()) continue;
+            if (blocked()) {
+                if (pollOne(fd, POLLOUT, kIdleMs) <= 0) return false;
                 continue;
             }
             return false;
@@ -161,17 +186,29 @@ bool AppServer::start() {
     if (running_) return true;
     std::error_code ec;
     if (!fs::is_regular_file(root() / "index.html", ec)) return false;
+#ifdef _WIN32
+    static const bool wsa = [] {
+        WSADATA d;
+        return WSAStartup(MAKEWORD(2, 2), &d) == 0;
+    }();
+    if (!wsa) return false;
+#endif
     listenFd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (listenFd_ < 0) return false;
+    if (listenFd_ == kNoSocket) return false;
     int on = 1;
+#ifdef _WIN32
+    // Windows' SO_REUSEADDR would let another program take the port too (core/Server.cpp does the same).
+    ::setsockopt(listenFd_, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&on), sizeof on);
+#else
     ::setsockopt(listenFd_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#endif
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(uint16_t(port_));
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (::bind(listenFd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(listenFd_, 32) != 0) {
-        ::close(listenFd_);
-        listenFd_ = -1;
+        closeSock(listenFd_);
+        listenFd_ = kNoSocket;
         return false;
     }
     running_ = true;
@@ -181,32 +218,31 @@ bool AppServer::start() {
 
 void AppServer::stop() {
     if (!running_.exchange(false)) return;
-    ::shutdown(listenFd_, SHUT_RDWR);
-    ::close(listenFd_);
+    shutSock(listenFd_);
+    closeSock(listenFd_);
     if (acceptThread_.joinable()) acceptThread_.join();
     std::vector<Worker> workers;
     {
         std::lock_guard<std::mutex> l(mutex_);
-        for (int fd : open_) ::shutdown(fd, SHUT_RDWR);
+        for (Sock fd : open_) shutSock(fd);
         workers.swap(workers_);
     }
     for (auto& w : workers)
         if (w.thread.joinable()) w.thread.join();
-    listenFd_ = -1;
+    listenFd_ = kNoSocket;
 }
 
 void AppServer::acceptLoop() {
     while (running_) {
-        pollfd p{listenFd_, POLLIN, 0};
-        if (::poll(&p, 1, 500) <= 0) continue;
-        const int fd = ::accept(listenFd_, nullptr, nullptr);
-        if (fd < 0) continue;
+        if (pollOne(listenFd_, POLLIN, 500) <= 0) continue;
+        const Sock fd = ::accept(listenFd_, nullptr, nullptr);
+        if (fd == kNoSocket) continue;
 #ifdef SO_NOSIGPIPE
         int on = 1;
         ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
 #endif
         int nodelay = 1;
-        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof nodelay);
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof nodelay);
         // A web view keeps about six connections; finished ones are joined as new ones come.
         std::vector<Worker> finished;
         std::lock_guard<std::mutex> l(mutex_);
@@ -223,7 +259,7 @@ void AppServer::acceptLoop() {
                                     std::lock_guard<std::mutex> l2(mutex_);
                                     open_.erase(std::remove(open_.begin(), open_.end(), fd), open_.end());
                                 }
-                                ::close(fd);
+                                closeSock(fd);
                                 *done = true;
                             }),
                             done});
@@ -231,7 +267,7 @@ void AppServer::acceptLoop() {
     }
 }
 
-void AppServer::serve(int fd) {
+void AppServer::serve(Sock fd) {
     std::string buf;
     char chunk[8192];
     while (running_) {
@@ -239,9 +275,8 @@ void AppServer::serve(int fd) {
         size_t end;
         while ((end = buf.find("\r\n\r\n")) == std::string::npos) {
             if (buf.size() > kMaxHead) return;
-            pollfd p{fd, POLLIN, 0};
-            if (::poll(&p, 1, kIdleMs) <= 0) return;
-            const ssize_t r = ::recv(fd, chunk, sizeof chunk, 0);
+            if (pollOne(fd, POLLIN, kIdleMs) <= 0) return;
+            const ioret r = ::recv(fd, chunk, sizeof chunk, 0);
             if (r <= 0) return;
             buf.append(chunk, size_t(r));
         }
@@ -314,19 +349,3 @@ void AppServer::serve(int fd) {
 }
 
 }  // namespace bridge
-
-#else  // Windows: the Togeda window is Mac only for now.
-
-namespace bridge {
-AppServer::AppServer(fs::path root, int port) : root_(std::move(root)), port_(port) {}
-std::string AppServer::csp() const { return csp_; }
-void AppServer::setRoot(fs::path root) { root_ = std::move(root); }
-fs::path AppServer::root() const { return root_; }
-fs::path AppServer::resolve(const std::string&) const { return {}; }
-bool AppServer::start() { return false; }
-void AppServer::stop() {}
-void AppServer::acceptLoop() {}
-void AppServer::serve(int) {}
-}  // namespace bridge
-
-#endif

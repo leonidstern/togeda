@@ -10,6 +10,7 @@
 #include "Protocol.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
+#include "daw/words.h"
 
 namespace bridge {
 
@@ -21,9 +22,9 @@ public:
     explicit FileReader(std::FILE* f) : f_(f) {}
     size_t read(void* dst, size_t size) override { return std::fread(dst, 1, size, f_); }
     bool seek(int64_t offset, int origin) override {
-        return std::fseek(f_, long(offset), origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END) == 0;
+        return seekFile(f_, offset, origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END);
     }
-    int64_t tell() override { return int64_t(std::ftell(f_)); }
+    int64_t tell() override { return tellFile(f_); }
 
 private:
     std::FILE* f_;
@@ -157,7 +158,7 @@ void NativeEngine::publish() {
 
 std::shared_ptr<NativeEngine::Decoded> NativeEngine::memoryCopy(const Decoded& d) {
     if (d.cache.empty() || d.frames <= 0 || d.channels <= 0) return nullptr;
-    std::FILE* f = std::fopen(d.cache.string().c_str(), "rb");
+    std::FILE* f = openFile(d.cache, "rb");
     if (!f) return nullptr;
     const std::size_t ch = std::size_t(d.channels), n = std::size_t(d.frames);
     std::vector<float> inter(n * ch);
@@ -292,7 +293,7 @@ void NativeEngine::freeRetired() {
 }
 
 std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file, const std::string& hash, std::string& error) {
-    std::FILE* f = std::fopen(file.string().c_str(), "rb");
+    std::FILE* f = openFile(file, "rb");
     if (!f) {
         error = "can't open";
         return nullptr;
@@ -381,7 +382,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
         fs::last_write_time(cache, fs::file_time_type::clock::now(), ec);  // used now: the last to go
     } else {
         const fs::path tmp = cacheDir_ / (hash + ".f32.part");
-        std::FILE* out = std::fopen(tmp.string().c_str(), "wb");
+        std::FILE* out = openFile(tmp, "wb");
         if (!out) {
             error = "can't write the cache";
             return nullptr;
@@ -498,7 +499,7 @@ bool NativeEngine::cued(const std::vector<Use>& uses, int64_t from) {
         if (b <= a) continue;
         const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
         for (int64_t p = s0 >> daw::kPageShift; s1 > s0 && p <= (s1 - 1) >> daw::kPageShift; ++p)
-            if (std::size_t(p) < u.d->pages.size() && !__atomic_load_n(&u.d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) return false;
+            if (std::size_t(p) < u.d->pages.size() && !daw::loadAcquire(&u.d->pages[std::size_t(p)])) return false;
     }
     return true;
 }
@@ -568,7 +569,7 @@ void NativeEngine::pager() {
         }
         bool did = false;
         for (const auto& [d, p] : order) {
-            if (std::size_t(p) >= d->pages.size() || __atomic_load_n(&d->pages[std::size_t(p)], __ATOMIC_ACQUIRE)) continue;
+            if (std::size_t(p) >= d->pages.size() || daw::loadAcquire(&d->pages[std::size_t(p)])) continue;
             int slot = -1;
             if (!freeSlots_.empty()) {
                 slot = freeSlots_.back();
@@ -580,19 +581,19 @@ void NativeEngine::pager() {
                 }
                 if (slot < 0) break;  // every page in the pool is wanted now
                 SlotUse& old = slotUse_[std::size_t(slot)];
-                __atomic_store_n(&old.d->pages[std::size_t(old.page)], 0u, __ATOMIC_RELEASE);
+                daw::storeRelease(&old.d->pages[std::size_t(old.page)], uint32_t(0u));
                 old = SlotUse{};
             }
-            if (!d->file) d->file = std::fopen(d->cache.string().c_str(), "rb");
+            if (!d->file) d->file = openFile(d->cache, "rb");
             float* to = pool_.data() + std::size_t(slot) * daw::kPageFrames * daw::kPageChannels;
             const int64_t first = p << daw::kPageShift;
             const std::size_t n = std::size_t(std::min<int64_t>(daw::kPageFrames, d->frames - first));
             std::size_t got = 0;
-            if (d->file && std::fseek(d->file, long(first * d->channels * int64_t(sizeof(float))), SEEK_SET) == 0)
+            if (d->file && seekFile(d->file, first * d->channels * int64_t(sizeof(float)), SEEK_SET))
                 got = std::fread(to, sizeof(float) * std::size_t(d->channels), n, d->file);
             if (got < std::size_t(daw::kPageFrames)) std::fill(to + got * std::size_t(d->channels), to + std::size_t(daw::kPageFrames) * std::size_t(d->channels), 0.0f);
             slotUse_[std::size_t(slot)] = SlotUse{d, p};
-            __atomic_store_n(&d->pages[std::size_t(p)], uint32_t(slot + 1), __ATOMIC_RELEASE);
+            daw::storeRelease(&d->pages[std::size_t(p)], uint32_t(slot + 1));
             did = true;
         }
         // A Play waiting for its first pages goes once they're in (or after kCueMs:

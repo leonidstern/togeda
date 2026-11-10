@@ -1,5 +1,7 @@
 #include "daw/bridge.h"
 
+#include <bit>
+
 #include <algorithm>
 #include <climits>
 #include <cstddef>
@@ -50,7 +52,7 @@ int BridgeStreams::cost(const Snapshot& s, int track, bool input) {
     if (track < 0) return std::max(1, std::min(int(s.tracks.size()), kMaxTracks));
     if (!input || std::size_t(track) >= s.upstream.size()) return 1;
     int n = 1;
-    for (const uint64_t w : s.upstream[std::size_t(track)]) n += __builtin_popcountll(w);
+    for (const uint64_t w : s.upstream[std::size_t(track)]) n += std::popcount(w);
     return n;
 }
 

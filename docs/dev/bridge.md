@@ -226,6 +226,68 @@ cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_D
 cmake --build build --target DawBridge && open build/Togeda.app
 ```
 
+## The Togeda window (Windows)
+
+Leo 2026-11-10, "go recs" on the Windows spec (W1: recs 1a, 2a, 3a, 8a,
+10a, 11a; 9c unsigned). Togeda in a WebView2 window (`src/win/Studio.cpp`),
+the Mac window's twin:
+
+- **Page.** The web build (web/dist) is packed by `tools/pack-web.py` into
+  one file (`core/WebPack.h`: "TGWP1\0", then u32 path length, path, u64
+  size, bytes) that CMake puts in Togeda.exe as RCDATA 2 when
+  `-DDAW_BRIDGE_WEB_DIR` is set. First start unpacks it into
+  `<data>/Web/app-<build>/`; `core/WebUpdate.h` downloads newer builds from
+  studio.togeda.app (app-files.json, SHA-256 each) as `mac/WebUpdate.mm`
+  does. AppServer (`core/AppServer.cpp`, Winsock and POSIX) serves it on
+  127.0.0.1:47801. `DAW_BRIDGE_WEB_DIR` at run time serves a local web/dist.
+- **WebView2.** The SDK nupkg (BSD-3) comes through FetchContent and its
+  loader is linked statically, so Togeda.exe stays one file; the runtime
+  ships with Windows 10 and 11. The working copy (IndexedDB, OPFS) is in
+  `%LOCALAPPDATA%\Togeda Bridge\WebView2`. Timers aren't throttled hidden or
+  covered (browser arguments), DevTools only in local builds or with the
+  `TogedaInspector` registry value, no browser keys, the right-click menu cut
+  to text editing, other sites open in the browser, downloads through the
+  save dialog (Bounced Files first), the page's process restarts on the same
+  project (`togeda.recovered`).
+- **Frame (rec 2a).** No title bar (`WM_NCCALCSIZE`), the DWM shadow kept, a
+  4 px band above the page resizes the top edge. The page draws the menu
+  row (`web/src/winBar.ts`, html class `in-win`): the Mac menu bar's menus
+  (`browserMenus(true)` in main.tsx, with Open, Open Recent, Close, Full
+  Screen and the Window menu), the project's name and the caption buttons;
+  `app-region: drag` makes its empty space the title bar
+  (`IsNonClientRegionSupportEnabled`). Per-monitor DPI v2 for this window
+  only; plug-in editors stay system aware.
+- **Close (rec 3a).** ✕, Alt+F4 and File › Close Window ask the app
+  (`Host::closeAsked`): with a browser paired and connected the window closes
+  and the app stays in the notification area (one balloon), otherwise it
+  quits. File › Exit and the tray's Exit always quit. Both ask first when
+  the page says playback or an export would stop (`busy`), then wait for the
+  page's flush (3 s at most). The tray icon shows only while a browser uses
+  plug-ins, the window is closed, or the `ShowInNotificationArea` registry
+  value is set.
+- **Sign-in.** Google refuses embedded web views, so `signIn` opens the
+  default browser; Supabase sends it back to `togeda://auth?…`, which starts
+  Togeda.exe; a second start forwards its arguments to the running one with
+  `WM_COPYDATA` and the window gets the address (`signInReturned`).
+- **Install (rec 8a).** A CI build started outside
+  `%LOCALAPPDATA%\Programs\Togeda` copies itself there and starts the copy
+  (local builds and `--portable` don't). Every start registers `.togeda`,
+  `.dawproject` (only when nothing else has it) and `togeda://` for this
+  user; the installed copy also adds the Start menu shortcut and the
+  uninstall entry (`--uninstall`: keys, shortcut and program folder go;
+  projects, settings and the working copy stay). The updater (`Updater.cpp`)
+  still swaps the .exe in place.
+- **Projects (rec 10a).** `Music\Togeda`, or `%USERPROFILE%\Togeda` when
+  Music is under OneDrive, or the `ProjectsFolder` registry value. Recent
+  projects are `<data>/recent.json` (File › Open Recent) and Windows' own
+  recent list for the Jump List, with a New Project task (`--new-project`).
+- **Reliability.** A watchdog thread writes `hangs.log` when the main thread
+  doesn't answer for 4 s; the window's place is kept per screen setup.
+- **Native and plug-ins apart (W2, Leo 2026-11-10 "go w2").** See
+  [Native on Windows](#native-on-windows-w2) and
+  [Plug-ins in their own process](#plug-ins-in-their-own-process-leo-2026-11-08-redesign-rec-8).
+- **Not yet (W3).** Outboard gear.
+
 ## The native engine (Mac)
 
 The Togeda window's Playback Engine switch (Audio menu: Browser, Native; Leo
@@ -379,6 +441,50 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   4 s writes a line to `<data>/hangs.log` (kept under 64 KB), for Send
   Feedback to attach later.
 
+### Native on Windows (W2)
+
+Leo 2026-11-10, "go w2" (picks 4d, 6a, 7a; no ASIO). The same engine,
+built with MSVC (`engine/` needed only `std::popcount` and a `quiet_NaN`
+for its two GCC builtins), plays through WASAPI
+(`core/NativeOutWasapi.cpp`):
+
+- **One thread owns the device.** It opens Windows' default output (console
+  role), runs it on WASAPI's event in MMCSS "Pro Audio" (critical), and opens
+  it again when Buffer Size or Low Latency change (out quietly first, in
+  after, 2.7 ms each way), when another output becomes the default
+  (`IMMNotificationClient`), or when the device goes away (a 2 s silence or
+  a failed buffer: it tries again every 0.5 s).
+- **Shared (default).** At 48 kHz on Windows 10 and 11, the low-latency
+  shared stream (`IAudioClient3::InitializeSharedAudioStream`): Buffer Size
+  in the device's own steps between its minimum and maximum period (often
+  128 to 480 at 48 kHz). Otherwise the classic shared stream at 48 kHz float
+  with `AUTOCONVERTPCM` (Windows converts) and a buffer of at least two
+  device periods (20 ms).
+- **Low Latency (Exclusive), the person's switch.** The device at 48 kHz in
+  the first format it takes (float 32, int 32 with 24 valid bits, int 24,
+  int 16; stereo, else its own channel count), the buffer asked for within
+  its minimum period (`AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED` asks again with the
+  aligned size). When it can't (another app holds it exclusively, the
+  output's Exclusive Mode box is off, no 48 kHz), it plays shared and
+  `out.note` says why; the page toasts it once and shows it in the Audio
+  menu.
+- **Protocol.** `nativeOn {exclusive}`, `nativeMode {exclusive}`, and
+  `out` gains `canExclusive`, `exclusive`, `note`. The page remembers the
+  switch in `togeda.nativeExclusive`.
+- **Overloads.** A shared buffer that ran dry, or a cycle that took longer
+  than its period.
+- **Priority.** `AudioHelper` threads (the chain link, warp workers) join
+  MMCSS "Pro Audio" at time-critical priority; chain threads already did
+  (`Realtime.cpp`). There's no workgroup on Windows.
+- **Files.** `openFile`, `seekFile`, `tellFile` (`core/Util.h`): UTF-16 names
+  and 64-bit seeks, since Windows' `long` is 32 bits and a decoded hour of
+  stereo passes 2 GB.
+- **Tests.** `native-engine-test` and `remote-host-test` run on the Windows
+  runner; `native-out-test` plays a quiet sine through the real output,
+  shared, Low Latency and a Buffer Size change, and passes with no output
+  (runners have none). Under Wine (mingw `-posix` build, a null ALSA device)
+  every one passes.
+
 ### CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be best")
 
 Sound gets the CPU before anything else (`core/AudioPriority.h`):
@@ -427,7 +533,10 @@ wraps each format's Host: listing and scanning stay as they were, but
   because the scan helper is background-only and can't show windows. The
   headless bridge is its own helper (`--plugins <format> <dataDir>`;
   `DAW_BRIDGE_PLUGIN_HELPER` points it at another, e.g. the app's, for tests).
-  Windows: plug-ins stay in the bridge's process for now.
+  Windows (W2, rec 6a): Togeda.exe itself with `--plugins <format> <dataDir>
+  --pipe <in> <out>` (`runPluginsHere` in `src/win/App.cpp`: no window of its
+  own, a message-only window for posted work, plug-in editors as usual), in
+  a job object that ends every helper with Togeda.
 - Grouping (`DAW_BRIDGE_PLUGIN_PROCESS`): `plugin` (default: one helper per
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no
@@ -441,7 +550,11 @@ wraps each format's Host: listing and scanning stay as they were, but
   which processes in place and bumps the answer (`core/ShmWait.h`: a shared
   futex on Linux, `__ulock_wait`/`__ulock_wake` on macOS; one syscall each
   way). Everything else (parameters, state, presets, latency, editors) is
-  JSON over a socket pair (fd 3 in the helper).
+  JSON over a socket pair (fd 3 in the helper). Windows has no waiting on a
+  shared address across processes: each block is a named file mapping
+  (`Local\tgd<pid>-<n>`) with two named auto-reset events beside it, rung
+  when `in` or `out` moves, and the JSON goes over two anonymous pipes whose
+  handles the helper inherits (only those: `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`).
 - A helper that dies closes its socket: every instance in it fails its next
   blocks at once, so the chain stops the slot after `Slot::kFailsToStop`
   blocks and plays it dry with its latency ("its process ended (the plug-in
@@ -449,7 +562,8 @@ wraps each format's Host: listing and scanning stay as they were, but
   way. Reload makes a new instance in a new helper; the other helpers go on.
 - Cost (`tests/remote-host-test.cpp`, M3 Pro, two plug-ins, blocks of 128):
   a round trip of 0.017 ms median, 0.072 ms worst, against 0.001 ms in
-  process; the same samples out as in. `native-load-bench` with
+  process; the same samples out as in. Windows' events under Wine (no real
+  Windows numbers yet): 0.073 ms median, 0.15 ms p99. `native-load-bench` with
   `NATIVE_BENCH_MODES=rt1,oop`, 16 tracks × 2 plug-ins, load 300, all 12
   cores busy, 15 s: 0 dropouts, 0 late cycles, 0 overruns in both.
 - Tests: `remote-host-test` (no window or page: same samples, parameters,
@@ -534,8 +648,8 @@ cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
 cmake --build build
 
-# Windows app, x64
-cmake -S bridge -B build -A x64 && cmake --build build --config Release
+# Windows app, x64, with the Togeda window's web build inside
+cmake -S bridge -B build -A x64 "-DDAW_BRIDGE_WEB_DIR=C:/path/to/web/dist" && cmake --build build --config Release
 ```
 
 `-DDAW_BRIDGE_VST3=OFF` and `-DDAW_BRIDGE_CLAP=OFF` skip the VST3 SDK and
@@ -551,7 +665,9 @@ paths.
 
 The `Bridge` workflow runs only when `bridge/` changes. Pull requests get the
 Linux job (end-to-end test with the VST3 SDK's sample delay and our test
-CLAP). On `main` the macOS and Windows jobs also run, and the publish job:
+CLAP). On `main` the macOS and Windows jobs also run, and the publish job.
+A manual run with **windows_only** builds and checks just the Windows app
+(its window's screenshot is in the `Togeda-windows-screens` artifact):
 
 - **Mac:** signed with Developer ID, notarized and stapled when the secrets
   `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and

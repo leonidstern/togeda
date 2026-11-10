@@ -20,6 +20,10 @@
 //   the disk pager at user-initiated (it must keep 8 s ahead, but never
 //   before sound), scans at background.
 //
+// On Windows there is no workgroup: the output's thread (NativeOutWasapi.cpp)
+// and these helpers all join MMCSS "Pro Audio", the class Windows' own audio
+// engine runs in, and the helpers run at time-critical priority.
+//
 // DAW_BRIDGE_RT=0 turns all of it off (for bench comparisons), as for chains.
 #pragma once
 
@@ -70,6 +74,7 @@ private:
     uint64_t generation_ = ~uint64_t(0);
     double period_ = 0;
     void* workgroup_ = nullptr;
+    void* mmcss_ = nullptr;  // Windows: the thread's MMCSS "Pro Audio" task, as the output's own
     alignas(8) unsigned char token_[64] = {};  // os_workgroup_join_token_s
 };
 

@@ -49,8 +49,8 @@ export function AudioMenu() {
 }
 
 /**
- * The Togeda window on a Mac: Pro Tools' Playback Engine. Browser is the web
- * view's engine (the default); Native the app's own (../native.ts).
+ * The Togeda window (Mac, Windows): Pro Tools' Playback Engine. Browser is the
+ * web view's engine (the default); Native the app's own (../native.ts).
  */
 function PlaybackEngine() {
   const app = useApp();
@@ -69,7 +69,7 @@ function PlaybackEngine() {
         </Seg>
       </div>
       <p className="m-0 text-text2">
-        Native plays the song in the Togeda app itself, straight to the Mac's sound output, outside the web view.
+        Native plays the song in the Togeda app itself, straight to {isMac ? "the Mac's" : "your computer's"} sound output, outside the web view.
         Plug-ins, warped clips, Session View clips and the loudness meter run in the app too. A warped clip you change is silent for a moment while the app makes it again.
         {RECORDING && " Takes from your audio interface's inputs record in Native; the microphone records in Browser."}
       </p>
@@ -252,9 +252,10 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
         </Seg>
         <p className="m-0 text-text2">
           Smaller answers sooner: Play, faders, plug-in knobs and MIDI controllers. Larger leaves more room for plug-ins: pick it if you hear clicks.
-          {out.min > BUFFER_SIZES[0] && ` ${out.device || "This output"} can't go below ${out.min} samples.`}
+          {out.min > BUFFER_SIZES[0] && ` ${out.device || "This output"} can't go below ${out.min} samples${out.canExclusive && !out.exclusive ? " shared with other apps" : ""}.`}
         </p>
       </section>
+      {out.canExclusive && <LowLatency out={out} />}
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         <dt className="text-text2">Output latency</dt>
         <dd className="m-0" data-field="latency">
@@ -277,6 +278,26 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
       <HardwareInterface />
       <MidiPorts />
     </>
+  );
+}
+
+/**
+ * Windows in Native (Leo 2026-11-10, pick 4d): Low Latency (Exclusive) gives
+ * the output to Togeda alone (WASAPI exclusive mode), off to start.
+ */
+function LowLatency({ out }: { out: NativeOutInfo }) {
+  const app = useApp();
+  const on = app.act.nativeExclusive();
+  return (
+    <section id="audio-exclusive" className="flex flex-col gap-1.5 text-sm">
+      <Checkbox isSelected={on} onChange={(v) => app.act.setNativeExclusive(v)}>Low Latency (Exclusive)</Checkbox>
+      <p className="m-0 text-text2">
+        Togeda takes the output for itself: other apps go quiet while it's on, and the Buffer Size can go lower. Turn it off to hear other apps again.
+      </p>
+      {on && !out.exclusive && out.note && (
+        <p id="audio-exclusive-note" className="m-0 text-yellow">Playing shared: {out.note}.</p>
+      )}
+    </section>
   );
 }
 

@@ -3,7 +3,9 @@
 #include <algorithm>
 
 #include "daw/stream.h"
+#include "daw/words.h"
 #include <cmath>
+#include <limits>
 
 namespace daw {
 
@@ -91,7 +93,7 @@ void readPages(const Source& src, int64_t f, int m, int channel, float* l, float
         const int64_t page = at >> kPageShift;
         const int in = int(at & (kPageFrames - 1));
         const int run = std::min(m - j, kPageFrames - in);
-        const uint32_t slot = __atomic_load_n(&src.pages[page], __ATOMIC_ACQUIRE);
+        const uint32_t slot = loadAcquire(&src.pages[page]);
         float* la = l + j;
         float* ra = r + j;
         if (!slot) {
@@ -99,7 +101,7 @@ void readPages(const Source& src, int64_t f, int m, int channel, float* l, float
             std::fill(ra, ra + run, 0.0f);
             missed += uint32_t(run);
             // Audio comes back after this, faded in.
-            if (marks) __atomic_store_n(&marks[1], at + run, __ATOMIC_RELAXED);
+            if (marks) storeRelaxed(&marks[1], int64_t(at + run));
             j += run;
             continue;
         }
@@ -119,15 +121,15 @@ void readPages(const Source& src, int64_t f, int m, int channel, float* l, float
             const int64_t end = (page + 1) << kPageShift;
             const int64_t from = end - kPageFade;
             if (end < src.frames && at <= from && at + run > from) {
-                if (!__atomic_load_n(&src.pages[page + 1], __ATOMIC_ACQUIRE)) {
-                    __atomic_store_n(&marks[0], end, __ATOMIC_RELAXED);
-                    __atomic_store_n(&marks[1], end, __ATOMIC_RELAXED);
+                if (!loadAcquire(&src.pages[page + 1])) {
+                    storeRelaxed(&marks[0], int64_t(end));
+                    storeRelaxed(&marks[1], int64_t(end));
                 } else {
-                    if (__atomic_load_n(&marks[0], __ATOMIC_RELAXED) == end) __atomic_store_n(&marks[0], INT64_MIN, __ATOMIC_RELAXED);
-                    if (__atomic_load_n(&marks[1], __ATOMIC_RELAXED) == end) __atomic_store_n(&marks[1], INT64_MIN, __ATOMIC_RELAXED);
+                    if (loadRelaxed(&marks[0]) == end) storeRelaxed(&marks[0], int64_t(INT64_MIN));
+                    if (loadRelaxed(&marks[1]) == end) storeRelaxed(&marks[1], int64_t(INT64_MIN));
                 }
             }
-            const int64_t out = __atomic_load_n(&marks[0], __ATOMIC_RELAXED);
+            const int64_t out = loadRelaxed(&marks[0]);
             if (out != INT64_MIN && out > at && out - kPageFade < at + run) {
                 const int k0 = int(std::max<int64_t>(0, out - kPageFade - at)), k1 = int(std::min<int64_t>(run, out - at));
                 for (int k = k0; k < k1; ++k) {
@@ -136,7 +138,7 @@ void readPages(const Source& src, int64_t f, int m, int channel, float* l, float
                     ra[k] *= g;
                 }
             }
-            const int64_t back = __atomic_load_n(&marks[1], __ATOMIC_RELAXED);
+            const int64_t back = loadRelaxed(&marks[1]);
             if (back != INT64_MIN && back < at + run && back + kPageFade > at) {
                 const int k0 = int(std::max<int64_t>(0, back - at)), k1 = int(std::min<int64_t>(run, back + kPageFade - at));
                 for (int k = k0; k < k1; ++k) {
@@ -144,7 +146,7 @@ void readPages(const Source& src, int64_t f, int m, int channel, float* l, float
                     la[k] *= g;
                     ra[k] *= g;
                 }
-                if (back + kPageFade <= at + run) __atomic_store_n(&marks[1], INT64_MIN, __ATOMIC_RELAXED);  // faded in
+                if (back + kPageFade <= at + run) storeRelaxed(&marks[1], int64_t(INT64_MIN));  // faded in
             }
         }
         j += run;
@@ -646,7 +648,7 @@ void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR,
 
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
     if (t < 0 || t > kMaster || (t == kMaster && what != 0) || what < 0 || what >= 2 + kMaxReturns) return;
-    constexpr float kNone = __builtin_nanf("");
+    constexpr float kNone = std::numeric_limits<float>::quiet_NaN();
     if (seq[t].load(std::memory_order_relaxed) != snapshotSeq) {
         gain[t].store(kNone, std::memory_order_relaxed);
         if (t < kMaster) {

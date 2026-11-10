@@ -180,4 +180,34 @@
    at the toolbar's left, so its content starts after them (not in full
    screen, where they're gone). Dragging the toolbar's empty space moves the
    window (app.ts). */
-html.in-app:not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }
+html.in-app:not(.in-win):not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }
+
+/* The Togeda window on Windows (bridge/src/win/Studio.cpp, Leo 2026-11-10
+   rec 2a): no Windows title bar; the menu row on top is it (src/winBar.ts).
+   Its empty space drags the window (WebView2's app-region); the menus, the
+   project's name and the window's buttons keep their clicks. Windows' own
+   sizes: a 30 px row, 46 px window buttons, red behind Close when pointed at. */
+html.in-win body { display: flex; flex-direction: column; }
+html.in-win #root { flex: 1 1 auto; min-height: 0; height: auto; }
+#winbar {
+  flex: none; height: 30px; display: grid; grid-template-columns: auto auto 1fr auto; align-items: stretch;
+  background: var(--color-well); border-bottom: 1px solid var(--color-line); color: var(--color-text2);
+  font-size: var(--text-sm); app-region: drag; -webkit-app-region: drag; user-select: none; position: relative; z-index: 101; /* over the loader (#boot), so the window moves and closes while a project opens */
+}
+html.full-screen #winbar { display: none; }
+#winbar .winbar-mark { width: 16px; height: 16px; align-self: center; margin: 0 6px 0 10px; }
+#winbar .winbar-menus { display: flex; app-region: no-drag; -webkit-app-region: no-drag; }
+#winbar .winbar-menus button {
+  padding: 0 8px; color: var(--color-text); border-radius: 0; background: transparent;
+}
+#winbar .winbar-menus button:hover { background: var(--color-panel); }
+#winbar .winbar-menus button.on { background: var(--color-seg); }
+#winbar .winbar-title {
+  align-self: center; justify-self: center; overflow: hidden; white-space: nowrap; padding: 0 12px; color: var(--color-text2);
+}
+#winbar .winbar-caption { display: flex; app-region: no-drag; -webkit-app-region: no-drag; }
+#winbar .winbar-caption button {
+  width: 46px; display: grid; place-items: center; color: var(--color-text); background: transparent; border-radius: 0;
+}
+#winbar .winbar-caption button:hover { background: var(--color-panel); }
+#winbar .winbar-caption [data-cap=close]:hover { background: var(--color-red); color: var(--color-white); }

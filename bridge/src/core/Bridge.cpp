@@ -987,11 +987,13 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 // The Togeda window's Playback Engine switch (Mac, phase 1): the page sends the
 // engine snapshot and transport here instead of to its own Wasm engine, and
 // gets the playhead, meters and missing files back 20 times a second.
-//   nativeOn {project, buffer}    starts the output (buffer: frames per cycle, 256 when not said);
-//                                 answers native {on, rate, out}
+//   nativeOn {project, buffer, exclusive}  starts the output (buffer: frames per cycle, 256 when not said;
+//                                 exclusive: Windows' Low Latency); answers native {on, rate, out}
 //   nativeOff                     stops it
 //   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
-//   out: {buffer, min, max, rate, deviceMs, device}, sent again as nativeOut when another output is picked
+//   nativeMode {exclusive}        Low Latency (Exclusive) on Windows (Leo 2026-11-10): answers nativeOut {out}
+//   out: {buffer, min, max, rate, deviceMs, device, canExclusive, exclusive, note}, sent again as
+//   nativeOut when another output is picked (note: why Low Latency was asked for but plays shared)
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
 //   nativeLive {i, what, v}       a fader (0), pan (1) or send (2 + r) dragged; i -1 Main
@@ -1002,7 +1004,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 #if !DAW_BRIDGE_NATIVE
 bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json&) {
     if (t.rfind("native", 0) != 0) return false;
-    send(*sp, {{"t", "error"}, {"code", "unsupported"}, {"for", t}, {"message", "Native playback is on the Mac only for now."}});
+    send(*sp, {{"t", "error"}, {"code", "unsupported"}, {"for", t}, {"message", "Native playback needs the Togeda app on a Mac or Windows."}});
     return true;
 }
 void Bridge::nativeOff() {}
@@ -1028,6 +1030,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         }, options_.dataDir / "Native Cache");  // long files play from their decoded copy there
         nativeOut_ = NativeOut::make(options_.nativeNullOut);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
+        nativeOut_->setExclusive(flag(msg, "exclusive"));
         std::string error;
         NativeEngine* engine = native_.get();
         // Tests: the loop gear's interface is also the output (its Out 1-2), so a take from its inputs comes back in time.
@@ -1068,6 +1071,11 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (!native_ || nativeConn_ != s.conn->id) return fail("native", "Native playback isn't on.");
     if (t == "nativeBuffer") {
         nativeOut_->setBuffer(int(std::clamp(num(msg, "frames", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
+    }
+    if (t == "nativeMode") {
+        nativeOut_->setExclusive(flag(msg, "exclusive"));
         nativeOutVersion_ = nativeOut_->infoVersion();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
@@ -1181,7 +1189,8 @@ void Bridge::wireNative(const Session& s) {
 // latency past the buffer and its name.
 json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
-    return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device}};
+    return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
+            {"canExclusive", i.canExclusive}, {"exclusive", i.exclusive}, {"note", i.note}};
 }
 
 void Bridge::nativeOff() {
@@ -1434,9 +1443,9 @@ public:
     explicit QuickReader(std::FILE* f) : f_(f) {}
     size_t read(void* dst, size_t n) override { return std::fread(dst, 1, n, f_); }
     bool seek(int64_t off, int origin) override {
-        return fseeko(f_, off_t(off), origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END) == 0;
+        return seekFile(f_, off, origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END);
     }
-    int64_t tell() override { return int64_t(ftello(f_)); }
+    int64_t tell() override { return tellFile(f_); }
 
 private:
     std::FILE* f_;
@@ -1444,7 +1453,7 @@ private:
 
 // The sound's opus-v1 at `out` (written beside it, then moved in place); "" or why not.
 std::string makeQuick(const fs::path& file, const fs::path& out) {
-    std::FILE* f = std::fopen(file.string().c_str(), "rb");
+    std::FILE* f = openFile(file, "rb");
     if (!f) return "That audio file can't be read.";
     QuickReader reader(f);
     std::string error;

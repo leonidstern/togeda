@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "Server.h"  // Sock
 #include "Util.h"
 
 namespace bridge {
@@ -43,7 +44,7 @@ public:
 
 private:
     void acceptLoop();
-    void serve(int fd);
+    void serve(Sock fd);
     mutable std::mutex rootMutex_;
     fs::path root_;
     // The build's Content-Security-Policy (app-csp.txt, written by
@@ -51,7 +52,7 @@ private:
     std::string csp_;
     std::string csp() const;
     int port_;
-    int listenFd_ = -1;
+    Sock listenFd_ = kNoSocket;
     std::atomic<bool> running_{false};
     std::thread acceptThread_;
     std::mutex mutex_;
@@ -60,7 +61,7 @@ private:
         std::shared_ptr<std::atomic<bool>> done;
     };
     std::vector<Worker> workers_;
-    std::vector<int> open_;  // connection sockets, shut down by stop()
+    std::vector<Sock> open_;  // connection sockets, shut down by stop()
 };
 
 }  // namespace bridge

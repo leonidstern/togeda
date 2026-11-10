@@ -1205,8 +1205,9 @@ export async function mountCollab(h: CollabHooks) {
     if (sync.role() === 3) { c.banner = { kind: "viewer", text: "" }; h.changed(); }
   }, 300);
   timers.push(roleCheck);
+  // A song only on this computer needs no account (offline first): no banner.
   if (!signed && !cameByLink()) {
-    setTimeout(() => { if (sync.role() < 0) { c.banner = { kind: "signin", text: "" }; h.changed(); } }, 4000);
+    setTimeout(() => { if (sync.role() < 0 && !isLocalProject(project)) { c.banner = { kind: "signin", text: "" }; h.changed(); } }, 4000);
   }
 
   return c;

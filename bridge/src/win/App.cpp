@@ -19,9 +19,11 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <propvarutil.h>  // after shobjidl.h
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -29,15 +31,23 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
+#include "AppServer.h"
 #include "Bridge.h"
 #include "ClapHost.h"
 #include "Panel.h"
 #include "PluginWindow.h"
+#include "RemoteHost.h"
 #include "Scan.h"
+#include "Studio.h"
 #include "Updater.h"
 #include "Vst3Host.h"
+#include "WebPack.h"
+#include "WebUpdate.h"
 
 using namespace bridge;
 
@@ -53,7 +63,7 @@ constexpr UINT kRun = WM_APP + 1;   // lParam: a std::function<void()>* from pos
 constexpr UINT kTray = WM_APP + 2;  // the notification-area icon
 constexpr UINT kShow = WM_APP + 3;  // a second start asks this one to show its window
 constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2, kCaptureTimer = 3;
-enum : UINT { kNewCode = 100, kRescan, kSettings, kExit, kShowWindow, kGuideItem };
+enum : UINT { kNewCode = 100, kRescan, kSettings, kExit, kShowWindow, kGuideItem, kShowStudio };
 enum : UINT { kSysSettings = 0x1010, kSysExit = 0x1020 };  // system-menu items: below 0xF000, multiples of 16
 constexpr UINT kButtonBase = 300;  // panel buttons; settings controls from 600
 
@@ -434,6 +444,10 @@ PanelView panel(bool menu) {
 
 void refresh();
 void showSettings();
+void showStudio();
+void quitTogeda();
+void studioRefresh(const BridgeStatus& st);
+std::unique_ptr<Studio> gStudio;  // the Togeda window (win/Studio.h); null without a web build
 
 // ---------- Notification-area icon ----------
 
@@ -553,7 +567,12 @@ void showFlyout() {
 
 void trayMenu(POINT at) {
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, kShowWindow, L"Show Togeda");
+    if (gStudio) {
+        AppendMenuW(m, MF_STRING, kShowStudio, L"Open Togeda");
+        AppendMenuW(m, MF_STRING, kShowWindow, L"Pairing and Plug-ins");
+    } else {
+        AppendMenuW(m, MF_STRING, kShowWindow, L"Show Togeda");
+    }
     AppendMenuW(m, MF_STRING, kNewCode, L"New Pairing Code");
     AppendMenuW(m, MF_STRING, kRescan, L"Rescan Plug-ins");
     AppendMenuW(m, MF_STRING, kSettings, L"Settings…");
@@ -611,7 +630,10 @@ void showSkipped() {
         gBridge->rescan();
 }
 
-void exitBridge() { DestroyWindow(gWindow); }
+void exitBridge() {
+    if (gStudio && gStudio->open()) gStudio->closeNow();
+    DestroyWindow(gWindow);
+}
 
 void installNow() {
     if (!gUpdater || !gUpdater->ready()) return;
@@ -633,7 +655,7 @@ void act(PanelAction a) {
     case PanelAction::Settings: ShowWindow(gFlyout, SW_HIDE); return showSettings();
     case PanelAction::InstallUpdate: return installNow();
     case PanelAction::Help: ShellExecuteW(nullptr, L"open", kGuide, nullptr, nullptr, SW_SHOWNORMAL); return;
-    case PanelAction::Quit: return exitBridge();
+    case PanelAction::Quit: return quitTogeda();
     }
 }
 
@@ -649,6 +671,7 @@ void refresh() {
     if (IsWindowVisible(gFlyout)) showPanel(gFlyoutPanel, panel(true));
     const bool problem = !st.listening || st.pairingPaused || !st.skipped.empty() || !in.update.empty();
     const bool attention = problem || v.dot == PanelDot::Attention;
+    studioRefresh(st);
     updateTrayIcon((pairedCount(st) ? 1 : 0) | (attention ? 2 : 0), w("Togeda: " + v.status));
 
     // The window comes up, without taking focus, when a tab waits for the code
@@ -844,6 +867,7 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gBridge->setPluginWindowsInFront(on);
             gPluginWindowsInFront = on;
             levelPluginWindows();
+            setPluginHelperSetting("front", on);  // plug-in windows in their helpers
         } else if (id == kLogin) {
             setOpenAtLogin(on);
         } else if (id == kRescanButton) {
@@ -990,6 +1014,496 @@ void capture() {
     DestroyWindow(gWindow);
 }
 
+// ---------- The Togeda window (win/Studio.h; Leo 2026-11-10, "go recs" on the Windows spec) ----------
+//
+// Togeda itself in a WebView2 window, served from 127.0.0.1:47801 (AppServer)
+// out of the web build packed into Togeda.exe (core/WebPack.h), or a newer one
+// downloaded from studio.togeda.app (core/WebUpdate.h). Closing it quits,
+// unless a browser uses Togeda's plug-ins: then Togeda stays next to the clock
+// (rec 3a). Its songs live in Music\Togeda, or C:\Users\<you>\Togeda when
+// OneDrive syncs Music (rec 10a).
+
+constexpr int kWebPackResource = 2;  // RCDATA: the web build (tools/pack-web.py, web-pack.rc)
+constexpr UINT_PTR kRecentTimer = 4;
+constexpr ULONG_PTR kArgsCopy = 0x54474441;  // WM_COPYDATA from a second start: its arguments, "\n" between them
+
+std::unique_ptr<AppServer> gAppServer;
+std::unique_ptr<WebUpdater> gWebUpdater;
+fs::path gDataDir;
+fs::path gWebPending;      // a newer web build, used at the bar's Restart
+std::string gSongFolder;   // the song open in the window (core/SongFolders.h)
+std::string gRecentFolder; // a song folder whose .togeda goes in the recents in a moment
+std::vector<std::string> gPendingOpens;
+bool gToldUpdate = false, gTrayShown = false;
+
+bool hasExt(const std::string& path, const char* ext) {
+    std::string e = toUtf8(fs::u8path(path).extension().wstring());
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return e == ext;
+}
+bool songFile(const std::string& path) { return hasExt(path, ".togeda") || hasExt(path, ".dawproject"); }
+
+// ---------- Recent projects (File › Open Recent, the Jump List) ----------
+
+fs::path recentFile() { return gDataDir / "recent.json"; }
+
+std::vector<std::string> recents() {
+    std::vector<std::string> out;
+    const auto j = nlohmann::json::parse(readFile(recentFile()), nullptr, false);
+    std::error_code ec;
+    if (j.is_array())
+        for (const auto& p : j)
+            if (p.is_string() && fs::is_regular_file(fs::u8path(p.get<std::string>()), ec)) out.push_back(p.get<std::string>());
+    return out;
+}
+
+void noteSong(const std::string& path) {
+    if (!gSnapshot.empty() || std::getenv("DAW_BRIDGE_STUDIO_SHOT")) return;  // test runs stay out of the person's recents
+    const auto same = [&](const std::string& p) { return lstrcmpiW(w(p).c_str(), w(path).c_str()) == 0; };
+    std::vector<std::string> list = recents();
+    list.erase(std::remove_if(list.begin(), list.end(), same), list.end());
+    list.insert(list.begin(), path);
+    if (list.size() > 10) list.resize(10);
+    writeFile(recentFile(), nlohmann::json(list).dump());
+    SHAddToRecentDocs(SHARD_PATHW, w(path).c_str());  // the Jump List's Recent
+    if (gStudio) gStudio->recentsChanged();
+}
+
+// The taskbar button's Jump List: recent projects (Windows keeps them, the
+// file types are ours) and New Project.
+void buildJumpList(const std::wstring& exe) {
+    ICustomDestinationList* list = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_ICustomDestinationList,
+                                reinterpret_cast<void**>(&list))))
+        return;
+    UINT max = 0;
+    IObjectArray* removed = nullptr;
+    IObjectCollection* tasks = nullptr;
+    IShellLinkW* link = nullptr;
+    if (SUCCEEDED(list->BeginList(&max, IID_IObjectArray, reinterpret_cast<void**>(&removed)))) {
+        list->AppendKnownCategory(KDC_RECENT);
+        if (SUCCEEDED(CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_IObjectCollection,
+                                       reinterpret_cast<void**>(&tasks))) &&
+            SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&link)))) {
+            link->SetPath(exe.c_str());
+            link->SetArguments(L"--new-project");
+            link->SetIconLocation(exe.c_str(), 0);
+            IPropertyStore* props = nullptr;
+            if (SUCCEEDED(link->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&props)))) {
+                PROPVARIANT v;
+                if (SUCCEEDED(InitPropVariantFromString(L"New Project", &v))) {
+                    // PKEY_Title (FMTID_SummaryInformation, 2): the task's words.
+                    const PROPERTYKEY title{{0xF29F85E0, 0x4FF9, 0x1068, {0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9}}, 2};
+                    props->SetValue(title, v);
+                    props->Commit();
+                    PropVariantClear(&v);
+                }
+                props->Release();
+            }
+            tasks->AddObject(link);
+            IObjectArray* arr = nullptr;
+            if (SUCCEEDED(tasks->QueryInterface(IID_IObjectArray, reinterpret_cast<void**>(&arr)))) {
+                list->AddUserTasks(arr);
+                arr->Release();
+            }
+        }
+        list->CommitList();
+    }
+    if (link) link->Release();
+    if (tasks) tasks->Release();
+    if (removed) removed->Release();
+    list->Release();
+}
+
+// ---------- Installing (rec 8a: one Togeda.exe that installs itself) ----------
+
+fs::path knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    fs::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) out = p;
+    CoTaskMemFree(p);
+    return out;
+}
+
+fs::path ownExe() {
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, buf.data(), DWORD(buf.size()));
+        if (n < buf.size()) return fs::path(buf.substr(0, n));
+        buf.resize(buf.size() * 2);
+    }
+}
+
+fs::path installDir() { return knownFolder(FOLDERID_LocalAppData) / "Programs" / "Togeda"; }
+fs::path startMenuLink() { return knownFolder(FOLDERID_Programs) / "Togeda.lnk"; }
+constexpr const wchar_t* kUninstallKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Togeda";
+
+bool installed() {
+    std::error_code ec;
+    return fs::equivalent(ownExe().parent_path(), installDir(), ec);
+}
+
+void setValue(const std::wstring& key, const wchar_t* name, const std::wstring& data) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, data.c_str(), DWORD((data.size() + 1) * sizeof(wchar_t)));
+}
+
+// File types and links, for this user (no admin), at every start so they follow the .exe:
+// .togeda and .dawproject open here, togeda:// brings Google sign-in back.
+void registerTypes(const std::wstring& exe) {
+    const std::wstring open = L"\"" + exe + L"\" \"%1\"", icon = L"\"" + exe + L"\",0";
+    const std::wstring c = L"Software\\Classes\\";
+    setValue(c + L"Togeda.Project", nullptr, L"Togeda Project");
+    setValue(c + L"Togeda.Project\\DefaultIcon", nullptr, icon);
+    setValue(c + L"Togeda.Project\\shell\\open\\command", nullptr, open);
+    setValue(c + L".togeda", nullptr, L"Togeda.Project");
+    setValue(c + L".togeda\\OpenWithProgids", L"Togeda.Project", L"");
+    setValue(c + L"Togeda.DAWproject", nullptr, L"DAWproject");
+    setValue(c + L"Togeda.DAWproject\\DefaultIcon", nullptr, icon);
+    setValue(c + L"Togeda.DAWproject\\shell\\open\\command", nullptr, open);
+    setValue(c + L".dawproject\\OpenWithProgids", L"Togeda.DAWproject", L"");
+    // .dawproject is every DAW's: Togeda takes it only when nothing else has.
+    if (RegGetValueW(HKEY_CURRENT_USER, (c + L".dawproject").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+        setValue(c + L".dawproject", nullptr, L"Togeda.DAWproject");
+    setValue(c + L"togeda", nullptr, L"URL:Togeda");
+    setValue(c + L"togeda", L"URL Protocol", L"");
+    setValue(c + L"togeda\\shell\\open\\command", nullptr, open);
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+}
+
+// The Start menu's Togeda and Settings › Apps' entry (with Uninstall), for the installed copy.
+void registerInstall(const std::wstring& exe) {
+    IShellLinkW* link = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&link)))) {
+        link->SetPath(exe.c_str());
+        link->SetDescription(L"Togeda");
+        IPersistFile* file = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))) {
+            file->Save(startMenuLink().wstring().c_str(), TRUE);
+            file->Release();
+        }
+        link->Release();
+    }
+    setValue(kUninstallKey, L"DisplayName", L"Togeda");
+    setValue(kUninstallKey, L"DisplayVersion", w(DAW_BRIDGE_VERSION));
+    setValue(kUninstallKey, L"Publisher", L"Leonid Stern");
+    setValue(kUninstallKey, L"DisplayIcon", L"\"" + exe + L"\",0");
+    setValue(kUninstallKey, L"InstallLocation", installDir().wstring());
+    setValue(kUninstallKey, L"UninstallString", L"\"" + exe + L"\" --uninstall");
+    setValue(kUninstallKey, L"URLInfoAbout", L"https://togeda.app");
+    const DWORD one = 1;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kUninstallKey, L"NoModify", REG_DWORD, &one, sizeof one);
+    RegSetKeyValueW(HKEY_CURRENT_USER, kUninstallKey, L"NoRepair", REG_DWORD, &one, sizeof one);
+}
+
+// A downloaded Togeda.exe started from anywhere (Downloads): it copies itself
+// to %LOCALAPPDATA%\Programs\Togeda and starts from there. Local builds and
+// --portable run where they are.
+bool installAndRestart(const std::vector<std::string>& args) {
+    if (DAW_BRIDGE_BUILD_NUMBER == 0 || installed() || std::getenv("DAW_BRIDGE_WEB_DIR") || std::getenv("DAW_BRIDGE_SNAPSHOT") ||
+        std::getenv("DAW_BRIDGE_STUDIO_SHOT") || std::find(args.begin(), args.end(), "--portable") != args.end())
+        return false;
+    std::error_code ec;
+    const fs::path dir = installDir(), target = dir / "Togeda.exe";
+    fs::create_directories(dir, ec);
+    if (!CopyFileW(ownExe().c_str(), target.c_str(), FALSE)) return false;
+    std::wstring cmd = L"\"" + target.wstring() + L"\"";
+    for (size_t i = 1; i < args.size(); i++) cmd += L" \"" + w(args[i]) + L"\"";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(target.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+// Settings › Apps › Togeda › Uninstall. Projects, the working copy and
+// settings stay (Music\Togeda and %LOCALAPPDATA%\Togeda Bridge).
+int uninstall() {
+    if (MessageBoxW(nullptr, L"Uninstall Togeda?\n\nYour projects stay where they are.", L"Togeda",
+                    MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        return 0;
+    const std::wstring c = L"Software\\Classes\\";
+    for (const wchar_t* k : {L"Togeda.Project", L"Togeda.DAWproject", L"togeda", L"togeda-bridge"}) RegDeleteTreeW(HKEY_CURRENT_USER, (c + k).c_str());
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, (c + L".togeda\\OpenWithProgids").c_str(), L"Togeda.Project");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, (c + L".dawproject\\OpenWithProgids").c_str(), L"Togeda.DAWproject");
+    wchar_t now[64] = L"";
+    DWORD size = sizeof now;
+    if (RegGetValueW(HKEY_CURRENT_USER, (c + L".togeda").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, now, &size) == ERROR_SUCCESS &&
+        std::wstring(now) == L"Togeda.Project")
+        RegDeleteTreeW(HKEY_CURRENT_USER, (c + L".togeda").c_str());
+    size = sizeof now;
+    if (RegGetValueW(HKEY_CURRENT_USER, (c + L".dawproject").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, now, &size) == ERROR_SUCCESS &&
+        std::wstring(now) == L"Togeda.DAWproject")
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, (c + L".dawproject").c_str(), nullptr);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Togeda Bridge");
+    RegDeleteTreeW(HKEY_CURRENT_USER, kUninstallKey);
+    std::error_code ec;
+    fs::remove(startMenuLink(), ec);
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    // The program folder goes once this process has ended.
+    if (installed()) {
+        std::wstring cmd = L"cmd.exe /c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"" + installDir().wstring() + L"\"";
+        STARTUPINFOW si{sizeof si};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    return 0;
+}
+
+// ---------- Where projects live (rec 10a) ----------
+
+fs::path songsDir() {
+    wchar_t chosen[MAX_PATH * 2];
+    DWORD size = sizeof chosen;
+    if (RegGetValueW(HKEY_CURRENT_USER, kKey, L"ProjectsFolder", RRF_RT_REG_SZ, nullptr, chosen, &size) == ERROR_SUCCESS && chosen[0])
+        return chosen;
+    const fs::path music = knownFolder(FOLDERID_Music);
+    // OneDrive syncing Music would upload and evict gigabytes of audio while it plays.
+    const auto under = [&](const char* var) {
+        const char* od = std::getenv(var);
+        if (!od || !*od || music.empty()) return false;
+        const std::wstring m = music.wstring(), o = w(od);
+        return m.size() >= o.size() && CompareStringOrdinal(m.c_str(), int(o.size()), o.c_str(), int(o.size()), TRUE) == CSTR_EQUAL;
+    };
+    if (music.empty() || under("OneDrive") || under("OneDriveConsumer") || under("OneDriveCommercial"))
+        return knownFolder(FOLDERID_Profile) / "Togeda";
+    return music / "Togeda";
+}
+
+// ---------- Questions ----------
+
+// Quitting or an update's restart while something runs on the page
+// ("An export", "Playback"): asked first, as on the Mac (mac/AppBasics.mm).
+bool confirmStopping(const std::vector<std::string>& busy, const wchar_t* title, const wchar_t* ok, const wchar_t* cancel) {
+    if (busy.empty()) return true;
+    std::string what = busy.back();
+    if (busy.size() > 1) {
+        std::string head;
+        for (size_t i = 0; i + 1 < busy.size(); i++) head += (i ? ", " : "") + busy[i];
+        what = head + " and " + busy.back();
+    }
+    const std::wstring text = w(what + (busy.size() == 1 ? " is" : " are") + " still running, and this stops " + (busy.size() == 1 ? "it." : "them."));
+    TASKDIALOG_BUTTON buttons[] = {{IDOK, ok}, {IDCANCEL, cancel}};
+    TASKDIALOGCONFIG c{sizeof c};
+    c.hwndParent = gStudio && gStudio->open() ? gStudio->hwnd() : nullptr;
+    c.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    c.pszWindowTitle = L"Togeda";
+    c.pszMainInstruction = title;
+    c.pszContent = text.c_str();
+    c.cButtons = 2;
+    c.pButtons = buttons;
+    c.nDefaultButton = IDCANCEL;
+    int pressed = IDCANCEL;
+    if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, nullptr))) return true;
+    return pressed == IDOK;
+}
+
+// ---------- Opening projects ----------
+
+void showStudio() {
+    if (!gStudio) return showWindow();
+    ShowWindow(gFlyout, SW_HIDE);
+    gStudio->show();
+    if (!gStudio->failure().empty()) {
+        const std::wstring text = w(gStudio->failure()) + L"\n\nInstall the Microsoft Edge WebView2 Runtime from microsoft.com, then open Togeda again.";
+        MessageBoxW(nullptr, text.c_str(), L"Togeda", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    if (gWebUpdater) gWebUpdater->checkNow();
+}
+
+// .togeda and .dawproject files: the window opens and Bridge offers each to its page (Bridge::offerFile).
+void offerPendingOpens() {
+    if (!gBridge || !gStudio || gPendingOpens.empty()) return;
+    showStudio();
+    for (const auto& f : gPendingOpens) {
+        noteSong(f);
+        gBridge->offerFile(fs::u8path(f));
+    }
+    gPendingOpens.clear();
+}
+
+// File › Open… (Ctrl+O).
+void openDialog() {
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, reinterpret_cast<void**>(&dlg))))
+        return;
+    const COMDLG_FILTERSPEC types[] = {{L"Togeda projects and DAWprojects", L"*.togeda;*.dawproject"}};
+    dlg->SetFileTypes(1, types);
+    dlg->SetTitle(L"Open a Togeda Project or DAWproject");
+    const fs::path songs = gBridge ? songsDir() : fs::path();
+    IShellItem* folder = nullptr;
+    std::error_code ec;
+    if (!songs.empty() && fs::is_directory(songs, ec) &&
+        SUCCEEDED(SHCreateItemFromParsingName(songs.c_str(), nullptr, IID_IShellItem, reinterpret_cast<void**>(&folder)))) {
+        dlg->SetDefaultFolder(folder);
+        folder->Release();
+    }
+    if (SUCCEEDED(dlg->Show(gStudio && gStudio->open() ? gStudio->hwnd() : nullptr))) {
+        IShellItem* item = nullptr;
+        PWSTR path = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+            gPendingOpens.push_back(toUtf8(path));
+            offerPendingOpens();
+        }
+        CoTaskMemFree(path);
+        if (item) item->Release();
+    }
+    dlg->Release();
+}
+
+// What a start was asked to do (its own arguments, or a second start's): open
+// files, finish Google sign-in, New Project from the Jump List, or show the
+// window (not for a browser's Open Togeda App or Open at Login).
+void handleArgs(const std::vector<std::string>& args) {
+    bool quiet = false;
+    for (size_t i = 1; i < args.size(); i++) {
+        const std::string& a = args[i];
+        if (a.rfind("togeda://auth", 0) == 0) {
+            if (gStudio) gStudio->signInReturned(a);
+            quiet = true;
+        } else if (a == "--new-project") {
+            showStudio();
+            if (gStudio) gStudio->command("file:new");
+            quiet = true;
+        } else if (songFile(a)) {
+            gPendingOpens.push_back(a);
+            quiet = true;
+        } else if (a.rfind("togeda-bridge:", 0) == 0 || a == "--background" || a == "--updated") {
+            quiet = quiet || a != "--updated";  // a browser's Open Togeda App, or Open at Login: nothing comes up
+        }
+    }
+    offerPendingOpens();
+    if (!quiet) showStudio();
+}
+
+// Sends this start's arguments to the Togeda already running.
+bool forwardArgs(HWND other, const std::vector<std::string>& args) {
+    std::string all;
+    for (size_t i = 0; i < args.size(); i++) all += (i ? "\n" : "") + args[i];
+    COPYDATASTRUCT cd{kArgsCopy, DWORD(all.size()), all.data()};
+    DWORD_PTR r = 0;
+    return SendMessageTimeoutW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cd), SMTO_ABORTIFHUNG, 5000, &r) != 0;
+}
+
+// ---------- Closing, quitting, updating ----------
+
+// File › Exit, the tray's Exit: asks what would stop, the page's edits to disk, then quits.
+void quitTogeda() {
+    if (!gStudio || !gStudio->open()) return exitBridge();
+    gStudio->busyThen([](std::vector<std::string> busy) {
+        postMain([busy] {
+            if (!confirmStopping(busy, L"Quit Togeda?", L"Quit", L"Cancel")) return;
+            if (gStudio) gStudio->flushThen([] { postMain(exitBridge); });
+        });
+    });
+}
+
+// The window's ✕, Alt+F4, File › Close (rec 3a): quits, unless a browser uses
+// Togeda's plug-ins; then Togeda keeps running next to the clock.
+void closeStudioAsked() {
+    if (!gStudio) return;
+    gStudio->busyThen([](std::vector<std::string> busy) {
+        postMain([busy] {
+            const bool stay = gBridge && pairedCount(gBridge->status()) > 0;
+            if (!confirmStopping(busy, stay ? L"Close Togeda?" : L"Quit Togeda?", stay ? L"Close" : L"Quit", L"Cancel")) return;
+            if (gStudio) gStudio->flushThen([stay] {
+                postMain([stay] {
+                    if (!stay) return exitBridge();
+                    if (gStudio) gStudio->closeNow();
+                    refresh();  // the tray icon comes
+                    trayHint();
+                });
+            });
+        });
+    });
+}
+
+// An app update is downloaded (Updater.h): with the window open its bar shows
+// Restart; closed, it goes in once no browser uses plug-ins (refresh).
+void installAsked() {
+    if (gUpdater && gUpdater->ready()) {
+        if (!gStudio || !gStudio->open()) return installNow();
+        return gStudio->busyThen([](std::vector<std::string> busy) {
+            postMain([busy] {
+                if (!confirmStopping(busy, L"Restart to update Togeda?", L"Restart", L"Later")) return;
+                if (gStudio) gStudio->flushThen([] { postMain(installNow); });
+            });
+        });
+    }
+    // A newer Togeda page only: the window reloads on it.
+    if (gWebPending.empty() || !gAppServer) return;
+    gAppServer->setRoot(gWebPending);
+    if (gWebUpdater) gWebUpdater->serving(gWebPending);
+    gWebPending.clear();
+    if (gStudio) gStudio->reloadPage();
+}
+
+void webReady(const fs::path& root) {
+    if (!gStudio || !gStudio->open()) {
+        if (gAppServer) gAppServer->setRoot(root);
+        if (gWebUpdater) gWebUpdater->serving(root);
+        gWebPending.clear();
+        return;
+    }
+    gWebPending = root;
+    gStudio->updateReady("Togeda");
+}
+
+// Each second (refresh): the tray icon only while a browser uses Togeda's
+// plug-ins, the window is closed, or Settings asks; an app update told to the page once.
+void studioRefresh(const BridgeStatus& st) {
+    if (!gStudio) return;
+    const bool tray = pairedCount(st) > 0 || !gStudio->open() || regFlag(L"ShowInNotificationArea");
+    if (tray != gTrayShown) {
+        gTrayShown = tray;
+        if (tray) addTrayIcon();
+        else Shell_NotifyIconW(NIM_DELETE, &gTrayIcon);
+    }
+    if (gUpdater && gUpdater->ready() && gStudio->open() && !gToldUpdate) {
+        gToldUpdate = true;
+        gStudio->updateReady(gUpdater->version());
+    }
+}
+
+// Platform::reveal: File › Show in File Explorer.
+void reveal(const std::string& path) {
+    PIDLIST_ABSOLUTE item = nullptr;
+    if (SUCCEEDED(SHParseDisplayName(w(path).c_str(), nullptr, &item, 0, nullptr))) {
+        SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+        CoTaskMemFree(item);
+    }
+}
+
+// The main thread didn't answer for 4 s: a line in hangs.log (as the Mac's watchdog).
+void startWatchdog(fs::path dir) {
+    std::thread([dir] {
+        bool hung = false;
+        for (;;) {
+            Sleep(1000);
+            HWND h = gWindow;
+            if (!h) return;
+            DWORD_PTR r = 0;
+            const bool answered = SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 4000, &r) != 0;
+            if (!answered && !hung && IsWindow(h)) {
+                SYSTEMTIME t;
+                GetLocalTime(&t);
+                char line[128];
+                std::snprintf(line, sizeof line, "%04d-%02d-%02d %02d:%02d:%02d main thread didn't answer for 4 s (" DAW_BRIDGE_VERSION ")\n",
+                              t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+                if (FILE* f = _wfopen((dir / "hangs.log").c_str(), L"ab")) {
+                    std::fputs(line, f);
+                    std::fclose(f);
+                }
+            }
+            hung = !answered;
+        }
+    }).detach();
+}
+
 // ---------- Window procedures ----------
 
 LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1048,13 +1562,27 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case kShow:
-        showWindow();
+        showStudio();
         return 0;
+    case WM_COPYDATA: {
+        const auto* cd = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+        if (!cd || cd->dwData != kArgsCopy || cd->cbData > 64 * 1024) return FALSE;
+        const std::string all(static_cast<const char*>(cd->lpData), cd->cbData);
+        std::vector<std::string> args;
+        for (size_t at = 0; at <= all.size();) {
+            const size_t end = std::min(all.find('\n', at), all.size());
+            args.push_back(all.substr(at, end - at));
+            at = end + 1;
+        }
+        postMain([args] { handleArgs(args); });  // after the other start's SendMessage returns
+        return TRUE;
+    }
     case kTray:
         switch (LOWORD(lp)) {
         case NIN_SELECT:
         case NIN_KEYSELECT:
-            if (IsWindowVisible(gFlyout)) ShowWindow(gFlyout, SW_HIDE);
+            if (gStudio && !gStudio->open() && !pairedCount(gBridge->status())) showStudio();  // nothing to pair: the window
+            else if (IsWindowVisible(gFlyout)) ShowWindow(gFlyout, SW_HIDE);
             else showFlyout();
             break;
         case WM_CONTEXTMENU:
@@ -1072,6 +1600,15 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hwnd, kCaptureTimer);
             capture();
         }
+        if (wp == kRecentTimer) {  // the song file is written a few seconds after the song opens
+            KillTimer(hwnd, kRecentTimer);
+            std::error_code ec;
+            for (const auto& e : fs::directory_iterator(fs::u8path(gRecentFolder), ec))
+                if (hasExt(toUtf8(e.path().wstring()), ".togeda")) {
+                    noteSong(toUtf8(e.path().wstring()));
+                    break;
+                }
+        }
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
@@ -1085,13 +1622,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case kRescan: gBridge->rescan(); break;
         case kSettings: showSettings(); break;
         case kShowWindow: showWindow(); break;
+        case kShowStudio: showStudio(); break;
         case kGuideItem: act(PanelAction::Help); break;
-        case kExit: exitBridge(); break;
+        case kExit: quitTogeda(); break;
         }
         return 0;
     case WM_SYSCOMMAND:
         if ((wp & 0xFFF0) == kSysSettings) return showSettings(), 0;
-        if ((wp & 0xFFF0) == kSysExit) return exitBridge(), 0;
+        if ((wp & 0xFFF0) == kSysExit) return quitTogeda(), 0;
         break;
     case WM_CLOSE:  // keeps running for Togeda; Exit is in the tray menu
         ShowWindow(hwnd, SW_HIDE);
@@ -1146,6 +1684,56 @@ void registerLink() {
     set(key + L"\\shell\\open\\command", nullptr, command);
 }
 
+// Plug-ins in their own process (core/RemoteHost.h, W2 of the Windows spec,
+// Leo 2026-11-10 rec 6a): Togeda.exe started with --plugins is a helper with
+// no window of its own, only the plug-ins' editors; one per plug-in, so a
+// crashing plug-in stops its own card and never the window or the song.
+bool runPluginsHere(HINSTANCE instance, int argc, const char* const* argv, int& rc) {
+    if (argc < 2 || std::strcmp(argv[1], "--plugins") != 0) return false;
+    static HWND runner = nullptr;  // runs posted functions on this thread, as postMain does for the app
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = [](HWND h, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+        if (msg == kRun) {
+            std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(lp));
+            (*fn)();
+            return 0;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    };
+    wc.hInstance = instance;
+    wc.lpszClassName = L"TogedaPluginsRunner";
+    RegisterClassExW(&wc);
+    runner = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, instance, nullptr);
+    HelperHooks hooks;
+    hooks.makeHost = [](const std::string& format, const fs::path& dataDir) -> std::unique_ptr<Host> {
+        if (format == "VST3") return makeVst3Host(dataDir, {});
+        if (format == "CLAP") return makeClapHost(dataDir, {}, [](std::function<void()> fn) {
+            auto* heap = new std::function<void()>(std::move(fn));
+            if (!PostMessageW(runner, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+        });
+        if (format == "Test") return makeTestHost();
+        return nullptr;
+    };
+    hooks.post = [](std::function<void()> fn) {
+        auto* heap = new std::function<void()>(std::move(fn));
+        if (!PostMessageW(runner, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+    };
+    hooks.runMain = [](const std::function<void(std::function<void()>)>& setQuit) {
+        setQuit([] { PostQuitMessage(0); });
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    };
+    hooks.setting = [](const std::string& name, bool on) {
+        if (name != "front") return;
+        gPluginWindowsInFront = on;
+        levelPluginWindows();
+    };
+    return runPluginHelper(argc, argv, rc, hooks);
+}
+
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     // UTF-8 arguments, for the scan helper (Scan.h), which runs first.
     int argc = 0;
@@ -1157,8 +1745,22 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     for (const auto& a : args) argv.push_back(a.c_str());
     OleInitialize(nullptr);  // plug-in editors (drag and drop) and the folder dialog
     if (int rc = 0; runScanHelper(argc, argv.data(), rc)) return rc;
+    if (int rc = 0; runPluginsHere(instance, argc, argv.data(), rc)) return rc;
 
     const auto has = [&](const char* a) { return std::find(args.begin(), args.end(), a) != args.end(); };
+    if (has("--uninstall")) {
+        // Togeda must not be running: it's asked to quit (its window's questions come first).
+        if (HWND other = FindWindowW(kClass, nullptr)) {
+            PostMessageW(other, WM_COMMAND, kExit, 0);
+            HANDLE running = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TogedaBridge");
+            if (running) {
+                const DWORD r = WaitForSingleObject(running, 60000);
+                if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED) ReleaseMutex(running);
+                CloseHandle(running);
+            }
+        }
+        return uninstall();
+    }
     // Opened by the page's link: the page only needs Bridge running; the
     // window comes up when the page waits for the code (refresh).
     const bool fromLink = std::any_of(args.begin(), args.end(), [](const std::string& a) { return a.rfind("togeda-bridge:", 0) == 0; });
@@ -1174,14 +1776,20 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     };
     if (GetLastError() == ERROR_ALREADY_EXISTS && !(updated && oldQuit())) {
         if (background) return 0;
+        // Files to open, Google sign-in coming back, New Project: the running one does it.
         if (HWND other = FindWindowW(kClass, nullptr)) {
             DWORD pid = 0;
             GetWindowThreadProcessId(other, &pid);
             AllowSetForegroundWindow(pid);  // this start is in front; the other may take it
-            PostMessageW(other, kShow, 0, 0);
+            if (!forwardArgs(other, args)) PostMessageW(other, kShow, 0, 0);
         }
         return 0;
     }
+    // A downloaded Togeda.exe installs itself and starts from there (rec 8a).
+    ReleaseMutex(single);
+    CloseHandle(single);
+    if (installAndRestart(args)) return 0;
+    single = CreateMutexW(nullptr, TRUE, L"Local\\TogedaBridge");
 
     INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&cc);
@@ -1230,27 +1838,111 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
 
     BridgeOptions o;
     o.dataDir = dataDir();
+    if (const char* d = std::getenv("DAW_BRIDGE_DATA")) o.dataDir = d;  // test runs: their own pairings and working copy
+    if (const char* port = std::getenv("DAW_BRIDGE_PORT"); port && std::atoi(port)) o.port = std::atoi(port);
+    gDataDir = o.dataDir;
     if (const char* extra = std::getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
+    const bool snapshot = !gSnapshot.empty();
+
+    // The Togeda window's page: the web build inside Togeda.exe, a newer
+    // download of it, or DAW_BRIDGE_WEB_DIR for a local build.
+    fs::path web;
+    if (const char* dir = std::getenv("DAW_BRIDGE_WEB_DIR")) {
+        web = fs::u8path(dir);
+    } else if (!snapshot) {
+        if (HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(kWebPackResource), MAKEINTRESOURCEW(10) /* RT_RCDATA */)) {
+            const auto* data = static_cast<const uint8_t*>(LockResource(LoadResource(nullptr, res)));
+            const fs::path bundled = data ? ensureWebUnpacked(data, SizeofResource(nullptr, res), o.dataDir / "Web") : fs::path();
+            if (!bundled.empty()) {
+                const char* source = std::getenv("DAW_BRIDGE_WEB_SOURCE");
+                HttpGet get = [](const std::string& url, std::string& body, size_t max) {
+                    std::vector<uint8_t> bytes;
+                    if (!httpGet(url, bytes, max)) return false;
+                    body.assign(bytes.begin(), bytes.end());
+                    return true;
+                };
+                gWebUpdater = std::make_unique<WebUpdater>(bundled, o.dataDir / "Web", source ? source : "https://studio.togeda.app/", get, postMain);
+                web = gWebUpdater->bestRoot();
+            }
+        }
+    }
+    if (!web.empty() && !snapshot) {
+        const char* appPort = std::getenv("DAW_APP_PORT");
+        gAppServer = std::make_unique<AppServer>(web, appPort && std::atoi(appPort) ? std::atoi(appPort) : kAppPort);
+        if (gAppServer->start()) {
+            o.appOrigin = gAppServer->origin();
+            o.songsDir = songsDir();
+            if (const char* songs = std::getenv("DAW_BRIDGE_SONGS")) o.songsDir = fs::u8path(songs);
+        } else {
+            gAppServer.reset();
+        }
+    }
+
     Platform p;
     p.postMain = postMain;
     p.changed = [] { refresh(); };
     p.pickFolder = pickFolder;
+    p.reveal = reveal;
+    p.songFolder = [](const std::string& path) {
+        gSongFolder = path;
+        if (path.empty() || !gWindow) return;
+        gRecentFolder = path;  // File › Open Recent and the Jump List, once its .togeda is written
+        SetTimer(gWindow, kRecentTimer, 6000, nullptr);
+    };
+    p.opened = [] { showStudio(); };  // a file with no window to tell: the window opens and asks for it
     gBridge = std::make_unique<Bridge>(o, p);
-    gBridge->addHost(makeVst3Host(o.dataDir, {}));
-    gBridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    // Plug-ins in their own process, Togeda.exe started again as their helper
+    // (runPluginsHere); DAW_BRIDGE_PLUGIN_PROCESS=off keeps them in this one.
+    const std::string self = toUtf8(ownExe().wstring());
+    gBridge->addHost(makeRemoteHost(makeVst3Host(o.dataDir, {}), self, o.dataDir));
+    gBridge->addHost(makeRemoteHost(makeClapHost(o.dataDir, {}, postMain), self, o.dataDir));
+    if (const char* f = std::getenv("DAW_BRIDGE_FORMATS"); f && std::strstr(f, "test"))
+        gBridge->addHost(makeRemoteHost(makeTestHost(), self, o.dataDir));  // CI: the built-in Test Gain and Test Delay
     gBridge->setMidi(makeSystemMidi());
     gPluginWindowsInFront = gBridge->pluginWindowsInFront();
+    setPluginHelperSetting("front", gPluginWindowsInFront);
     gBridge->start();
-    const bool snapshot = !gSnapshot.empty();
+    const std::wstring exe = ownExe().wstring();
     if (!snapshot) {
         registerLink();
-        addTrayIcon();
+        if (gAppServer) {
+            registerTypes(exe);
+            if (installed()) registerInstall(exe);
+            buildJumpList(exe);
+        } else {
+            addTrayIcon();
+        }
+        startWatchdog(o.dataDir);
     }
     if (Updater::enabled() && !snapshot) gUpdater = std::make_unique<Updater>();
+    if (gAppServer) {
+        const auto [pid, token] = gBridge->appPairing();
+        Studio::Host h;
+        h.checkUpdates = [] { if (gWebUpdater) gWebUpdater->checkNow(); };
+        h.installUpdate = [] { postMain(installAsked); };
+        h.pendingUpdate = [] {
+            return gUpdater && gUpdater->ready() ? gUpdater->version() : !gWebPending.empty() ? std::string("Togeda") : std::string();
+        };
+        h.songFolder = [] { return gSongFolder; };
+        h.openDialog = [] { postMain(openDialog); };
+        h.openPath = [](const std::string& path) { postMain([path] { gPendingOpens.push_back(path); offerPendingOpens(); }); };
+        h.recents = recents;
+        h.closeAsked = [] { postMain(closeStudioAsked); };
+        h.quitAsked = [] { postMain(quitTogeda); };
+        h.closed = [] { refresh(); };
+        const char* first = std::getenv("DAW_BRIDGE_STUDIO_PATH");  // tests: another page first
+        gStudio = std::make_unique<Studio>(gAppServer->origin() + (first ? first : "/"), pid, token, o.dataDir / "WebView2", std::move(h));
+        if (gWebUpdater) {
+            gWebUpdater->onReady = webReady;
+            gWebUpdater->start(web);
+            gWebUpdater->serving(web);  // older downloads go
+        }
+    }
+    if (gStudio) handleArgs(args);  // the window, files that opened the app, New Project
     refresh();
     SetTimer(gWindow, kRefreshTimer, 1000, nullptr);
     if (snapshot) SetTimer(gWindow, kSnapshotTimer, 2000, nullptr);
-    if (!background || snapshot) showWindow();
+    if (!gStudio && (!background || snapshot)) showWindow();
 
     ACCEL keys[] = {{FCONTROL | FVIRTKEY, 'N', kNewCode}, {FCONTROL | FVIRTKEY, 'R', kRescan}};
     HACCEL accel = CreateAcceleratorTableW(keys, 2);
@@ -1264,6 +1956,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    gStudio.reset();
+    gWebUpdater.reset();
+    gAppServer.reset();
     gUpdater.reset();
     OleUninitialize();
     return 0;

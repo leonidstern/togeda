@@ -159,17 +159,21 @@ add_library(daw_bridge_core STATIC
   src/core/Scan.cpp
   src/core/Panel.cpp
   src/core/Update.cpp
+  src/core/WebPack.cpp
+  src/core/WebUpdate.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json monocypher)
 # The native engine (src/core/NativeEngine.h, the Togeda window's Playback
-# Engine, Mac first): Togeda's own C++ engine and media code (engine/), built
-# natively; only what the bridge links is built. Not on Windows yet.
-if(NOT WIN32)
-  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
-  target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp)
-  target_link_libraries(daw_bridge_core PUBLIC daw_core daw_media)
-  target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_NATIVE=1)
+# Engine): Togeda's own C++ engine and media code (engine/), built natively;
+# only what the bridge links is built. Windows plays it through WASAPI
+# (src/core/NativeOutWasapi.cpp, W2 of the Windows spec).
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
+target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp)
+target_link_libraries(daw_bridge_core PUBLIC daw_core daw_media)
+target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_NATIVE=1)
+if(WIN32)
+  target_sources(daw_bridge_core PRIVATE src/core/NativeOutWasapi.cpp)
 endif()
 target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
 # Updates (Sparkle on macOS, win/Updater.cpp on Windows) are checked only by
@@ -185,17 +189,21 @@ add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
 add_executable(panel-test tests/panel-test.cpp)
 target_link_libraries(panel-test PRIVATE daw_bridge_core)
+add_executable(web-pack-test tests/web-pack-test.cpp)
+target_link_libraries(web-pack-test PRIVATE daw_bridge_core)
+add_executable(remote-host-test tests/remote-host-test.cpp)
+target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
 add_executable(uploads-test tests/uploads-test.cpp)
 target_link_libraries(uploads-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
-  add_executable(remote-host-test tests/remote-host-test.cpp)
-  target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
   add_executable(app-server-test tests/app-server-test.cpp)
   target_link_libraries(app-server-test PRIVATE daw_bridge_core)
 endif()
+add_executable(native-engine-test tests/native-engine-test.cpp)
+target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
+add_executable(native-out-test tests/native-out-test.cpp)  # the real sound output; passes with none (CI)
+target_link_libraries(native-out-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
-  add_executable(native-engine-test tests/native-engine-test.cpp)
-  target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
   # Native playback under load, old priorities vs real time and workgroups (not in CI: it takes the whole machine).
   add_executable(native-load-bench tests/native-load-bench.cpp)
   target_link_libraries(native-load-bench PRIVATE daw_bridge_core)
@@ -204,7 +212,7 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(daw_bridge_core PUBLIC rt)  # shm_open (plug-ins in their own process, core/RemoteHost.cpp)
 endif()
 if(WIN32)
-  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)
+  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads and the output (core/Realtime.cpp, NativeOutWasapi.cpp)
 elseif(APPLE)
   target_link_libraries(daw_bridge_core PUBLIC "-framework AudioToolbox" "-framework CoreAudio")  # audio work intervals (core/Realtime.cpp), output device (core/NativeOut.cpp)
   target_sources(daw_bridge_core PRIVATE src/mac/HardwareMac.cpp)  # the audio interface for hardware plug-ins (core/Hardware.h)
@@ -308,8 +316,45 @@ elseif(WIN32)
   target_sources(daw-bridge-headless PRIVATE ${WIN_SOURCES})
   target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
 
-  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES})
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi)
+  # The Togeda window (src/win/Studio.h) on WebView2: Microsoft's SDK (BSD-3),
+  # its loader linked in, so Togeda.exe stays one file.
+  FetchContent_Declare(webview2
+    URL https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40
+    URL_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74
+    DOWNLOAD_NAME webview2.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  FetchContent_MakeAvailable(webview2)
+  # The web build (web/dist) inside Togeda.exe as one resource (src/core/WebPack.h,
+  # tools/pack-web.py). Without it the app is the plug-in host alone, as before;
+  # a local build can also point DAW_BRIDGE_WEB_DIR at web/dist when it runs.
+  set(DAW_BRIDGE_WEB_DIR "" CACHE PATH "Togeda's web build (web/dist), packed into Togeda.exe")
+  set(WEB_PACK_SOURCES)
+  if(DAW_BRIDGE_WEB_DIR)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    file(GLOB_RECURSE web_files CONFIGURE_DEPENDS "${DAW_BRIDGE_WEB_DIR}/*")
+    set(web_pack "${CMAKE_BINARY_DIR}/web.pack")
+    add_custom_command(OUTPUT "${web_pack}"
+      COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web.py" "${DAW_BRIDGE_WEB_DIR}" "${web_pack}"
+      DEPENDS ${web_files} "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web.py"
+      COMMENT "Packing the web build into Togeda.exe")
+    # One .rc for Togeda.exe, TogedaBridge.rc plus the pack (found through
+    # src/win in its include path): with two .rc files in the Visual Studio
+    # target the pack was left out of the .exe.
+    file(TO_NATIVE_PATH "${web_pack}" web_pack_native)
+    string(REPLACE "\\" "\\\\" web_pack_native "${web_pack_native}")
+    file(WRITE "${CMAKE_BINARY_DIR}/Togeda.rc"
+      "#include \"TogedaBridge.rc\"\n2 RCDATA \"${web_pack_native}\"\n")
+    set_source_files_properties("${CMAKE_BINARY_DIR}/Togeda.rc" PROPERTIES OBJECT_DEPENDS "${web_pack}")
+    set(WEB_PACK_SOURCES "${CMAKE_BINARY_DIR}/Togeda.rc" "${web_pack}")
+  else()
+    set(WEB_PACK_SOURCES src/win/TogedaBridge.rc)
+  endif()
+
+  list(REMOVE_ITEM WIN_SOURCES src/win/TogedaBridge.rc)
+  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Studio.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES} ${WEB_PACK_SOURCES})
+  target_include_directories(TogedaBridge PRIVATE src/win "${webview2_SOURCE_DIR}/build/native/include")
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi shlwapi propsys version
+    "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib")
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)

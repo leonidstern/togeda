@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstring>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 #include "Host.h"
@@ -93,7 +92,7 @@ int main() {
         pcm[std::size_t(i) * 2] = int16_t(std::lround(16000 * std::sin(2 * 3.14159265358979323846 * 440 * i / kRate)));
         pcm[std::size_t(i) * 2 + 1] = int16_t(std::lround(12000 * std::sin(2 * 3.14159265358979323846 * 110 * i / kRate)));
     }
-    const fs::path dir = fs::temp_directory_path() / ("native-engine-test-" + std::to_string(::getpid()));
+    const fs::path dir = fs::temp_directory_path() / ("native-engine-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     const fs::path file = dir / "tone.wav";
     {
@@ -513,15 +512,15 @@ int main() {
             many.render(l, r, 128);
         }
         (void)daw::Player::takeDiskMisses();
-        const int64_t far = 22LL * kRate;  // inside every clip, well past what was read
-        many.play(far);
+        const int64_t farAt = 22LL * kRate;  // inside every clip, well past what was read
+        many.play(farAt);
         const auto asked = std::chrono::steady_clock::now();
         auto next = asked;
         int64_t startedMs = -1;
         for (int at = 0; at < kRate; at += 128) {
             float l[128], r[128];
             many.render(l, r, 128);
-            if (startedMs < 0 && many.take().position > far)
+            if (startedMs < 0 && many.take().position > farAt)
                 startedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked).count();
             next += std::chrono::microseconds(128 * 1000000 / kRate);
             std::this_thread::sleep_until(next);
