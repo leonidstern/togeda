@@ -93,7 +93,9 @@ export function MenuList({ items, label, done, autoFocus, onMount, data, now }: 
           return (
             <SubmenuTrigger key={e.id}>
               <MenuItem id={e.id} textValue={e.label} className={item}>
-                <MenuCheck /><span className="flex-1">{e.label}</span><Icon name="chevron" className="-rotate-90" />
+                <MenuCheck /><span className="flex-1">{e.label}</span>
+                {/* Its point lines up with the shortcuts' right edge, as on a Mac (the glyph sits mid-box). */}
+                <Icon name="chevron" className="-rotate-90 -mr-[5px]" />
               </MenuItem>
               <Popover className={cx(pop, "min-w-[160px]")} offset={-4}><MenuList items={e.items} label={e.label} done={done} now={now} /></Popover>
             </SubmenuTrigger>

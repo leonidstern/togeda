@@ -436,6 +436,8 @@ static CGFloat panelHeight(CGFloat top) {
     NSMutableDictionary<NSString*, NSNumber*>* _pageEnabled;   // page item by id: whether it can run now
     NSMutableSet<NSString*>* _pageOwnKeys;  // items whose key the page doesn't take itself, so the menu runs them on it
     NSMutableDictionary<NSString*, NSDictionary*>* _nativeState;  // a native item's label and enabled from the page ("undo": "Undo Split")
+    NSMapTable<NSMenuItem*, NSArray<NSString*>*>* _keyText;  // item: its label and the shortcut written beside it
+    NSMapTable<NSMenuItem*, NSMenuItem*>* _twins;            // item: the hidden item that takes its Cmd chord
     BOOL _menuOpen;                         // the menu bar is open: a rebuild waits until it closes
     BOOL _menusWaiting;
     BOOL _menuWatch;
@@ -470,6 +472,11 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification*)n {
+    // The menus draw their own shortcut column (layoutKeys:): no items the Mac adds
+    // with its own column (Edit's Start Dictation and Emoji & Symbols, a second
+    // Enter Full Screen in View).
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        @"NSDisabledDictationMenuItem" : @YES, @"NSDisabledCharacterPaletteMenuItem" : @YES, @"NSFullScreenMenuItemEverywhere" : @NO}];
     // togeda-bridge://open from the page's Open Togeda App button
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:self
                                                      andSelector:@selector(openLink:withReply:)
@@ -828,6 +835,8 @@ static CGFloat panelHeight(CGFloat top) {
     _pageEnabled = [NSMutableDictionary new];
     _pageOwnKeys = [NSMutableSet new];
     _nativeState = [NSMutableDictionary new];
+    _keyText = [NSMapTable strongToStrongObjectsMapTable];
+    _twins = [NSMapTable strongToStrongObjectsMapTable];
     NSArray* menus = _pageMenus ?: @[
         @{@"title" : @"File", @"items" : @[ @{@"native" : @"open"}, @{@"native" : @"openRecent"}, @"-", @{@"native" : @"close"} ]},
         @{@"title" : @"Edit", @"items" : @[ @{@"native" : @"undo"}, @{@"native" : @"redo"}, @"-", @{@"native" : @"cut"}, @{@"native" : @"copy"},
@@ -840,6 +849,7 @@ static CGFloat panelHeight(CGFloat top) {
         if (![m isKindOfClass:NSDictionary.class] || ![m[@"title"] isKindOfClass:NSString.class] || ![m[@"items"] isKindOfClass:NSArray.class]) continue;
         NSMenu* menu = [[NSMenu alloc] initWithTitle:m[@"title"]];
         [self fill:menu with:m[@"items"]];
+        [self layoutKeys:menu];
         [bar addItemWithTitle:m[@"title"] action:nil keyEquivalent:@""].submenu = menu;
         if ([m[@"title"] isEqualToString:@"Window"]) NSApp.windowsMenu = menu;
         if ([m[@"title"] isEqualToString:@"Help"]) NSApp.helpMenu = menu;
@@ -895,7 +905,8 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
     if ([name isEqualToString:@"openRecent"]) return [[TBAppBasics shared] openRecentItemWithTarget:self action:@selector(openRecent:)];
     if ([name isEqualToString:@"close"]) return make(@"Close Window", @selector(performClose:), @"w");
     if ([name isEqualToString:@"fullScreen"]) {
-        NSMenuItem* i = make(@"Enter Full Screen", @selector(toggleFullScreen:), @"f");
+        // Ours, not NSWindow's toggleFullScreen: (it renames the item itself: validateMenuItem: does here).
+        NSMenuItem* i = make(@"Enter Full Screen", @selector(fullScreen:), @"f");
         i.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
         return i;
     }
@@ -945,10 +956,11 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
     NSString* label = it[@"label"];
     NSDictionary* key = [it[@"key"] isKindOfClass:NSDictionary.class] ? it[@"key"] : nil;
     NSString* keys = [it[@"keys"] isKindOfClass:NSString.class] ? it[@"keys"] : @"";
-    i.title = label;
     i.attributedTitle = nil;
+    i.title = label;
     i.keyEquivalent = @"";
     i.keyEquivalentModifierMask = 0;
+    [_keyText removeObjectForKey:i];
     if (key && [key[@"k"] isKindOfClass:NSString.class] && [key[@"m"] isKindOfClass:NSArray.class]) {
         // A Cmd chord: in the shortcut column, the Mac's way. The page takes the
         // key itself (pageCommand: skips a key from the Togeda window), unless
@@ -962,17 +974,15 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
         }
         i.keyEquivalent = key[@"k"];
         i.keyEquivalentModifierMask = f;
-    } else if (keys.length) {
-        // Any other key: written on the right in grey (shown, not taken), so a
-        // plain letter never stops typing in a text field or a plug-in window.
-        NSMutableParagraphStyle* ps = [NSMutableParagraphStyle new];
-        ps.tabStops = @[ [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:300 options:@{}] ];
-        NSDictionary* a = @{NSFontAttributeName : [NSFont menuFontOfSize:0], NSParagraphStyleAttributeName : ps};
-        NSMutableAttributedString* t = [[NSMutableAttributedString alloc] initWithString:label attributes:a];
-        NSMutableDictionary* grey = [a mutableCopy];
-        grey[NSForegroundColorAttributeName] = NSColor.secondaryLabelColor;
-        [t appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\t" stringByAppendingString:keys] attributes:grey]];
-        i.attributedTitle = t;
+    } else if (NSMenuItem* twin = [_twins objectForKey:i]) {
+        // No Cmd chord any more (another key set): its twin goes.
+        [twin.menu removeItem:twin];
+        [_twins removeObjectForKey:i];
+    }
+    if (!key && keys.length) {
+        // Any other key: only written beside it (shown, not taken; layoutKeys:), so
+        // a plain letter never stops typing in a text field or a plug-in window.
+        [_keyText setObject:@[ label, keys ] forKey:i];
     }
     if ([it[@"own"] isKindOfClass:NSNumber.class] && [it[@"own"] boolValue]) [_pageOwnKeys addObject:it[@"id"]];
     else [_pageOwnKeys removeObject:it[@"id"]];
@@ -995,6 +1005,111 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
             [self apply:it to:i];
         }
     }
+}
+
+// The shortcut column (Leo 2026-11-10, "looks shifted and oversized"). Keys the
+// menu mustn't take (plain letters, Control, the keypad) can't sit in the Mac's
+// own column, so a menu with any of them writes every shortcut itself, right
+// aligned just past its longest name, as the Mac would: one column, no wider
+// than it needs. Its Cmd chords move to hidden twins that still take the key.
+// A menu with only Cmd chords (Window, the app menu) keeps the Mac's column.
+static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
+    if (!k.length) return @"";
+    const unichar c = [k characterAtIndex:0];
+    if ([NSCharacterSet.uppercaseLetterCharacterSet characterIsMember:c]) m |= NSEventModifierFlagShift;  // "Z" is Shift+Z
+    NSMutableString* s = [NSMutableString new];
+    if (m & NSEventModifierFlagControl) [s appendString:@"⌃"];
+    if (m & NSEventModifierFlagOption) [s appendString:@"⌥"];
+    if (m & NSEventModifierFlagShift) [s appendString:@"⇧"];
+    if (m & NSEventModifierFlagCommand) [s appendString:@"⌘"];
+    NSString* name = nil;
+    switch (c) {
+        case '\r': name = @"↩"; break;
+        case '\t': name = @"⇥"; break;
+        case 0x1b: name = @"⎋"; break;
+        case '\b': case 0x7f: name = @"⌫"; break;
+        case ' ': name = @"Space"; break;
+        case NSUpArrowFunctionKey: name = @"↑"; break;
+        case NSDownArrowFunctionKey: name = @"↓"; break;
+        case NSLeftArrowFunctionKey: name = @"←"; break;
+        case NSRightArrowFunctionKey: name = @"→"; break;
+        case NSHomeFunctionKey: name = @"↖"; break;
+        case NSEndFunctionKey: name = @"↘"; break;
+        case NSPageUpFunctionKey: name = @"⇞"; break;
+        case NSPageDownFunctionKey: name = @"⇟"; break;
+        case NSDeleteFunctionKey: name = @"⌦"; break;
+        default: name = k.uppercaseString;
+    }
+    [s appendString:name];
+    return s;
+}
+
+- (void)layoutKeys:(NSMenu*)menu {
+    BOOL own = NO;
+    for (NSMenuItem* i in menu.itemArray) {
+        if (i.submenu) [self layoutKeys:i.submenu];
+        if (!i.hidden && [_keyText objectForKey:i]) own = YES;
+    }
+    if (!own) return;
+    NSMutableSet* twins = [NSMutableSet new];
+    for (NSMenuItem* t in _twins.objectEnumerator) [twins addObject:t];
+    NSArray* items = menu.itemArray;
+    for (NSMenuItem* i in items) {
+        if (i.hidden || i.separatorItem || i.submenu || !i.keyEquivalent.length || [twins containsObject:i]) continue;
+        NSString* label = [_keyText objectForKey:i].firstObject ?: i.title;
+        NSMenuItem* twin = [_twins objectForKey:i] ?: [NSMenuItem new];
+        twin.title = label;
+        twin.action = i.action;
+        twin.target = i.target;
+        twin.representedObject = i.representedObject;
+        twin.keyEquivalent = i.keyEquivalent;
+        twin.keyEquivalentModifierMask = i.keyEquivalentModifierMask;
+        twin.hidden = YES;
+        twin.allowsKeyEquivalentWhenHidden = YES;
+        [_twins setObject:twin forKey:i];
+        if (twin.menu != menu) {
+            [twin.menu removeItem:twin];
+            [menu insertItem:twin atIndex:[menu indexOfItem:i] + 1];
+        }
+        [_keyText setObject:@[ label, keyGlyphs(i.keyEquivalent, i.keyEquivalentModifierMask) ] forKey:i];
+        i.keyEquivalent = @"";
+        i.keyEquivalentModifierMask = 0;
+    }
+    NSFont* font = [NSFont menuFontOfSize:0];
+    NSDictionary* plain = @{NSFontAttributeName : font};
+    NSDictionary* keyLook = @{NSFontAttributeName : font, NSKernAttributeName : @1.5};
+    CGFloat names = 0, keys = 0;
+    for (NSMenuItem* i in menu.itemArray) {
+        if (i.hidden || i.separatorItem) continue;
+        NSArray<NSString*>* t = [_keyText objectForKey:i];
+        names = MAX(names, [(t ? t[0] : i.title) sizeWithAttributes:plain].width);
+        if (t) keys = MAX(keys, [t[1] sizeWithAttributes:keyLook].width);
+    }
+    NSMutableParagraphStyle* ps = [NSMutableParagraphStyle new];
+    ps.tabStops = @[ [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:ceil(names + 28 + keys) options:@{}] ];
+    for (NSMenuItem* i in menu.itemArray) {
+        NSArray<NSString*>* t = [_keyText objectForKey:i];
+        if (!t || i.hidden) continue;
+        NSMutableAttributedString* s = [[NSMutableAttributedString alloc]
+            initWithString:t[0] attributes:@{NSFontAttributeName : font, NSParagraphStyleAttributeName : ps}];
+        [s appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\t" stringByAppendingString:t[1]] attributes:@{
+            NSFontAttributeName : font, NSParagraphStyleAttributeName : ps, NSKernAttributeName : @1.5,
+            NSForegroundColorAttributeName : NSColor.secondaryLabelColor}]];
+        i.attributedTitle = s;
+    }
+}
+
+// A name that changes while the menu shows it (Undo Split, Exit Full Screen): its column again.
+- (void)relabel:(NSMenuItem*)i to:(NSString*)label {
+    NSArray<NSString*>* t = [_keyText objectForKey:i];
+    if (!t) { i.title = label; return; }
+    if ([t[0] isEqualToString:label]) return;
+    [_keyText setObject:@[ label, t[1] ] forKey:i];
+    [self layoutKeys:i.menu];
+}
+
+- (void)fullScreen:(id)sender {
+    [(NSApp.keyWindow ?: _studio.window) toggleFullScreen:nil];
 }
 
 - (void)pageCommand:(NSMenuItem*)item {
@@ -1035,6 +1150,7 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
     _pageMenus = menus;
     if (_pageItems && [shape isEqualToString:_pageShape ?: @""]) {
         for (NSDictionary* m in menus) if ([m isKindOfClass:NSDictionary.class]) [self update:m[@"items"]];
+        for (NSMenuItem* top in NSApp.mainMenu.itemArray) if (top.submenu) [self layoutKeys:top.submenu];
         return;
     }
     _pageShape = shape;
@@ -1062,9 +1178,18 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
         NSString* cmd = item.representedObject;
         NSDictionary* page = _nativeState[natives[cmd]];
         const bool togeda = _studio.key && !_pageEditing;
-        item.title = togeda && [page[@"label"] isKindOfClass:NSString.class] ? page[@"label"] : names[cmd];
+        NSString* label = togeda && [page[@"label"] isKindOfClass:NSString.class] ? page[@"label"] : names[cmd];
+        if (item.hidden) item.title = label;
+        else [self relabel:item to:label];
         if (togeda && [page[@"enabled"] isKindOfClass:NSNumber.class]) return [page[@"enabled"] boolValue];
         return YES;
+    }
+    if (item.action == @selector(fullScreen:)) {
+        NSWindow* w = NSApp.keyWindow ?: _studio.window;
+        NSString* label = w.styleMask & NSWindowStyleMaskFullScreen ? @"Exit Full Screen" : @"Enter Full Screen";
+        if (item.hidden) item.title = label;
+        else [self relabel:item to:label];
+        return w && (w.collectionBehavior & NSWindowCollectionBehaviorFullScreenNone) == 0;
     }
     if (item.action == @selector(openDocument:)) return _studio != nil;
     if (item.action == @selector(trust:)) return !_trusted;
