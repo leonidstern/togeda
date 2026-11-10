@@ -14,11 +14,12 @@ namespace daw {
 InputRing gInput;
 TestSignal gTestSignal;
 
-bool InputRing::begin(int frames, uint64_t frame, uint64_t& w) {
+bool InputRing::begin(int frames, uint64_t frame, uint64_t clock, uint64_t& w) {
     uint32_t s = state_.load(std::memory_order_acquire);
     if (s == kIdle) return false;
     if (s == kArmed) {
         start_.store(frame, std::memory_order_relaxed);
+        clock_.store(clock, std::memory_order_relaxed);
         state_.store(kRecording, std::memory_order_release);
     }
     w = written_.load(std::memory_order_relaxed);
@@ -28,9 +29,9 @@ bool InputRing::begin(int frames, uint64_t frame, uint64_t& w) {
     return true;
 }
 
-void InputRing::capture(const float* in, int channels, int frames, uint64_t frame) {
+void InputRing::capture(const float* in, int channels, int frames, uint64_t frame, uint64_t clock) {
     uint64_t w;
-    if (track() >= 0 || !begin(frames, frame, w)) return;
+    if (track() >= 0 || !begin(frames, frame, clock, w)) return;
     int c = std::min(channel_.load(std::memory_order_relaxed), channels - 1);
     for (int i = 0; i < frames; ++i)
         data_[(w + i) % kFrames] = c >= 0 ? in[c * frames + i] : 0.0f;  // no input: silence
@@ -39,7 +40,7 @@ void InputRing::capture(const float* in, int channels, int frames, uint64_t fram
 
 void InputRing::captureTrack(const float* l, const float* r, int frames, uint64_t frame) {
     uint64_t w;
-    if (track() < 0 || !begin(frames, frame, w)) return;
+    if (track() < 0 || !begin(frames, frame, frame, w)) return;
     for (int i = 0; i < frames; ++i) {
         data_[(2 * (w + i)) % kFrames] = l[i];
         data_[(2 * (w + i) + 1) % kFrames] = r[i];
@@ -82,6 +83,8 @@ EMSCRIPTEN_KEEPALIVE uint32_t daw_rec_ring_frames() { return daw::InputRing::kFr
 // channel, or half as many of two, interleaved.
 EMSCRIPTEN_KEEPALIVE double daw_rec_written() { return double(daw::gInput.written()); }
 EMSCRIPTEN_KEEPALIVE double daw_rec_start_frame() { return double(daw::gInput.startFrame()); }
+// The take's start on the test signal's clock (daw_test_signal_start), for calibration.
+EMSCRIPTEN_KEEPALIVE double daw_rec_start_clock() { return double(daw::gInput.startClock()); }
 EMSCRIPTEN_KEEPALIVE int daw_rec_overflow() { return daw::gInput.overflow(); }
 EMSCRIPTEN_KEEPALIVE void daw_rec_read(double frames) { daw::gInput.setRead(uint64_t(frames)); }
 

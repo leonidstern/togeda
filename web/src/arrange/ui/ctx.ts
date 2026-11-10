@@ -33,6 +33,11 @@ import type { TempoEdit } from "../tempoEdit";
 import type { MidiControl } from "../midi/control";
 import type { CopyOnline, ReviewSender, StopSharer } from "../../ShareDialog";
 
+export type Calibration =
+  | { state: "idle" | "running" | "no-signal" | "unreliable" }
+  | { state: "done"; ms: number }
+  | { state: "error"; text: string };
+
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
   cursor: [number, string] | null;          // tick, row key
@@ -386,6 +391,13 @@ export type Ctx = {
     autoMenu(track: string, target: AutoTarget, x: number, y: number): void;
     closeExport(): void;
     setLatency(mode: LatencyMode): void;
+    /** Input Monitoring in Native: an armed track whose Input is the interface plays it into Main (this Mac's choice). */
+    inputMonitoring(): boolean;
+    setInputMonitoring(on: boolean): void;
+    /** Calibrate Latency: measures the input's round trip through a loop-back cable. */
+    calibrate(): void;
+    /** The last calibration, and how far a take from the input moves back now (null until the input has opened). */
+    calibration(): Calibration & { takeMs: number | null; source: "calibrated" | "estimate" | "default" | null };
     /** The Togeda window on a Mac: play through the web view's engine or the app's own (../native.ts). */
     setPlaybackEngine(which: "browser" | "native"): void;
     /** Which plays now; null where there's no choice (a browser, not a Mac, a review). */

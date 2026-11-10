@@ -4,6 +4,7 @@
 // the engine in real time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -12,8 +13,10 @@ namespace bridge {
 
 class NativeOut {
 public:
-    // render(l, r, frames): the engine's next frames, called on the audio thread.
-    using Render = std::function<void(float* l, float* r, int frames)>;
+    // render(l, r, frames, host): the engine's next frames, called on the
+    // audio thread; host is the host clock (mach ticks on a Mac, as
+    // HardwareHub's) when the first of them goes out.
+    using Render = std::function<void(float* l, float* r, int frames, uint64_t host)>;
     virtual ~NativeOut() = default;
     // False with `error` when the output can't start.
     virtual bool start(Render render, std::string& error) = 0;
@@ -38,6 +41,13 @@ public:
     virtual long overloads() const = 0;
     // Bumped when info() changes by itself (another output picked in System Settings).
     virtual int infoVersion() const = 0;
+    // Host clock ticks per second (render's host).
+    virtual double hostRate() const = 0;
+    // Tests: the null clock takes its host times from `clock` (when the
+    // cycle's first frame goes out) and plays what it renders into `speaker`,
+    // the loop gear standing in for an interface that is also the output.
+    using Speaker = std::function<void(const float* l, const float* r, int frames, uint64_t host)>;
+    virtual void setTestSpeaker(std::function<uint64_t()> clock, Speaker speaker) { (void)clock, (void)speaker; }
     // The system output when there is one (Mac), else the real-time null clock.
     static std::unique_ptr<NativeOut> make(bool null);
 };

@@ -36,7 +36,8 @@ import { audioLoad, Media, RATE, type Audio } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
-import { HIGH_LATENCY_MS } from "./latency";
+import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
+import { inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
@@ -64,7 +65,7 @@ import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
 import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
-import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
+import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
@@ -441,8 +442,17 @@ let switching = false; // another project is opening in this page (switchProject
 let jumping: (() => void) | null = null;
 const canEdit = () => !switching && !jumping && sync.canEdit(); // an edit mid-jump would become a step the jump undoes
 const projectName = () => REVIEW?.data.project ?? collab?.info?.name ?? "Project";
-const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
-const commands: Command[] = []; // filled under "Commands" below; the panels read it
+const rec = {
+  on: false, saving: false, track: "", from: null as string | null, tick0: 0,
+  native: false, pair: null as number | null,  // the app records (Native), and from which interface input pair
+  // Loop recording: the loop in frames while it runs.
+  loop: null as { s: number; e: number } | null,
+};
+/** The take now being recorded, for the timeline: where it started and the loop it goes round. */
+function recordingDraw(rowOf: Map<string, number>) {
+  if (!rec.on || !rowOf.has(rec.track)) return null;
+  return { row: rowOf.get(rec.track)!, s: rec.tick0, loop: rec.loop ? { s: model.framesToTicks(rec.loop.s), e: model.framesToTicks(rec.loop.e) } : null };
+}const commands: Command[] = []; // filled under "Commands" below; the panels read it
 let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below); the panels read it from the first paint
 
 // Browser panel state (see "Browser panel" below).
@@ -1037,6 +1047,18 @@ const ctx: Ctx = {
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
+    calibrate: () => void calibrateLatency(),
+    inputMonitoring: () => monitorOn,
+    setInputMonitoring(on) {
+      monitorOn = on;
+      try { localStorage.setItem("togeda.inputMonitor", on ? "1" : "0"); } catch { /* private window */ }
+      syncMonitor();
+      ui.bump();
+    },
+    calibration: () => {
+      const l = recorder?.hasInput ? recorder.latency() : null;
+      return { ...calibration, takeMs: l ? (l.frames * 1000) / ENGINE_RATE : null, source: l?.source ?? null };
+    },
     setPlaybackEngine: (which) => void setPlaybackEngine(which),
     playbackEngine: () => (inApp && isMac && !REVIEW ? (engine.nativeOn ? "native" : "browser") : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
@@ -1481,12 +1503,13 @@ function sceneNow(): Scene {
   const { ghosts, cursors, others: playheads } = scenePeople(clips, rowOf);
   if (fileGhost) ghosts.push({ ...fileGhost, color: C.accent }); // drop marks are the app's blue (Leo 2026-10-28)
   peopleSel = peopleSelKey();
+  syncMonitor(); // the armed track or its Input may have changed
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(), map: model.tempoMap(),
     markers: model.markers().map((m) => ({ ...m, tick: markerDraft?.id === m.id ? markerDraft.tick : m.tick,
       color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), drops: drops.list, others: playheads, cursors, ghosts,
     accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out), snapLine: drag ? null : snapHover,
-    recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
+    recording: recordingDraw(rowOf),
     auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
@@ -2387,10 +2410,48 @@ function restoreView() {
   } catch { /* private window or an old value */ }
 }
 restoreView();
+/** The recorder on the page's engine, with the input open when `input`; false (and a toast) when the input won't open. */
+async function openRecorder(input: boolean): Promise<boolean> {
+  if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
+  try {
+    const h = engine.handle()!;
+    for (let i = 0; i < 60 && !h._daw_node(); i++) await new Promise((r) => setTimeout(r, 50));
+    if (!recorder) recorder = new ScratchRecorder(h, pipe);
+    if (input && !recorder.hasInput) {
+      await recorder.openInput();
+      void warnAboutDevices(recorder);
+    }
+    return true;
+  } catch (e) {
+    recorder = null;
+    toast(`Can't open the microphone: ${e instanceof Error ? e.message : e}`);
+    return false;
+  }
+}
+/**
+ * Calibrate Latency (Audio menu, ENG-77; Ardour and Pro Tools measure it the
+ * same way): a test sound goes out and comes back in through a cable, and the
+ * round trip is kept in this browser for this input, output and buffer, so a
+ * take from the input lands exactly instead of by the browser's estimate.
+ */
+let calibration: Calibration = { state: "idle" };
+async function calibrateLatency() {
+  if (!canEdit() || rec.on || rec.saving || calibration.state === "running" || engine.nativeOn) return;
+  if (engine.playing()) stop();
+  calibration = { state: "running" };
+  ui.bump();
+  try {
+    if (!(await openRecorder(true))) { calibration = { state: "idle" }; return; }
+    const r = await recorder!.calibrate();
+    calibration = r.status === "ok" ? { state: "done", ms: r.latencyMs } : { state: r.status };
+  } catch (e) {
+    calibration = { state: "error", text: e instanceof Error ? e.message : String(e) };
+  } finally {
+    ui.bump();
+  }
+}
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
-  // The app's engine doesn't record yet: takes come in through the web view's engine.
-  if (engine.nativeOn) { toast("Recording needs Playback Engine: Browser for now (Audio menu)."); return; }
   // Nothing armed: the selected track if it has no audio yet, else a new
   // track, so a take never replaces what another track plays (B8).
   const empty = (id: string | null) => id && holdsClips(model.track(id)) && !model.clips().some((c) => c.span.t === id);
@@ -2399,35 +2460,76 @@ async function startRecording() {
     ?? model.addTrack(`Audio ${model.tracks().length + 1}`);
   setArmed(track);
   reveal(track, null); // a new take's track may be below the view
-  const from = recordSource(track);
-  if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
-  try {
-    const h = engine.handle()!;
-    for (let i = 0; i < 60 && !h._daw_node(); i++) await new Promise((r) => setTimeout(r, 50));
-    if (!recorder) recorder = new ScratchRecorder(h, pipe);
-    if (!from && !recorder.hasInput) {
-      await recorder.openInput();
-      void warnAboutDevices(recorder);
-    }
-  } catch (e) {
-    recorder = null;
-    toast(`Can't open the microphone: ${e instanceof Error ? e.message : e}`);
+  const from = recordSource(track), pair = inputPair(model.track(track)?.input);
+  // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
+  if (engine.nativeOn) {
+    const src = from === null ? undefined : engine.trackIndexOf(from);
+    if (pair === null && src === undefined) { toast("In Native, a take records from the interface (the track's Input: In 1-2…) or another track."); return; }
+    try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
+  } else if (pair !== null) {
+    toast(`${pairName(pair)} records in Playback Engine: Native (Audio menu), where takes from the interface land exactly.`);
     return;
-  }
+  } else if (!(await openRecorder(!from))) return;
   rec.on = true;
+  rec.native = engine.nativeOn;
   rec.track = track;
   rec.from = from;
-  engine.setLoop(false, 0, 0); // a take runs straight through
+  rec.pair = pair;
+  // Loop recording (Pro Tools, Logic, Ardour): with Loop on, each pass round
+  // the loop becomes a take on its own lane; a play that starts after the loop
+  // runs straight on, as playback does.
+  const looping = st.loop.on && st.loop.e > st.loop.s && !launcher.active();
   play();
   rec.tick0 = playheadTick();
+  rec.loop = looping && rec.tick0 < st.loop.e ? { s: model.ticksToFrames(st.loop.s), e: model.ticksToFrames(st.loop.e) } : null;
   // After play: the take's first frame is where playback starts.
   const src = from === null ? undefined : engine.trackIndexOf(from);
-  if (src !== undefined) recorder.startTrack(src); else recorder.start();
+  if (!rec.native) { if (src !== undefined) recorder!.startTrack(src); else recorder!.start(); }
   ui.bump();
   invalidate();
 }
+/**
+ * A take recorded over a loop, cut into its passes. The recording runs on
+ * from where play started: the first pass ends at the loop's end, then every
+ * pass is the loop's length from its start. `offset` is where a pass starts in
+ * the recording, `frame` where it goes in the song. A last pass under a second
+ * (stopped just after the loop went round) is dropped.
+ */
+function loopPasses(take: { startFrame: number; latency: { frames: number } }, total: number,
+  loop: { s: number; e: number } | null, rate: number) {
+  const out: { frame: number; offset: number; frames: number; whole: boolean }[] = [];
+  const at = take.startFrame + take.latency.frames; // the song's frame where recording started
+  if (!loop || at >= loop.e) return [{ frame: take.startFrame, offset: 0, frames: total, whole: true }];
+  const len = loop.e - loop.s;
+  let k = Math.min(total, take.latency.frames + loop.e - at); // the second pass starts here in the recording
+  out.push({ frame: take.startFrame, offset: 0, frames: k, whole: k < total });
+  for (; k < total; k += len) {
+    const frames = Math.min(len, total - k);
+    if (frames < rate && out.length) break;
+    out.push({ frame: loop.s, offset: k, frames, whole: frames === len });
+  }
+  return out;
+}
+// Input Monitoring in Native (recording rec 8, Leo 2026-11-10): the armed
+// track's interface input plays into Main at its fader and pan, a few ms
+// late, as Pro Tools' input monitoring. On unless turned off on this Mac.
+let monitorOn = (() => { try { return localStorage.getItem("togeda.inputMonitor") !== "0"; } catch { return true; } })();
+function syncMonitor() {
+  if (!engine.nativeOn) return;
+  const t = st.armed ? model.track(st.armed) : undefined, pair = inputPair(t?.input);
+  const i = RECORDING && monitorOn && t && pair !== null ? engine.trackIndexOf(t.id) : undefined;
+  bridge.nativeMonitor(i ?? -1, i === undefined ? -1 : pair!);
+}
+/** The take the app recorded in Native: float32 stereo from where play started, no latency to take off (the app did). */
+async function nativeTake(name: string) {
+  const t = await bridge.nativeRecordStop();
+  if (!t.pcm.length || t.start < 0) throw new Error("Nothing was recorded");
+  if (t.lost) toast("The take lost some audio: the Mac was too busy. Try a larger Buffer Size (Audio menu).");
+  const meta = await pipe.importTake(t.pcm, 2, name);
+  return { meta, startFrame: t.start, frames: meta.frames, rate: ENGINE_RATE, latency: { frames: 0, source: "calibrated" as const } };
+}
 async function stopRecording() {
-  if (!rec.on || !recorder) return;
+  if (!rec.on || (!recorder && !rec.native)) return;
   rec.on = false;
   rec.saving = true;
   engine.stop();
@@ -2437,20 +2539,27 @@ async function stopRecording() {
   try {
     const t = model.tracks().find((x) => x.id === rec.track);
     const n = (t?.lanes.length ?? 0) + 1;
-    const take = await recorder.stop(`${t?.name ?? "Audio"} take ${n}`);
+    const take = rec.native ? await nativeTake(`${t?.name ?? "Audio"} take ${n}`) : await recorder!.stop(`${t?.name ?? "Audio"} take ${n}`);
     const info = await media.added(take.meta);
     if (!t) return;
-    // The latency correction can put the start before the song: trim the head.
-    const offset = Math.max(0, -take.startFrame);
-    const tick = model.framesToTicks(Math.max(0, take.startFrame));
     const src = rec.from ? model.track(rec.from) : undefined;
-    const lane = model.addLane(t.id, { name: `Take ${n}`, by: sync.user, src: src ? `Recorded from ${src.name}` : "Scratch take" }, false);
-    model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
-    // The newest take plays wherever it was recorded.
-    const end = tick + model.framesToTicks(info.frames - offset);
-    model.copyToMain(t.id, tick, end, lane, false);
+    const passes = loopPasses(take, info.frames, rec.loop, take.rate);
+    // The newest whole pass plays wherever it was recorded (Pro Tools' loop record).
+    let main = passes.length - 1;
+    while (main > 0 && !passes[main].whole) main--;
+    passes.forEach((p, i) => {
+      // The latency correction can put the start before the song: trim the head.
+      const head = Math.max(0, -p.frame);
+      const tick = model.framesToTicks(Math.max(0, p.frame));
+      const frames = p.frames - head;
+      const lane = model.addLane(t.id, { name: `Take ${n + i}`, by: sync.user,
+        src: (src ? `Recorded from ${src.name}` : rec.pair !== null ? `Recorded from ${pairName(rec.pair)}` : "Scratch take") + (passes.length > 1 ? `, loop pass ${i + 1}` : "") }, false);
+      const name = passes.length > 1 ? `${t.name} take ${n + i}` : info.name;
+      model.addClip({ track: t.id, tick, blob: take.meta.hash, frames, offset: p.offset + head, name, lane }, false);
+      if (i === main) model.copyToMain(t.id, tick, tick + model.framesToTicks(frames), lane, false);
+    });
     doc.commit();
-    toast(`Saved Take ${n} on ${t.name}`);
+    toast(passes.length > 1 ? `Saved Takes ${n} to ${n + passes.length - 1} on ${t.name}, one per loop pass` : `Saved Take ${n} on ${t.name}`);
   } catch (e) {
     toast(`Recording not saved: ${e instanceof Error ? e.message : e}`);
   } finally {
@@ -6127,6 +6236,10 @@ function ioMenu(id: string): MenuEntry[] {
       "-" as const,
       ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id, edit: true,
         disabled: rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
+      // The interface's inputs, in the Togeda app with one (they record in Native).
+      ...(interfacePairs(bridge.hardware).length ? ["-" as const] : []),
+      ...interfacePairs(bridge.hardware).map((p) => ({ id: `from-hw-${p}`, label: pairName(p), checked: t.input === pairInput(p), edit: true,
+        disabled: rec.on, run: () => ctx.act.audioFrom(id, pairInput(p)) })),
     ] }] : []),
   ];
 }

@@ -50,6 +50,9 @@ HardwareHub::HardwareHub(std::unique_ptr<AudioDuplex> duplex, std::unique_ptr<Ha
         const json j = json::parse(readFile(dataDir_ / "hardware.json"));
         machineId_ = j.value("machine", "");
         picked_ = j.value("device", "");
+        if (j.contains("roundTrips") && j["roundTrips"].is_object())
+            for (const auto& [k, v] : j["roundTrips"].items())
+                if (v.is_number_integer() && k.size() < 300) roundTrips_[k] = v.get<int>();
     } catch (...) {
     }
     if (machineId_.size() < 16) {
@@ -75,7 +78,7 @@ HardwareHub::~HardwareHub() {
 }
 
 void HardwareHub::save() {
-    writeFile(dataDir_ / "hardware.json", json{{"machine", machineId_}, {"device", picked_}}.dump(2));
+    writeFile(dataDir_ / "hardware.json", json{{"machine", machineId_}, {"device", picked_}, {"roundTrips", roundTrips_}}.dump(2));
 }
 
 HardwareHub::Status HardwareHub::status() {
@@ -282,6 +285,35 @@ uint64_t HardwareHub::hostAt(int64_t frame) const {
     return h > 0 ? uint64_t(h) : 0;
 }
 
+int64_t HardwareHub::frameAt(uint64_t host) const {
+    int64_t f0;
+    uint64_t h0;
+    for (;;) {
+        const uint32_t s = anchorSeq_.load(std::memory_order_acquire);
+        if (s & 1) continue;
+        f0 = anchorFrame_;
+        h0 = anchorHost_;
+        if (anchorSeq_.load(std::memory_order_acquire) == s) break;
+    }
+    return f0 + int64_t(std::llround((double(host) - double(h0)) / hostPerFrame_));
+}
+
+int HardwareHub::roundTrip(bool* measured) {
+    const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
+    std::lock_guard<std::mutex> l(mutex_);
+    const auto it = roundTrips_.find(info.id + "|" + std::to_string(info.buffer));
+    if (measured) *measured = it != roundTrips_.end();
+    // Unmeasured: a cycle out and a cycle in, and a little for the converters.
+    return it != roundTrips_.end() ? it->second : 2 * std::max(16, info.buffer) + 96;
+}
+
+void HardwareHub::setRoundTrip(int frames) {
+    const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
+    std::lock_guard<std::mutex> l(mutex_);
+    roundTrips_[info.id + "|" + std::to_string(info.buffer)] = std::clamp(frames, 0, kMaxDelay);
+    save();
+}
+
 void HardwareHub::midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when) {
     if (midi_ && !port.empty()) midi_->send(port, data, n, when);
 }
@@ -423,6 +455,18 @@ public:
                 if (onLatencyChanged) onLatencyChanged();
             }
             if (clockOn_) hub_->clockRan(port(), -1);  // a jump: the synth stops, and starts again in step
+            clockOn_ = false;
+            timeline_ = NAN;
+        }
+        else if (live && pos >= start_ + kPreroll && anchor_ + pos < hub_->now() + 2 * hub_->buffer()) {
+            // Live, the page's stream follows its playback, which starts once
+            // the cue is back or a hiccup holds it: a block that comes after
+            // its moment to go out goes on from now instead of into the past
+            // (gear silent, a synth's clock skipped). Read back a block after
+            // it goes out, so the gear's audio is there to read. The pre-roll
+            // never goes to the gear, so it never counts as late.
+            anchor_ = hub_->now() + std::max(4 * hub_->buffer() + 512, pipe() - frames) - pos;
+            if (clockOn_) hub_->clockRan(port(), -1);  // the synth starts again in step
             clockOn_ = false;
             timeline_ = NAN;
         }

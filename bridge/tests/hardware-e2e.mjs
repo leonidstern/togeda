@@ -187,6 +187,50 @@ try {
   for (let k = 0; k < silent.l.length - (LOOP + 300 + PIPE); k++) if (Math.abs(got.get(k)?.[0] ?? 0) > 0.25) hits.push(k);
   ok(JSON.stringify(hits) === JSON.stringify([0, 24000, 48000]), `MIDI Clock puts the synth's beats on the song's beats (120 BPM: 0, 24000, 48000): ${hits}, latency ${lat3?.samples}`);
 
+  // Live, as the page plays a track with no clips: blocks of 1024 after a
+  // pre-roll, the timeline starting PREROLL before the play position.
+  ws.send({ t: "chain", track: "t4", project: "p1", projectName: "Test", rate: 48000,
+    slots: [{ key: "hw", plugin: "Hardware:Instrument", state: Buffer.from(JSON.stringify({ v: 1, in: 3, port: "Togeda Test Synth", delay: LOOP + 300 })).toString("base64") }] });
+  chain = await chainOf("t4", (m) => m.slots.every((s) => s.status === "ok"));
+  const lat4 = chain.latency;
+  const quiet = { l: new Float32Array(1024 * 80), r: new Float32Array(1024 * 80) };
+  // Beats heard (timeline frames) in a live epoch's output, labeled by input position.
+  const liveBeats = async (epoch, send) => {
+    const got = new Map();
+    const reading = (async () => {
+      try {
+        for (let total = 0; total < quiet.l.length - lat4;) {
+          const out = parseOut(await ws.next((b) => b.readInt32LE(4) === epoch, true, 6000));
+          if (out.stream !== chain.stream) continue;
+          for (let i = 0; i < out.frames; i++) got.set(out.pos + i, out.left[i]);
+          total += out.frames;
+        }
+      } catch { /* timed out */ }
+    })();
+    await send((o) => ws.send(block({ stream: chain.stream, epoch, pos: o, timeline: o - PREROLL, left: quiet.l.subarray(o, o + 1024), right: quiet.r.subarray(o, o + 1024) }), true));
+    await reading;
+    const hits = [];
+    for (const [k, v] of [...got].sort((a, b) => a[0] - b[0])) if (Math.abs(v) > 0.25 && (!hits.length || k - hits.at(-1) > 1000)) hits.push(k);
+    return hits.map((k) => k - PREROLL).filter((b) => b >= 0);
+  };
+  const beats4 = await liveBeats(1, async (put) => { for (let o = 0; o < quiet.l.length; o += 1024) put(o); });
+  ok(beats4.length >= 2 && beats4.every((b, i) => b === i * 24000), `live, MIDI Clock keeps the synth on every beat after the pre-roll (0, 24000, ...): ${beats4}`);
+  // As the page plays: the pre-roll and cue at once, then the play starts a
+  // while later and the rest follows in real time. The gear goes on from
+  // there instead of into the past, the synth back on the beat.
+  const beats5 = await liveBeats(2, async (put) => {
+    let o = 0;
+    for (; o < PREROLL + 4096; o += 1024) put(o);
+    await sleep(400);
+    for (const t0 = Date.now(), o0 = o; o < quiet.l.length; o += 1024) {
+      put(o);
+      const ahead = (o - o0) / 48 - (Date.now() - t0) - 150;  // 150 ms ahead of real time, as the page's horizon
+      if (ahead > 0) await sleep(ahead);
+    }
+  });
+  ok(beats5.length >= 2 && beats5.every((b) => b % 24000 === 0) && beats5.includes(48000),
+    `live, a play that starts late still gets the synth's beats on the beats: ${beats5}`);
+
   ws.close();
 } catch (e) {
   console.log(`FAIL ${e.stack || e}`);

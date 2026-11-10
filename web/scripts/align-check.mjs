@@ -104,9 +104,9 @@ export function measure(page) {
 /** The views that are checked and photographed, in order. */
 export const VIEWS = [
   { name: "arrange", open: async () => {} },
-  { name: "session", open: async (page) => { await page.evaluate(async (v) => { const b = () => document.querySelector("[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, "session"); } },
+  { name: "session", open: async (page) => { await page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, "session"); } },
   { name: "track", open: async (page) => {
-    await page.evaluate(async (v) => { const b = () => document.querySelector("[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, "arrange");
+    await page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, "arrange");
     await page.evaluate(() => { if (!__arrange.st.fx) __arrange.act.toggleFx(); }); // Track View (no toolbar button since 2026-10-28)
     await page.evaluate(() => document.querySelector("[data-track]").click()); // selects the first track
     await page.click("#detail-track");

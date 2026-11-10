@@ -29,6 +29,7 @@ export interface EngineHandle {
   _daw_rec_ring_frames(): number;
   _daw_rec_written(): number;
   _daw_rec_start_frame(): number;
+  _daw_rec_start_clock(): number;
   _daw_rec_overflow(): number;
   _daw_rec_read(frames: number): void;
   _daw_test_signal(data: number, frames: number): void;
@@ -251,7 +252,8 @@ export class ScratchRecorder extends EventTarget {
       while (!e._daw_test_signal_done()) await new Promise((r) => setTimeout(r, 100));
       await new Promise((r) => setTimeout(r, CAL_TAIL_MS));
       const rec = await this.end();
-      const offset = e._daw_test_signal_start() - e._daw_rec_start_frame();
+      // Both on the frames-rendered clock: the take's timeline frame stands still while stopped.
+      const offset = e._daw_test_signal_start() - e._daw_rec_start_clock();
       if (offset < 0) throw new Error("calibration started before the input");
       const part = rec.slice(offset, offset + signal.length);
       const r = await this.media.calibrate(part);

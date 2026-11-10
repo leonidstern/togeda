@@ -607,6 +607,66 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   the bottom edge to let it size itself again.
 - A rack takes one line, with the number of plug-ins in it.
 
+## Recording
+
+**Get the idea down while it's fresh.** Record a vocal sketch, a guitar
+line or your synth straight onto a track, over the project as it plays.
+Every take lands on its own take lane, so nothing you recorded before is
+lost.
+
+To record:
+
+1. Click the red dot on a track's header (**Record Enable**) to pick the
+   track. With none picked, Togeda records on the selected track if it's empty,
+   else on a new track.
+2. Click **Record** in the toolbar, or press **R** or **F9**. The project
+   plays from the playhead and the take records.
+3. Click **Record** again, or press **R**, to stop.
+
+The take plays at once, as **Take 1**, **Take 2** and so on, ready to comp
+(see [Takes](#takes)).
+
+**Loop it, pass after pass.** With Loop Playback on, recording keeps
+looping, as in Pro Tools and Logic. Each pass lands as a take of its own,
+on its own lane, and the last whole pass plays on the track. The track
+shows **Recording · Pass 2**, **Pass 3** as you go. Ride the synth's knobs
+or sing the line again, then comp the best bars (see [Takes](#takes)). A
+last pass shorter than a second is dropped.
+
+![Recording the third pass of a loop](images/loop-record.png)
+
+![Each loop pass on its own take lane](images/loop-takes.png)
+
+**Pick what a track records.** A track's **Input**, in its right-click menu
+or on its strip in Session View, is one of:
+
+- **Microphone**: your computer's input, in mono.
+- **Another track**: what that track plays after its fader, in stereo and in
+  time, with nothing to calibrate. Print a bus, a send or your outboard
+  synth while you play with its knobs (see
+  [Outboard gear](03-togeda-app.md#outboard-gear)).
+- **In 1-2**, **In 3-4** and so on: your audio interface's inputs, in stereo,
+  in the Togeda app on a Mac with **Playback Engine: Native** (see
+  [Record from your interface](08-mixing.md#record-from-your-interface)).
+  They show once the Audio menu's Hardware Interface has an interface.
+
+**Land every take on time.** Under **Recording Latency** in the Audio menu,
+**Calibrate** measures how late a take arrives:
+
+1. Connect an output of your interface to an input with a cable, and turn
+   your speakers down.
+2. Click **Calibrate**. Togeda plays a short sound and listens for it.
+
+Takes from the microphone are moved back by what it measured. Until you
+calibrate, Togeda uses the browser's estimate, and the Audio menu says so.
+
+![Calibrate in the Audio menu](images/calibrate.png)
+
+- Use wired headphones or your audio interface. Bluetooth is too slow to
+  play in time, and the Audio menu warns you.
+- To hear yourself without delay, use your interface's direct monitoring,
+  or Input Monitoring in Native.
+
 ## Takes
 
 **Comp the best take, bar by bar.** Takes work like playlists in Pro Tools. When a track has several takes, the
