@@ -21,17 +21,19 @@ const param = z.object({ i: z.int(), id: str, name: str, unit: str, v: num, text
 const bands = z.array(z.int()).check(z.maxLength(64));
 const info = z.object({ id: str, name: str, unit: str, v: num, text: str });
 const midiPort = z.object({ name: str, on: z.boolean(), open: z.boolean(), error: z.optional(str) });
+const hwDevice = z.object({ id: str, name: str, ins: z.int(), outs: z.int() });
 const midiBytes = z.array(z.int().check(z.gte(0), z.lte(255))).check(z.maxLength(1024));
 
 const message = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str) }),
+  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))) }),
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
   z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)), scanning: z.optional(z.boolean()) }),
   // realign: the bridge lines a running stream up with a new latency itself (Chain::refreshLatency);
   // older bridges need a new epoch for it.
-  z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, realign: z.optional(z.boolean()), slots: z.array(slot).check(z.maxLength(256)) }),
-  z.object({ t: z.literal("latency"), track: id, samples: num, realign: z.optional(z.boolean()) }),
+  // lead: frames play waits for outboard gear in the chain (bridge core/Hardware.h), 0 without.
+  z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, realign: z.optional(z.boolean()), lead: z.optional(z.int()), slots: z.array(slot).check(z.maxLength(256)) }),
+  z.object({ t: z.literal("latency"), track: id, samples: num, realign: z.optional(z.boolean()), lead: z.optional(z.int()) }),
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
@@ -112,11 +114,22 @@ const message = z.discriminatedUnion("t", [
   }),
   z.object({ t: z.literal("midiOwner"), mine: z.boolean() }),
   z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)) }),
+  // Outboard gear (bridge core/Hardware.h): the Audio menu's Hardware
+  // Interface (the interfaces with inputs and outputs, the one picked, "" for
+  // automatic, the one open now), a hardware plug-in's own state (on this Mac
+  // or where the gear is, its MIDI port) and a Ping's round trip in frames.
+  z.object({
+    t: z.literal("hwStatus"), devices: z.array(hwDevice).check(z.maxLength(64)), picked: str, open: z.boolean(), mac: str,
+    midi: z.array(str).check(z.maxLength(256)), device: z.optional(z.extend(hwDevice, { buffer: z.int() })), error: z.optional(str),
+  }),
+  z.object({ t: z.literal("hw"), track: id, key: id, here: z.boolean(), mac: str, instrument: z.boolean(), port: str }),
+  z.object({ t: z.literal("hwPing"), track: id, key: id, ok: z.boolean(), frames: z.int(), error: z.optional(str) }),
   // What went out to a test port (headless Bridge with DAW_BRIDGE_MIDI=test), for tests.
   z.object({ t: z.literal("midiSent"), port: str, d: midiBytes }),
 ]);
 export type BridgeMessage = z.infer<typeof message>;
 export type NativeOutInfo = z.infer<typeof nativeOut>;
+export type HardwareStatus = Extract<BridgeMessage, { t: "hwStatus" }>;
 
 const warned = new Set<string>();
 /** The message, or null when it isn't one the page knows how to handle. */

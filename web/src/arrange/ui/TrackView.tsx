@@ -14,6 +14,7 @@ import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/c
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
 import { isMac } from "../keys";
 import { Knob } from "./Knob";
+import { HardwareBody, isHardware } from "./Hardware";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
 import { bandGr, kindOf, measuredEq, picture, shortName, type Kind, type Picture } from "./pluginPicture";
@@ -547,6 +548,11 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const stopped = ready && !bridge.safe && !bridge.noLink(t.id) && status?.status === "stopped";
   const pk = `${t.id}|${s.key}`;
   const cpu = bridge.slotLoad.get(pk);
+  const hwCard = isHardware(s.plugin);  // outboard gear: its own controls (./Hardware.tsx)
+  // Outboard gear's latency follows its Delay (a Ping): what the chain has now, less the other plug-ins'.
+  const chainNow = bridge.chains.get(t.id);
+  const slotLatency = hwCard && chainNow ? Math.max(0, chainNow.latency - chainNow.slots.reduce((n, x) => n + (x.key === s.key ? 0 : x.latency ?? 0), 0))
+    : status?.latency ?? 0;
   if (ok && !bridge.params.has(pk) && !requested.has(pk)) { requested.add(pk); bridge.requestParams(t.id, s.key); }
   const params = ok ? bridge.params.get(pk) : undefined;
   // Without the plug-in: the names and values saved with the project, read-only.
@@ -558,7 +564,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   // Configure can pick another kind, or none, for everyone in the project.
   const kind = s.look.kind && s.look.kind in KIND_LABEL ? s.look.kind as Kind : auto;
   // An EQ whose parameters don't say its bands still gets a curve, measured from the sound while it plays here.
-  const found = s.look.kind === "none" ? null : (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
+  const found = hwCard || s.look.kind === "none" ? null : (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
   // a synced LFO's length follows the project's tempo
   const pic = found?.kind === "lfo" && found.beats !== null ? { ...found, bpm: model.bpm() } : found;
   const [band, setBand] = useState<number | null>(null);
@@ -568,7 +574,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const knobs = mine.length ? mine : !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
-  const cols = pic || configuring ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
+  const cols = pic || configuring || hwCard ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
   // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);
@@ -646,6 +652,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         : <>
       <div className="flex-1 min-h-0 flex">
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
+        {hwCard ? <HardwareBody t={t} s={s} params={params} ok={ok} /> : <>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
         {pic?.kind === "eq" && sel >= 0 && <div className="text-xs leading-[13px] text-text3 mt-1 [overflow-wrap:anywhere]"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
@@ -671,20 +678,21 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
             })}
           </div>
         ) : <p className="m-0 text-xs text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state || s.stateHash ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
+        </>}
       </div>
       {metered && <IoMeter bridge={bridge} track={t.id} slot={s.key} />}
       </div>
       <div className="h-ctl-sm flex-none flex items-center gap-1 px-1.5 border-t border-line">
-        <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
+        {!hwCard && <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
           className={tiny}>
           Plug-in Window
-        </Button>
+        </Button>}
         <span className="flex-1" />
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
         {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
         {ok && !s.bypass && bridge.asleep.has(pk) ? <span className="text-xs text-text3 whitespace-nowrap" data-fx-cpu={s.key}>Asleep: silent</span>
-        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>{(status?.latency ?? 0) > 0 ? `${fmtLatency(status!.latency!)} · ` : ""}CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
-        : ok && !s.bypass && (status?.latency ?? 0) > 0 ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-latency={s.key}>Latency {fmtLatency(status!.latency!)}</span>
+        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>{slotLatency > 0 ? `${fmtLatency(slotLatency)} · ` : ""}CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
+        : ok && !s.bypass && slotLatency > 0 ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-latency={s.key}>Latency {fmtLatency(slotLatency)}</span>
         : <span className="text-xs text-text3 min-w-0 [overflow-wrap:anywhere]">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
       </div>
       </>}

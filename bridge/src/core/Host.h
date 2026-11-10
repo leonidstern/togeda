@@ -100,6 +100,19 @@ public:
     virtual void openEditor(const std::string& title) = 0;
     virtual void closeEditor() = 0;
 
+    // Outboard gear (Hardware.h) runs in real time. The chain calls pace()
+    // before each block, outside its locks, with the block's epoch, stream
+    // position and length, and whether it plays live (a render, for an
+    // export or Commit, starts at its first block); it may wait there for
+    // the audio interface. Such a plug-in never sleeps when silent, and asks
+    // the engine to wait `lead()` frames past the play position before
+    // playing. Plug-ins keep the defaults.
+    virtual void pace(int epoch, int32_t pos, int frames, bool live) {
+        (void)epoch, (void)pos, (void)frames, (void)live;
+    }
+    virtual bool maySleep() const { return true; }
+    virtual int lead() { return 0; }
+
     // Set by the chain. May be called on any thread.
     std::function<void(int index)> onParamChanged;
     std::function<void()> onLatencyChanged;

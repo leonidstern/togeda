@@ -80,7 +80,13 @@ struct BridgeLink {
     std::atomic<int32_t> minAhead;        // [40] audio: least returned-but-unplayed frames; worker resets
     std::atomic<int32_t> resetReq;        // [44] worker: 1 = start a new epoch at the play position
     std::atomic<int64_t> ret;             // [48] worker: epoch << 32 | frames returned
-    int32_t pad[2];                       // [56]
+    // Outboard gear (bridge/src/core/Hardware.h) runs in real time, not as
+    // fast as it can: such a chain is only a little ahead of what it has
+    // processed, so play waits until this many frames past the play position
+    // are back (0: one block, as for plug-ins), and the lanes that take its
+    // audio (a return, Main) get it in time.
+    std::atomic<int32_t> cue;             // [56] worker: frames back before playing, 0 for plug-ins
+    int32_t pad;                          // [60]
     BridgeSendSlot send[kBridgeSlots];    // [64]
     float retLeft[kBridgeRet];
     float retRight[kBridgeRet];
@@ -113,7 +119,7 @@ public:
     void advance(int frames);
 
     static constexpr int kPreroll = 12000;   // frames: 250 ms at 48 kHz
-    static constexpr int kCueMax = 300 * 48; // frames: give up waiting after 300 ms
+    static constexpr int kCueMax = 300 * 48; // frames: give up waiting after 300 ms (more with a link's cue)
     // Track-frames all lanes may render in one quantum past their steady
     // share (Main's mix costs one per track per frame): about 0.4 ms of a
     // 2.67 ms quantum at the measured 9 ns per track-frame.
@@ -155,6 +161,9 @@ private:
     // Track-frames lane k renders per frame of its stream.
     static int cost(const Snapshot& s, int track, bool input);
     bool ready(int k, int frames) const;
+    // Frames past the play position lane k must have back before playing: a
+    // real-time lane's cue plus what the lanes that take its audio need ahead.
+    int cueOf(int k) const;
     int64_t returned(int k) const;  // frames back from the bridge in the lane's epoch, -1 if none
     // For a lane whose track others play or send into: notes in the lane's
     // srcAt where each bridged upstream track's processed audio for the

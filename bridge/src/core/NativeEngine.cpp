@@ -747,6 +747,7 @@ void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Cha
         w.latency = latency;
         links_[k].latency.store(latency, std::memory_order_relaxed);
         links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
+        links_[k].cue.store(chain->lead(), std::memory_order_relaxed);  // hardware plug-ins: play waits for the gear
         links_[k].on.store(1, std::memory_order_release);
         wires_[k] = std::move(w);
     }
@@ -777,6 +778,7 @@ void NativeEngine::linkThread() {
                     links_[k].latency.store(latency, std::memory_order_relaxed);
                     links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
                 }
+                links_[k].cue.store(w.chain->lead(), std::memory_order_relaxed);
                 pump(k, *w.chain);
             }
         }

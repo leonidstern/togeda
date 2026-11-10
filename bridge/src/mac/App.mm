@@ -19,6 +19,8 @@
 #include <cstring>
 #include <memory>
 
+#import <SystemConfiguration/SystemConfiguration.h>
+
 #include "AppServer.h"
 #include "Host.h"
 #import <WebKit/WebKit.h>
@@ -589,6 +591,22 @@ static CGFloat panelHeight(CGFloat top) {
     if (formats.find("clap") != std::string::npos) add(makeClapHost(o.dataDir, {}, postMain));
     if (formats.find("test") != std::string::npos) add(makeTestHost());
     _bridge->setMidi(makeSystemMidi());
+    // Outboard gear (core/Hardware.h): the audio interface's inputs and
+    // outputs and MIDI to synths, opened while a hardware plug-in exists.
+    // DAW_BRIDGE_HW=loop:<frames> (test runs) is the loop-back test gear.
+    {
+        const char* hw = test ? getenv("DAW_BRIDGE_HW") : nullptr;
+        // The computer's name from Sharing settings ("Leo's MacBook Pro"), shown to collaborators.
+        CFStringRef name = SCDynamicStoreCopyComputerName(nullptr, nullptr);
+        NSString* mac = name ? (__bridge_transfer NSString*)name : @"this Mac";
+        if (hw && strncmp(hw, "loop:", 5) == 0) {
+            LoopGear gear = makeLoopGear(std::max(256, atoi(hw + 5)));
+            _bridge->setHardware(std::make_shared<HardwareHub>(std::move(gear.duplex), std::move(gear.midi), o.dataDir, mac.UTF8String));
+        } else {
+            _bridge->setHardware(std::make_shared<HardwareHub>(makeSystemDuplex(), makeHardwareMidi(makeSystemMidi()), o.dataDir,
+                                                               mac.UTF8String));
+        }
+    }
     gPluginWindowsInFront = _bridge->pluginWindowsInFront();
     setPluginHelperSetting("front", gPluginWindowsInFront);
 

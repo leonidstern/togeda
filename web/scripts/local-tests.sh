@@ -345,6 +345,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   if [ -n "$BRIDGE_BIN" ]; then
     B="BRIDGE_BIN=$BRIDGE_BIN"
     run_e2e plugin-stopped-e2e "$R" "$B" RELAY_PORT=8094
+    run_e2e hardware-e2e "$R" "$B" RELAY_PORT=8095
     run_e2e midi-e2e "$R" "$B"
     run_e2e bridge-e2e "$R" "$B"
     run_e2e prints-e2e "$R" "$B"

@@ -11,7 +11,7 @@ const BLOCK = 1024, SLOTS = 32, RET = 1 << 16;
 const SLOT_BYTES = 64 + 8 * BLOCK;
 const RET_OFF = 64 + SLOTS * SLOT_BYTES;
 const W = { on: 0, epoch: 1, sendW: 2, sendR: 3, latency: 4, horizon: 5, dropouts: 6, warmup: 7, playPos: 8,
-  sendPos: 9, minAhead: 10, resetReq: 11 }; // int32 words
+  sendPos: 9, minAhead: 10, resetReq: 11, cue: 14 }; // int32 words
 const RET_WORD = 6;                         // int64 word at byte 48
 const BASE_HORIZON = 14400;                  // 300 ms at 48 kHz, on top of the chain latency
 const MAX_HORIZON = RET - 4 * BLOCK;
@@ -55,7 +55,9 @@ function views() {
   f32 = new Float32Array(buf!);
 }
 
-function setLatency(k: number, samples: number, realign = false) {
+function setLatency(k: number, samples: number, realign = false, lead = 0) {
+  // Outboard gear (bridge/src/core/Hardware.h): play waits this long for it.
+  Atomics.store(i32, word(k, W.cue), Math.max(0, lead | 0));
   const old = Atomics.load(i32, word(k, W.latency));
   Atomics.store(i32, word(k, W.latency), samples);
   Atomics.store(i32, word(k, W.horizon), Math.min(MAX_HORIZON, BASE_HORIZON + samples));
@@ -136,9 +138,9 @@ function onJson(msg: BridgeMessage) {
     if (old !== undefined && old !== msg.stream) linkOfStream.delete(old);
     streamOfLink.set(k, msg.stream);
     linkOfStream.set(msg.stream, k);
-    setLatency(k, msg.latency, msg.realign);
+    setLatency(k, msg.latency, msg.realign, msg.lead);
   }
-  if (msg.t === "latency" && k !== undefined) setLatency(k, msg.samples, msg.realign);
+  if (msg.t === "latency" && k !== undefined) setLatency(k, msg.samples, msg.realign, msg.lead);
   post({ type: "json", msg });
 }
 
@@ -195,7 +197,10 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     case "links":
       trackOfLink.clear(); linkOfTrack.clear();
       for (const [track, k] of Object.entries(m.tracks)) { trackOfLink.set(k, track); linkOfTrack.set(track, k); }
-      for (const k of [...streamOfLink.keys()]) if (!trackOfLink.has(k)) { linkOfStream.delete(streamOfLink.get(k)!); streamOfLink.delete(k); }
+      for (const k of [...streamOfLink.keys()]) if (!trackOfLink.has(k)) {
+        linkOfStream.delete(streamOfLink.get(k)!); streamOfLink.delete(k);
+        if (buf) Atomics.store(i32, word(k, W.cue), 0);
+      }
       break;
   }
 };

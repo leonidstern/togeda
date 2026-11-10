@@ -14,10 +14,10 @@ It all comes in one free app, **Togeda**, for Mac and Windows.
 
 In a browser, Togeda calls it the **Togeda app**.
 
-It also brings in your [MIDI controllers](10-midi-controllers.md), prints
-plug-ins into [exports](09-export.md) and [Commit
-Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
-(folders on your computer).
+It also brings in your [MIDI controllers](10-midi-controllers.md) and your
+[outboard gear](#outboard-gear), prints plug-ins into [exports](09-export.md)
+and [Commit Track](08-mixing.md#commit-track), and lets Safari and Firefox use
+**Places** (folders on your computer).
 
 ## Install
 
@@ -348,3 +348,82 @@ Track](08-mixing.md#commit-track).
   the **Togeda App** button in Track View.
 
 See [Mixing](08-mixing.md#plug-ins-and-racks) for racks and macros.
+
+## Outboard gear
+
+**Your hardware, in the mix.** Put the compressor, EQ or reverb in your rack
+on a track, as a plug-in, and let your synth or drum machine play in the
+project's tempo. Togeda lines them up to the sample, prints them with Commit
+Track and exports, and your collaborators hear the result.
+
+Outboard gear needs the Togeda app on a Mac and an audio interface with
+inputs and outputs, at 48 kHz.
+
+### Hardware Insert
+
+**Send it out, bring it back.** Hardware Insert sends a track's sound out of a
+pair of your interface's outputs to your gear, and brings it back in through
+a pair of its inputs, as Pro Tools' H/W Insert does.
+
+To use your gear on a track:
+
+1. Wire the interface's outputs to the gear's inputs, and the gear's outputs
+   to the interface's inputs.
+2. In Track View, add **Hardware Insert** from the plug-in list (it's under
+   **Hardware**).
+3. Pick the **Output** and **Input** pairs you wired.
+4. Click **Ping**. Togeda plays a click through the gear and sets **Delay**
+   to the round trip, so the track stays in time.
+
+- **Send** and **Return** set the level out and back, **Mix** blends the
+  gear with the dry track, and **Invert** flips the returning sound's phase.
+- Playback starts a moment later than usual, while the first sound makes the
+  round trip. A knob you turn on the gear is heard about a quarter of a
+  second later.
+- Togeda opens the interface while a track has hardware on it. Pick the one
+  you use in the **Audio** menu, under **Hardware Interface**.
+
+![Hardware Insert on a track](images/hardware-insert.png)
+
+### Hardware Instrument
+
+**Your synth, in time.** Hardware Instrument plays a synth or drum machine
+in the project: Togeda sends it MIDI Clock with Start and Stop, so its own
+sequencer or arpeggiator follows the project's tempo, and brings its sound
+back into the track.
+
+To play your synth in the project:
+
+1. Wire the synth's outputs to a pair of your interface's inputs, and its
+   MIDI input to your Mac.
+2. Add **Hardware Instrument** to an audio track.
+3. Pick its **MIDI** port and **Input**, and set the synth to follow MIDI
+   Clock.
+4. Click **Ping**. Togeda plays a note and measures the round trip.
+
+- Play the project: the synth starts on the next sixteenth, in step with the
+  bar you're on.
+- To keep what it played, choose **Commit Track**. The track doesn't need
+  clips: the print runs as long as the project.
+
+![Hardware Instrument on a track](images/hardware-instrument.png)
+
+### Print it
+
+**Real gear, real time.** Commit Track, Render with Plug-in and Export send
+the audio through your gear just as playback does. Gear runs only in real
+time, so a print takes as long as the audio. The Export window says when it
+does.
+
+### Gear in shared projects
+
+**The gear stays on your Mac.** Hardware remembers the Mac it was set up on.
+On anyone else's computer, its card says where the gear is, and the track
+plays without it, in time. Commit Track on your Mac shares the sound itself.
+
+- An export or a Commit on another computer stops and says where the gear
+  is, so no file goes out without it.
+- **Use on This Mac** takes the gear over on another Mac, with its own
+  interface and wiring.
+
+![The Audio menu's Hardware Interface](images/hardware-interface.png)

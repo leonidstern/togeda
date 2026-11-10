@@ -25,7 +25,8 @@ import { framesToTc } from "../timecode";
 import type { Probe } from "../video-worker";
 import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
-import { exportJob } from "../prints";
+import { chains, exportJob } from "../prints";
+import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
 import { BRIDGE } from "../bridge/name";
 
@@ -144,6 +145,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const picture = ctx.picture;
   const range = asFile || video ? null : rangeTicks(ctx, opts);
   const fx = withPlugins(model); // printed through Togeda Bridge, or left out
+  // Outboard gear (Hardware Insert and Instrument) only plays in real time.
+  const gearTracks = chains(model).filter((t) => t.fx.some((x) => isHardware(x.plugin) && !fxOff(t, x))).map((t) => t.name);
+  const gear = gearTracks.length ? gearTracks.join(", ") : "";
   const printing = opts.plugins === "printed" && fx.length > 0;
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
@@ -455,7 +459,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       {!asFile && fx.length > 0 && <>
         <span className={label}>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
         <span className={subRow}>{opts.plugins === "printed"
-          ? `Through ${BRIDGE} first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
+          ? `Through ${BRIDGE} first, as fast as the plug-ins go${gear ? `; ${gear} through your outboard gear in real time, so the export takes as long as the project plays` : ""}.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
           : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : ` Connect ${BRIDGE} to print them.`}`}</span>
       </>}
       <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf

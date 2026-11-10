@@ -8,6 +8,7 @@ namespace daw {
 
 static_assert(offsetof(BridgeLink, resetReq) == 44, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, ret) == 48, "worker.ts offsets");
+static_assert(offsetof(BridgeLink, cue) == 56, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, send) == 64, "worker.ts offsets");
 static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock, "worker.ts offsets");
 
@@ -222,6 +223,20 @@ bool BridgeStreams::ready(int k, int frames) const {
            int64_t(uint32_t(r)) >= int64_t(B.playPos.load(std::memory_order_relaxed)) + frames;
 }
 
+int BridgeStreams::cueOf(int k) const {
+    const int cue = links_[k].cue.load(std::memory_order_relaxed);
+    if (cue <= 0) return 0;
+    // A lane that takes this one's audio (a return, a track it plays into,
+    // Main) waits for it while it is more than its latency and two blocks
+    // ahead of playback, then plays it dry: so the gear's audio must be back
+    // that far ahead of playback, plus a block for it to be read.
+    int downstream = 0;
+    for (int j = 0; j < kBridgeLinks; ++j)
+        if (j != k && lanes_[j].active)
+            downstream = std::max(downstream, std::max(0, links_[j].latency.load(std::memory_order_relaxed)) + 3 * kBridgeBlock);
+    return std::min(cue + downstream, kBridgeRet / 2);
+}
+
 bool BridgeStreams::loopRestarts(int k, const Transport& t) const {
     const Lane& L = lanes_[k];
     const BridgeLink& B = links_[k];
@@ -305,10 +320,15 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
 
     if (cueing_) {
         bool all = true;
-        for (int k = 0; k < kBridgeLinks; ++k)
-            if (lanes_[k].active && !ready(k, kBridgeBlock)) all = false;
+        int most = 0;  // the longest real-time cue: the wait may last that much longer
+        for (int k = 0; k < kBridgeLinks; ++k) {
+            if (!lanes_[k].active) continue;
+            const int cue = cueOf(k);
+            most = std::max(most, cue);
+            if (!ready(k, std::max(kBridgeBlock, cue))) all = false;
+        }
         cued_ += frames;
-        if (!all && cued_ < kCueMax) return false;
+        if (!all && cued_ < kCueMax + most) return false;
         cueing_ = false;
     }
 

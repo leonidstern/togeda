@@ -1,0 +1,166 @@
+// Outboard gear (Leo 2026-11-09, "do 1-3"), end to end: arrange.html in
+// headless Chromium, the relay, and daw-bridge-headless with its loop-back
+// test gear (DAW_BRIDGE_HW=loop:2000: outputs come back into the inputs 2000
+// frames later at half level, a test synth clicks on inputs 7-8 on each
+// beat while it follows MIDI Clock). Hardware Insert goes on Drums from the
+// plug-in list, its card picks Output and Input, Ping sets Delay to the
+// round trip, and the Audio menu's Hardware Interface shows the open
+// interface; Hardware Instrument goes on a new track with the test synth's
+// MIDI port, and Commit Track prints it (no clips) with its clicks on the
+// beats. With a folder, saves the user guide's hardware-insert.png,
+// hardware-instrument.png and hardware-interface.png.
+// Local only (CI's smoke job has no bridge).
+// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
+//        node web/scripts/hardware-e2e.mjs http://localhost:4173/ [screenshot dir]
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "./app/playwright.mjs";
+
+const APP = process.argv[2];
+const SHOTS = process.argv[3];
+const { RELAY_BIN, DATABASE_URL, BRIDGE_BIN } = process.env;
+if (!APP || !RELAY_BIN || !DATABASE_URL || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... hardware-e2e.mjs <app url> [shots dir]");
+const PORT = process.env.RELAY_PORT ?? "8095";
+const CODE = "246813";
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const procs = [];
+const run = (cmd, env) => { const p = spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }); procs.push(p); return p; };
+process.on("exit", () => procs.forEach((p) => p.kill()));
+run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
+run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_FORMATS: "test",
+  DAW_BRIDGE_ORIGINS: new URL(APP).origin, DAW_BRIDGE_HW: "loop:2000", DAW_BRIDGE_HW_MAC: "Anna's MacBook Pro" });
+await sleep(1000);
+
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 })).newPage();
+await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
+page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
+await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+const until = async (fn, arg, ms = 8000) => {
+  try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
+};
+await page.click("#demo");
+await page.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
+const ids = await page.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((t) => [t.name, t.id])));
+await page.addStyleTag({ content: "#toast, [role=alert] { visibility: hidden !important; }" });
+
+// Pair from Drums' Track View, then Hardware Insert from the plug-in list.
+await page.click(`.th[data-track="${ids.Drums}"] .name`);
+await page.waitForSelector("[data-fx=connect]");
+await page.click("[data-fx=connect]");
+await until(() => __arrange.bridge.state === "pairing");
+await page.fill("#fx-code", CODE);
+await page.click("[data-fx=pair]");
+ok("pairs with the app, which offers Hardware", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.formats.includes("Hardware")
+  && __arrange.bridge.plugins.some((p) => p.id === "Hardware:Insert")));
+await page.click("[data-fx=add]");
+await page.fill("#fx-search", "Hardware Insert");
+await page.press("#fx-search", "Enter");
+ok("Hardware Insert runs on Drums", await until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), ids.Drums));
+const key = await page.evaluate((id) => __arrange.model.track(id).fx[0].key, ids.Drums);
+ok("its card shows Output and Input", await until((k) => document.querySelector(`[data-hw-out="${k}"]`) && document.querySelector(`[data-hw-in="${k}"]`), key));
+ok("the interface opens", await until(() => __arrange.bridge.hardware?.open === true));
+
+// Output 3-4 and Input 3-4 (the defaults), then Ping.
+await page.click(`[data-hw-ping="${key}"]`);
+ok("Ping sets Delay to the round trip", await until((k) => /Round trip 2000 samples: Delay set/.test(document.querySelector(`[data-hw-ping-result="${k}"]`)?.textContent ?? ""), key, 8000),
+  await page.evaluate((k) => document.querySelector(`[data-hw-ping-result="${k}"]`)?.textContent, key));
+ok("and the chain's latency follows", await until((id) => (__arrange.bridge.chains.get(id)?.latency ?? 0) > 2000, ids.Drums));
+ok("the Delay is saved in the project", await until((a) => {
+  const s = __arrange.model.track(a[0]).fx.find((x) => x.key === a[1]);
+  return !!(s?.state || s?.stateHash);
+}, [ids.Drums, key], 8000));
+if (SHOTS) {  // Track View with the card
+  const box = await page.locator(`[data-fx-slot="${key}"]`).boundingBox(), tv = await page.locator("#bottom").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 10);
+  await sleep(300);
+  await page.screenshot({ path: join(SHOTS, "hardware-insert.png"), clip: { x: tv.x, y: tv.y, width: Math.min(tv.width, box.x + box.width + 260 - tv.x), height: tv.height } });
+}
+
+// Play with the insert: the track plays through the gear, no dropouts from it.
+await page.evaluate(() => { __arrange.locate(0); __arrange.play(); });
+await sleep(3000);
+await page.evaluate(() => __arrange.stop());
+const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins").length);
+ok("playback goes through the gear without plug-in dropouts", drops === 0, `${drops} dropout lines`);
+
+// Audio menu: Hardware Interface.
+await page.click("#audio-toggle");
+ok("the Audio menu shows the Hardware Interface", await until(() => /Togeda Test Interface is open at 48 kHz/.test(document.querySelector("#hardware-interface")?.textContent ?? "")));
+if (SHOTS) {
+  await sleep(400);
+  const sec = await page.locator("#hardware-interface").boundingBox(), menu = await page.locator("#audio-menu").boundingBox();
+  await page.screenshot({ path: join(SHOTS, "hardware-interface.png"), clip: { x: menu.x, y: sec.y - 4, width: menu.width, height: sec.height + 18 } });
+}
+await page.keyboard.press("Escape");
+
+// Hardware Instrument on a new audio track, the test synth on In 7-8.
+const synth = await page.evaluate((drums) => {
+  const m = __arrange.model, id = m.addTrack("Synth", undefined, drums);
+  m.doc.commit();
+  return id;
+}, ids.Drums);
+await until((id) => !!document.querySelector(`.th[data-track="${id}"] .name`), synth);
+await page.click(`.th[data-track="${synth}"] .name`);
+await page.click("[data-fx=add]");
+await page.fill("#fx-search", "Hardware Instrument");
+await page.press("#fx-search", "Enter");
+ok("Hardware Instrument runs on Synth", await until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), synth));
+const skey = await page.evaluate((id) => __arrange.model.track(id).fx[0].key, synth);
+await until((k) => document.querySelector(`[data-hw-port="${k}"]`), skey);
+await page.click(`[data-hw-port="${skey}"]`);
+await page.click("[role=option]:has-text('Togeda Test Synth')");
+ok("its MIDI port is the test synth", await until((k) => [...__arrange.bridge.hw.entries()].some(([x, v]) => x.endsWith(`|${k}`) && v.port === "Togeda Test Synth"), skey));
+await page.click(`[data-hw-in="${skey}"]`);
+await page.click("[role=option]:has-text('In 7-8')");
+await sleep(300);
+await page.click(`[data-hw-ping="${skey}"]`);
+ok("Ping by a note", await until((k) => /Round trip 2300 samples: Delay set/.test(document.querySelector(`[data-hw-ping-result="${k}"]`)?.textContent ?? ""), skey, 8000),
+  await page.evaluate((k) => document.querySelector(`[data-hw-ping-result="${k}"]`)?.textContent, skey));
+if (SHOTS) {
+  const box = await page.locator(`[data-fx-slot="${skey}"]`).boundingBox(), tv = await page.locator("#bottom").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 10);
+  await sleep(300);
+  await page.screenshot({ path: join(SHOTS, "hardware-instrument.png"), clip: { x: tv.x, y: tv.y, width: Math.min(tv.width, box.x + box.width + 260 - tv.x), height: tv.height } });
+}
+
+// Commit Track prints the synth (no clips) over the project's length, in
+// real time: the project is cut to its first 4 bars first, to keep it short.
+const secs = await page.evaluate(() => {
+  const m = __arrange.model, end = 4 * m.ticksPerBar();
+  if (m.songEndTick() > end) m.deleteTime(end, m.songEndTick());
+  m.doc.commit();
+  return m.ticksToFrames(m.songEndTick()) / 48000;
+});
+const t0 = Date.now();
+await page.evaluate((id) => __arrange.commit(id), synth);
+const alerts = () => [...document.querySelectorAll("[role=alert]")].map((e) => e.textContent).join(" | ");
+const committed = await until(() => __arrange.model.tracks().some((t) => t.name === "Synth Committed"), null, (secs + 30) * 1000);
+ok("Commit Track prints the Hardware Instrument, in real time", committed && (Date.now() - t0) / 1000 > secs * 0.8,
+  `${((Date.now() - t0) / 1000).toFixed(1)} s for a ${secs.toFixed(1)} s project ${committed ? "" : await page.evaluate(alerts)}`);
+if (committed) {
+  // The committed clip's audio: the test synth's clicks land on the beats.
+  const beats = await page.evaluate(async () => {
+    const m = __arrange.model, t = m.tracks().find((x) => x.name === "Synth Committed");
+    const c = m.clips().find((x) => x.span.t === t.id);
+    const pcm = await __arrange.media.pcm(c.blob);
+    if (!pcm) return null;
+    const l = pcm[0], hits = [], perBeat = 48000 * 60 / m.bpm();
+    for (let i = 0; i < l.length; i++) if (Math.abs(l[i]) > 0.25) { hits.push(i); i += 1000; }
+    return { hits: hits.slice(0, 6), perBeat };
+  });
+  if (beats) ok("its clicks are on the beats", beats.hits.length > 2 && beats.hits.every((h) => Math.abs(h / beats.perBeat - Math.round(h / beats.perBeat)) * beats.perBeat < 2), JSON.stringify(beats));
+}
+
+await browser.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

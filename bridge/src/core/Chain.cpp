@@ -85,6 +85,15 @@ int Chain::refreshLatency() {
     return total;
 }
 
+int Chain::lead() const {
+    std::lock_guard<std::mutex> lock(slotsMutex_);
+    int most = 0;
+    for (const auto& s : slots_)
+        if (!s->bypass.load(std::memory_order_relaxed) && !s->stopped.load(std::memory_order_relaxed))
+            most = std::max(most, s->plugin->lead());
+    return most;
+}
+
 void Chain::push(std::vector<uint8_t> block) {
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
@@ -146,6 +155,15 @@ void Chain::run() {
         }
         int32_t frames = 1024;
         if (block.size() >= sizeof(BlockHeader)) std::memcpy(&frames, block.data() + offsetof(BlockHeader, frames), sizeof frames);
+        // Outboard gear (Hardware.h) waits here for the audio interface,
+        // outside the slot lock, so the main thread can still change slots.
+        if (block.size() >= sizeof(BlockHeader) && frames > 0 && frames <= kMaxFrames) {
+            BlockHeader h;
+            std::memcpy(&h, block.data(), sizeof h);
+            for (const auto& s : slots())
+                if (!s->bypass.load(std::memory_order_relaxed) && !s->stopped.load(std::memory_order_relaxed))
+                    s->plugin->pace(h.epoch, h.pos, h.frames, live_);
+        }
         rt.begin(frames > 0 && frames <= kMaxFrames ? frames : 1024);
         process(block);
         rt.end();
@@ -237,7 +255,7 @@ void Chain::process(std::vector<uint8_t>& block) {
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
             } else {
                 // Only a fully-on slot sleeps; a fade on or off always runs.
-                const bool silentIn = sleepy && s->mix == 1 && target == 1 && peak(left, right, h.frames) < kSilence;
+                const bool silentIn = sleepy && s->plugin->maySleep() && s->mix == 1 && target == 1 && peak(left, right, h.frames) < kSilence;
                 if (silentIn && s->quiet >= int(rate_) + s->latency) {
                     for (int c = 0; c < 2; ++c) std::memset(ch[c], 0, size_t(h.frames) * sizeof(float));
                     s->asleep.store(true, std::memory_order_relaxed);

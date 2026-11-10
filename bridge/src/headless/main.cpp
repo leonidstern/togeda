@@ -22,6 +22,7 @@
 #include <sstream>
 
 #include "Bridge.h"
+#include "Hardware.h"
 #include "RemoteHost.h"
 #include "Scan.h"
 #ifdef DAW_BRIDGE_VST3
@@ -181,6 +182,13 @@ int main(int argc, char** argv) {
 #endif
     if (formats.find("test") != std::string::npos) add("Test");
     if (env("DAW_BRIDGE_MIDI") == "test") b->setMidi(makeTestMidi());  // "Togeda Test Controller" (Midi.h)
+    // Outboard gear (Hardware.h): DAW_BRIDGE_HW=loop:<frames> is the test
+    // interface whose outputs come back into its inputs that many frames later.
+    if (const std::string hw = env("DAW_BRIDGE_HW"); hw.rfind("loop:", 0) == 0) {
+        LoopGear gear = makeLoopGear(std::max(256, std::atoi(hw.c_str() + 5)));
+        b->setHardware(std::make_shared<HardwareHub>(std::move(gear.duplex), std::move(gear.midi), o.dataDir,
+                                                     env("DAW_BRIDGE_HW_MAC", "Test Mac")));
+    }
     std::stringstream hide(env("DAW_BRIDGE_HIDE"));
     for (std::string f; std::getline(hide, f, ',');)
         if (!f.empty()) b->setFormatShown(f, false);
