@@ -14,7 +14,7 @@ import { writeAaf } from "../aaf/write";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
-  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, rangeLabel, rangeTicks, releaseExport, render,
+  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
   shareFrames,
   stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
@@ -31,6 +31,7 @@ import { holdReload } from "../../update";
 import { BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
+import { stillQuick } from "./QuickWait";
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -70,6 +71,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const { model, media } = ctx;
   const { act } = useApp();
   const [originals, setOriginals] = useState(() => media.originalsHeld());
+  // Quick-copy marker pick 3 (Leo 2026-11-10): files still quick copies; Export When Ready waits for their originals.
+  const [quick, setQuick] = useState(() => quickAudio(model, media));
+  const [waiting, setWaiting] = useState<ExportOptions | null>(null);
+  useEffect(() => media.watch(() => {
+    const now = quickAudio(model, media);
+    setQuick((q) => (q.join() === now.join() ? q : now));
+    setOriginals(media.originalsHeld());
+  }), [media, model]);
   const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
   const [{ channels, songFrames }] = useState(() => {
@@ -333,6 +342,15 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };
   };
 
+  // Export When Ready: the export starts once no file it plays is a quick copy.
+  useEffect(() => {
+    if (waiting && !quick.length) { const o = waiting; setWaiting(null); void go(o); }
+  }, [waiting, quick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const whenReady = (o: ExportOptions) => {
+    if (originals) { act.downloadOriginals(); setOriginals(null); }
+    setWaiting(o);
+  };
+
   // `oneOff` changes this run only, not what the dialog shows or remembers: the clip
   // warning's 32-bit Float stuck to later exports (scenario run 2026-10-28).
   const go = async (shown: ExportOptions, oneOff?: Partial<ExportOptions>) => {
@@ -345,7 +363,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const shownOpts = o;
     if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
-    o = { ...o, notes: model.notes() }; // the Notes tab (Leo 2026-10-29) replaces the window's own notes box
+    // the Notes tab (Leo 2026-10-29) replaces the window's own notes box; Session info.txt names quick copies printed
+    o = { ...o, notes: model.notes(), quick: quickAudio(model, media).map((h) => media.name(h) ?? h.slice(0, 8)) };
     const miss = missingAudio(model, media);
     setMissing(miss);
     setOpts(shownOpts);
@@ -562,6 +581,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   );
 
   const canAdd = !!ctx.addToProject;
+  const cantGo = stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aacOk === null : !src)));
   const summary = asFile ? "" : toShare ? (shareRate && shareRange ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;
@@ -580,10 +600,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           {asFile ? `They're left out of the ${aaf ? ".aaf" : ".dawproject"} file.` : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {noVideo && <div data-no-video className={warn}>{noVideo}</div>}
-      {originals && (
-        <div data-originals-held className={cx(warn, "flex flex-wrap items-center gap-2")}>
-          <span className="flex-1 min-w-0">The originals ({gbText(originals.bytes)}) aren't on this Mac yet, so the export uses quick copies.</span>
-          <Push small className={square} data-act="download-originals" onPress={() => { act.downloadOriginals(); setOriginals(null); }}>Download Originals</Push>
+      {quick.length > 0 && stage === "setup" && (
+        <div data-quick-copies data-originals-held={originals ? "" : undefined} className={cx(warn, "flex flex-wrap items-center gap-2")}>
+          <span className="flex-1 min-w-0">
+            {waiting ? `Waiting for the originals: ${quick.length === 1 ? "1 file" : `${quick.length} files`} to go. The export starts when they're here.`
+              : `${stillQuick(quick.length)} (smaller, a little lower quality). Export When Ready waits for the originals${originals ? `, and downloads them (${gbText(originals.bytes)})` : ""}, then exports.`}
+          </span>
+          <Push small className={square} data-act="go-quick" isDisabled={cantGo} onPress={() => { setWaiting(null); void go(opts); }}>Export with Quick Copies</Push>
         </div>
       )}
       {detail}
@@ -613,8 +636,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         </> : stage === "done" ? <Push primary className={square} data-act="close" onPress={close}>Done</Push>
           : <>
             <Push className={square} data-act="close" onPress={close}>Cancel</Push>
-            <Push primary className={square} data-act="go" isDisabled={stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aacOk === null : !src)))} onPress={() => void go(opts)}>
-              {missing.length ? "Export Without Them" : asFile ? "Export" : video ? "Export Video" : `Export ${fileCount} File${fileCount === 1 ? "" : "s"}`}</Push>
+            <Push primary className={square} data-act="go" isDisabled={cantGo || !!waiting} onPress={() => quick.length ? whenReady(opts) : void go(opts)}>
+              {quick.length ? (waiting ? "Waiting for Originals…" : "Export When Ready")
+                : missing.length ? "Export Without Them" : asFile ? "Export" : video ? "Export Video" : `Export ${fileCount} File${fileCount === 1 ? "" : "s"}`}</Push>
           </>}
       </div>
     </Sheet>

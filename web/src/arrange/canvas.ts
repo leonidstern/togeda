@@ -93,6 +93,8 @@ export type DrawClip = {
    * (`done` 0..1, null while it hasn't started); `text` says so in the name bar.
    */
   loading?: { done: number | null; text: string };
+  /** It plays a quick copy until its original is here: the name bar says so (quick-copy marker pick 1, Leo 2026-11-10). */
+  quick?: boolean;
   /** Logic's loop pointer: the name bar's right corner drags out repeats (main.tsx loopClip). */
   loop?: boolean;
   top?: boolean;                                   // being dragged: drawn over the others (N3)
@@ -1281,8 +1283,8 @@ export class ArrangeCanvas {
       if (!grey && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
       const ink = grey || clip.muted || dark(clip.color) ? C.text : C.ink;
       const corner = !!clip.loop && x1 - x0 >= LOOP_MIN;
-      // How far the audio is, at the name bar's right end (before the loop corner).
-      const note = clip.loading?.text ?? "", noteW = note ? this.width(note, this.smallFont) + 12 : 0;
+      // How far the audio is, or "Quick copy", at the name bar's right end (before the loop corner).
+      const note = clip.loading?.text ?? (clip.quick ? "Quick copy" : ""), noteW = note ? this.width(note, this.smallFont) + 12 : 0;
       // The note sits at the visible right end, so a clip running off the screen still says it.
       const xr = Math.min(x1, view.width) - (corner && x1 <= view.width ? LOOP_GRAB : 0);
       const room = xr - nx - 12;

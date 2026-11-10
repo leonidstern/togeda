@@ -243,12 +243,26 @@ export class Media {
   // The original replacing a proxy: the waveform's levels (canvas.ts, kept
   // by the overview array) are made again from it, with a new overview array.
   private played(hash: string, proxy: boolean) {
-    if (proxy) { this.proxied.add(hash); return; }
-    const w = this.waves.get(hash);
-    if (this.proxied.delete(hash) && w) {
-      this.waves.set(hash, { ...w, peaks: w.peaks.slice() });
-      this.notify(hash);
+    if (proxy) {
+      if (!this.proxied.has(hash)) { this.proxied.add(hash); this.notify(hash); }
+      return;
     }
+    if (!this.proxied.delete(hash)) return;
+    const w = this.waves.get(hash);
+    if (w) this.waves.set(hash, { ...w, peaks: w.peaks.slice() });
+    this.notify(hash);
+  }
+  /**
+   * `hash` plays from its quick copy (the Opus proxy) until its original is
+   * here: the clip says "Quick copy" and prints wait (quick-copy marker picks
+   * 1-3, Leo 2026-11-10).
+   */
+  quick(hash: string): boolean { return this.proxied.has(hash); }
+  /** The files of `hashes` still playing from quick copies, once each. */
+  quickOf(hashes: Iterable<string | null | undefined>): string[] {
+    const out = new Set<string>();
+    for (const h of hashes) if (h && this.proxied.has(h)) out.add(h);
+    return [...out];
   }
 
   /**
@@ -373,8 +387,10 @@ export class Media {
 export type AudioLoad = {
   /** Files still on their way up from this browser, and how far they are together (0..1). */
   up: number; upDone: number;
-  /** Files the song plays, and how many of them are here. */
+  /** Files the project plays, and how many of them are here. */
   total: number; here: number;
+  /** Files it plays from their quick copies, until the originals are here. */
+  quick: number;
   /** Files only a collaborator has, by who has them ("" when unknown). */
   waiting: Map<string, number>;
 };
@@ -386,14 +402,14 @@ export function audioLoad(media: Media, uploads: Iterable<string>, plays: Iterab
     const s = media.state(h);
     if (s?.state === "local" || s?.state === "uploading" || s?.state === "verifying") { up++; upDone += s.state === "uploading" ? s.progress ?? 0 : s.state === "verifying" ? 1 : 0; }
   }
-  let total = 0, here = 0;
+  let total = 0, here = 0, quick = 0;
   const waiting = new Map<string, number>();
   for (const h of new Set(plays)) {
     if (h.startsWith("gen:")) continue;
     total++;
-    if (media.get(h)) { here++; continue; }
+    if (media.get(h)) { here++; if (media.quick(h)) quick++; continue; }
     const s = media.state(h);
     if (s?.state === "waiting") waiting.set(s.holderName ?? "", (waiting.get(s.holderName ?? "") ?? 0) + 1);
   }
-  return { up, upDone: up ? upDone / up : 1, total, here, waiting };
+  return { up, upDone: up ? upDone / up : 1, total, here, quick, waiting };
 }

@@ -48,6 +48,7 @@ import { units } from "./ui/TrackView";
 import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/client";
 import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
+import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, reverseClips } from "./clipTools";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
@@ -1437,7 +1438,8 @@ function sceneNow(): Scene {
     // A clip whose drawing can't have changed keeps it: only who selected it and its fade handles are
     // set again (a range or height drag rebuilt every clip of the song on each pointer move).
     const a = c.blob ? media.get(c.blob) : undefined, wv = c.blob ? media.wave(c.blob) : undefined;
-    const ld = loadingOf(c.blob), over = launcher.overridden(t.id), ldKey = ld ? `${ld.done}|${ld.text}` : "";
+    const ld = loadingOf(c.blob), over = launcher.overridden(t.id), quick = !ld && !!c.blob && media.quick(c.blob);
+    const ldKey = ld ? `${ld.done}|${ld.text}` : quick ? "quick" : "";
     const old = drawMemo.get(c.id);
     const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id && !a?.disk;
     const handles = editing && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id);
@@ -1456,7 +1458,7 @@ function sceneNow(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
-      pending: missing(c.blob), loading: ld, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: ld, quick, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && !!c.blob,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
@@ -1593,7 +1595,7 @@ function audioState(blob: string | null): string {
     case "local": return "On this device, waiting to upload";
     case "uploading": return `Uploading ${Math.round((s.progress ?? 0) * 100)}%`;
     case "verifying": return "Checking upload";
-    case "ready": return here === "on this device" ? "Ready" : "Downloading";
+    case "ready": return here !== "on this device" ? "Downloading" : media.quick(blob) ? "Plays a quick copy until the original is here" : "Ready";
     case "waiting": return s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio";
     case "failed": return "Upload failed. Togeda retries when you're online.";
     case "invalid": return "Not a readable audio file";
@@ -3408,7 +3410,8 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop or paste audio files here · right-click for more" : "";
   const take = !!(row?.kind === "lane" && c.editable && edit);
   if (c.dim && (!take || h.part === "select")) return `Take “${c.name}”: drag to select time, then Copy to Main · double-click: the whole take${take ? " · the name bar moves it" : ""}`;
-  const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
+  // Quick-copy marker pick 1 (Leo 2026-11-10): the name bar's "Quick copy" in words.
+  const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}${c.quick ? " · plays a quick copy (smaller, a little lower quality) until the original is here" : ""}`;
   if (!c.editable || !edit) return where;
   switch (h.part) {
     case "left": case "right": {
@@ -5270,6 +5273,8 @@ async function consolidateSel() {
   const takes = r.tracks.filter((t) => model.track(t)?.lanes.length);
   const tracks = r.tracks.filter((t) => !takes.includes(t));
   if (!tracks.length) { toast("Consolidate works on tracks without takes: use the takes you want, then Commit the track."); return; }
+  const under = model.clips().filter((c) => !c.lane && tracks.includes(c.span.t) && c.span.s < r.e && model.clipEnd(c) > r.s);
+  if (!await originalsFirst(media, under.map((c) => c.blob), "Consolidate", "Consolidate")) return;
   toast("Consolidating…");
   try {
     const ids = await consolidate(toolDeps, tracks, r.s, r.e);
@@ -6311,6 +6316,7 @@ async function commit(id: string) {
   const problem = commitProblem(model, t, bridge);
   if (problem) { toast(problem); return; }
   committing.add(id);
+  if (!await originalsFirst(media, model.clips().filter((c) => c.span.t === id).map((c) => c.blob), "Commit Track", "Commit")) { committing.delete(id); return; }
   const release = holdReload("Commit Track"); // Reload (the update bar) asks first
   let shown = -1;
   toast(`Committing ${t.name}…`);
@@ -7213,6 +7219,7 @@ function spotToStamp() {
   toast([done, why && `${why[0].toUpperCase()}${why.slice(1)}.`].filter(Boolean).join(" "));
 }
 async function saveClip(c: Clip) {
+  if (!media.get(c.blob ?? "") || !await originalsFirst(media, [c.blob], "Save to Computer", "Save")) return;
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
   // A file on disk: just the part the clip plays, read in (its gain line counts from the file's start).
