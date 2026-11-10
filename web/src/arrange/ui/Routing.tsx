@@ -9,7 +9,7 @@ import { Select } from "../../ui/kit";
 import type { Track } from "../model";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
-import { inputPair, interfacePairs, pairInput, pairName } from "../inputs";
+import { MIC, deviceInput, interfacePairs, pairInput, pairName } from "../inputs";
 
 const lbl = "text-text3 text-micro font-medium w-5 flex-none";
 
@@ -20,7 +20,7 @@ export function TrackIO({ t }: { t: Track }) {
   const route = routes.get(t.id);
   const others = model.allTracks().filter((x) => x.id !== t.id);
   const pairs = interfacePairs(bridge.hardware);
-  const from = t.input && (others.some((x) => x.id === t.input) || inputPair(t.input) !== null) ? t.input : "";
+  const from = t.input && (others.some((x) => x.id === t.input) || deviceInput(t.input)) ? t.input : "";
   const warn = route?.problem === "loop"
     ? `${model.track(route.wanted)?.name ?? "That track"} would make a loop, so ${t.name} plays to the Main track.`
     : route?.problem === "missing" ? "The track it played into was deleted, so it plays to the Main track." : "";
@@ -30,7 +30,7 @@ export function TrackIO({ t }: { t: Track }) {
         <span className={lbl}>In</span>
         <Select small lazy className="flex-1" data-audio-from={t.id} label={`Input for ${t.name}`} value={from} isDisabled={!canEdit() || rec.on}
           onChange={(v) => act.audioFrom(t.id, v || null)}
-          options={[{ id: "", label: "Mic" }, ...others.map((x) => ({ id: x.id, label: x.name })),
+          options={[{ id: "", label: "None" }, { id: MIC, label: "Mic" }, ...others.map((x) => ({ id: x.id, label: x.name })),
             ...pairs.map((p) => ({ id: pairInput(p), label: pairName(p) }))]} />
       </div>}
       <div className="flex items-center gap-1" data-info={warn || undefined}>

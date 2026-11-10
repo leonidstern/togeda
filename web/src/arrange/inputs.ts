@@ -1,5 +1,7 @@
-// A track's Input (Pro Tools' word): what a take on it records. The
-// microphone (null: the browser's input), another track's output (its id),
+// A track's Input (Pro Tools' word): what a take on it records. None
+// (null, the default: Leo 2026-11-10, "input should be none by default, not
+// microphone"), the microphone ("mic": the browser's input), another
+// track's output (its id),
 // or, in the Togeda app with an audio interface, one of the interface's
 // input pairs ("hw:0" is In 1-2; Leo 2026-11-10, recording rec 1). Interface
 // inputs record in Playback Engine: Native, where the app plays and records
@@ -7,6 +9,10 @@
 import type { HardwareStatus } from "./bridge/messages";
 
 const PREFIX = "hw:";
+/** The Input that records the browser's microphone. */
+export const MIC = "mic";
+/** An Input that isn't a track: the microphone or an interface pair. */
+export const deviceInput = (input: string | null | undefined) => input === MIC || inputPair(input) !== null;
 
 /** The interface input pair an Input names (0 is In 1-2), or null. */
 export function inputPair(input: string | null | undefined): number | null {

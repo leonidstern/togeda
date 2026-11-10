@@ -168,6 +168,8 @@ await page.keyboard.press("Escape");
 const view = (v) => page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, v);
 const take = await page.evaluate((synth) => { const m = __arrange.model, id = m.addTrack("Synth Take", undefined, synth); m.doc.commit(); return id; }, synth);
 await view("session");
+ok("a new track's Input is None (Leo 2026-11-10)", await page.evaluate((id) => __arrange.model.track(id).input === null
+  && document.querySelector(`[data-audio-from="${id}"]`)?.textContent.includes("None"), take));
 await page.click(`[data-audio-from="${take}"]`);
 // The interface's input pairs are offered too (recs 1 and 2): In 1-2 to In 7-8 on the test gear.
 const pairs = await page.evaluate(() => [...document.querySelectorAll("[role=option]")].map((o) => o.textContent.trim()).filter((t) => /^In \d+-\d+$/.test(t)));
@@ -269,6 +271,8 @@ await page.click("#record");
 ok("in Browser, In 1-2 asks for Playback Engine: Native", await until(() => /In 1-2 records in Playback Engine: Native/.test(document.body.textContent))
   && !(await page.evaluate(() => __arrange.rec.on)));
 await page.evaluate((id) => __arrange.act.audioFrom(id, null), take);
+await page.click("#record");
+ok("with Input None, Record asks for an Input", await until(() => /has no Input/.test(document.body.textContent)) && !(await page.evaluate(() => __arrange.rec.on)));
 
 // Commit Track prints the synth (no clips) over the project's length, in
 // real time: the project is cut to its first 4 bars first, to keep it short.

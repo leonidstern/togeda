@@ -37,7 +37,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
-import { inputPair, interfacePairs, pairInput, pairName } from "./inputs";
+import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
@@ -2300,7 +2300,7 @@ async function warnAboutDevices(r: ScratchRecorder) {
     toast("Your microphone and speakers are different devices, so long takes can drift. An audio interface for both avoids it.");
   }
 }
-/** The track a take on `trackId` records from (Audio From), or null for the microphone. */
+/** The track a take on `trackId` records from (its Input), or null: the microphone, an interface pair or None. */
 function recordSource(trackId: string): string | null {
   const t = model.tracks().find((x) => x.id === trackId);
   const from = t?.input ?? null;
@@ -2457,19 +2457,24 @@ async function calibrateLatency() {
 }
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
-  // Nothing armed: the selected track if it has no audio yet, else a new
-  // track, so a take never replaces what another track plays (B8).
+  // Nothing armed: the selected track if it has no audio yet, so a take never
+  // replaces what another track plays (B8). A track's Input is None until
+  // picked (Leo 2026-11-10), so a new track would record nothing.
   const empty = (id: string | null) => id && holdsClips(model.track(id)) && !model.clips().some((c) => c.span.t === id);
-  const track = (st.armed && model.track(st.armed) ? st.armed : null)
-    ?? (empty(st.selectedTrack) ? st.selectedTrack : null)
-    ?? model.addTrack(`Audio ${model.tracks().length + 1}`);
+  const track = (st.armed && model.track(st.armed) ? st.armed : null) ?? (empty(st.selectedTrack) ? st.selectedTrack : null);
+  if (!track) { toast("Pick a track's Input, then click its red dot (Record Enable) to record on it."); return; }
+  const input = model.track(track)?.input ?? null;
+  const from = recordSource(track), pair = inputPair(input);
+  if (!input || (input !== MIC && pair === null && from === null)) {
+    toast(`${model.track(track)?.name ?? "This track"} has no Input. Pick one in its right-click menu › Input, or on its strip in Session View.`);
+    return;
+  }
   setArmed(track);
-  reveal(track, null); // a new take's track may be below the view
-  const from = recordSource(track), pair = inputPair(model.track(track)?.input);
+  reveal(track, null);
   // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
   if (engine.nativeOn) {
     const src = from === null ? undefined : engine.trackIndexOf(from);
-    if (pair === null && src === undefined) { toast("In Native, a take records from the interface (the track's Input: In 1-2…) or another track."); return; }
+    if (pair === null && src === undefined) { toast("The microphone records in Playback Engine: Browser. In Native, pick your interface's In 1-2… or another track as the Input."); return; }
     try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
   } else if (pair !== null) {
     toast(`${pairName(pair)} records in Playback Engine: Native (Audio menu), where takes from the interface land exactly.`);
@@ -6237,7 +6242,8 @@ function ioMenu(id: string): MenuEntry[] {
         disabled: !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
     ] },
     ...(RECORDING && t.kind === "audio" ? [{ id: "audio-from", label: "Input", items: [
-      { id: "from-mic", label: "Microphone", checked: !t.input, edit: true, disabled: rec.on, run: () => ctx.act.audioFrom(id, null) },
+      { id: "from-none", label: "None", checked: !t.input, edit: true, disabled: rec.on, run: () => ctx.act.audioFrom(id, null) },
+      { id: "from-mic", label: "Microphone", checked: t.input === MIC, edit: true, disabled: rec.on, run: () => ctx.act.audioFrom(id, MIC) },
       "-" as const,
       ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id, edit: true,
         disabled: rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
