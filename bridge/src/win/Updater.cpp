@@ -19,6 +19,8 @@ constexpr size_t kMaxFeed = 64 * 1024, kMaxExe = 200 * 1024 * 1024;
 
 void log(const std::string& s) { OutputDebugStringW(toWide("Togeda update: " + s + "\n").c_str()); }
 
+}  // namespace
+
 // HTTPS GET through WinHTTP (the system's TLS and proxy settings).
 bool httpGet(const std::string& url, std::vector<uint8_t>& out, size_t max) {
     const std::wstring w = toWide(url);
@@ -64,6 +66,8 @@ bool httpGet(const std::string& url, std::vector<uint8_t>& out, size_t max) {
     if (s) WinHttpCloseHandle(s);
     return ok;
 }
+
+namespace {
 
 fs::path ownPath() {
     std::wstring buf(MAX_PATH, L'\0');

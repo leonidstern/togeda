@@ -506,6 +506,18 @@ follow, add one line here in the same PR.
   writes `hangs.log` in Bridge's data folder (`bridge/src/mac/AppBasics.mm`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
+- Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
+  no code signing and no ASIO, ever unless he asks ("dont want sign any";
+  picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the
+  page's own menu row is the title bar with minimize, maximize and close
+  (2a, `web/src/winBar.ts`), Close quits unless a browser uses Togeda's
+  plug-ins, then the app stays next to the clock (3a), one Togeda.exe that
+  installs itself into %LOCALAPPDATA%\Programs\Togeda with the web build
+  inside (8a), projects in Music\Togeda unless OneDrive syncs it, else
+  C:\Users\<you>\Togeda (10a), Windows 10 22H2 and 11 x64 (11a). Later:
+  W2 Native on WASAPI, shared by default with a Low Latency (Exclusive)
+  switch the person picks, one helper process per plug-in (6a, 7a), W3 gear
+  with its own device apart from the output (5b).
 - Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page):
   Hardware Insert (Pro Tools' H/W Insert: Output/Input pairs, Send, Return,
   Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and

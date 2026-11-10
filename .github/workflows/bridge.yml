@@ -37,6 +37,11 @@ on:
   pull_request:
     paths: ["bridge/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Build and check only the Windows app (no macOS build)
+        type: boolean
+        default: false
 
 concurrency:
   group: bridge-${{ github.ref }}
@@ -52,6 +57,7 @@ jobs:
       - run: cmake --build build
       - run: build/update-test
       - run: build/panel-test
+      - run: build/web-pack-test
       - run: build/app-server-test
       - run: build/remote-host-test
       - run: build/native-engine-test
@@ -88,7 +94,7 @@ jobs:
 
   windows:
     if: github.event_name != 'pull_request'
-    needs: key
+    needs: [key, web]
     runs-on: windows-2022
     defaults:
       run:
@@ -97,10 +103,16 @@ jobs:
       CMAKE_GENERATOR: Visual Studio 17 2022
     steps:
       - uses: actions/checkout@v4
-      - name: Build (x64, Windows 10 1903 and later)
+      - uses: actions/download-artifact@v4
+        with:
+          name: togeda-web
+          path: web/dist
+      - name: Build (x64, Windows 10 22H2 and 11, with the Togeda window's web build inside)
         run: >-
           cmake -S bridge -B build -A x64 -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
+          "-DDAW_BRIDGE_WEB_DIR=$(cygpath -m "$PWD/web/dist")"
           && cmake --build build --config Release
+      - run: build/Release/web-pack-test.exe
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: End-to-end with the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/Release/daw-bridge-headless.exe vst3,clap,test
@@ -119,6 +131,16 @@ jobs:
           done
           ls -l shots
           test "$(ls shots/*.bmp | wc -l)" -eq $(echo $states | wc -w)
+      - name: The Togeda window (WebView2), with its own data and ports
+        run: |
+          export DAW_BRIDGE_DATA="$(cygpath -w "$RUNNER_TEMP/togeda-data")" DAW_BRIDGE_SONGS="$(cygpath -w "$RUNNER_TEMP/songs")"
+          export DAW_BRIDGE_PORT=47900 DAW_APP_PORT=47901 DAW_BRIDGE_STUDIO_SHOT_WAIT=20
+          export DAW_BRIDGE_STUDIO_SHOT="$(cygpath -w "$PWD/shots/togeda-window-windows.png")"
+          timeout 90 "build/Release/Togeda.exe" || true
+          ls -l shots
+          cat shots/togeda-window-windows.png.json
+          test -s shots/togeda-window-windows.png
+          grep -q '"isolated":true' shots/togeda-window-windows.png.json
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-windows-screens
@@ -179,7 +201,7 @@ jobs:
           retention-days: 7
 
   macos:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.windows_only
     needs: [key, web]
     runs-on: macos-15
     env:

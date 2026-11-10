@@ -158,6 +158,8 @@ add_library(daw_bridge_core STATIC
   src/core/Scan.cpp
   src/core/Panel.cpp
   src/core/Update.cpp
+  src/core/WebPack.cpp
+  src/core/WebUpdate.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json monocypher)
@@ -184,6 +186,8 @@ add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
 add_executable(panel-test tests/panel-test.cpp)
 target_link_libraries(panel-test PRIVATE daw_bridge_core)
+add_executable(web-pack-test tests/web-pack-test.cpp)
+target_link_libraries(web-pack-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
   add_executable(remote-host-test tests/remote-host-test.cpp)
   target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
@@ -305,8 +309,38 @@ elseif(WIN32)
   target_sources(daw-bridge-headless PRIVATE ${WIN_SOURCES})
   target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
 
-  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES})
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi)
+  # The Togeda window (src/win/Studio.h) on WebView2: Microsoft's SDK (BSD-3),
+  # its loader linked in, so Togeda.exe stays one file.
+  FetchContent_Declare(webview2
+    URL https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40
+    URL_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74
+    DOWNLOAD_NAME webview2.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  FetchContent_MakeAvailable(webview2)
+  # The web build (web/dist) inside Togeda.exe as one resource (src/core/WebPack.h,
+  # tools/pack-web.py). Without it the app is the plug-in host alone, as before;
+  # a local build can also point DAW_BRIDGE_WEB_DIR at web/dist when it runs.
+  set(DAW_BRIDGE_WEB_DIR "" CACHE PATH "Togeda's web build (web/dist), packed into Togeda.exe")
+  set(WEB_PACK_SOURCES)
+  if(DAW_BRIDGE_WEB_DIR)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    file(GLOB_RECURSE web_files CONFIGURE_DEPENDS "${DAW_BRIDGE_WEB_DIR}/*")
+    set(web_pack "${CMAKE_BINARY_DIR}/web.pack")
+    add_custom_command(OUTPUT "${web_pack}"
+      COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web.py" "${DAW_BRIDGE_WEB_DIR}" "${web_pack}"
+      DEPENDS ${web_files} "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack-web.py"
+      COMMENT "Packing the web build into Togeda.exe")
+    file(TO_NATIVE_PATH "${web_pack}" web_pack_native)
+    string(REPLACE "\\" "\\\\" web_pack_native "${web_pack_native}")
+    file(WRITE "${CMAKE_BINARY_DIR}/web-pack.rc" "2 RCDATA \"${web_pack_native}\"\n")
+    set_source_files_properties("${CMAKE_BINARY_DIR}/web-pack.rc" PROPERTIES OBJECT_DEPENDS "${web_pack}")
+    set(WEB_PACK_SOURCES "${CMAKE_BINARY_DIR}/web-pack.rc" "${web_pack}")
+  endif()
+
+  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Studio.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES} ${WEB_PACK_SOURCES})
+  target_include_directories(TogedaBridge PRIVATE src/win "${webview2_SOURCE_DIR}/build/native/include")
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi shlwapi propsys version
+    "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib")
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)

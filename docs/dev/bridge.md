@@ -205,6 +205,66 @@ cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_D
 cmake --build build --target DawBridge && open build/Togeda.app
 ```
 
+## The Togeda window (Windows)
+
+Leo 2026-11-10, "go recs" on the Windows spec (W1: recs 1a, 2a, 3a, 8a,
+10a, 11a; 9c unsigned). Togeda in a WebView2 window (`src/win/Studio.cpp`),
+the Mac window's twin:
+
+- **Page.** The web build (web/dist) is packed by `tools/pack-web.py` into
+  one file (`core/WebPack.h`: "TGWP1\0", then u32 path length, path, u64
+  size, bytes) that CMake puts in Togeda.exe as RCDATA 2 when
+  `-DDAW_BRIDGE_WEB_DIR` is set. First start unpacks it into
+  `<data>/Web/app-<build>/`; `core/WebUpdate.h` downloads newer builds from
+  studio.togeda.app (app-files.json, SHA-256 each) as `mac/WebUpdate.mm`
+  does. AppServer (`core/AppServer.cpp`, Winsock and POSIX) serves it on
+  127.0.0.1:47801. `DAW_BRIDGE_WEB_DIR` at run time serves a local web/dist.
+- **WebView2.** The SDK nupkg (BSD-3) comes through FetchContent and its
+  loader is linked statically, so Togeda.exe stays one file; the runtime
+  ships with Windows 10 and 11. The working copy (IndexedDB, OPFS) is in
+  `%LOCALAPPDATA%\Togeda Bridge\WebView2`. Timers aren't throttled hidden or
+  covered (browser arguments), DevTools only in local builds or with the
+  `TogedaInspector` registry value, no browser keys, the right-click menu cut
+  to text editing, other sites open in the browser, downloads through the
+  save dialog (Bounced Files first), the page's process restarts on the same
+  project (`togeda.recovered`).
+- **Frame (rec 2a).** No title bar (`WM_NCCALCSIZE`), the DWM shadow kept, a
+  4 px band above the page resizes the top edge. The page draws the menu
+  row (`web/src/winBar.ts`, html class `in-win`): the Mac menu bar's menus
+  (`browserMenus(true)` in main.tsx, with Open, Open Recent, Close, Full
+  Screen and the Window menu), the project's name and the caption buttons;
+  `app-region: drag` makes its empty space the title bar
+  (`IsNonClientRegionSupportEnabled`). Per-monitor DPI v2 for this window
+  only; plug-in editors stay system aware.
+- **Close (rec 3a).** ✕, Alt+F4 and File › Close Window ask the app
+  (`Host::closeAsked`): with a browser paired and connected the window closes
+  and the app stays in the notification area (one balloon), otherwise it
+  quits. File › Exit and the tray's Exit always quit. Both ask first when
+  the page says playback or an export would stop (`busy`), then wait for the
+  page's flush (3 s at most). The tray icon shows only while a browser uses
+  plug-ins, the window is closed, or the `ShowInNotificationArea` registry
+  value is set.
+- **Sign-in.** Google refuses embedded web views, so `signIn` opens the
+  default browser; Supabase sends it back to `togeda://auth?…`, which starts
+  Togeda.exe; a second start forwards its arguments to the running one with
+  `WM_COPYDATA` and the window gets the address (`signInReturned`).
+- **Install (rec 8a).** A CI build started outside
+  `%LOCALAPPDATA%\Programs\Togeda` copies itself there and starts the copy
+  (local builds and `--portable` don't). Every start registers `.togeda`,
+  `.dawproject` (only when nothing else has it) and `togeda://` for this
+  user; the installed copy also adds the Start menu shortcut and the
+  uninstall entry (`--uninstall`: keys, shortcut and program folder go;
+  projects, settings and the working copy stay). The updater (`Updater.cpp`)
+  still swaps the .exe in place.
+- **Projects (rec 10a).** `Music\Togeda`, or `%USERPROFILE%\Togeda` when
+  Music is under OneDrive, or the `ProjectsFolder` registry value. Recent
+  projects are `<data>/recent.json` (File › Open Recent) and Windows' own
+  recent list for the Jump List, with a New Project task (`--new-project`).
+- **Reliability.** A watchdog thread writes `hangs.log` when the main thread
+  doesn't answer for 4 s; the window's place is kept per screen setup.
+- **Not yet (W2, W3).** Native (WASAPI), plug-ins in their own process and
+  outboard gear.
+
 ## The native engine (Mac)
 
 The Togeda window's Playback Engine switch (Audio menu: Browser, Native; Leo
@@ -491,8 +551,8 @@ cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
 cmake --build build
 
-# Windows app, x64
-cmake -S bridge -B build -A x64 && cmake --build build --config Release
+# Windows app, x64, with the Togeda window's web build inside
+cmake -S bridge -B build -A x64 "-DDAW_BRIDGE_WEB_DIR=C:/path/to/web/dist" && cmake --build build --config Release
 ```
 
 `-DDAW_BRIDGE_VST3=OFF` and `-DDAW_BRIDGE_CLAP=OFF` skip the VST3 SDK and
@@ -508,7 +568,9 @@ paths.
 
 The `Bridge` workflow runs only when `bridge/` changes. Pull requests get the
 Linux job (end-to-end test with the VST3 SDK's sample delay and our test
-CLAP). On `main` the macOS and Windows jobs also run, and the publish job:
+CLAP). On `main` the macOS and Windows jobs also run, and the publish job.
+A manual run with **windows_only** builds and checks just the Windows app
+(its window's screenshot is in the `Togeda-windows-screens` artifact):
 
 - **Mac:** signed with Developer ID, notarized and stapled when the secrets
   `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and

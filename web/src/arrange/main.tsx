@@ -105,7 +105,8 @@ import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
-import { setBusy, setMenus, type AppMenu, type AppMenuItem } from "../app";
+import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
 
@@ -7438,7 +7439,8 @@ const menuBar = (() => {
         act("file:new-album", "New Album…", () => void lifted.newAlbum?.(), { enabled: !!lifted.newAlbum && !REVIEW }),
         "-",
         cmdItem("project-settings"),
-        ...(inApp ? [act("file:show-in-finder", "Show in Finder", () => showSongInFinder(project), { enabled: songFolderShown(project) })] : []),
+        ...(inApp ? [act("file:show-in-finder", inWinApp ? "Show in File Explorer" : "Show in Finder", () => showSongInFinder(project), { enabled: songFolderShown(project) })] : []),
+        ...(inWinApp ? ["-" as const, act("file:exit", "Exit", win.quit)] : []),
       ] },
       { title: "Edit", items: [
         { native: "undo", label: undo.next() ? `Undo ${undo.next()}` : "Undo", enabled: undo.canUndo() },
@@ -7549,6 +7551,7 @@ const menuBar = (() => {
         { native: "guide" }, "-",
         cmdItem("shortcuts"), cmdItem("info-help"), "-",
         act("help:feedback", "Send Feedback…", () => document.getElementById("send-feedback")?.click(), { enabled: !!document.getElementById("send-feedback") }),
+        ...(inWinApp ? ["-" as const, act("help:updates", "Check for Updates…", checkForUpdates)] : []),
       ] },
     ].map((m) => ({ title: m.title, items: m.items.filter((x): x is AppMenuItem => !!x) }));
   };
@@ -7565,14 +7568,46 @@ if (inApp) {
   setInterval(later, 1000);
   send();
 }
-/** The menu bar as the toolbar's More menu, in a browser: each menu a submenu; the Mac-only items (Open Recent, Window) left out. */
-function browserMenus(): MenuEntry[] {
+// Windows: the menus are the window's own row (../winBar.ts), built as each one opens.
+if (inWinApp) {
+  mountWinBar({
+    menus: () => browserMenus(true),
+    open: (x, y, items, keyboard) => openMenu(x, y, items, keyboard, "Menu"),
+    isOpen: () => !!st.menu,
+    close: closeMenu,
+    newProject: () => menuBar.runs().get("file:new")?.(),
+  });
+}
+/** The Windows window's own items (./winBar.ts): Open, Open Recent, Close, Full Screen and the Window menu. */
+function winNative(i: Extract<AppMenuItem, { native: string }>): MenuEntry[] | null {
+  const ws = windowState();
+  switch (i.native) {
+    case "open": return [{ id: "win:open", label: "Open…", keys: "Ctrl+O", run: win.openDialog }];
+    case "openRecent": {
+      const list = recentProjects();
+      return [{ id: "win:recent", label: "Open Recent", items: list.length
+        ? list.map((p, n) => ({ id: `win:recent:${n}`, label: p.split(/[\\/]/).pop()!.replace(/\.(togeda|dawproject)$/i, ""), hint: p.split(/[\\/]/).slice(-2, -1)[0], run: () => win.openRecent(p) }))
+        : [{ id: "win:recent:none", label: "No Recent Projects", run: () => {}, disabled: true }] }];
+    }
+    case "close": return [{ id: "win:close", label: "Close Window", keys: "Alt+F4", run: win.close }];
+    case "fullScreen": return [{ id: "win:full", label: ws.fullScreen ? "Exit Full Screen" : "Full Screen", keys: "F11", run: win.fullScreen }];
+    case "minimize": return [{ id: "win:min", label: "Minimize", run: win.minimize }];
+    case "zoom": return [{ id: "win:max", label: ws.maximized ? "Restore" : "Maximize", run: win.maximize }];
+    case "guide": return [{ id: "guide", label: "Togeda Guide", run: () => openOutside("https://togeda.app/docs") }];
+    case "togeda": case "inFront": case "bringAll": return [];
+    default: return null;
+  }
+}
+/** The menu bar as the toolbar's More menu, in a browser: each menu a submenu; the Mac-only items (Open Recent, Window) left out. On Windows, the window's menu row (`win`). */
+function browserMenus(inWin = false): MenuEntry[] {
   const menus = menuBar.build(), runs = menuBar.runs();
   const MAC_EDIT: Partial<Record<string, string>> = { undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "select-all" };
   const tidy = (list: MenuEntry[]) => list.filter((e, i, a) => e !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"));
   const conv = (items: AppMenuItem[]): MenuEntry[] => tidy(items.flatMap((i): MenuEntry[] => {
     if (i === "-") return ["-"];
     if ("native" in i) {
+      const own = inWin ? winNative(i) : null;
+      if (own) return own;
       if (i.native === "guide") return [{ id: "guide", label: "Togeda Guide", run: () => { window.open("https://togeda.app/docs", "_blank", "noopener"); } }];
       const id = MAC_EDIT[i.native], c = id ? commands.find((x) => x.id === id) : undefined;
       if (!id || !c) return [];
@@ -7580,9 +7615,11 @@ function browserMenus(): MenuEntry[] {
         disabled: i.enabled === false || !canRun(c), run: () => menuBar.runCommand(id) }];
     }
     if ("items" in i) return [{ id: i.id, label: i.label, items: conv(i.items) }];
-    return [{ id: i.id, label: i.label, keys: i.keys, checked: i.checked, disabled: i.enabled === false, run: runs.get(i.id) ?? (() => menuBar.runCommand(i.id)) }];
+    // A Cmd chord the Mac's menu runs (New Project): its key written out.
+    const keys = i.keys ?? (i.key ? keyLabel([...i.key.m.map((x) => ({ cmd: "Mod", shift: "Shift", alt: "Alt", ctrl: "Ctl" })[x]), i.key.k.toUpperCase()].join("+")) : undefined);
+    return [{ id: i.id, label: i.label, keys, checked: i.checked, disabled: i.enabled === false, run: runs.get(i.id) ?? (() => menuBar.runCommand(i.id)) }];
   }));
-  return menus.filter((m) => m.title !== "Window").map((m) => ({ id: `menu-${m.title.toLowerCase()}`, label: m.title, items: conv(m.items) }));
+  return menus.filter((m) => inWin || m.title !== "Window").map((m) => ({ id: `menu-${m.title.toLowerCase()}`, label: m.title, items: conv(m.items) }));
 }
 
 (window as unknown as { __arrange: unknown }).__arrange = {
