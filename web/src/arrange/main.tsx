@@ -15,7 +15,7 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, ApiError, devUser as savedDevUser, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
+import { api, ApiError, devUser as savedDevUser, knownUserId, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
@@ -69,7 +69,8 @@ import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
-import { showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
 import { bringIn, type PeerOwners } from "./songMerge";
@@ -96,9 +97,9 @@ import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHi
 import { MidiControl } from "./midi/control";
 import { fmtTime, REVIEW, reviewTitle } from "../review/data";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
-import { createdReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
+import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
-import type { ReviewSender } from "../ShareDialog";
+import type { CopyOnline, ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
@@ -921,6 +922,7 @@ const ctx: Ctx = {
     sendReview: (o) => sendReview(o),
     reviewCover: (id) => reviewCover(id),
     shareCard: () => void sendCard(),
+    get copyOnline() { return copyOnline; },
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { newTrack(); },
     loadDemo,
@@ -1890,11 +1892,20 @@ function openMedia() {
   for (const h of previewWanted) if (!items.has(h)) items.set(h, { hash: h, distance: 0, visible: false });
   if (pendingPreview && !items.has(pendingPreview.hash)) items.set(pendingPreview.hash, { hash: pendingPreview.hash, distance: 0, visible: false });
   media.open([...items.values()]);
+  // Files clips made here play that the shared song doesn't have yet go up from here (cloud upload pick 4).
+  const fresh = [...model.clips(), ...sessionData.clips()].filter((c) => c.blob && !offeredFiles.has(c.blob));
+  if (fresh.length) {
+    const own = new Set(sync.ownPeers());
+    for (const c of fresh) offeredFiles.add(c.blob as string);
+    void pipe.offerLocal(fresh.filter((c) => own.has(String(model.clipMap.getLastEditor(c.id)))).map((c) => c.blob as string));
+  }
   neededAudio = new Set(items.keys());
   if (engine.prune(media, neededAudio)) invalidate(); // out of memory: free what deleted clips used, at once
 }
 // Files the project uses; the rest is freed after a while (engine.ts prune, N6).
 let neededAudio = new Set<string>();
+/** Files openMedia already looked at for pipe.offerLocal. */
+let offeredFiles = new Set<string>();
 
 // Once in: remember this project, so studio.togeda.app opens it next time
 // (../home/main.tsx), and fill a first project's demo song (?demo=1, from
@@ -7793,6 +7804,27 @@ startSongFolder(bridge, () => {
 // project's sync, media, comments, picture and this browser's view of it
 // are made again. Back and Forward step between projects the same way.
 
+// Share on a song that's only here (Leo 2026-11-09, cloud upload picks 3, 4):
+// a clean copy goes online and opens; this song stays here, "(before sharing)".
+const copyOnline: CopyOnline = {
+  plan: () => sharePlan(project, sync.doc, async (h) => (await pipe.meta(h).catch(() => null))?.size ?? null),
+  share: async (keep) => {
+    // Someone on the waitlist can't put songs online: no copy is made for nothing.
+    const me = await api("/v1/me", { schema: meReply }).catch((e: unknown) => (e instanceof ApiError ? null : undefined));
+    if (me === null || me?.allowed === false) throw new Error("waitlist");
+    const myId = me?.id ?? knownUserId();
+    if (!myId) throw new Error("not signed in");
+    const r = await shareCleanCopy({
+      project, song: sync.doc, comments: collab?.commentsDoc() ?? null, keep, me: myId,
+      nameOf: (id) => { const n = collab?.nameOf(id); return n && n !== "Someone" && n !== "You" ? n : null; },
+      size: async (h) => (await pipe.meta(h).catch(() => null))?.size ?? null,
+      renameFolder: renameSongFolder,
+    });
+    await switchProject(r.id);
+    return r.online;
+  },
+};
+
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
   const load = () => { if (push) location.assign(projectUrl(id)); else location.reload(); };
@@ -7837,6 +7869,7 @@ async function switchProject(id: string, push = true) {
     sessionData = new Session(model, sync.user);
     launcher = new Launcher();
     pipe = newPipe();
+    offeredFiles = new Set();
     media = newMedia();
     autoRec = newAutoRec();
     autoEdit = newAutoEdit();

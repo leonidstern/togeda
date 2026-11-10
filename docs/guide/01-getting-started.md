@@ -307,8 +307,10 @@ To put a project online:
 2. Choose **Put Online and Share**. If you aren't signed in, Apple's sign-in
    sheet asks for your Google account.
 
-The project goes online with its history, comments, versions and audio.
-From then on, every change goes online.
+A clean copy goes online: the project as it is now, its comments, and only
+the audio it plays. The project with its whole history stays on your Mac.
+Tick **Include history** to send every version too. From then on, every
+change goes online. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
 
 - With no internet, the project goes online once there is a connection.
   Then **Share** opens.

@@ -58,10 +58,12 @@ import { leaveVoice } from "./ui/VoiceNote";
 
 /** dl and e make a range; "song" is a comment on the whole song. */
 export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
-export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; deleted: unknown };
+/** Who wrote a clean copy's comment, when it wasn't the sharer (cleanCopy.ts). */
+export type Orig = { id: string; name: string | null };
+export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; orig?: Orig; deleted: unknown };
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
-  editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null;
+  editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null; orig?: Orig;
   /** Comment or reply id to the people who liked it. */
   likes: Record<string, string[]>;
   /** A reviewer's comment (or one on a reviewer's page): which review, by its number. */

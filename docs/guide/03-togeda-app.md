@@ -63,9 +63,18 @@ Everything works as on studio.togeda.app, and more:
 - **New projects stay on your Mac until you share them.** A new project says
   **Only on this computer** under its name and in Projects. Nothing about
   it goes to Togeda, not its audio, comments or versions, until you choose
-  **Share › Put Online and Share**. Then it works like every shared
-  project, and every change goes online. Until then, its folder in
-  ~/Music/Togeda is its copy on disk.
+  **Share › Put Online and Share**. Until then, its folder in
+  ~/Music/Togeda is its copy on disk. Voice notes on its comments stay on
+  this Mac too, and go up with the project.
+- **Sharing sends a clean copy.** **Put Online and Share** sends the project
+  as it is now: tracks, clips, plug-in settings, notes and comments, and
+  only the audio it plays. The window says how much goes. Audio nothing
+  plays stays here, and **Choose Files…** ticks any of it back in. Your
+  project keeps its whole history on your Mac, as **(project name) (before
+  sharing)**, and the online copy opens. Want every version online too?
+  Tick **Include history**. From then on every change goes online.
+
+  ![The Share window for a project that's only on this Mac](images/share-put-online.png)
 - **Updates in the background.** When a new version is ready, the bar under
   the toolbar says **New version is ready**. **Restart** saves everything
   and opens Togeda again.

@@ -18,7 +18,8 @@ import type { TeamReview } from "./arrange/collab";
 import { api, ApiError, signedIn, signInWithGoogle, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
-import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import { Avatar, Checkbox, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import type { SharePlan } from "./arrange/shareCopy";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
 import { isLocalProject, localProjectRefused, localProjects, putOnline } from "./localProjects";
@@ -130,8 +131,17 @@ export function Msg({ m }: { m: { text: string; err: boolean } | null }) {
 /** Last reply per project, so the sheet opens at once and refreshes behind. */
 const seen = new Map<string, ProjectInfo>();
 
-export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, review, card }: {
+/** Put Online's clean copy, from the open song (../arrange/shareCopy.ts). */
+export type CopyOnline = {
+  plan: () => Promise<SharePlan>;
+  /** Puts the clean copy online and opens it; false while there's no network (it goes up by itself). */
+  share: (keep: string[]) => Promise<boolean>;
+};
+
+export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, review, card, copyOnline }: {
   project: string; isOpen: boolean; onOpenChange: (open: boolean) => void; onChange?: () => void;
+  /** A song that's only here: Put Online makes a clean copy unless Include History is ticked. */
+  copyOnline?: CopyOnline;
   /** Draws and keeps the link's preview card (../shareCard.ts), when the song changed since the last one. */
   card?: () => void;
   /** Info the page already has (the arranger loads it on start). */
@@ -168,7 +178,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   const backToAlbum = forAlbum && (() => { const id = forAlbum.id; setOpen(false); review!.openAlbum(id); });
   return (
     <Sheet isOpen={isOpen} onOpenChange={setOpen} label="Share" className="w-[min(480px,calc(100vw-32px))]">
-      {local && <PutOnline project={project} close={() => setOpen(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />}
+      {local && <PutOnline project={project} copy={copyOnline} close={() => setOpen(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />}
       {!local && !info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
@@ -205,9 +215,20 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 
 // ---------- Put online (Leo 2026-11-08: "online only after sharing") ----------
 
-function PutOnline({ project, close, done }: { project: string; close: () => void; done: () => void }) {
+const mbText = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+/** ", 840 MB" when the sizes are known (this Mac has the files). */
+const sizeText = (bytes: number) => (bytes ? `, ${mbText(bytes)}` : "");
+const filesText = (n: number) => `${n} audio file${n === 1 ? "" : "s"}`;
+
+function PutOnline({ project, copy, close, done }: { project: string; copy?: CopyOnline; close: () => void; done: () => void }) {
   const [state, setState] = useState<"ask" | "going" | "offline" | "refused" | "signin">("ask");
+  const [plan, setPlan] = useState<SharePlan | null>(null);
+  const [history, setHistory] = useState(false);
+  const [keep, setKeep] = useState<Set<string>>(new Set());
+  const [choosing, setChoosing] = useState(false);
   const name = localProjects().find((p) => p.id === project)?.name ?? "This project";
+  useEffect(() => { void copy?.plan().then(setPlan).catch(() => {}); }, [copy, project]);
+  const clean = !!copy && !history;
   // No account needed until here (Leo 2026-11-08, "login only on share"): Share signs in first.
   const go = async () => {
     setState("going");
@@ -215,23 +236,58 @@ function PutOnline({ project, close, done }: { project: string; close: () => voi
       const err = await signInWithGoogle(true);
       if (err || !(await signedIn())) { setState(err ? "signin" : "ask"); return; }
     }
+    if (clean) {
+      // The page opens the copy; an offline copy goes up by itself later.
+      try { if (!(await copy.share([...keep]))) setState("offline"); } catch { setState("refused"); }
+      return;
+    }
     if (await putOnline(project)) { done(); return; }
     setState(localProjectRefused(project) ? "refused" : "offline");
   };
+  const sentBytes = (plan?.used.reduce((n, f) => n + f.size, 0) ?? 0) + (plan?.unused.filter((f) => keep.has(f.hash)).reduce((n, f) => n + f.size, 0) ?? 0);
+  const leftOut = plan ? plan.unused.filter((f) => !keep.has(f.hash)) : [];
   return (
     <div className={sheetBody}>
       <h2 className={sheetH2}>Share “{name}”</h2>
       <p className={muted} data-put-online-text>
         {state === "offline"
-          ? "There's no connection now. The project goes online by itself when there is, and sharing opens then."
+          ? (clean
+            ? "There's no connection now. The copy goes online by itself when there is, and sharing opens then."
+            : "There's no connection now. The project goes online by itself when there is, and sharing opens then.")
           : state === "refused"
           ? (localProjectRefused(project) === "waitlist"
             ? "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it."
-            : `Togeda didn't take the project: ${localProjectRefused(project)}.`)
+            : `Togeda didn't take the project${localProjectRefused(project) ? `: ${localProjectRefused(project)}` : ""}.`)
           : state === "signin"
           ? "Sign-in didn't finish. The project stays on this computer; try Share again when you're ready."
+          : clean
+          ? `This project is only on this computer. Sharing puts a copy online: the project as it is now, its comments, and the audio it plays. Its history and versions stay on this computer, in “${name} (before sharing)”. You sign in with Google first if you haven't.`
           : "This project is only on this computer. Sharing puts it online: the project with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too. You sign in with Google first if you haven't."}
       </p>
+      {copy && (state === "ask" || state === "going") && (
+        <div className="flex flex-col items-start gap-2" data-put-online-plan>
+          {clean && plan && <p data-put-online-sends>Sends {filesText(plan.used.length + keep.size)}{sizeText(sentBytes)}.</p>}
+          {clean && plan && leftOut.length > 0 && (
+            <p className="flex items-center gap-2 flex-wrap" data-put-online-unused>
+              <span>Not sent: {leftOut.length} unused file{leftOut.length === 1 ? "" : "s"} in Project Audio{sizeText(leftOut.reduce((n, f) => n + f.size, 0))}.</span>
+              <Push small data-put-online-choose onPress={() => setChoosing(!choosing)}>{choosing ? "Done Choosing" : "Choose Files…"}</Push>
+            </p>
+          )}
+          {clean && plan && choosing && (
+            <div className="flex flex-col gap-1 max-h-[200px] overflow-auto self-stretch border border-line rounded-[2px] px-2 py-1.5" data-put-online-files>
+              {plan.unused.map((f) => (
+                <Checkbox key={f.hash} isSelected={keep.has(f.hash)} data-file={f.hash}
+                  onChange={(on) => setKeep((k) => { const n = new Set(k); if (on) n.add(f.hash); else n.delete(f.hash); return n; })}>
+                  {f.name || "Untitled"}{f.size ? ` · ${mbText(f.size)}` : ""}
+                </Checkbox>
+              ))}
+            </div>
+          )}
+          <Checkbox isSelected={history} onChange={setHistory} data-put-online-history>
+            Include history{plan?.versions ? ` (${plan.versions} version${plan.versions === 1 ? "" : "s"})` : ""}
+          </Checkbox>
+        </div>
+      )}
       <div className="foot flex gap-2 justify-end">
         <Push slot="close" onPress={close}>{state === "offline" ? "Done" : "Cancel"}</Push>
         {(state === "ask" || state === "going") && <Push primary data-put-online isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Putting Online…" : "Put Online and Share"}</Push>}

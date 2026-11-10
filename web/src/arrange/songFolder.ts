@@ -42,6 +42,13 @@ export function songFolderShown(project: string): boolean {
 export function showSongInFinder(project: string): void {
   current?.reveal(project);
 }
+/**
+ * Renames a song's folder now (Put Online's clean copy: the song stays here
+ * as "<Name> (before sharing)" and the copy takes the name and a new folder).
+ */
+export function renameSongFolder(project: string, name: string): Promise<void> {
+  return current?.rename(project, name) ?? Promise.resolve();
+}
 
 /** Base64 of a part of a blob, without building a string a byte at a time. */
 function base64(part: Blob): Promise<string> {
@@ -72,6 +79,16 @@ class SongFolder {
     onAppClose(() => this.flush());
   }
 
+  /** A name given here wins over the page's until the song changes (the page's list catches up later). */
+  private renamed: { project: string; name: string } | null = null;
+  rename(project: string, name: string): Promise<void> {
+    this.renamed = { project, name };
+    return this.run(async () => {
+      await this.bridge.songOpen(project, name);
+      if (this.openFor === project) this.openName = name;
+    });
+  }
+
   reveal(project: string) {
     if (this.openFor === project) this.bridge.songReveal(project);
   }
@@ -98,8 +115,9 @@ class SongFolder {
 
   private tick() {
     if (this.working) return;
-    const s = this.now();
-    if (!s || this.bridge.state !== "ready") { if (this.bridge.state !== "ready") this.openFor = null; return; }
+    const now = this.now();
+    if (!now || this.bridge.state !== "ready") { if (this.bridge.state !== "ready") this.openFor = null; return; }
+    const s = this.renamed?.project === now.project ? { ...now, name: this.renamed.name } : now;
     const t = Date.now();
     if (this.openFor !== s.project || this.openName !== s.name) {
       void this.run(async () => {

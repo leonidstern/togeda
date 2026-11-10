@@ -76,7 +76,7 @@ export function CollabSheets({ project }: { project: string }) {
   if (!c) return null;
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard} copyOnline={act.copyOnline}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
           sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
           clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff,
@@ -376,7 +376,7 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
       <Avatar name={name} color={personColor(name)} size={20} />
       <div className="mb flex-1 min-w-0">
         <div className="mh flex items-baseline gap-1.5">
-          <b className="font-medium">{name}</b><small className={small}>{ago(m.at)}{edited ? " · edited" : ""}</small>
+          <b className="font-medium">{name}</b><small className={small}>{ago(m.at)}{edited ? " · edited" : ""}{m.orig ? ` · Originally by ${m.orig.name ?? "someone else"}` : ""}</small>
           {own && open && !isEditing && <>
             <span className="flex-1" />
             <Button className={linkBtn} data-edit={key} onPress={() => { setText(m.body); c.setEditing(key); }}>Edit</Button>

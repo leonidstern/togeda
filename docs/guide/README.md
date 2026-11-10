@@ -30,7 +30,8 @@ no waiting.
 ## Go online when you share
 
 Choose **Share › Put Online and Share**, sign in with Google, and your
-project is online with all its history. Open it on any computer. Lose the
+project is online as it is now, with the audio it plays. Its whole history
+stays on your Mac unless you send it too. Open it on any computer. Lose the
 connection, and keep working: your changes catch up when you're back.
 
 [On your computer first, online when you share](01-getting-started.md#on-your-computer-first-online-when-you-share)
