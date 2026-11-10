@@ -426,6 +426,18 @@ public:
             clockOn_ = false;
             timeline_ = NAN;
         }
+        else if (live && pos >= start_ + kPreroll && anchor_ + pos < hub_->now() + 2 * hub_->buffer()) {
+            // Live, the page's stream follows its playback, which starts once
+            // the cue is back or a hiccup holds it: a block that comes after
+            // its moment to go out goes on from now instead of into the past
+            // (gear silent, a synth's clock skipped). Read back a block after
+            // it goes out, so the gear's audio is there to read. The pre-roll
+            // never goes to the gear, so it never counts as late.
+            anchor_ = hub_->now() + std::max(4 * hub_->buffer() + 512, pipe() - frames) - pos;
+            if (clockOn_) hub_->clockRan(port(), -1);  // the synth starts again in step
+            clockOn_ = false;
+            timeline_ = NAN;
+        }
         epoch_ = epoch, next_ = pos + frames, pos_ = pos;
         // Wait until what this block hands on has come back from the gear.
         const int64_t need = anchor_ + int64_t(pos) - latency() + frames + delay_.load();

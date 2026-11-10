@@ -7,8 +7,10 @@
 // round trip, and the Audio menu's Hardware Interface shows the open
 // interface; Hardware Instrument goes on a new track with the test synth's
 // MIDI port, and Commit Track prints it (no clips) with its clicks on the
-// beats. With a folder, saves the user guide's hardware-insert.png,
-// hardware-instrument.png and hardware-interface.png.
+// beats; a track with Synth as its Input records it as a take, its clicks
+// on the beats too. With a folder, saves the user guide's
+// hardware-insert.png, hardware-instrument.png, hardware-interface.png and
+// record-gear.png.
 // Local only (CI's smoke job has no bridge).
 // Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
 //        node web/scripts/hardware-e2e.mjs http://localhost:4173/ [screenshot dir]
@@ -90,8 +92,8 @@ if (SHOTS) {  // Track View with the card
 await page.evaluate(() => { __arrange.locate(0); __arrange.play(); });
 await sleep(3000);
 await page.evaluate(() => __arrange.stop());
-const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins").length);
-ok("playback goes through the gear without plug-in dropouts", drops === 0, `${drops} dropout lines`);
+const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins"));
+ok("playback goes through the gear without plug-in dropouts", drops.length === 0, JSON.stringify(drops));
 
 // Audio menu: Hardware Interface.
 await page.click("#audio-toggle");
@@ -132,6 +134,40 @@ if (SHOTS) {
   await sleep(300);
   await page.screenshot({ path: join(SHOTS, "hardware-instrument.png"), clip: { x: tv.x, y: tv.y, width: Math.min(tv.width, box.x + box.width + 260 - tv.x), height: tv.height } });
 }
+
+// Record the gear's return (Leo 2026-11-10, "add it back"): a new track
+// whose Input is Synth records it as a take while it plays, in time.
+const view = (v) => page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, v);
+const take = await page.evaluate((synth) => { const m = __arrange.model, id = m.addTrack("Synth Take", undefined, synth); m.doc.commit(); return id; }, synth);
+await view("session");
+await page.click(`[data-audio-from="${take}"]`);
+await page.getByRole("option", { name: "Synth", exact: true }).click();
+await view("arrange");
+await page.evaluate((id) => __arrange.revealTrack(id), take);
+await page.click(`[data-arm="${take}"]`);
+ok("Synth Take records from Synth", await until((id) => document.querySelector(`[data-from-tag="${id}"]`)?.textContent?.includes("Synth"), take));
+await page.evaluate(() => __arrange.locate(0));
+await page.click("#record");
+ok("recording starts", await until(() => __arrange.rec.on, null, 10000));
+await sleep(4000);
+await page.click("#record");
+ok("the take lands on Synth Take", await until((id) => __arrange.model.tracks().find((t) => t.id === id)?.lanes.length === 1
+  && __arrange.model.clips().some((c) => c.span.t === id && c.lane), take, 20000));
+await sleep(800);
+if (SHOTS) {
+  const hd = await page.locator(`.th[data-track="${synth}"]`).boundingBox(), tk = await page.locator(`.th[data-track="${take}"]`).boundingBox();
+  await page.screenshot({ path: join(SHOTS, "record-gear.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: tk.y + tk.height - hd.y + 8 } });
+}
+const rec = await page.evaluate(async (id) => {
+  const m = __arrange.model, t = m.track(id), c = m.clips().find((x) => x.span.t === id && x.lane);
+  const pcm = c && await __arrange.media.pcm(c.blob);
+  if (!pcm) return null;
+  const l = pcm[0], perBeat = 48000 * 60 / m.bpm(), at = m.ticksToFrames(c.span.s) - (c.span.o ?? 0), hits = [];
+  for (let i = 0; i < l.length; i++) if (Math.abs(l[i]) > 0.25) { hits.push(at + i); i += 1000; }
+  return { src: t.lanes[0].src, channels: pcm.length, secs: +(l.length / 48000).toFixed(2), hits: hits.slice(0, 6), perBeat };
+}, take);
+ok("its clicks are on the beats", rec && rec.src === "Recorded from Synth" && rec.hits.length > 2
+  && rec.hits.every((h) => Math.abs(h / rec.perBeat - Math.round(h / rec.perBeat)) * rec.perBeat < 2), JSON.stringify(rec));
 
 // Commit Track prints the synth (no clips) over the project's length, in
 // real time: the project is cut to its first 4 bars first, to keep it short.

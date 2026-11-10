@@ -195,8 +195,12 @@ follow, add one line here in the same PR.
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
   Stop row and mixer (Leo 2026-10-29).
-- **Recording is hidden** behind `?record=1` (`web/src/arrange/features.ts`
-  RECORDING); the code stays. Don't re-add recording UI unless Leo asks.
+- **Recording is back** (Leo 2026-11-10, "add it back", for outboard gear;
+  hidden 2026-10-27 to 2026-11-10): Record, Record Enable, R/F9 and a
+  track's Input show by default, `?record=0` hides them
+  (`web/src/arrange/features.ts` RECORDING). One armed track, a mono take
+  from the browser's input or a track's output after its fader in stereo
+  (a Hardware Instrument's track records its synth); Browser engine only.
 - **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
   Togeda Bridge (not Web MIDI); mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.

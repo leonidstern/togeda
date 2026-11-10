@@ -382,42 +382,43 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
       <div className={strip} style={{ background: app.trackColor(t) }} />
       {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
-        {/* The tags (takes, Time) wrap under the name rather than squeeze it mid-word. */}
-        <div ref={nameRef} className="min-h-[18px] flex-none flex flex-wrap items-center gap-x-1 gap-y-0.5 min-w-0">
-          {t.group && (
-            <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-group-fold={t.id}
-              aria-expanded={groupOpen} aria-label={groupOpen ? "Close group" : "Open group"} onPress={() => act.foldGroup(t.id)}>
-              <Icon name="chevron" className={cx("transition-transform duration-150", !groupOpen && "-rotate-90")} />
-            </Button>
-          )}
-          {t.lanes.length > 0 && (
-            <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
-              aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
-              <Icon name="chevron" className={cx("transition-transform duration-150", folded && "-rotate-90")} />
-            </Button>
-          )}
-          {renaming
-            ? <RenameField name={t.name} onDone={(name, dir) => {
-              setRenaming(false); st.renaming = null;
-              if (name) act.rename(t.id, name);
-              // Tab, Shift+Tab, Cmd+↓ and Cmd+↑: on to the next or previous track's name (Pro Tools).
-              if (dir) {
-                const ids = app.rows().filter((x) => x.kind === "track").map((x) => x.trackId), next = ids[ids.indexOf(t.id) + dir];
-                if (next) { st.renaming = next; st.selectedTrack = next; }
-              }
-              app.ui.bump();
-            }} />
-            : <span className={cx("name text-sm leading-[14px] font-medium shrink-0 max-w-full line-clamp-2 [overflow-wrap:anywhere]", (t.mute || t.off) && "text-text3")} data-rename={t.id}
-              data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
-          {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
-          {(t.group || t.vca) && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{t.vca ? "VCA · " : ""}{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
-          {/* Pro Tools' timebase (Leo 2026-10-28): a Time track keeps its clips at their time when the tempo changes. */}
-          {/* Pro Tools' Make Inactive: the header greys out; the chip says why it's silent. */}
-          {t.off && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap text-text2" data-inactive={t.id}
-            data-info="Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active">Inactive</span>}
-          {t.timebase === "time" && <span className="timebase chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
-            data-info="Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase">Time</span>}
-          <span className="flex-1" />
+        {/* The tags (takes, Time) wrap under the name rather than squeeze it mid-word; Record Enable stays at the line's end. */}
+        <div ref={nameRef} className="min-h-[18px] flex-none flex items-start gap-x-1 min-w-0">
+          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+            {t.group && (
+              <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-group-fold={t.id}
+                aria-expanded={groupOpen} aria-label={groupOpen ? "Close group" : "Open group"} onPress={() => act.foldGroup(t.id)}>
+                <Icon name="chevron" className={cx("transition-transform duration-150", !groupOpen && "-rotate-90")} />
+              </Button>
+            )}
+            {t.lanes.length > 0 && (
+              <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
+                aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
+                <Icon name="chevron" className={cx("transition-transform duration-150", folded && "-rotate-90")} />
+              </Button>
+            )}
+            {renaming
+              ? <RenameField name={t.name} onDone={(name, dir) => {
+                setRenaming(false); st.renaming = null;
+                if (name) act.rename(t.id, name);
+                // Tab, Shift+Tab, Cmd+↓ and Cmd+↑: on to the next or previous track's name (Pro Tools).
+                if (dir) {
+                  const ids = app.rows().filter((x) => x.kind === "track").map((x) => x.trackId), next = ids[ids.indexOf(t.id) + dir];
+                  if (next) { st.renaming = next; st.selectedTrack = next; }
+                }
+                app.ui.bump();
+              }} />
+              : <span className={cx("name text-sm leading-[14px] font-medium shrink-0 max-w-full line-clamp-2 [overflow-wrap:anywhere]", (t.mute || t.off) && "text-text3")} data-rename={t.id}
+                data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
+            {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
+            {(t.group || t.vca) && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{t.vca ? "VCA · " : ""}{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
+            {/* Pro Tools' timebase (Leo 2026-10-28): a Time track keeps its clips at their time when the tempo changes. */}
+            {/* Pro Tools' Make Inactive: the header greys out; the chip says why it's silent. */}
+            {t.off && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap text-text2" data-inactive={t.id}
+              data-info="Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active">Inactive</span>}
+            {t.timebase === "time" && <span className="timebase chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
+              data-info="Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase">Time</span>}
+          </div>
           {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />

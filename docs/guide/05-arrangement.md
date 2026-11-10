@@ -607,6 +607,39 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   the bottom edge to let it size itself again.
 - A rack takes one line, with the number of plug-ins in it.
 
+## Recording
+
+**Get the idea down while it's fresh.** Record a vocal sketch, a guitar
+line or your synth straight onto a track, over the project as it plays.
+Every take lands on its own take lane, so nothing you recorded before is
+lost.
+
+To record:
+
+1. Click the red dot on a track's header (**Record Enable**) to pick the
+   track. With none picked, Togeda records on the selected track if it's empty,
+   else on a new track.
+2. Click **Record** in the toolbar, or press **R** or **F9**. The project
+   plays from the playhead and the take records.
+3. Click **Record** again, or press **R**, to stop.
+
+The take plays at once, as **Take 1**, **Take 2** and so on, ready to comp
+(see [Takes](#takes)). Loop Playback pauses while you record, so a take runs
+straight through.
+
+**Pick what a track records.** A track's **Input**, in its right-click menu
+or on its strip in Session View, is **Microphone** (your computer's input,
+in mono) or another track. From another track, it records what that track
+plays after its fader, in stereo and in time, with nothing to calibrate:
+print a bus, a send or your outboard synth while you play with its knobs
+(see [Outboard gear](03-togeda-app.md#outboard-gear)).
+
+- Use wired headphones or your audio interface. Bluetooth is too slow to
+  play in time, and the Audio menu warns you.
+- To hear yourself without delay, use your interface's direct monitoring.
+  Takes from the microphone are moved back by the latency automatically.
+- In the Togeda app, recording needs **Playback Engine: Browser** for now.
+
 ## Takes
 
 **Comp the best take, bar by bar.** Takes work like playlists in Pro Tools. When a track has several takes, the

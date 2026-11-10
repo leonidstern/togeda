@@ -174,7 +174,7 @@ await A.click("#comments-toggle");
 // Session View (Tab) with one return: its clips and mixer (the top 580 px),
 // then the mixer's strips on their own.
 await A.evaluate(() => __arrange.model.addReturn());
-await A.evaluate(async (v) => { const b = () => document.querySelector("[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, "session");
+await A.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, "session");
 await A.getByRole("button", { name: "Make Scenes from Sections" }).click();
 await A.waitForTimeout(1500);
 await A.screenshot({ path: `${OUT}session-view.png`, clip: { x: 0, y: 0, width: 1440, height: 580 } });
@@ -188,7 +188,7 @@ await A.screenshot({ path: `${OUT}mixer.png`, clip: box });
 // a tempo change, the last two undone, the pointer on a step.
 await A.reload();
 await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-await A.evaluate(async () => { const b = () => document.querySelector("[data-view]"); if (b()?.dataset.view === "session") b().click(); while (b()?.dataset.view === "session") await new Promise((r) => setTimeout(r, 20)); });
+await A.evaluate(async () => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view === "session") b().click(); while (b()?.dataset.view === "session") await new Promise((r) => setTimeout(r, 20)); });
 await A.waitForTimeout(800);
 const bass2 = await at(A, await clip(A, "Bass"), 0.3);
 await A.mouse.click(bass2.x, bass2.y);
