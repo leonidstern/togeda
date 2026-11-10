@@ -15,7 +15,7 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, ApiError, devUser as savedDevUser, knownUserId, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
+import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, knownUserId, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
@@ -103,7 +103,7 @@ import type { CopyOnline, ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
-import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject } from "../localProjects";
+import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { setBusy, setMenus, type AppMenu, type AppMenuItem } from "../app";
 import { lifted } from "./ui/ctx";
@@ -6690,6 +6690,19 @@ async function reviewCover(id: string): Promise<Blob | null> {
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   if (!collab) throw new Error("sharing isn't ready yet");
   const c = collab;
+  // A song that stays on this computer (Leo 2026-11-09, cloud upload pick 2): only the mix, its
+  // cover and the section names go up, under a review-only project with the song's id.
+  const here = isLocalProject(project);
+  if (here) {
+    if (!(await signedIn())) {
+      const err = await signInWithGoogle(true);
+      if (err || !(await signedIn())) throw new Error("sign-in didn't finish");
+    }
+    try { await reviewOnly(project); } catch (e) {
+      throw new Error(e instanceof ApiError && e.message === "waitlist" ? "you're on the waitlist, so mixes can't go out for review yet"
+        : e instanceof ApiError ? e.message : "Togeda can't be reached. Check your connection and try again");
+    }
+  }
   if (o.to) {
     const added = await api(`/v1/projects/${project}/reviews/${o.to}/reviewers`, { method: "POST", body: { reviewers: o.reviewers }, project, schema: reviewersAddedReply });
     await c.reloadReviews();
@@ -6731,7 +6744,8 @@ async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
     step("Making the links…", 0.98);
     const copy = model.videoCopy();
     const made = await api(`/v1/projects/${project}/reviews`, { method: "POST", project, schema: reviewCreatedReply, body: {
-      label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
+      // From a song on this computer only the mix goes (cloud upload pick 2), not the picture's copy.
+      label: o.label, mix: mix.hash, picture: here ? null : copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
       peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
     } });
     // The cover (Leo 2026-11-08, song reviews): the one picked, or the last version's kept. A cover that
@@ -6755,6 +6769,8 @@ async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
       facts: [clock(mix.dur), ...(v ? [`starts ${framesToTc(v.tc, model.videoRate())}`] : [])] })
       .then(async (png) => api(`/v1/projects/${project}/reviews/${made.id}/card`, { method: "PUT", project, bytes: new Uint8Array(await png.arrayBuffer()) }))
       .catch((e) => console.warn("review card", e));
+    // Its version is kept here, with the song's history (the server has none of it).
+    if (here) await c.saveNamedVersion(`Review ${name}`, true).catch(() => {});
     await c.reloadReviews();
     c.setReviewSent({ id: made.id, ids: made.reviewers.map((p) => p.id) });
     if (!c.shareOpen) toast(`${name} is ready for review. Open Share to copy the links.`);

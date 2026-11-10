@@ -16,8 +16,9 @@ import { createdReply } from "./replies";
 /**
  * `online`: the person chose to share it, so it goes up as soon as the network lets it.
  * `sharedAs`: its clean copy went online as that song (../arrange/shareCopy.ts); this one stays here.
+ * `reviews`: it sends mixes for review from here (reviewOnly): the server has its reviews, not the song.
  */
-export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string };
+export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean };
 
 const KEY = "togeda.localProjects";
 
@@ -46,10 +47,28 @@ export function addLocalProject(name: string, id: string = crypto.randomUUID()):
 
 export function renameLocalProject(id: string, name: string): void {
   save(localProjects().map((p) => (p.id === id ? { ...p, name } : p)));
+  // Its review links and albums show the new name (reviewOnly keeps it).
+  if (localProjects().find((p) => p.id === id)?.reviews) void reviewOnly(id).catch(() => {});
 }
 
 export function setLocalProject(id: string, fields: Partial<Omit<LocalProject, "id">>): void {
   save(localProjects().map((p) => (p.id === id ? { ...p, ...fields } : p)));
+}
+
+/**
+ * Send for Review and Albums from a song that stays here (Leo 2026-11-09,
+ * cloud upload pick 2): the server gets a review-only project with the
+ * song's id and name, for the mix, its cover and the section names. It has
+ * no song: the relay never opens it and Projects doesn't list it; Put
+ * Online with history later makes it a full project in place
+ * (services/api/src/projects.rs `only: "reviews"`). Throws with the
+ * server's reason (the waitlist applies as for Put Online).
+ */
+export async function reviewOnly(id: string): Promise<void> {
+  const p = localProjects().find((x) => x.id === id);
+  if (!p) return;
+  await api("/v1/projects", { method: "POST", body: { name: p.name, id: p.id, genesis: "client", only: "reviews" }, schema: createdReply });
+  if (!p.reviews) setLocalProject(id, { reviews: true });
 }
 
 const pending = new Map<string, Promise<boolean>>();

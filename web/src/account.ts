@@ -15,7 +15,7 @@ import { checked, linkOpenReply, meReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
 import { inApp, signInSheet } from "./app";
-import { isLocalProject } from "./localProjects";
+import { isLocalProject, localProjects } from "./localProjects";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -147,6 +147,7 @@ export class ApiError extends Error {
   }
 }
 
+const REVIEW_PATH = /^\/v1\/projects\/[^/]+\/(reviews|reviewers|review-comments)(\/|\?|$)/;
 /** JSON api call as the signed-in user (or a link visitor for `project`). */
 type ApiInit = { method?: string; body?: unknown; project?: string; bytes?: Uint8Array };
 /** A JSON reply, checked against `schema` (./replies.ts). */
@@ -158,7 +159,9 @@ export async function api(path: string, init?: ApiInit): Promise<void>;
 export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType; raw?: boolean } = {}): Promise<unknown> {
   // A song that's only on this computer has nothing on the server to ask about
   // (./localProjects.ts): its calls answer at once, and writes wait in the outbox.
-  if (init.project && path.startsWith(`/v1/projects/${init.project}`) && isLocalProject(init.project)) {
+  // Its reviews are the exception once it sends mixes for review from here (localProjects.ts reviewOnly).
+  if (init.project && path.startsWith(`/v1/projects/${init.project}`) && isLocalProject(init.project)
+    && !(REVIEW_PATH.test(path) && localProjects().find((p) => p.id === init.project)?.reviews)) {
     throw new ApiError(409, { error: "only on this computer" });
   }
   // X-Daw is the CSRF header (CD-103) and carries this page's protocol.

@@ -318,6 +318,9 @@ change goes online. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac
   working on it.
 - **Cancel** leaves the project on your Mac.
 
+To send only a mix for review, the project doesn't have to go online. See
+[Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
+
 ### Invite people
 
 **Invite your band, your client, your mixer.** Once the project is online, **Share** has two tabs: **People** and

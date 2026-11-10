@@ -371,7 +371,9 @@ To send an album for review:
 3. In the album's menu, choose **Send Album for Review…**. In a project on
    an album, **Share › Review** (or **File › Send for Review…**) offers it
    too, beside **This Project**. Each project plays the newest mix sent
-   from it. Pick another in its menu. Nothing bounces again.
+   from it. Pick another in its menu. Nothing bounces again. In the Togeda
+   app, a project that's only on your Mac can go on an album too. Only its
+   mixes go up. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
 4. A project with no mix yet shows **Send Mix…**. It opens that project's
    **Share › Review** to make one for the album, with no reviewers of its
    own. When it's made, **‹ Back to Night Drive EP** brings you back.

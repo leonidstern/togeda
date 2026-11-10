@@ -247,6 +247,7 @@ pub async fn list(
          left join link_users lu on lu.project = p.id and lu.\"user\" = $1::uuid
          left join share_links l on l.project = p.id and l.mode <> 'off' and lu.\"user\" is not null
          where (m.\"user\" is not null or l.project is not null)
+           and not p.review_only
            and case $2
                  when 'trash' then p.trashed_at is not null and p.owner = $1::uuid
                  when 'mine' then p.trashed_at is null and p.owner = $1::uuid
@@ -280,6 +281,10 @@ pub struct NewProject {
     id: Option<String>,
     #[serde(default)]
     genesis: Option<String>,
+    /// `"reviews"`: a song that stays on the Mac and only sends mixes for
+    /// review (cloud upload pick 2). Needs `id`; the relay never opens it.
+    #[serde(default)]
+    only: Option<String>,
 }
 
 pub async fn create(
@@ -311,17 +316,23 @@ pub async fn create(
     if client_genesis != want.is_some() {
         return Err(bad("id and genesis go together"));
     }
+    let review_only = match req.only.as_deref() {
+        None => false,
+        Some("reviews") if client_genesis => true,
+        Some(_) => return Err(bad("only")),
+    };
     let db = state.db()?;
     let mut tx = db.begin().await?;
     let made: Option<String> = sqlx::query_scalar(
-        "insert into projects (id, owner, name, client_genesis)
-         values (coalesce($3::uuid, gen_random_uuid()), $1::uuid, $2, $4)
+        "insert into projects (id, owner, name, client_genesis, review_only)
+         values (coalesce($3::uuid, gen_random_uuid()), $1::uuid, $2, $4, $5)
          on conflict (id) do nothing returning id::text",
     )
     .bind(&id)
     .bind(name)
     .bind(&want)
     .bind(client_genesis)
+    .bind(review_only)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(project) = made else {
@@ -334,6 +345,22 @@ pub async fn create(
         if owner.as_deref() != Some(id.as_str()) {
             return Err(ApiError(StatusCode::CONFLICT, "id taken"));
         }
+        if review_only {
+            // Another review from the Mac: it keeps the song's name now. A song
+            // already online stays online.
+            sqlx::query("update projects set name = $2 where id = $1::uuid and review_only")
+                .bind(&want)
+                .bind(name)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(Json(json!({ "id": want, "name": name })));
+        }
+        // A song that sent reviews from the Mac goes online in place: its reviews and links stay.
+        sqlx::query("update projects set review_only = false where id = $1::uuid")
+            .bind(&want)
+            .execute(&mut *tx)
+            .await?;
         // Made already but with nothing in it yet (dev sign-in makes a
         // project on first sight): the window's start is still the only one.
         sqlx::query(

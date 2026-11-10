@@ -618,7 +618,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     saveVersion: () => void saveVersion(),
     /** Save Version with a name given (bringing in a .togeda's edits saves one first: ./songMerge.ts). */
-    saveNamedVersion: (name: string) => saveVersion(name),
+    saveNamedVersion: (name: string, quiet?: boolean) => saveVersion(name, quiet),
     /** The comments doc's client, once open (./songMerge.ts brings a .togeda's comments into it). */
     commentsClient: () => comments,
     renameVersion: (id: string) => void renameVersion(id),
@@ -1093,7 +1093,7 @@ export async function mountCollab(h: CollabHooks) {
   // Save Version marks the song exactly as it is here and now (its version
   // vector and time), so it means the same when it goes up later with no
   // network now (Leo 2026-11-08, plan item 11 pick 1).
-  async function saveVersion(given?: string) {
+  async function saveVersion(given?: string, quiet = false) {
     const name = given ?? await askText({ title: "Save Version", label: "Version name", ok: "Save" });
     if (!name) return;
     sync.doc.commit();
@@ -1102,7 +1102,7 @@ export async function mountCollab(h: CollabHooks) {
     try {
       const now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
         body: { name, kind: "named", id: crypto.randomUUID(), at: Date.now(), vv }, what: `Save version “${name}”` });
-      h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
+      if (!quiet) h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
     } catch (e) { console.warn(e); h.toast("Couldn't save the version."); }
     await loadVersions();
   }

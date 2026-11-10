@@ -364,7 +364,7 @@ export class MediaPipeline extends EventTarget {
         if (st === "failed" || st === "invalid") throw new Error(this.status.get(hash)?.error ?? st);
         if (Date.now() - t0 > 15 * 60e3) throw new Error("the server took too long to check it");
         await new Promise((ok) => setTimeout(ok, POLL_MS));
-        await this.refresh([hash]).catch(() => {});
+        await this.ask([hash]).catch(() => {});
       }
     } else {
       this.set(hash, { state: "ready" });
@@ -427,6 +427,11 @@ export class MediaPipeline extends EventTarget {
   /** Asks the api for the state of hashes (CD-86) and updates them. */
   async refresh(hashes: string[]): Promise<void> {
     if (!hashes.length || this.opts.localOnly?.()) return;
+    await this.ask(hashes);
+  }
+
+  /** refresh, also for a song that's only here: a review's mix goes up from one (cloud upload pick 2). */
+  private async ask(hashes: string[]): Promise<void> {
     const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes }, blobStatusReply);
     for (const [hash, b] of Object.entries(r.blobs)) {
       const mine = this.status.get(hash)?.state;
