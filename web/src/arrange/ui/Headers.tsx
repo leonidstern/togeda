@@ -16,6 +16,7 @@ import { useApp } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
 import { INSERT_LINE, Inserts, insertLines, TailLine } from "./Inserts";
 import { RECORDING } from "../features";
+import { inputPair, pairName } from "../inputs";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 import { REVIEW, reviewTitle } from "../../review/data";
@@ -350,7 +351,8 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
   const vca = t.vcaOf ? app.model.track(t.vcaOf) : undefined;
   const ancestors: Track[] = [];
   for (let p = t.parent, k = 0; p && k < 16; p = ancestors[0]?.parent, k++) { const g = app.model.track(p); if (!g) break; ancestors.unshift(g); }
-  const fromName = t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
+  const pair = inputPair(t.input);
+  const fromName = pair !== null ? pairName(pair) : t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
   // After the inserts, where the sound goes next: Audio To when it isn't Main, a feedback loop, Audio From.
   const tail = [
     ...(toName ? [<TailLine key="to" data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</TailLine>] : []),

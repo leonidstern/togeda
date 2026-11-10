@@ -245,6 +245,8 @@ private:
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;
     std::unique_ptr<NativeOut> nativeOut_;
+    NativeEngine::Take nativeTake_;               // the last take, until the page has read it
+    std::shared_ptr<HardwareHub> nativeSpeaker_;  // tests: the loop gear the null output plays into
 #endif
     int nativeConn_ = 0;           // the window's connection that turned it on
     std::string nativeProject_;    // whose song folder it plays from

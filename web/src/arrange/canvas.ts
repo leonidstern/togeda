@@ -579,7 +579,8 @@ export class ArrangeCanvas {
     const rc = scene.recording, rcr = rc && scene.rows[rc.row];
     // Loop recording: each time the playhead goes round, the next pass draws from the loop's start.
     if (rc && this.rec.s !== rc.s) this.rec = { s: rc.s, pass: 1, last: rc.s };
-    if (rc?.loop && scene.playhead < this.rec.last - 1) this.rec.pass++;
+    // (a jump back of half the loop or more: the playhead's own estimate can step back a little)
+    if (rc?.loop && scene.playhead < this.rec.last - (rc.loop.e - rc.loop.s) / 2) this.rec.pass++;
     if (rc) this.rec.last = scene.playhead;
     const rs = rc && (rc.loop && this.rec.pass > 1 ? rc.loop.s : rc.s);
     if (rc && rcr && rs !== null && scene.playhead > rs) {

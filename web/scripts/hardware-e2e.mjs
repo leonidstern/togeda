@@ -8,9 +8,14 @@
 // interface; Hardware Instrument goes on a new track with the test synth's
 // MIDI port, and Commit Track prints it (no clips) with its clicks on the
 // beats; a track with Synth as its Input records it as a take, its clicks
-// on the beats too. With a folder, saves the user guide's
-// hardware-insert.png, hardware-instrument.png, hardware-interface.png and
-// record-gear.png.
+// on the beats too, and the Input menu offers the interface's In 1-2 to In
+// 7-8 (they record in Native; Browser says so). Recording recs 3 and 4 (Leo
+// 2026-11-10): Calibrate measures the input's latency (the engine's output
+// as the "microphone"), and recording over a loop puts each pass on its own
+// take lane with its clicks on the beats. With a folder, saves the user
+// guide's hardware-insert.png, hardware-instrument.png,
+// hardware-interface.png, record-gear.png, input-pairs.png, calibrate.png,
+// loop-record.png and loop-takes.png.
 // Local only (CI's smoke job has no bridge).
 // Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
 //        node web/scripts/hardware-e2e.mjs http://localhost:4173/ [screenshot dir]
@@ -164,6 +169,15 @@ const view = (v) => page.evaluate(async (v) => { const b = () => document.queryS
 const take = await page.evaluate((synth) => { const m = __arrange.model, id = m.addTrack("Synth Take", undefined, synth); m.doc.commit(); return id; }, synth);
 await view("session");
 await page.click(`[data-audio-from="${take}"]`);
+// The interface's input pairs are offered too (recs 1 and 2): In 1-2 to In 7-8 on the test gear.
+const pairs = await page.evaluate(() => [...document.querySelectorAll("[role=option]")].map((o) => o.textContent.trim()).filter((t) => /^In \d+-\d+$/.test(t)));
+ok("the Input menu offers the interface's inputs", pairs.join() === "In 1-2,In 3-4,In 5-6,In 7-8", pairs.join());
+if (SHOTS) {
+  await sleep(300);
+  const lb = await page.getByRole("listbox", { name: "Input for Synth Take" }).boundingBox(), sel = await page.locator(`[data-audio-from="${take}"]`).boundingBox();
+  const x = Math.min(lb.x, sel.x) - 8, y = Math.min(lb.y, sel.y) - 8;
+  await page.screenshot({ path: join(SHOTS, "input-pairs.png"), clip: { x, y, width: Math.max(lb.x + lb.width, sel.x + sel.width) - x + 8, height: Math.max(lb.y + lb.height, sel.y + sel.height) - y + 8 } });
+}
 await page.getByRole("option", { name: "Synth", exact: true }).click();
 await view("arrange");
 await page.evaluate((id) => __arrange.revealTrack(id), take);
@@ -199,18 +213,23 @@ await page.evaluate(() => {
   const m = __arrange.model, st = __arrange.st;
   st.loop = { on: false, s: m.ticksPerBar(), e: 2 * m.ticksPerBar() };
   st.scrollTick = 0;
-  st.pxPerTick = 520 / (3 * m.ticksPerBar()); // three bars in the guide's picture
+  st.pxPerTick = 520 / (2.2 * m.ticksPerBar()); // two bars in the guide's picture
 });
 await page.click("#loop");
 await page.evaluate(() => __arrange.locate(__arrange.st.loop.s));
-const bar = await page.evaluate(() => __arrange.model.ticksToFrames(__arrange.model.ticksPerBar()) / 48000);
 await page.click("#record");
 ok("loop recording starts with Loop on", await until(() => __arrange.rec.on && __arrange.rec.loop, null, 10000) && await page.evaluate(() => __arrange.st.loop.on));
-await sleep((2 * bar + 1.3) * 1000); // two passes and most of a third
+// Where the timeline's recording box is: its pass and the playhead (ticks).
+const at = (pass, part) => until(([pass, part]) => {
+  const r = __arrange.canvas().rec, st = __arrange.st;
+  return r.pass > pass || (r.pass === pass && r.last > st.loop.s + part * (st.loop.e - st.loop.s));
+}, [pass, part], 15000);
+await at(2, 0.25);
 if (SHOTS) {
   const hd = await page.locator(`.th[data-track="${synth}"]`).boundingBox(), tk = await page.locator(`.th[data-track="${take}"]`).boundingBox();
   await page.screenshot({ path: join(SHOTS, "loop-record.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: tk.y + tk.height - hd.y + 8 } });
 }
+await at(3, 0.7); // two passes and most of a third
 await page.click("#record");
 ok("each pass lands as a take of its own (Take 2 on)", await until((id) => __arrange.model.track(id)?.lanes.length >= 4, take, 20000),
   await page.evaluate((id) => JSON.stringify(__arrange.model.track(id)?.lanes.map((l) => l.name)), take));
@@ -242,6 +261,14 @@ if (SHOTS) {
   await page.click(`.th[data-track="${take}"] [aria-label="Hide takes"]`);
 }
 await page.click("#loop");
+
+// In Browser, a take from In 1-2 points to Native, where it lands exactly
+// (the toast is in textContent: toasts are hidden for the pictures).
+await page.evaluate((id) => __arrange.act.audioFrom(id, "hw:0"), take);
+await page.click("#record");
+ok("in Browser, In 1-2 asks for Playback Engine: Native", await until(() => /In 1-2 records in Playback Engine: Native/.test(document.body.textContent))
+  && !(await page.evaluate(() => __arrange.rec.on)));
+await page.evaluate((id) => __arrange.act.audioFrom(id, null), take);
 
 // Commit Track prints the synth (no clips) over the project's length, in
 // real time: the project is cut to its first 4 bars first, to keep it short.

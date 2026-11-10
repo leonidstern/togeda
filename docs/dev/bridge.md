@@ -499,6 +499,28 @@ exports go through them as through any plug-in.
   inputs 7-8); `tests/hardware-e2e.mjs` checks Ping, alignment to the frame,
   real time, collaborators and MIDI Clock.
 
+### Recording in Native (Leo 2026-11-10, recording recs 1, 2, 4 and 8)
+
+- `nativeRec {track | pair}` starts a take; `nativeRecStop` answers
+  `nativeTake {start, frames, lost}` and the page reads the stereo float32
+  with `nativeTakeRead {offset}` (1 MiB pieces), then `nativeTakeDone`.
+- From a track: the player taps that track after its fader into an SPSC ring
+  (`kRecRing`), and a recorder thread writes it, at timeline frames, with no
+  latency to correct.
+- From the interface: the hub's input ring is read at io frame
+  `hub.frameAt(host time when timeline frame X goes out) + roundTrip`, so a
+  take lands where it was played when the Mac's output is the interface.
+  `HardwareHub::roundTrip` is what `hwCalibrate {out, in}` (a Ping from an
+  output pair to an input pair) measured on this interface at this buffer
+  size (`roundTrips` in hardware.json), else an estimate (`measured: false`
+  in hwStatus).
+- `nativeMonitor {track, pair}` mixes the newest frames of an input pair into
+  Main at the track's gain and pan (no plug-ins yet); -1 turns it off.
+- With the headless build's null output and the test gear, the null output
+  plays into Out 1-2, as when the Mac's output is the interface.
+  `tests/native-record-e2e.mjs` checks a take from a track, Calibrate, a
+  take from In 1-2 and monitoring.
+
 ## Build
 
 ```sh

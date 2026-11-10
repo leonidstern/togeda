@@ -70,7 +70,8 @@ function PlaybackEngine() {
       </div>
       <p className="m-0 text-text2">
         Native plays the song in the Togeda app itself, straight to the Mac's sound output, outside the web view.
-        Plug-ins, warped clips, Session View clips and the loudness meter run in the app too. A warped clip you change is silent for a moment while the app makes it again. Recording needs Browser for now.
+        Plug-ins, warped clips, Session View clips and the loudness meter run in the app too. A warped clip you change is silent for a moment while the app makes it again.
+        {RECORDING && " Takes from your audio interface's inputs record in Native; the microphone records in Browser."}
       </p>
     </section>
   );
@@ -186,6 +187,50 @@ function AudioBody() {
  * Mac's output instead of Low and Safe, the latency it makes, the dropouts
  * the app heard (the Mac's overloads among them) and the output device.
  */
+/**
+ * Recording in Native (recording recs 1, 4 and 8): takes from the audio
+ * interface's inputs move back by its round trip, which Calibrate measures
+ * through a cable; Input Monitoring plays an armed track's input through
+ * Togeda at its fader and pan.
+ */
+function NativeRecording({ out }: { out: NativeOutInfo }) {
+  const app = useApp();
+  const hw = app.bridge.hardware, cal = app.bridge.hwCalibration;
+  if (!hw) return null;
+  const ms = (f: number) => ((f * 1000) / ENGINE_RATE).toFixed(1);
+  const other = hw.device && out.device && out.device !== hw.device.name;
+  return (
+    <section id="native-recording" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 font-medium">Recording</span>
+        <Push small data-hw-calibrate isDisabled={cal.state === "running" || app.audio().recording} onPress={() => app.bridge.hwCalibrate(0, 0)}>
+          {cal.state === "running" ? "Calibrating…" : "Calibrate"}
+        </Push>
+      </div>
+      <p className="m-0 text-text2">
+        Pick In 1-2, In 3-4… as a track's Input to record from your audio interface.
+        {hw.roundTrip !== undefined
+          ? ` Takes move back by its round trip, ${ms(hw.roundTrip)} ms${hw.measured ? ", measured" : ", an estimate until you calibrate"}.`
+          : " Takes move back by its round trip."}
+      </p>
+      <p className="m-0 text-text2">To calibrate: connect Out 1-2 to In 1-2 with a cable, turn your speakers down, and click Calibrate.</p>
+      {(cal.state === "done" || cal.state === "error") && (
+        <p data-hw-calibration={cal.state} className={cx("m-0", cal.state === "done" ? "text-text" : "text-yellow")}>
+          {cal.state === "done" ? `Measured ${ms(cal.frames)} ms. Takes from the interface land exactly now.` : cal.text}
+        </p>
+      )}
+      {other && (
+        <p className="m-0 text-yellow">
+          The Mac plays to {out.device}, not {hw.device!.name}. Takes from the interface land exactly when it is the Mac's output too (System Settings › Sound).
+        </p>
+      )}
+      <Checkbox id="input-monitoring" isSelected={app.act.inputMonitoring()} onChange={(on) => app.act.setInputMonitoring(on)}>
+        Input Monitoring: hear an armed track's input at its fader and pan
+      </Checkbox>
+    </section>
+  );
+}
+
 function NativeBody({ out }: { out: NativeOutInfo }) {
   const app = useApp();
   const total = outMs(out);
@@ -226,6 +271,7 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
           This output is slow, likely Bluetooth. Use wired headphones or your audio interface to play in time.
         </p>
       )}
+      {RECORDING && <NativeRecording out={out} />}
       <PluginLoad />
       {inApp && <PluginsHere />}
       <HardwareInterface />

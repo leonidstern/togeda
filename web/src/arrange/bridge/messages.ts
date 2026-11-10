@@ -110,6 +110,11 @@ const message = z.discriminatedUnion("t", [
   // and its name (Leo 2026-11-09); nativeOut again when it changes.
   z.object({ t: z.literal("native"), on: z.boolean(), rate: z.int(), out: z.optional(nativeOut) }),
   z.object({ t: z.literal("nativeOut"), out: nativeOut }),
+  // Recording in Native (recording recs 1 and 2): a take started, stopped (where it starts in the song, its
+  // length, whether audio was lost), and its float32 stereo samples a piece at a time.
+  z.object({ t: z.literal("nativeRec"), on: z.boolean(), req: z.optional(z.int()) }),
+  z.object({ t: z.literal("nativeTake"), start: num, frames: num, lost: z.boolean(), req: z.optional(z.int()) }),
+  z.object({ t: z.literal("nativeTakeData"), offset: num, size: num, data: z.string().check(z.maxLength(1_500_000)), req: z.optional(z.int()) }),
   z.object({
     t: z.literal("nativeState"), playing: z.boolean(), pos: num,
     peaks: z.array(num).check(z.maxLength(257)),
@@ -136,7 +141,10 @@ const message = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("hwStatus"), devices: z.array(hwDevice).check(z.maxLength(64)), picked: str, open: z.boolean(), mac: str,
     midi: z.array(str).check(z.maxLength(256)), device: z.optional(z.extend(hwDevice, { buffer: z.int() })), error: z.optional(str),
+    // Recording from its inputs in Native: the round trip takes move back by, and whether Calibrate measured it.
+    roundTrip: z.optional(z.int()), measured: z.optional(z.boolean()),
   }),
+  z.object({ t: z.literal("hwCalibrated"), ok: z.boolean(), frames: z.int(), error: z.optional(str) }),
   z.object({ t: z.literal("hw"), track: id, key: id, here: z.boolean(), mac: str, instrument: z.boolean(), port: str }),
   z.object({ t: z.literal("hwPing"), track: id, key: id, ok: z.boolean(), frames: z.int(), error: z.optional(str) }),
   // What went out to a test port (headless Bridge with DAW_BRIDGE_MIDI=test), for tests.

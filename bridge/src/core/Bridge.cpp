@@ -837,19 +837,49 @@ json Bridge::hardwareStatus() {
     for (const auto& d : st.devices) devices.push_back({{"id", d.id}, {"name", d.name}, {"ins", d.ins}, {"outs", d.outs}});
     json m = {{"t", "hwStatus"}, {"devices", devices}, {"picked", st.picked}, {"open", st.open},
               {"mac", hardware_->machineName()}, {"midi", st.midi}};
-    if (st.open)
+    if (st.open) {
         m["device"] = {{"id", st.info.id}, {"name", st.info.name}, {"ins", st.info.ins}, {"outs", st.info.outs},
                        {"buffer", st.info.buffer}};
+        bool measured = false;
+        m["roundTrip"] = hardware_->roundTrip(&measured);  // takes from its inputs in Native move back by it
+        m["measured"] = measured;
+    }
     if (!st.error.empty()) m["error"] = st.error;
     return m;
 }
 
 bool Bridge::handleHardware(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "hwStatus" && t != "hwPick") return false;
+    if (t != "hwStatus" && t != "hwPick" && t != "hwCalibrate") return false;
     Session& s = *sp;
     if (!hardware_) return send(s, {{"t", "error"}, {"code", "unsupported"}, {"for", t}}), true;
     s.hardware = true;
     if (t == "hwPick") hardware_->pick(str(msg, "id", 300));
+    if (t == "hwCalibrate") {
+        // Recording in Native (rec 4 there): the interface's round trip, a click
+        // out of `out` into `in` through a cable, kept for this interface and buffer.
+        const int out = int(num(msg, "out", 0)), in = int(num(msg, "in", 0));
+        std::weak_ptr<Session> weak = sp;
+        std::weak_ptr<bool> alive = alive_;
+        auto hub = hardware_;
+        hub->retain();
+        std::thread([this, weak, alive, hub, out, in] {
+            int frames = 0;
+            std::string error;
+            const bool ok = hub->ping(out, "", 0, in, frames, error);
+            if (ok) hub->setRoundTrip(frames);
+            hub->release();
+            platform_.postMain([this, weak, alive, ok, frames, error] {
+                auto a = alive.lock();
+                auto s2 = weak.lock();
+                if (!a || !*a || !s2) return;
+                json m = {{"t", "hwCalibrated"}, {"ok", ok}, {"frames", frames}};
+                if (!ok) m["error"] = error;
+                send(*s2, m);
+                send(*s2, hardwareStatus());
+            });
+        }).detach();
+        return true;
+    }
     send(s, hardwareStatus());
     return true;
 }
@@ -1000,7 +1030,27 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         std::string error;
         NativeEngine* engine = native_.get();
-        if (!nativeOut_->start([engine](float* l, float* r, int n) { engine->render(l, r, n); }, error)) {
+        // Tests: the loop gear's interface is also the output (its Out 1-2), so a take from its inputs comes back in time.
+        if (options_.nativeNullOut && hardware_) {
+            auto hub = hardware_;
+            hub->retain();
+            nativeSpeaker_ = hub;
+            // One cycle after another, as a device's: a cursor of io frames, set again only when it drifts.
+            auto at = std::make_shared<std::atomic<int64_t>>(0);
+            nativeOut_->setTestSpeaker(
+                [hub, at] {
+                    const int64_t now = hub->now(), b = hub->buffer();
+                    if (*at < now + 2 * b || *at > now + 12 * b) *at = now + 3 * b;
+                    return hub->hostAt(*at);
+                },
+                [hub, at](const float* l, const float* r, int n, uint64_t) {
+                    static const int who = 0;
+                    hub->write(0, *at, l, r, n, &who, false);
+                    *at += n;
+                });
+        }
+        native_->setHostRate(nativeOut_->hostRate());
+        if (!nativeOut_->start([engine](float* l, float* r, int n, uint64_t host) { engine->render(l, r, n, host); }, error)) {
             nativeOff();
             return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
         }
@@ -1081,6 +1131,36 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return true;
     }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
+    // Recording (recs 1 and 2): from a track's output (its engine index) or an interface input pair.
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    if (t == "nativeRec") {
+        const int track = int(num(msg, "track", -1)), pair = int(num(msg, "pair", -1));
+        std::string error;
+        if (track < 0 && !hardware_) return fail("native", "Recording from the interface needs its Hardware Interface (Audio menu)."), true;
+        if (!native_->recordStart(track, pair, track < 0 ? hardware_ : nullptr, hardware_ ? hardware_->roundTrip() : 0, error))
+            return send(s, {{"t", "error"}, {"code", "native"}, {"for", t}, {"message", error}, {"req", req}}), true;
+        return send(s, {{"t", "nativeRec"}, {"on", true}, {"req", req}}), true;
+    }
+    if (t == "nativeRecStop") {
+        nativeTake_ = native_->recordStop();
+        const int64_t frames = int64_t(nativeTake_.pcm.size() / 2);
+        return send(s, {{"t", "nativeTake"}, {"start", double(nativeTake_.start)}, {"frames", double(frames)},
+                        {"lost", nativeTake_.lost}, {"req", req}}), true;
+    }
+    if (t == "nativeTakeRead") {
+        // The take as float32 little-endian stereo, interleaved, a piece at a time.
+        const size_t size = nativeTake_.pcm.size() * sizeof(float), offset = size_t(std::max(0.0, num(msg, "offset", 0)));
+        const size_t n = offset < size ? std::min<size_t>(1u << 20, size - offset) : 0;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(nativeTake_.pcm.data());
+        return send(s, {{"t", "nativeTakeData"}, {"offset", double(offset)}, {"size", double(size)},
+                        {"data", base64Encode(bytes + offset, n)}, {"req", req}}), true;
+    }
+    if (t == "nativeTakeDone") return nativeTake_ = NativeEngine::Take{}, true;
+    if (t == "nativeMonitor") {  // input monitoring (rec 8): pair into Main at track's fader; track -1: off
+        const int track = int(num(msg, "track", -1)), pair = int(num(msg, "pair", -1));
+        native_->monitor(track, pair, track >= 0 ? hardware_ : nullptr);
+        return true;
+    }
     if (t == "nativeLoudReset") return native_->resetLoudness(), true;
     return fail("unsupported", kAppStart + " doesn't know " + t + ".");
 }
@@ -1106,6 +1186,9 @@ json Bridge::nativeOutJson() const {
 
 void Bridge::nativeOff() {
     if (nativeOut_) nativeOut_->stop();  // nothing renders after this
+    if (nativeSpeaker_) nativeSpeaker_->release();
+    nativeSpeaker_.reset();
+    nativeTake_ = NativeEngine::Take{};
     nativeLinks_.clear();
     nativeOut_.reset();
     native_.reset();

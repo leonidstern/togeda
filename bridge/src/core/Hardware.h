@@ -152,6 +152,14 @@ public:
     void read(int pair, int64_t at, float* l, float* r, int n) const;
     // The host clock at io frame `frame`, for MIDI.
     uint64_t hostAt(int64_t frame) const;
+    // The io frame playing out at host time `host` (hostAt backwards).
+    int64_t frameAt(uint64_t host) const;
+    // Recording from the interface in Native (NativeEngine::recordStart): the
+    // round trip from a frame going out to its sound being read back in, as
+    // Calibrate measured it on this interface at this buffer size, else an
+    // estimate (measured: false).
+    int roundTrip(bool* measured = nullptr);
+    void setRoundTrip(int frames);
     void midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when);
     std::vector<std::string> midiOutputs();
     // A Hardware Instrument's clock ran to io frame `upTo` on `port`: once
@@ -208,6 +216,7 @@ private:
         int64_t upTo = -1;  // io frame the clock last ran to, -1 stopped
     };
     std::map<std::string, Clock> clocks_;
+    std::map<std::string, int> roundTrips_;  // by "<interface id>|<buffer>", saved
 };
 
 // Hardware Insert and Hardware Instrument, for the Bridge's plug-in list.

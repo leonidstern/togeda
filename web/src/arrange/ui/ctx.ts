@@ -391,6 +391,9 @@ export type Ctx = {
     autoMenu(track: string, target: AutoTarget, x: number, y: number): void;
     closeExport(): void;
     setLatency(mode: LatencyMode): void;
+    /** Input Monitoring in Native: an armed track whose Input is the interface plays it into Main (this Mac's choice). */
+    inputMonitoring(): boolean;
+    setInputMonitoring(on: boolean): void;
     /** Calibrate Latency: measures the input's round trip through a loop-back cable. */
     calibrate(): void;
     /** The last calibration, and how far a take from the input moves back now (null until the input has opened). */
