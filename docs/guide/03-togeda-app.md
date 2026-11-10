@@ -204,6 +204,10 @@ you share them.
 - **Sign in to share:** **Share** opens Google's sign-in in your browser.
   Once you're signed in there, the browser hands you back to Togeda.
 - **Full Screen:** **F11**, or **View › Full Screen**.
+- **Native playback:** **Audio › Playback Engine › Native** plays through
+  Windows' own audio (WASAPI), shared with other apps, or with **Low Latency
+  (Exclusive)** to Togeda alone. See
+  [Playback Engine](08-mixing.md#playback-engine-togeda-app).
 
 **Close** (or **Alt+F4**) quits Togeda. Only when a browser uses Togeda's
 plug-ins does it keep running next to the clock, and it says so the first
@@ -401,10 +405,11 @@ Track](08-mixing.md#commit-track).
 
 ![A plug-in card that stopped working](images/plugin-stopped.png)
 
-- On a Mac, plug-ins run in their own process, **Togeda Plug-ins**. A
-  plug-in that crashes never closes the Togeda window or the project. Its
-  card says **Stopped working**, the info bar says its process ended, and
-  **Reload** starts it again.
+- Plug-ins run in their own process: **Togeda Plug-ins** on a Mac, a second
+  **Togeda.exe** for each plug-in on Windows. A plug-in that crashes never
+  closes the Togeda window or the project. Its card says **Stopped
+  working**, the info bar says its process ended, and **Reload** starts it
+  again.
 - Togeda scans your plug-ins in small background helpers, so a plug-in that
   crashes or never finishes loading can't take the app down. It's skipped.
   The Plug-ins line says how many didn't load, and **Show** lists them with

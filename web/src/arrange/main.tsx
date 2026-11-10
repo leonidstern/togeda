@@ -179,6 +179,8 @@ let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
+// Native playback (Playback Engine) in the Togeda window, on a Mac and on Windows (W2, 2026-11-10).
+const nativeHere = inApp && (isMac || inWinApp) && !REVIEW;
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 // In the Togeda window on a Mac the app makes each file's quick copy from the song's folder (cloud upload pick 5).
 const quickCopies = inApp && isMac && !REVIEW ? {
@@ -1013,9 +1015,11 @@ const ctx: Ctx = {
     closeExport() { exporting = null; ui.bump(); },
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
     setPlaybackEngine: (which) => void setPlaybackEngine(which),
-    playbackEngine: () => (inApp && isMac && !REVIEW ? (engine.nativeOn ? "native" : "browser") : null),
+    playbackEngine: () => (nativeHere ? (engine.nativeOn ? "native" : "browser") : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
     setNativeBuffer: (frames) => setNativeBuffer(frames),
+    nativeExclusive: () => nativeExclusive(),
+    setNativeExclusive: (on) => setNativeExclusive(on),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
@@ -7529,7 +7533,8 @@ const menuBar = (() => {
           act("audio:engine:native", "Native", () => void setPlaybackEngine("native"), { checked: pe === "native" }),
         ])] : []),
         ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
-          act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max })))]
+          act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max }))),
+          ...(nout.canExclusive ? [act("audio:exclusive", "Low Latency (Exclusive)", () => setNativeExclusive(!nativeExclusive()), { checked: nativeExclusive() })] : [])]
         : [sub("audio:latency", "Latency", [
           act("audio:latency:low", "Low", () => ctx.act.setLatency("low"), { checked: audio.mode === "low", enabled: !audio.recording }),
           act("audio:latency:safe", "Safe", () => ctx.act.setLatency("safe"), { checked: audio.mode === "safe", enabled: !audio.recording }),
@@ -7759,14 +7764,16 @@ if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
 sweepExportFiles();
 // ---------- Playback Engine (./native.ts) ----------
-// The Togeda window on a Mac can play the song through the app's own engine
-// (Pro Tools' Playback Engine; Leo 2026-11-08 "do 6", phase 1). Per person,
-// remembered; Browser stays the default.
+// The Togeda window can play the song through the app's own engine (Pro
+// Tools' Playback Engine; Leo 2026-11-08 "do 6", phase 1 on a Mac; Windows
+// since W2, 2026-11-10, through WASAPI). Per person, remembered; Browser
+// stays the default.
 const PLAYBACK_KEY = "togeda.playbackEngine";
 async function setPlaybackEngine(which: "browser" | "native") {
   if (which === "native") {
-    if (!inApp || !isMac || REVIEW || engine.nativeOn) return;
-    if (!(await bridge.nativeOn(project, nativeBuffer()))) return;
+    if (!nativeHere || engine.nativeOn) return;
+    exclusiveAsked = inWinApp && nativeExclusive();
+    if (!(await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked))) return;
     engine.setNative(new BridgePlayback(bridge));
   } else {
     if (!engine.nativeOn) return;
@@ -7789,13 +7796,32 @@ function setNativeBuffer(frames: number) {
   if (engine.nativeOn) bridge.nativeBuffer(frames);
   ui.bump();
 }
+// Low Latency (Exclusive) on Windows (Leo 2026-11-10, pick 4d): off to start, the person's own switch, remembered on
+// this computer. When the output can't (another app has it, Sound settings forbid it, no 48 kHz) Togeda plays shared
+// and says why, once per ask.
+const EXCLUSIVE_KEY = "togeda.nativeExclusive";
+let exclusiveAsked = false;
+function nativeExclusive(): boolean {
+  try { return localStorage.getItem(EXCLUSIVE_KEY) === "1"; } catch { return false; }
+}
+function setNativeExclusive(on: boolean) {
+  try { localStorage.setItem(EXCLUSIVE_KEY, on ? "1" : "0"); } catch { /* storage blocked: this visit only */ }
+  exclusiveAsked = on;
+  if (engine.nativeOn) bridge.nativeMode(on);
+  ui.bump();
+}
+bridge.onNativeOut = (out) => {
+  if (exclusiveAsked && out.canExclusive && !out.exclusive && out.note) toast(`Low Latency couldn't start: ${out.note}. Togeda plays shared with other apps.`);
+  if (out.canExclusive) exclusiveAsked = false;
+  ui.bump();
+};
 bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this project isn't" : `${hashes.length} files of this project aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);
 bridge.onNativeError = (text) => {
   toast(text);
   if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); ui.bump(); }
 };
 // Native again on the next visit, once the window is paired with its Bridge.
-if (inApp && isMac && !REVIEW && (() => { try { return localStorage.getItem(PLAYBACK_KEY) === "native"; } catch { return false; } })()) {
+if (nativeHere && (() => { try { return localStorage.getItem(PLAYBACK_KEY) === "native"; } catch { return false; } })()) {
   const again = setInterval(() => {
     if (bridge.state !== "ready") return;
     clearInterval(again);

@@ -15,6 +15,7 @@
 #include <pthread/qos.h>
 #elif defined(_WIN32)
 #include <windows.h>
+#include <avrt.h>
 #endif
 
 namespace bridge {
@@ -111,11 +112,20 @@ AudioHelper::AudioHelper(double computeShare) : share_(computeShare) {
     }
 #elif defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), RealtimeThread::enabled() ? THREAD_PRIORITY_TIME_CRITICAL : THREAD_PRIORITY_HIGHEST);
+    if (RealtimeThread::enabled()) {
+        DWORD task = 0;
+        mmcss_ = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+    }
 #endif
     refresh();
 }
 
-AudioHelper::~AudioHelper() { leave(); }
+AudioHelper::~AudioHelper() {
+    leave();
+#if defined(_WIN32)
+    if (mmcss_) AvRevertMmThreadCharacteristics(mmcss_);
+#endif
+}
 
 void AudioHelper::leave() {
 #if defined(__APPLE__)

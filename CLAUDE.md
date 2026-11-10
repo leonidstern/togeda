@@ -514,10 +514,13 @@ follow, add one line here in the same PR.
   plug-ins, then the app stays next to the clock (3a), one Togeda.exe that
   installs itself into %LOCALAPPDATA%\Programs\Togeda with the web build
   inside (8a), projects in Music\Togeda unless OneDrive syncs it, else
-  C:\Users\<you>\Togeda (10a), Windows 10 22H2 and 11 x64 (11a). Later:
-  W2 Native on WASAPI, shared by default with a Low Latency (Exclusive)
-  switch the person picks, one helper process per plug-in (6a, 7a), W3 gear
-  with its own device apart from the output (5b).
+  C:\Users\<you>\Togeda (10a), Windows 10 22H2 and 11 x64 (11a). W2
+  (Leo 2026-11-10, "go w2"): Native on WASAPI (`core/NativeOutWasapi.cpp`),
+  shared by default, Low Latency (Exclusive) the person's own switch in the
+  Audio menu (off to start, remembered per PC; when the output can't, it
+  plays shared and says why), one helper process per plug-in (Togeda.exe
+  --plugins, pipes, file mappings with events; 6a, 7a). Later: W3 gear with
+  its own device apart from the output (5b).
 - Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page):
   Hardware Insert (Pro Tools' H/W Insert: Output/Input pairs, Send, Return,
   Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and

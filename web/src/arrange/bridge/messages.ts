@@ -7,8 +7,9 @@ import * as z from "zod/mini";
 
 /** JSON has no NaN: the bridge's JSON library writes a plug-in's NaN as null. */
 const num = z.pipe(z.nullable(z.number()), z.transform((v) => v ?? 0));
-/** The Mac output in Native (bridge core/NativeOut.h Info). */
-const nativeOut = z.object({ buffer: z.int(), min: z.int(), max: z.int(), rate: num, deviceMs: num, device: z.string().check(z.maxLength(300)) });
+/** The output in Native (bridge core/NativeOut.h Info): the Mac's, or Windows' through WASAPI with Low Latency (Exclusive). */
+const nativeOut = z.object({ buffer: z.int(), min: z.int(), max: z.int(), rate: num, deviceMs: num, device: z.string().check(z.maxLength(300)),
+  canExclusive: z.optional(z.boolean()), exclusive: z.optional(z.boolean()), note: z.optional(z.string().check(z.maxLength(300))) });
 const str = z.string().check(z.maxLength(10_000));
 const id = z.string().check(z.maxLength(200));
 

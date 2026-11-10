@@ -22,8 +22,8 @@ no waiting.
 - **Works offline.** Versions, Trash and presets work with no internet.
 - **Your plug-ins, ready to go.** Each runs in its own process, so a crash
   never takes your project down.
-- **Native playback.** Play the project through Core Audio with the Audio
-  menu's **Playback Engine**.
+- **Native playback.** Play the project through Core Audio on a Mac, or
+  WASAPI on Windows, with the Audio menu's **Playback Engine**.
 
 [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac)
 

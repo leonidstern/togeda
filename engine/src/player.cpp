@@ -4,6 +4,7 @@
 
 #include "daw/stream.h"
 #include <cmath>
+#include <limits>
 
 namespace daw {
 
@@ -646,7 +647,7 @@ void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR,
 
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
     if (t < 0 || t > kMaster || (t == kMaster && what != 0) || what < 0 || what >= 2 + kMaxReturns) return;
-    constexpr float kNone = __builtin_nanf("");
+    constexpr float kNone = std::numeric_limits<float>::quiet_NaN();
     if (seq[t].load(std::memory_order_relaxed) != snapshotSeq) {
         gain[t].store(kNone, std::memory_order_relaxed);
         if (t < kMaster) {

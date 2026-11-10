@@ -484,19 +484,19 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
 
-### Playback Engine (Togeda app on a Mac)
+### Playback Engine (Togeda app)
 
-**Play straight through Core Audio.** In the Togeda app, the Audio menu has
-**Playback Engine**, as in Pro Tools:
+**Play straight to your sound output.** In the Togeda app on a Mac or
+Windows, the Audio menu has **Playback Engine**, as in Pro Tools:
 
 - **Browser**, the default, plays the project in the window's web engine.
-- **Native** plays it in the Togeda app itself, straight to your Mac's sound
-  output.
+- **Native** plays it in the Togeda app itself, straight to your computer's
+  sound output: Core Audio on a Mac, WASAPI on Windows.
 
 Togeda remembers your choice.
 
-Native plays the audio in the project's folder, ~/Music/Togeda/(project
-name)/Audio Files. A file Togeda hasn't copied there yet plays silent, and
+Native plays the audio in the project's folder, Music › Togeda › (project
+name) › Audio Files. A file Togeda hasn't copied there yet plays silent, and
 Togeda says so. It's there within a minute.
 
 - Plug-ins run in the Togeda app too, lined up exactly as in Browser, and
@@ -513,7 +513,7 @@ Togeda says so. It's there within a minute.
 
 **Dial in your latency.** In Native, **Buffer Size** takes the place of Low
 and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
-**Audio › Buffer Size** on the Mac's menu bar: 64, 128, 256 (to start), 512,
+**Audio › Buffer Size** on the menu bar: 64, 128, 256 (to start), 512,
 1024 or 2048 samples.
 
 - A smaller buffer answers sooner: Play, faders, plug-in knobs and MIDI
@@ -521,11 +521,25 @@ and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
 - A larger one leaves more room for plug-ins. Pick it if you hear clicks.
 - Sizes your output can't use are greyed out. Bluetooth headphones often
   start at 1024.
-- Togeda remembers your size on this Mac.
+- Togeda remembers your size on this computer.
 
 The Audio menu shows the latency it makes, the output device, and the
-dropouts the app heard while playing: the Mac running out of time, plug-ins
-coming back late, and long files not read in time.
+dropouts the app heard while playing: the computer running out of time,
+plug-ins coming back late, and long files not read in time.
+
+**Low Latency on Windows.** Windows shares your output with every other app
+by default, and so does Togeda. Turn on **Low Latency (Exclusive)** in the
+Audio menu to give the output to Togeda alone, as a DAW's exclusive mode
+does:
+
+- Smaller Buffer Sizes open up, down to what your output allows.
+- Other apps go quiet while Togeda has the output. Turn it off to hear them
+  again.
+- When the output can't do it, Togeda plays shared and says why: another
+  app has it to itself, Windows' Sound settings don't allow it (the
+  output's **Advanced** tab, **Exclusive Mode**), or the output can't run
+  at 48 kHz.
+- Togeda remembers it on this PC. It starts off.
 
 ### Long files play from disk
 

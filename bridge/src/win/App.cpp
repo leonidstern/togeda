@@ -41,6 +41,7 @@
 #include "ClapHost.h"
 #include "Panel.h"
 #include "PluginWindow.h"
+#include "RemoteHost.h"
 #include "Scan.h"
 #include "Studio.h"
 #include "Updater.h"
@@ -866,6 +867,7 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gBridge->setPluginWindowsInFront(on);
             gPluginWindowsInFront = on;
             levelPluginWindows();
+            setPluginHelperSetting("front", on);  // plug-in windows in their helpers
         } else if (id == kLogin) {
             setOpenAtLogin(on);
         } else if (id == kRescanButton) {
@@ -1682,6 +1684,56 @@ void registerLink() {
     set(key + L"\\shell\\open\\command", nullptr, command);
 }
 
+// Plug-ins in their own process (core/RemoteHost.h, W2 of the Windows spec,
+// Leo 2026-11-10 rec 6a): Togeda.exe started with --plugins is a helper with
+// no window of its own, only the plug-ins' editors; one per plug-in, so a
+// crashing plug-in stops its own card and never the window or the song.
+bool runPluginsHere(HINSTANCE instance, int argc, const char* const* argv, int& rc) {
+    if (argc < 2 || std::strcmp(argv[1], "--plugins") != 0) return false;
+    static HWND runner = nullptr;  // runs posted functions on this thread, as postMain does for the app
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = [](HWND h, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+        if (msg == kRun) {
+            std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(lp));
+            (*fn)();
+            return 0;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    };
+    wc.hInstance = instance;
+    wc.lpszClassName = L"TogedaPluginsRunner";
+    RegisterClassExW(&wc);
+    runner = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, instance, nullptr);
+    HelperHooks hooks;
+    hooks.makeHost = [](const std::string& format, const fs::path& dataDir) -> std::unique_ptr<Host> {
+        if (format == "VST3") return makeVst3Host(dataDir, {});
+        if (format == "CLAP") return makeClapHost(dataDir, {}, [](std::function<void()> fn) {
+            auto* heap = new std::function<void()>(std::move(fn));
+            if (!PostMessageW(runner, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+        });
+        if (format == "Test") return makeTestHost();
+        return nullptr;
+    };
+    hooks.post = [](std::function<void()> fn) {
+        auto* heap = new std::function<void()>(std::move(fn));
+        if (!PostMessageW(runner, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+    };
+    hooks.runMain = [](const std::function<void(std::function<void()>)>& setQuit) {
+        setQuit([] { PostQuitMessage(0); });
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    };
+    hooks.setting = [](const std::string& name, bool on) {
+        if (name != "front") return;
+        gPluginWindowsInFront = on;
+        levelPluginWindows();
+    };
+    return runPluginHelper(argc, argv, rc, hooks);
+}
+
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     // UTF-8 arguments, for the scan helper (Scan.h), which runs first.
     int argc = 0;
@@ -1693,6 +1745,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     for (const auto& a : args) argv.push_back(a.c_str());
     OleInitialize(nullptr);  // plug-in editors (drag and drop) and the folder dialog
     if (int rc = 0; runScanHelper(argc, argv.data(), rc)) return rc;
+    if (int rc = 0; runPluginsHere(instance, argc, argv.data(), rc)) return rc;
 
     const auto has = [&](const char* a) { return std::find(args.begin(), args.end(), a) != args.end(); };
     if (has("--uninstall")) {
@@ -1838,10 +1891,16 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     };
     p.opened = [] { showStudio(); };  // a file with no window to tell: the window opens and asks for it
     gBridge = std::make_unique<Bridge>(o, p);
-    gBridge->addHost(makeVst3Host(o.dataDir, {}));
-    gBridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    // Plug-ins in their own process, Togeda.exe started again as their helper
+    // (runPluginsHere); DAW_BRIDGE_PLUGIN_PROCESS=off keeps them in this one.
+    const std::string self = toUtf8(ownExe().wstring());
+    gBridge->addHost(makeRemoteHost(makeVst3Host(o.dataDir, {}), self, o.dataDir));
+    gBridge->addHost(makeRemoteHost(makeClapHost(o.dataDir, {}, postMain), self, o.dataDir));
+    if (const char* f = std::getenv("DAW_BRIDGE_FORMATS"); f && std::strstr(f, "test"))
+        gBridge->addHost(makeRemoteHost(makeTestHost(), self, o.dataDir));  // CI: the built-in Test Gain and Test Delay
     gBridge->setMidi(makeSystemMidi());
     gPluginWindowsInFront = gBridge->pluginWindowsInFront();
+    setPluginHelperSetting("front", gPluginWindowsInFront);
     gBridge->start();
     const std::wstring exe = ownExe().wstring();
     if (!snapshot) {

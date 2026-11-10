@@ -23,7 +23,7 @@ namespace bridge {
 
 namespace {
 
-// Pulls the engine at its rate with no device: tests, Linux CI. It stands in
+// Pulls the engine at its rate with no device: tests, Linux CI, Windows CI. It stands in
 // for Core Audio's I/O thread as closely as it can: real time, in a work
 // interval of its own that it publishes as "the device's" workgroup, so the
 // engine's helpers join it as they join a real device's (AudioPriority.h).
@@ -303,9 +303,15 @@ private:
 
 }  // namespace
 
+#ifdef _WIN32
+std::unique_ptr<NativeOut> makeWasapiOut();  // NativeOutWasapi.cpp
+#endif
+
 std::unique_ptr<NativeOut> NativeOut::make(bool null) {
 #ifdef __APPLE__
     if (!null) return std::make_unique<MacOut>();
+#elif defined(_WIN32)
+    if (!null) return makeWasapiOut();
 #endif
     (void)null;
     return std::make_unique<NullOut>();

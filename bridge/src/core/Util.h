@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -14,6 +15,12 @@ namespace fs = std::filesystem;
 
 std::string readFile(const fs::path& p);
 bool writeFile(const fs::path& p, const std::string& data, bool privateFile = false);
+
+// fopen for any path (Windows: the UTF-16 name, so non-English names open),
+// and 64-bit seeks (Windows' long is 32 bits: files past 2 GB).
+std::FILE* openFile(const fs::path& p, const char* mode);
+bool seekFile(std::FILE* f, int64_t offset, int origin);  // origin: SEEK_SET, SEEK_CUR, SEEK_END
+int64_t tellFile(std::FILE* f);
 
 // How runProcess runs a program besides its arguments.
 struct ProcessOptions {

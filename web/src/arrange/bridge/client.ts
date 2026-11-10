@@ -461,6 +461,7 @@ export class BridgeClient {
         this.nativeOutInfo = msg.on ? msg.out ?? null : null;
         this.nativeWait?.(msg.on);
         this.nativeWait = null;
+        if (this.nativeOutInfo) this.onNativeOut(this.nativeOutInfo);
         return this.onChange();
       case "nativeState":
         this.nativeState = { playing: msg.playing, pos: msg.pos, at: performance.now() };
@@ -476,6 +477,7 @@ export class BridgeClient {
         return;
       case "nativeOut":
         this.nativeOutInfo = msg.out;
+        this.onNativeOut(msg.out);
         return this.onChange();
       case "opensWaiting":
         this.onOpensWaiting();
@@ -650,13 +652,17 @@ export class BridgeClient {
   /** Buffer Size (Leo 2026-11-09): frames per cycle at the Mac's output; the app answers with nativeOut. */
   nativeBuffer(frames: number) { this.send({ t: "nativeBuffer", frames }); }
   onNativeError: (text: string) => void = () => {};
+  /** The output in Native changed (Buffer Size, Low Latency, another device). */
+  onNativeOut: (out: NativeOutInfo) => void = () => {};
   private nativeWait: ((on: boolean) => void) | null = null;
+  /** Low Latency (Exclusive) on Windows (Leo 2026-11-10): the output to Togeda alone; the app answers with nativeOut. */
+  nativeMode(exclusive: boolean) { this.send({ t: "nativeMode", exclusive }); }
   /** Turns the app's engine on for this song; false when it couldn't (the message says why). */
-  nativeOn(project: string, buffer: number): Promise<boolean> {
+  nativeOn(project: string, buffer: number, exclusive = false): Promise<boolean> {
     return new Promise((ok) => {
       const timer = setTimeout(() => { this.nativeWait = null; ok(false); }, 5000);
       this.nativeWait = (on) => { clearTimeout(timer); ok(on); };
-      this.send({ t: "nativeOn", project, buffer });
+      this.send({ t: "nativeOn", project, buffer, exclusive });
     });
   }
   nativeOff() {
