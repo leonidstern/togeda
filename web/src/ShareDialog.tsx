@@ -286,6 +286,9 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
       {copy && (state === "ask" || state === "going") && (
         <div className="flex flex-col items-start gap-2" data-put-online-plan>
           {clean && plan && <p data-put-online-sends>Sends {filesText(plan.used.length + keep.size)}{sizeText(sentBytes)}.</p>}
+          {clean && plan && sentBytes > 5e9 && (
+            <p className={muted} data-put-online-big>That's a lot to send. Togeda sends it in the background, also with this window closed, and collaborators hear quick copies until it's all up.</p>
+          )}
           {clean && plan && leftOut.length > 0 && (
             <p className="flex items-center gap-2 flex-wrap" data-put-online-unused>
               <span>Not sent: {leftOut.length} unused file{leftOut.length === 1 ? "" : "s"} in Project Audio{sizeText(leftOut.reduce((n, f) => n + f.size, 0))}.</span>

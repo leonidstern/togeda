@@ -88,6 +88,15 @@ const message = z.discriminatedUnion("t", [
   }),
   z.object({ t: z.literal("openFile"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
   z.object({ t: z.literal("songQuick"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
+  // The app uploads a project's audio from its folder (bridge core/Uploads.h): queued; and the queue, whenever it changes.
+  z.object({ t: z.literal("songUploading"), req: z.int() }),
+  z.object({
+    t: z.literal("uploads"), req: z.optional(z.int()),
+    items: z.array(z.object({
+      project: z.string().check(z.maxLength(100)), hash: z.string().check(z.regex(/^[0-9a-f]{64}$/)), upload: z.string().check(z.maxLength(64)),
+      state: z.enum(["waiting", "sending", "done", "failed"]), sent: num, size: num, error: z.string().check(z.maxLength(500)),
+    })).check(z.maxLength(100_000)),
+  }),
   // The native engine (bridge core/NativeEngine.h): Native on or off, and
   // 20 times a second while it plays: the playhead, peaks (tracks, then Main),
   // files not in the song's folder (said once each).

@@ -11,7 +11,9 @@
 //!   file `of` that a Mac made before its original goes up (cloud upload
 //!   pick 5), kept for this project only (`client_proxies`).
 //! - `POST /v1/blobs/{hash}/complete {upload}`: the bytes are staged; queue
-//!   verification (CD-79).
+//!   verification (CD-79). The uploader signs in, or sends the upload's own
+//!   `X-Upload-Token` (the Mac app sends a project's files without an
+//!   account, cloud upload pick 6).
 //! - `POST /v1/blobs/tokens {project, hashes}` (any role): 1-hour download
 //!   tokens for hashes verified in the project (CD-83).
 //! - `POST /v1/blobs/status {project, hashes}` (any role): state per hash as
@@ -367,14 +369,26 @@ pub async fn complete(
         return Err(ApiError(StatusCode::BAD_REQUEST, "bad request"));
     }
     let db = state.db()?;
-    let project: Option<String> = sqlx::query_scalar(
-        "select project::text from uploads where id = $1::uuid and hash = decode($2, 'hex')",
+    let row: Option<(String, String, i64)> = sqlx::query_as(
+        "select project::text, \"user\"::text, size from uploads where id = $1::uuid and hash = decode($2, 'hex')",
     )
     .bind(&req.upload)
     .bind(&hash)
     .fetch_optional(db)
     .await?;
-    let project = project.ok_or(ApiError(StatusCode::NOT_FOUND, "no such upload"))?;
+    let (project, owner, size) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such upload"))?;
+    // The Mac app's uploader (cloud upload pick 6) has the upload's token, not an account.
+    if let Some(token) = headers.get("x-upload-token").and_then(|v| v.to_str().ok()) {
+        let secret = secret(&state)?;
+        if !tokens::upload_ok(secret, &req.upload, size, token) {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "that upload token isn't good",
+            ));
+        }
+        finish_upload(db, &req.upload, &owner).await?;
+        return Ok((StatusCode::ACCEPTED, Json(json!({ "state": "verifying" }))));
+    }
     let (user, _) = caller(&state, &headers, &project).await?;
     if user.is_empty() {
         return Err(ApiError(StatusCode::UNAUTHORIZED, "sign in"));

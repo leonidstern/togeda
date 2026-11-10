@@ -3,8 +3,9 @@
 //   media.html?dev_user=anna            local dev sign-in
 //   media.html?open=<hash>,<hash>       cold open those blobs, as a collaborator would
 //   media.html?quick=1                  uploads send the test's quick copies first
+//   media.html?app=1                    originals go through the test's stand-in for the Mac app
 import { createClient } from "@supabase/supabase-js";
-import { MediaPipeline, type Meta } from "./index";
+import { MediaPipeline, type AppJob, type AppJobState, type Meta } from "./index";
 import { ScratchRecorder, type EngineHandle } from "./recorder";
 import "./page.css";
 
@@ -38,7 +39,11 @@ const quick = params.get("quick") && quickFrom ? {
     return b64 ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) : null;
   },
 } : undefined;
-const media = new MediaPipeline({ api: env.api, media: env.media, project, rate: 48000, auth, quick });
+// ?app=1: originals go through the test's app (window.__appSend), as the Mac app sends them (cloud upload pick 6).
+const w = window as unknown as { __appSend?: (job: AppJob) => Promise<boolean>; __appUploads?: (items: AppJobState[]) => void };
+const appSend = w.__appSend;
+const app = params.get("app") && appSend ? { send: (job: AppJob) => appSend(job), on: (fn: (items: AppJobState[]) => void) => { w.__appUploads = fn; } } : undefined;
+const media = new MediaPipeline({ api: env.api, media: env.media, project, rate: 48000, auth, quick, app });
 (window as unknown as { media: MediaPipeline }).media = media; // for the e2e test
 
 const rows = new Map<string, HTMLTableRowElement>();

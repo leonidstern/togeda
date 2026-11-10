@@ -45,7 +45,7 @@ import { MAX_MARKERS, WarpMap, type WarpMarker } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { INSERT_LINE } from "./ui/Inserts";
 import { units } from "./ui/TrackView";
-import { BridgeClient } from "./bridge/client";
+import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/client";
 import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
 import { clipPeaks, consolidate, reverseClips } from "./clipTools";
@@ -189,7 +189,14 @@ const quickCopies = inApp && isMac && !REVIEW ? {
     return hashes.sort((a, b) => at(a) - at(b));
   },
 } : undefined;
-const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies });
+// ... and sends the originals from it, also with the window closed (cloud upload pick 6).
+// The pipeline is made before the Bridge client below: what the app says reaches it through here.
+let appUploadsHeard: ((items: AppUploadState[]) => void) | null = null;
+const appUploads = inApp && isMac && !REVIEW ? {
+  send: (job: AppUpload) => (bridge.state === "ready" ? bridge.songUpload(job) : Promise.resolve(false)),
+  on(fn: (items: AppUploadState[]) => void) { appUploadsHeard = fn; },
+} : undefined;
+const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads });
 let pipe = newPipe();
 // Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
 function newMedia() {
@@ -207,6 +214,7 @@ if (REVIEW) {
 const engine = new Engine();
 // Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
+bridge.onUploads = (items) => appUploadsHeard?.(items);
 /** Dropouts heard while playing, with where and why (./dropouts.ts): the Audio menu and the ruler show them. */
 const drops = new DropoutLog();
 { // each dropout goes in the feedback trace too
@@ -7331,6 +7339,14 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
 // menu would (canRun), shows whether it can run now, and a check mark where
 // it's a setting.
 if (inApp) setBusy(() => [...reloadWouldStop(), ...(engine.playing() ? ["Playback"] : [])]);
+// The app's uploads (cloud upload pick 6) wait while an export or another long job runs here.
+if (appUploads) {
+  let paused = false;
+  setInterval(() => {
+    const now = reloadWouldStop().length > 0;
+    if (now !== paused && bridge.state === "ready") { paused = now; bridge.songUploadsPause(now); }
+  }, 1000);
+}
 // The window's page process ended and Togeda opened the song again (bridge/src/mac/Studio.mm): say so once.
 try {
   if (sessionStorage.getItem("togeda.recovered")) {

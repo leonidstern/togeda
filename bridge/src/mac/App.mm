@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <sstream>
 
 #import <SystemConfiguration/SystemConfiguration.h>
 
@@ -34,6 +35,7 @@
 #import "Studio.h"
 #import "TestControl.h"
 #import "WebUpdate.h"
+#import "Http.h"
 #import "AppBasics.h"
 
 namespace bridge {
@@ -514,6 +516,12 @@ static CGFloat panelHeight(CGFloat top) {
     o.dataDir = fs::path(support.path.UTF8String) / "DAW Bridge";
     if (const char* d = getenv("DAW_BRIDGE_DATA")) o.dataDir = d;  // snapshots: a made-up Mac's pairings and folders
     if (const char* extra = getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
+    // A local stack's api and media edge (comma separated) the app may upload to (core/Uploads.h).
+    if (const char* hosts = getenv("DAW_BRIDGE_UPLOAD_HOSTS")) {
+        std::stringstream list(hosts);
+        for (std::string h; std::getline(list, h, ',');)
+            if (!h.empty()) o.uploadHosts.push_back(h);
+    }
     // Test mode (TestControl.h): this run's own ports and data, beside the person's own Togeda.
     const bool test = tbTestMode();
     int appPort = kAppPort;
@@ -572,6 +580,8 @@ static CGFloat panelHeight(CGFloat top) {
     };
     // A song file opened with no Togeda window to tell: open the window; its page asks for it.
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
+    // The project's audio goes up from its folder through the Mac's own networking (core/Uploads.h).
+    p.http = macHttp;
     _bridge = std::make_unique<Bridge>(o, p);
     // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
     // in Togeda Plug-ins.app, so a crashing one never takes the window and the
@@ -664,15 +674,23 @@ static CGFloat panelHeight(CGFloat top) {
 // Quitting with Togeda open: never cutting off playback, recording or an
 // export without asking (AppBasics.h); then its edits on disk first.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
-    if (!_studio.open) return NSTerminateNow;
+    if (!_studio.open) {
+        // Uploads go on with the window closed (core/Uploads.h): say they pause.
+        const int uploads = _bridge && !_installing && !gStudioTest ? _bridge->uploadsPending() : 0;
+        if (!uploads) return NSTerminateNow;
+        [TBAppBasics confirmStopping:@[] uploads:uploads title:@"Quit Togeda?" ok:@"Quit" cancel:@"Cancel" window:nil
+                                then:^(BOOL go) { [NSApp replyToApplicationShouldTerminate:go]; }];
+        return NSTerminateLater;
+    }
     TBStudio* studio = _studio;
     void (^quit)(void) = ^{ [studio flushThen:^{ [NSApp replyToApplicationShouldTerminate:YES]; }]; };
     if (_installing || gStudioTest) {  // an update asked already; a test run quits without a question
         quit();
         return NSTerminateLater;
     }
+    const int uploads = _bridge ? _bridge->uploadsPending() : 0;
     [studio busyThen:^(NSArray<NSString*>* busy) {
-      [TBAppBasics confirmStopping:busy title:@"Quit Togeda?" ok:@"Quit" cancel:@"Cancel" window:studio.window
+      [TBAppBasics confirmStopping:busy uploads:uploads title:@"Quit Togeda?" ok:@"Quit" cancel:@"Cancel" window:studio.window
                               then:^(BOOL go) {
                                 if (go) quit();
                                 else [NSApp replyToApplicationShouldTerminate:NO];
@@ -1331,7 +1349,7 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
     [_studio busyThen:^(NSArray<NSString*>* busy) {
       AppDelegate* s = weakSelf;
       if (!s) return;
-      [TBAppBasics confirmStopping:busy title:@"Restart to update Togeda?" ok:@"Restart" cancel:@"Later"
+      [TBAppBasics confirmStopping:busy uploads:0 title:@"Restart to update Togeda?" ok:@"Restart" cancel:@"Later"
                             window:s->_studio.window
                               then:^(BOOL go) {
                                 if (go) [weakSelf installConfirmed];

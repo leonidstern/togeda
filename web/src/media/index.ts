@@ -70,7 +70,17 @@ export interface MediaOptions {
    * the song plays them.
    */
   quick?: { make(hash: string): Promise<Uint8Array | null>; order?(hashes: string[]): string[] };
+  /**
+   * The Mac app sends the originals from the project's folder (cloud upload
+   * pick 6): the page claims each file and hands the claim over (false: the
+   * app can't, the page sends it); `on` hears how each goes.
+   */
+  app?: { send(job: AppJob): Promise<boolean>; on(fn: (items: AppJobState[]) => void): void };
 }
+
+/** A claimed original the Mac app sends (bridge core/Uploads.h). */
+export interface AppJob { project: string; hash: string; upload: string; token: string; size: number; multipart: boolean; partSize: number; edge: string; api: string }
+export interface AppJobState { project: string; hash: string; state: "waiting" | "sending" | "done" | "failed"; sent: number; size: number; error: string }
 
 export interface Peaks {
   rate: number;
@@ -149,6 +159,22 @@ export class MediaPipeline extends EventTarget {
     addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
     addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === this.opts.project) void this.resumePending(); }, { signal: this.life.signal });
     void this.ready.then(() => this.resumePending());
+    opts.app?.on((items) => this.fromApp(items));
+  }
+
+  // The app's uploads of this project: their progress is this page's (and done ones are no longer pending).
+  private fromApp(items: AppJobState[]) {
+    for (const j of items) {
+      if (j.project !== this.opts.project) continue;
+      const st = this.status.get(j.hash)?.state;
+      if (j.state === "done") {
+        if (st === "uploading" || st === "local") { this.set(j.hash, { state: "verifying" }); void this.donePending(j.hash); }
+      } else if (j.state === "failed") {
+        if (st === "uploading") this.set(j.hash, { state: "failed", error: j.error });
+      } else if (st !== "ready" && st !== "verifying") {
+        this.set(j.hash, { state: "uploading", progress: j.size ? j.sent / j.size : 0 });
+      }
+    }
   }
 
   private async call<T>(req: RequestBody, transfer: Transferable[] = [], progress?: (p: { phase: string; done: number }) => void): Promise<T> {
@@ -278,6 +304,15 @@ export class MediaPipeline extends EventTarget {
       }
       if (a.action === "upload") {
         if (!kind && this.opts.quick) await this.quickFirst(hash);
+        // On a Mac the app sends it from the project's folder, also with the window closed.
+        const app = !kind && this.opts.app && await this.opts.app.send({
+          project: this.opts.project, hash, upload: a.upload, token: a.token, size: a.size, multipart: a.multipart,
+          partSize: a.partSize, edge: this.opts.media, api: this.opts.api,
+        }).catch(() => false);
+        if (app) {
+          if (this.status.get(hash)?.state !== "verifying") this.set(hash, { state: "uploading", progress: 0 });
+          return; // pending until the app says it's done (fromApp)
+        }
         const blob = await local();
         if (!blob) throw new Error("the original is no longer in this browser");
         this.set(hash, { state: "uploading", progress: 0 });

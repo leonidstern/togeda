@@ -28,6 +28,7 @@
 #include "NativeOut.h"
 #endif
 #include "SongFolders.h"
+#include "Uploads.h"
 #include "Util.h"
 
 namespace bridge {
@@ -48,12 +49,16 @@ struct Platform {
     // A file was opened (offerFile) with no Togeda window connected to tell:
     // the window opens and asks for it ("opens") once its page is up.
     std::function<void()> opened;
+    // Sends an HTTP request and waits (the app's uploader, Uploads.h): the Mac
+    // app's NSURLSession; unset: plainHttp (http:// only, tests).
+    HttpFn http;
 };
 
 struct BridgeOptions {
     fs::path dataDir;
     int port = 47800;
     std::vector<std::string> extraOrigins;  // DAW_BRIDGE_ORIGINS, for local dev and tests
+    std::vector<std::string> uploadHosts;   // DAW_BRIDGE_UPLOAD_HOSTS: more api/edge addresses to upload to (local stacks, tests)
     std::string fixedCode;                  // tests only
     // The Togeda window's page (AppServer.h), let in like the DAW's own sites;
     // "" when the app has no window.
@@ -139,6 +144,8 @@ public:
     bool trustForSafari(std::string& error);
     bool safariTrusted() const;
     const fs::path& dataDir() const { return options_.dataDir; }
+    // Files the app still has to upload (Uploads.h): Quit says they go on next time.
+    int uploadsPending() const { return uploads_ ? uploads_->pending() : 0; }
     // Places (see Places.h). Main thread.
     const std::vector<Place>& places() const { return places_; }
     std::string addPlace(const fs::path& folder);  // its id ("" if not a folder)
@@ -227,6 +234,13 @@ private:
     // Quick copies of a song's sounds (cloud upload pick 5): who waits for one being made.
     std::map<std::string, std::vector<std::pair<int, nlohmann::json>>> quickWaiting_;
     bool handleQuick(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // The app uploads a shared project's audio from its folder (Uploads.h, cloud upload pick 6).
+    std::unique_ptr<Uploads> uploads_;
+    std::shared_ptr<std::atomic<bool>> uploadsQueued_ = std::make_shared<std::atomic<bool>>(false);
+    int uploadsPausedBy_ = 0;  // the window's connection while it exports (songUploadsPause)
+    void startUploads();
+    nlohmann::json uploadsMessage() const;
+    bool handleUploads(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

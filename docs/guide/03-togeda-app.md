@@ -80,6 +80,12 @@ Everything works as on studio.togeda.app, and more:
   order the project plays them. The full-quality files follow. Collaborators
   hear the quick copies until the originals arrive. A quick copy stays with
   that project only.
+- **Uploads keep going.** The full-quality files go from the project's
+  folder in the background, even with the window closed. They pick up where
+  they stopped after a restart, or when the network comes back. While you
+  export, they wait. In Low Data Mode, only the quick copies go. Quitting
+  Togeda tells you how many files are still going up. They go on when you
+  open it again.
 - **Send for review, keep the project here.** The **Review** tab in
   **Share** works for a project that's only on this Mac. Only the mix, its
   cover and the project's section names go up. Reviewers' comments come
