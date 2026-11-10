@@ -70,6 +70,11 @@ async function refreshedToken(): Promise<string> {
 }
 
 let meId: Promise<string | null> | null = null;
+const ME_KEY = "togeda.me";
+/** The id `myUserId` last found, at once and offline too (null once signed out). */
+export function knownUserId(): string | null {
+  try { return localStorage.getItem(ME_KEY); } catch { return null; }
+}
 /**
  * The signed-in person's id as the relay and api know it (`GET /v1/me`), or
  * null when no one is signed in or the api can't be reached (asked again
@@ -77,7 +82,11 @@ let meId: Promise<string | null> | null = null;
  */
 export function myUserId(): Promise<string | null> {
   meId ??= signedIn().then((yes) => (yes ? api("/v1/me", { schema: meReply }).then((r) => r.id) : null)).catch(() => null)
-    .then((id) => { if (!id) meId = null; return id; });
+    .then((id) => {
+      if (!id) meId = null;
+      else try { localStorage.setItem(ME_KEY, id); } catch { /* storage blocked */ }
+      return id;
+    });
   return meId;
 }
 
@@ -128,6 +137,7 @@ async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | 
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
   meId = null;
+  try { localStorage.removeItem(ME_KEY); } catch { /* storage blocked */ }
   await supabase()?.auth.signOut();
 }
 

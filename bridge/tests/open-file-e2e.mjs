@@ -40,6 +40,9 @@ fs.writeFileSync(path.join(copied, "Audio Files", "Kick.wav"), kick);
 fs.writeFileSync(path.join(copied, "Audio Files", "Snare.wav"), "snare");
 fs.writeFileSync(path.join(copied, "Audio Files", ".hidden.part"), "no");
 fs.writeFileSync(path.join(copied, "secret.txt"), "not yours");
+// A link in Audio Files to a file elsewhere (a song folder from someone else
+// could point one at ~/.ssh): never listed, never read.
+fs.symlinkSync(path.join(copied, "secret.txt"), path.join(copied, "Audio Files", "Link.wav"));
 // A DAWproject from another DAW, and a file that isn't a song.
 const bitwig = path.join(tmp, "From Bitwig.dawproject");
 fs.writeFileSync(bitwig, crypto.randomBytes(1000));
@@ -102,7 +105,7 @@ try {
   ok(files.length === 2, "two files are offered (notes.txt isn't)");
   const song = files.find((f) => f.name === "Copied Song"), daw = files.find((f) => f.name === "From Bitwig");
   ok(song?.kind === "togeda" && song.project === "", "a copied song folder's .togeda, naming no song of this Mac");
-  ok(JSON.stringify((song?.audio ?? []).map((a) => a.name).sort()) === JSON.stringify(["Kick.wav", "Snare.wav"]), "with the Audio Files beside it (no hidden files)");
+  ok(JSON.stringify((song?.audio ?? []).map((a) => a.name).sort()) === JSON.stringify(["Kick.wav", "Snare.wav"]), "with the Audio Files beside it (no hidden files, no links)");
   ok(daw?.kind === "dawproject" && daw.audio.length === 0 && daw.project === "", "a DAWproject, to import");
   ok((await ask(app, { t: "opens" })).files.length === 0, "taken once");
 
@@ -110,7 +113,7 @@ try {
   ok(Buffer.isBuffer(bytes) && bytes.equals(songBytes), `the song file reads whole, in pieces${Buffer.isBuffer(bytes) ? "" : `: ${JSON.stringify(bytes).slice(0, 200)}`}`);
   const k = await read(app, song.token, "Kick.wav");
   ok(Buffer.isBuffer(k) && k.equals(kick), "a sound from its Audio Files reads whole");
-  for (const bad of ["../secret.txt", "..", ".hidden.part", "Nope.wav"])
+  for (const bad of ["../secret.txt", "..", ".hidden.part", "Nope.wav", "Link.wav"])
     ok((await read(app, song.token, bad)).t === "error", `“${bad}” isn't read`);
   ok((await read(app, daw.token, "Kick.wav")).t === "error", "a DAWproject's token reads no sounds beside it");
   const d = await read(app, daw.token);

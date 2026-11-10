@@ -182,6 +182,10 @@ async fn trash_and_unused_files_are_deleted() {
         let d = deleted.lock().unwrap();
         assert!(d.contains(&format!("project/{old}")));
         assert!(d.contains(&format!("staging/{stale}")));
+        assert!(
+            d.contains(&"staging-stale".to_string()),
+            "old staged files swept"
+        );
         assert!(!d.iter().any(|p| p.starts_with("blob/")));
     }
 

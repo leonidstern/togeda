@@ -219,6 +219,8 @@ check = await (await api("/v1/blobs/check", { project, files: [{ hash: fake, siz
 const up = check.files[fake];
 res = await fetch(`${EDGE}/upload/${up.upload}`, { method: "PUT", headers: { "X-Upload-Token": up.token }, body: bytes });
 ok("upload token accepted for its staging key", res.ok);
+res = await fetch(`${EDGE}/upload/${up.upload}`, { method: "PUT", headers: { "X-Upload-Token": up.token }, body: randomBytes(5000) });
+ok("a staged file is written once: a second PUT is refused", res.status === 409, String(res.status));
 res = await fetch(`${EDGE}/upload/${randomUUID()}`, { method: "PUT", headers: { "X-Upload-Token": up.token }, body: bytes });
 ok("upload token refused for another key (CD-78 b)", res.status === 403);
 await api(`/v1/blobs/${fake}/complete`, { upload: up.upload });

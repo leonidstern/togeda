@@ -212,11 +212,14 @@ pub(crate) async fn claim(
     .execute(&mut *tx)
     .await?;
     // The same bytes can't be audio for one project and a picture for another.
-    let kind: String = sqlx::query_scalar("select kind from blobs where hash = decode($1, 'hex')")
-        .bind(&f.hash)
-        .fetch_one(&mut *tx)
-        .await?;
-    if kind != f.kind() {
+    // Until a file checks out its kind is only each upload's claim
+    // (uploads.kind), so a claim alone can't keep a file out for others.
+    let (kind, ready): (String, bool) =
+        sqlx::query_as("select kind, state = 'ready' from blobs where hash = decode($1, 'hex')")
+            .bind(&f.hash)
+            .fetch_one(&mut *tx)
+            .await?;
+    if ready && kind != f.kind() {
         tx.rollback().await?;
         return Ok(Answer::Refused { reason: "kind" });
     }
@@ -271,26 +274,28 @@ pub(crate) async fn claim(
     let open: Option<String> = sqlx::query_scalar(
         "select id::text from uploads
          where project = $1::uuid and hash = decode($2, 'hex') and \"user\" = $3::uuid
-           and size = $4 and state = 'open' and expires_at > now()
+           and size = $4 and state = 'open' and expires_at > now() and coalesce(kind, $5) = $5
          order by created_at desc limit 1",
     )
     .bind(project)
     .bind(&f.hash)
     .bind(user)
     .bind(f.size)
+    .bind(f.kind())
     .fetch_optional(&mut *tx)
     .await?;
     let upload = match open {
         Some(id) => id,
         None => {
             sqlx::query_scalar(
-                "insert into uploads (hash, project, \"user\", size)
-                 values (decode($1, 'hex'), $2::uuid, $3::uuid, $4) returning id::text",
+                "insert into uploads (hash, project, \"user\", size, kind)
+                 values (decode($1, 'hex'), $2::uuid, $3::uuid, $4, $5) returning id::text",
             )
             .bind(&f.hash)
             .bind(project)
             .bind(user)
             .bind(f.size)
+            .bind(f.kind())
             .fetch_one(&mut *tx)
             .await?
         }
@@ -434,15 +439,17 @@ pub struct AdoptReq {
 
 /// Audio that plays in another project the caller can open, for this one
 /// without uploading it again (Import Tracks, Save as New Project): CD-80's
-/// proof of possession is that project's verified copy. Editors only.
-/// Answers the hashes this project may now read.
+/// proof of possession is that project's verified copy. Editors of this
+/// project who are members of `from` (a share link to it isn't enough: a
+/// link visitor could otherwise keep its files for good). Answers the hashes
+/// this project may now read.
 pub async fn adopt(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<AdoptReq>,
 ) -> Result<Json<Value>> {
     valid_hashes(&req.hashes)?;
-    let (_, role) = caller(&state, &headers, &req.project).await?;
+    let (user, role) = caller(&state, &headers, &req.project).await?;
     if !role.edits() {
         return Err(ApiError(StatusCode::FORBIDDEN, "editors only"));
     }
@@ -452,10 +459,12 @@ pub async fn adopt(
     let ready: Vec<String> = sqlx::query_scalar(
         "select encode(r.hash, 'hex') from blob_refs r join blobs b on b.hash = r.hash
          where r.project = $1::uuid and r.state = 'verified' and b.state = 'ready'
-           and encode(r.hash, 'hex') = any($2)",
+           and encode(r.hash, 'hex') = any($2)
+           and exists (select 1 from members m where m.project = $1::uuid and m.\"user\" = $3::uuid)",
     )
     .bind(&req.from)
     .bind(&req.hashes)
+    .bind(&user)
     .fetch_all(&mut *tx)
     .await?;
     sqlx::query(
@@ -480,10 +489,13 @@ pub async fn status(
     caller(&state, &headers, &req.project).await?;
     let rows: Vec<StatusRow> = sqlx::query_as(
         "select encode(b.hash, 'hex') as hash, b.state::text as blob, r.state::text as reference,
-                b.holder::text as holder, u.name as holder_name, b.format, b.rate, b.channels,
+                hm.\"user\"::text as holder, u.name as holder_name, b.format, b.rate, b.channels,
                 b.frames, b.error
          from blob_refs r join blobs b on b.hash = r.hash
-         left join users u on u.id = b.holder
+         -- Who holds the file only when they're in this project: anyone can
+         -- add a hash to a project they edit, and mustn't learn who has it elsewhere.
+         left join members hm on hm.project = r.project and hm.\"user\" = b.holder
+         left join users u on u.id = hm.\"user\"
          where r.project = $1::uuid and encode(r.hash, 'hex') = any($2)",
     )
     .bind(&req.project)

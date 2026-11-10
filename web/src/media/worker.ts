@@ -275,9 +275,11 @@ async function decode(hash: string, blob: Blob, rate: number, name: string, prog
   return meta;
 }
 
-async function importBlob(id: number, blob: Blob, name: string, rate: number, knownHash?: string): Promise<Reply> {
+async function importBlob(id: number, blob: Blob, name: string, rate: number, knownHash?: string, check = false): Promise<Reply> {
   const progress = (phase: "hash" | "decode") => (done: number) => post({ id, progress: { phase, done } });
-  const hash = knownHash ?? hashBlob(blob, progress("hash"));
+  const hash = knownHash && !check ? knownHash : hashBlob(blob, progress("hash"));
+  // A download whose bytes aren't the file it names is never kept or played.
+  if (knownHash && hash !== knownHash) throw new Error("the server's copy doesn't match the file");
   let meta = await readMeta(hash);
   if (!meta?.decoded.includes(rate) || !(await store.file(`cache/${hash}.peaks-v1`))) {
     await keepOriginal(hash, blob);
@@ -458,7 +460,9 @@ self.onmessage = (ev: MessageEvent<Request>) => {
     try {
       switch (req.op) {
         case "import":
-          return post(await importBlob(req.id, req.blob, req.name, req.rate, req.hash));
+          return post(await importBlob(req.id, req.blob, req.name, req.rate, req.hash, req.check));
+        case "hash":
+          return post({ id: req.id, result: hashBlob(req.blob, () => {}) });
         case "take": {
           const blob = flac(req.rate, req.channels, req.pcm);
           return post(await importBlob(req.id, blob, req.name, req.rate));

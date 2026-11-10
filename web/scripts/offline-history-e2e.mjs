@@ -68,6 +68,22 @@ try {
   const trashed = (await (await fetch(`${API}/v1/projects?filter=trash`, { headers: H })).json()).projects.some((p) => p.id === made.id);
   ok("the project went to Trash", trashed);
 
+  // A call made on this computer by someone else (another account that was
+  // signed in here) waits for them, and holds nothing else up.
+  const other = await (await fetch(`${API}/v1/projects`, { method: "POST", headers: H, body: JSON.stringify({ name: "Not Theirs" }) })).json();
+  await a.route((u) => u.href.startsWith(API), (r) => r.abort("internetdisconnected"));
+  await A.evaluate(async (id) => {
+    const o = window.__arrange.outbox;
+    await o.sendOrKeep({ kind: "trash", method: "PATCH", path: `/v1/projects/${id}`, body: { trashed: true }, what: "Move to Trash" });
+    o.waiting("trash")[0].user = "00000000-0000-4000-8000-0000000000ee";
+    await o.sendOrKeep({ kind: "version", method: "PATCH", path: `/v1/projects/${id}`, body: { name: "Renamed Here" }, what: "Rename" });
+  }, other.id);
+  await a.unrouteAll();
+  await A.evaluate(() => window.__arrange.outbox.flushOutbox());
+  ok("someone else's call waits for them", await until(A, () => window.__arrange.outbox.waiting().length === 1 && window.__arrange.outbox.waiting("trash").length === 1));
+  const others = (await (await fetch(`${API}/v1/projects?filter=trash`, { headers: H })).json()).projects;
+  ok("…and isn't sent as anna", !others.some((p) => p.id === other.id));
+
   // A preset saved with the page's id, sent twice (a lost answer): one preset.
   const id = crypto.randomUUID();
   const req = { id, kind: "plugin", name: "Offline Preset", plugin: "test|Test Delay", plugins: [{ name: "Test Delay", vendor: "Togeda", format: "Test" }], body: { slots: [] }, colors: 0 };

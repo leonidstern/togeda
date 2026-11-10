@@ -12,9 +12,14 @@
 //   POST /upload/<id>/mpu                     start a multipart upload -> {mpu}
 //   PUT  /upload/<id>/mpu/<mpu>/<part>        one 8 MiB part -> {part, etag}
 //   POST /upload/<id>/mpu/<mpu>/complete      {parts: [{part, etag}]}
+// A staged file is written once: a second PUT, multipart start or complete
+// for the same upload id is refused (409), so the bytes media-jobs hashed are
+// the bytes it promotes.
 // Internal, for media-jobs, with X-Internal-Key: <hex HMAC of 'internal'>:
-//   GET|DELETE /internal/staging/<id>
-//   POST /internal/promote/<id>/<hex>         copy staging to the content key if empty
+//   GET|DELETE /internal/staging/<id>         GET answers the staged file's ETag
+//   POST /internal/promote/<id>/<hex>?etag=<etag>   copy staging to the content key if empty,
+//                                             only while it still has that ETag (412 if not)
+//   DELETE /internal/staging-stale            staged files older than 9 days -> {more}
 //   PUT  /internal/derived/<hex>/<peaks-v1|opus-v1>
 // and for the relay and api (services/common/src/store.rs):
 //   GET|PUT|DELETE /internal/doc/<project>/<project|comments>/<seq>   packed history (CD-58)
@@ -37,11 +42,17 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DOWNLOAD = new RegExp(`^/(${HASH})(?:/(peaks-v1|opus-v1))?$`);
 const UPLOAD = new RegExp(`^/upload/(${UUID})(?:/mpu(?:/([^/]+)/(\\d+|complete))?)?$`);
 const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HASH})(?:/(${HASH}|peaks-v1|opus-v1))?$`);
-const CLEANUP = new RegExp(`^/internal/(?:project/(${UUID})|blob/(${HASH}))$`);
+const CLEANUP = new RegExp(`^/internal/(?:project/(${UUID})|blob/(${HASH})|(staging-stale))$`);
 const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|(?:fx|preset)/${UUID}/${HASH}|card/${UUID}/(?:song|${UUID}(?:\\.cover)?))$`);
 const SINGLE_PUT_MAX = 16 << 20;
 const PROJECT_FILE_MAX = 95 << 20; // relay room.rs PACK_MAX_BYTES; Workers take request bodies up to 100 MB
 const MAX_FILE = 2_000_000_000;
+// R2's smallest part (all but the last): a file of `size` needs at most this many.
+const MIN_PART = 5 << 20;
+// An upload id takes writes for 7 days (uploads.expires_at; each claim
+// hands out a 24 h token for it): a staged file older than 9 days can't be
+// written again and no job still needs it.
+const STALE_STAGING_MS = 9 * 86_400_000;
 
 // APP_ORIGIN may list several origins, comma-separated (staging also lets in
 // the local dev server); the one the request came from is echoed back.
@@ -149,15 +160,24 @@ async function upload(request: Request, env: Env, headers: Record<string, string
     if (size > SINGLE_PUT_MAX || length !== size || !request.body) {
       return new Response("size mismatch", { status: 400, headers });
     }
+    if (await env.AUDIO.head(key)) return new Response("already uploaded", { status: 409, headers });
     await env.AUDIO.put(key, request.body);
     return json({ ok: true }, headers);
   }
   if (root && request.method === "POST") {
+    if (await env.AUDIO.head(key)) return new Response("already uploaded", { status: 409, headers });
     const created = await env.AUDIO.createMultipartUpload(key);
     return json({ mpu: created.uploadId }, headers);
   }
   if (mpu && part === "complete" && request.method === "POST") {
     const body = (await request.json()) as { parts: { part: number; etag: string }[] };
+    if (!Array.isArray(body?.parts) || body.parts.length > Math.ceil(size / MIN_PART)) {
+      return new Response("bad parts", { status: 400, headers });
+    }
+    if (await env.AUDIO.head(key)) {
+      await env.AUDIO.resumeMultipartUpload(key, mpu).abort().catch(() => {});
+      return new Response("already uploaded", { status: 409, headers });
+    }
     const done = await env.AUDIO.resumeMultipartUpload(key, mpu).complete(
       body.parts.map((p) => ({ partNumber: p.part, etag: p.etag })),
     );
@@ -169,7 +189,7 @@ async function upload(request: Request, env: Env, headers: Record<string, string
   }
   if (mpu && part && request.method === "PUT") {
     const n = Number(part);
-    if (n < 1 || n > 10000 || length <= 0 || length > SINGLE_PUT_MAX || !request.body) {
+    if (n < 1 || n > Math.ceil(size / MIN_PART) || length <= 0 || length > SINGLE_PUT_MAX || !request.body) {
       return new Response("bad part", { status: 400, headers });
     }
     const uploaded = await env.AUDIO.resumeMultipartUpload(key, mpu).uploadPart(n, request.body);
@@ -208,11 +228,25 @@ async function projectFile(request: Request, env: Env, path: string): Promise<Re
 // answers {more: true} and the caller asks again.
 const CLEANUP_PAGES = 10;
 
-async function cleanup(request: Request, env: Env, project?: string, hash?: string): Promise<Response> {
+async function cleanup(request: Request, env: Env, project?: string, hash?: string, stale?: string): Promise<Response> {
   if (!(await signed(env, "internal", request.headers.get("X-Internal-Key") ?? undefined))) {
     return new Response("forbidden", { status: 403 });
   }
   if (request.method !== "DELETE") return new Response("not found", { status: 404 });
+  if (stale) {
+    // Files written to staging after their job (a token still valid) or
+    // never completed: past the token's life nobody writes or reads them.
+    const before = Date.now() - STALE_STAGING_MS;
+    let cursor: string | undefined;
+    for (let page = 0; page < CLEANUP_PAGES; page++) {
+      const list = await env.AUDIO.list({ prefix: "staging/", limit: 1000, cursor });
+      const old = list.objects.filter((o) => o.uploaded.getTime() < before).map((o) => o.key);
+      if (old.length) await env.AUDIO.delete(old);
+      if (!list.truncated) return Response.json({ more: false });
+      cursor = list.cursor;
+    }
+    return Response.json({ more: true });
+  }
   if (hash) {
     await env.AUDIO.delete([contentKey(hash), `derived/${hash}/peaks-v1`, `derived/${hash}/opus-v1`]);
     return new Response(null, { status: 204 });
@@ -244,13 +278,18 @@ async function internal(request: Request, env: Env, m: RegExpExecArray): Promise
     }
     const object = await env.AUDIO.get(stagingKey(id));
     if (!object) return new Response("not found", { status: 404 });
-    return new Response(object.body, { headers: { "Content-Length": String(object.size) } });
+    return new Response(object.body, { headers: { "Content-Length": String(object.size), ETag: object.etag } });
   }
   if (kind === "promote" && extra && request.method === "POST") {
+    // The ETag media-jobs read with the bytes it hashed: anything else in
+    // staging now isn't what was checked, so it never reaches a content key.
+    const etag = new URL(request.url).searchParams.get("etag");
+    if (!etag) return new Response("etag needed", { status: 400 });
     // Content keys are written once: identical bytes need no second copy (CD-81).
     if (await env.AUDIO.head(contentKey(extra))) return Response.json({ copied: false });
-    const object = await env.AUDIO.get(stagingKey(id));
+    const object = await env.AUDIO.get(stagingKey(id), { onlyIf: { etagMatches: etag } });
     if (!object) return new Response("not found", { status: 404 });
+    if (!("body" in object)) return new Response("changed since it was checked", { status: 412 });
     const { readable, writable } = new FixedLengthStream(object.size);
     const pipe = object.body.pipeTo(writable);
     await env.AUDIO.put(contentKey(extra), readable);
@@ -280,7 +319,7 @@ export default {
     m = INTERNAL.exec(url.pathname);
     if (m) return internal(request, env, m);
     m = CLEANUP.exec(url.pathname);
-    if (m) return cleanup(request, env, m[1], m[2]);
+    if (m) return cleanup(request, env, m[1], m[2], m[3]);
     m = PROJECT_FILE.exec(url.pathname);
     if (m) return projectFile(request, env, m[1]);
     return new Response("not found", { status: 404, headers });

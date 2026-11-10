@@ -61,8 +61,10 @@ struct Job {
     size: i64,
     attempts: i32,
     ready: bool,
-    /// The blob's kind: `audio`, `video` or `voice`.
+    /// What the upload says the file is: `audio`, `video` or `voice`.
     kind: String,
+    /// The blob's kind: what the first upload that checked out said.
+    stored: String,
 }
 
 /// A proxy to make for a file whose peaks are already stored.
@@ -97,7 +99,8 @@ enum Outcome {
 
 impl Jobs {
     async fn claim(&self) -> Result<Option<Job>, sqlx::Error> {
-        let row: Option<(String, String, String, i64, i32, bool, String)> = sqlx::query_as(
+        #[allow(clippy::type_complexity)]
+        let row: Option<(String, String, String, i64, i32, bool, String, String)> = sqlx::query_as(
             "with next as (
                select upload from media_jobs
                where locked_until is null or locked_until < now()
@@ -107,12 +110,12 @@ impl Jobs {
              from next, uploads u, blobs b
              where j.upload = next.upload and u.id = j.upload and b.hash = u.hash
              returning u.id::text, encode(u.hash, 'hex'), u.project::text, u.size,
-                       j.attempts, b.state = 'ready', b.kind",
+                       j.attempts, b.state = 'ready', coalesce(u.kind, b.kind), b.kind",
         )
         .fetch_optional(&self.db)
         .await?;
-        Ok(
-            row.map(|(upload, hash, project, size, attempts, ready, kind)| Job {
+        Ok(row.map(
+            |(upload, hash, project, size, attempts, ready, kind, stored)| Job {
                 upload,
                 hash,
                 project,
@@ -120,21 +123,28 @@ impl Jobs {
                 attempts,
                 ready,
                 kind,
-            }),
-        )
+                stored,
+            },
+        ))
     }
 
     fn url(&self, path: &str) -> String {
         format!("{}/internal/{path}", self.edge)
     }
 
-    /// Streams the staged upload to `path`; returns (bytes, sha256 hex).
-    async fn fetch(&self, job: &Job, path: &Path) -> Result<Option<(i64, String)>, String> {
+    /// Streams the staged upload to `path`; returns (bytes, sha256 hex,
+    /// ETag). The ETag names the bytes read: promote
+    /// copies only while staging still holds that ETag (the edge refuses a
+    /// second write, and this catches one racing it).
+    async fn fetch(&self, job: &Job, path: &Path) -> Result<Option<(i64, String, String)>, String> {
         let req = self
             .http
             .get(self.url(&format!("staging/{}", job.upload)))
             .header("X-Internal-Key", &self.key);
-        self.save(req, path, job.size).await
+        Ok(self
+            .save(req, path, job.size)
+            .await?
+            .map(|(size, hash, etag)| (size, hash, etag.unwrap_or_default())))
     }
 
     /// Streams a stored original to `path`, with a download token as the
@@ -149,17 +159,20 @@ impl Jobs {
             .http
             .get(format!("{}/{hash}", self.edge))
             .header("X-Media-Token", token);
-        self.save(req, path, common::media::MAX_FILE_BYTES).await
+        Ok(self
+            .save(req, path, common::media::MAX_FILE_BYTES)
+            .await?
+            .map(|(size, hash, _)| (size, hash)))
     }
 
     /// Writes a download to `path` while hashing it, stopping past `max`
-    /// bytes; None when the edge has no such file.
+    /// bytes; None when the edge has no such file. Also the answer's ETag.
     async fn save(
         &self,
         req: reqwest::RequestBuilder,
         path: &Path,
         max: i64,
-    ) -> Result<Option<(i64, String)>, String> {
+    ) -> Result<Option<(i64, String, Option<String>)>, String> {
         let mut res = req.send().await.map_err(|e| e.to_string())?;
         if res.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
@@ -167,6 +180,11 @@ impl Jobs {
         if !res.status().is_success() {
             return Err(format!("edge answered {}", res.status()));
         }
+        let etag = res
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let mut file = tokio::fs::File::create(path)
             .await
             .map_err(|e| e.to_string())?;
@@ -181,7 +199,7 @@ impl Jobs {
             file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         }
         file.flush().await.map_err(|e| e.to_string())?;
-        Ok(Some((size, hex::encode(sha.finalize()))))
+        Ok(Some((size, hex::encode(sha.finalize()), etag)))
     }
 
     /// Whether a project that has this file is shared, so it gets a proxy now.
@@ -252,6 +270,22 @@ impl Jobs {
         }
     }
 
+    /// Err(None) when staging no longer holds the bytes that were hashed (412).
+    async fn promote(&self, path: &str) -> Result<(), Option<String>> {
+        let res = self
+            .http
+            .post(self.url(path))
+            .header("X-Internal-Key", &self.key)
+            .send()
+            .await
+            .map_err(|e| Some(e.to_string()))?;
+        match res.status() {
+            s if s.is_success() => Ok(()),
+            reqwest::StatusCode::PRECONDITION_FAILED => Err(None),
+            s => Err(Some(format!("edge {path}: {s}"))),
+        }
+    }
+
     async fn run(&self, job: &Job) -> Outcome {
         let dir = self.tmp.join(&job.upload);
         let _ = tokio::fs::create_dir_all(&dir).await;
@@ -262,10 +296,10 @@ impl Jobs {
 
     async fn verify(&self, job: &Job, dir: &Path) -> Outcome {
         let original = dir.join("original");
-        match self.fetch(job, &original).await {
+        let etag = match self.fetch(job, &original).await {
             Err(e) => return Outcome::Retry(e),
             Ok(None) => return Outcome::Failed("upload missing".into()),
-            Ok(Some((size, hash))) => {
+            Ok(Some((size, hash, etag))) => {
                 if size != job.size || hash != job.hash {
                     let _ = self
                         .edge(
@@ -276,11 +310,21 @@ impl Jobs {
                         .await;
                     return Outcome::Failed("bytes do not match the hash".into());
                 }
+                // R2's ETags are hex, with "-<parts>" for a multipart file.
+                // An edge from before 2026-11-09 sends none (only while a
+                // deploy is half done: services go before the edge).
+                if !etag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    return Outcome::Retry("the edge sent a strange ETag".into());
+                }
+                etag
             }
-        }
+        };
         // Someone already verified these bytes: possession is proven, and
         // the peaks exist (the proxy too, or finish queues it if needed).
         let mut made = false;
+        if job.ready && job.kind != job.stored {
+            return Outcome::Failed(format!("already stored as {}", job.stored));
+        }
         let probe = if job.ready {
             None
         } else if job.kind != "audio" {
@@ -307,7 +351,9 @@ impl Jobs {
                         None,
                     )
                     .await;
-                return Outcome::Invalid(what.into());
+                // Only this upload's claim was wrong: the same bytes may still
+                // come as what they are (a claim mustn't block a file for all).
+                return Outcome::Failed(what.into());
             }
             None
         } else {
@@ -359,9 +405,25 @@ impl Jobs {
                 }
             }
         };
-        let promote = format!("promote/{}/{}", job.upload, job.hash);
-        if let Err(e) = self.edge(reqwest::Method::POST, &promote, None).await {
-            return Outcome::Retry(e);
+        let promote = if etag.is_empty() {
+            format!("promote/{}/{}", job.upload, job.hash)
+        } else {
+            format!("promote/{}/{}?etag={etag}", job.upload, job.hash)
+        };
+        match self.promote(&promote).await {
+            Ok(()) => {}
+            Err(Some(e)) => return Outcome::Retry(e),
+            Err(None) => {
+                // Written again after it was hashed: never trust either copy.
+                let _ = self
+                    .edge(
+                        reqwest::Method::DELETE,
+                        &format!("staging/{}", job.upload),
+                        None,
+                    )
+                    .await;
+                return Outcome::Failed("the upload changed while it was checked".into());
+            }
         }
         let _ = self
             .edge(
@@ -377,6 +439,12 @@ impl Jobs {
         let mut tx = self.db.begin().await?;
         let (state, error) = match &outcome {
             Outcome::Ready(probe, made) => {
+                // The first upload that checks out says what the file is.
+                sqlx::query("update blobs set kind = $2 where hash = decode($1, 'hex') and state <> 'ready'")
+                    .bind(&job.hash)
+                    .bind(&job.kind)
+                    .execute(&mut *tx)
+                    .await?;
                 if *made {
                     sqlx::query("update blobs set proxy = true where hash = decode($1, 'hex')")
                         .bind(&job.hash)
