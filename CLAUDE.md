@@ -210,6 +210,10 @@ follow, add one line here in the same PR.
   latency; Native: the interface's round trip, saved per interface and
   buffer); Input Monitoring in Native plays the armed track's interface
   input at its fader and pan, plug-ins not yet (decision card option a).
+  A track's Input is None by default (Leo 2026-11-10, "input should be none
+  by default", "not microphone"): `in` null is None, "mic" the microphone;
+  Record with no armed track or an Input of None says to pick one (no new
+  track is made).
 - **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
   Togeda Bridge (not Web MIDI); mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.

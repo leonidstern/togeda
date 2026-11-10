@@ -616,12 +616,13 @@ lost.
 
 To record:
 
-1. Click the red dot on a track's header (**Record Enable**) to pick the
-   track. With none picked, Togeda records on the selected track if it's empty,
-   else on a new track.
-2. Click **Record** in the toolbar, or press **R** or **F9**. The project
+1. Pick what the track records: its **Input** (see below). A new track's
+   Input is **None**, so nothing records by accident.
+2. Click the red dot on the track's header (**Record Enable**). With none
+   picked, Togeda records on the selected track if it's empty.
+3. Click **Record** in the toolbar, or press **R** or **F9**. The project
    plays from the playhead and the take records.
-3. Click **Record** again, or press **R**, to stop.
+4. Click **Record** again, or press **R**, to stop.
 
 The take plays at once, as **Take 1**, **Take 2** and so on, ready to comp
 (see [Takes](#takes)).
@@ -640,6 +641,7 @@ last pass shorter than a second is dropped.
 **Pick what a track records.** A track's **Input**, in its right-click menu
 or on its strip in Session View, is one of:
 
+- **None**: the start for every track. It records nothing.
 - **Microphone**: your computer's input, in mono.
 - **Another track**: what that track plays after its fader, in stereo and in
   time, with nothing to calibrate. Print a bus, a send or your outboard

@@ -236,6 +236,7 @@ if (withMedia) {
 
   // Ben records a take on Bass with Chromium's fake microphone (a beep each second).
   const bassId = await B.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
+  await B.page.evaluate((id) => __arrange.act.audioFrom(id, "mic"), bassId); // Input starts at None
   await B.page.click(`[data-arm="${bassId}"]`);
   await B.page.evaluate(() => __arrange.locate(__arrange.model.ticksPerBar() * 8));
   await B.page.click("#record");
