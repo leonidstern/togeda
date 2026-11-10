@@ -177,8 +177,8 @@ function Comments({ c }: { c: Collab }) {
         </label>
         }>
         <ButtonMenu label="More for comments" placement="bottom end" className="w-[350px]" items={[
-          { id: "next", label: "Go to Next Comment", keys: keyLabel(COMMENT_NEXT), data: { "comments-next": "" }, run: () => c.stepThread(1) },
           { id: "prev", label: "Go to Previous Comment", keys: keyLabel(COMMENT_PREV), data: { "comments-prev": "" }, run: () => c.stepThread(-1) },
+          { id: "next", label: "Go to Next Comment", keys: keyLabel(COMMENT_NEXT), data: { "comments-next": "" }, run: () => c.stepThread(1) },
           { id: "read", label: `Mark All Read${unread ? ` (${unread} New)` : ""}`, disabled: !unread, data: { "mark-read": "" }, run: () => c.markAllRead() },
           "-",
           { id: "export", label: list.length === 1 ? "Export the Comment Shown" : `Export the ${list.length} Comments Shown`, header: true, run: () => {} },
