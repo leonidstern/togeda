@@ -668,6 +668,13 @@ auto-numbered split names, and pencil waveform repair.
   in that project only (never global by hash, never adopted elsewhere);
   `/v1/blobs/status` names it as `quick` and collaborators play it until
   the original is ready. Test: `web/scripts/quick-copy-e2e.mjs`.
+  You always see it (Leo 2026-11-10, quick-copy marker "do recs" 1-3, any
+  proxy, not only the Mac's): a clip playing one says "Quick copy" at its
+  name bar's right end (`media.quick`); the info bar counts them ("Quick
+  copies: 3 files", amber dot); Export, Commit Track, Render with Plug-in,
+  Consolidate and Save to Computer wait for the originals by default
+  (When Ready, `ui/QuickWait.tsx`, the Export window in itself) or go
+  ahead With Quick Copies, named in Session info.txt.
 - App uploads (cloud upload pick 6): in the Togeda window the page claims
   each original and hands the claim to the app (`songUpload`,
   `bridge/src/core/Uploads.h`), which sends it from the project's Audio

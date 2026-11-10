@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AskHost } from "../../ui/ask";
+import { QuickWaitHost } from "./QuickWait";
 import { useSignal } from "../../ui/store";
 import { cx, popPanel, useTypingFocus } from "../../ui/kit";
 import { Bottom } from "./Bottom";
@@ -96,6 +97,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <FindTrack key={k("FindTrack")} />
       <ShareSheet key={k("ShareSheet")} />
       <AskHost />
+      <QuickWaitHost />
       <SavePresetHost />
     </AppContext.Provider>
   );

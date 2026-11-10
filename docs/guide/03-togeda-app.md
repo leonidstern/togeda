@@ -78,7 +78,9 @@ Everything works as on studio.togeda.app, and more:
 - **Collaborators play it within moments.** When a project goes online
   from the Togeda app, a small quick copy of each file goes first, in the
   order the project plays them. The full-quality files follow. Collaborators
-  hear the quick copies until the originals arrive. A quick copy stays with
+  hear the quick copies until the originals arrive, and each clip says
+  **Quick copy** while it plays one ([Quick
+  copies](02-working-together.md#quick-copies)). A quick copy stays with
   that project only.
 - **Uploads keep going.** The full-quality files go from the project's
   folder in the background, even with the window closed. They pick up where

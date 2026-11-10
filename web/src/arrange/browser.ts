@@ -76,8 +76,9 @@ export function projectAudio(model: Model, media: Media): FileItem[] {
   for (const f of all) {
     const a = media.get(f.hash);
     if (a) f.frames = a.frames;
-    const s = media.state(f.hash);
-    f.status = s?.state === "uploading" ? `Uploading ${Math.round((s.progress ?? 0) * 100)}%`
+    const s = media.state(f.hash), quick = !!a && media.quick(f.hash);
+    f.status = quick ? (s?.state === "waiting" && s.holderName ? `Quick copy · original waiting for ${s.holderName}` : "Quick copy")
+      : s?.state === "uploading" ? `Uploading ${Math.round((s.progress ?? 0) * 100)}%`
       : s?.state === "local" || s?.state === "verifying" ? "Uploading"
       : s?.state === "waiting" ? (s.holderName ? `Waiting for ${s.holderName}` : "Waiting")
       : s?.state === "failed" || s?.state === "invalid" ? "Couldn't upload"

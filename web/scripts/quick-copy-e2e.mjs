@@ -4,10 +4,12 @@
 // for the app (?quick=1 takes copies made here by daw-media). Checks the
 // order of uploads, media-jobs' check of a quick copy (the real daw-media),
 // the status that names it, and a collaborator playing it while the
-// original isn't up yet.
+// original isn't up yet. Then in the arrangement (quick-copy marker picks
+// 1-3): the clip and the info bar say "Quick copy", Commit Track asks, and
+// Export When Ready waits for the original and then exports.
 // Usage: MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... API_URL=http://localhost:8081 \
-//        node web/scripts/quick-copy-e2e.mjs http://localhost:4173/
+//        node web/scripts/quick-copy-e2e.mjs http://localhost:4173/ [screenshot dir]
 // The web app must be built with VITE_API_URL=$API_URL and
 // VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
 
@@ -20,7 +22,7 @@ import { chromium } from "./app/playwright.mjs";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787";
 const JOBS_PORT = process.env.MEDIA_JOBS_PORT ?? "8092";
 
-const APP = process.argv[2];
+const APP = process.argv[2], SHOTS = process.argv[3];
 const { MEDIA_JOBS_BIN, DAW_MEDIA, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.env;
 const API = process.env.API_URL ?? "http://localhost:8081";
 const EDGE = `http://localhost:${MEDIA_PORT}`;
@@ -176,6 +178,83 @@ try {
   ok("a quick copy only of a file the song has", stranger?.action === "refused" && stranger.reason === "of", JSON.stringify(stranger));
   const elsewhere = (await api("/v1/blobs/status", { project, hashes: [hLate] })).blobs[hLate];
   ok("another song doesn't see it", !elsewhere?.quick);
+
+  // ---------- The clip and the info bar say so; prints wait (quick-copy marker picks 1-3) ----------
+  const json = async (user, path, method = "GET", body) =>
+    (await fetch(`${API}${path}`, { method, headers: { "Content-Type": "application/json", "X-Dev-User": user }, body: body && JSON.stringify(body) })).json().catch(() => null);
+  const { id: show } = await json("anna", "/v1/projects", "POST", { name: "Quick Show" });
+  await json("anna", `/v1/projects/${show}/members`, "POST", { email: "ben@dev.local", role: "editor" });
+  const bassHz = 165 + jitter(), bass = wav16(16, bassHz), hBass = sha(bass);
+  writeFileSync(join(dir, "Bass DI.wav"), bass);
+  const later = (await api("/v1/blobs/check", { project: show, files: [{ hash: hBass, size: bass.length, name: "Bass DI.wav" }] })).files[hBass];
+  const qb = quickOf("Bass DI.wav"), hQb = sha(qb);
+  const upq = (await api("/v1/blobs/check", { project: show, files: [{ hash: hQb, size: qb.length, kind: "proxy", of: hBass }] })).files[hQb];
+  await fetch(`${EDGE}/upload/${upq.upload}`, { method: "PUT", headers: { "X-Upload-Token": upq.token }, body: qb });
+  await api(`/v1/blobs/${hQb}/complete`, { upload: upq.upload });
+  ok("the show's bass has its quick copy, not its original", await until(async () => (await api("/v1/blobs/status", { project: show, hashes: [hBass] })).blobs[hBass]?.quick === hQb));
+
+  const A = await (await browser.newContext()).newPage();
+  A.on("pageerror", (e) => console.log("[anna] page error", e.message));
+  await A.goto(`${APP}p/${show}?dev_user=anna`);
+  await A.waitForFunction(() => window.__arrange?.model?.masterId?.() && window.__arrange.status().joined, null, { timeout: 30000 });
+  await A.evaluate((h) => {
+    const m = window.__arrange.model;
+    m.addClip({ track: m.tracks()[0].id, tick: 0, blob: h, frames: 16 * 48000, name: "Bass DI" });
+    m.addFile(h, "Bass DI.wav", 16 * 48000);
+    m.doc.commit();
+  }, hBass);
+  await until(() => A.evaluate(() => window.__arrange.status().unacked === 0), 20000);
+
+  const B = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
+  B.on("pageerror", (e) => console.log("[ben] page error", e.message));
+  await B.goto(`${APP}p/${show}?dev_user=ben`);
+  await B.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30000 });
+  const heard = await until(() => B.evaluate((h) => window.__arrange.media.quick(h), hBass), 60000);
+  ok("Ben plays the bass from its quick copy", heard);
+  ok("…the clip's name bar says Quick copy", await until(() => B.evaluate(() => window.__arrange.scene().clips.some((c) => c.name === "Bass DI" && c.quick)), 10000));
+  const line = await until(() => B.locator("#info-quick").textContent().catch(() => ""), 10000);
+  ok("…and the info bar counts it", /Quick copies: 1 file/.test(line ?? ""), line);
+  if (SHOTS) await B.screenshot({ path: join(SHOTS, "quick-copy.png") });
+
+  // Consolidate asks first (as Commit Track, Render and Save to Computer do); Cancel leaves the project as it was.
+  const clipsBefore = await B.evaluate(() => window.__arrange.model.clips().map((c) => c.id).join());
+  await B.evaluate((h) => {
+    const a = window.__arrange, c = a.model.clips().find((x) => x.blob === h);
+    a.st.range = { s: c.span.s, e: a.model.clipEnd(c), tracks: [c.span.t] };
+    a.command("consolidate");
+  }, hBass);
+  const askedC = await until(() => B.isVisible("#quick-wait [data-act=ready]"), 10000);
+  ok("Consolidate asks before printing a quick copy", askedC);
+  const asks = await B.textContent("#quick-wait");
+  ok("…offering Consolidate When Ready and Consolidate with Quick Copies", /Consolidate When Ready/.test(asks) && /Consolidate with Quick Copies/.test(asks), asks);
+  if (SHOTS) await B.locator("#quick-wait").screenshot({ path: join(SHOTS, "quick-wait.png") });
+  await B.click("#quick-wait [data-cancel]");
+  await sleep(500);
+  ok("…and Cancel changes nothing", (await B.evaluate(() => window.__arrange.model.clips().map((c) => c.id).join())) === clipsBefore);
+  await B.evaluate(() => { window.__arrange.st.range = null; });
+
+  // The Export window waits for the original, then exports by itself.
+  if (!(await B.locator("#export-dialog").count())) {
+    if (await B.locator("#export").count()) await B.click("#export");
+    else { await B.click("#toolbar-more"); await B.click('[data-menu="more-export"]'); }
+  }
+  await B.click('#export-dialog [data-group="kind"] [data-v="mix"]');
+  const warned = await until(() => B.locator("#export-dialog [data-quick-copies]").textContent().catch(() => ""), 10000);
+  ok("Export says the file is still a quick copy", /1 file is still a quick copy/.test(warned ?? ""), warned);
+  ok("…with Export When Ready and Export with Quick Copies", (await B.textContent('#export-dialog [data-act="go"]')).trim() === "Export When Ready"
+    && (await B.textContent('#export-dialog [data-act="go-quick"]')).trim() === "Export with Quick Copies");
+  if (SHOTS) await B.locator("#export-dialog").screenshot({ path: join(SHOTS, "export-quick-copies.png") });
+  await B.click('#export-dialog [data-act="go"]');
+  ok("Export When Ready waits", /Waiting for Originals/.test(await B.textContent('#export-dialog [data-act="go"]')) && !(await B.evaluate(() => window.__lastExport)));
+  // The original goes up now; Ben's page brings it in, and the export runs.
+  await fetch(`${EDGE}/upload/${later.upload}`, { method: "PUT", headers: { "X-Upload-Token": later.token }, body: bass });
+  await api(`/v1/blobs/${hBass}/complete`, { upload: later.upload });
+  const original = await until(() => B.evaluate((h) => !window.__arrange.media.quick(h) && !!window.__arrange.media.get(h), hBass), 120000);
+  ok("the original replaces the quick copy", original);
+  ok("…the clip and the info bar stop saying Quick copy", await until(async () => !(await B.locator("#info-quick").count())
+    && (await B.evaluate(() => !window.__arrange.scene().clips.some((c) => c.quick))), 10000));
+  const exported = await until(() => B.evaluate(() => window.__lastExport?.name), 60000);
+  ok("…and the export runs by itself", !!exported, exported);
 } catch (e) {
   ok("ran to the end", false, e.stack);
 } finally {

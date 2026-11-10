@@ -61,6 +61,8 @@ export type ExportOptions = {
   name?: string;
   notes: string;
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
+  /** Files it was printed from as quick copies (Export with Quick Copies): named in Session info.txt. */
+  quick?: string[];
 };
 
 export type ExportContext = {
@@ -318,6 +320,17 @@ export function missingAudio(model: Model, media: Media): Missing[] {
   for (const c of clips) if (!c.lane) add(c, c.span.s);
   for (const t of tracks) for (const p of model.compPieces(t, clips)) add(p.clip, p.s);
   return out;
+}
+
+/**
+ * The files the project plays that are still quick copies (quick-copy marker
+ * pick 3, Leo 2026-11-10): an export waits for their originals or says it
+ * used them.
+ */
+export function quickAudio(model: Model, media: Media): string[] {
+  const clips = model.clips();
+  return media.quickOf([...clips.filter((c) => !c.lane).map((c) => c.blob),
+    ...model.tracks().flatMap((t) => model.compPieces(t, clips).map((p) => p.clip.blob))]);
 }
 
 // ---------- Render ----------
@@ -592,6 +605,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
     else if (f.overs) warn.push(`${f.name}: ${f.overs.toLocaleString("en-US")} samples above 0 dBFS, kept in the float file.`);
   }
   for (const g of missing) warn.push(`Missing audio, exported as silence: “${g.clip}” on ${g.track} at bar ${g.bar}.`);
+  for (const n of opts.quick ?? []) warn.push(`Quick copy, not the original: ${n} (Opus, 80 kbps a channel), exported before its original was here.`);
   L.push(...(warn.length ? warn : ["None."]));
   return L.join("\r\n") + "\r\n";
 }
