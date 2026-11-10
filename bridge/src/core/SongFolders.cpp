@@ -90,6 +90,7 @@ void SongFolders::load() {
             s.folder = safeName(v.value("folder", ""), "");
             s.name = v.value("name", s.folder);
             s.lastBackup = v.value("lastBackup", 0.0);
+            s.locked = v.value("locked", false);
             // Held in a name: iterating items() of the temporary value() made it dangle,
             // and the whole index failed to load after a restart.
             const json audio = v.value("audio", json::object());
@@ -104,7 +105,7 @@ void SongFolders::load() {
 void SongFolders::save() const {
     json j = json::object();
     for (const auto& [project, s] : songs_)
-        j[project] = {{"folder", s.folder}, {"name", s.name}, {"lastBackup", s.lastBackup}, {"audio", s.audio}};
+        j[project] = {{"folder", s.folder}, {"name", s.name}, {"lastBackup", s.lastBackup}, {"audio", s.audio}, {"locked", s.locked}};
     writeFile(index_, j.dump(1, ' ', false, json::error_handler_t::replace));
 }
 
@@ -121,6 +122,29 @@ std::string SongFolders::freeFolderName(const std::string& want, const std::stri
         if (!takenByOther(other)) return other;
     }
     return "";
+}
+
+bool SongFolders::move(const std::string& from, const std::string& to) {
+    if (to.empty() || to.size() > 100 || safeName(to, "") != to || songs_.count(to)) return false;
+    const auto it = songs_.find(from);
+    if (it == songs_.end()) return false;
+    Song s = std::move(it->second);
+    songs_.erase(it);
+    songs_.emplace(to, std::move(s));
+    save();
+    return true;
+}
+
+void SongFolders::setLocked(const std::string& project, bool on) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end() || it->second.locked == on) return;
+    it->second.locked = on;
+    save();
+}
+
+bool SongFolders::locked(const std::string& project) const {
+    const auto it = songs_.find(project);
+    return it != songs_.end() && it->second.locked;
 }
 
 fs::path SongFolders::folder(const std::string& project) const {

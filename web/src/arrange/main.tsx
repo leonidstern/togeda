@@ -45,9 +45,10 @@ import { MAX_MARKERS, WarpMap, type WarpMarker } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { INSERT_LINE } from "./ui/Inserts";
 import { units } from "./ui/TrackView";
-import { BridgeClient } from "./bridge/client";
+import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/client";
 import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
+import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, reverseClips } from "./clipTools";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
@@ -69,7 +70,7 @@ import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
-import { renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
@@ -99,11 +100,12 @@ import { fmtTime, REVIEW, reviewTitle } from "../review/data";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
-import type { CopyOnline, ReviewSender } from "../ShareDialog";
+import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
+import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
-import { addLocalProject, isLocalProject, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
+import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
 import { mountWinBar } from "../winBar";
@@ -192,7 +194,28 @@ const quickCopies = inApp && isMac && !REVIEW ? {
     return hashes.sort((a, b) => at(a) - at(b));
   },
 } : undefined;
-const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies });
+// ... and sends the originals from it, also with the window closed (cloud upload pick 6).
+// The pipeline is made before the Bridge client below: what the app says reaches it through here.
+let appUploadsHeard: ((items: AppUploadState[]) => void) | null = null;
+const appUploads = inApp && isMac && !REVIEW ? {
+  send: (job: AppUpload) => (bridge.state === "ready" ? bridge.songUpload(job) : Promise.resolve(false)),
+  on(fn: (items: AppUploadState[]) => void) { appUploadsHeard = fn; },
+} : undefined;
+// Download Originals (Leo 2026-11-09, cloud upload pick 9): in the Togeda
+// window a shared project asks before more than 2 GB of originals come down;
+// a yes is kept per project. Quick copies and proxies play meanwhile.
+const ORIGINALS_OK = "togeda.originalsOk";
+const originalsOk = (id: string) => { try { return (JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as unknown[]).includes(id); } catch { return false; } };
+function downloadOriginals() {
+  try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
+  media.releaseOriginals();
+}
+const newPipe = () => {
+  const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
+    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) } } : {}) });
+  p.addEventListener("originals", () => ui.bump());
+  return p;
+};
 let pipe = newPipe();
 // Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
 function newMedia() {
@@ -210,6 +233,7 @@ if (REVIEW) {
 const engine = new Engine();
 // Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
+bridge.onUploads = (items) => appUploadsHeard?.(items);
 /** Dropouts heard while playing, with where and why (./dropouts.ts): the Audio menu and the ruler show them. */
 const drops = new DropoutLog();
 { // each dropout goes in the feedback trace too
@@ -936,6 +960,8 @@ const ctx: Ctx = {
     reviewCover: (id) => reviewCover(id),
     shareCard: () => void sendCard(),
     get copyOnline() { return copyOnline; },
+    get stopSharing() { return stopShare; },
+    downloadOriginals,
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { newTrack(); },
     loadDemo,
@@ -1417,7 +1443,8 @@ function sceneNow(): Scene {
     // A clip whose drawing can't have changed keeps it: only who selected it and its fade handles are
     // set again (a range or height drag rebuilt every clip of the song on each pointer move).
     const a = c.blob ? media.get(c.blob) : undefined, wv = c.blob ? media.wave(c.blob) : undefined;
-    const ld = loadingOf(c.blob), over = launcher.overridden(t.id), ldKey = ld ? `${ld.done}|${ld.text}` : "";
+    const ld = loadingOf(c.blob), over = launcher.overridden(t.id), quick = !ld && !!c.blob && media.quick(c.blob);
+    const ldKey = ld ? `${ld.done}|${ld.text}` : quick ? "quick" : "";
     const old = drawMemo.get(c.id);
     const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id && !a?.disk;
     const handles = editing && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id);
@@ -1436,7 +1463,7 @@ function sceneNow(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
-      pending: missing(c.blob), loading: ld, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: ld, quick, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && !!c.blob,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
@@ -1573,7 +1600,7 @@ function audioState(blob: string | null): string {
     case "local": return "On this device, waiting to upload";
     case "uploading": return `Uploading ${Math.round((s.progress ?? 0) * 100)}%`;
     case "verifying": return "Checking upload";
-    case "ready": return here === "on this device" ? "Ready" : "Downloading";
+    case "ready": return here !== "on this device" ? "Downloading" : media.quick(blob) ? "Plays a quick copy until the original is here" : "Ready";
     case "waiting": return s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio";
     case "failed": return "Upload failed. Togeda retries when you're online.";
     case "invalid": return "Not a readable audio file";
@@ -3388,7 +3415,8 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop or paste audio files here · right-click for more" : "";
   const take = !!(row?.kind === "lane" && c.editable && edit);
   if (c.dim && (!take || h.part === "select")) return `Take “${c.name}”: drag to select time, then Copy to Main · double-click: the whole take${take ? " · the name bar moves it" : ""}`;
-  const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
+  // Quick-copy marker pick 1 (Leo 2026-11-10): the name bar's "Quick copy" in words.
+  const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}${c.quick ? " · plays a quick copy (smaller, a little lower quality) until the original is here" : ""}`;
   if (!c.editable || !edit) return where;
   switch (h.part) {
     case "left": case "right": {
@@ -4931,6 +4959,8 @@ async function bringBack(versionId: string) {
 async function importFrom(from: string, name: string) {
   if (!canEdit()) { toast("Only people who can edit can import tracks."); return; }
   if (from === project) { toast("That's this project. Duplicate Track copies a track here."); return; }
+  // Lock to This Mac (cloud upload pick 8): its audio never goes into a project that's online.
+  if (isLocked(from) && !isLocalProject(project)) { toast(`“${name}” is locked to this Mac, so its tracks can't go into a shared project.`); return; }
   pick = { kind: "project", title: `Import Tracks from “${name}”`, sub: "", rows: null, on: [], place: "time", busy: false, error: "" };
   pickSrc = null;
   ui.bump();
@@ -5248,6 +5278,8 @@ async function consolidateSel() {
   const takes = r.tracks.filter((t) => model.track(t)?.lanes.length);
   const tracks = r.tracks.filter((t) => !takes.includes(t));
   if (!tracks.length) { toast("Consolidate works on tracks without takes: use the takes you want, then Commit the track."); return; }
+  const under = model.clips().filter((c) => !c.lane && tracks.includes(c.span.t) && c.span.s < r.e && model.clipEnd(c) > r.s);
+  if (!await originalsFirst(media, under.map((c) => c.blob), "Consolidate", "Consolidate")) return;
   toast("Consolidating…");
   try {
     const ids = await consolidate(toolDeps, tracks, r.s, r.e);
@@ -6289,6 +6321,7 @@ async function commit(id: string) {
   const problem = commitProblem(model, t, bridge);
   if (problem) { toast(problem); return; }
   committing.add(id);
+  if (!await originalsFirst(media, model.clips().filter((c) => c.span.t === id).map((c) => c.blob), "Commit Track", "Commit")) { committing.delete(id); return; }
   const release = holdReload("Commit Track"); // Reload (the update bar) asks first
   let shown = -1;
   toast(`Committing ${t.name}…`);
@@ -7191,6 +7224,7 @@ function spotToStamp() {
   toast([done, why && `${why[0].toUpperCase()}${why.slice(1)}.`].filter(Boolean).join(" "));
 }
 async function saveClip(c: Clip) {
+  if (!media.get(c.blob ?? "") || !await originalsFirst(media, [c.blob], "Save to Computer", "Save")) return;
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
   // A file on disk: just the part the clip plays, read in (its gain line counts from the file's start).
@@ -7336,6 +7370,14 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
 // menu would (canRun), shows whether it can run now, and a check mark where
 // it's a setting.
 if (inApp) setBusy(() => [...reloadWouldStop(), ...(engine.playing() ? ["Playback"] : [])]);
+// The app's uploads (cloud upload pick 6) wait while an export or another long job runs here.
+if (appUploads) {
+  let paused = false;
+  setInterval(() => {
+    const now = reloadWouldStop().length > 0;
+    if (now !== paused && bridge.state === "ready") { paused = now; bridge.songUploadsPause(now); }
+  }, 1000);
+}
 // The window's page process ended and Togeda opened the song again (bridge/src/mac/Studio.mm): say so once.
 try {
   if (sessionStorage.getItem("togeda.recovered")) {
@@ -7913,6 +7955,25 @@ const copyOnline: CopyOnline = {
     return r.online;
   },
 };
+
+// Stop Sharing (cloud upload pick 7): the owner takes a shared project back
+// to this Mac (./stopSharing.ts), which then opens; the Togeda window only.
+const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version ? {
+  run: async (o) => {
+    const id = await stopSharing({
+      project, name: collab?.info?.name ?? "Untitled", song: sync.doc, comments: collab?.commentsDoc() ?? null,
+      keep: (h, n) => pipe.keepOriginal(h, n),
+      size: async (h) => (await pipe.meta(h).catch(() => null))?.size ?? null,
+      voice: (h) => pipe.fetchBlob(h, () => {}),
+      setting: (h) => loadFxState(project, h),
+      moveFolder: moveSongFolder,
+      ...o,
+    });
+    if (!id) return false;
+    location.assign(projectUrl(id));
+    return true;
+  },
+} : undefined;
 
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;

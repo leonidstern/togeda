@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <future>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -36,6 +37,14 @@ const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
 const std::vector<std::string> kOrigins = {
     "https://studio.togeda.app",              // since 2026-10-27
     "https://browser-daw-staging.pages.dev",  // the old address, still served
+};
+// Where the app uploads a project's audio (Uploads.h): Togeda's own media
+// edge and api only, so a page gone wrong can't send a project's files
+// anywhere else (security review 2026-11-09, C1). New addresses go here too;
+// DAW_BRIDGE_UPLOAD_HOSTS adds others (local stacks, tests).
+const std::vector<std::string> kUploadHosts = {
+    "https://daw-staging-media.stern-54b.workers.dev",  // the media edge (edge/media)
+    "https://api-production-ba8b.up.railway.app",       // the api (services/api)
 };
 // Local builds (no CI run number) also let the vite dev server and preview
 // in. Released builds don't: any Vite project runs on these ports.
@@ -171,6 +180,7 @@ bool Bridge::start() {
         });
     };
     onMain_ = onMain;
+    startUploads();
     ServerHandlers h;
     h.originAllowed = [this](const std::string& o) { return originAllowed(o); };
     h.onOpen = [this, onMain](Connection::Ptr c) { onMain([this, c] { onOpen(c); }); };
@@ -242,6 +252,7 @@ bool Bridge::start() {
 
 void Bridge::stop() {
     nativeOff();
+    uploads_.reset();  // what's left goes on at the next start (uploads.json)
     quit_ = true;
     scanCancel_ = true;  // helpers are killed; the scan thread ends within ~20 ms
     if (scanner_.joinable()) scanner_.join();
@@ -500,6 +511,10 @@ void Bridge::onClose(Connection::Ptr c) {
         if (platform_.songFolder) platform_.songFolder("");
     }
     if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
+    if (uploadsPausedBy_ == c->id) {         // ... and uploads go on without it
+        uploadsPausedBy_ = 0;
+        if (uploads_) uploads_->setPaused(false);
+    }
     if (midiOwner_ == c->id) {
         midiOwner_ = 0;
         for (const auto& [id, s] : sessions_)
@@ -609,6 +624,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (handleSongs(sp, t, msg)) return;
     if (handleOpens(sp, t, msg)) return;
     if (handleQuick(sp, t, msg)) return;
+    if (handleUploads(sp, t, msg)) return;
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
     if (handleHardware(sp, t, msg)) return;
@@ -1142,7 +1158,8 @@ void Bridge::flushNative() {
 #endif
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose") return false;
+    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock")
+        return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     const auto fail = [&](const std::string& code, const std::string& text) {
@@ -1160,6 +1177,17 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         }
         return true;
     }
+    if (t == "songMove") {
+        // Stop Sharing: the project made on this Mac from the shared one keeps its folder.
+        if (!songs_->move(project, str(msg, "to", 100))) return fail("song-folder", "The project's folder can't move to it.");
+        return send(s, {{"t", "songMoved"}, {"req", req}}), true;
+    }
+    if (t == "songLock") {
+        const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
+        if (songs_->folder(project).empty()) return fail("song-folder", "The project has no folder on this Mac.");
+        songs_->setLocked(project, on);
+        return send(s, {{"t", "songLocked"}, {"req", req}, {"locked", songs_->locked(project)}}), true;
+    }
     if (t == "songReveal") {
         const fs::path dir = songs_->folder(project);
         if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
@@ -1171,7 +1199,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (dir.empty()) return fail("song-folder", error);
         songConn_ = s.conn->id;
         if (platform_.songFolder) platform_.songFolder(dir.string());
-        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)}}),
+        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
+                        {"locked", songs_->locked(project)}}),
                true;
     }
     SongFolders::Chunk c;
@@ -1394,6 +1423,7 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
 #else
     const std::string project = str(msg, "project", 100), hash = str(msg, "hash", 64);
     if (!isHash(hash)) return fail("bad-request", "That isn't a file of the song.");
+    if (songs_->locked(project)) return fail("locked", "The project is locked to this Mac.");
     const fs::path file = songs_->audioFile(project, hash);
     if (file.empty() || !inAudioFiles(file.parent_path(), file)) return fail("missing", "That audio file isn't in the song's folder.");
     const fs::path out = options_.dataDir / "quick" / (hash + ".opx");
@@ -1434,6 +1464,114 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
     }).detach();
     return true;
 #endif
+}
+
+// ---------- Uploads from the project's folder (Uploads.h, cloud upload pick 6) ----------
+//
+//   songUpload {project, hash, upload, token, size, multipart, partSize, edge, api}
+//                     the window claimed a file of the project (POST
+//                     /v1/blobs/check): the app sends it from Audio Files;
+//                     songUploading, or an error (not in the folder: the
+//                     window sends it itself)
+//   songUploads {}    uploads {items: [{project, hash, upload, state, sent, size, error}]},
+//                     also sent to the window whenever one changes
+//   songUploadsPause {on}  nothing goes while the window exports (it ends when
+//                     the window says so or closes)
+// Only the window's own connection, only to Togeda's own api and edge
+// (kUploadHosts), only a sound of the project's own Audio Files.
+
+void Bridge::startUploads() {
+    if (!songs_ || uploads_) return;
+    auto onMain = onMain_;
+    auto queued = uploadsQueued_;
+    const auto fileOf = [this, onMain](const std::string& project, const std::string& hash) -> fs::path {
+        // SongFolders lives on the main thread: ask there, and wait a little.
+        auto promise = std::make_shared<std::promise<fs::path>>();
+        auto file = promise->get_future();
+        onMain([this, promise, project, hash] {
+            fs::path f = songs_ && !songs_->locked(project) ? songs_->audioFile(project, hash) : fs::path();
+            if (!f.empty() && !inAudioFiles(f.parent_path(), f)) f.clear();
+            promise->set_value(f);
+        });
+        if (file.wait_for(std::chrono::seconds(10)) != std::future_status::ready) return {};
+        try {
+            return file.get();
+        } catch (...) {
+            return {};  // the app is quitting
+        }
+    };
+    // Many changes (progress) make one message, sent when the main thread gets to it.
+    const auto changed = [this, onMain, queued] {
+        if (queued->exchange(true)) return;
+        onMain([this, queued] {
+            queued->store(false);
+            const json m = uploadsMessage();
+            for (const auto& [id, s] : sessions_)
+                if (s->authed && s->conn->origin == options_.appOrigin) send(*s, m);
+        });
+    };
+    uploads_ = std::make_unique<Uploads>(options_.dataDir / "uploads.json", platform_.http ? platform_.http : HttpFn(plainHttp),
+                                         fileOf, changed);
+}
+
+json Bridge::uploadsMessage() const {
+    json items = json::array();
+    if (uploads_)
+        for (const auto& j : uploads_->list())
+            items.push_back({{"project", j.project}, {"hash", j.hash}, {"upload", j.upload}, {"state", j.state},
+                             {"sent", j.sent}, {"size", j.size}, {"error", j.error}});
+    return {{"t", "uploads"}, {"items", items}};
+}
+
+bool Bridge::handleUploads(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "songUpload" && t != "songUploads" && t != "songUploadsPause") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}, {"req", req}});
+        return true;
+    };
+    if (!uploads_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
+        return fail("unsupported", "Only the Togeda app uploads from a project's folder.");
+    if (t == "songUploadsPause") {
+        const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
+        uploadsPausedBy_ = on ? s.conn->id : 0;
+        uploads_->setPaused(on);
+        return true;
+    }
+    if (t == "songUploads") {
+        json m = uploadsMessage();
+        m["req"] = req;
+        return send(s, m), true;
+    }
+    UploadJob j;
+    j.project = str(msg, "project", 100);
+    j.hash = str(msg, "hash", 64);
+    j.upload = str(msg, "upload", 64);
+    j.token = str(msg, "token", 300);
+    j.edge = str(msg, "edge", 300);
+    j.api = str(msg, "api", 300);
+    const double size = num(msg, "size", 0), part = num(msg, "partSize", 0);
+    j.size = uint64_t(std::max(0.0, size));
+    j.partSize = uint64_t(std::max(0.0, part));
+    j.multipart = msg.contains("multipart") && msg["multipart"].is_boolean() && msg["multipart"].get<bool>();
+    const bool idOk = !j.upload.empty() && std::all_of(j.upload.begin(), j.upload.end(), [](char c) { return std::isxdigit((unsigned char)c) || c == '-'; });
+    if (!isHash(j.hash) || !idOk || j.token.empty() || size <= 0 || size > double(kMaxSongFile) || (j.multipart && part < (5 << 20)))
+        return fail("bad-request", "That isn't an upload of the project's audio.");
+    while (!j.edge.empty() && j.edge.back() == '/') j.edge.pop_back();
+    while (!j.api.empty() && j.api.back() == '/') j.api.pop_back();
+    const auto ours = [&](const std::string& url) {
+        return uploadBaseOk(url) && (std::find(kUploadHosts.begin(), kUploadHosts.end(), url) != kUploadHosts.end() ||
+                                     std::find(options_.uploadHosts.begin(), options_.uploadHosts.end(), url) != options_.uploadHosts.end());
+    };
+    if (!ours(j.edge) || !ours(j.api)) return fail("bad-request", "Togeda only uploads to its own servers.");
+    if (songs_->locked(j.project)) return fail("locked", "The project is locked to this Mac.");
+    const fs::path file = songs_->audioFile(j.project, j.hash);
+    std::error_code ec;
+    if (file.empty() || !inAudioFiles(file.parent_path(), file) || fs::file_size(file, ec) != j.size)
+        return fail("missing", "That audio file isn't in the project's folder.");
+    uploads_->add(std::move(j));
+    return send(s, {{"t", "songUploading"}, {"req", req}}), true;
 }
 
 // ---------- MIDI controllers ----------

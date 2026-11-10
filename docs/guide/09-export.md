@@ -14,6 +14,14 @@ mono or stereo, and the plug-ins in each.
 
 ![Export](images/export.png)
 
+**Originals, not quick copies.** When a file in the export still plays from
+its [quick copy](02-working-together.md#quick-copies), the window says so.
+**Export When Ready** waits for the originals and then exports by itself.
+**Export with Quick Copies** exports now and names those files in
+`Session info.txt`.
+
+![Export waits for the originals](images/export-quick-copies.png)
+
 **Export**, at the top left, gives these choices. **Video** shows only when
 the project has a picture.
 

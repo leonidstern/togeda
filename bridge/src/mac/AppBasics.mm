@@ -121,20 +121,28 @@ double machSeconds(uint64_t t) {
 // ---------- Asking before cutting something off ----------
 
 + (void)confirmStopping:(NSArray<NSString*>*)busy
+                uploads:(int)uploads
                   title:(NSString*)title
                      ok:(NSString*)ok
                  cancel:(NSString*)cancel
                  window:(NSWindow*)window
                    then:(void (^)(BOOL go))go {
-    if (!busy.count) return go(YES);
-    NSString* what = busy.count == 1 ? busy[0]
-                                     : [NSString stringWithFormat:@"%@ and %@", [[busy subarrayWithRange:NSMakeRange(0, busy.count - 1)]
-                                                                                     componentsJoinedByString:@", "],
-                                                                  busy.lastObject];
+    if (!busy.count && uploads <= 0) return go(YES);
+    NSString* paused = uploads <= 0 ? @""
+        : uploads == 1 ? @"A file is still uploading. It goes on when you open Togeda again."
+                       : [NSString stringWithFormat:@"%d files are still uploading. They go on when you open Togeda again.", uploads];
+    NSString* text = paused;
+    if (busy.count) {
+        NSString* what = busy.count == 1 ? busy[0]
+                                         : [NSString stringWithFormat:@"%@ and %@", [[busy subarrayWithRange:NSMakeRange(0, busy.count - 1)]
+                                                                                         componentsJoinedByString:@", "],
+                                                                      busy.lastObject];
+        text = [NSString stringWithFormat:@"%@ %@ still running, and this stops %@.%@%@", what, busy.count == 1 ? @"is" : @"are",
+                                          busy.count == 1 ? @"it" : @"them", paused.length ? @" " : @"", paused];
+    }
     NSAlert* a = [NSAlert new];
     a.messageText = title;
-    a.informativeText = [NSString stringWithFormat:@"%@ %@ still running, and this stops %@.", what,
-                                                   busy.count == 1 ? @"is" : @"are", busy.count == 1 ? @"it" : @"them"];
+    a.informativeText = text;
     [a addButtonWithTitle:cancel];
     [a addButtonWithTitle:ok];
     void (^answer)(NSModalResponse) = ^(NSModalResponse r) { go(r == NSAlertSecondButtonReturn); };

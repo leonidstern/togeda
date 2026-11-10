@@ -353,6 +353,9 @@ same plug-ins, or to save CPU.
   through their Output can't be committed. Commit those tracks first.
 - Commit Track and Export take turns: while one runs, the other asks you to
   try again when it's done. Reload asks first while a Commit runs.
+- A file still playing from its [quick
+  copy](02-working-together.md#quick-copies) makes Commit Track ask first:
+  **Commit When Ready** waits for the original.
 - If someone edits the track while it commits, the Commit stops and asks you
   to commit it again, so the new track always sounds like the track now.
 

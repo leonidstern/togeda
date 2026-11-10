@@ -108,6 +108,10 @@ function localAccess(): Promise<PermissionStatus | null> {
 const PROBE_MS = 4000;
 const ASKING_MS = 120_000; // the prompt is open: the socket waits for the answer
 
+/** A claim (POST /v1/blobs/check) the app sends from the project's folder. */
+export interface AppUpload { project: string; hash: string; upload: string; token: string; size: number; multipart: boolean; partSize: number; edge: string; api: string }
+export type AppUploadState = Extract<BridgeMessage, { t: "uploads" }>["items"][number];
+
 export class BridgeClient {
   state: BridgeState = "off";
   message = "";
@@ -482,13 +486,20 @@ export class BridgeClient {
       case "opensWaiting":
         this.onOpensWaiting();
         return;
+      case "uploads":
+        if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
+        this.onUploads(msg.items);
+        return;
       case "listing":
       case "file":
       case "song":
+      case "songMoved":
+      case "songLocked":
       case "songWritten":
       case "opens":
       case "openFile":
       case "songQuick":
+      case "songUploading":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;
@@ -564,10 +575,21 @@ export class BridgeClient {
   // ---------- The Togeda window's song folder (../songFolder.ts) ----------
 
   /** Opens (or makes) the song's folder under ~/Music/Togeda: where, and the sounds already in it. */
-  async songOpen(project: string, name: string): Promise<{ folder: string; have: string[] }> {
+  async songOpen(project: string, name: string): Promise<{ folder: string; have: string[]; locked?: boolean }> {
     const m = await this.request({ t: "songOpen", project, name }, 10_000);
     if (m.t !== "song") throw new Error(`${BRIDGE_START} sent something else.`);
-    return { folder: m.folder, have: m.have };
+    return { folder: m.folder, have: m.have, locked: m.locked };
+  }
+  /** Stop Sharing: the project made on this Mac from `project` takes its folder (and its Audio Files). */
+  async songMove(project: string, to: string): Promise<void> {
+    const m = await this.request({ t: "songMove", project, to }, 10_000);
+    if (m.t !== "songMoved") throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  /** Lock to This Mac (cloud upload pick 8): the app then never uploads the project's audio. */
+  async songLock(project: string, on: boolean): Promise<boolean> {
+    const m = await this.request({ t: "songLock", project, on }, 10_000);
+    if (m.t !== "songLocked") throw new Error(`${BRIDGE_START} sent something else.`);
+    return m.locked;
   }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
@@ -627,6 +649,19 @@ export class BridgeClient {
     for (const p of parts) { out.set(p, at); at += p.length; }
     return out;
   }
+  /**
+   * Hands a claimed file of the project to the app, which sends it from the
+   * project's Audio Files (cloud upload pick 6, bridge core/Uploads.h). False
+   * when it can't (an older app, the file not in the folder yet): the page sends it.
+   */
+  async songUpload(job: AppUpload): Promise<boolean> {
+    const m = await this.request({ t: "songUpload", ...job }, 10_000).catch(() => null);
+    return m?.t === "songUploading";
+  }
+  /** No new upload starts while the window exports (or imports, or saves a project): it's on until said off or the window closes. */
+  songUploadsPause(on: boolean) { this.send({ t: "songUploadsPause", on }); }
+  /** The app's uploads changed: each file's state and bytes sent. */
+  onUploads: (items: AppUploadState[]) => void = () => {};
   /** Song files were opened from the Finder: the page asks for them (opens). */
   onOpensWaiting: () => void = () => {};
   songReveal(project: string) { this.send({ t: "songReveal", project }); }

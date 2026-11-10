@@ -15,6 +15,8 @@
 //!   invite that turns into a membership when that email signs in (CD-88).
 //!   `PATCH`/`DELETE .../members/{user}`, `DELETE .../invites/{email}`.
 //! - `PUT .../link {mode}`, `POST .../link/reset` (owner, CD-89).
+//! - `POST .../stop-sharing {delete}` (owner): nobody else keeps access and
+//!   the online copy goes to Trash, or is deleted at the next cleanup.
 //! - `GET`/`POST .../versions`, `GET .../versions/{v}/snapshot` (CD-69 to
 //!   CD-74), `POST`/`DELETE .../restore-lock` (CD-72).
 //! - `GET .../comment-reads`, `PUT .../comment-reads {threads, at}`: what
@@ -249,7 +251,7 @@ pub async fn list(
          where (m.\"user\" is not null or l.project is not null)
            and not p.review_only
            and case $2
-                 when 'trash' then p.trashed_at is not null and p.owner = $1::uuid
+                 when 'trash' then p.trashed_at > now() - interval '30 days' and p.owner = $1::uuid
                  when 'mine' then p.trashed_at is null and p.owner = $1::uuid
                  else p.trashed_at is null and p.owner <> $1::uuid
                end
@@ -506,15 +508,68 @@ pub async fn patch(
         if !is_owner {
             return Err(forbidden("owner only"));
         }
-        sqlx::query(
-            "update projects set trashed_at = case when $2 then now() end where id = $1::uuid",
+        // A project past its 30 days (or deleted now by Stop Sharing) can't come back.
+        let r = sqlx::query(
+            "update projects set trashed_at = case when $2 then now() end
+             where id = $1::uuid and (trashed_at is null or trashed_at > now() - interval '30 days')",
         )
         .bind(&project)
         .bind(trashed)
         .execute(db)
         .await?;
+        if r.rows_affected() == 0 {
+            return Err(ApiError(StatusCode::GONE, "deleted"));
+        }
         notify_roles(db, &project).await?;
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct StopSharing {
+    #[serde(default)]
+    delete: bool,
+}
+
+/// Stop Sharing (cloud upload pick 7, owner only): the page has already
+/// brought every file down and made the project local again. Here everyone
+/// else loses access (members, invites, the link, app links, reviews) and
+/// the online copy goes to Trash, or with `delete` is past its 30 days, so
+/// the next cleanup deletes it and it can't be restored.
+pub async fn stop_sharing(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(req): Json<StopSharing>,
+) -> Result<StatusCode> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if role != Role::Owner {
+        return Err(forbidden("owner only"));
+    }
+    let db = state.db()?;
+    let mut tx = db.begin().await?;
+    for q in [
+        "delete from members where project = $1::uuid and role <> 'owner'",
+        "delete from invites where project = $1::uuid",
+        "delete from link_users where project = $1::uuid",
+        "delete from app_links where project = $1::uuid",
+        "update share_links set mode = 'off' where project = $1::uuid",
+        "update reviewers set off = true
+         where review in (select id from reviews where project = $1::uuid)",
+        "update uploads set state = 'failed' where project = $1::uuid and state = 'open'",
+    ] {
+        sqlx::query(q).bind(&project).execute(&mut *tx).await?;
+    }
+    sqlx::query(
+        "update projects set trashed_at = case when $2 then now() - interval '31 days' else now() end
+         where id = $1::uuid",
+    )
+    .bind(&project)
+    .bind(req.delete)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    notify_roles(db, &project).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -147,6 +147,9 @@ int main(int argc, char** argv) {
     o.songsDir = env("DAW_BRIDGE_SONGS");
     // The native engine has no sound card here: a real-time clock pulls it (tests, CI).
     o.nativeNullOut = true;
+    std::stringstream uploadHosts(env("DAW_BRIDGE_UPLOAD_HOSTS"));
+    for (std::string item; std::getline(uploadHosts, item, ',');)
+        if (!item.empty()) o.uploadHosts.push_back(item);
     std::stringstream origins(env("DAW_BRIDGE_ORIGINS"));
     for (std::string item; std::getline(origins, item, ',');)
         if (!item.empty()) o.extraOrigins.push_back(item);

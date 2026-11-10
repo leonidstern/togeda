@@ -58,6 +58,7 @@ jobs:
       - run: build/update-test
       - run: build/panel-test
       - run: build/web-pack-test
+      - run: build/uploads-test
       - run: build/app-server-test
       - run: build/remote-host-test
       - run: build/native-engine-test

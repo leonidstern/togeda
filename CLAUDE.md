@@ -683,6 +683,38 @@ auto-numbered split names, and pencil waveform repair.
   in that project only (never global by hash, never adopted elsewhere);
   `/v1/blobs/status` names it as `quick` and collaborators play it until
   the original is ready. Test: `web/scripts/quick-copy-e2e.mjs`.
+  You always see it (Leo 2026-11-10, quick-copy marker "do recs" 1-3, any
+  proxy, not only the Mac's): a clip playing one says "Quick copy" at its
+  name bar's right end (`media.quick`); the info bar counts them ("Quick
+  copies: 3 files", amber dot); Export, Commit Track, Render with Plug-in,
+  Consolidate and Save to Computer wait for the originals by default
+  (When Ready, `ui/QuickWait.tsx`, the Export window in itself) or go
+  ahead With Quick Copies, named in Session info.txt.
+- App uploads (cloud upload pick 6): in the Togeda window the page claims
+  each original and hands the claim to the app (`songUpload`,
+  `bridge/src/core/Uploads.h`), which sends it from the project's Audio
+  Files with the upload token alone (the api's complete takes
+  `X-Upload-Token`), queued in `uploads.json`, through NSURLSession on a Mac
+  (Low Data Mode: originals wait). The page sends it itself only when the
+  app can't (not in the folder yet, an older app). The app uploads only to
+  the addresses in `kUploadHosts` (bridge/src/core/Bridge.cpp): a new api or
+  media domain goes there too. Tests:
+  `bridge/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
+- Stop Sharing, Lock, Download Originals (cloud upload picks 7-9): Stop
+  Sharing (`web/src/arrange/stopSharing.ts`, owner, Togeda window) brings
+  every original, voice note and plug-in setting down first, makes a new
+  local project (new id) with the doc's history, comments and named versions
+  (as outbox versions with their `vv`), hands it the song folder
+  (`songMove`), then `POST /v1/projects/{id}/stop-sharing {delete}` drops
+  members, invites, link users, app links and the link, turns reviewers off
+  and trashes the project (`delete`: trashed 31 days ago, so the next
+  cleanup deletes it; Trash lists and Restore skip anything older than 30
+  days, 410). Lock to This Mac is `locked` in localProjects and in the
+  app's song-folders.json (`songLock`; a lock on either side holds; the app
+  refuses songUpload and songQuick for it). The window holds a shared
+  project's originals when more than 2 GB aren't here (`askAbove` in
+  MediaPipeline, sizes from `/v1/blobs/status`) until Download Originals;
+  test `web/scripts/stop-sharing-e2e.mjs`.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

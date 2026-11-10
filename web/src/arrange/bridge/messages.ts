@@ -75,7 +75,12 @@ const message = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("song"), req: z.int(), project: id, folder: str,
     have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
+    /** Lock to This Mac (cloud upload pick 8); an older app says nothing. */
+    locked: z.optional(z.boolean()),
   }),
+  // Stop Sharing's project took the folder; Lock to This Mac as it is now.
+  z.object({ t: z.literal("songMoved"), req: z.int() }),
+  z.object({ t: z.literal("songLocked"), req: z.int(), locked: z.boolean() }),
   z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
   // Song files opened from the Finder (bridge Bridge::offerFile): some wait;
   // the list (and each one's Audio Files beside it); a piece of one.
@@ -89,6 +94,15 @@ const message = z.discriminatedUnion("t", [
   }),
   z.object({ t: z.literal("openFile"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
   z.object({ t: z.literal("songQuick"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
+  // The app uploads a project's audio from its folder (bridge core/Uploads.h): queued; and the queue, whenever it changes.
+  z.object({ t: z.literal("songUploading"), req: z.int() }),
+  z.object({
+    t: z.literal("uploads"), req: z.optional(z.int()),
+    items: z.array(z.object({
+      project: z.string().check(z.maxLength(100)), hash: z.string().check(z.regex(/^[0-9a-f]{64}$/)), upload: z.string().check(z.maxLength(64)),
+      state: z.enum(["waiting", "sending", "done", "failed"]), sent: num, size: num, error: z.string().check(z.maxLength(500)),
+    })).check(z.maxLength(100_000)),
+  }),
   // The native engine (bridge core/NativeEngine.h): Native on or off, and
   // 20 times a second while it plays: the playhead, peaks (tracks, then Main),
   // files not in the song's folder (said once each).

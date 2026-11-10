@@ -517,6 +517,24 @@ closing the tab asks first. While the project's audio is still coming in,
 the info bar says how much has arrived and who the rest waits for, such as
 **Loading audio: 12 of 40 files, 3 waiting for Ben**.
 
+### Quick copies
+
+**Hear it now, in full quality soon.** In a shared project, a small quick
+copy of each file often arrives before its original, so you can play the
+project sooner. You always know which one you hear:
+
+- A clip that plays a quick copy says **Quick copy** at the right end of
+  its name bar. The words go away when the original is in.
+- The info bar counts them, such as **Quick copies: 3 files**, with an
+  amber dot.
+- Exports and prints wait for the originals. **Export**, **Commit Track**,
+  **Render with Plug-in**, **Consolidate** and **Save to Computer** say when
+  a file is still a quick copy. **When Ready** (the default) waits for the
+  originals, then runs by itself. **With Quick Copies** goes ahead now, and
+  `Session info.txt` names the files that were quick copies.
+
+![A clip playing its quick copy, and the count in the info bar](images/quick-copy.png)
+
 ## My Library and Places
 
 **Your sounds, in every project.**

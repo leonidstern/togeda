@@ -29,6 +29,7 @@ import { PluginPicker } from "./TrackView";
 import { useApp, type Ctx, type MenuEntry } from "./ctx";
 import { ButtonMenu } from "./ContextMenu";
 import { BRIDGE } from "../bridge/name";
+import { originalsFirst } from "./QuickWait";
 
 // One render at a time, for the whole page: it outlives the tab.
 let job: { clips: string[]; label: string; done: number; abort: AbortController } | null = null;
@@ -40,6 +41,9 @@ function deps(app: Ctx, signal?: AbortSignal, progress?: (d: number) => void): P
 /** Runs a render with its bar; false if it failed or was cancelled (the reason is toasted). */
 async function run(app: Ctx, clips: Clip[], label: string, f: (d: ProcDeps) => Promise<void>): Promise<boolean> {
   if (job) { app.toast(`Wait for ${job.label.toLowerCase()} to finish, or cancel it.`); return false; }
+  if (!await originalsFirst(app.media, clips.map((c) => c.blob), "Render with Plug-in", "Render")) return false;
+  const other = job as { label: string } | null; // another render may have started while this one waited
+  if (other) { app.toast(`Wait for ${other.label.toLowerCase()} to finish, or cancel it.`); return false; }
   const abort = new AbortController();
   job = { clips: clips.map((c) => c.id), label, done: 0, abort };
   app.ui.bump();

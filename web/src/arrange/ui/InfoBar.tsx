@@ -156,7 +156,7 @@ const SYNC_INFO: Record<string, string> = {
   problem: "Your changes can't be saved right now: they are kept in this browser. Reload the page to try again.",
 };
 
-/** Your audio still uploading, and the song's audio still coming in (Pro Tools' Upload All New Changes and
+/** Your audio still uploading, the project's audio still coming in, and how much of it plays from quick copies (Pro Tools' Upload All New Changes and
  *  Download All Shared Tracks, Leo 2026-10-29): "Saved" alone said nothing about either. */
 function AudioLoadInfo() {
   const { media, model } = useApp();
@@ -181,8 +181,15 @@ function AudioLoadInfo() {
       )}
       {a.here < a.total && (
         <span id="info-loading" className="flex-none whitespace-nowrap tabular-nums"
-          data-info="The song's audio still coming to this browser. A file waiting for someone arrives once that person has the project open.">
+          data-info="The project's audio still coming to this computer. A file waiting for someone arrives once that person has the project open.">
           Loading audio: {a.here} of {files(a.total)}{waiting ? `, ${waiting}` : ""}
+        </span>
+      )}
+      {a.quick > 0 && (
+        // Quick-copy marker pick 2 (Leo 2026-11-10): how many files you hear as quick copies, while any do.
+        <span id="info-quick" className="flex-none flex items-center gap-1 whitespace-nowrap tabular-nums"
+          data-info={`You hear ${files(a.quick)} as quick copies (smaller, a little lower quality). The originals replace them as they download; clips that play one say "Quick copy".`}>
+          <Dot c="bg-yellow" />Quick copies: {files(a.quick)}
         </span>
       )}
     </>

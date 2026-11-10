@@ -139,6 +139,25 @@ try {
   ok(theirs.t === "error" && theirs.code === "unsupported", "a browser can't ask for one");
   const none = await ask(app, { t: "songQuick", project: "p5", hash: "0".repeat(64), offset: 0 });
   ok(none.t === "error" && none.code === "missing", "only of a sound in the song's folder");
+
+  // Lock to This Mac (cloud upload pick 8): the app makes nothing of a locked project to upload.
+  const locked = await ask(app, { t: "songLock", project: "p5", on: true });
+  ok(locked.t === "songLocked" && locked.locked === true, "the window locks a project to this Mac");
+  const refusedQuick = await ask(app, { t: "songQuick", project: "p5", hash: hash(tone), offset: 0 });
+  ok(refusedQuick.t === "error" && refusedQuick.code === "locked", "…and no quick copy of its audio comes out");
+  const lockedBrowser = await ask(browser, { t: "songLock", project: "p5", on: false });
+  ok(lockedBrowser.t === "error" && lockedBrowser.code === "unsupported", "a browser can't unlock it");
+  const reopened = await ask(app, { t: "songOpen", project: "p5", name: "Quick" });
+  ok(reopened.locked === true, "the lock is said when the folder opens");
+  // Stop Sharing (pick 7): the project made from it on this Mac takes the folder, the lock too.
+  const moved = await ask(app, { t: "songMove", project: "p5", to: "p6" });
+  const p6 = await ask(app, { t: "songOpen", project: "p6", name: "Quick" });
+  ok(moved.t === "songMoved" && p6.folder === reopened.folder && p6.have.includes(hash(tone)) && p6.locked === true,
+    "Stop Sharing's project keeps the folder, its audio and its lock");
+  const twice = await ask(app, { t: "songMove", project: "p5", to: "p7" });
+  ok(twice.t === "error", "…and the old one has none left to give");
+  const unlocked = await ask(app, { t: "songLock", project: "p6", on: false });
+  ok(unlocked.locked === false, "Unlock");
   app.close();
   browser.close();
 } catch (e) {

@@ -17,6 +17,7 @@ import type { Media } from "./media";
 import type { Model } from "./model";
 import { loadFxState } from "./fxstates";
 import { songFileBlob } from "./songFile";
+import { localProjects, setLocalProject } from "../localProjects";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
 export type OpenSong = { project: string; name: string; doc: LoroDoc; comments: LoroDoc | null; model: Model; media: Media } | null;
@@ -48,6 +49,26 @@ export function showSongInFinder(project: string): void {
  */
 export function renameSongFolder(project: string, name: string): Promise<void> {
   return current?.rename(project, name) ?? Promise.resolve();
+}
+
+/**
+ * Stop Sharing (cloud upload pick 7): the project made on this Mac from the
+ * shared one takes its folder, with its Audio Files, and this page stops
+ * writing the shared one's (it opens the new project next).
+ */
+export function moveSongFolder(from: string, to: string): Promise<void> {
+  return current?.move(from, to) ?? Promise.resolve();
+}
+
+/**
+ * Lock to This Mac (cloud upload pick 8): the project never goes online and
+ * the app uploads nothing of it. Kept in the page's list and in the app;
+ * Unlock is said to both.
+ */
+export async function lockProject(project: string, on: boolean): Promise<void> {
+  setLocalProject(project, { locked: on });
+  const b = current?.bridgeNow();
+  if (b?.state === "ready") await b.songLock(project, on).catch(() => {}); // no folder yet: the page's lock reaches the app when it opens
 }
 
 /** Base64 of a part of a blob, without building a string a byte at a time. */
@@ -93,6 +114,19 @@ class SongFolder {
     if (this.openFor === project) this.bridge.songReveal(project);
   }
 
+  bridgeNow(): BridgeClient { return this.bridge; }
+
+  private stopped = false;
+  move(from: string, to: string): Promise<void> {
+    return this.run(async () => {
+      const s = this.now();
+      if (s && s.project === from && this.openFor === from) await this.writeSong(s).catch(() => {});
+      this.stopped = true;
+      this.openFor = null;
+      await this.bridge.songMove(from, to);
+    });
+  }
+
   /** Writes the song now if it changed since the last write (the window is closing). */
   flush(): Promise<void> {
     return this.run(async () => {
@@ -114,7 +148,7 @@ class SongFolder {
   }
 
   private tick() {
-    if (this.working) return;
+    if (this.working || this.stopped) return;
     const now = this.now();
     if (!now || this.bridge.state !== "ready") { if (this.bridge.state !== "ready") this.openFor = null; return; }
     const s = this.renamed?.project === now.project ? { ...now, name: this.renamed.name } : now;
@@ -127,6 +161,10 @@ class SongFolder {
         this.openName = s.name;
         this.have = new Set(r.have);
         this.warned = false;
+        // The app keeps Lock to This Mac too, and a lock on either side holds (storage cleared, the app unreachable when it was set).
+        const p = localProjects().find((x) => x.id === s.project);
+        if (p && r.locked === true && !p.locked) setLocalProject(s.project, { locked: true });
+        if (p?.locked && r.locked === false) await this.bridge.songLock(s.project, true).catch(() => {});
       });
       return;
     }

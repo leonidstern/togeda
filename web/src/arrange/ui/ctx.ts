@@ -31,7 +31,7 @@ import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
 import type { TempoEdit } from "../tempoEdit";
 import type { MidiControl } from "../midi/control";
-import type { CopyOnline, ReviewSender } from "../../ShareDialog";
+import type { CopyOnline, ReviewSender, StopSharer } from "../../ShareDialog";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
@@ -321,6 +321,10 @@ export type Ctx = {
     shareCard: () => void;
     /** Share on a song that's only here: its clean copy (../shareCopy.ts). */
     copyOnline: CopyOnline;
+    /** Stop Sharing: the Togeda window on a Mac only. */
+    stopSharing?: StopSharer;
+    /** Download Originals: a shared project's originals over 2 GB that waited for a yes come down. */
+    downloadOriginals(): void;
         /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip, the selected track (Clip | Track), or Process for the clip (Alt+R). */
