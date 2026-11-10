@@ -37,8 +37,11 @@ public:
     void stop() { state_.store(kIdle, std::memory_order_release); }
 
     // Audio thread: `in` holds `channels` planar channels of `frames` frames,
-    // the first at engine frame `frame`. Ignored while recording a track.
-    void capture(const float* in, int channels, int frames, uint64_t frame);
+    // the first at timeline frame `frame` and at `clock` on the frame clock
+    // the test signal runs on (frames rendered, which moves while stopped).
+    // Ignored while recording a track.
+    void capture(const float* in, int channels, int frames, uint64_t frame, uint64_t clock);
+    void capture(const float* in, int channels, int frames, uint64_t frame) { capture(in, channels, frames, frame, frame); }
     // Audio thread: the armed track's output, when recording a track.
     void captureTrack(const float* l, const float* r, int frames, uint64_t frame);
     int track() const { return track_.load(std::memory_order_relaxed); }
@@ -50,18 +53,19 @@ public:
     float* data() { return data_; }
     uint64_t written() const { return written_.load(std::memory_order_acquire); }
     uint64_t startFrame() const { return start_.load(std::memory_order_acquire); }
+    uint64_t startClock() const { return clock_.load(std::memory_order_acquire); }
     bool overflow() const { return overflow_.load(std::memory_order_relaxed) != 0; }
     bool recording() const { return state_.load(std::memory_order_acquire) == kRecording; }
 
 private:
     enum : uint32_t { kIdle, kArmed, kRecording };
     // Starts or skips a quantum; false while idle. w: frames written so far.
-    bool begin(int frames, uint64_t frame, uint64_t& w);
+    bool begin(int frames, uint64_t frame, uint64_t clock, uint64_t& w);
     std::atomic<uint32_t> state_{kIdle};
     std::atomic<int> channel_{0};
     std::atomic<int> track_{-1};     // recording this track's output, -1 the input
     std::atomic<int> channels_{1};   // 1 (input) or 2 (a track, interleaved)
-    std::atomic<uint64_t> written_{0}, read_{0}, start_{0};
+    std::atomic<uint64_t> written_{0}, read_{0}, start_{0}, clock_{0};
     std::atomic<uint32_t> overflow_{0};
     float data_[kFrames] = {};
 };

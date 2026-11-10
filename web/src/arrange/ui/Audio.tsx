@@ -76,6 +76,41 @@ function PlaybackEngine() {
   );
 }
 
+/**
+ * Recording's latency (rec 4 of the recording page): a take from the input
+ * moves back by the round trip; Calibrate measures it through a loop-back
+ * cable instead of trusting the browser's estimate.
+ */
+function RecordLatency() {
+  const app = useApp();
+  const c = app.act.calibration();
+  const source = c.source === "calibrated" ? "calibrated" : c.source === "estimate" ? "the browser's estimate" : "a guess, until you calibrate";
+  return (
+    <section id="record-latency" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 font-medium">Recording Latency</span>
+        <Push small data-calibrate isDisabled={c.state === "running" || app.audio().recording} onPress={() => app.act.calibrate()}>
+          {c.state === "running" ? "Calibrating…" : "Calibrate"}
+        </Push>
+      </div>
+      <p className="m-0 text-text2">
+        Takes from your input move back by the time sound takes to go out and come back in.
+        {c.takeMs !== null && <> Now {c.takeMs.toFixed(1)} ms, {source}.</>}
+      </p>
+      <p className="m-0 text-text2">
+        To calibrate: connect an output of your interface to an input with a cable, turn your speakers down, and click Calibrate. Togeda plays a short sound and measures it.
+      </p>
+      <p data-calibration={c.state} className={cx("m-0", c.state === "done" ? "text-text" : "text-yellow")} hidden={c.state === "idle" || c.state === "running"}>
+        {c.state === "done" && `Measured ${c.ms.toFixed(1)} ms. Takes from this input land exactly now.`}
+        {c.state === "no-signal" && "The sound didn't come back. Check the cable and that the input is the one it's plugged into."}
+        {c.state === "unreliable" && "The measurements didn't agree. Turn off effects on the input, make the room quiet, and try again."}
+        {c.state === "error" && `Couldn't calibrate: ${c.text}`}
+      </p>
+      <p className="m-0 text-text2">To hear yourself without delay, use your audio interface's direct monitoring.</p>
+    </section>
+  );
+}
+
 function AudioBody() {
   const app = useApp();
   useSignal(app.ui);
@@ -137,9 +172,7 @@ function AudioBody() {
           Set the device to 48 kHz (on a Mac: Audio MIDI Setup), then reload.
         </p>
       )}
-      {RECORDING && <p className="m-0 text-text2 text-sm border-t border-white/10 pt-2.5">
-        Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
-      </p>}
+      {RECORDING && <RecordLatency />}
       <PluginLoad />
       {inApp && <PluginsHere />}
       <HardwareInterface />

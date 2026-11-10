@@ -129,7 +129,8 @@ export type Scene = {
   /** Ardour's snapped cursor: a faint line where a click under the pointer lands on the grid. */
   snapLine?: number | null;
   /** A take being recorded: drawn from where it started to the playhead (F4). */
-  recording: { row: number; s: number } | null;
+  /** The take being recorded: where it started, and the loop (ticks) when it loop records. */
+  recording: { row: number; s: number; loop: { s: number; e: number } | null } | null;
   auto: AutoDraw[];
   tempo?: TempoDraw | null;
   picture: PictureDraw | null;
@@ -452,6 +453,7 @@ export class ArrangeCanvas {
   }
   /** The grid's lines in view, each signature counted in its own bars (a 7/8 bar after 4/4 ones starts a new grid). */
   private grid: { t: number; major: boolean; bar: boolean }[] = [];
+  private rec = { s: -1, pass: 1, last: 0 };
   private finest = PPQ;
   private makeGrid(scene: Scene, view: View) {
     const t0 = view.scrollTick, t1 = view.scrollTick + view.width / view.pxPerTick;
@@ -575,15 +577,20 @@ export class ArrangeCanvas {
       }
     }
     const rc = scene.recording, rcr = rc && scene.rows[rc.row];
-    if (rc && rcr && scene.playhead > rc.s) {
-      const x0 = this.x(view, rc.s), x1 = this.x(view, scene.playhead);
+    // Loop recording: each time the playhead goes round, the next pass draws from the loop's start.
+    if (rc && this.rec.s !== rc.s) this.rec = { s: rc.s, pass: 1, last: rc.s };
+    if (rc?.loop && scene.playhead < this.rec.last - 1) this.rec.pass++;
+    if (rc) this.rec.last = scene.playhead;
+    const rs = rc && (rc.loop && this.rec.pass > 1 ? rc.loop.s : rc.s);
+    if (rc && rcr && rs !== null && scene.playhead > rs) {
+      const x0 = this.x(view, rs), x1 = this.x(view, scene.playhead);
       const rr = ck.RRectXY(ck.LTRBRect(x0, rcr.y + 3, x1, rcr.y + rcr.h - 3), 2, 2);
       p.setColor(hex(ck, C.red, 0.28));
       c.drawRRect(rr, p);
       p.setColor(hex(ck, C.red));
       c.drawRect(ck.LTRBRect(x0, rcr.y + 3, x1, rcr.y + 3 + CLIP_HEAD), p);
       p.setColor(hex(ck, C.text));
-      this.text(c, "Recording", Math.max(x0, 0) + 6, rcr.y + 14, x1 - Math.max(x0, 0) - 12, this.smallFont);
+      this.text(c, rc.loop ? `Recording · Pass ${this.rec.pass}` : "Recording", Math.max(x0, 0) + 6, rcr.y + 14, x1 - Math.max(x0, 0) - 12, this.smallFont);
     }
     // Drop marks are the app's blue, 1 px, as in the panels (Leo 2026-10-28).
     if (scene.trackDrop != null) {

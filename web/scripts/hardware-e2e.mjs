@@ -135,6 +135,29 @@ if (SHOTS) {
   await page.screenshot({ path: join(SHOTS, "hardware-instrument.png"), clip: { x: tv.x, y: tv.y, width: Math.min(tv.width, box.x + box.width + 260 - tv.x), height: tv.height } });
 }
 
+// Calibrate (recs 4): the input is a cable from the engine's own output
+// (a MediaStream loop inside the browser), so the round trip is measured.
+await page.evaluate(() => {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const h = __arrange.engine.handle(), ctx = h.emscriptenGetAudioObject(h._daw_context()), node = h.emscriptenGetAudioObject(h._daw_node());
+    const d = ctx.createMediaStreamDestination();
+    node.connect(d);
+    return d.stream;
+  };
+});
+await page.click("#audio-toggle");
+await page.click("[data-calibrate]");
+ok("Calibrate measures the round trip", await until(() => document.querySelector("[data-calibration]")?.dataset.calibration === "done", null, 15000),
+  await page.evaluate(() => document.querySelector("#record-latency")?.textContent));
+ok("and takes from the input move back by it", await page.evaluate(() => /Now [\d.]+ ms, calibrated\./.test(document.querySelector("#record-latency")?.textContent ?? "")));
+if (SHOTS) {
+  await page.mouse.move(0, 0);
+  await sleep(300);
+  const sec = await page.locator("#record-latency").boundingBox(), menu = await page.locator("#audio-menu").boundingBox();
+  await page.screenshot({ path: join(SHOTS, "calibrate.png"), clip: { x: menu.x, y: sec.y - 4, width: menu.width, height: sec.height + 14 } });
+}
+await page.keyboard.press("Escape");
+
 // Record the gear's return (Leo 2026-11-10, "add it back"): a new track
 // whose Input is Synth records it as a take while it plays, in time.
 const view = (v) => page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, v);
@@ -168,6 +191,57 @@ const rec = await page.evaluate(async (id) => {
 }, take);
 ok("its clicks are on the beats", rec && rec.src === "Recorded from Synth" && rec.hits.length > 2
   && rec.hits.every((h) => Math.abs(h / rec.perBeat - Math.round(h / rec.perBeat)) * rec.perBeat < 2), JSON.stringify(rec));
+
+// Loop recording (recs 3): Loop on over bar 2, two passes and most of a third:
+// each pass is a take on its own lane at the loop's start, clicks on the
+// beats, and the newest whole pass plays on the track.
+await page.evaluate(() => {
+  const m = __arrange.model, st = __arrange.st;
+  st.loop = { on: false, s: m.ticksPerBar(), e: 2 * m.ticksPerBar() };
+  st.scrollTick = 0;
+  st.pxPerTick = 520 / (3 * m.ticksPerBar()); // three bars in the guide's picture
+});
+await page.click("#loop");
+await page.evaluate(() => __arrange.locate(__arrange.st.loop.s));
+const bar = await page.evaluate(() => __arrange.model.ticksToFrames(__arrange.model.ticksPerBar()) / 48000);
+await page.click("#record");
+ok("loop recording starts with Loop on", await until(() => __arrange.rec.on && __arrange.rec.loop, null, 10000) && await page.evaluate(() => __arrange.st.loop.on));
+await sleep((2 * bar + 1.3) * 1000); // two passes and most of a third
+if (SHOTS) {
+  const hd = await page.locator(`.th[data-track="${synth}"]`).boundingBox(), tk = await page.locator(`.th[data-track="${take}"]`).boundingBox();
+  await page.screenshot({ path: join(SHOTS, "loop-record.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: tk.y + tk.height - hd.y + 8 } });
+}
+await page.click("#record");
+ok("each pass lands as a take of its own (Take 2 on)", await until((id) => __arrange.model.track(id)?.lanes.length >= 4, take, 20000),
+  await page.evaluate((id) => JSON.stringify(__arrange.model.track(id)?.lanes.map((l) => l.name)), take));
+const passes = await page.evaluate(async (id) => {
+  const m = __arrange.model, t = m.track(id), out = [], perBeat = 48000 * 60 / m.bpm(), s = m.ticksPerBar();
+  for (const lane of t.lanes.slice(1)) {
+    const c = m.clips().find((x) => x.span.t === id && x.lane === lane.id);
+    const pcm = c && await __arrange.media.pcm(c.blob);
+    if (!pcm) { out.push(null); continue; }
+    const l = pcm[0], o = c.span.o ?? 0, at = m.ticksToFrames(c.span.s), hits = [];
+    for (let i = o; i < o + c.span.n; i++) if (Math.abs(l[i]) > 0.25) { hits.push(at + i - o); i += 1000; }
+    out.push({ name: lane.name, src: lane.src, start: c.span.s === s, whole: c.span.n === m.ticksToFrames(s), bars: +(c.span.n / m.ticksToFrames(s)).toFixed(2), hits: hits.length, onBeat: hits.every((h) => Math.abs(h / perBeat - Math.round(h / perBeat)) * perBeat < 2) });
+  }
+  // What Main plays over the loop: the newest copy there (Copy to Main).
+  const comp = t.comps.filter((c) => c.s <= s && c.e >= 2 * s).sort((a, b) => a.at - b.at).at(-1);
+  const whole = t.lanes.slice(1).filter((l, i) => out[i]?.whole).at(-1);
+  return { out, main: t.lanes.find((l) => l.id === comp?.lane)?.name, whole: whole?.name };
+}, take);
+// The last pass may be cut short by Stop; every other pass is the loop's bar.
+ok("each pass starts at the loop, a bar long, clicks on the beats", passes.out.length >= 3 && passes.out.every((p, i) => p && p.start
+  && (p.whole || i === passes.out.length - 1) && p.hits >= 2 && p.onBeat && p.src === `Recorded from Synth, loop pass ${i + 1}`), JSON.stringify(passes.out));
+ok("the newest whole pass plays on the track", passes.main && passes.main === passes.whole, JSON.stringify(passes));
+if (SHOTS) {
+  await page.click(`.th[data-track="${take}"] [aria-label="Show takes"]`);
+  await sleep(500);
+  const hd = await page.locator(`.th[data-track="${take}"]`).boundingBox();
+  const rows = await page.evaluate((id) => __arrange.rows().filter((r) => r.trackId === id).reduce((h, r) => h + r.h, 0), take);
+  await page.screenshot({ path: join(SHOTS, "loop-takes.png"), clip: { x: hd.x, y: hd.y - 4, width: hd.width + 560, height: rows + 8 } });
+  await page.click(`.th[data-track="${take}"] [aria-label="Hide takes"]`);
+}
+await page.click("#loop");
 
 // Commit Track prints the synth (no clips) over the project's length, in
 // real time: the project is cut to its first 4 bars first, to keep it short.
