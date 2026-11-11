@@ -22,7 +22,6 @@ import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 import { nearestRate, nominal, RATES, type Rate } from "./timecode";
 import { PPQ, TempoMap, MAX_BPM, MIN_BPM, type SigChange, type TempoPoint } from "./tempomap";
-import { deviceInput } from "./inputs";
 
 export { PPQ };
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -2326,7 +2325,7 @@ export class Model {
         if (srcReturns.some((r) => r.id === id)) return placeReturn(id);
         return null;
       };
-      const out = route(t.out), input = t.input && copied.has(t.input) ? copied.get(t.input)! : deviceInput(t.input) ? t.input : null;
+      const out = route(t.out), input = t.input && copied.has(t.input) ? copied.get(t.input)! : t.input === "mic" || t.input?.startsWith("hw:") ? t.input : null; // the mic or an interface pair (inputs.ts; not imported: tests strip model.ts alone)
       if (out) d.set("out", out);
       if (input) d.set("in", input);
       // A mix group or VCA this song has (a version of it) is kept.

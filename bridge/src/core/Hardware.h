@@ -15,17 +15,32 @@
 //
 // Timing. A chain gets its blocks well ahead of playback (engine/include/daw/
 // bridge.h) and plug-ins run as fast as they can. Gear can only run in real
-// time, so a hardware plug-in waits in pace() until the interface has played
+// time. R is the round trip from a frame going out to it coming back in, in
+// the interface's frame count (the io frame): Delay, measured by Ping or
+// typed, else the hub's estimate (Calibrate's measurement for this interface
+// and buffer size, else two cycles and a little for the converters).
+//
+// In the native engine (Leo 2026-11-11, "why its 100plus ms?", pick 1) a live
+// chain with gear runs inside the interface's own I/O cycle (Chain cycles,
+// Host.h Cycler): each cycle a block of the cycle's size goes out at once
+// and the same cycle reads what came back R frames earlier, as Pro Tools'
+// H/W Insert does, so the plug-in's latency is just R (about 12.7 ms at 256
+// samples, 7.3 ms at 128). Each stream position remembers the io frame it
+// went out at, so a cycle that couldn't run (a busy lock) only delays later
+// positions, never misaligns them.
+//
+// Elsewhere (the page's own stream in Browser, renders for an export or
+// Commit) a hardware plug-in waits in pace() until the interface has played
 // a block's audio out and recorded what came back. Each epoch maps stream
-// positions to the interface's frame count (the io frame): stream position p
-// goes out at io frame A + p and comes back at A + p + R, R being the round
-// trip (Delay: measured by Ping, or typed). The plug-in reports a latency of
-// R + a pipe (a block and two interface cycles, about 0.1 s), so the chain
-// lines its output up as for any plug-in; the pipe keeps the next blocks
-// going out while earlier ones are still away. At play the
-// engine waits for its lead (BridgeLink::cue) so the first sound is back in
-// time; a live stream's pre-roll isn't sent to the gear (it would take a
-// quarter of a second of real time).
+// positions to io frames: position p goes out at A + p and comes back at
+// A + p + R. The plug-in reports a latency of R + a pipe (a block and two
+// interface cycles, about 0.1 s), so the chain lines its output up as for
+// any plug-in; the pipe keeps the next blocks going out while earlier ones
+// are still away.
+//
+// At play the engine waits for the plug-in's lead (BridgeLink::cue) so the
+// first sound is back in time; a live stream's pre-roll isn't sent to the
+// gear (it would take a quarter of a second of real time).
 //
 // The gear is on one Mac. A hardware plug-in remembers the Mac it was set up
 // on: on any other computer (a collaborator's) it passes the track's audio
@@ -104,7 +119,7 @@ LoopGear makeLoopGear(int delay);
 
 // Shared by every hardware plug-in in the app: the interface, what goes out
 // and comes back on each channel, by io frame, and the MIDI to the gear.
-class HardwareHub {
+class HardwareHub final : public Cycler {
 public:
     static constexpr int kRate = 48000;
     static constexpr int kRing = 1 << 16;    // frames kept per channel each way (1.37 s)
@@ -134,7 +149,11 @@ public:
     // ---- Hardware plug-ins (any thread unless said) ----
     void retain();   // the interface stays open while any plug-in holds it
     void release();
-    bool running() const { return running_.load(std::memory_order_acquire); }
+    bool running() const override { return running_.load(std::memory_order_acquire); }
+    // A chain run inside the interface's I/O cycle (Host.h Cycler): called
+    // after the cycle's input is in and before its output is taken.
+    bool attach(CycleClient* client) override;
+    void detach(CycleClient* client) override;
     // Frames the interface has played and recorded since it opened.
     int64_t now() const { return io_.load(std::memory_order_acquire); }
     // Bumped each time the interface opens: anchors from before mean nothing.
@@ -146,6 +165,12 @@ public:
     // Frames too close to play are skipped. A render (an export, Commit)
     // takes a pair over from live playback while it runs.
     void write(int pair, int64_t at, const float* l, const float* r, int n, const void* who, bool render);
+    // Inside a cycle (CycleClient::cycle): audio for output pair `pair` from
+    // io frame `at`, which may be this cycle's own first frame.
+    void writeCycle(int pair, int64_t at, const float* l, const float* r, int n, const void* who);
+    // What input pair `pair` recorded at io frame `at`; inside a cycle that
+    // includes the cycle's own input. False (silence) where it hasn't yet.
+    bool sample(int pair, int64_t at, float& l, float& r) const;
     // A plug-in going away lets go of the pairs it played through.
     void unclaim(const void* who);
     // What input pair `pair` recorded at io frames [at, at + n) (silence where it hasn't yet).
@@ -160,6 +185,12 @@ public:
     // estimate (measured: false).
     int roundTrip(bool* measured = nullptr);
     void setRoundTrip(int frames);
+    // roundTrip() for the interface open now, kept for the I/O thread.
+    int trip() const { return trip_.load(std::memory_order_relaxed); }
+    // Called (on the hub's or the caller's thread) when trip() changes:
+    // another interface or buffer size, or a Calibrate. Returns an id for unlisten.
+    int listen(std::function<void()> fn);
+    void unlisten(int id);
     void midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when);
     std::vector<std::string> midiOutputs();
     // A Hardware Instrument's clock ran to io frame `upTo` on `port`: once
@@ -207,9 +238,9 @@ private:
     std::unique_ptr<std::atomic<float>[]> out_, in_;  // kChannels * kRing each
 
     struct Claim {
-        const void* who = nullptr;
+        std::atomic<const void*> who{nullptr};  // changed under mutex_, read in cycles without it
         bool render = false;
-        int64_t last = 0;  // io frame of its last write
+        std::atomic<int64_t> last{0};  // io frame of its last write
     };
     Claim claims_[kPairs];
     struct Clock {
@@ -217,6 +248,19 @@ private:
     };
     std::map<std::string, Clock> clocks_;
     std::map<std::string, int> roundTrips_;  // by "<interface id>|<buffer>", saved
+    std::atomic<int> trip_{2 * 256 + 96};
+    void tripChanged();  // trip_ again from roundTrips_ (mutex_ held), listeners told after
+    void tellListeners();
+    int tripBuffer_ = 0;  // mutex_: the buffer size trip_ is for
+    std::map<int, std::function<void()>> listeners_;  // under listenMutex_
+    std::mutex listenMutex_;
+    int nextListener_ = 1;
+    bool tellTrip_ = false;  // mutex_: listeners to tell once it's let go
+
+    static constexpr int kClients = 64;
+    std::atomic<CycleClient*> clients_[kClients] = {};
+    std::atomic<int> inCycle_{0};       // the I/O thread is calling clients
+    std::atomic<int> cycleFrames_{0};   // frames of the cycle running clients
 };
 
 // Hardware Insert and Hardware Instrument, for the Bridge's plug-in list.

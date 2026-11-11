@@ -7,7 +7,11 @@
 //  - Calibrate measures the interface's round trip (a click out of Out 3-4,
 //    back in In 3-4), and a take from In 1-2 (the song coming back through
 //    the cable at half level) lands with its clicks on the beats too;
-//  - input monitoring plays In 7-8 into Main at the track's fader.
+//  - input monitoring plays In 7-8 into Main at the track's fader;
+//  - a Hardware Insert on the track (Out 5-6 back into In 5-6) runs inside
+//    the interface's cycle in Native, so its latency is just the round trip
+//    (Leo 2026-11-11, "why its 100plus ms?", pick 1), and the song through it
+//    still lands on the beats.
 //
 //   node bridge/tests/native-record-e2e.mjs <path to daw-bridge-headless>
 import { spawn } from "node:child_process";
@@ -62,12 +66,12 @@ function clicks(seconds) {
   return b;
 }
 
-/** An ESN1 snapshot (engine/include/daw/snapshot_io.h): one track, `clips` = [[source, start, length]]. */
-function snapshot(clips) {
+/** An ESN1 snapshot (engine/include/daw/snapshot_io.h): one track, `clips` = [[source, start, length]], `link` its plug-in link. */
+function snapshot(clips, link = -1) {
   const recs = [];
   const rec = (op, write, n) => { const b = Buffer.alloc(5 + n); b[0] = op; b.writeUInt32LE(n, 1); write(b, 5); recs.push(b); };
   rec(1, (b, o) => { b.writeUInt32LE(1, o); b.writeUInt32LE(clips.length, o + 4); }, 8);
-  rec(2, (b, o) => { b.writeUInt32LE(0, o); b.writeFloatLE(1, o + 4); b.writeFloatLE(0, o + 8); b[o + 12] = 0; b[o + 13] = 0; b.writeInt32LE(-1, o + 14); }, 18);
+  rec(2, (b, o) => { b.writeUInt32LE(0, o); b.writeFloatLE(1, o + 4); b.writeFloatLE(0, o + 8); b[o + 12] = 0; b[o + 13] = 0; b.writeInt32LE(link, o + 14); }, 18);
   rec(8, (b, o) => b.writeFloatLE(1, o), 4);
   for (const [source, start, length] of clips)
     rec(11, (b, o) => {
@@ -140,6 +144,21 @@ try {
   const fromInput = await take(app, { pair: 0 }, 2500);
   ok(fromInput.start === 0 && fromInput.frames > 48000 && !fromInput.lost, "a take from In 1-2 starts where play started", JSON.stringify({ ...fromInput, hits: undefined }));
   ok(onBeats(fromInput.hits) && Math.abs(fromInput.peak - 0.4) < 0.02, "its clicks (the song back through the cable, at half level) are on the beats", JSON.stringify(fromInput.hits));
+
+  // Outboard gear: the song through a Hardware Insert, Return +6 dB to make up the loop's 6 dB.
+  const insert = Buffer.from(JSON.stringify({ v: 1, out: 2, in: 2, return: 20 * Math.log10(2) })).toString("base64");
+  app.send({ t: "chain", track: "t1", project: "p1", projectName: "Takes", rate: 48000, slots: [{ key: "hw", plugin: "Hardware:Insert", state: insert }] });
+  const chain = await app.next((m) => m.t === "chain" && m.track === "t1" && m.slots.every((x) => x.status === "ok"), false, 8000);
+  ok(chain.latency > cal.frames + 4096, "for the page's own stream the insert's latency has the pipe on top of the round trip", `${chain.latency}`);
+  app.texts.splice(0);
+  app.send({ t: "nativeSong", snap: snapshot([[0, 0, 6 * 48000]], 0).toString("base64"), sources: [[0, sum]], links: { t1: 0 } });
+  const lat = await app.next((m) => m.t === "latency" && m.track === "t1", false, 3000).catch(() => null);
+  ok(lat?.samples === cal.frames && lat.lead > 0 && lat.lead <= 2 * 256 + 1024, "in Native it runs inside the interface's cycle: its latency is just the round trip", JSON.stringify(lat));
+  await sleep(300);
+  const viaGear = await take(app, { pair: 0 }, 2500);
+  ok(viaGear.start === 0 && !viaGear.lost, "a take of Main through the gear starts where play started", JSON.stringify({ ...viaGear, hits: undefined }));
+  ok(onBeats(viaGear.hits) && Math.abs(viaGear.peak - 0.4) < 0.03, "and the song through the gear lands on the beats", `${viaGear.hits} at ${viaGear.peak}`);
+  app.send({ t: "chain", track: "t1", project: "p1", projectName: "Takes", rate: 48000, slots: [] });
 
   // Monitoring: In 7-8 plays into Main at the track's fader while a click goes round Out 7-8.
   app.send({ t: "nativeSong", snap: snapshot([]).toString("base64"), sources: [] });

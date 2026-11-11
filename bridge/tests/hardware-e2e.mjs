@@ -4,8 +4,8 @@
 // clicks into inputs 7-8 2300 frames after a note-on and on each beat while it
 // follows MIDI Clock.
 //
-// Hardware Insert: Ping finds the round trip, the chain reports it as latency
-// (plus the pipe) and a lead for play, a render (an export, Commit) comes back
+// Hardware Insert: Ping finds the round trip (an estimate before), the chain
+// reports it as latency (plus the pipe: the page's own stream, not Native's) and a lead for play, a render (an export, Commit) comes back
 // from the gear lined up to the frame, a live stream too after its pre-roll,
 // and on another Mac the insert passes the track through untouched until Use
 // on This Mac. Hardware Instrument: Ping by a note, then MIDI Clock puts the
@@ -22,7 +22,8 @@ import { block, connect as wsConnect, parseOut } from "./ws.mjs";
 const bin = process.argv[2];
 const PORT = 47916, CODE = "246802", ORIGIN = "http://localhost:5173";
 const LOOP = 2000, PREROLL = 12000;
-let PIPE = 0;  // a block (up to 4096 frames) and two interface cycles: the chain's latency at Delay 0
+let PIPE = 0;  // a block (up to 4096 frames) and two interface cycles, on top of the round trip
+const EST = 2 * 256 + 96;  // Delay 0: the round trip estimated, two of the loop's 256-frame cycles and 96
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-hw-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -104,8 +105,8 @@ try {
   ws.send(spec("t1", insertState()));
   let chain = await chainOf("t1", (m) => m.slots.every((s) => s.status === "ok"));
   const t1 = chain.stream;
-  PIPE = chain.latency;
-  ok(PIPE >= 4096 + 512 && PIPE < 8192 && chain.lead > 0, `an insert loads: latency ${chain.latency} (the pipe, Delay 0), lead ${chain.lead}`);
+  PIPE = chain.latency - EST;
+  ok(PIPE >= 4096 + 512 && PIPE < 8192 && chain.lead > 0, `an insert loads: latency ${chain.latency} (the estimated round trip and the pipe, Delay 0), lead ${chain.lead}`);
   st = await ws.next((m) => m.t === "hwStatus" && m.open, false, 5000).catch(() => null);
   ok(st?.device?.name === "Togeda Test Interface", "the interface opens while a hardware plug-in exists, and the page hears so");
 

@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -60,6 +61,29 @@ struct PresetInfo {
     bool file = false;
 };
 
+// The audio interface outboard gear plays through (Hardware.h), as seen by a
+// chain processed inside its I/O cycle.
+class CycleClient {
+public:
+    virtual ~CycleClient() = default;
+    // On the interface's I/O thread, once per cycle while attached: `frames`
+    // frames from io frame `io` go out now, and what came in up to io + frames
+    // can be read. Must not block.
+    virtual void cycle(int64_t io, int frames) = 0;
+};
+class Cycler {
+public:
+    virtual ~Cycler() = default;
+    virtual bool running() const = 0;
+    // Any thread but the I/O one. detach() returns once no cycle runs the client.
+    virtual bool attach(CycleClient* client) = 0;
+    virtual void detach(CycleClient* client) = 0;
+};
+// While a chain processes a block inside the interface's cycle: the io frame
+// the block's first frame goes out at; INT64_MIN otherwise (Plugin::process
+// reads it).
+inline thread_local int64_t tCycleIo = INT64_MIN;
+
 class Plugin {
 public:
     virtual ~Plugin() = default;
@@ -112,6 +136,15 @@ public:
     }
     virtual bool maySleep() const { return true; }
     virtual int lead() { return 0; }
+    // In the native engine (a live chain with a tap), a chain with gear in it
+    // is processed inside the audio interface's own I/O cycle, so the gear's
+    // audio goes out and comes back in the same cycles as in Pro Tools' H/W
+    // Insert and its latency is just the round trip (Leo 2026-11-11, pick 1).
+    // Such a plug-in gives the interface (cycler) and is told when its chain
+    // does that (setCycled); the chain calls pace() before each block there
+    // too, which then never waits.
+    virtual std::shared_ptr<Cycler> cycler() { return nullptr; }
+    virtual void setCycled(bool on) { (void)on; }
 
     // Set by the chain. May be called on any thread.
     std::function<void(int index)> onParamChanged;

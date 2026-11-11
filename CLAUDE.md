@@ -550,6 +550,10 @@ follow, add one line here in the same PR.
   Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
   Export) run through the gear in real time; the gear stays on the Mac it was
   set up on, others play the track without it and hear it through Commit.
+  Gear latency (Leo 2026-11-11, "why its 100plus ms?", pick 1): in Native a
+  chain with gear runs inside the interface's own I/O cycle, so the insert's
+  latency is just the round trip (Delay from Ping, else Calibrate's or an
+  estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
   (Leo 2026-10-28).
 - The plug-in picker keeps favorites only: no Recent or By Type lists

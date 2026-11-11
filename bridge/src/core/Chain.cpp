@@ -36,6 +36,12 @@ namespace {
 // is overloaded), such blocks are dropped instead of processed, so the chain
 // catches up once the load eases rather than staying seconds behind.
 constexpr double kStaleMs = 1000;
+// A live stream starts this far before the play position (daw::BridgeStreams::kPreroll):
+// a chain that cycles processes it on its own thread, without the gear.
+constexpr int kPreroll = 12000;
+// On the interface's I/O thread while a chain processes inside its cycle:
+// what it sends out goes to the chain's out records.
+thread_local bool tInChainCycle = false;
 }  // namespace
 
 Chain::Chain(int stream, double rate, Sender send, bool live)
@@ -49,16 +55,21 @@ Chain::~Chain() {
         quit_ = true;
     }
     cv_.notify_all();
-    thread_.join();
+    thread_.join();  // detaches from the interface first
 }
 
 void Chain::setSlots(SlotList slots) {
+    // Made here, not by the first block: that may run inside an I/O cycle.
+    for (auto& s : slots)
+        for (auto& d : s->dry)
+            if (d.size() < size_t(kMaxFrames)) d.assign(size_t(kMaxFrames), 0.0f);
     SlotList old;
     {
         std::lock_guard<std::mutex> lock(slotsMutex_);
         old.swap(slots_);
         slots_ = std::move(slots);
     }
+    updateCycled();
     refreshLatency();
     // `old` is released here, on the main thread, after the swap: a plug-in
     // the chain no longer uses is never destroyed mid-block.
@@ -141,17 +152,38 @@ void Chain::run() {
     RealtimeThread rt(rate_);
     for (;;) {
         std::vector<uint8_t> block;
+        bool got = false;
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
-            cv_.wait(lock, [this] { return quit_ || !queue_.empty(); });
-            if (quit_) return;
-            const double stale = kStaleMs + epochLatency_ * 1000.0 / rate_;
-            int late = 0;
-            if (live_)
-                for (const double now = nowMs(); queue_.size() > 1 && now - queue_.front().at > stale; ++late) queue_.pop_front();
-            if (late) late_ += late;  // the next block starts a new epoch: its position doesn't follow on
-            block = std::move(queue_.front().block);
-            queue_.pop_front();
+            const auto ready = [this] { return quit_ || !queue_.empty(); };
+            // Cycling: back every millisecond for what the cycles processed.
+            if (attached_) cv_.wait_for(lock, std::chrono::milliseconds(1), ready);
+            else cv_.wait(lock, ready);
+            if (quit_) {
+                lock.unlock();
+                stopCycling(false);
+                return;
+            }
+            if (!queue_.empty()) {
+                const double stale = kStaleMs + epochLatency_ * 1000.0 / rate_;
+                int late = 0;
+                if (live_)
+                    for (const double now = nowMs(); queue_.size() > 1 && now - queue_.front().at > stale; ++late) queue_.pop_front();
+                if (late) late_ += late;  // the next block starts a new epoch: its position doesn't follow on
+                block = std::move(queue_.front().block);
+                queue_.pop_front();
+                got = true;
+            }
+        }
+        if (attached_) {
+            drainOut();
+            // The interface stopped, or the gear left the chain: on with what's queued here.
+            if (!cycled_.load() || !attachedTo_->running()) stopCycling(true);
+        }
+        if (!got) continue;
+        if (cycled_.load() && live_) {
+            handleCycled(block);
+            continue;
         }
         int32_t frames = 1024;
         if (block.size() >= sizeof(BlockHeader)) std::memcpy(&frames, block.data() + offsetof(BlockHeader, frames), sizeof frames);
@@ -177,13 +209,16 @@ void Chain::process(std::vector<uint8_t>& block) {
     if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
         block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
         return;
+    // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header.
+    float* left = reinterpret_cast<float*>(block.data() + sizeof h);
+    processBlock(h, left, left + h.frames, false);
+}
+
+void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked) {
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
     // being preempted by other apps isn't the plug-ins' load.
     const double t0 = threadCpuMs();
     lastBlock_.store(nowMs(), std::memory_order_relaxed);
-    // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header.
-    float* left = reinterpret_cast<float*>(block.data() + sizeof h);
-    float* right = left + h.frames;
 
     BlockTime time;
     time.sample = h.timeline;
@@ -198,7 +233,8 @@ void Chain::process(std::vector<uint8_t>& block) {
     bool realign = false;
     bool stopped = false;  // a slot stopped working
     {
-        std::lock_guard<std::mutex> lock(slotsMutex_);
+        std::unique_lock<std::mutex> lock(slotsMutex_, std::defer_lock);
+        if (!locked) lock.lock();
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
             // and line output up with this position again.
@@ -235,7 +271,7 @@ void Chain::process(std::vector<uint8_t>& block) {
             // processed one. Kept running so either side of a fade is ready.
             for (int c = 0; c < 2; ++c) {
                 auto& dry = s->dry[c];
-                if (dry.size() < size_t(h.frames)) dry.resize(size_t(kMaxFrames));
+                if (dry.size() < size_t(h.frames)) dry.resize(size_t(kMaxFrames));  // made by setSlots
                 if (s->latency == 0) {
                     std::memcpy(dry.data(), ch[c], size_t(h.frames) * sizeof(float));
                     continue;
@@ -354,9 +390,9 @@ void Chain::process(std::vector<uint8_t>& block) {
             r[i] = last_[1][kFade - f + i] * g;
         }
         if (f > 0) sendOut(h, nextOut_ - f, f, l, r);
-        static const float zeros[kMaxFrames] = {};
+        static const float zeros[kRecFrames] = {};
         for (int32_t p = nextOut_; p < outStart;) {
-            const int n = int(std::min<int32_t>(kMaxFrames, outStart - p));
+            const int n = int(std::min<int32_t>(kRecFrames, outStart - p));
             sendOut(h, p, n, zeros, zeros);
             p += n;
         }
@@ -396,6 +432,27 @@ void Chain::process(std::vector<uint8_t>& block) {
 }
 
 void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* left, const float* right) {
+    if (tInChainCycle) {
+        // Inside the interface's cycle: no allocation, no locks. The chain's
+        // thread sends it on (drainOut).
+        for (int done = 0; done < frames;) {
+            const uint32_t w = outW_.load(std::memory_order_relaxed);
+            if (w - outR_.load(std::memory_order_acquire) >= uint32_t(kOutRecs)) {
+                missed_.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            Rec& r = out_[w % kOutRecs];
+            const int n = std::min(kRecFrames, frames - done);
+            r.h = h;
+            r.h.pos = pos + done;
+            r.h.frames = n;
+            std::memcpy(r.left, left + done, size_t(n) * sizeof(float));
+            std::memcpy(r.right, right + done, size_t(n) * sizeof(float));
+            outW_.store(w + 1, std::memory_order_release);
+            done += n;
+        }
+        return;
+    }
     std::vector<uint8_t> out(sizeof h + size_t(frames) * 2 * sizeof(float));
     BlockHeader o = h;
     o.type = kAudioOut;
@@ -414,8 +471,193 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
 }
 
 void Chain::setTap(std::shared_ptr<const Sender> tap) {
-    std::lock_guard<std::mutex> l(tapMutex_);
-    tap_ = std::move(tap);
+    {
+        std::lock_guard<std::mutex> l(tapMutex_);
+        tap_ = std::move(tap);
+    }
+    updateCycled();
+    refreshLatency();
+}
+
+// ---------- Inside the audio interface's cycle (Host.h Cycler) ----------
+
+void Chain::updateCycled() {
+    bool tap;
+    {
+        std::lock_guard<std::mutex> l(tapMutex_);
+        tap = tap_ != nullptr;
+    }
+    std::lock_guard<std::mutex> lock(slotsMutex_);
+    std::shared_ptr<Cycler> cy;
+    if (live_ && tap)
+        for (auto& s : slots_)
+            if ((cy = s->plugin->cycler())) break;
+    cycler_ = cy;
+    if (cy && !in_) {
+        in_ = std::make_unique<Rec[]>(kInRecs);
+        out_ = std::make_unique<Rec[]>(kOutRecs);
+    }
+    cycled_.store(cy != nullptr);
+    for (auto& s : slots_)
+        if (s->plugin->cycler()) s->plugin->setCycled(cy != nullptr);
+}
+
+void Chain::processHere(const BlockHeader& h0, float* left, float* right, int from, int n) {
+    if (n <= 0) return;
+    BlockHeader h = h0;
+    h.pos += from;
+    h.frames = n;
+    h.timeline += from;
+    for (const auto& s : slots())
+        if (!s->bypass.load(std::memory_order_relaxed) && !s->stopped.load(std::memory_order_relaxed))
+            s->plugin->pace(h.epoch, h.pos, h.frames, live_);
+    processBlock(h, left + from, right + from, false);
+}
+
+void Chain::handleCycled(std::vector<uint8_t>& block) {
+    BlockHeader h;
+    if (block.size() < sizeof h) return;
+    std::memcpy(&h, block.data(), sizeof h);
+    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
+        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
+        return;
+    float* left = reinterpret_cast<float*>(block.data() + sizeof h);
+    float* right = left + h.frames;
+    if (h.epoch != threadEpoch_ || h.pos != threadNext_) {
+        // Play, a locate or a loop that starts again: what's queued is the old
+        // stream's. A new epoch's pre-roll goes without the gear; a block that
+        // doesn't follow on (some were too late) goes on the air at once.
+        stopCycling(false);
+        airFrom_ = h.epoch != threadEpoch_ ? h.pos + kPreroll : h.pos;
+        threadEpoch_ = h.epoch;
+        airBase_ = INT64_MIN;
+    }
+    threadNext_ = h.pos + h.frames;
+    int from = 0;
+    if (!attached_) {
+        from = int(std::clamp<int64_t>(int64_t(airFrom_) - h.pos, 0, h.frames));
+        processHere(h, left, right, 0, from);
+        if (from == h.frames) return;
+        if (!startCycling()) return processHere(h, left, right, from, h.frames - from);  // no interface: as before it opened
+    }
+    if (!enqueue(h, left, right, from, h.frames - from)) {
+        // The cycles fell this far behind (they stopped): on here.
+        stopCycling(true);
+        processHere(h, left, right, from, h.frames - from);
+    }
+}
+
+bool Chain::startCycling() {
+    if (attached_) return true;
+    std::shared_ptr<Cycler> cy;
+    {
+        std::lock_guard<std::mutex> lock(slotsMutex_);
+        cy = cycler_;
+    }
+    if (!cy || !cy->running()) return false;
+    attachedTo_ = cy;
+    attached_ = cy->attach(this);
+    return attached_;
+}
+
+void Chain::stopCycling(bool keep) {
+    if (attached_) {
+        attachedTo_->detach(this);
+        attached_ = false;
+        attachedTo_.reset();
+    }
+    drainOut();
+    if (!in_) return;
+    // Detached: this thread has the records now.
+    for (uint32_t r = inR_.load(); r != inW_.load(); ++r) {
+        Rec& rec = in_[r % kInRecs];
+        if (keep) processHere(rec.h, rec.left, rec.right, rec.used, rec.h.frames - rec.used);
+    }
+    inR_.store(inW_.load());
+    drainOut();
+}
+
+void Chain::drainOut() {
+    if (!out_) return;
+    for (uint32_t r = outR_.load(std::memory_order_relaxed); r != outW_.load(std::memory_order_acquire); ++r) {
+        const Rec& rec = out_[r % kOutRecs];
+        sendOut(rec.h, rec.h.pos, rec.h.frames, rec.left, rec.right);
+        outR_.store(r + 1, std::memory_order_release);
+    }
+}
+
+bool Chain::enqueue(const BlockHeader& h, const float* left, const float* right, int from, int n) {
+    for (int done = 0; done < n;) {
+        const uint32_t w = inW_.load(std::memory_order_relaxed);
+        if (w - inR_.load(std::memory_order_acquire) >= uint32_t(kInRecs)) return false;
+        Rec& r = in_[w % kInRecs];
+        const int k = std::min(kRecFrames, n - done);
+        r.h = h;
+        r.h.pos = h.pos + from + done;
+        r.h.frames = k;
+        r.h.timeline = h.timeline + from + done;
+        r.used = 0;
+        std::memcpy(r.left, left + from + done, size_t(k) * sizeof(float));
+        std::memcpy(r.right, right + from + done, size_t(k) * sizeof(float));
+        inW_.store(w + 1, std::memory_order_release);
+        done += k;
+    }
+    return true;
+}
+
+// Each cycle takes the positions due now (one cycle's worth from where the
+// epoch went on the air) and runs the whole chain on them with tCycleIo set,
+// so gear sends into this cycle and reads what came back into it. Positions a
+// cycle passed without running (the slot lock was busy) run first without
+// the gear: later positions stay where they belong.
+void Chain::cycle(int64_t io, int frames) {
+    const auto front = [this]() -> Rec* {
+        const uint32_t r = inR_.load(std::memory_order_relaxed);
+        return r == inW_.load(std::memory_order_acquire) ? nullptr : &in_[r % kInRecs];
+    };
+    Rec* f = front();
+    if (!f) return;
+    std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);
+    for (int i = 0; !lock && i < 64; ++i) {
+        std::this_thread::yield();
+        lock.try_lock();
+    }
+    if (!lock) {
+        missed_.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    tInChainCycle = true;
+    if (airBase_ == INT64_MIN) airBase_ = io - (f->h.pos + f->used);
+    const int64_t due = io - airBase_;
+    for (int budget = kMaxFrames; budget > 0 && (f = front()) && f->h.pos + f->used < due;) {
+        const int n = int(std::min<int64_t>({due - (f->h.pos + f->used), int64_t(f->h.frames - f->used), int64_t(budget)}));
+        piece(n, INT64_MIN);
+        budget -= n;
+    }
+    while ((f = front())) {
+        const int64_t off = f->h.pos + f->used - due;
+        if (off < 0 || off >= frames) break;
+        piece(int(std::min<int64_t>(frames - off, f->h.frames - f->used)), io + off);
+    }
+    tCycleIo = INT64_MIN;
+    tInChainCycle = false;
+}
+
+void Chain::piece(int n, int64_t io) {
+    Rec& r = in_[inR_.load(std::memory_order_relaxed) % kInRecs];
+    BlockHeader h = r.h;
+    h.pos += r.used;
+    h.frames = n;
+    h.timeline += r.used;
+    std::memcpy(scratch_[0], r.left + r.used, size_t(n) * sizeof(float));
+    std::memcpy(scratch_[1], r.right + r.used, size_t(n) * sizeof(float));
+    tCycleIo = io;
+    for (const auto& s : slots_)  // slotsMutex_ is held
+        if (!s->bypass.load(std::memory_order_relaxed) && !s->stopped.load(std::memory_order_relaxed))
+            s->plugin->pace(h.epoch, h.pos, h.frames, live_);
+    processBlock(h, scratch_[0], scratch_[1], true);
+    r.used += n;
+    if (r.used >= r.h.frames) inR_.store(inR_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 }
 
 }  // namespace bridge
