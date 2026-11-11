@@ -165,9 +165,12 @@ void HardwareHub::keeper() {
             } else {
                 error_.clear();
                 buffer_.store(std::max(16, duplex_->info().buffer), std::memory_order_relaxed);
+                tripBuffer_ = 0;  // another interface may have been measured
             }
             told = true;
         }
+        // Another interface or buffer size: another estimate of the round trip.
+        if (running_ && buffer_.load(std::memory_order_relaxed) != tripBuffer_) tripChanged();
         // Stop for synths whose clock playback has passed (play stopped).
         if (running_) {
             const int64_t t = now();
@@ -183,7 +186,60 @@ void HardwareHub::keeper() {
             fn();
             l.lock();
         }
+        if (tellTrip_) {
+            tellTrip_ = false;
+            l.unlock();
+            tellListeners();
+            l.lock();
+        }
     }
+}
+
+void HardwareHub::tripChanged() {
+    const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
+    const int buffer = buffer_.load(std::memory_order_relaxed);
+    tripBuffer_ = buffer;
+    const auto it = roundTrips_.find(info.id + "|" + std::to_string(buffer));
+    const int t = it != roundTrips_.end() ? it->second : 2 * std::max(16, buffer) + 96;
+    if (trip_.exchange(t, std::memory_order_relaxed) != t) tellTrip_ = true;
+}
+
+void HardwareHub::tellListeners() {
+    std::vector<std::function<void()>> fns;
+    {
+        std::lock_guard<std::mutex> l(listenMutex_);
+        for (auto& [id, fn] : listeners_) fns.push_back(fn);
+    }
+    for (auto& fn : fns) fn();
+}
+
+int HardwareHub::listen(std::function<void()> fn) {
+    std::lock_guard<std::mutex> l(listenMutex_);
+    const int id = nextListener_++;
+    listeners_[id] = std::move(fn);
+    return id;
+}
+
+void HardwareHub::unlisten(int id) {
+    std::lock_guard<std::mutex> l(listenMutex_);
+    listeners_.erase(id);
+}
+
+bool HardwareHub::attach(CycleClient* client) {
+    for (auto& c : clients_) {
+        CycleClient* none = nullptr;
+        if (c.compare_exchange_strong(none, client)) return true;
+    }
+    return false;
+}
+
+void HardwareHub::detach(CycleClient* client) {
+    for (auto& c : clients_) {
+        CycleClient* was = client;
+        c.compare_exchange_strong(was, nullptr);
+    }
+    // A cycle that picked it up before may still be calling it.
+    while (inCycle_.load()) std::this_thread::yield();
 }
 
 void HardwareHub::cycle(const float* const* in, int ins, float* const* out, int outs, int frames, uint64_t hostTime) {
@@ -192,11 +248,19 @@ void HardwareHub::cycle(const float* const* in, int ins, float* const* out, int 
         return;
     }
     const int64_t io = io_.load(std::memory_order_relaxed);
+    if (frames != buffer_.load(std::memory_order_relaxed)) buffer_.store(frames, std::memory_order_relaxed);  // the keeper re-estimates
     for (int c = 0; c < kChannels; ++c) {
         std::atomic<float>* ring = &in_[size_t(c) * kRing];
         const float* src = c < ins ? in[c] : nullptr;
         for (int i = 0; i < frames; ++i) ring[(io + i) & kMask].store(src ? src[i] : 0.0f, std::memory_order_relaxed);
     }
+    // Chains with gear in the native engine: they send into this cycle's
+    // output and read this cycle's input (Hardware.h, Timing).
+    cycleFrames_.store(frames);
+    inCycle_.store(1);
+    for (auto& c : clients_)
+        if (CycleClient* client = c.load()) client->cycle(io, frames);
+    inCycle_.store(0);
     for (int c = 0; c < outs; ++c) {
         if (c >= kChannels) {
             std::memset(out[c], 0, size_t(frames) * sizeof(float));
@@ -228,13 +292,13 @@ void HardwareHub::write(int pair, int64_t at, const float* l, const float* r, in
     {
         std::lock_guard<std::mutex> lk(mutex_);
         Claim& c = claims_[pair];
-        if (c.who != who) {
-            const bool idle = !c.who || t - c.last > kRate / 2;
+        if (c.who.load() != who) {
+            const bool idle = !c.who.load() || t - c.last.load() > kRate / 2;
             if (!idle && !(render && !c.render)) return;  // another chain plays through it (a render goes first)
             c.who = who;
             c.render = render;
         }
-        c.last = std::max(c.last, at + n);
+        if (c.last.load() < at + n) c.last = at + n;
     }
     // Not into the cycle playing now, or the next: they may be read already.
     const int64_t from = t + 2 * buffer();
@@ -248,10 +312,52 @@ void HardwareHub::write(int pair, int64_t at, const float* l, const float* r, in
     }
 }
 
+void HardwareHub::writeCycle(int pair, int64_t at, const float* l, const float* r, int n, const void* who) {
+    if (!running() || pair < 0 || pair >= kPairs || n <= 0) return;
+    const int64_t t = now();  // this cycle's first frame: io_ moves on after the clients
+    Claim& c = claims_[pair];
+    if (c.who.load() != who) {
+        // Taking a pair over is rare: never wait for the lock on the I/O thread.
+        std::unique_lock<std::mutex> lk(mutex_, std::try_to_lock);
+        if (!lk) return;
+        const bool idle = !c.who.load() || t - c.last.load() > kRate / 2;
+        if (!idle) return;  // another chain (or a render) plays through it
+        c.who = who;
+        c.render = false;
+    }
+    for (int64_t last = c.last.load(); last < at + n && !c.last.compare_exchange_weak(last, at + n);) {
+    }
+    std::atomic<float>* L = &out_[size_t(pair) * 2 * kRing];
+    std::atomic<float>* R = L + kRing;
+    for (int i = 0; i < n; ++i) {
+        const int64_t f = at + i;
+        if (f < t || f >= t + kRing - 1) continue;
+        L[f & kMask].store(l[i], std::memory_order_relaxed);
+        R[f & kMask].store(r[i], std::memory_order_relaxed);
+    }
+}
+
+bool HardwareHub::sample(int pair, int64_t at, float& l, float& r) const {
+    l = r = 0.0f;
+    if (!running() || pair < 0 || pair >= kPairs) return false;
+    const int64_t t = now();
+    // While a cycle runs its clients its input is already in the ring.
+    const int64_t upTo = t + (inCycle_.load() ? cycleFrames_.load() : 0);
+    if (at >= upTo || at <= t - kRing + 4096) return false;
+    const std::atomic<float>* L = &in_[size_t(pair) * 2 * kRing];
+    l = L[at & kMask].load(std::memory_order_relaxed);
+    r = L[kRing + (at & kMask)].load(std::memory_order_relaxed);
+    return true;
+}
+
 void HardwareHub::unclaim(const void* who) {
     std::lock_guard<std::mutex> lk(mutex_);
     for (Claim& c : claims_)
-        if (c.who == who) c = Claim{};
+        if (c.who.load() == who) {
+            c.who = nullptr;
+            c.render = false;
+            c.last = 0;
+        }
 }
 
 void HardwareHub::read(int pair, int64_t at, float* l, float* r, int n) const {
@@ -298,20 +404,29 @@ int64_t HardwareHub::frameAt(uint64_t host) const {
     return f0 + int64_t(std::llround((double(host) - double(h0)) / hostPerFrame_));
 }
 
+// By the cycle's size the interface runs at now (the Mac's buffer size can
+// change without the hub opening it again).
 int HardwareHub::roundTrip(bool* measured) {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
+    const int size = running() ? buffer() : info.buffer;
     std::lock_guard<std::mutex> l(mutex_);
-    const auto it = roundTrips_.find(info.id + "|" + std::to_string(info.buffer));
+    const auto it = roundTrips_.find(info.id + "|" + std::to_string(size));
     if (measured) *measured = it != roundTrips_.end();
     // Unmeasured: a cycle out and a cycle in, and a little for the converters.
-    return it != roundTrips_.end() ? it->second : 2 * std::max(16, info.buffer) + 96;
+    return it != roundTrips_.end() ? it->second : 2 * std::max(16, size) + 96;
 }
 
 void HardwareHub::setRoundTrip(int frames) {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
-    std::lock_guard<std::mutex> l(mutex_);
-    roundTrips_[info.id + "|" + std::to_string(info.buffer)] = std::clamp(frames, 0, kMaxDelay);
-    save();
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        roundTrips_[info.id + "|" + std::to_string(running() ? buffer() : info.buffer)] = std::clamp(frames, 0, kMaxDelay);
+        save();
+        tripChanged();
+        if (!tellTrip_) return;
+        tellTrip_ = false;
+    }
+    tellListeners();
 }
 
 void HardwareHub::midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when) {
@@ -324,7 +439,10 @@ void HardwareHub::clockRan(const std::string& port, int64_t upTo) {
     if (port.empty()) return;
     bool stopNow = false;
     {
-        std::lock_guard<std::mutex> l(mutex_);
+        // Inside the interface's cycle the clock's progress may wait for the next tick.
+        std::unique_lock<std::mutex> l(mutex_, std::defer_lock);
+        if (tCycleIo == INT64_MIN) l.lock();
+        else if (!l.try_lock()) return;
         Clock& c = clocks_[port];
         stopNow = upTo < 0 && c.upTo >= 0;
         c.upTo = upTo;
@@ -353,7 +471,7 @@ bool HardwareHub::ping(int outPair, const std::string& port, int channel, int in
     if (!note) {
         std::lock_guard<std::mutex> l(mutex_);
         const Claim& c = claims_[outPair];
-        if (c.who && c.last > t - kRate / 2) {
+        if (c.who.load() && c.last.load() > t - kRate / 2) {
             error = "Stop playback first: " + pairName("Out", outPair) + " is playing.";
             return false;
         }
@@ -409,11 +527,22 @@ public:
         owner_ = hub_->machineId();
         ownerName_ = hub_->machineName();
         for (auto& d : dry_) d.assign(kDryRing, 0.0f);
+        sentAt_.assign(kDryRing, INT64_MIN);
         life_ = std::make_shared<Life>();
         life_->p = this;
+        // Delay 0 uses the hub's estimate: another interface, buffer size or
+        // a Calibrate changes this plug-in's latency.
+        listenId_ = hub_->listen([life = life_] {
+            std::lock_guard<std::mutex> l(life->m);
+            if (life->p && life->p->delay_.load() == 0) {
+                if (life->p->onLatencyChanged) life->p->onLatencyChanged();
+                if (life->p->onParamChanged) life->p->onParamChanged(life->p->indexOf("delay"));
+            }
+        });
         hub_->retain();
     }
     ~HardwarePlugin() override {
+        hub_->unlisten(listenId_);
         {
             std::lock_guard<std::mutex> l(life_->m);
             life_->p = nullptr;
@@ -424,17 +553,46 @@ public:
     }
 
     // ---- Plugin ----
-    int latency() override { return here_ ? delay_.load() + pipe_.load() : 0; }
+    // Inside the interface's cycle (native engine) just the round trip, else
+    // the round trip and the pipe (Hardware.h, Timing).
+    int latency() override { return here_ ? trip() + (cycled_.load() ? 0 : pipe_.load()) : 0; }
     double tailSeconds() override { return 0; }
     void reset() override {}
     bool maySleep() const override { return false; }
-    int lead() override { return here_ ? 2 * 1024 + 2 * hub_->buffer() + 1024 : 0; }
+    // Inside the cycle the chain's output is back a cycle after it went out:
+    // play waits for two more and a margin for the native engine's link.
+    int lead() override {
+        if (!here_) return 0;
+        return cycled_.load() ? 2 * hub_->buffer() + 1024 : 2 * 1024 + 2 * hub_->buffer() + 1024;
+    }
+    std::shared_ptr<Cycler> cycler() override { return hub_; }
+    void setCycled(bool on) override {
+        if (cycled_.exchange(on) != on && onLatencyChanged) onLatencyChanged();
+    }
 
     void pace(int epoch, int32_t pos, int frames, bool live) override {
         paced_ = true;
         if (!here_ || !hub_->running()) {
             anchored_ = false;
             if (epoch != epoch_ || pos != next_) start_ = pos;
+            epoch_ = epoch, next_ = pos + frames, pos_ = pos;
+            return;
+        }
+        if (cycled_.load()) {
+            // The chain runs this block inside the interface's cycle (or, for a
+            // live stream's pre-roll, on its own thread): nothing to wait for.
+            if (epoch != epoch_ || pos != next_) {
+                epoch_ = epoch;
+                live_ = live;
+                start_ = pos;
+                if (tCycleIo == INT64_MIN) {  // an epoch starts on the chain's thread, never inside a cycle
+                    for (auto& d : dry_) std::fill(d.begin(), d.end(), 0.0f);
+                    std::fill(sentAt_.begin(), sentAt_.end(), INT64_MIN);
+                    if (clockOn_) hub_->clockRan(port(), -1);  // a jump: the synth stops, and starts again in step
+                }
+                clockOn_ = false;
+                timeline_ = NAN;
+            }
             epoch_ = epoch, next_ = pos + frames, pos_ = pos;
             return;
         }
@@ -478,6 +636,7 @@ public:
 
     bool process(float* left, float* right, int frames, const BlockTime& time) override {
         if (!here_) return true;  // the gear is on another Mac: the track plays through untouched
+        if (cycled_.load(std::memory_order_relaxed)) return processInCycle(left, right, frames, time);
         const int32_t pos = pos_;
         const bool paced = paced_;
         paced_ = false;
@@ -573,7 +732,9 @@ public:
         } else if (id == "delay") {
             const int dl = delay_;
             v = float(dl) / kMaxDelay;
-            std::snprintf(buf, sizeof buf, "%d samples (%.1f ms)", dl, dl * 1000.0 / HardwareHub::kRate);
+            // 0: not pinged or typed, so the round trip is estimated (Hardware.h, Timing).
+            const int t = dl > 0 ? dl : hub_->trip();
+            std::snprintf(buf, sizeof buf, "%d samples (%.1f ms)%s", t, t * 1000.0 / HardwareHub::kRate, dl > 0 ? "" : ", estimated");
             text = buf;
         } else if (id == "mac") {
             std::lock_guard<std::mutex> l(textMutex_);
@@ -684,6 +845,53 @@ private:
         HardwarePlugin* p = nullptr;
     };
     static float gain(float db) { return std::pow(10.0f, db / 20.0f); }
+    // The round trip: Delay, or the hub's estimate while it's 0 (not pinged or typed).
+    int trip() const {
+        const int d = delay_.load(std::memory_order_relaxed);
+        return d > 0 ? d : hub_->trip();
+    }
+
+    // A block inside the interface's cycle (tCycleIo: where it goes out), or a
+    // pre-roll block on the chain's thread (nothing goes to the gear). Output
+    // frame i is position pos + i - latency: its dry part from the dry ring,
+    // its wet part read R frames after that position went out.
+    bool processInCycle(float* left, float* right, int frames, const BlockTime& time) {
+        const int32_t pos = pos_;
+        paced_ = false;
+        const int r = trip(), d = latency();
+        const int64_t io = tCycleIo;
+        const bool air = io != INT64_MIN && hub_->running() && frames <= int(sendL_.size());
+        for (int i = 0; i < frames; ++i) {
+            const size_t at = size_t(pos + i) & (kDryRing - 1);
+            dry_[0][at] = left[i];
+            dry_[1][at] = right[i];
+            sentAt_[at] = air ? io + i : INT64_MIN;
+        }
+        if (air && kind_ == kInsert) {
+            const float g = gain(send_.load());
+            for (int i = 0; i < frames; ++i) sendL_[size_t(i)] = left[i] * g, sendR_[size_t(i)] = right[i] * g;
+            hub_->writeCycle(out_.load(), io, sendL_.data(), sendR_.data(), frames, this);
+        }
+        if (air && kind_ == kInstrument) {
+            anchor_ = io - pos;
+            clock(pos, frames, time);
+        }
+        const float rg = gain(ret_.load()) * (invert_ ? -1.0f : 1.0f);
+        const float mix = kind_ == kInsert ? mix_.load() : 1.0f;
+        const float dryMix = kind_ == kInsert ? 1.0f - mix : 1.0f;
+        const int inPair = in_.load();
+        for (int i = 0; i < frames; ++i) {
+            const int32_t q = pos + i - d;
+            const bool ok = q >= start_;
+            const size_t at = size_t(q) & (kDryRing - 1);
+            float wl = 0.0f, wr = 0.0f;
+            if (ok && sentAt_[at] != INT64_MIN && hub_->sample(inPair, sentAt_[at] + r, wl, wr)) wl *= rg, wr *= rg;
+            else wl = wr = 0.0f;
+            left[i] = (ok ? dry_[0][at] : 0.0f) * dryMix + wl * mix;
+            right[i] = (ok ? dry_[1][at] : 0.0f) * dryMix + wr * mix;
+        }
+        return true;
+    }
     int pipe() const { return maxFrames_ + 2 * std::max(256, hub_->buffer()) + 512; }
     std::vector<std::string> ids() const {
         if (kind_ == kInsert) return {"out", "in", "send", "return", "mix", "invert", "delay", "mac"};
@@ -753,7 +961,8 @@ private:
         timeline_ = t.sample + frames;
         const double perTick = HardwareHub::kRate * 60.0 / (t.bpm * 24.0);
         const int64_t first = int64_t(std::ceil(t.sample / perTick)), last = int64_t(std::ceil((t.sample + frames) / perTick)) - 1;
-        const int64_t soonest = hub_->now() + 2 * hub_->buffer();
+        // Inside the interface's cycle the clock can go out with this cycle.
+        const int64_t soonest = tCycleIo != INT64_MIN ? tCycleIo : hub_->now() + 2 * hub_->buffer();
         int64_t ran = -1;
         for (int64_t k = std::max<int64_t>(0, first); k <= last; ++k) {
             const int64_t f = anchor_ + pos + int64_t(std::floor(double(k) * perTick - t.sample));
@@ -781,6 +990,8 @@ private:
     const int maxFrames_;
     std::atomic<int> pipe_{0};
     std::shared_ptr<Life> life_;
+    int listenId_ = 0;
+    std::atomic<bool> cycled_{false};
 
     // Settings (any thread).
     std::atomic<int> out_{1}, in_{1};  // pairs: Out 3-4, In 3-4
@@ -800,6 +1011,7 @@ private:
     bool clockOn_ = false;
     double timeline_ = NAN;
     std::vector<float> dry_[2];
+    std::vector<int64_t> sentAt_;  // in cycles: the io frame each position went out at, INT64_MIN if it didn't
     std::vector<float> sendL_, sendR_, wetL_, wetR_;
 };
 

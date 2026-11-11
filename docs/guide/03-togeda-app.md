@@ -475,13 +475,18 @@ To use your gear on a track:
    **Hardware**).
 3. Pick the **Output** and **Input** pairs you wired.
 4. Click **Ping**. Togeda plays a click through the gear and sets **Delay**
-   to the round trip, so the track stays in time.
+   to the round trip, so the track stays in time. Until you do, Delay is
+   estimated from your interface's buffer size, or from **Calibrate** in the
+   Audio menu.
 
 - **Send** and **Return** set the level out and back, **Mix** blends the
   gear with the dry track, and **Invert** flips the returning sound's phase.
-- Playback starts a moment later than usual, while the first sound makes the
-  round trip. A knob you turn on the gear is heard about a quarter of a
-  second later.
+- In Playback Engine: Native, the gear plays in your interface's own audio
+  cycle, as in Pro Tools, so its latency is just the round trip: about 7 ms
+  at a 128-sample buffer and 13 ms at 256.
+- In Playback Engine: Browser, the round trip has about 0.1 s more on top.
+  Playback starts that much later than usual, and a knob you turn on the
+  gear is heard about a quarter of a second later.
 - Togeda opens the interface while a track has hardware on it. Pick the one
   you use in the **Audio** menu, under **Hardware Interface**.
 

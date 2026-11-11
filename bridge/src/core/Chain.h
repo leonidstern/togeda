@@ -80,7 +80,7 @@ struct Slot {
     ~Slot();
 };
 
-class Chain {
+class Chain final : public CycleClient {
 public:
     using Sender = std::function<void(std::vector<uint8_t>)>;
     using SlotList = std::vector<std::shared_ptr<Slot>>;
@@ -112,7 +112,15 @@ public:
     // The native engine (NativeEngine.h) feeds this chain from the app's own
     // process: its processed blocks go to `tap` instead of the page's
     // connection while one is set (null: the connection again). Any thread.
+    // A live chain with outboard gear in it then runs inside the audio
+    // interface's own I/O cycle (Host.h Cycler, Hardware.h Timing): the chain's
+    // thread processes a new epoch's pre-roll itself and hands the rest to the
+    // interface's cycles, a cycle's worth each, in order.
     void setTap(std::shared_ptr<const Sender> tap);
+    // CycleClient: on the interface's I/O thread.
+    void cycle(int64_t io, int frames) override;
+    // Cycles that couldn't take the slot lock in time, for tests.
+    int missedCycles() const { return missed_.load(std::memory_order_relaxed); }
 
     // I/O thread (or the native engine's link thread).
     void push(std::vector<uint8_t> block);
@@ -146,6 +154,41 @@ public:
 private:
     void run();
     void process(std::vector<uint8_t>& block);
+    // The block's plug-ins and its output; `locked`: slotsMutex_ is held (a cycle).
+    void processBlock(const BlockHeader& h, float* left, float* right, bool locked);
+    // On the chain's thread: pace the slots, then processBlock, for frames
+    // [from, from + n) of a block.
+    void processHere(const BlockHeader& h, float* left, float* right, int from, int n);
+
+    // ---- Inside the interface's cycle ----
+    void updateCycled();  // after the slots or the tap change
+    void handleCycled(std::vector<uint8_t>& block);  // chain thread
+    bool startCycling();
+    void stopCycling(bool keep);  // keep: process what's still queued here, else drop it
+    void drainOut();              // the cycles' output to the tap
+    bool enqueue(const BlockHeader& h, const float* left, const float* right, int from, int n);
+    void piece(int n, int64_t io);  // I/O thread: n frames of the front record
+    static constexpr int kRecFrames = 1024, kInRecs = 64, kOutRecs = 128;
+    struct Rec {
+        BlockHeader h;
+        int used = 0;  // frames already processed (in records)
+        float left[kRecFrames], right[kRecFrames];
+    };
+    std::atomic<bool> cycled_{false};
+    std::shared_ptr<Cycler> cycler_;  // slotsMutex_
+    // Chain thread.
+    std::shared_ptr<Cycler> attachedTo_;
+    bool attached_ = false;
+    int threadEpoch_ = INT_MIN;
+    int32_t threadNext_ = 0, airFrom_ = 0;
+    // In: chain thread to cycles; out: cycles to chain thread (single producer, single consumer).
+    std::unique_ptr<Rec[]> in_, out_;
+    std::atomic<uint32_t> inW_{0}, inR_{0}, outW_{0}, outR_{0};
+    // I/O thread (the chain's thread while detached): io frame minus stream
+    // position for this epoch's on-air frames, INT64_MIN before the first.
+    int64_t airBase_ = INT64_MIN;
+    float scratch_[2][kRecFrames] = {};
+    std::atomic<int> missed_{0};
 
     const int stream_;
     const double rate_;

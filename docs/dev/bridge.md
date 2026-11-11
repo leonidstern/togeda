@@ -587,15 +587,33 @@ exports go through them as through any plug-in.
   IOProc on the device at 48 kHz, `src/mac/HardwareMac.cpp`) while any
   hardware plug-in exists, and keeps 1.37 s of every channel each way by io
   frame. The interface picked is saved in `hardware.json` with this Mac's id.
-- Chains run ahead of playback and plug-ins as fast as they can; gear can't.
-  `Plugin::pace` (called by `Chain::run` outside the slot lock) waits until
-  the interface has played a block's audio out and recorded what came back.
-  The plug-in's latency is the round trip (Delay, measured by Ping) plus a
-  pipe of one block and two interface cycles, so the chain lines it up as
-  any latency. `Plugin::lead` goes to the engine as `BridgeLink::cue`
-  (worker.ts word 14, `NativeEngine::linkThread`): at play the engine waits
-  that much longer for the first blocks. A live stream's pre-roll isn't sent
-  to the gear.
+- R, the round trip, is Delay (measured by Ping, or typed), or while Delay
+  is 0 `HardwareHub::trip()`: Calibrate's measurement for this interface and
+  buffer size, else two cycles and 96 frames. Plug-ins hear when it changes
+  (`HardwareHub::listen`).
+- In Native (Leo 2026-11-11, pick 1) a live chain with gear runs inside the
+  interface's I/O cycle (`Chain::cycle`, a `CycleClient` of the hub, `Cycler`
+  in Host.h): the chain's thread processes a new epoch's pre-roll itself and
+  queues the rest; each cycle runs the whole chain on the positions due now,
+  a cycle's worth, with `tCycleIo` set, so the gear sends into this cycle
+  (`writeCycle`) and reads this cycle's input R frames after each position
+  went out (`sample`). The plug-in's latency is just R (608 frames at 256,
+  352 at 128 before Calibrate) and its lead two cycles and 1024 frames. Its
+  output goes back to the chain's thread through a record ring (no
+  allocation or locks in the cycle; the slot lock is only tried) and on to
+  the engine's return ring. A cycle that couldn't take the slot lock leaves
+  its positions to the next, which runs them without the gear first, so
+  later positions keep their place. Plug-ins next to the gear in that chain
+  run in the I/O cycle too, at the cycle's size.
+- Elsewhere (the page's own stream in Browser, renders) chains run ahead of
+  playback and plug-ins as fast as they can; gear can't. `Plugin::pace`
+  (called by `Chain::run` outside the slot lock) waits until the interface
+  has played a block's audio out and recorded what came back. The
+  plug-in's latency is R plus a pipe of one block and two interface cycles
+  (about 0.1 s), so the chain lines it up as any latency.
+- `Plugin::lead` goes to the engine as `BridgeLink::cue` (worker.ts word 14,
+  `NativeEngine::linkThread`): at play the engine waits that much longer for
+  the first blocks. A live stream's pre-roll isn't sent to the gear.
 - A render chain (export, Commit) takes an output pair over from live
   playback while it runs, and paces in real time.
 - Hardware Instrument sends MIDI Clock (24 a beat at the block's tempo) for
@@ -633,7 +651,8 @@ exports go through them as through any plug-in.
 - With the headless build's null output and the test gear, the null output
   plays into Out 1-2, as when the Mac's output is the interface.
   `tests/native-record-e2e.mjs` checks a take from a track, Calibrate, a
-  take from In 1-2 and monitoring.
+  take from In 1-2, a Hardware Insert in Native (latency = the round trip,
+  the song through it on the beats) and monitoring.
 
 ## Build
 
