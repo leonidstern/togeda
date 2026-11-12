@@ -168,10 +168,12 @@ A voice note can go on its own, without typed words.
 **What's sent with it** sets what else goes along:
 
 - **Where you are and what you just did** (on by default): your view, what's
-  selected, and your last 200 actions and errors in this project. This
-  helps us find the problem without asking you for steps. Tracks and clips
-  show as ids, not names. No audio, screen pictures or typed text go with
-  it.
+  selected, and your last 200 actions and errors in this project, plus where
+  menus opened and how the window was laid out when you chose Send Feedback,
+  written as text (the boxes of panels and buttons, and anything cut off or
+  drawn over something else). This helps us find the problem without asking
+  you for steps. Tracks and clips show as ids, not names. No audio, screen
+  pictures or typed text go with it.
 - **Include my last session**: a summary of everything you did in this
   project since you opened it. If the problem came before a reload, pick the
   earlier session from the list. Sessions stay in your browser for 7 days.

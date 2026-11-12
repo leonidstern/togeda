@@ -5,6 +5,11 @@
 // - browserEnv(): browser, OS, screen, cores: no ids, nothing personal.
 // - watchErrors(): script errors and rejections nobody caught, with the top
 //   stack frames; watchSlow(): the page frozen 200 ms or more (Chromium).
+// - watchPopups(): where each menu, list or dialog opened and whether it fit
+//   the window (a cut-off menu is a layout bug no event line shows).
+// - layoutLines(): the screen as text when Send Feedback opens: the window,
+//   its regions with their boxes, and what looks wrong (text cut off, text
+//   over text, things past the window's edge). A wireframe, never pixels.
 // - SessionStore: every event also goes to IndexedDB, per project, so "my
 //   last session" survives a reload or a crash. A session runs from opening
 //   the project until 30 minutes without an event; sessions older than 7
@@ -61,6 +66,137 @@ export function watchSlow(t: Trace, minMs = 200): () => void {
   });
   po.observe({ type: "longtask", buffered: false });
   return () => po.disconnect();
+}
+
+/** What counts as a pop-up: menus, lists (a Select's options) and dialogs, by their ARIA role. */
+const POPUP = "[role=menu],[role=listbox],[role=dialog],[role=alertdialog]";
+const ROWS = "[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]";
+
+/**
+ * Each menu, list or dialog the page opens (React Aria and most kits portal
+ * them into body): the last press's height in the window, its top, height and
+ * rows, the window's height, and whether it scrolls or reaches past an edge.
+ * Read a moment after it opens, once it has moved into place; one that is
+ * gone by then (it opened again somewhere else) is skipped.
+ */
+export function watchPopups(t: Trace, settleMs = 250): () => void {
+  let press = { y: -1, at: 0 };
+  const onDown = (e: PointerEvent) => { press = { y: Math.round(e.clientY), at: Date.now() }; };
+  const look = (el: HTMLElement) => {
+    if (!el.isConnected) return;
+    const r = el.getBoundingClientRect();
+    if (r.height === 0 && r.width === 0) return;
+    const scrolls = [el, ...el.querySelectorAll<HTMLElement>("*")].some((x) => x.scrollHeight > x.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(x).overflowY));
+    const cut = r.top < -1 || r.left < -1 || r.bottom > innerHeight + 1 || r.right > innerWidth + 1;
+    t.event("popup", {
+      role: el.getAttribute("role") ?? "", label: el.getAttribute("aria-label") ?? undefined,
+      at: Date.now() - press.at < 1500 ? press.y : undefined,
+      top: Math.round(r.top), h: Math.round(r.height), win: innerHeight,
+      rows: el.querySelectorAll(ROWS).length || undefined, scrolls, cut,
+    });
+  };
+  const mo = new MutationObserver((list) => {
+    for (const m of list) for (const n of m.addedNodes) {
+      if (!(n instanceof HTMLElement)) continue;
+      // A menu or list inside a popover (React Aria wraps it in a dialog) names the pop-up; else the dialog itself.
+      const el = n.querySelector<HTMLElement>("[role=menu],[role=listbox]") ?? (n.matches(POPUP) ? n : n.querySelector<HTMLElement>(POPUP));
+      if (el) setTimeout(() => look(el), settleMs);
+    }
+  });
+  mo.observe(document.body, { childList: true });
+  addEventListener("pointerdown", onDown, true);
+  return () => { mo.disconnect(); removeEventListener("pointerdown", onDown, true); };
+}
+
+// ---------- The layout as text ----------
+
+const REGION = "[id],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=toolbar],[role=tablist],[role=region],header,nav,aside,main";
+const box = (r: DOMRect) => `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+const shown = (el: Element, r: DOMRect) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
+  && (typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+/** Its own words: the text nodes directly inside it. */
+const ownText = (el: Element) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent ?? "").join("").trim().replace(/\s+/g, " ");
+/** How a line names an element: #id, else its role and label, else its tag and words. */
+/** Words the app wrote on its own controls; anything else (comments, notes, what people typed) shows only as its tag. */
+const WORDY = "button,a,label,h1,h2,h3,h4,h5,h6,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab],[role=heading],[role=switch],[role=checkbox],[role=radio]";
+function nameOf(el: Element): string {
+  if (el.id) return `#${el.id}`;
+  const role = el.getAttribute("role"), label = el.getAttribute("aria-label");
+  const own = el.closest(WORDY) && !el.closest("[data-trace-private]") ? ownText(el) : null;
+  const words = (label ?? own ?? "").slice(0, 40);
+  return `${role ?? el.tagName.toLowerCase()}${words ? ` ${JSON.stringify(words)}` : ""}`;
+}
+const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.id) return ` in #${p.id}`; return ""; };
+
+/**
+ * The screen as lines, for a reader that can't see it: "window 1440x860",
+ * one line per region ("#toolbar 0,0 1440x52"), then what looks wrong:
+ * "cut-text" (its words don't fit and are clipped), "overlap" (two texts
+ * drawn over each other), "outside" (a region past the window's edge).
+ * Drawn things (a canvas) show only as their box; the page's state says
+ * what's in them. Words come only from the app's own controls
+ * (buttons, menu items, headings), never from what people wrote; mark
+ * anything else private with data-trace-private. About 50 elements a millisecond; run it once, on Send.
+ */
+export function layoutLines(root: Element = document.body, cap = 160): string[] {
+  const regions: string[] = [], wrong: string[] = [];
+  const texts: { el: Element; r: DOMRect }[] = [];
+  const clipOf = new Map<Element, DOMRect | null>();
+  /** The part of the window an element can show in: its scrolling and clipping ancestors cut it (null: none of it). */
+  const room = (el: Element | null): DOMRect | null => {
+    if (!el || el === document.documentElement) return new DOMRect(0, 0, innerWidth, innerHeight);
+    if (clipOf.has(el)) return clipOf.get(el)!;
+    const up = room(el.parentElement);
+    let out = up;
+    if (up && el instanceof HTMLElement && !/visible/.test(getComputedStyle(el).overflow)) out = cross(up, el.getBoundingClientRect());
+    clipOf.set(el, out);
+    return out;
+  };
+  const all = root.querySelectorAll("*");
+  for (let i = 0; i < all.length && i < 8000; i++) {
+    const el = all[i];
+    if (el.closest("svg") && el.tagName.toLowerCase() !== "svg") continue;
+    const full = el.getBoundingClientRect();
+    if (!shown(el, full)) continue;
+    const space = room(el.parentElement);
+    const r = space && cross(space, full);
+    if (!r) continue; // scrolled or clipped out of sight
+    if (el.matches(REGION) && full.width >= 24 && full.height >= 12) {
+      regions.push(`${nameOf(el)} ${box(full)}`);
+      if (full.top < -1 || full.left < -1 || full.bottom > innerHeight + 1 || full.right > innerWidth + 1) wrong.push(`outside ${nameOf(el)} ${box(full)} window ${innerWidth}x${innerHeight}`);
+    }
+    if (!ownText(el)) continue;
+    // The words' own box (not the element's), cut to what shows.
+    const range = document.createRange();
+    const nodes = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent?.trim());
+    range.setStartBefore(nodes[0]); range.setEndAfter(nodes[nodes.length - 1]);
+    const words = cross(r, range.getBoundingClientRect());
+    if (words) texts.push({ el, r: words });
+    if (el instanceof HTMLElement) {
+      const cs = getComputedStyle(el);
+      const clips = cs.textOverflow === "ellipsis" || /hidden|clip/.test(cs.overflowX + cs.overflowY);
+      if (clips && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
+        wrong.push(`cut-text ${nameOf(el)}${inside(el)} ${box(full)} needs ${el.scrollWidth}x${el.scrollHeight}`);
+      }
+    }
+  }
+  // Words over words: two texts' boxes crossing by more than 3 px, neither inside the other.
+  const n = Math.min(texts.length, 700);
+  for (let a = 0; a < n && wrong.length < cap; a++) {
+    for (let b = a + 1; b < n; b++) {
+      const A = texts[a], B = texts[b];
+      const x = cross(A.r, B.r);
+      if (x && x.width > 3 && x.height > 3 && !A.el.contains(B.el) && !B.el.contains(A.el)) wrong.push(`overlap ${nameOf(A.el)} ${box(A.r)} / ${nameOf(B.el)} ${box(B.r)}`);
+    }
+  }
+  const head = [`window ${innerWidth}x${innerHeight}`];
+  const rest = cap - head.length - Math.min(wrong.length, 60);
+  return [...head, ...wrong.slice(0, 60), ...regions.slice(0, Math.max(0, rest))];
+}
+/** Where two boxes cross, or null. */
+function cross(a: DOMRect, b: DOMRect): DOMRect | null {
+  const l = Math.max(a.left, b.left), t = Math.max(a.top, b.top), r = Math.min(a.right, b.right), btm = Math.min(a.bottom, b.bottom);
+  return r > l && btm > t ? new DOMRect(l, t, r - l, btm - t) : null;
 }
 
 // ---------- The last-session store ----------

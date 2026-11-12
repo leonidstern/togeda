@@ -131,7 +131,7 @@ export function FeedbackButton() {
   return (
     <>
       <Button id="send-feedback" aria-label="Send Feedback" data-info="Send Feedback: tell the Togeda team which features you'd like and what should work better."
-        onPress={() => setOpen(true)} className={iconButton}><Icon name="bug" /></Button>
+        onPress={() => { trace.keepLayout(); setOpen(true); }} className={iconButton}><Icon name="bug" /></Button>
       <Sheet isOpen={open} onOpenChange={close} id="feedback" label="Send Feedback" className="w-[min(440px,calc(100vw-32px))]">
         <div className={sheetBody}>
           <h2 className={sheetH2}>Send Feedback</h2>

@@ -130,6 +130,23 @@ check(Object.keys(T.KINDS).every((k) => T.dictionary().includes(`${k} `)), "the 
   check(JSON.stringify(withS).length < 192 * 1024, "the whole bundle fits the api's cap");
 }
 
+// ---------- Pop-ups and the screen as text ----------
+check(T.line(ev(5, "popup", { role: "menu", label: "Actions", at: 450, top: 13, h: 440, win: 860, rows: 34, scrolls: true, cut: false }))
+  === "13:00:05 popup menu Actions 450y-press 13y-top 440h 860win 34rows scrolls", "a pop-up line says where it opened and that it scrolls");
+{
+  const tr = T.createTrace(() => ({}), "abc");
+  tr.layout(() => ["window 1440x860", 'cut-text button "Copy Gtr to Main" in #headers 302,278 50x18 needs 64x18', "#toolbar 0,0 1440x52"]);
+  tr.redact((s) => s.replaceAll("Gtr", "<track t1>"));
+  check(tr.bundle({ now: t0 }).layout === undefined, "no screen in the bundle until it is kept");
+  tr.keepLayout(t0);
+  const b = tr.bundle({ now: t0 + 1000 });
+  check(b.layout?.lines.length === 3 && b.layout.lines[1].includes("<track t1>"), "the kept screen comes along, names hidden");
+  check(tr.bundle({ now: t0 + 31 * 60_000 }).layout === undefined, "a screen read over 30 minutes ago is left out");
+  const many = Array.from({ length: 2000 }, (_, i) => `#row${i} 0,${i} 100x20`);
+  const cut = T.headLines(many, 8000);
+  check(cut[0] === "#row0 0,0 100x20" && /more lines left out$/.test(cut.at(-1)) && cut.join("\n").length < 8100, "a long screen keeps its first lines");
+}
+
 // ---------- Api paths ----------
 check(pathTemplate("/v1/projects/0b3c6f0e-1a2b-4c3d-8e9f-001122334455/invites/anna%40example.com") === "/v1/projects/:id/invites/:id", "ids and emails go");
 check(pathTemplate("/v1/review/abcdefghijklmnop/voice/9f86d081884c7d65/complete") === "/v1/review/:id/voice/:id/complete", "tokens and hashes go");

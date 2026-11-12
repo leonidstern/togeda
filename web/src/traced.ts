@@ -5,7 +5,7 @@
 // when the person presses Send.
 
 import { PROTOCOL } from "./protocol";
-import { browserEnv, SessionStore, watchErrors, watchSlow } from "./trace/browser";
+import { browserEnv, layoutLines, SessionStore, watchErrors, watchPopups, watchSlow } from "./trace/browser";
 import { createTrace } from "./trace/trace";
 
 export { pathTemplate } from "./apiPath";
@@ -17,6 +17,9 @@ export const trace = createTrace(() => ({ ...browserEnv(), protocol: PROTOCOL, p
 if (typeof window !== "undefined") {
   watchErrors(trace);
   watchSlow(trace);
+  trace.layout(() => layoutLines());
+  if (document.body) watchPopups(trace);
+  else addEventListener("DOMContentLoaded", () => watchPopups(trace), { once: true });
 }
 
 let store: SessionStore | null = null;

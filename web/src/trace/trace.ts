@@ -47,6 +47,8 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
+  popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut")],
+    means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge" },
 };
 
 export type Data = Record<string, string | number | boolean | null | undefined>;
@@ -194,6 +196,13 @@ export function capLines(lines: string[], cap: number): string[] {
   return from === 0 ? lines : [`… ${from} earlier lines left out`, ...lines.slice(from)];
 }
 
+/** Keeps the first lines up to `cap` characters (they come most important first) and says how many went. */
+export function headLines(lines: string[], cap: number): string[] {
+  let size = 0, to = 0;
+  while (to < lines.length && size + lines[to].length + 1 <= cap) size += lines[to++].length + 1;
+  return to === lines.length ? lines : [...lines.slice(0, to), `… ${lines.length - to} more lines left out`];
+}
+
 // ---------- Fingerprint ----------
 
 /** FNV-1a, 32 bits, as 8 hex digits. */
@@ -255,6 +264,8 @@ export type Bundle = {
   flags: string[];
   events: string[];
   session?: { from: number; to: number; events: number; lines: string[] };
+  /** The screen as text (layoutLines), kept when Send Feedback opened: what looked wrong first, then the regions. */
+  layout?: { at: number; lines: string[] };
   /** Names for the ids in the lines, only when the person ticked "Include names". */
   names?: Record<string, string>;
   fingerprint: string;
@@ -270,6 +281,8 @@ export type BundleOpts = {
 
 const LIMIT = 32_000; // characters for the lines without the session
 const SESSION_LIMIT = 120_000; // a 2-hour session in about 20 to 40k tokens
+const LAYOUT_LIMIT = 8_000; // the screen as text: about 2k tokens
+const LAYOUT_MS = 30 * 60_000; // a screen read longer ago than this is left out
 
 export function createTrace(env: () => Env = () => ({}), build = "dev") {
   const ring: Ev[] = [];
@@ -278,6 +291,8 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
   let pointerFn: () => string = () => "";
   let redactFn: (s: string) => string = (s) => s;
   let namesFn: () => Record<string, string> = () => ({});
+  let layoutFn: () => string[] = () => [];
+  let kept: { at: number; lines: string[] } | null = null;
   const sinks = new Set<(e: Ev) => void>();
   let lastPointer = "";
 
@@ -304,10 +319,14 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
     redact(fn: (s: string) => string) { redactFn = fn; },
     /** Names for ids (tracks, the selected clips, the project), when the person ticks "Include names". */
     names(fn: () => Record<string, string>) { namesFn = fn; },
+    /** How to read the screen as lines (layoutLines in the browser). */
+    layout(fn: () => string[]) { layoutFn = fn; },
+    /** Reads the screen now, before a sheet covers it (Send Feedback opening); the next bundle takes it. */
+    keepLayout(at = Date.now()) { try { kept = { at, lines: layoutFn() }; } catch { kept = null; } },
     /** Each new event goes here too (the session store). */
     sink(fn: (e: Ev) => void) { sinks.add(fn); return () => { sinks.delete(fn); }; },
     recent: (): readonly Ev[] => ring,
-    clear() { ring.length = 0; pointers.length = 0; lastPointer = ""; },
+    clear() { ring.length = 0; pointers.length = 0; lastPointer = ""; kept = null; },
 
     bundle(o: BundleOpts = {}): Bundle {
       const now = o.now ?? Date.now();
@@ -329,6 +348,7 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
         b.session = { from: o.session.from, to: o.session.to, events: o.session.events.length,
           lines: compact([...o.session.events].sort((a, c) => a.t - c.t), { now: o.session.to, cap: SESSION_LIMIT, redact }) };
       }
+      if (kept && now - kept.at < LAYOUT_MS && kept.lines.length) b.layout = { at: kept.at, lines: headLines(kept.lines.map((x) => redact(x)), LAYOUT_LIMIT) };
       if (o.names) { try { b.names = namesFn(); } catch { /* none */ } }
       return b;
     },
