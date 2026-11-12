@@ -168,10 +168,11 @@ A voice note can go on its own, without typed words.
 **What's sent with it** sets what else goes along:
 
 - **Where you are and what you just did** (on by default): your view, what's
-  selected, and your last 200 actions and errors in this project, plus where
-  menus opened and how the window was laid out when you chose Send Feedback,
-  written as text (the boxes of panels and buttons, and anything cut off,
-  drawn over something else or pushed onto another line). This helps us find the problem without asking
+  selected, and your last 200 actions and errors in this project (the
+  buttons and lists you clicked included), plus where menus opened and what
+  they offered, and how the window was laid out, written as text (the boxes
+  of panels and buttons, and anything cut off, drawn over something else or
+  pushed onto another line, from when it first showed). This helps us find the problem without asking
   you for steps. Tracks and clips show as ids, not names. No audio, screen
   pictures or typed text go with it.
 - **Include my last session**: a summary of everything you did in this

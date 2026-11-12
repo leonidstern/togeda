@@ -62,6 +62,9 @@ check(Object.keys(T.KINDS).every((k) => T.dictionary().includes(`${k} `)), "the 
   check(f[9].length === 0, "a command that opens a dialog isn't a noop");
   check(f[11].includes("error") && f[12].includes("error"), "failed api calls and stopped plug-ins are errors");
   check(!f[14].includes("quick-undo"), "an undo 10 s later isn't quick");
+  const g = T.flagsOf([ev(0, "cmd", { id: "new-track", from: "key", w: 3 }), ev(2, "undo", { name: "" }), ev(5, "looks", { problem: "no-edge button \"Solo\"" })]);
+  check(g[1].includes("quick-undo") && !g[0].includes("quick-undo"), "an unnamed undo (a write the trace didn't see) isn't pinned on the edit before it");
+  check(g[2].includes("layout"), "a layout problem seen before Send is flagged");
 }
 
 // ---------- Compaction ----------

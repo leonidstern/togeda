@@ -602,7 +602,12 @@ follow, add one line here in the same PR.
   words only from the app's own controls), so visual bugs need no
   screenshot. Keys the page acts on outside named commands are logged too
   (`key`, `watchKeys`), never keys typed in text fields (Leo 2026-11-12,
-  "do recs" after round 3).
+  "do recs" after round 3). After the UX round (Leo 2026-11-12, "do only
+  trace fixes here"): presses that run no named command (`press`), wheel
+  scrolls over lists (`scroll`), each pop-up's item names, and layout
+  problems as they first show (`looks`, `watchLayout`: at most every 4 s,
+  idle, never while playing). UI test scripts that read the trace stay out
+  of the repo ("dont add it to togeda").
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

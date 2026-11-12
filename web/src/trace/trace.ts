@@ -14,7 +14,7 @@
 //   events travel as short lines ("13:02:15 cmd crossfade key 0w !noop"),
 //   not JSON.
 // - flagsOf(): marks what a reader should look at first, in the browser:
-//   noop, quick-undo, retry, off, error, refused, dropout.
+//   noop, quick-undo, retry, off, error, refused, dropout, layout.
 // - compact(): full lines within 30 s of a flag (or of a time the person
 //   points at) and for the last 5 minutes; repeats merged ("×14"); the rest
 //   as one summary line per 5 minutes; then a size cap.
@@ -48,14 +48,17 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
   key: { fields: [f("keys"), f("on")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was; keys typed in text fields are never logged" },
-  popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut")],
-    means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge" },
+  popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut"), f("on"), f("items")],
+    means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge; on = what was pressed to open it; items = its rows' names, in order" },
+  press: { fields: [f("what"), f("on")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in" },
+  scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll)" },
+  looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge)" },
 };
 
 export type Data = Record<string, string | number | boolean | null | undefined>;
 /** One event: when (ms since 1970), its kind, its fields. */
 export type Ev = { t: number; k: string; d: Data };
-export type Flag = "noop" | "quick-undo" | "retry" | "off" | "error" | "refused" | "dropout";
+export type Flag = "noop" | "quick-undo" | "retry" | "off" | "error" | "refused" | "dropout" | "layout";
 
 const RING = 200;
 const QUICK_UNDO_MS = 5000;
@@ -119,9 +122,11 @@ export function flagsOf(evs: Ev[]): Flag[][] {
       if (times.length >= 3 && !d.view) add(i, "retry");
     }
     if ((e.k === "step" || e.k === "cmd") && Number(d.w) > 0) lastEdit = i;
+    if (e.k === "looks") add(i, "layout");
     if (e.k === "undo" && lastEdit >= 0 && e.t - evs[lastEdit].t <= QUICK_UNDO_MS) {
       add(i, "quick-undo");
-      add(lastEdit, "quick-undo");
+      // An unnamed Undo undid a write the trace didn't see (no step): don't pin it on an older edit.
+      if (d.name) add(lastEdit, "quick-undo");
       lastEdit = -1;
     }
   }
@@ -213,7 +218,7 @@ export function hash(s: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-const ORDER: Flag[] = ["error", "refused", "dropout", "off", "retry", "noop", "quick-undo"];
+const ORDER: Flag[] = ["error", "refused", "dropout", "off", "retry", "noop", "quick-undo", "layout"];
 
 /**
  * The same problem, the same hash: the most telling flagged event's kind,
@@ -227,7 +232,7 @@ export function fingerprint(evs: Ev[], view: string): string {
       if (!flags[i].includes(x)) continue;
       const e = evs[i];
       const what = e.k === "cmd" ? e.d.id : e.k === "dropout" ? e.d.cause : e.k === "api" ? `${e.d.method} ${e.d.path} ${e.d.status}`
-        : e.k === "error" ? e.d.at : e.k === "plugin" ? e.d.status : e.k === "step" ? e.d.name : e.k === "sync" ? e.d.why : "";
+        : e.k === "error" ? e.d.at : e.k === "plugin" ? e.d.status : e.k === "step" ? e.d.name : e.k === "sync" ? e.d.why : e.k === "looks" ? String(e.d.problem ?? "").split(" ").slice(0, 2).join(" ") : "";
       return hash(`${e.k}|${what ?? ""}|${x}|${view}`);
     }
   }
@@ -362,8 +367,8 @@ export type Trace = ReturnType<typeof createTrace>;
 /** The words a reader gets once with every report: each kind and its fields (the cached part of a prompt). */
 export function dictionary(): string {
   return Object.entries(KINDS).map(([k, v]) => `${k} ${v.fields.map((x) => (x.flag ? `[${x.name}]` : `<${x.name}${x.unit ? `>${x.unit}` : ">"}`)).join(" ")}: ${v.means}`).join("\n")
-    + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s), !retry (the same command 3 times in 10 s),"
-    + " !off (pressed while greyed out), !error, !refused, !dropout. A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
+    + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s; also on the edit when the Undo names it), !retry (the same command 3 times in 10 s),"
+    + " !off (pressed while greyed out), !error, !refused, !dropout, !layout (a layout problem showed). A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
     + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch."
     + "\nlayout: the window as text when Send Feedback was pressed, in px from its top left: \"window WxH\", then what looks wrong"
     + " (outside: past the window's edge; cut-text: words clipped; overlap: two texts over each other; wrapped: a row's items dropped to another line;"

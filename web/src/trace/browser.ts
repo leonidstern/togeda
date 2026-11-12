@@ -72,27 +72,54 @@ export function watchSlow(t: Trace, minMs = 200): () => void {
 const POPUP = "[role=menu],[role=listbox],[role=dialog],[role=alertdialog]";
 const ROWS = "[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option]";
 
+const PRESSABLE = "button,a[href],[role=button],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio],[role=treeitem],[role=row],[data-item],[data-section]";
+/** Words of an element, without any part marked data-trace-private: the app's own labels (ids stand in for names unless they tick names). */
+function words(el: Element, max = 40): string {
+  if (el.closest("[data-trace-private]")) return "";
+  const label = el.getAttribute("aria-label");
+  if (label) return label.trim().slice(0, max);
+  let out = "";
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("[data-trace-private]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  for (let n = walk.nextNode(); n && out.length < max; n = walk.nextNode()) out += ` ${n.textContent ?? ""}`;
+  return out.trim().replace(/\s+/g, " ").slice(0, max);
+}
+/** What a press was on: its id (not a generated one), else its words, else its tag. */
+function pressName(el: Element): string {
+  if (el.id && !/^react-aria|^_r_/.test(el.id)) return `#${el.id}`;
+  return words(el) || el.getAttribute("role") || el.tagName.toLowerCase();
+}
+/** The region an element is in: the nearest ancestor with an id of its own. */
+const regionOf = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.id && !/^react-aria|^_r_/.test(p.id)) return `#${p.id}`; return undefined; };
+
 /**
  * Each menu, list or dialog the page opens (React Aria and most kits portal
- * them into body): the last press's height in the window, its top, height and
- * rows, the window's height, and whether it scrolls or reaches past an edge.
- * Read a moment after it opens, once it has moved into place; one that is
- * gone by then (it opened again somewhere else) is skipped.
+ * them into body): the last press's height in the window and what it was on,
+ * its top, height, rows and their names, the window's height, and whether it
+ * scrolls or reaches past an edge. Read a moment after it opens, once it has
+ * moved into place; one that is gone by then (it opened again somewhere
+ * else) is skipped.
  */
 export function watchPopups(t: Trace, settleMs = 250): () => void {
-  let press = { y: -1, at: 0 };
-  const onDown = (e: PointerEvent) => { press = { y: Math.round(e.clientY), at: Date.now() }; };
+  let press = { y: -1, at: 0, on: "" };
+  const onDown = (e: PointerEvent) => {
+    const el = e.target instanceof Element ? e.target.closest(PRESSABLE) ?? e.target.closest("[id]") : null;
+    press = { y: Math.round(e.clientY), at: Date.now(), on: el ? pressName(el) : "" };
+  };
   const look = (el: HTMLElement) => {
     if (!el.isConnected) return;
     const r = el.getBoundingClientRect();
     if (r.height === 0 && r.width === 0) return;
     const scrolls = [el, ...el.querySelectorAll<HTMLElement>("*")].some((x) => x.scrollHeight > x.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(x).overflowY));
     const cut = r.top < -1 || r.left < -1 || r.bottom > innerHeight + 1 || r.right > innerWidth + 1;
+    const rows = [...el.querySelectorAll(ROWS)];
+    const recent = Date.now() - press.at < 1500;
     t.event("popup", {
       role: el.getAttribute("role") ?? "", label: el.getAttribute("aria-label") ?? undefined,
-      at: Date.now() - press.at < 1500 ? press.y : undefined,
+      at: recent ? press.y : undefined,
       top: Math.round(r.top), h: Math.round(r.height), win: innerHeight,
-      rows: el.querySelectorAll(ROWS).length || undefined, scrolls, cut,
+      rows: rows.length || undefined, scrolls, cut,
+      on: recent && press.on ? press.on : undefined,
+      items: rows.length ? rows.slice(0, 30).map((x) => words(x, 32) || "?").join(" | ").slice(0, 500) : undefined,
     });
   };
   const mo = new MutationObserver((list) => {
@@ -107,6 +134,79 @@ export function watchPopups(t: Trace, settleMs = 250): () => void {
   addEventListener("pointerdown", onDown, true);
   return () => { mo.disconnect(); removeEventListener("pointerdown", onDown, true); };
 }
+
+/**
+ * Presses that left no line of their own (a button that isn't a named
+ * command: "+ Return", a panel's section, a tab), by name and region, and
+ * wheel or swipe scrolls over lists and panels, one line a gesture with how
+ * far the list moved (0: at its end, or it doesn't scroll). A drawn canvas
+ * is left out: the page's own commands say what its wheel did.
+ */
+export function watchPresses(t: Trace, idleMs = 500): () => void {
+  let n = 0;
+  const unsink = t.sink(() => { n++; });
+  const onClick = (e: MouseEvent) => {
+    const el = e.target instanceof Element ? e.target.closest(PRESSABLE) : null;
+    if (!el || typing(el)) return;
+    const before = n, at = Date.now();
+    // After every listener has run: only a press that logged nothing else (no cmd, no step).
+    setTimeout(() => { if (n === before) t.event("press", { what: pressName(el), on: regionOf(el) }, at); }, 0);
+  };
+  let roll: { el: Element; on?: string; dy: number; from: number; at: number; timer: number } | null = null;
+  const flush = () => {
+    if (!roll) return;
+    const { el, on, dy, from, at } = roll;
+    roll = null;
+    t.event("scroll", { on, dy: Math.round(dy), moved: Math.round(Math.abs(el.scrollTop - from)) }, at);
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (!(e.target instanceof Element) || e.target.closest("canvas") || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+    let el: Element | null = e.target;
+    while (el && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+    const box = el ?? e.target.closest("[id]") ?? e.target;
+    if (roll && roll.el !== box) { clearTimeout(roll.timer); flush(); }
+    if (!roll) roll = { el: box, on: box.id && !/^react-aria|^_r_/.test(box.id) ? `#${box.id}` : regionOf(box) ?? pressName(box), dy: 0, from: box.scrollTop, at: Date.now(), timer: 0 };
+    roll.dy += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    clearTimeout(roll.timer);
+    roll.timer = window.setTimeout(flush, idleMs);
+  };
+  addEventListener("click", onClick, true);
+  addEventListener("wheel", onWheel, { capture: true, passive: true });
+  return () => { unsink(); removeEventListener("click", onClick, true); removeEventListener("wheel", onWheel, true); };
+}
+
+/**
+ * Layout problems as they first show, not only at Send: after something
+ * happens on screen (a pop-up, a view, a press, a command), when the page is
+ * idle, at most once every few seconds and never while playing, the layout
+ * check runs and each problem not seen before in this page is one "looks"
+ * line (3 a look, 40 a page).
+ */
+export function watchLayout(t: Trace, gapMs = 4000): () => void {
+  const seen = new Set<string>();
+  let playing = false, timer = 0, last = 0, total = 0;
+  const idle = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 0));
+  const run = () => {
+    timer = 0;
+    if (document.hidden || playing || total >= 40) return;
+    last = Date.now();
+    let fresh = 0;
+    for (const l of layoutLines()) {
+      if (!PROBLEM.test(l)) continue;
+      const key = l.replace(/-?\d+/g, "#");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (fresh++ < 3 && total++ < 40) t.event("looks", { problem: l.slice(0, 240) });
+    }
+  };
+  const unsink = t.sink((e) => {
+    if (e.k === "play") playing = e.d.to === "start";
+    if (timer || e.k === "looks" || !/^(open|popup|view|sheet|press|cmd|step|key|scroll|undo|redo|toast)$/.test(e.k)) return;
+    timer = window.setTimeout(() => idle(run), Math.max(800, last + gapMs - Date.now()));
+  });
+  return () => { unsink(); clearTimeout(timer); };
+}
+const PROBLEM = /^(outside|cut-text|overlap|wrapped|no-edge) /;
 
 /** A chord as words: "Ctrl+Alt+Shift+Meta+D", "ArrowDown". */
 export function chordOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">): string {
