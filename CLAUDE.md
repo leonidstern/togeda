@@ -598,8 +598,11 @@ follow, add one line here in the same PR.
   pilot): the trace logs where each menu, list or dialog opens and whether it
   fits (`popup`), and Send Feedback keeps the window's layout as text
   (`layoutLines` in `web/src/trace/browser.ts`: regions, cut-off text,
-  overlaps, past the edge; words only from the app's own controls), so
-  visual bugs need no screenshot.
+  overlaps, past the edge, rows that wrapped, buttons with no visible edge;
+  words only from the app's own controls), so visual bugs need no
+  screenshot. Keys the page acts on outside named commands are logged too
+  (`key`, `watchKeys`), never keys typed in text fields (Leo 2026-11-12,
+  "do recs" after round 3).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

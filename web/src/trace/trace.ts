@@ -47,6 +47,7 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
+  key: { fields: [f("keys"), f("on")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was; keys typed in text fields are never logged" },
   popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut")],
     means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge" },
 };
@@ -363,5 +364,8 @@ export function dictionary(): string {
   return Object.entries(KINDS).map(([k, v]) => `${k} ${v.fields.map((x) => (x.flag ? `[${x.name}]` : `<${x.name}${x.unit ? `>${x.unit}` : ">"}`)).join(" ")}: ${v.means}`).join("\n")
     + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s), !retry (the same command 3 times in 10 s),"
     + " !off (pressed while greyed out), !error, !refused, !dropout. A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
-    + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch.";
+    + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch."
+    + "\nlayout: the window as text when Send Feedback was pressed, in px from its top left: \"window WxH\", then what looks wrong"
+    + " (outside: past the window's edge; cut-text: words clipped; overlap: two texts over each other; wrapped: a row's items dropped to another line;"
+    + " no-edge: a filled button the color of what's behind it), then each region as \"#id x,y wxh\". A canvas shows only as its box.";
 }

@@ -147,6 +147,9 @@ check(T.line(ev(5, "popup", { role: "menu", label: "Actions", at: 450, top: 13, 
   check(cut[0] === "#row0 0,0 100x20" && /more lines left out$/.test(cut.at(-1)) && cut.join("\n").length < 8100, "a long screen keeps its first lines");
 }
 
+check(T.line(ev(6, "key", { keys: "ArrowDown", on: "#session" })) === "13:00:06 key ArrowDown #session", "a key the page acted on says which and where");
+check(/wrapped: a row's items dropped/.test(T.dictionary()) && /no-edge/.test(T.dictionary()), "the dictionary explains the layout's flags");
+
 // ---------- Api paths ----------
 check(pathTemplate("/v1/projects/0b3c6f0e-1a2b-4c3d-8e9f-001122334455/invites/anna%40example.com") === "/v1/projects/:id/invites/:id", "ids and emails go");
 check(pathTemplate("/v1/review/abcdefghijklmnop/voice/9f86d081884c7d65/complete") === "/v1/review/:id/voice/:id/complete", "tokens and hashes go");

@@ -108,6 +108,36 @@ export function watchPopups(t: Trace, settleMs = 250): () => void {
   return () => { mo.disconnect(); removeEventListener("pointerdown", onDown, true); };
 }
 
+/** A chord as words: "Ctrl+Alt+Shift+Meta+D", "ArrowDown". */
+export function chordOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">): string {
+  const k = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  const shift = e.shiftKey && (e.key.length > 1 || /[a-z]/i.test(e.key)); // "?" already says Shift
+  return `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${shift ? "Shift+" : ""}${e.metaKey ? "Meta+" : ""}${k}`;
+}
+const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+/**
+ * Keys the page acted on (it called preventDefault) that left no line of
+ * their own, such as a list's arrows: the chord and where the keyboard was.
+ * Keys pressed in a text field are never logged, so typing never is.
+ */
+export function watchKeys(t: Trace): () => void {
+  let n = 0;
+  const unsink = t.sink(() => { n++; });
+  const onKey = (e: KeyboardEvent) => {
+    if (e.repeat || typing(e.target) || /^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) return;
+    const before = n, at = Date.now();
+    // After every listener has run: only a key something acted on, and that logged nothing else.
+    setTimeout(() => {
+      if (!e.defaultPrevented || n !== before) return;
+      const focus = document.activeElement && document.activeElement !== document.body ? document.activeElement : e.target instanceof Element ? e.target : null;
+      const on = focus?.closest("[id]")?.id;
+      t.event("key", { keys: chordOf(e), on: on ? `#${on}` : undefined }, at);
+    }, 0);
+  };
+  addEventListener("keydown", onKey, true);
+  return () => { unsink(); removeEventListener("keydown", onKey, true); };
+}
+
 // ---------- The layout as text ----------
 
 const REGION = "[id],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=toolbar],[role=tablist],[role=region],header,nav,aside,main";
@@ -132,7 +162,9 @@ const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parent
  * The screen as lines, for a reader that can't see it: "window 1440x860",
  * one line per region ("#toolbar 0,0 1440x52"), then what looks wrong:
  * "cut-text" (its words don't fit and are clipped), "overlap" (two texts
- * drawn over each other), "outside" (a region past the window's edge).
+ * drawn over each other), "outside" (a region past the window's edge),
+ * "wrapped" (a row's items dropped onto another line), "no-edge" (a filled
+ * button the color of what's behind it).
  * Drawn things (a canvas) show only as their box; the page's state says
  * what's in them. Words come only from the app's own controls
  * (buttons, menu items, headings), never from what people wrote; mark
@@ -161,6 +193,25 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
     const space = room(el.parentElement);
     const r = space && cross(space, full);
     if (!r) continue; // scrolled or clipped out of sight
+    if (el instanceof HTMLElement && wrong.length < 60) {
+      const cs = getComputedStyle(el);
+      if (/flex/.test(cs.display) && cs.flexWrap === "wrap") {
+        // A row whose items went onto more than one line: which ones dropped.
+        const kids = [...el.children].map((c) => ({ c, r: c.getBoundingClientRect() })).filter((k) => k.r.width > 0 && k.r.height > 0);
+        const top = Math.min(...kids.map((k) => k.r.top));
+        const down = kids.filter((k) => k.r.top >= top + Math.max(4, kids[0]?.r.height ?? 0) * 0.75 && k.c.matches(`${WORDY},[id],[aria-label]`));
+        if (kids.length > 1 && down.length) wrong.push(`wrapped ${nameOf(el)}${inside(el)} ${box(full)}: ${down.slice(0, 3).map((k) => nameOf(k.c)).join(", ")} dropped to the next line`);
+      }
+      if (el.matches("button,[role=button]")) {
+        // A filled button the same color as what's behind it, with no border: its box can't be seen.
+        const bg = cs.backgroundColor;
+        if (!/^(transparent|rgba\([^)]*, 0\))$/.test(bg) && !(parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== bg)) {
+          let up = el.parentElement, under = "";
+          while (up && !under) { const b = getComputedStyle(up).backgroundColor; if (!/^(transparent|rgba\([^)]*, 0\))$/.test(b)) under = b; else up = up.parentElement; }
+          if (under === bg) wrong.push(`no-edge ${nameOf(el)}${inside(el)} ${box(full)}: same color as ${up ? nameOf(up) : "the page"} behind it (${bg})`);
+        }
+      }
+    }
     if (el.matches(REGION) && full.width >= 24 && full.height >= 12) {
       regions.push(`${nameOf(el)} ${box(full)}`);
       if (full.top < -1 || full.left < -1 || full.bottom > innerHeight + 1 || full.right > innerWidth + 1) wrong.push(`outside ${nameOf(el)} ${box(full)} window ${innerWidth}x${innerHeight}`);
