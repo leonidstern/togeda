@@ -2064,6 +2064,23 @@ trace.state(() => {
     people: others().length, keySet, snap: st.snap, nudge: st.nudge, clock: st.clock, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
   };
 });
+// What a key, press or command can change, read before and after each one (the trace's watchEffects):
+// a few short values, ids and bars only, nothing that walks the project. The playhead only while stopped.
+trace.glance(() => {
+  const r = st.range, some = (ids: readonly string[]) => (ids.length ? `${ids.slice(0, 3).join(",")}${ids.length > 3 ? ` +${ids.length - 3}` : ""}` : null);
+  return {
+    view: st.view, detail: st.detailHidden ? "hidden" : st.fx ? "track" : "clip", browser: st.sidebar ? "open" : "closed",
+    track: st.selectedTrack, tracks: st.trackSel.length > 1 ? some(st.trackSel) : null, clips: some(st.selection),
+    range: r ? `${model.barsText(r.s)}-${model.barsText(r.e)} on ${r.tracks.length}` : null,
+    insert: mark ? `${model.barsText(mark.tick)} on ${mark.row}` : null,
+    slot: st.slot ? `${st.slot.track}/${st.slot.scene}` : null, sessionClips: some(st.sessionSel),
+    points: st.autoSel ? st.autoSel.ids.length : null, devices: some(st.fxSel),
+    playing: engine.playing(), playhead: engine.playing() ? null : model.barsText(playheadTick()),
+    loop: st.loop.on ? `${model.barsText(st.loop.s)}-${model.barsText(st.loop.e)}` : null,
+    scroll: `${model.barsText(st.scrollTick)} ${Math.round(st.scrollY)}px`, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
+    solo: st.solo.size || null, armed: st.armed, automation: st.autoShow ? "shown" : null,
+  };
+});
 trace.pointer(() => info.text());
 info.sig.subscribe(() => trace.pointed(info.text()));
 /** The names in this song (project, tracks, clips, people), longest first, as one search; made at most every 2 s. */

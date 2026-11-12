@@ -18,6 +18,10 @@
 // - compact(): full lines within 30 s of a flag (or of a time the person
 //   points at) and for the last 5 minutes; repeats merged ("×14"); the rest
 //   as one summary line per 5 minutes; then a size cap.
+// - changes(): what a key, press or command did, as words: the page's glance
+//   (trace.glance: a few short values a key can change) before and after it.
+//   The browser side (watchEffects) adds focus, scrolls and what opened, and
+//   puts it on the event's own line as its last word ("→ track t2→t3").
 // - fingerprint(): the same problem gives the same short hash, so reports
 //   group on /waitlist before anyone reads them.
 
@@ -29,8 +33,8 @@ const yes = (name: string): Field => ({ name, flag: true });
 /** The event dictionary. Fields print in this order; a unit follows the number ("2w"); a yes-field prints its name when true. */
 export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   open: { fields: [f("project")], means: "the project opened in this tab: a session starts" },
-  cmd: { fields: [f("id"), f("from"), f("w", "w"), yes("view"), yes("async"), yes("off")],
-    means: "a command ran from a key, a menu or a panel; w = parts of the project it wrote (0w: it changed nothing); view: a command that only changes what's shown; async: it asks or loads first, so its writes come later; off: it was greyed out, so nothing ran" },
+  cmd: { fields: [f("id"), f("from"), f("w", "w"), yes("view"), yes("async"), yes("off"), f("did")],
+    means: "a command ran from a key, a menu or a panel; w = parts of the project it wrote (0w: it changed nothing); view: a command that only changes what's shown; async: it asks or loads first, so its writes come later; off: it was greyed out, so nothing ran; the last word, when there, is what it did (see \"→\" below)" },
   step: { fields: [f("name"), f("w", "w"), f("ms", "ms")], means: "an undo step was made (the name Undo says); w = parts of the project it wrote" },
   undo: { fields: [f("name"), f("kept", "kept")], means: "Undo ran; kept = values a collaborator changed since, left as they are" },
   redo: { fields: [f("name"), f("kept", "kept")], means: "Redo ran" },
@@ -47,10 +51,10 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
-  key: { fields: [f("keys"), f("on")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was; keys typed in text fields are never logged" },
+  key: { fields: [f("keys"), f("on"), f("did")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was, then what it did (see \"→\" below); keys typed in text fields are never logged" },
   popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut"), f("on"), f("items")],
     means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge; on = what was pressed to open it; items = its rows' names, in order" },
-  press: { fields: [f("what"), f("on")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in" },
+  press: { fields: [f("what"), f("on"), f("did")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in, then what it did (see \"→\" below)" },
   scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll)" },
   looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge)" },
 };
@@ -94,6 +98,22 @@ export function body(e: Ev, redact: (s: string) => string = (s) => s): string {
 /** One line: time, kind, fields, then its flags ("!noop"). */
 export function line(e: Ev, flags: Flag[] = [], redact?: (s: string) => string): string {
   return `${clock(e.t)} ${body(e, redact)}${flags.map((x) => ` !${x}`).join("")}`;
+}
+
+// ---------- What a key or press did ----------
+
+/** A few short values a key, press or command can change (the selection, the view, the playhead): cheap to read at every key. */
+export type Glance = Record<string, string | number | boolean | null | undefined>;
+
+/** What differs between two glances, as "track t2→t3" (a value that came or went shows as "none"); at most `max`, then "+N more". */
+export function changes(before: Glance, after: Glance, max = 4): string[] {
+  const out: string[] = [];
+  const show = (v: Glance[string]) => (v === undefined || v === null || v === "" ? "none" : String(v).slice(0, 48));
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const a = show(before[k]), b = show(after[k]);
+    if (a !== b) out.push(`${k} ${a}→${b}`);
+  }
+  return out.length > max ? [...out.slice(0, max), `+${out.length - max} more`] : out;
 }
 
 // ---------- Flags ----------
@@ -298,6 +318,7 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
   let redactFn: (s: string) => string = (s) => s;
   let namesFn: () => Record<string, string> = () => ({});
   let layoutFn: () => string[] = () => [];
+  let glanceFn: () => Glance = () => ({});
   let kept: { at: number; lines: string[] } | null = null;
   const sinks = new Set<(e: Ev) => void>();
   let lastPointer = "";
@@ -309,7 +330,14 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
       ring.push(e);
       if (ring.length > RING) ring.splice(0, ring.length - RING);
       for (const s of sinks) { try { s(e); } catch { /* a store that fails mustn't break the page */ } }
+      return e;
     },
+    /** Adds fields to an event already made (what a key did, known a moment later). Sinks aren't told again: a store writes its events a moment late to take them. */
+    amend(e: Ev, d: Data) { Object.assign(e.d, d); },
+    /** A few short values a key or press can change (ids and positions, no names): read before and after each one, so it must cost next to nothing. */
+    glance(fn: () => Glance) { glanceFn = fn; },
+    /** The glance now ({} when the page gave none, or it fails). */
+    glanceNow(): Glance { try { return glanceFn(); } catch { return {}; } },
     /** Where the person is: called only when a bundle is made. Ids and kinds, no names. */
     state(fn: () => Record<string, unknown>) { stateFn = fn; },
     /** The words for what's under the pointer (the info bar's). */
@@ -370,6 +398,11 @@ export function dictionary(): string {
     + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s; also on the edit when the Undo names it), !retry (the same command 3 times in 10 s),"
     + " !off (pressed while greyed out), !error, !refused, !dropout, !layout (a layout problem showed). A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
     + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch."
+    + "\n\"→ …\" as the last word of a key, press or cmd line: what changed in the 0.3 s after it, parts split by \"; \":"
+    + " \"name a→b\" (a value of the page's own state: the selected track, clips, slot or range, the insert line, the playhead, the view, a scroll position; ids, not names),"
+    + " \"focus: X in #region\" (the keyboard moved there), \"#list scrolled down 96px\" (a list or grid moved; \"to x,y\" when where it was isn't known),"
+    + " \"menu opened\", \"sheet export opened\", \"then toast\" (other lines it caused, which follow it), or \"nothing changed\": none of these changed, so the key or press did nothing a person could see. What a line doesn't name didn't change: a selection that moved with no \"scrolled\" means no list followed it."
+    + " A cmd line that wrote (1w or more) has it only when something else changed too. No \"→\": it wasn't looked at (no key or click came before it)."
     + "\nlayout: the window as text when Send Feedback was pressed, in px from its top left: \"window WxH\", then what looks wrong"
     + " (outside: past the window's edge; cut-text: words clipped; overlap: two texts over each other; wrapped: a row's items dropped to another line;"
     + " no-edge: a filled button the color of what's behind it), then each region as \"#id x,y wxh\". A canvas shows only as its box.";

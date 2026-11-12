@@ -153,6 +153,121 @@ check(T.line(ev(5, "popup", { role: "menu", label: "Actions", at: 450, top: 13, 
 check(T.line(ev(6, "key", { keys: "ArrowDown", on: "#session" })) === "13:00:06 key ArrowDown #session", "a key the page acted on says which and where");
 check(/wrapped: a row's items dropped/.test(T.dictionary()) && /no-edge/.test(T.dictionary()), "the dictionary explains the layout's flags");
 
+// ---------- What a key or press did ----------
+check(T.line(ev(6, "key", { keys: "ArrowDown", on: "#session", did: "→ slot t2/s1→t2/s2; #session-grid scrolled down 96px" }))
+  === '13:00:06 key ArrowDown #session "→ slot t2/s1→t2/s2; #session-grid scrolled down 96px"', "a key line ends with what it did");
+check(T.line(ev(6, "cmd", { id: "track-down", from: "key", view: true, did: "→ track t1→t2" })) === '13:00:06 cmd track-down key view "→ track t1→t2"', "a command line too, after its flags");
+check(JSON.stringify(T.changes({ track: "t1", clips: null, view: "arrange", zoom: 1 }, { track: "t2", clips: "c1,c2", view: "arrange", zoom: 1 })) === '["track t1→t2","clips none→c1,c2"]', "changes: only what differs, none for nothing");
+check(T.changes({}, { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 }).at(-1) === "+2 more" && T.changes({ a: 1 }, { a: 1 }).length === 0, "changes: at most four, and none when the same");
+check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) && /focus: X/.test(T.dictionary()), "the dictionary explains what a key did");
+{
+  const tr = T.createTrace(() => ({}), "abc");
+  tr.redact((s) => s.replaceAll("Gtr", "<track t1>"));
+  let n = 0;
+  tr.sink(() => { n++; });
+  const e = tr.event("press", { what: "+ Return", on: "#session" }, t0);
+  tr.amend(e, { did: "→ focus: Gtr in #headers" });
+  check(n === 1 && tr.bundle({ now: t0 + 1000 }).events[0] === '13:00:00 press "+ Return" #session "→ focus: <track t1> in #headers"', "amend adds to the line (names hidden), sinks hear the event once");
+  check(JSON.stringify(tr.glanceNow()) === "{}", "no glance until the page gives one");
+  tr.glance(() => { throw new Error("x"); });
+  check(JSON.stringify(tr.glanceNow()) === "{}", "a glance that fails is empty");
+}
+// The browser side (watchEffects), on a few stand-ins for the DOM: no browser needed.
+{
+  const src = readFileSync(new URL("../src/trace/browser.ts", import.meta.url), "utf8");
+  const { code: tcode } = await transformWithEsbuild(readFileSync(new URL("../src/trace/trace.ts", import.meta.url), "utf8"), "trace.ts", { loader: "ts", format: "esm" });
+  const { code } = await transformWithEsbuild(src, "browser.ts", { loader: "ts", format: "esm" });
+  const a = new URL("./.trace-test-t.mjs", import.meta.url), b = new URL("./.trace-test-b.mjs", import.meta.url);
+  writeFileSync(a, tcode);
+  writeFileSync(b, code.replace('"./trace"', '"./.trace-test-t.mjs"'));
+  const heard = { win: {}, doc: {} };
+  class Element {
+    constructor(id, parent = null, tag = "DIV") { this.id = id; this.parentElement = parent; this.tagName = tag; this.scrollLeft = 0; this.scrollTop = 0; this.isConnected = true; this.label = null; this.text = ""; }
+    getAttribute(n) { return n === "aria-label" ? this.label : null; }
+    closest(sel) { for (let p = this; p; p = p.parentElement) { if (sel === "[data-trace-private]") continue; if (sel === "[id]" ? p.id : true) return p; } return null; }
+    contains(x) { for (let p = x; p; p = p.parentElement) if (p === this) return true; return false; }
+  }
+  class HTMLElement extends Element {}
+  const body = new HTMLElement("");
+  const session = new HTMLElement("session", body), grid = new HTMLElement("session-grid", session), slot = new HTMLElement("slot-b", grid), field = new HTMLElement("name", body, "INPUT");
+  const say = new HTMLElement("", session, "BUTTON"); say.label = "Stop All Clips";
+  Object.assign(globalThis, { Element, HTMLElement, window: globalThis,
+    addEventListener: (k, f) => { heard.win[k] = f; }, removeEventListener: () => {},
+    document: { body, activeElement: body, scrollingElement: body, addEventListener: (k, f) => { heard.doc[k] = f; }, removeEventListener: () => {},
+      createTreeWalker: () => ({ nextNode: () => null }) }, NodeFilter: { SHOW_TEXT: 4 } });
+  const B = await import(b.href);
+  rmSync(a); rmSync(b);
+  const t = T.createTrace(() => ({}), "abc");
+  let state = { view: "session", slot: "t2/s1", track: "t2" };
+  t.glance(() => state);
+  const stop = B.watchEffects(t, 10);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const keydown = (key, target = body) => heard.win.keydown({ key, repeat: false, target });
+  // An arrow that moved the slot and scrolled the grid.
+  keydown("ArrowDown");
+  state = { ...state, slot: "t2/s2" };
+  grid.scrollTop = 96; heard.doc.scroll({ target: grid });
+  let e = t.event("key", { keys: "ArrowDown", on: "#session" });
+  await wait(40);
+  check(e.d.did === "→ slot t2/s1→t2/s2; #session-grid scrolled to 0,96", `first scroll of a list: ${e.d.did}`);
+  keydown("ArrowDown");
+  state = { ...state, slot: "t2/s3" };
+  grid.scrollTop = 192; heard.doc.scroll({ target: grid });
+  e = t.event("key", { keys: "ArrowDown", on: "#session" });
+  await wait(40);
+  check(e.d.did === "→ slot t2/s2→t2/s3; #session-grid scrolled down 96px", `a key says what moved and how far: ${e.d.did}`);
+  // A key that did nothing.
+  keydown("ArrowDown");
+  e = t.event("key", { keys: "ArrowDown", on: "#session" });
+  await wait(40);
+  check(e.d.did === "→ nothing changed", `a key that changed nothing says so: ${e.d.did}`);
+  // A press that moved the keyboard and opened a menu.
+  heard.win.pointerdown({ target: slot });
+  document.activeElement = say;
+  e = t.event("press", { what: "#slot-b", on: "#session-grid" });
+  t.event("popup", { role: "menu", label: "Actions" });
+  await wait(40);
+  check(e.d.did === "→ focus: Stop All Clips in #session; menu Actions opened", `focus and what opened: ${e.d.did}`);
+  // A press whose own button took the focus: not worth a word.
+  heard.win.pointerdown({ target: slot });
+  document.activeElement = slot;
+  e = t.event("press", { what: "#slot-b", on: "#session-grid" });
+  await wait(40);
+  check(e.d.did === "→ nothing changed", "focus on the pressed thing itself isn't a change");
+  // A command that wrote: no "nothing changed"; one that didn't: says so; a greyed-out one: left alone.
+  keydown("D");
+  const wrote = t.event("cmd", { id: "duplicate", from: "key", w: 2 });
+  keydown("F");
+  const noop = t.event("cmd", { id: "crossfade", from: "key", w: 0 });
+  keydown("V");
+  const off = t.event("cmd", { id: "paste", from: "key", off: true });
+  await wait(40);
+  check(wrote.d.did === undefined && noop.d.did === "→ nothing changed" && off.d.did === undefined, "commands: only one that wrote nothing can say nothing changed");
+  // The next key closes the one before it, with the state as it was then.
+  keydown("ArrowUp");
+  state = { ...state, track: "t1" };
+  const first = t.event("cmd", { id: "track-up", from: "key", view: true });
+  keydown("ArrowUp");
+  check(first.d.did === "→ track t2→t1", `the next key closes the one before: ${first.d.did}`);
+  // Text fields: a key there is never looked at, and focus going to one never shows its words.
+  let reads = 0;
+  t.glance(() => { reads++; return state; });
+  keydown("a", field);
+  check(reads === 0, "a key in a text field reads nothing");
+  heard.win.pointerdown({ target: slot });
+  field.text = "my secret"; field.label = "Track Name";
+  document.activeElement = field;
+  e = t.event("press", { what: "#slot-b", on: "#session-grid" });
+  await wait(40);
+  check(e.d.did === "→ focus: text field Track Name", `focus in a text field: ${e.d.did}`);
+  // No key or click before it: not looked at.
+  await wait(10);
+  e = t.event("cmd", { id: "midi-thing", from: "panel", w: 0 }, Date.now() + 10_000);
+  await wait(40);
+  check(e.d.did === undefined, "a command with no key or click before it has no word");
+  stop();
+}
+
 // ---------- Api paths ----------
 check(pathTemplate("/v1/projects/0b3c6f0e-1a2b-4c3d-8e9f-001122334455/invites/anna%40example.com") === "/v1/projects/:id/invites/:id", "ids and emails go");
 check(pathTemplate("/v1/review/abcdefghijklmnop/voice/9f86d081884c7d65/complete") === "/v1/review/:id/voice/:id/complete", "tokens and hashes go");

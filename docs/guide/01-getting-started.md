@@ -169,7 +169,8 @@ A voice note can go on its own, without typed words.
 
 - **Where you are and what you just did** (on by default): your view, what's
   selected, and your last 200 actions and errors in this project (the
-  buttons and lists you clicked included), plus where menus opened and what
+  buttons and lists you clicked included, and what each key or click
+  changed), plus where menus opened and what
   they offered, and how the window was laid out, written as text (the boxes
   of panels and buttons, and anything cut off, drawn over something else or
   pushed onto another line, from when it first showed). This helps us find the problem without asking

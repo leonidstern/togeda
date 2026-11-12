@@ -7,6 +7,9 @@
 //   stack frames; watchSlow(): the page frozen 200 ms or more (Chromium).
 // - watchPopups(): where each menu, list or dialog opened and whether it fit
 //   the window (a cut-off menu is a layout bug no event line shows).
+// - watchEffects(): what each key, press and command did, on its own line:
+//   the page's glance before and after, where the keyboard went, which list
+//   scrolled and how far, what opened; or "nothing changed".
 // - layoutLines(): the screen as text when Send Feedback opens: the window,
 //   its regions with their boxes, and what looks wrong (text cut off, text
 //   over text, things past the window's edge). A wireframe, never pixels.
@@ -17,7 +20,7 @@
 //   never leaves the browser unless the person ticks "Include my last
 //   session" and presses Send.
 
-import { frames, type Env, type Ev, type Trace } from "./trace";
+import { changes, frames, type Env, type Ev, type Glance, type Trace } from "./trace";
 
 export function browserEnv(): Env {
   const ua = navigator.userAgent;
@@ -238,6 +241,91 @@ export function watchKeys(t: Trace): () => void {
   return () => { unsink(); removeEventListener("keydown", onKey, true); };
 }
 
+/** How a line names a list or panel: its own id, else the region it's in, else its words. */
+const boxName = (el: Element) => (el.id && !/^react-aria|^_r_/.test(el.id) ? `#${el.id}` : regionOf(el) ?? pressName(el));
+
+/**
+ * What each key, press and command did, as the last word of its own line
+ * ("→ slot t2/s1→t2/s2; #session-grid scrolled down 96px", "→ nothing
+ * changed"), so a reader needn't open the code to learn it. Before: at the
+ * keydown or pointerdown, the page's glance (trace.glance) and where the
+ * keyboard is. After: `settleMs` later (past watchPopups' own wait, so a menu
+ * it opened has its line), when idle: the glance again, the focus, the lists
+ * that scrolled since (a passive scroll listener; no layout is read at a key)
+ * and the other lines it caused. The next key or press closes the one before
+ * it early. Keys and presses in text fields are never looked at.
+ */
+export function watchEffects(t: Trace, settleMs = 300): () => void {
+  type Probe = { at: number; target: Element | null; focus: Element | null; state: Glance; scrolls: Map<Element, [number, number] | null>; ev: Ev | null; also: string[]; timer: number };
+  let cur: Probe | null = null;
+  const known = new WeakMap<Element, [number, number]>(); // where each list was at its last scroll
+  const idle = (f: () => void) => { if ("requestIdleCallback" in window) requestIdleCallback(f, { timeout: 300 }); else f(); };
+  const finish = (p: Probe) => {
+    if (cur === p) cur = null;
+    clearTimeout(p.timer);
+    const e = p.ev;
+    p.ev = null;
+    if (!e || e.d.did !== undefined) return;
+    const parts = changes(p.state, t.glanceNow());
+    const told = new Set(parts.map((x) => x.split(" ")[0]));
+    const now = document.activeElement;
+    if (now !== p.focus && !(now && p.target && (now === p.target || now.contains(p.target) || p.target.contains(now)))) {
+      if (!now || now === document.body) parts.push("focus: none");
+      else if (typing(now)) parts.push(`focus: text field${now.getAttribute("aria-label") ? ` ${now.getAttribute("aria-label")!.slice(0, 40)}` : ""}`);
+      else { const on = regionOf(now); parts.push(`focus: ${pressName(now)}${on ? ` in ${on}` : ""}`); }
+    }
+    let lists = 0;
+    for (const [el, from] of p.scrolls) {
+      if (!el.isConnected || lists >= 2) continue;
+      const dx = Math.round(el.scrollLeft - (from?.[0] ?? 0)), dy = Math.round(el.scrollTop - (from?.[1] ?? 0));
+      if (!from) { parts.push(`${boxName(el)} scrolled to ${Math.round(el.scrollLeft)},${Math.round(el.scrollTop)}`); lists++; continue; }
+      if (!dx && !dy) continue;
+      parts.push(`${boxName(el)} scrolled${dy ? ` ${dy > 0 ? "down" : "up"} ${Math.abs(dy)}px` : ""}${dx ? ` ${dx > 0 ? "right" : "left"} ${Math.abs(dx)}px` : ""}`);
+      lists++;
+    }
+    for (const a of p.also) if (!(a.startsWith("view ") && told.has(a.split(" ")[1])) && !parts.includes(a)) parts.push(a);
+    // A command that wrote says so itself: "nothing changed" is only for what left no other mark.
+    const wrote = e.k === "cmd" && (Number(e.d.w) > 0 || !!e.d.async);
+    if (!parts.length && wrote) return;
+    t.amend(e, { did: `→ ${parts.length ? parts.slice(0, 6).join("; ").slice(0, 240) : "nothing changed"}` });
+  };
+  const begin = (target: EventTarget | null) => {
+    if (cur) finish(cur);
+    if (typing(target)) return;
+    cur = { at: Date.now(), target: target instanceof Element ? target : null, focus: document.activeElement, state: t.glanceNow(), scrolls: new Map(), ev: null, also: [], timer: 0 };
+  };
+  const onKey = (e: KeyboardEvent) => { if (!e.repeat && !/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) begin(e.target); };
+  const onDown = (e: PointerEvent) => begin(e.target);
+  const onScroll = (e: Event) => {
+    const el = e.target instanceof Element ? e.target : document.scrollingElement;
+    if (!el) return;
+    if (cur && !cur.scrolls.has(el)) cur.scrolls.set(el, known.get(el) ?? null);
+    known.set(el, [el.scrollLeft, el.scrollTop]);
+  };
+  const unsink = t.sink((e) => {
+    const p = cur;
+    if (!p || e.t < p.at - 50 || e.t > p.at + 3000) return;
+    if (!p.ev && /^(key|press|cmd)$/.test(e.k) && !e.d.off) {
+      p.ev = e;
+      p.timer = window.setTimeout(() => idle(() => finish(p)), settleMs);
+    } else if (e !== p.ev && p.also.length < 6) {
+      const say = e.k === "popup" ? `${e.d.role || "pop-up"}${e.d.label ? ` ${e.d.label}` : ""} opened`
+        : e.k === "sheet" ? `sheet ${e.d.id} ${e.d.open ? "opened" : "closed"}`
+        : e.k === "view" ? `view ${e.d.what} ${e.d.to}`
+        : /^(toast|step|undo|redo|play|error|refused|cmd|press|key)$/.test(e.k) ? `then ${e.k}` : "";
+      if (say && !p.also.includes(say)) p.also.push(say);
+    }
+  });
+  addEventListener("keydown", onKey, true);
+  addEventListener("pointerdown", onDown, true);
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  return () => {
+    unsink();
+    if (cur) clearTimeout(cur.timer);
+    removeEventListener("keydown", onKey, true); removeEventListener("pointerdown", onDown, true); document.removeEventListener("scroll", onScroll, true);
+  };
+}
+
 // ---------- The layout as text ----------
 
 const REGION = "[id],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=toolbar],[role=tablist],[role=region],header,nav,aside,main";
@@ -386,6 +474,7 @@ const IDLE_MS = 30 * 60_000;
 const KEEP_MS = 7 * 24 * 3600_000;
 const FLUSH_MS = 2000;
 const MAX_PER_SESSION = 20_000;
+const HOLD_MS = 1500; // an event is written this long after it happened: what it did (watchEffects) is added to it meanwhile
 
 let dbp: Promise<IDBDatabase | null> | null = null;
 function open(): Promise<IDBDatabase | null> {
@@ -415,7 +504,7 @@ export class SessionStore {
   constructor(readonly project: string, now = Date.now()) {
     this.cur = this.fresh(now);
     void this.prune(now);
-    addEventListener("pagehide", this.flushNow);
+    addEventListener("pagehide", this.flushAll);
   }
 
   private fresh(now: number): SessionInfo {
@@ -427,7 +516,7 @@ export class SessionStore {
 
   add(e: Ev) {
     if (this.stopped) return;
-    if (this.cur.n > 0 && e.t - this.cur.to > IDLE_MS) { void this.flush(); this.cur = this.fresh(e.t); }
+    if (this.cur.n > 0 && e.t - this.cur.to > IDLE_MS) { void this.flush(true); this.cur = this.fresh(e.t); }
     if (this.cur.n >= MAX_PER_SESSION) return; // a runaway loop mustn't fill the disk
     this.cur.n++;
     this.cur.to = Math.max(this.cur.to, e.t);
@@ -436,13 +525,17 @@ export class SessionStore {
   }
 
   private flushNow = () => { void this.flush(); };
+  private flushAll = () => { void this.flush(true); };
 
-  /** Writes what's queued, in one transaction. */
-  async flush(): Promise<void> {
+  /** Writes what's queued, in one transaction; without `all`, events of the last moment wait for the next write. */
+  async flush(all = false): Promise<void> {
     if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
     if (!this.queue.length) return;
-    const evs = this.queue, s = { ...this.cur };
-    this.queue = [];
+    const young = all ? Infinity : Date.now() - HOLD_MS;
+    const evs = this.queue.filter((e) => e.t <= young), s = { ...this.cur };
+    this.queue = this.queue.filter((e) => e.t > young);
+    if (this.queue.length && !this.stopped) this.timer = setTimeout(this.flushNow, FLUSH_MS);
+    if (!evs.length) return;
     const db = await open();
     if (!db) return;
     try {
@@ -456,7 +549,7 @@ export class SessionStore {
 
   /** This project's sessions in this browser, newest first. */
   async sessions(): Promise<SessionInfo[]> {
-    await this.flush();
+    await this.flush(true);
     const db = await open();
     if (!db) return this.cur.n ? [this.cur] : [];
     try {
@@ -467,7 +560,7 @@ export class SessionStore {
 
   /** A session's events, oldest first. */
   async events(id: string): Promise<Ev[]> {
-    await this.flush();
+    await this.flush(true);
     const db = await open();
     if (!db) return [];
     try {
@@ -495,9 +588,9 @@ export class SessionStore {
 
   /** Another project opens in this page: write what's left and stop. */
   stop() {
-    void this.flush();
+    void this.flush(true);
     this.stopped = true;
-    removeEventListener("pagehide", this.flushNow);
+    removeEventListener("pagehide", this.flushAll);
   }
 }
 

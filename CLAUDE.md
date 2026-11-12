@@ -607,7 +607,14 @@ follow, add one line here in the same PR.
   scrolls over lists (`scroll`), each pop-up's item names, and layout
   problems as they first show (`looks`, `watchLayout`: at most every 4 s,
   idle, never while playing). UI test scripts that read the trace stay out
-  of the repo ("dont add it to togeda").
+  of the repo ("dont add it to togeda"). Keys, presses and
+  commands say what they did (Leo 2026-11-12, "do recs" on trace reading
+  time): the last word of a `key`, `press` or `cmd` line (`did`, "→ slot
+  t2/s1→t2/s2; #session-grid scrolled down 96px", or "→ nothing changed")
+  from `watchEffects`: the page's `trace.glance` (a few cheap values in
+  main.tsx: selection, slot, insert line, playhead, view) before and after,
+  the focus, lists that scrolled, what opened; a new thing a key can change
+  goes in the glance.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
