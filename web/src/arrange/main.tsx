@@ -2052,6 +2052,7 @@ trace.state(() => {
     view: st.view, detail: st.detailHidden ? "hidden" : st.fx ? "track" : "clip", project, version: version ?? null, review: !!REVIEW,
     role: collab?.info?.role ?? null, canEdit: canEdit(), save: sync.statusState(),
     selection: { clips: st.selection.length, clipIds: st.selection.slice(0, 20), track: st.selectedTrack, tracks: st.trackSel.slice(0, 20),
+      at: st.selection.slice(0, 10).map((id) => { const c = model.clipById(id); return c ? `${id} on ${c.span.t} at ${model.barsText(c.span.s)}` : null; }).filter(Boolean),
       range: range ? { from: model.barsText(range.s), to: model.barsText(range.e), tracks: range.tracks.length } : null,
       automation: st.autoSel ? { node: st.autoSel.node, points: st.autoSel.ids.length } : null },
     playhead: model.barsText(playheadTick()), playing: engine.playing(),
