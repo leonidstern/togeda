@@ -172,7 +172,7 @@ const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parent
  */
 export function layoutLines(root: Element = document.body, cap = 160): string[] {
   const regions: string[] = [], wrong: string[] = [];
-  const texts: { el: Element; r: DOMRect }[] = [];
+  const texts: { el: Element; r: DOMRect; layer: Element | null }[] = [];
   const clipOf = new Map<Element, DOMRect | null>();
   /** The part of the window an element can show in: its scrolling and clipping ancestors cut it (null: none of it). */
   const room = (el: Element | null): DOMRect | null => {
@@ -214,7 +214,11 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
     }
     if (el.matches(REGION) && full.width >= 24 && full.height >= 12) {
       regions.push(`${nameOf(el)} ${box(full)}`);
-      if (full.top < -1 || full.left < -1 || full.bottom > innerHeight + 1 || full.right > innerWidth + 1) wrong.push(`outside ${nameOf(el)} ${box(full)} window ${innerWidth}x${innerHeight}`);
+      // Past the window where no list scrolls to it (a column scrolled out of a list is fine) and nothing clips it first.
+      const W = innerWidth, H = innerHeight;
+      const scrolls = (axis: "overflowX" | "overflowY") => { for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p)[axis])) return true; return false; };
+      if ((((full.top < -1 && space!.top <= 1) || (full.bottom > H + 1 && space!.bottom >= H - 1)) && !scrolls("overflowY"))
+        || (((full.left < -1 && space!.left <= 1) || (full.right > W + 1 && space!.right >= W - 1)) && !scrolls("overflowX"))) wrong.push(`outside ${nameOf(el)} ${box(full)} window ${W}x${H}`);
     }
     if (!ownText(el)) continue;
     // The words' own box (not the element's), cut to what shows.
@@ -222,7 +226,7 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
     const nodes = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent?.trim());
     range.setStartBefore(nodes[0]); range.setEndAfter(nodes[nodes.length - 1]);
     const words = cross(r, range.getBoundingClientRect());
-    if (words) texts.push({ el, r: words });
+    if (words) texts.push({ el, r: words, layer: el.closest(POPUP) });
     if (el instanceof HTMLElement) {
       const cs = getComputedStyle(el);
       const clips = cs.textOverflow === "ellipsis" || /hidden|clip/.test(cs.overflowX + cs.overflowY);
@@ -232,13 +236,36 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
     }
   }
   // Words over words: two texts' boxes crossing by more than 3 px, neither inside the other.
-  const n = Math.min(texts.length, 700);
-  for (let a = 0; a < n && wrong.length < cap; a++) {
-    for (let b = a + 1; b < n; b++) {
-      const A = texts[a], B = texts[b];
-      const x = cross(A.r, B.r);
-      if (x && x.width > 3 && x.height > 3 && !A.el.contains(B.el) && !B.el.contains(A.el)) wrong.push(`overlap ${nameOf(A.el)} ${box(A.r)} / ${nameOf(B.el)} ${box(B.r)}`);
+  // Only words that show: under anything opaque drawn on top (a pinned row, a sheet, the other's own button), they can't clash.
+  const showing = (el: Element, r: DOMRect) => {
+    for (const c of document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)) {
+      if (c === el || el.contains(c) || c.contains(el)) return true;
+      if (!/^(transparent|rgba\([^)]*, 0\))$/.test(getComputedStyle(c).backgroundColor)) return false;
     }
+    return true;
+  };
+  // A modal menu makes the page behind it inert, and hit tests skip inert elements and ones with
+  // pointer events off; for this look only (synchronous, nothing paints in between) every element counts.
+  const peek = new CSSStyleSheet();
+  peek.replaceSync("* { pointer-events: auto !important; }");
+  const sheets = [...document.adoptedStyleSheets];
+  document.adoptedStyleSheets = [...sheets, peek];
+  const inert = [...document.querySelectorAll<HTMLElement>("[inert]")];
+  for (const e of inert) e.inert = false;
+  const n = Math.min(texts.length, 700);
+  try {
+    for (let a = 0; a < n && wrong.length < cap; a++) {
+      for (let b = a + 1; b < n; b++) {
+        const A = texts[a], B = texts[b];
+        const x = cross(A.r, B.r);
+        // Only within one layer: a menu or dialog drawn over the page is meant to cover it.
+        if (x && x.width > 3 && x.height > 3 && A.layer === B.layer && !A.el.contains(B.el) && !B.el.contains(A.el)
+          && showing(A.el, A.r) && showing(B.el, B.r)) wrong.push(`overlap ${nameOf(A.el)} ${box(A.r)} / ${nameOf(B.el)} ${box(B.r)}`);
+      }
+    }
+  } finally {
+    document.adoptedStyleSheets = sheets;
+    for (const e of inert) e.inert = true;
   }
   const head = [`window ${innerWidth}x${innerHeight}`];
   const rest = cap - head.length - Math.min(wrong.length, 60);
