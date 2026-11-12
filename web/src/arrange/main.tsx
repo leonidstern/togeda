@@ -2079,6 +2079,8 @@ trace.glance(() => {
     loop: st.loop.on ? `${model.barsText(st.loop.s)}-${model.barsText(st.loop.e)}` : null,
     scroll: `${model.barsText(st.scrollTick)} ${Math.round(st.scrollY)}px`, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
     solo: st.solo.size || null, armed: st.armed, automation: st.autoShow ? "shown" : null,
+    // what's in the song, so a write outside a named step (New Return Track) still shows (cached lists)
+    audioTracks: model.tracks().length, returnTracks: model.returns().length, songClips: model.clips().length,
   };
 });
 trace.pointer(() => info.text());
