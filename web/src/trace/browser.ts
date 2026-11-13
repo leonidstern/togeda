@@ -398,8 +398,38 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
     mo?.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: STATES });
     cur = { at: Date.now(), target: target instanceof Element ? target : null, focus: document.activeElement, state: t.glanceNow(), scrolls: new Map(), ev: null, also: [], timer: 0, url: href(), mo, got };
   };
-  const onKey = (e: KeyboardEvent) => { if (!e.repeat && !/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) begin(e.target); };
-  const onDown = (e: PointerEvent) => begin(e.target);
+  let input = 0; // the last key or pointer down
+  const onKey = (e: KeyboardEvent) => { input = Date.now(); if (!e.repeat && !/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) begin(e.target); };
+  const onDown = (e: PointerEvent) => { input = Date.now(); begin(e.target); };
+  // A control that changes its state with nobody touching anything (an order type that flips back, a tab that switches):
+  // one "change" line per burst, the control that turned on first.
+  const CONTROL = "[role=tab],[role=radio],[role=checkbox],[role=switch],[role=option],[role=menuitemradio],[role=menuitemcheckbox],[aria-pressed],button";
+  let burst: Map<Element, [string, string | null, string | null]> | null = null;
+  const own = typeof MutationObserver === "undefined" ? null : new MutationObserver((recs) => {
+    if (cur || Date.now() - input < 1500) return;
+    for (const m of recs) {
+      const el = m.target as Element, k = m.attributeName;
+      if (!k || !/^aria-(checked|selected|pressed)$/.test(k) || !el.matches(CONTROL)) continue;
+      const now = el.getAttribute(k);
+      if (now === m.oldValue) continue;
+      if (!burst) {
+        burst = new Map();
+        setTimeout(() => {
+          const b = [...burst!].filter(([, [, a, z]]) => a !== z);
+          burst = null;
+          if (!b.length || Date.now() - input < 1500) return;
+          b.sort((x, y) => Number(y[1][2] === "true") - Number(x[1][2] === "true"));
+          const [el0, [k0, a0, z0]] = b[0];
+          const rest = b.slice(1, 3).map(([e, [k, a, z]]) => `${pressName(e)} ${k.replace(/^aria-/, "")} ${a ?? "none"}→${z ?? "none"}`);
+          t.event("change", { what: pressName(el0), on: regionOf(el0), did: `→ ${k0.replace(/^aria-/, "")} ${a0 ?? "none"}→${z0 ?? "none"}${rest.length ? `; ${rest.join("; ")}` : ""}` });
+        }, 100);
+      }
+      const had = burst.get(el);
+      burst.set(el, [k, had ? had[1] : m.oldValue, now]);
+    }
+  });
+  // the document itself: a trace started before the page has an <html> still sees it
+  if (typeof document !== "undefined") own?.observe(document, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["aria-checked", "aria-selected", "aria-pressed"] });
   const onScroll = (e: Event) => {
     const el = e.target instanceof Element ? e.target : document.scrollingElement;
     if (!el) return;
@@ -447,6 +477,7 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
   return () => {
     unsink();
     ro?.disconnect();
+    own?.disconnect();
     if (cur) { clearTimeout(cur.timer); cur.mo?.disconnect(); }
     removeEventListener("keydown", onKeyOrEnter, true); removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("scroll", onScroll, true); document.removeEventListener("focusin", onFocusIn, true); document.removeEventListener("focusout", onFocusOut, true);
@@ -664,7 +695,7 @@ function looking() {
       const under = back(el);
       return contrast(over([fg[0], fg[1], fg[2], fg[3] * alpha], under), under);
     },
-    say: (el: Element, color: string) => `(${color.replace(/\s+/g, "")} on ${(() => { const c = back(el); return `rgb(${c.slice(0, 3).map(Math.round).join(",")})`; })()})`,
+    say: (el: Element, color: string) => { const rgb = (c: number[]) => `rgb(${c.slice(0, 3).map(Math.round).join(",")})`, fg = parseColor(color); return `(${fg ? rgb(fg) : color.replace(/\s+/g, "")} on ${rgb(back(el))})`; },
   };
 }
 /** What shows behind an element, from computed styles: its own background color, else its ancestors'. For a canvas whose background is CSS and not drawn. */

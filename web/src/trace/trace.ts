@@ -67,6 +67,7 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   field: { fields: [f("what"), f("on"), f("did")], means: "they pressed Enter in a text field or left it (a rename, a typed value); never what they typed, only its name, the region and what it changed (see \"→\" below) while they were in it, so a change may have happened before this line's time (arrow keys in a value field change it as they go); no line when it changed nothing" },
   press: { fields: [f("what"), f("on"), yes("bare"), f("did")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in; bare: there was no control where they clicked (a bar, a gap, or something drawn over a control), what = the element hit; a click on a canvas that ran no command says where (\"#canvas at 812,140\", window px); then what it did (see \"→\" below)" },
   scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px"), lead("with", "with ")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll); with = keys held (Shift, Ctrl, Alt, Meta)" },
+  change: { fields: [f("what"), f("on"), f("did")], means: "a control the page switched by itself: no key or click in the 1.5 s before it (a tab, toggle, radio, checkbox or option that changed its state on its own); what = the control, did = its state from → to, and other controls that changed with it" },
   looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge, faint, faded, squeezed, covered, faint-drawn, hidden-drawn)" },
 };
 
@@ -385,7 +386,12 @@ export function canvasWords(s: string, names: boolean, redact: (s: string) => st
   });
 }
 /** How a word a canvas drew is kept: numbers as they are, anything else wrapped for canvasWords. */
-export const drawnWord = (w: string) => (/^[\d\s.,:;+\-−–/%|×xX()#]*$/.test(w) || /^-?[\d.]+\s?(dB|ms|s|Hz|kHz|bpm|%)$/.test(w) ? w.replace(/\s+/g, "") : `‹${w.slice(0, 40)}›`);
+export const drawnWord = (w: string) => {
+  if (/^-?[\d.]+\s?(dB|ms|s|Hz|kHz|bpm|%)$/.test(w)) return w.replace(/\s+/g, "");
+  // numbers drawn as one piece with spaces in it (a date and a time) stay one quoted word, never run together
+  if (/^[\d\s.,:;+\-−–/%|×xX()#]*$/.test(w)) { const t = w.trim().replace(/\s+/g, " "); return t.includes(" ") ? JSON.stringify(t) : t; }
+  return `‹${w.slice(0, 40)}›`;
+};
 
 // ---------- Fingerprint ----------
 

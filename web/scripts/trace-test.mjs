@@ -345,6 +345,7 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   check(T.contrast(faintGrey, grey) < 1.5 && T.hexOf([28 / 255, 28 / 255, 30 / 255, 0.1], 1) === "#1c1c1e1a", `see-through white over grey is faint: ${T.contrast(faintGrey, grey).toFixed(2)}`);
   check(JSON.stringify(T.parseColor("color(srgb 1 0 0 / 0.5)")) === "[255,0,0,0.5]" && T.parseColor("oklch(0.5 0.1 20)") === null, "srgb colors read, others left");
   const redact = (s) => s.replace("Drums", "<track t1>");
+  check(T.drawnWord("2026-11-13 13:36") === '"2026-11-13 13:36"' && T.drawnWord("1 024") === '"1 024"', "a date and time drawn as one piece stays one word with its space");
   const drawn = `  words y 164 x 546-900: 13 ${T.drawnWord("Drums")} ${T.drawnWord("Take 2")} ${T.drawnWord("-6 dB")} ${T.drawnWord("1:02.5")}`;
   check(T.canvasWords(drawn, false, redact) === "  words y 164 x 546-900: 13 <track t1> ‹6› -6dB 1:02.5", `canvas words without names: ${T.canvasWords(drawn, false, redact)}`);
   check(T.canvasWords(drawn, true, redact) === '  words y 164 x 546-900: 13 "Drums" "Take 2" -6dB 1:02.5', "with names they show");
