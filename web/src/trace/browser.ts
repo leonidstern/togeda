@@ -520,7 +520,7 @@ const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parent
  * (buttons, menu items, headings), never from what people wrote; mark
  * anything else private with data-trace-private. About 50 elements a millisecond; run it once, on Send.
  */
-export function layoutLines(root: Element = document.body, cap = 160): string[] {
+export function layoutLines(root: Element = document.body, cap = 160, skip?: (el: Element) => boolean): string[] {
   const regions: string[] = [], wrong: string[] = [];
   const texts: { el: Element; r: DOMRect; layer: Element | null }[] = [];
   const controls: { el: Element; r: DOMRect }[] = [];
@@ -540,6 +540,7 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
   for (let i = 0; i < all.length && i < 8000; i++) {
     const el = all[i];
     if (el.closest("svg") && el.tagName.toLowerCase() !== "svg") continue;
+    if (skip?.(el)) continue;
     const full = el.getBoundingClientRect();
     // A list meant to scroll that got almost no room (a panel squeezed by its neighbours): its rows can't be reached.
     if (el instanceof HTMLElement && full.width > 0 && full.height < 24 && el.scrollHeight > 40 && el.children.length && wrong.length < 60
@@ -577,8 +578,23 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
         if (!/^(transparent|rgba\([^)]*, 0\))$/.test(bg) && !(parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== bg)) {
           let up = el.parentElement, under = "";
           while (up && !under) { const b = getComputedStyle(up).backgroundColor; if (!/^(transparent|rgba\([^)]*, 0\))$/.test(b)) under = b; else up = up.parentElement; }
-          if (under === bg) wrong.push(`no-edge ${nameOf(el)}${inside(el)} ${box(full)}: same color as ${up ? nameOf(up) : "the page"} behind it (${bg})`);
+          // an outline or a ring (a shadow with no offset or blur) draws its edge
+          if (under === bg && !(cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) && !ringed(cs.boxShadow)) wrong.push(`no-edge ${nameOf(el)}${inside(el)} ${box(full)}: same color as ${up ? nameOf(up) : "the page"} behind it (${((c) => (c ? `rgb(${c.slice(0, 3).map(Math.round).join(",")})` : bg))(parseColor(bg))})`);
         }
+      }
+    }
+    // A field's hint that doesn't fit: the browser cuts it (with … when the field asks for one). Measured in the hint's own
+    // style (::placeholder: its font, letter-spacing and case); a textarea wraps its hint, so there it is cut only past its last line.
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.placeholder && !el.value && wrong.length < 60 && full.width >= 24) {
+      const cs = getComputedStyle(el), ps = getComputedStyle(el, "::placeholder");
+      const ctx = (measure ??= document.createElement("canvas").getContext("2d"));
+      if (ctx) {
+        ctx.font = `${ps.fontStyle} ${ps.fontWeight} ${ps.fontSize} ${ps.fontFamily}`;
+        const said = ps.textTransform === "uppercase" ? el.placeholder.toUpperCase() : ps.textTransform === "lowercase" ? el.placeholder.toLowerCase() : el.placeholder;
+        const need = ctx.measureText(said).width + (parseFloat(ps.letterSpacing) || 0) * said.length;
+        const lines = el instanceof HTMLTextAreaElement ? Math.max(1, Math.floor((el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / (parseFloat(ps.lineHeight) || parseFloat(ps.fontSize) * 1.2 || 1))) : 1;
+        const has = (el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (parseFloat(cs.textIndent) || 0)) * lines;
+        if (need > has + 1) wrong.push(`cut-text placeholder of ${nameOf(el)}${inside(el)} ${box(full)} needs ${Math.ceil(need)}px, has ${Math.floor(has)}px${cs.textOverflow === "ellipsis" ? " (ends in …)" : ""}`);
       }
     }
     if ((ownId(el) || el.matches(REGION)) && full.width >= 24 && full.height >= 12) {
@@ -655,6 +671,9 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
 }
 /** Controls turned off on purpose: dim is right for them. */
 const OFF = "[disabled],[aria-disabled=true],[inert],[data-trace-dim]";
+let measure: CanvasRenderingContext2D | null | undefined;
+/** A box-shadow with a ring: a layer with no offset or blur that draws a line round the box. */
+const ringed = (shadow: string) => [...shadow.matchAll(/(rgba?\([^)]*\)|#[0-9a-f]+)\s+0px\s+0px\s+0px\s+([\d.]+)px/gi)].some((m) => parseFloat(m[2]) > 0 && (parseColor(m[1])?.[3] ?? 0) > 0.02);
 const FAINT_TEXT = 2; // contrast under 2:1 is hard to read for anyone (WCAG asks 4.5 for text, 3 for large; app chrome often sits near 3)
 const FAINT_ICON = 1.5;
 const clear = (c: [number, number, number, number] | null) => !c || c[3] < 0.02;
@@ -858,3 +877,4 @@ export function lengthText(ms: number): string {
   const h = Math.floor(min / 60), m = min % 60;
   return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
 }
+

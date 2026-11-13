@@ -343,6 +343,7 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   check(Math.round(T.contrast(white, black)) === 21 && T.contrast(grey, grey) === 1, "contrast: white on black 21:1, a color on itself 1:1");
   const faintGrey = T.over(T.parseColor("rgba(255, 255, 255, 0.07)"), grey);
   check(T.contrast(faintGrey, grey) < 1.5 && T.hexOf([28 / 255, 28 / 255, 30 / 255, 0.1], 1) === "#1c1c1e1a", `see-through white over grey is faint: ${T.contrast(faintGrey, grey).toFixed(2)}`);
+  check(JSON.stringify(T.parseColor("#ff000080")) === "[255,0,0,0.5019607843137255]" && JSON.stringify(T.parseColor("#fff")) === "[255,255,255,1]", "hex colors read");
   check(JSON.stringify(T.parseColor("color(srgb 1 0 0 / 0.5)")) === "[255,0,0,0.5]" && T.parseColor("oklch(0.5 0.1 20)") === null, "srgb colors read, others left");
   const redact = (s) => s.replace("Drums", "<track t1>");
   check(T.drawnWord("2026-11-13 13:36") === '"2026-11-13 13:36"' && T.drawnWord("1 024") === '"1 024"', "a date and time drawn as one piece stays one word with its space");

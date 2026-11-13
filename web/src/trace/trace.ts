@@ -311,6 +311,11 @@ export function parseColor(css: string): [number, number, number, number] | null
   if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]];
   m = css.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
   if (m) return [+m[1] * 255, +m[2] * 255, +m[3] * 255, m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]];
+  m = css.match(/^#([0-9a-f]{3,8})$/i);
+  if (m && [3, 4, 6, 8].includes(m[1].length)) {
+    const h = m[1].length <= 4 ? [...m[1]].map((x) => x + x).join("") : m[1];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1];
+  }
   return painted(css);
 }
 /**
@@ -321,7 +326,7 @@ export function parseColor(css: string): [number, number, number, number] | null
 const paints = new Map<string, [number, number, number, number] | null>();
 let paintCtx: CanvasRenderingContext2D | null | undefined;
 function painted(css: string): [number, number, number, number] | null {
-  if (!/^[a-z(]/i.test(css) || css.length > 64) return null;
+  if (!/^[a-z(]/i.test(css) || css.length > 240) return null;
   const had = paints.get(css);
   if (had !== undefined) return had;
   if (paintCtx === undefined) {
@@ -332,8 +337,24 @@ function painted(css: string): [number, number, number, number] | null {
     } catch { paintCtx = null; }
   }
   let out: [number, number, number, number] | null = null;
+  // First ask CSS to say it in sRGB (color-mix gives "color(srgb r g b / a)" at full precision);
+  // a painted pixel loses precision at low alpha (a 10% red reads back as another red).
   try {
-    if (paintCtx) {
+    if (typeof document !== "undefined" && document.body) {
+      const probe = document.createElement("i");
+      probe.style.color = `color-mix(in srgb, ${css} 100%, transparent)`;
+      if (probe.style.color) {
+        probe.style.display = "none";
+        document.body.append(probe);
+        const said = getComputedStyle(probe).color;
+        probe.remove();
+        const m = said.match(/^color\(srgb\s+([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)(?:\s*\/\s*([\d.e]+))?\s*\)$/);
+        if (m) out = [Math.min(255, Math.max(0, +m[1] * 255)), Math.min(255, Math.max(0, +m[2] * 255)), Math.min(255, Math.max(0, +m[3] * 255)), m[4] === undefined ? 1 : +m[4]];
+      }
+    }
+  } catch { out = null; }
+  try {
+    if (!out && paintCtx) {
       paintCtx.clearRect(0, 0, 1, 1);
       paintCtx.fillStyle = "#000";
       paintCtx.fillStyle = css;
