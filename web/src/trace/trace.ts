@@ -324,9 +324,6 @@ export function parseColor(css: string): [number, number, number, number] | null
  * string. Without a document (a test in Node) there is nothing to paint on.
  */
 const paints = new Map<string, [number, number, number, number] | null>();
-let probeHost: Element | null = null, kept: HTMLElement | null = null;
-/** A read that asks for many colors hands over its own hidden element: the probe stays in it (one append) until the read hands back null. */
-export function colorProbe(host: Element | null): void { probeHost = host; kept = null; }
 let paintCtx: CanvasRenderingContext2D | null | undefined;
 function painted(css: string): [number, number, number, number] | null {
   if (!/^[a-z(]/i.test(css) || css.length > 240) return null;
@@ -344,14 +341,13 @@ function painted(css: string): [number, number, number, number] | null {
   // a painted pixel loses precision at low alpha (a 10% red reads back as another red).
   try {
     if (typeof document !== "undefined" && document.body) {
-      const probe = kept ?? document.createElement("i");
-      probe.style.color = "";
+      const probe = document.createElement("i");
       probe.style.color = `color-mix(in srgb, ${css} 100%, transparent)`;
       if (probe.style.color) {
-        if (!probeHost) { probe.style.display = "none"; document.body.append(probe); }
-        else if (!kept) { probeHost.append(probe); kept = probe; }
+        probe.style.display = "none";
+        document.body.append(probe);
         const said = getComputedStyle(probe).color;
-        if (!probeHost) probe.remove();
+        probe.remove();
         const m = said.match(/^color\(srgb\s+([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)(?:\s*\/\s*([\d.e]+))?\s*\)$/);
         if (m) out = [Math.min(255, Math.max(0, +m[1] * 255)), Math.min(255, Math.max(0, +m[2] * 255)), Math.min(255, Math.max(0, +m[3] * 255)), m[4] === undefined ? 1 : +m[4]];
       }

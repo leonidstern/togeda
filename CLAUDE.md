@@ -644,6 +644,9 @@ follow, add one line here in the same PR.
   counted as run; with `whole`, `events` keeps only what whole doesn't say; play, view,
   sheet and toast lines say `by key Space` / `by press …` / `by itself`, and the glance's
   playhead reads "moving from <bar>" while playing (where play started or last jumped to).
+  The style census (every style value on screen counted and named by a design system's words, for a blind
+  AI design check) is its own public MIT repo, LeonidStern/census (Leo 2026-11-13, "lets move it as a
+  separate thing there", "Public, MIT licence"): it is not in Togeda; the trace keeps layoutLines.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
