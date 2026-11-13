@@ -326,7 +326,7 @@ export function parseColor(css: string): [number, number, number, number] | null
 const paints = new Map<string, [number, number, number, number] | null>();
 let paintCtx: CanvasRenderingContext2D | null | undefined;
 function painted(css: string): [number, number, number, number] | null {
-  if (!/^[a-z(]/i.test(css) || css.length > 64) return null;
+  if (!/^[a-z(]/i.test(css) || css.length > 240) return null;
   const had = paints.get(css);
   if (had !== undefined) return had;
   if (paintCtx === undefined) {

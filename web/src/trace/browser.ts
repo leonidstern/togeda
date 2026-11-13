@@ -577,8 +577,18 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
         if (!/^(transparent|rgba\([^)]*, 0\))$/.test(bg) && !(parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== bg)) {
           let up = el.parentElement, under = "";
           while (up && !under) { const b = getComputedStyle(up).backgroundColor; if (!/^(transparent|rgba\([^)]*, 0\))$/.test(b)) under = b; else up = up.parentElement; }
-          if (under === bg) wrong.push(`no-edge ${nameOf(el)}${inside(el)} ${box(full)}: same color as ${up ? nameOf(up) : "the page"} behind it (${bg})`);
+          if (under === bg) wrong.push(`no-edge ${nameOf(el)}${inside(el)} ${box(full)}: same color as ${up ? nameOf(up) : "the page"} behind it (${((c) => (c ? `rgb(${c.slice(0, 3).map(Math.round).join(",")})` : bg))(parseColor(bg))})`);
         }
+      }
+    }
+    // A field's hint that doesn't fit: the browser cuts it with no ellipsis.
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.placeholder && !el.value && wrong.length < 60 && full.width >= 24) {
+      const cs = getComputedStyle(el);
+      const ctx = (measure ??= document.createElement("canvas").getContext("2d"));
+      if (ctx) {
+        ctx.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const need = ctx.measureText(el.placeholder).width, has = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        if (el instanceof HTMLInputElement && need > has + 1) wrong.push(`cut-text placeholder of ${nameOf(el)}${inside(el)} ${box(full)} needs ${Math.ceil(need)}px, has ${Math.floor(has)}px`);
       }
     }
     if ((ownId(el) || el.matches(REGION)) && full.width >= 24 && full.height >= 12) {
@@ -655,6 +665,7 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
 }
 /** Controls turned off on purpose: dim is right for them. */
 const OFF = "[disabled],[aria-disabled=true],[inert],[data-trace-dim]";
+let measure: CanvasRenderingContext2D | null | undefined;
 const FAINT_TEXT = 2; // contrast under 2:1 is hard to read for anyone (WCAG asks 4.5 for text, 3 for large; app chrome often sits near 3)
 const FAINT_ICON = 1.5;
 const clear = (c: [number, number, number, number] | null) => !c || c[3] < 0.02;
@@ -861,8 +872,88 @@ export function lengthText(ms: number): string {
 
 // ---------- The styles on screen, counted ----------
 
-/** A design system's allowed values, to mark what is off it. Colors as CSS colors; sizes in px. */
-export type StyleRules = { colors?: Record<string, string>; type?: string[]; radii?: number[] };
+/**
+ * A design system's allowed values, to mark what is off it. Colors as CSS
+ * colors; sizes in px. `parts`: the design system's part names, so a place
+ * is named by its part (Button) rather than the component around it.
+ */
+export type StyleRules = { colors?: Record<string, string>; type?: string[]; radii?: number[]; parts?: string[] };
+
+// ---------- Which part drew an element ----------
+
+const PART_PROPS = ["variant", "size", "tone", "intent", "kind", "appearance", "shape", "density"];
+type Fiber = { type: unknown; return: Fiber | null; memoizedProps?: Record<string, unknown> | null };
+const compName = (t: unknown, depth = 0): string => {
+  if (depth > 3) return "";
+  if (typeof t === "function") return (t as { displayName?: string }).displayName ?? t.name ?? "";
+  if (t && typeof t === "object") { const o = t as { displayName?: string; render?: unknown; type?: unknown }; return o.displayName ?? compName(o.render ?? o.type, depth + 1); }
+  return "";
+};
+// a minified name (a, Xe) or a framework's plumbing names nothing
+const PLAIN = /^[A-Z][A-Za-z0-9]{2,}$/, PLUMBING = /(Provider|Context|Consumer|Boundary|Slot|Portal|Fragment)$/;
+/**
+ * The component that drew an element as its own root, with its variant
+ * props ("Button variant=tertiary size=xs"): a `data-part` attribute (and
+ * `data-variant`, `data-size`) if the app sets one, else React's own
+ * component names, which dev builds keep. Only short word-like prop values
+ * of the PART_PROPS keys, never text. "" when nothing says.
+ */
+export function partOf(el: Element, parts?: string[]): string {
+  const tag = el.getAttribute("data-part");
+  if (tag) return [tag, ...["variant", "size", "tone"].map((k) => el.getAttribute(`data-${k}`)).filter(Boolean).map((v) => String(v).slice(0, 20))].join(" ");
+  const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+  if (!key) return "";
+  const chain: string[] = [];
+  // up from the element to the next element: every component that returned it as its root
+  for (let f = ((el as unknown as Record<string, Fiber>)[key])?.return, i = 0; f && typeof f.type !== "string" && i < 16; f = f.return, i++) {
+    const name = compName(f.type);
+    if (!PLAIN.test(name) || PLUMBING.test(name)) continue;
+    const props = PART_PROPS.flatMap((k) => { const v = f!.memoizedProps?.[k]; return (typeof v === "string" || typeof v === "number" || typeof v === "boolean") && /^[\w.-]{1,20}$/.test(String(v)) ? [`${k}=${v}`] : []; });
+    chain.push([name, ...props].join(" "));
+  }
+  if (!chain.length) return "";
+  if (parts?.length) { const hit = chain.find((c) => parts.includes(c.split(" ")[0])); if (hit) return hit; }
+  return chain.find((c) => c.includes("=")) ?? chain[0];
+}
+
+// ---------- What a control looks like hovered, pressed or focused ----------
+
+const STATE_SEL: [string, RegExp][] = [
+  ["hover", /:hover|\[data-(hovered|highlighted)(=[^\]]*)?\]/g],
+  ["pressed", /:active|\[data-pressed(=[^\]]*)?\]/g],
+  ["focus", /:focus-visible|\[data-focus-visible(=[^\]]*)?\]/g],
+];
+type StateRule = { state: string; base: string; style: CSSStyleDeclaration };
+/** Style rules for a state, read from the page's own stylesheets (nested rules and @media included; a sheet from another site can't be read). */
+function stateRules(): StateRule[] {
+  const out: StateRule[] = [];
+  const split = (sel: string) => { const parts: string[] = []; let depth = 0, from = 0; for (let i = 0; i < sel.length; i++) { const c = sel[i]; if (c === "(" || c === "[") depth++; else if (c === ")" || c === "]") depth--; else if (c === "," && !depth) { parts.push(sel.slice(from, i)); from = i + 1; } } parts.push(sel.slice(from)); return parts.map((x) => x.trim()); };
+  const walk = (list: CSSRuleList, parent: string) => {
+    for (const rule of list) {
+      if (out.length > 4000) return;
+      if (rule instanceof CSSStyleRule) {
+        const sels = split(rule.selectorText).map((x) => (parent ? (x.includes("&") ? x.replaceAll("&", parent) : `${parent} ${x}`) : x));
+        for (const sel of sels) {
+          for (const [state, re] of STATE_SEL) {
+            if (!re.test(sel)) { re.lastIndex = 0; continue; }
+            re.lastIndex = 0;
+            const base = sel.replace(re, "").trim();
+            if (base && !/[>+~]$/.test(base) && rule.style.length) out.push({ state, base, style: rule.style });
+          }
+        }
+        if (rule.cssRules?.length) walk(rule.cssRules, sels.join(", ").length < 400 ? sels[0] : parent);
+      } else if ("cssRules" in rule && (rule as CSSGroupingRule).cssRules) walk((rule as CSSGroupingRule).cssRules, parent);
+    }
+  };
+  for (const sheet of document.styleSheets) { try { walk(sheet.cssRules, ""); } catch { /* another site's sheet */ } }
+  return out;
+}
+/** A declared value with its var() filled in from the element's own custom properties. */
+function resolveVars(v: string, el: Element): string {
+  const cs = getComputedStyle(el);
+  for (let i = 0; i < 6 && v.includes("var("); i++) v = v.replace(/var\((--[\w-]+)(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, (_, name: string, fb?: string) => cs.getPropertyValue(name).trim() || (fb ?? "").trim());
+  return v.trim();
+}
 
 /**
  * Every style the screen uses, counted, for a reader checking a design
@@ -877,13 +968,18 @@ export type StyleRules = { colors?: Record<string, string>; type?: string[]; rad
  */
 export function styleLines(rules: StyleRules = {}, root: Element = document.body, cap = 220): string[] {
   type Seen = { n: number; at: string[] };
-  const groups = { font: new Map<string, Seen>(), type: new Map<string, Seen>(), text: new Map<string, Seen>(), fill: new Map<string, Seen>(), line: new Map<string, Seen>(), radius: new Map<string, Seen>(), shadow: new Map<string, Seen>(), height: new Map<string, Seen>() };
+  const groups = { font: new Map<string, Seen>(), type: new Map<string, Seen>(), text: new Map<string, Seen>(), fill: new Map<string, Seen>(), line: new Map<string, Seen>(), radius: new Map<string, Seen>(), shadow: new Map<string, Seen>(), height: new Map<string, Seen>(), states: new Map<string, Seen>() };
+  const partCache = new Map<Element, string>();
+  const part = (el: Element) => { let p = partCache.get(el); if (p === undefined) { p = partOf(el, rules.parts); partCache.set(el, p); } return p; };
   const add = (g: Map<string, Seen>, k: string, el: Element, r: DOMRect) => {
     const s = g.get(k) ?? { n: 0, at: [] };
     s.n++;
-    if (s.at.length < 3) s.at.push(`${nameOf(el)}${inside(el)} ${box(r)}`);
+    if (s.at.length < 3) { const p = part(el); s.at.push(`${nameOf(el)}${p ? ` [${p}]` : ""}${inside(el)} ${box(r)}`); }
     g.set(k, s);
   };
+  // each part and variant: the looks it shows; one part in two looks was changed where it's used
+  const looks = new Map<string, Map<string, Seen>>();
+  const states = stateRules();
   const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}${c[3] < 0.995 ? Math.round(c[3] * 255).toString(16).padStart(2, "0") : ""}`;
   const colorOf = (css: string) => { const c = parseColor(css); return c && c[3] >= 0.02 ? hex(c) : null; };
   const px = (v: string) => Math.round(parseFloat(v) * 10) / 10;
@@ -921,6 +1017,27 @@ export function styleLines(rules: StyleRules = {}, root: Element = document.body
     if (el.matches(CONTROL) && r.width >= 4 && r.height >= 4) {
       const kind = el.getAttribute("role") ?? (el.tagName === "INPUT" ? `input ${(el as HTMLInputElement).type}` : el.tagName.toLowerCase());
       add(groups.height, `${kind} ${Math.round(r.height)}px`, el, r);
+      // what it turns into hovered, pressed or focused, from the page's own rules
+      for (const st of states) {
+        let hit = false;
+        try { hit = el.matches(st.base); } catch { /* a selector this browser can't match */ }
+        if (!hit) continue;
+        for (const [prop, word] of [["background-color", "fill"], ["color", "text"], ["border-color", "line"]] as const) {
+          const raw = st.style.getPropertyValue(prop);
+          const c = raw ? colorOf(resolveVars(raw, el)) : null;
+          if (c) add(groups.states, `${st.state} ${word} ${c}`, el, r);
+        }
+      }
+    }
+    const p = part(el);
+    if (p && r.width >= 4 && r.height >= 4 && (bg || el.matches(CONTROL))) {
+      const corner = !rad || rad === "0px" ? "0" : /%$/.test(rad) || parseFloat(rad) >= Math.min(r.width, r.height) / 2 ? "full" : String(px(rad));
+      const look = `h${Math.round(r.height)} r${corner} fill ${bg ?? "none"}`;
+      const m = looks.get(p) ?? new Map<string, Seen>();
+      const s = m.get(look) ?? { n: 0, at: [] };
+      s.n++;
+      if (s.at.length < 2) s.at.push(`${nameOf(el)}${inside(el)} ${box(r)}`);
+      m.set(look, s); looks.set(p, m);
     }
   }
   // what the rules allow, and the nearest allowed value
@@ -965,11 +1082,24 @@ export function styleLines(rules: StyleRules = {}, root: Element = document.body
     if (!list.length) continue;
     out.push(`${g} (${list.length} values)`);
     for (const [k, s] of list) {
-      const note = g === "type" ? typeNote(k) : g === "radius" ? radiusNote(k) : g === "text" || g === "fill" || g === "line" ? colorNote(k) : "";
+      const note = g === "type" ? typeNote(k) : g === "radius" ? radiusNote(k) : g === "text" || g === "fill" || g === "line" ? colorNote(k) : g === "states" ? colorNote(k.split(" ").slice(2).join(" ")) : "";
       out.push(`  ${k} ×${s.n}${note}${nearOf(g, k, list)}: ${s.at.join("; ")}`);
       if (out.length >= cap) break;
     }
     if (out.length >= cap) break;
   }
+  // parts: the same part and variant in more than one look first (changed where it's used)
+  const partList = [...looks].sort((a, b) => b[1].size - a[1].size || [...b[1].values()].reduce((n, s) => n + s.n, 0) - [...a[1].values()].reduce((n, s) => n + s.n, 0));
+  if (partList.length) {
+    out.push(`parts (${partList.length}, by the component that drew them; looks are height, corner, fill)`);
+    for (const [p, m] of partList) {
+      if (out.length >= cap + 40) break;
+      const ls = [...m].sort((a, b) => b[1].n - a[1].n).map(([look, s]) => `${look.replace(/fill (#\w+)/, (_, c: string) => `fill ${c}${colorNote(c)}`)} ×${s.n}${m.size > 1 ? ` (${s.at.join("; ")})` : ""}`);
+      out.push(`  ${p}${m.size > 1 ? ` IN ${m.size} LOOKS` : ""}: ${ls.join(" | ")}`);
+    }
+  }
+  // what the layout check finds wrong: buttons that don't show, cut or faint words, things covered
+  const problems = layoutLines(root).filter((l) => PROBLEM.test(l));
+  if (problems.length) { out.push(`layout problems (${problems.length})`); for (const l of problems.slice(0, 30)) out.push(`  ${l}`); }
   return out;
 }
