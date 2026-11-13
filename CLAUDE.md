@@ -643,7 +643,7 @@ follow, add one line here in the same PR.
   (script still running: a timer, a promise) and paint, with every handler of the click
   counted as run; with `whole`, `events` keeps only what whole doesn't say; play, view,
   sheet and toast lines say `by key Space` / `by press …` / `by itself`, and the glance's
-  playhead reads "moving" while playing.
+  playhead reads "moving from <bar>" while playing (where play started or last jumped to).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
