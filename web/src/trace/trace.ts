@@ -310,7 +310,42 @@ export function parseColor(css: string): [number, number, number, number] | null
   if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]];
   m = css.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
   if (m) return [+m[1] * 255, +m[2] * 255, +m[3] * 255, m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]];
-  return null;
+  return painted(css);
+}
+/**
+ * Any other CSS color (lab(), oklch(), color(display-p3 …), a named color):
+ * the browser paints one pixel of it off screen and we read it back. Kept per
+ * string. Without a document (a test in Node) there is nothing to paint on.
+ */
+const paints = new Map<string, [number, number, number, number] | null>();
+let paintCtx: CanvasRenderingContext2D | null | undefined;
+function painted(css: string): [number, number, number, number] | null {
+  if (!/^[a-z(]/i.test(css) || css.length > 64) return null;
+  const had = paints.get(css);
+  if (had !== undefined) return had;
+  if (paintCtx === undefined) {
+    try {
+      const c = typeof document === "undefined" ? null : document.createElement("canvas");
+      if (c) { c.width = c.height = 1; }
+      paintCtx = c?.getContext("2d", { willReadFrequently: true }) ?? null;
+    } catch { paintCtx = null; }
+  }
+  let out: [number, number, number, number] | null = null;
+  try {
+    if (paintCtx) {
+      paintCtx.clearRect(0, 0, 1, 1);
+      paintCtx.fillStyle = "#000";
+      paintCtx.fillStyle = css;
+      // an unknown color leaves fillStyle as it was, so it paints nothing new
+      if (paintCtx.fillStyle !== "#000000" || /^(#0{3,8}|black|rgba?\(0[,\s]+0[,\s]+0\)?)/i.test(css)) {
+        paintCtx.fillRect(0, 0, 1, 1);
+        const d = paintCtx.getImageData(0, 0, 1, 1).data;
+        out = [d[0], d[1], d[2], d[3] / 255];
+      }
+    }
+  } catch { out = null; }
+  if (paints.size < 200) paints.set(css, out);
+  return out;
 }
 /** `top` drawn over `under` (opaque): what shows. */
 export function over(top: [number, number, number, number], under: [number, number, number, number]): [number, number, number, number] {

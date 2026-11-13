@@ -15,7 +15,7 @@
 //   (watchCanvasKit). drawLines() writes it as text for the layout.
 
 import { contrast, drawnWord, hexOf, over, parseColor, type Trace } from "./trace";
-import { nameOf, pressName, regionOf } from "./browser";
+import { behind, nameOf, ownId, pressName, regionOf } from "./browser";
 
 // ---------- Timing ----------
 
@@ -165,9 +165,14 @@ const fresh = (): Drawn => ({ at: Date.now(), n: 0, groups: new Map(), words: []
  * can't see. See-through on purpose (alpha under 0.3: grid lines, shadows) is
  * left alone.
  */
-const seen = (d: Drawn, key: string, b: Box | null, c: Rgba | null, how: "solid" | "line" | "text" | "shape") => {
+const seen = (d: Drawn, key: string, b: Box | null, c: Rgba | null, how: "solid" | "under" | "line" | "text" | "shape") => {
   if (!b) return;
   const w = b[2] - b[0], h = b[3] - b[1];
+  // "under": a filled path. Its box is not its shape, so it is a background for what is drawn on it, never a cover.
+  if (how === "under") {
+    if (c && c[3] >= 0.95 && w > 3 && h > 3) { d.fills.push({ b, c }); if (d.fills.length > 64) d.fills.shift(); }
+    return;
+  }
   if (how === "solid" && w > 3 && h > 3) {
     if (!c || c[3] < 0.95) return;
     for (const x of d.thin) if (!x.hid && x.b[0] >= b[0] - 0.5 && x.b[2] <= b[2] + 0.5 && x.b[1] >= b[1] - 0.5 && x.b[3] <= b[3] + 0.5) x.hid = true;
@@ -205,32 +210,33 @@ const imageText = new WeakMap<object, { w: string; color: string }>();
 
 /**
  * Canvas 2D, watched once for the whole page: every canvas's words are kept
- * for the images made from it; in a sampled frame (one every 3 s) each
- * on-screen canvas's fills, lines, images and words are counted with their
- * colors and boxes. Off a sampled frame a draw costs one extra check.
+ * for the images made from it; every 3 s each on-screen canvas's next
+ * frame that draws (within 1.5 s) has its fills, lines, images and words
+ * counted with their colors and boxes. Off a sampled frame a draw costs one extra check.
  */
 export function watchCanvas2D(every = 3000): () => void {
   if (typeof CanvasRenderingContext2D === "undefined") return () => {};
   let wantAt = 0;
   const P = CanvasRenderingContext2D.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
   const was: Record<string, (...a: unknown[]) => unknown> = {};
-  let on: Map<HTMLCanvasElement, Drawn> | null = null; // the sampled frame going on, per canvas
+  // The sample, per canvas: its first frame that draws after the sample starts.
+  // A canvas that draws only when something changes (a chart on a new price) is caught whenever it next draws.
+  let on: Map<HTMLCanvasElement, Drawn> | null = null, done = new WeakSet<HTMLCanvasElement>(), from = 0;
   const frame = () => {
-    if (Date.now() < wantAt) return;
-    wantAt = Date.now() + every;
-    on = new Map();
-    requestAnimationFrame(() => setTimeout(() => {
-      // what each canvas drew in that frame (only canvases on screen that drew)
-      for (const [el, d] of on ?? []) if (d.n) remember(el, d);
-      on = null;
-    }, 0));
+    if (Date.now() >= wantAt) { wantAt = Date.now() + every; from = Date.now(); on = new Map(); done = new WeakSet(); }
+    if (!on) return;
+    // after this frame: what each canvas drew in it; the sample stays open 1.5 s for canvases that haven't drawn yet
+    setTimeout(() => {
+      for (const [el, d] of on ?? []) if (d.n) { remember(el, d); done.add(el); on!.delete(el); }
+      if (Date.now() - from > 1500) on = null;
+    }, 0);
   };
   const tick = () => { frame(); raf = requestAnimationFrame(tick); };
   let raf = requestAnimationFrame(tick);
   const rec = (ctx: CanvasRenderingContext2D) => {
     if (!on) return null;
     const el = ctx.canvas;
-    if (!(el instanceof HTMLCanvasElement) || !el.isConnected) return null;
+    if (!(el instanceof HTMLCanvasElement) || !el.isConnected || done.has(el)) return null;
     let d = on.get(el);
     if (!d) on.set(el, (d = fresh()));
     return d;
@@ -254,7 +260,26 @@ export function watchCanvas2D(every = 3000): () => void {
   const alpha = (c: CanvasRenderingContext2D, x: Rgba | null): Rgba | null => (x ? [x[0], x[1], x[2], x[3] * c.globalAlpha] : null);
   wrap("fillRect", (c, a) => { const d = rec(c); if (!d) return; const k = `fill rect ${style(c.fillStyle)}`, b = boxIn(c, +a[0]!, +a[1]!, +a[2]!, +a[3]!); grow(d, k, b); seen(d, k, b, alpha(c, rgbaOf(c.fillStyle)), "solid"); });
   wrap("strokeRect", (c, a) => { const d = rec(c); if (!d) return; const k = `line rect ${style(c.strokeStyle)}`, b = boxIn(c, +a[0]!, +a[1]!, +a[2]!, +a[3]!); grow(d, k, b); seen(d, k, b, alpha(c, rgbaOf(c.strokeStyle)), "line"); });
-  wrap("fill", (c) => { const d = rec(c); if (d) grow(d, `fill path ${style(c.fillStyle)}`, null); });
+  // Where the path being built is, so a filled path counts as the background of what is drawn on it (a price tag under its words).
+  const paths = new WeakMap<CanvasRenderingContext2D, [number, number, number, number] | null>();
+  const pt = (c: CanvasRenderingContext2D, x: number, y: number) => {
+    if (!isFinite(x) || !isFinite(y)) return;
+    const p = paths.get(c) ?? null;
+    paths.set(c, p ? [Math.min(p[0], x), Math.min(p[1], y), Math.max(p[2], x), Math.max(p[3], y)] : [x, y, x, y]);
+  };
+  const pts = (n: number) => (c: CanvasRenderingContext2D, a: unknown[]) => { for (let i = 0; i + 1 < n; i += 2) pt(c, +a[i]!, +a[i + 1]!); };
+  wrap("beginPath", (c) => paths.set(c, null));
+  wrap("moveTo", pts(2));
+  wrap("lineTo", pts(2));
+  wrap("bezierCurveTo", pts(6));
+  wrap("quadraticCurveTo", pts(4));
+  wrap("arcTo", pts(4));
+  wrap("rect", (c, a) => { pt(c, +a[0]!, +a[1]!); pt(c, +a[0]! + +a[2]!, +a[1]! + +a[3]!); });
+  wrap("roundRect", (c, a) => { pt(c, +a[0]!, +a[1]!); pt(c, +a[0]! + +a[2]!, +a[1]! + +a[3]!); });
+  wrap("arc", (c, a) => { pt(c, +a[0]! - +a[2]!, +a[1]! - +a[2]!); pt(c, +a[0]! + +a[2]!, +a[1]! + +a[2]!); });
+  wrap("ellipse", (c, a) => { pt(c, +a[0]! - +a[2]!, +a[1]! - +a[3]!); pt(c, +a[0]! + +a[2]!, +a[1]! + +a[3]!); });
+  const pathBox = (c: CanvasRenderingContext2D) => { const p = paths.get(c); return p ? boxIn(c, p[0], p[1], p[2] - p[0], p[3] - p[1]) : null; };
+  wrap("fill", (c) => { const d = rec(c); if (!d) return; const k = `fill path ${style(c.fillStyle)}`; grow(d, k, null); seen(d, k, pathBox(c), alpha(c, rgbaOf(c.fillStyle)), "under"); });
   wrap("stroke", (c) => { const d = rec(c); if (d) grow(d, `line path ${style(c.strokeStyle)}`, null); });
   wrap("drawImage", (c, a) => {
     const d = rec(c);
@@ -419,7 +444,7 @@ const FAINT_DRAWN = 1.5;
  * when every shape of that kind and color is unseen: grid lines that vanish
  * under clips but show between them are drawn as meant. At most 4 a canvas.
  */
-function unseen(d: Drawn, on: string, r: DOMRect): string[] {
+function unseen(d: Drawn, on: string, r: DOMRect, bg?: Rgba): string[] {
   const by = new Map<string, Thin[]>();
   for (const x of d.thin) {
     if (x.b[2] < r.left || x.b[0] > r.right || x.b[3] < r.top || x.b[1] > r.bottom) continue; // not on screen
@@ -443,12 +468,14 @@ function unseen(d: Drawn, on: string, r: DOMRect): string[] {
       out.push(`hidden-drawn ${on}: ${key} ${where(x)}, covered by a solid fill drawn after it${n === list.length ? more(n) : ` (${n} of the ${list.length} like it)`}`);
       continue;
     }
-    const ratio = (x: Thin) => (x.thin && x.c && x.under ? contrast(over(x.c, x.under), x.under) : Infinity);
+    // what a shape sits on: the fill drawn under it, else the canvas's own background from CSS
+    const sits = (x: Thin) => x.under ?? bg;
+    const ratio = (x: Thin) => { const u = sits(x); return x.thin && x.c && u ? contrast(over(x.c, u), u) : Infinity; };
     const words = key.includes(" text ") || key.startsWith("text ");
     if (!words && (list.length > 3 || list.some((x) => (x.c?.[3] ?? 1) < 0.5))) continue;
     if (!list.every((x) => x.hid || ratio(x) < FAINT_DRAWN)) continue;
     const x = list.find((y) => !y.hid)!;
-    out.push(`faint-drawn ${on}: ${key} ${where(x)} on ${hexOf([...x.under!.slice(0, 3), 255])}, contrast ${ratio(x).toFixed(1)}:1${more(list.length)}`);
+    out.push(`faint-drawn ${on}: ${key} ${where(x)} on ${hexOf([...sits(x)!.slice(0, 3), 255])}, contrast ${ratio(x).toFixed(1)}:1${more(list.length)}`);
   }
   return out;
 }
@@ -470,8 +497,8 @@ export function drawLines(maxGroups = 30, maxRows = 14): string[] {
     if (!d || !el.isConnected || r.width < 8 || r.height < 8) continue;
     const ago = Math.round((Date.now() - d.at) / 1000);
     if (ago > 120) continue;
-    out.push(...unseen(d, nameOf(el), r));
-    out.push(`canvas ${nameOf(el)}${el.id ? "" : regionOf(el) ? ` in ${regionOf(el)}` : ""} ${px(r.left)},${px(r.top)} ${px(r.width)}x${px(r.height)}, ${ago} s before: ${d.n} shapes`);
+    out.push(...unseen(d, nameOf(el), r, behind(el)));
+    out.push(`canvas ${nameOf(el)}${ownId(el) ? "" : regionOf(el) ? ` in ${regionOf(el)}` : ""} ${px(r.left)},${px(r.top)} ${px(r.width)}x${px(r.height)}, ${ago} s before: ${d.n} shapes`);
     // what shows: boxes cut to the canvas, shapes and words wholly outside it left out
     const cut = (b: [number, number, number, number]) => { const l = Math.max(b[0], r.left), t = Math.max(b[1], r.top), rr = Math.min(b[2], r.right), bb = Math.min(b[3], r.bottom); return rr >= l && bb >= t ? [l, t, rr, bb] : null; };
     const groups = [...d.groups].filter(([, g]) => !g.box || cut(g.box)).sort((a, b) => b[1].n - a[1].n);

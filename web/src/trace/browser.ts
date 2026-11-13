@@ -91,13 +91,16 @@ function words(el: Element, max = 40): string {
   for (let n = walk.nextNode(); n && out.length < max; n = walk.nextNode()) out += ` ${n.textContent ?? ""}`;
   return out.trim().replace(/\s+/g, " ").slice(0, max);
 }
+/** An element's own id, unless a library made it up (React's useId, React Aria, Radix, Base UI, Headless UI, MUI): those change between renders and name nothing. */
+const MADE = /^(react-aria|_r_|:r|«r|radix-|base-ui-|headlessui-|mui-)/;
+export const ownId = (el: Element) => (el.id && !MADE.test(el.id) ? el.id : "");
 /** What a press was on: its id (not a generated one), else its words, else its tag. */
 export function pressName(el: Element): string {
-  if (el.id && !/^react-aria|^_r_/.test(el.id)) return `#${el.id}`;
+  if (ownId(el)) return `#${el.id}`;
   return words(el) || el.getAttribute("role") || el.tagName.toLowerCase();
 }
 /** The region an element is in: the nearest ancestor with an id of its own. */
-export const regionOf = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.id && !/^react-aria|^_r_/.test(p.id)) return `#${p.id}`; return undefined; };
+export const regionOf = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (ownId(p)) return `#${p.id}`; return undefined; };
 
 /**
  * Each menu, list or dialog the page opens (React Aria and most kits portal
@@ -182,7 +185,7 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
     while (el && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
     const box = el ?? e.target.closest("[id]") ?? e.target;
     if (roll && roll.el !== box) { clearTimeout(roll.timer); flush(); }
-    if (!roll) roll = { el: box, on: box.id && !/^react-aria|^_r_/.test(box.id) ? `#${box.id}` : regionOf(box) ?? pressName(box), dy: 0, from: box.scrollTop, at: Date.now(), timer: 0 };
+    if (!roll) roll = { el: box, on: ownId(box) ? `#${box.id}` : regionOf(box) ?? pressName(box), dy: 0, from: box.scrollTop, at: Date.now(), timer: 0 };
     roll.dy += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     const mods = [e.shiftKey && "Shift", e.ctrlKey && "Ctrl", e.altKey && "Alt", e.metaKey && "Meta"].filter(Boolean).join("+");
     if (mods) roll.mods = mods;
@@ -251,8 +254,8 @@ export function watchKeys(t: Trace): () => void {
     setTimeout(() => {
       if (!e.defaultPrevented || n !== before) return;
       const focus = document.activeElement && document.activeElement !== document.body ? document.activeElement : e.target instanceof Element ? e.target : null;
-      const on = focus?.closest("[id]")?.id;
-      t.event("key", { keys: chordOf(e), on: on ? `#${on}` : undefined }, at);
+      const on = focus ? (ownId(focus) ? `#${focus.id}` : regionOf(focus)) : undefined;
+      t.event("key", { keys: chordOf(e), on }, at);
     }, 0);
   };
   addEventListener("keydown", onKey, true);
@@ -268,7 +271,12 @@ export function pathOf(url: string): string {
   } catch { return "?"; }
 }
 /** How a line names a list or panel: its own id, else the region it's in, else its words. */
-const boxName = (el: Element) => (el.id && !/^react-aria|^_r_/.test(el.id) ? `#${el.id}` : regionOf(el) ?? pressName(el));
+/** A box a list or a run of rows is in: its id, else its label, role or tag and the region it sits in. Never its text: a list's words are its rows, not its name. */
+const boxName = (el: Element) => {
+  if (ownId(el)) return `#${el.id}`;
+  const what = el.getAttribute("aria-label")?.slice(0, 30) || el.getAttribute("role") || el.tagName.toLowerCase(), on = regionOf(el);
+  return on ? `${what} in ${on}` : what;
+};
 
 /**
  * What each key, press and command did, as the last word of its own line
@@ -282,7 +290,7 @@ const boxName = (el: Element) => (el.id && !/^react-aria|^_r_/.test(el.id) ? `#$
  * it early. Keys and presses in text fields are never looked at.
  */
 export function watchEffects(t: Trace, settleMs = 300): () => void {
-  type Probe = { at: number; target: Element | null; focus: Element | null; state: Glance; scrolls: Map<Element, [number, number] | null>; ev: Ev | null; also: string[]; timer: number; url: string; mo: MutationObserver | null };
+  type Probe = { at: number; target: Element | null; focus: Element | null; state: Glance; scrolls: Map<Element, [number, number] | null>; ev: Ev | null; also: string[]; timer: number; url: string; mo: MutationObserver | null; got: MutationRecord[] };
   let cur: Probe | null = null;
   // Any app, with no glance of its own: what the page's elements did (states of controls, rows that came or went),
   // the address, and the requests it sent. A press that did nothing again and again says how many times.
@@ -302,7 +310,9 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
   const href = () => (typeof location === "undefined" ? "" : location.href);
   const STATES = ["aria-pressed", "aria-expanded", "aria-checked", "aria-selected", "aria-current", "aria-disabled", "disabled", "hidden", "open"];
   const domSaid = (p: Probe): string[] => {
-    const recs = p.mo?.takeRecords() ?? [];
+    // what the observer was handed as it went (a callback takes its records off the queue), then what is still queued
+    const recs = [...p.got, ...(p.mo?.takeRecords() ?? [])];
+    p.got = [];
     p.mo?.disconnect();
     p.mo = null;
     const out: string[] = [];
@@ -330,7 +340,7 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
       if (!real.length) continue;
       const mine = p.target && (el === p.target || el.contains(p.target) || p.target.contains(el));
       if (!mine && others++ >= 2) continue;
-      out.push(`${mine ? "it" : pressName(el)} ${real.map(([k, [a, b]]) => `${short(k)} ${said(a)}→${said(b)}`).join(", ")}`);
+      out.push(`${mine ? "it" : el.matches(PRESSABLE) ? pressName(el) : boxName(el)} ${real.map(([k, [a, b]]) => `${short(k)} ${said(a)}→${said(b)}`).join(", ")}`);
     }
     for (const [on, [add, del]] of [...rows].sort((a, b) => b[1][0] + b[1][1] - a[1][0] - a[1][1]).slice(0, 2))
       out.push(`${on} ${add ? `+${add}` : ""}${add && del ? " " : ""}${del ? `−${del}` : ""} elements`);
@@ -383,9 +393,10 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
   const begin = (target: EventTarget | null) => {
     if (cur) finish(cur);
     if (typing(target)) return;
-    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {});
+    const got: MutationRecord[] = [];
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver((r) => { if (got.length < 4000) got.push(...r); });
     mo?.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: STATES });
-    cur = { at: Date.now(), target: target instanceof Element ? target : null, focus: document.activeElement, state: t.glanceNow(), scrolls: new Map(), ev: null, also: [], timer: 0, url: href(), mo };
+    cur = { at: Date.now(), target: target instanceof Element ? target : null, focus: document.activeElement, state: t.glanceNow(), scrolls: new Map(), ev: null, also: [], timer: 0, url: href(), mo, got };
   };
   const onKey = (e: KeyboardEvent) => { if (!e.repeat && !/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) begin(e.target); };
   const onDown = (e: PointerEvent) => begin(e.target);
@@ -444,7 +455,7 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
 
 // ---------- The layout as text ----------
 
-const REGION = "[id],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=toolbar],[role=tablist],[role=region],header,nav,aside,main";
+const REGION = "[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=toolbar],[role=tablist],[role=region],header,nav,aside,main";
 const box = (r: DOMRect) => `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
 const shown = (el: Element, r: DOMRect) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
   && (typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
@@ -454,13 +465,13 @@ const ownText = (el: Element) => [...el.childNodes].filter((n) => n.nodeType ===
 /** Words the app wrote on its own controls; anything else (comments, notes, what people typed) shows only as its tag. */
 const WORDY = "button,a,label,h1,h2,h3,h4,h5,h6,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab],[role=heading],[role=switch],[role=checkbox],[role=radio]";
 export function nameOf(el: Element): string {
-  if (el.id) return `#${el.id}`;
+  if (ownId(el)) return `#${el.id}`;
   const role = el.getAttribute("role"), label = el.getAttribute("aria-label");
   const own = el.closest(WORDY) && !el.closest("[data-trace-private]") ? ownText(el) : null;
   const words = (label ?? own ?? "").slice(0, 40);
   return `${role ?? el.tagName.toLowerCase()}${words ? ` ${JSON.stringify(words)}` : ""}`;
 }
-const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.id) return ` in #${p.id}`; return ""; };
+const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (ownId(p)) return ` in #${p.id}`; return ""; };
 
 /**
  * The screen as lines, for a reader that can't see it: "window 1440x860",
@@ -521,7 +532,7 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
         const op = seeing.opacity(el);
         // Faded out but not turned off: it looks off and isn't, or it should look on.
         if (op < 0.35) wrong.push(`faded ${nameOf(el)}${inside(el)} ${box(full)}: opacity ${op.toFixed(2)} but not disabled`);
-        else if (r.width >= 4 && r.height >= 4 && (el.id || el.getAttribute("aria-label") || ownText(el))) controls.push({ el, r });
+        else if (r.width >= 4 && r.height >= 4 && (ownId(el) || el.getAttribute("aria-label") || ownText(el))) controls.push({ el, r });
         // A control that is only a drawing (an icon): its lines' color against what's behind it.
         const svg = !el.textContent?.trim() ? el.querySelector("svg") : null;
         if (svg && op >= 0.35) {
@@ -539,7 +550,7 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
         }
       }
     }
-    if (el.matches(REGION) && full.width >= 24 && full.height >= 12) {
+    if ((ownId(el) || el.matches(REGION)) && full.width >= 24 && full.height >= 12) {
       regions.push(`${nameOf(el)} ${box(full)}`);
       // Past the window where no list scrolls to it (a column scrolled out of a list is fine) and nothing clips it first.
       const W = innerWidth, H = innerHeight;
@@ -562,7 +573,8 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
         if (ratio !== null && ratio < FAINT_TEXT) wrong.push(`faint ${nameOf(el)}${inside(el)} ${box(full)}: contrast ${ratio.toFixed(1)}:1 ${seeing.say(el, cs.color)}`);
       }
       const clips = cs.textOverflow === "ellipsis" || /hidden|clip/.test(cs.overflowX + cs.overflowY);
-      if (clips && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
+      // a 1 px box is words for screen readers only, hidden on purpose
+      if (clips && full.width > 2 && full.height > 2 && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
         wrong.push(`cut-text ${nameOf(el)}${inside(el)} ${box(full)} needs ${el.scrollWidth}x${el.scrollHeight}`);
       }
     }
@@ -654,6 +666,12 @@ function looking() {
     },
     say: (el: Element, color: string) => `(${color.replace(/\s+/g, "")} on ${(() => { const c = back(el); return `rgb(${c.slice(0, 3).map(Math.round).join(",")})`; })()})`,
   };
+}
+/** What shows behind an element, from computed styles: its own background color, else its ancestors'. For a canvas whose background is CSS and not drawn. */
+export function behind(el: Element | null): [number, number, number, number] {
+  if (!el) return [255, 255, 255, 1];
+  const c = parseColor(getComputedStyle(el).backgroundColor);
+  return clear(c) ? behind(el.parentElement) : c![3] >= 0.995 ? c! : over(c!, behind(el.parentElement));
 }
 /** The first solid thing drawn over an element's middle that isn't part of it, a menu or a backdrop; null when nothing covers it. */
 function coverOf(el: Element, r: DOMRect): Element | null {
