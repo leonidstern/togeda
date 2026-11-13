@@ -123,7 +123,8 @@ export function watchTiming(t: Trace, minMs = 200): () => void {
 // ---------- The draw sense ----------
 
 /** One sampled frame of one canvas: shapes grouped by kind, fill or line, and color, each with how many and the box they cover; the words it wrote and where. */
-type Drawn = { at: number; n: number; groups: Map<string, { n: number; box: [number, number, number, number] | null }>; words: { x: number; y: number; w: string }[] };
+type Group = { n: number; box: [number, number, number, number] | null; ys: [number, number][] };
+type Drawn = { at: number; n: number; groups: Map<string, Group>; words: { x: number; y: number; w: string }[] };
 const drawn = new WeakMap<object, Drawn>(); // per canvas element (or a CanvasKit surface's element)
 const canvases = new Set<WeakRef<HTMLCanvasElement>>();
 const remember = (el: HTMLCanvasElement, d: Drawn) => {
@@ -133,16 +134,20 @@ const remember = (el: HTMLCanvasElement, d: Drawn) => {
 const fresh = (): Drawn => ({ at: Date.now(), n: 0, groups: new Map(), words: [] });
 const grow = (d: Drawn, key: string, b: [number, number, number, number] | null) => {
   d.n++;
-  const g = d.groups.get(key);
-  if (!g) { if (d.groups.size < 400) d.groups.set(key, { n: 1, box: b }); return; }
+  let g = d.groups.get(key);
+  if (!g) { if (d.groups.size >= 400) return; g = { n: 0, box: null, ys: [] }; d.groups.set(key, g); }
   g.n++;
-  if (b) g.box = g.box ? [Math.min(g.box[0], b[0]), Math.min(g.box[1], b[1]), Math.max(g.box[2], b[2]), Math.max(g.box[3], b[3])] : b;
+  if (!b) return;
+  g.box = g.box ? [Math.min(g.box[0], b[0]), Math.min(g.box[1], b[1]), Math.max(g.box[2], b[2]), Math.max(g.box[3], b[3])] : b;
+  // the rows they're in (spans of height that touch merge): which rows have one and which don't
+  const hit = g.ys.find((y) => b[1] <= y[1] + 1 && b[3] >= y[0] - 1);
+  if (hit) { hit[0] = Math.min(hit[0], b[1]); hit[1] = Math.max(hit[1], b[3]); } else if (g.ys.length < 24) g.ys.push([b[1], b[3]]);
 };
 const word = (d: Drawn, text: string, x: number, y: number) => { if (d.words.length < 400 && text.trim()) d.words.push({ x, y, w: text.trim() }); };
 
 /** Words written on a canvas that isn't on screen (a label made once, then drawn as an image), so the image's words are known where it's drawn. */
-const textOf = new WeakMap<object, string[]>();
-const imageText = new WeakMap<object, string>();
+const textOf = new WeakMap<object, { w: string; color: string }[]>();
+const imageText = new WeakMap<object, { w: string; color: string }>();
 
 /**
  * Canvas 2D, watched once for the whole page: every canvas's words are kept
@@ -206,7 +211,7 @@ export function watchCanvas2D(every = 3000): () => void {
     const s = String(a[0] ?? "");
     // every canvas's last words, for an image made from it (a label drawn once, then as a picture)
     const list = textOf.get(c.canvas) ?? [];
-    list.push(s);
+    list.push({ w: s, color: style(stroke ? c.strokeStyle : c.fillStyle) });
     if (list.length > 4) list.shift();
     textOf.set(c.canvas, list);
     const d = rec(c);
@@ -319,7 +324,7 @@ export function watchCanvasKit(ck: any, every = 3000): () => void {
     patch(C, name, (o) => function (this: any, ...a: any[]) {
       if (cur) try {
         const b = dst(a), w = imageText.get(a[0]), p = b ? place(this, ...b) : null;
-        if (w !== undefined) { grow(cur.d, "text image", null); if (p) word(cur.d, w, p[0], p[3]); }
+        if (w !== undefined) { grow(cur.d, `text ${w.color}`, p); if (p) word(cur.d, w.w, p[0], p[3]); }
         else grow(cur.d, "image", p);
       } catch { /* never break drawing */ }
       return o.apply(this, a);
@@ -345,7 +350,7 @@ const px = (n: number) => Math.round(n);
  * ("words y 61: 1 5 9 13"), where words other than numbers wait as ‹…› for
  * the bundle to hide or show (canvasWords).
  */
-export function drawLines(maxGroups = 14, maxRows = 14): string[] {
+export function drawLines(maxGroups = 30, maxRows = 14): string[] {
   const out: string[] = [];
   for (const ref of canvases) {
     const el = ref.deref();
@@ -359,7 +364,11 @@ export function drawLines(maxGroups = 14, maxRows = 14): string[] {
     // what shows: boxes cut to the canvas, shapes and words wholly outside it left out
     const cut = (b: [number, number, number, number]) => { const l = Math.max(b[0], r.left), t = Math.max(b[1], r.top), rr = Math.min(b[2], r.right), bb = Math.min(b[3], r.bottom); return rr >= l && bb >= t ? [l, t, rr, bb] : null; };
     const groups = [...d.groups].filter(([, g]) => !g.box || cut(g.box)).sort((a, b) => b[1].n - a[1].n);
-    for (const [k, g] of groups.slice(0, maxGroups)) { const b = g.box && cut(g.box); out.push(`  ${k} ×${g.n}${b ? ` in ${px(b[0])},${px(b[1])} ${px(b[2] - b[0])}x${px(b[3] - b[1])}` : ""}`); }
+    for (const [k, g] of groups.slice(0, maxGroups)) {
+      const b = g.box && cut(g.box);
+      const ys = g.ys.map(([t, bb]) => [Math.max(t, r.top), Math.min(bb, r.bottom)]).filter(([t, bb]) => bb >= t).sort((x, y) => x[0] - y[0]);
+      out.push(`  ${k} ×${g.n}${b ? ` in ${px(b[0])},${px(b[1])} ${px(b[2] - b[0])}x${px(b[3] - b[1])}` : ""}${ys.length > 1 ? `, rows y ${ys.slice(0, 10).map(([t, bb]) => `${px(t)}-${px(bb)}`).join(" ")}${ys.length > 10 ? " …" : ""}` : ""}`);
+    }
     if (groups.length > maxGroups) out.push(`  +${groups.length - maxGroups} more kinds (${groups.slice(maxGroups).reduce((s, g) => s + g[1].n, 0)} shapes)`);
     // words by row (4 px apart), left to right
     const rows = new Map<number, { x: number; w: string }[]>();

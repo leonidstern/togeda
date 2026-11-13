@@ -152,13 +152,22 @@ export function watchPopups(t: Trace, settleMs = 250): () => void {
  */
 export function watchPresses(t: Trace, idleMs = 500): () => void {
   let n = 0;
-  const unsink = t.sink(() => { n++; });
+  const unsink = t.sink((e) => { if (CAUSES.test(e.k)) n++; });
   const onClick = (e: MouseEvent) => {
-    const el = e.target instanceof Element ? e.target.closest(PRESSABLE) : null;
-    if (!el || typing(el)) return;
+    if (!(e.target instanceof Element)) return;
+    const el = e.target.closest(PRESSABLE);
+    if (el && typing(el)) return;
+    // A click on no control at all (a bar, a gap, something drawn over a button) is a press on nothing:
+    // said only when nothing else came of it, so a person clicking where a control should be shows up.
+    // A click on a canvas (a timeline, a play strip) with no command of its own: where in the window, and the canvas.
+    const canvas = !el ? e.target.closest("canvas") : null;
+    const bare = !el && !canvas && !e.target.closest("input,textarea,select,[contenteditable],label,[role=slider],[role=grid],[role=application]");
+    if (!el && !bare && !canvas) return;
+    const what = el ?? canvas ?? e.target.closest("[id]") ?? e.target;
+    const name = canvas ? `${pressName(canvas)} at ${Math.round(e.clientX)},${Math.round(e.clientY)}` : pressName(what);
     const before = n, at = Date.now();
-    // After every listener has run: only a press that logged nothing else (no cmd, no step).
-    setTimeout(() => { if (n === before) t.event("press", { what: pressName(el), on: regionOf(el) }, at); }, 0);
+    // After every listener has run: only a press that logged nothing else that says what caused it (no cmd, no step).
+    setTimeout(() => { if (n === before) t.event("press", { what: name, on: regionOf(what), bare: bare || undefined }, at); }, 0);
   };
   let roll: { el: Element; on?: string; dy: number; from: number; at: number; timer: number } | null = null;
   const flush = () => {
@@ -216,6 +225,8 @@ export function watchLayout(t: Trace, gapMs = 4000): () => void {
 }
 const PROBLEM = /^(outside|cut-text|overlap|wrapped|no-edge|faint|faded|squeezed|covered) /;
 
+/** Lines that already say what a key or click was (a command, an undo step): another line for the same key or click would repeat it. A play or a toast it caused doesn't. */
+const CAUSES = /^(cmd|step|key|press|undo|redo|field)$/;
 /** A chord as words: "Ctrl+Alt+Shift+Meta+D", "ArrowDown". */
 export function chordOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">): string {
   const k = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
@@ -230,7 +241,7 @@ const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isCo
  */
 export function watchKeys(t: Trace): () => void {
   let n = 0;
-  const unsink = t.sink(() => { n++; });
+  const unsink = t.sink((e) => { if (CAUSES.test(e.k)) n++; });
   const onKey = (e: KeyboardEvent) => {
     if (e.repeat || typing(e.target) || /^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) return;
     const before = n, at = Date.now();

@@ -63,7 +63,7 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut"), f("on"), f("items")],
     means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge; on = what was pressed to open it; items = its rows' names, in order" },
   field: { fields: [f("what"), f("on"), f("did")], means: "they pressed Enter in a text field or left it (a rename, a typed value); never what they typed, only its name, the region and what it changed (see \"→\" below) while they were in it, so a change may have happened before this line's time (arrow keys in a value field change it as they go); no line when it changed nothing" },
-  press: { fields: [f("what"), f("on"), f("did")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in, then what it did (see \"→\" below)" },
+  press: { fields: [f("what"), f("on"), yes("bare"), f("did")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in; bare: there was no control where they clicked (a bar, a gap, or something drawn over a control), what = the element hit; a click on a canvas that ran no command says where (\"#canvas at 812,140\", window px); then what it did (see \"→\" below)" },
   scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll)" },
   looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge)" },
 };
@@ -539,7 +539,8 @@ export function dictionary(): string {
     + " faded: a control drawn see-through though it isn't turned off; squeezed: a list meant to scroll given almost no height; covered: something solid over a control's middle, so it can't be seen or pressed),"
     + " then each region as \"#id x,y wxh\"."
     + " Then what each canvas on screen drew in a frame shortly before (a canvas's insides aren't elements): \"canvas #id x,y wxh, N s before: N shapes\","
-    + " its shapes grouped as \"fill|line kind color ×count in x,y wxh\" (the box they cover together, window px; kinds: rect, rounded rect, path, mesh (a waveform's fill), circle, line, image, text image (a label);"
+    + " its shapes grouped as \"fill|line kind color ×count in x,y wxh, rows y 166-226 230-290\" (the box they cover together, window px, and the bands of height they're in, so a row with none shows as a gap;"
+    + " kinds: rect, rounded rect, path, mesh (a waveform's fill), circle, line, image, text (words, in their color);"
     + " colors #rrggbb, #rrggbbaa when see-through), most first, then the words it wrote by row: \"words y 61 x 12-1400: 1 5 9 13\" (numbers as drawn; \"‹6›\" is a word of 6 letters"
     + " that may be someone's name, shown only with names; \"no words\": it wrote none). Compare what's drawn with what should be there: a row of bar numbers that isn't there, an outline in an odd color, a shape with no fill.";
 }
