@@ -624,7 +624,9 @@ follow, add one line here in the same PR.
   lines, play start and stop as one line; no loop folding, it cost accuracy
   in LogSieve); the glance sees every edit (each track's `mix`, `soloed`,
   `panel`, a `names` hash, `edits` = my own op count) and a drag's `step`
-  gets its "→" too (`at`: the selected clips' track and bar).
+  gets its "→" too (`at`: the selected clips' track and bar). The reader
+  stays Opus 5.5 (Leo 2026-11-13, "1" after round 9: Opus 18/18, Sonnet
+  15.5, Haiku 15 with more wrong claims).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
