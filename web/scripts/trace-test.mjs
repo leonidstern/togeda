@@ -221,7 +221,7 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   class Element {
     constructor(id, parent = null, tag = "DIV") { this.id = id; this.parentElement = parent; this.tagName = tag; this.scrollLeft = 0; this.scrollTop = 0; this.isConnected = true; this.label = null; this.text = ""; }
     getAttribute(n) { return n === "aria-label" ? this.label : null; }
-    closest(sel) { for (let p = this; p; p = p.parentElement) { if (sel === "[data-trace-private]") continue; if (sel === "[id]" ? p.id : true) return p; } return null; }
+    closest(sel) { for (let p = this; p; p = p.parentElement) { if (sel === "[data-trace-private]" || sel.startsWith("[role=menu],")) { if (sel === "[data-trace-private]" && p.private) return p; continue; } if (sel === "[id]" ? p.id : true) return p; } return null; }
     contains(x) { for (let p = x; p; p = p.parentElement) if (p === this) return true; return false; }
   }
   class HTMLElement extends Element {}
@@ -232,6 +232,9 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
     addEventListener: (k, f) => { heard.win[k] = f; }, removeEventListener: () => {},
     document: { body, activeElement: body, scrollingElement: body, addEventListener: (k, f) => { heard.doc[k] = f; }, removeEventListener: () => {},
       createTreeWalker: () => ({ nextNode: () => null }) }, NodeFilter: { SHOW_TEXT: 4 } });
+  // a stand-in observer: the test queues the records the page "made"
+  const muts = [];
+  globalThis.MutationObserver = class { observe() {} disconnect() {} takeRecords() { return muts.splice(0); } };
   const B = await import(b.href);
   rmSync(a); rmSync(b);
   const t = T.createTrace(() => ({}), "abc");
@@ -334,7 +337,46 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   e = t.event("cmd", { id: "midi-thing", from: "panel", w: 0 }, Date.now() + 10_000);
   await wait(40);
   check(e.d.did === undefined, "a command with no key or click before it has no word");
+  // Elements added: said when the page added them, not when the trace's own hidden element got them (a press that runs the style census).
+  const priv = new HTMLElement("", body); priv.private = true;
+  heard.win.pointerdown({ target: slot });
+  document.activeElement = slot;
+  muts.push({ type: "childList", target: grid, addedNodes: [new HTMLElement("", grid), new HTMLElement("", grid)], removedNodes: [] });
+  e = t.event("press", { what: "#slot-b", on: "#session-grid" });
+  await wait(40);
+  check(e.d.did === "→ #session-grid +2 elements", `rows a press added: ${e.d.did}`);
+  heard.win.pointerdown({ target: slot });
+  for (let i = 0; i < 208; i++) muts.push({ type: "childList", target: i % 2 ? priv : new HTMLElement("", priv), addedNodes: [new HTMLElement("", priv)], removedNodes: [] });
+  e = t.event("press", { what: "#slot-b", on: "#session-grid" });
+  await wait(40);
+  check(e.d.did === "→ nothing changed", `a press that ran the style census (its hidden elements) changed nothing: ${e.d.did}`);
   stop();
+  // Cascade order for the census's state colors.
+  check(B.specificity("#nav a:hover") === 1001001 && B.specificity(".btn.primary:hover") === 3000 && B.specificity(":where(.a, #b) .c") === 1000 && B.specificity(":is(.a, #b) > li::before") === 1000002
+    && B.specificity(".hover\\:bg-red:hover") === 2000 && B.specificity("button:not(.x, [disabled]):nth-child(2n+1)") === 2001, "specificity: ids, classes and types; :where() nothing, :is() its most specific branch");
+  // The style census's pure parts: shadows as layers, a control's state, font stacks, the census written out and merged.
+  const sh = B.shadowLayers("rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(255, 255, 255) 0px 0px 0px 2px, rgba(0, 0, 0, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.8) 8px 16px 60px 0px inset");
+  check(JSON.stringify(sh) === '{"rings":["#ffffff 2px (ring)"],"rest":["0 4px 6px -1px #0000001a","8px 16px 60px 0 #000000cc inset"]}', `shadow layers: empty ones dropped, a ring apart: ${JSON.stringify(sh)}`);
+  check(B.shadowLayers("8px 16px 60px 0 rgba(0, 0, 0, 0.8)").rest[0] === "8px 16px 60px 0 #000000cc" && !B.shadowLayers("none").rest.length, "a shadow as a rule writes it (color last) reads like a computed one");
+  const ctl = (attrs, disabled = false) => ({ disabled, getAttribute: (k) => attrs[k] ?? null });
+  check(B.stateOf(ctl({})) === "" && B.stateOf(ctl({ "aria-selected": "true" })) === "selected" && B.stateOf(ctl({ "aria-pressed": "false", "aria-expanded": "true" })) === "open"
+    && B.stateOf(ctl({ "aria-checked": "true" }, true)) === "disabled selected" && B.stateOf(ctl({ "data-state": "open", "aria-disabled": "true" })) === "disabled open", "a control's state from ARIA, data-state and disabled");
+  check(B.fontDiff("SF Pro Display, -apple-system, Inter, system-ui, sans-serif", "-apple-system, Inter, Ubuntu, sans-serif") === "the first stack plus SF Pro Display (in front), system-ui minus Ubuntu", `a font stack against the first: ${B.fontDiff("SF Pro Display, -apple-system, Inter, system-ui, sans-serif", "-apple-system, Inter, Ubuntu, sans-serif")}`);
+  check(B.fontDiff("Source Code Pro, Menlo, monospace", "Inter, system-ui, sans-serif") === "Source Code Pro, Menlo, monospace", "a stack with little in common is said whole");
+  const look = (state, shape, fill, n) => ({ state, shape, skin: `${shape} fill ${fill}`, say: `${shape} fill ${fill} text white-100`, n, at: ["button 1,2 3x4"] });
+  const head = "styles on screen, window 100x100";
+  const pageA = { head, groups: [{ name: "fill", rows: [{ key: "surface-1", n: 3, at: ["div 0,0 9x9"] }, { key: "#123456", n: 1, note: " OFF", at: ["span 1,1 2x2"] }] },
+    { name: "parts", what: "by part", rows: [{ key: "Button size=xs", n: 3, at: [], flag: true, looks: [look("", "h34 r6", "surface-2", 2), look("selected", "h34 r6", "white-5", 1)] }] }] };
+  const pageB = { head, groups: [{ name: "fill", rows: [{ key: "surface-1", n: 2, at: ["div 0,0 9x9", "p 5,5 1x1"] }], more: 2 },
+    { name: "parts", what: "by part", rows: [{ key: "Button size=xs", n: 1, at: [], flag: true, looks: [look("", "h32 r6", "surface-2", 1)] }] }] };
+  const one = B.censusLines(pageA);
+  check(one[1] === "fill (2 values)" && one[2] === "  surface-1 ×3: div 0,0 9x9" && one[3] === "  #123456 ×1 OFF: span 1,1 2x2" && one[4] === "parts (1, by part)"
+    && one[5] === "  Button size=xs: h34 r6 fill surface-2 text white-100 ×2 (button 1,2 3x4) ; selected: h34 r6 fill white-5 text white-100 ×1 (button 1,2 3x4)", `a census as lines; a selected look is not a second look: ${one.slice(1).join(" / ")}`);
+  const both = B.censusLines(B.mergeCensus({ a: pageA, b: pageB }));
+  check(both[0] === `${head}; pages: a, b` && both[1] === "fill (4 values)" && both[2] === "  surface-1 ×5 (all): [a] div 0,0 9x9; [b] p 5,5 1x1" && both[3] === "  #123456 ×1 OFF (a): [a] span 1,1 2x2" && both[4] === "  ... 2 more",
+    `pages merged: a value said once, with its pages and a place from each: ${both.slice(0, 5).join(" / ")}`);
+  check(both[6] === "  Button size=xs IN 2 LOOKS (all): h34 r6 fill surface-2 text white-100 ×2 ([a] button 1,2 3x4) | h32 r6 fill surface-2 text white-100 ×1 ([b] button 1,2 3x4) ; selected: h34 r6 fill white-5 text white-100 ×1 ([a] button 1,2 3x4)",
+    `merged, one part in two heights is two looks: ${both[6]}`);
 }
 
 // ---------- More senses: colors, canvas words, timing flags ----------
