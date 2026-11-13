@@ -858,3 +858,118 @@ export function lengthText(ms: number): string {
   const h = Math.floor(min / 60), m = min % 60;
   return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
 }
+
+// ---------- The styles on screen, counted ----------
+
+/** A design system's allowed values, to mark what is off it. Colors as CSS colors; sizes in px. */
+export type StyleRules = { colors?: Record<string, string>; type?: string[]; radii?: number[] };
+
+/**
+ * Every style the screen uses, counted, for a reader checking a design
+ * system without seeing it: text styles ("type 14/500/20 ×38"), text,
+ * fill and line colors, corner radii, shadows, and the heights of each
+ * kind of control. Each value names up to 3 places (#id or role and the
+ * app's own words, with their box). Values that are nearly the same as a
+ * more used one are marked "near": two greys 2 steps apart, 13 px next to
+ * 14 px text, a 7 px corner next to 8 px; that is where a system drifts.
+ * With rules, a value off them says so and names the nearest one. Only on
+ * request (a design check), never in a feedback bundle by default.
+ */
+export function styleLines(rules: StyleRules = {}, root: Element = document.body, cap = 220): string[] {
+  type Seen = { n: number; at: string[] };
+  const groups = { font: new Map<string, Seen>(), type: new Map<string, Seen>(), text: new Map<string, Seen>(), fill: new Map<string, Seen>(), line: new Map<string, Seen>(), radius: new Map<string, Seen>(), shadow: new Map<string, Seen>(), height: new Map<string, Seen>() };
+  const add = (g: Map<string, Seen>, k: string, el: Element, r: DOMRect) => {
+    const s = g.get(k) ?? { n: 0, at: [] };
+    s.n++;
+    if (s.at.length < 3) s.at.push(`${nameOf(el)}${inside(el)} ${box(r)}`);
+    g.set(k, s);
+  };
+  const hex = (c: [number, number, number, number]) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}${c[3] < 0.995 ? Math.round(c[3] * 255).toString(16).padStart(2, "0") : ""}`;
+  const colorOf = (css: string) => { const c = parseColor(css); return c && c[3] >= 0.02 ? hex(c) : null; };
+  const px = (v: string) => Math.round(parseFloat(v) * 10) / 10;
+  const CONTROL = "button,[role=button],[role=tab],[role=radio],[role=checkbox],[role=switch],[role=option],[role=menuitem],input,select,textarea,a[href]";
+  const all = [root, ...root.querySelectorAll("*")];
+  for (const el of all) {
+    if (!(el instanceof HTMLElement || el instanceof SVGElement) || el.closest("[data-trace-private]")) continue;
+    const r = el.getBoundingClientRect();
+    if (!shown(el, r)) continue;
+    const cs = getComputedStyle(el);
+    const own = ownText(el);
+    if (own && el instanceof HTMLElement) {
+      const lh = cs.lineHeight === "normal" ? "normal" : String(px(cs.lineHeight));
+      const ls = parseFloat(cs.letterSpacing) ? ` ${px(cs.letterSpacing)}ls` : "";
+      add(groups.type, `${px(cs.fontSize)}/${cs.fontWeight}/${lh}${ls}`, el, r);
+      add(groups.font, cs.fontFamily.replace(/["']/g, "").replace(/\s*,\s*/g, ", ").slice(0, 90), el, r);
+      const t = colorOf(cs.color);
+      if (t) add(groups.text, t, el, r);
+    }
+    if (el instanceof SVGElement && (el.tagName === "path" || el.tagName === "svg")) {
+      const f = cs.fill && cs.fill !== "none" ? colorOf(cs.fill) : null, s = cs.stroke && cs.stroke !== "none" ? colorOf(cs.stroke) : null;
+      if (el.tagName === "path") { if (f) add(groups.text, `${f} (icon)`, el.closest("svg") ?? el, r); if (s) add(groups.text, `${s} (icon)`, el.closest("svg") ?? el, r); }
+      continue;
+    }
+    const bg = colorOf(cs.backgroundColor);
+    if (bg && r.width >= 4 && r.height >= 4) add(groups.fill, bg, el, r);
+    for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
+      const w = parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`));
+      const c = w > 0 && cs.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" ? colorOf(cs.getPropertyValue(`border-${side.toLowerCase()}-color`)) : null;
+      if (c) { add(groups.line, `${c} ${px(String(w))}px`, el, r); break; }
+    }
+    const rad = cs.borderTopLeftRadius;
+    if (rad && rad !== "0px" && (bg || parseFloat(cs.borderTopWidth) > 0)) add(groups.radius, /%$/.test(rad) || parseFloat(rad) >= Math.min(r.width, r.height) / 2 ? "full" : `${px(rad)}px`, el, r);
+    if (cs.boxShadow && cs.boxShadow !== "none" && !/^(rgba\(0, 0, 0, 0\) 0px 0px 0px 0px(, )?)+$/.test(cs.boxShadow)) add(groups.shadow, cs.boxShadow.replace(/\s+/g, " ").slice(0, 80), el, r);
+    if (el.matches(CONTROL) && r.width >= 4 && r.height >= 4) {
+      const kind = el.getAttribute("role") ?? (el.tagName === "INPUT" ? `input ${(el as HTMLInputElement).type}` : el.tagName.toLowerCase());
+      add(groups.height, `${kind} ${Math.round(r.height)}px`, el, r);
+    }
+  }
+  // what the rules allow, and the nearest allowed value
+  const ruleColors = Object.entries(rules.colors ?? {}).map(([k, v]) => [k, parseColor(v)] as const).filter((x): x is readonly [string, [number, number, number, number]] => !!x[1]);
+  const dist = (a: [number, number, number, number], b: [number, number, number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2], (a[3] - b[3]) * 255);
+  const colorNote = (h: string) => {
+    if (!ruleColors.length) return "";
+    const c = parseColor(h.split(" ")[0])!;
+    let best = ruleColors[0], d = Infinity;
+    for (const x of ruleColors) { const e = dist(c, x[1]); if (e < d) { d = e; best = x; } }
+    if (d <= 2) return ` = ${best[0]}`;
+    // a token at another opacity (a modifier, bg-green-300/20) is the token
+    const solid = ruleColors.find((x) => x[1][3] >= 0.995 && Math.hypot(c[0] - x[1][0], c[1] - x[1][1], c[2] - x[1][2]) <= 3);
+    if (solid && c[3] < 0.995) return ` = ${solid[0]}/${Math.round(c[3] * 100)}`;
+    return ` OFF (nearest ${best[0]}, ${Math.round(d)} away)`;
+  };
+  const typeNote = (k: string) => (!rules.type?.length ? "" : rules.type.includes(k.split(" ")[0].replace(/ \d.*ls$/, "")) ? "" : " OFF");
+  const radiusNote = (k: string) => (!rules.radii?.length || k === "full" ? "" : rules.radii.includes(parseFloat(k)) ? "" : ` OFF (nearest ${rules.radii.reduce((a, b) => (Math.abs(b - parseFloat(k)) < Math.abs(a - parseFloat(k)) ? b : a))}px)`);
+  // near: within a small step of a more used value of the same group
+  const nearOf = (g: string, k: string, list: [string, Seen][]) => {
+    const me = list.find((x) => x[0] === k)!;
+    for (const [o, s] of list) {
+      if (o === k || s.n < me[1].n) continue;
+      if (g === "text" || g === "fill" || g === "line") {
+        const a = parseColor(k.split(" ")[0]), b = parseColor(o.split(" ")[0]);
+        if (a && b && dist(a, b) > 0 && dist(a, b) <= 12 && k.split(" ").slice(1).join(" ") === o.split(" ").slice(1).join(" ")) return ` near ${o.split(" ")[0]}`;
+      } else if (g === "radius" && k !== "full" && o !== "full" && Math.abs(parseFloat(k) - parseFloat(o)) <= 1.5) return ` near ${o}`;
+      else if (g === "type") {
+        const [a, b] = [k.split(/[/ ]/), o.split(/[/ ]/)];
+        if (a[0] !== b[0] && Math.abs(parseFloat(a[0]) - parseFloat(b[0])) <= 1 && a[1] === b[1]) return ` near ${o.split(" ")[0]}`;
+        if (a[0] === b[0] && a[1] === b[1] && a[2] !== b[2]) return ` near ${o.split(" ")[0]} (line height)`;
+      } else if (g === "height") {
+        const [ka, kh] = [k.replace(/ \d+px$/, ""), parseFloat(k.match(/(\d+)px$/)![1])], [oa, oh] = [o.replace(/ \d+px$/, ""), parseFloat(o.match(/(\d+)px$/)![1])];
+        if (ka === oa && kh !== oh && Math.abs(kh - oh) <= 4) return ` near ${oh}px`;
+      }
+    }
+    return "";
+  };
+  const out: string[] = [`styles on screen, window ${innerWidth}x${innerHeight}${rules.colors || rules.type || rules.radii ? ", checked against the design system's values" : ""}`];
+  for (const [g, map] of Object.entries(groups)) {
+    const list = [...map].sort((a, b) => b[1].n - a[1].n);
+    if (!list.length) continue;
+    out.push(`${g} (${list.length} values)`);
+    for (const [k, s] of list) {
+      const note = g === "type" ? typeNote(k) : g === "radius" ? radiusNote(k) : g === "text" || g === "fill" || g === "line" ? colorNote(k) : "";
+      out.push(`  ${k} ×${s.n}${note}${nearOf(g, k, list)}: ${s.at.join("; ")}`);
+      if (out.length >= cap) break;
+    }
+    if (out.length >= cap) break;
+  }
+  return out;
+}
