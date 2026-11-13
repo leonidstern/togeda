@@ -169,12 +169,12 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
     // After every listener has run: only a press that logged nothing else that says what caused it (no cmd, no step).
     setTimeout(() => { if (n === before) t.event("press", { what: name, on: regionOf(what), bare: bare || undefined }, at); }, 0);
   };
-  let roll: { el: Element; on?: string; dy: number; from: number; at: number; timer: number } | null = null;
+  let roll: { el: Element; on?: string; dy: number; from: number; at: number; timer: number; mods?: string } | null = null;
   const flush = () => {
     if (!roll) return;
-    const { el, on, dy, from, at } = roll;
+    const { el, on, dy, from, at, mods } = roll;
     roll = null;
-    t.event("scroll", { on, dy: Math.round(dy), moved: Math.round(Math.abs(el.scrollTop - from)) }, at);
+    t.event("scroll", { on, dy: Math.round(dy), moved: Math.round(Math.abs(el.scrollTop - from)), with: mods }, at);
   };
   const onWheel = (e: WheelEvent) => {
     if (!(e.target instanceof Element) || e.target.closest("canvas") || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
@@ -184,6 +184,8 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
     if (roll && roll.el !== box) { clearTimeout(roll.timer); flush(); }
     if (!roll) roll = { el: box, on: box.id && !/^react-aria|^_r_/.test(box.id) ? `#${box.id}` : regionOf(box) ?? pressName(box), dy: 0, from: box.scrollTop, at: Date.now(), timer: 0 };
     roll.dy += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    const mods = [e.shiftKey && "Shift", e.ctrlKey && "Ctrl", e.altKey && "Alt", e.metaKey && "Meta"].filter(Boolean).join("+");
+    if (mods) roll.mods = mods;
     clearTimeout(roll.timer);
     roll.timer = window.setTimeout(flush, idleMs);
   };
@@ -199,7 +201,7 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
  * check runs and each problem not seen before in this page is one "looks"
  * line (3 a look, 40 a page).
  */
-export function watchLayout(t: Trace, gapMs = 4000): () => void {
+export function watchLayout(t: Trace, gapMs = 4000, read: () => string[] = layoutLines): () => void {
   const seen = new Set<string>();
   let playing = false, timer = 0, last = 0, total = 0;
   const idle = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 0));
@@ -208,7 +210,7 @@ export function watchLayout(t: Trace, gapMs = 4000): () => void {
     if (document.hidden || playing || total >= 40) return;
     last = Date.now();
     let fresh = 0;
-    for (const l of layoutLines()) {
+    for (const l of read()) {
       if (!PROBLEM.test(l)) continue;
       const key = l.replace(/-?\d+/g, "#");
       if (seen.has(key)) continue;
@@ -223,7 +225,7 @@ export function watchLayout(t: Trace, gapMs = 4000): () => void {
   });
   return () => { unsink(); clearTimeout(timer); };
 }
-const PROBLEM = /^(outside|cut-text|overlap|wrapped|no-edge|faint|faded|squeezed|covered) /;
+const PROBLEM = /^(outside|cut-text|overlap|wrapped|no-edge|faint|faded|squeezed|covered|faint-drawn|hidden-drawn) /;
 
 /** Lines that already say what a key or click was (a command, an undo step): another line for the same key or click would repeat it. A play or a toast it caused doesn't. */
 const CAUSES = /^(cmd|step|key|press|undo|redo|field)$/;

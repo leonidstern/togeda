@@ -175,7 +175,8 @@ A voice note can go on its own, without typed words.
   written as text (the boxes of panels and buttons, anything cut off, drawn
   over something else, pushed onto another line, too faint to read or
   covered, from when it first showed, and what the timeline drew: its
-  shapes, colors and numbers). This helps us find the problem without asking
+  shapes, colors and numbers, and any it drew in its background's color or
+  painted over), and what started or stopped playback. This helps us find the problem without asking
   you for steps. Tracks and clips show as ids, not names. No audio, screen
   pictures or typed text go with it.
 - **Include an earlier session**: if the problem came before a reload, a

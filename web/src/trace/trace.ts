@@ -21,8 +21,8 @@
 // - compact(): full lines within 30 s of a flag (or of a time the person
 //   points at) and for the last 5 minutes; repeats merged ("×14"); the rest
 //   as one summary line per 5 minutes; then a size cap. With this tab's
-//   session the bundle's `events` is an overview (last 2 minutes, a line per
-//   quiet minute) and `whole` has every line.
+//   session `whole` has every line and the bundle's `events` only what whole
+//   doesn't say (a line per quiet minute, lines whole had to leave out).
 // - changes(): what a key, press or command did, as words: the page's glance
 //   (trace.glance: a few short values a key can change) before and after it.
 //   The browser side (watchEffects) adds focus, scrolls and what opened, and
@@ -31,8 +31,10 @@
 //   group on /waitlist before anyone reads them.
 
 /** A field of an event kind: its name, and how a line writes it. */
-type Field = { name: string; unit?: string; flag?: boolean };
+type Field = { name: string; unit?: string; flag?: boolean; pre?: string };
 const f = (name: string, unit?: string): Field => ({ name, unit });
+/** A field written after words of its own, unquoted ("by key Space"). */
+const lead = (name: string, pre: string): Field => ({ name, pre });
 const yes = (name: string): Field => ({ name, flag: true });
 
 /** The event dictionary. Fields print in this order; a unit follows the number ("2w"); a yes-field prints its name when true. */
@@ -44,28 +46,28 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   undo: { fields: [f("name"), f("kept", "kept")], means: "Undo ran; kept = values a collaborator changed since, left as they are" },
   redo: { fields: [f("name"), f("kept", "kept")], means: "Redo ran" },
   refused: { fields: [f("track")], means: "an edit was turned away: the track is protected by someone" },
-  toast: { fields: [f("text")], means: "a message the page showed at the bottom" },
+  toast: { fields: [f("text"), lead("by", "by ")], means: "a message the page showed at the bottom; by = what caused it (see \"by\" below)" },
   api: { fields: [f("method"), f("path"), f("status"), f("ms", "ms")], means: "a call to the Togeda api that failed (status 0: no answer) or took over 2 s" },
   sync: { fields: [f("state"), f("why")], means: "the connection that saves edits changed state (saved, connecting, offline, problem)" },
   dropout: { fields: [f("cause"), f("track"), f("n", "x")], means: "the sound dropped out while playing (output, disk, memory or plug-ins)" },
   bridge: { fields: [f("state"), f("version")], means: "the Togeda app (the plug-in host) connected, was lost or changed state" },
   plugin: { fields: [f("track"), f("key"), f("status")], means: "a plug-in's state changed in the Togeda app (failed, stopped, missing, limit, ok)" },
-  view: { fields: [f("what"), f("to")], means: "what's on screen changed: the view (arrange, session), Detail View, a panel" },
-  sheet: { fields: [f("id"), yes("open")], means: "a dialog opened (open) or closed" },
-  play: { fields: [f("to"), f("secs", "s")], means: "playback started (start) or stopped (stop); \"start 4s\": it played 4 s and stopped, with nothing in between" },
+  view: { fields: [f("what"), f("to"), lead("by", "by ")], means: "what's on screen changed: the view (arrange, session), Detail View, a panel; by = what caused it" },
+  sheet: { fields: [f("id"), yes("open"), lead("by", "by ")], means: "a dialog opened (open) or closed; by = what caused it" },
+  play: { fields: [f("to"), f("secs", "s"), lead("by", "by "), lead("until", "stop by ")], means: "playback started (start) or stopped (stop); by = what caused it; \"start 4s by key Space stop by itself\": it played 4 s and stopped, with nothing in between, started by Space and stopped with no key or click (the song's end, a loop, a fault)" },
   voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms"), f("in")], means: "the page froze for this long with no key or click waiting on it; in = the script that ran longest (function file:position from what started it)" },
-  lag: { fields: [f("on"), f("ms", "ms"), f("wait", "ms-wait"), f("run", "ms-run"), f("paint", "ms-paint"), f("in")],
-    means: "a key or click took this long (200 ms or more) to show anything: on = the browser's event and what it was on; wait = before the page's code could start, run = the page's code, paint = drawing the result; in = the script that ran longest" },
+  lag: { fields: [f("on"), f("ms", "ms"), f("wait", "ms-wait"), f("run", "ms-run"), f("block", "ms-block"), f("paint", "ms-paint"), f("in")],
+    means: "a key or click took this long (200 ms or more) to show anything: on = the browser's event and what it was on; wait = before the page's code could start (something else was running), run = the page's handler for it, block = script that ran after the handler before anything showed (a timer, a promise, an animation frame callback; \"from TimerHandler\" in in), paint = the browser drawing the result (style, layout, paint); in = the script that ran longest (of the blocking ones when they took most of it)" },
   stutter: { fields: [f("on"), f("n", "frames"), f("secs", "s"), f("worst", "ms-worst"), f("in")], means: "a drag (pointer held and moved) where this many frames took over 50 ms, so it moved in jerks; in = the script that ran longest" },
   key: { fields: [f("keys"), f("on"), f("did")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was, then what it did (see \"→\" below); keys typed in text fields are never logged" },
   popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut"), f("on"), f("items")],
     means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge; on = what was pressed to open it; items = its rows' names, in order" },
   field: { fields: [f("what"), f("on"), f("did")], means: "they pressed Enter in a text field or left it (a rename, a typed value); never what they typed, only its name, the region and what it changed (see \"→\" below) while they were in it, so a change may have happened before this line's time (arrow keys in a value field change it as they go); no line when it changed nothing" },
   press: { fields: [f("what"), f("on"), yes("bare"), f("did")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in; bare: there was no control where they clicked (a bar, a gap, or something drawn over a control), what = the element hit; a click on a canvas that ran no command says where (\"#canvas at 812,140\", window px); then what it did (see \"→\" below)" },
-  scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll)" },
-  looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge)" },
+  scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px"), lead("with", "with ")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll); with = keys held (Shift, Ctrl, Alt, Meta)" },
+  looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge, faint, faded, squeezed, covered, faint-drawn, hidden-drawn)" },
 };
 
 export type Data = Record<string, string | number | boolean | null | undefined>;
@@ -74,6 +76,8 @@ export type Ev = { t: number; k: string; d: Data };
 export type Flag = "noop" | "quick-undo" | "retry" | "off" | "error" | "refused" | "dropout" | "layout" | "lag" | "again";
 
 const RING = 200;
+/** Lines that say what the person did (a key, a click, a command, an undo step): what causes a play, view, sheet or toast. */
+const CAUSE_KINDS = /^(cmd|step|key|press|undo|redo|field)$/;
 const QUICK_UNDO_MS = 5000;
 const RETRY_MS = 10_000;
 const AROUND_MS = 30_000;
@@ -99,6 +103,7 @@ export function body(e: Ev, redact: (s: string) => string = (s) => s): string {
     const v = e.d[fd.name];
     if (v === undefined || v === null || v === false) continue;
     if (fd.flag) { if (v) out.push(fd.name); continue; }
+    if (fd.pre) { out.push(`${fd.pre}${redact(String(v))}`); continue; }
     out.push(typeof v === "number" ? `${Math.round(v * 100) / 100}${fd.unit ?? ""}` : word(redact(String(v))));
   }
   return out.join(" ");
@@ -176,18 +181,32 @@ export function flagsOf(evs: Ev[]): Flag[][] {
  */
 export function squeeze(evs: Ev[], rows: Map<string, string> = new Map()): Ev[] {
   const looks = new Set<string>();
+  // What caused a play, view, sheet or toast line: the nearest key, click or command just before it (or in the same
+  // moment after it: a key line is written once the key is handled), else "itself" (round 10: a stop with no cause
+  // read as "stopped by itself" only when the reader guessed it).
+  const causeOf = (i: number, within: number): string => {
+    const at = evs[i].t;
+    let best: Ev | null = null;
+    for (let j = i + 1; j < evs.length && evs[j].t <= at + 50; j++) if (CAUSE_KINDS.test(evs[j].k)) { best = evs[j]; break; }
+    for (let j = i - 1; !best && j >= 0 && evs[j].t >= at - within; j--) if (CAUSE_KINDS.test(evs[j].k)) best = evs[j];
+    if (!best) return "itself";
+    const d = best.d;
+    return best.k === "key" ? `key ${d.keys}` : best.k === "cmd" ? `cmd ${d.id}` : best.k === "press" ? `press ${d.what}`
+      : best.k === "step" ? `step ${d.name}` : best.k === "field" ? `field ${d.what}` : best.k;
+  };
+  const caused = (e: Ev, i: number): Ev => (/^(play|view|sheet|toast)$/.test(e.k) && e.d.by === undefined ? { ...e, d: { ...e.d, by: causeOf(i, e.k === "toast" ? 3000 : 1500) } } : e);
   // a pop-up's rows seen twice or more go in the rows table once (m1, m2…), the lines name them
   const uses = new Map<string, number>();
   for (const e of evs) if (e.k === "popup" && typeof e.d.items === "string" && e.d.items) uses.set(e.d.items, (uses.get(e.d.items) ?? 0) + 1);
   const out: Ev[] = [];
   let said = { t: 0, did: "" }; // the last key, press, cmd or step line's "→ …"
   for (let i = 0; i < evs.length; i++) {
-    const e = evs[i], next = evs[i + 1];
+    const e = caused(evs[i], i), next = evs[i + 1];
     if (/^(key|press|cmd|step)$/.test(e.k)) said = { t: e.t, did: String(e.d.did ?? "") };
     if (e.k === "view" && e.t - said.t <= 1000 && said.did.includes(`${e.d.what} `) && said.did.includes(`→${e.d.to}`)) continue;
     if (e.k === "view" && e.d.what === "menu" && e.d.to === "open" && next?.k === "popup" && next.t - e.t <= 1000) continue;
     if (e.k === "play" && e.d.to === "start" && next?.k === "play" && next.d.to === "stop" && next.t - e.t <= 60_000) {
-      out.push({ ...e, d: { ...e.d, secs: Math.max(1, Math.round((next.t - e.t) / 1000)) } });
+      out.push({ ...e, d: { ...e.d, secs: Math.max(1, Math.round((next.t - e.t) / 1000)), until: causeOf(i + 1, 1500) } });
       i++;
       continue;
     }
@@ -396,8 +415,9 @@ export type Bundle = {
   session?: { from: number; to: number; events: number; lines: string[] };
   /**
    * Every line of this tab's session, when `events` sums some of it up
-   * (research option 3, "overview first"): a reader takes `events` first and
-   * looks a stretch up here only when a summed-up line hides what it needs.
+   * (research option 3, "overview first"). Then `events` keeps only what this
+   * doesn't say (a line per quiet minute, lines left out here), so nothing
+   * is sent twice: flags first, the summed-up minutes, then every line.
    */
   whole?: string[];
   /** A pop-up's rows that showed more than once, written once: a popup line says "rows m1". */
@@ -501,7 +521,13 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
       };
       if (before.length) {
         const whole = compact(evs, { now, cap: o.session?.events.length ? SESSION_LIMIT * 2 / 5 : SESSION_LIMIT, last: Infinity, redact });
-        if (whole.length !== b.events.length || whole.some((x, i) => x !== b.events[i])) b.whole = whole;
+        if (whole.length !== b.events.length || whole.some((x, i) => x !== b.events[i])) {
+          b.whole = whole;
+          // Said once (round 9: 94 to 98% of the overview was also in whole): the overview keeps only what whole
+          // doesn't say, the summed-up minutes and anything whole had to leave out; flags stay on top.
+          const has = new Set(whole);
+          b.events = b.events.filter((x) => !has.has(x));
+        }
       }
       if (o.session && o.session.events.length) {
         b.session = { from: o.session.from, to: o.session.to, events: o.session.events.length,
@@ -524,6 +550,7 @@ export function dictionary(): string {
     + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s; also on the edit when the Undo names it), !retry (the same command 3 times in 10 s),"
     + " !off (pressed while greyed out), !error, !refused, !dropout, !layout (a layout problem showed), !lag (a key or click took 0.5 s or more to show anything, a drag stuttered, or the page froze 1 s),"
     + " !again (the same press or key did nothing 3 or more times in a row). A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
+    + " \"by key Space\", \"by cmd x\", \"by press y\" on a play, view, sheet or toast line: the key, click or command just before it that caused it; \"by itself\": none came in the 1.5 s before (3 s for a toast), so the page did it on its own (the song or a loop ended, something finished loading, a collaborator, a fault)."
     + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch. A popup line ending \"rows m1\": its rows are under m1 in rows (a menu that opened more than once)."
     + "\n\"→ …\" as the last word of a key, press, cmd or step line: what changed in the 0.3 s after it, parts split by \"; \":"
     + " \"name a→b\" (a value of the page's own state: the selected track, clips, slot or range, the insert line, the playhead, the view, a scroll position, the open panel;"
@@ -536,7 +563,9 @@ export function dictionary(): string {
     + "\nlayout: the window as text when Send Feedback was pressed, in px from its top left: \"window WxH\", then what looks wrong"
     + " (outside: past the window's edge; cut-text: words clipped; overlap: two texts over each other; wrapped: a row's items dropped to another line;"
     + " no-edge: a filled button the color of what's behind it; faint: words or an icon too close to the color behind them, with the contrast (1:1 is invisible, 4.5:1 is what text should have) and both colors;"
-    + " faded: a control drawn see-through though it isn't turned off; squeezed: a list meant to scroll given almost no height; covered: something solid over a control's middle, so it can't be seen or pressed),"
+    + " faded: a control drawn see-through though it isn't turned off; squeezed: a list meant to scroll given almost no height; covered: something solid over a control's middle, so it can't be seen or pressed;"
+    + " faint-drawn: a thin shape or words a canvas drew in nearly the color under them, with the contrast and the color under;"
+    + " hidden-drawn: a thin shape or words a canvas drew and then covered with a solid fill; both only when every shape of that kind and color is unseen),"
     + " then each region as \"#id x,y wxh\"."
     + " Then what each canvas on screen drew in a frame shortly before (a canvas's insides aren't elements): \"canvas #id x,y wxh, N s before: N shapes\","
     + " its shapes grouped as \"fill|line kind color ×count in x,y wxh, rows y 166-226 230-290\" (the box they cover together, window px, and the bands of height they're in, so a row with none shows as a gap;"

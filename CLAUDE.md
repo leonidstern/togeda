@@ -635,7 +635,15 @@ follow, add one line here in the same PR.
   in drags, `slow` with its script; !lag) and the draw sense (what each canvas drew in a
   sampled frame: shapes by kind, color and box, words by row; Canvas 2D by itself, the
   timeline's CanvasKit through `traceCanvasKit`; words other than numbers hidden unless
-  names are ticked). Still no pixels.
+  names are ticked). Still no pixels. Fable's recs (Leo 2026-11-13, "lets try and test recs", options 1, 3, 4, 7 of the
+  Fable 5.2 review): `faint-drawn` / `hidden-drawn` layout problems for canvas words and
+  one to three thin shapes in their background's color, and for words or shapes covered by
+  a solid fill drawn after them (a grid, many thin lines or anything half see-through is
+  subtle on purpose and left alone); a lag's time after the handlers splits into `block`
+  (script still running: a timer, a promise) and paint, with every handler of the click
+  counted as run; with `whole`, `events` keeps only what whole doesn't say; play, view,
+  sheet and toast lines say `by key Space` / `by press …` / `by itself`, and the glance's
+  playhead reads "moving" while playing.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

@@ -14,19 +14,19 @@
 //   watched by itself; a CanvasKit app hands its CanvasKit over once
 //   (watchCanvasKit). drawLines() writes it as text for the layout.
 
-import { drawnWord, hexOf, parseColor, type Trace } from "./trace";
+import { contrast, drawnWord, hexOf, over, parseColor, type Trace } from "./trace";
 import { nameOf, pressName, regionOf } from "./browser";
 
 // ---------- Timing ----------
 
-type Script = { invoker?: string; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number; duration: number };
+type Script = { invoker?: string; sourceURL?: string; sourceFunctionName?: string; sourceCharPosition?: number; duration: number; startTime?: number };
 type FrameEntry = PerformanceEntry & { blockingDuration?: number; scripts?: Script[] };
 type EventEntry = PerformanceEntry & { interactionId?: number; processingStart: number; processingEnd: number; target?: Node | null };
 
 /** The script that ran longest in some long frames: "fill canvas.ts:1234 from FrameRequestCallback". */
-function topScript(list: FrameEntry[]): string | undefined {
+function topScript(list: FrameEntry[], only?: (s: Script) => boolean): string | undefined {
   let best: Script | undefined;
-  for (const f of list) for (const s of f.scripts ?? []) if (!best || s.duration > best.duration) best = s;
+  for (const f of list) for (const s of f.scripts ?? []) if ((!only || only(s)) && (!best || s.duration > best.duration)) best = s;
   if (!best) return undefined;
   const file = (best.sourceURL ?? "").split(/[?#]/)[0].split("/").pop()?.replace(/-[\w-]{6,}(?=\.\w+$)/, "") ?? "";
   const invoker = (best.invoker ?? "").replace(/#[\w-]{12,}/g, "#…").slice(0, 60);
@@ -67,31 +67,47 @@ export function watchTiming(t: Trace, minMs = 200): () => void {
   }
 
   if (types.includes("event")) {
-    const pending = new Map<number, EventEntry>(); // per interaction: its longest event (keydown and keyup, pointerdown and click share one)
+    const pending = new Map<number, EventEntry[]>(); // per interaction, its events (keydown and keyup, pointerdown, pointerup and click share one)
     let timer = 0;
     const tell = () => {
       timer = 0;
-      for (const e of pending.values()) {
-        waits.push({ from: e.startTime, to: e.startTime + e.duration });
+      for (const all of pending.values()) {
+        // the longest names it; the page's code is every handler's time together (round 10: a slow click handler
+        // read as paint after the quick pointerdown's)
+        const e = all.reduce((a, b) => (b.duration > a.duration ? b : a));
+        const from = Math.min(...all.map((x) => x.startTime)), end = Math.max(...all.map((x) => x.startTime + x.duration));
+        const ran = all.reduce((s, x) => s + Math.max(0, x.processingEnd - x.processingStart), 0), lastEnd = Math.max(...all.map((x) => x.processingEnd));
+        waits.push({ from, to: end });
         if (waits.length > 30) waits.shift();
         const el = e.target instanceof Element ? e.target.closest("[id],button,[role]") ?? e.target : null;
         const what = el ? pressName(el) : "";
+        // After the page's handler, the browser counts everything as "paint" (round 10: a 780 ms timer after a
+        // click read as "the screen redraw"). The long frames say which part of that was script still running
+        // (a timer, a promise, an animation frame callback) and which was drawing.
+        const list = during(from, end);
+        const later = (x: Script) => (x.startTime ?? 0) >= lastEnd - 1 && (x.startTime ?? 0) < end;
+        let block = 0;
+        for (const f of list) for (const x of f.scripts ?? []) if (later(x)) block += Math.min(x.duration, end - (x.startTime ?? 0));
+        const wait = Math.max(0, Math.round(Math.min(...all.map((x) => x.processingStart)) - from)), run = Math.round(ran);
+        const after = Math.max(0, Math.round(end - from) - wait - run);
+        block = Math.min(after, Math.round(block));
         t.event("lag", {
-          on: `${e.name}${what ? ` ${what}` : ""}`, ms: Math.round(e.duration),
-          wait: Math.round(e.processingStart - e.startTime), run: Math.round(e.processingEnd - e.processingStart),
-          paint: Math.max(0, Math.round(e.startTime + e.duration - e.processingEnd)),
-          in: topScript(during(e.startTime, e.startTime + e.duration)),
-        }, at(e.startTime));
+          on: `${e.name}${what ? ` ${what}` : ""}`, ms: Math.round(end - from),
+          wait, run, block: block || undefined, paint: after - block,
+          // the script that held it: of those after the handlers when they took most of it, else of all
+          in: block * 2 >= after && block ? topScript(list, later) : topScript(list),
+        }, at(from));
       }
       pending.clear();
     };
     const po = new PerformanceObserver((list) => {
       for (const e of list.getEntries() as EventEntry[]) {
         if (!e.interactionId || e.duration < minMs) continue;
-        const had = pending.get(e.interactionId);
-        if (!had || e.duration > had.duration) pending.set(e.interactionId, e);
+        const had = pending.get(e.interactionId) ?? [];
+        had.push(e);
+        pending.set(e.interactionId, had);
       }
-      if (pending.size && !timer) timer = window.setTimeout(tell, 100);
+      if (pending.size && !timer) timer = window.setTimeout(tell, 300); // the long frames come in a moment after
     });
     po.observe({ type: "event", durationThreshold: Math.max(16, minMs - 16), buffered: false } as PerformanceObserverInit);
     stops.push(() => { po.disconnect(); clearTimeout(timer); });
@@ -123,15 +139,53 @@ export function watchTiming(t: Trace, minMs = 200): () => void {
 // ---------- The draw sense ----------
 
 /** One sampled frame of one canvas: shapes grouped by kind, fill or line, and color, each with how many and the box they cover; the words it wrote and where. */
-type Group = { n: number; box: [number, number, number, number] | null; ys: [number, number][] };
-type Drawn = { at: number; n: number; groups: Map<string, Group>; words: { x: number; y: number; w: string }[] };
+type Box = [number, number, number, number];
+type Rgba = [number, number, number, number]; // 0-255, alpha 0-1
+type Group = { n: number; box: Box | null; ys: [number, number][] };
+/**
+ * A shape that isn't a solid fill (a line, a thin bar, words, a path, a
+ * waveform's mesh), whether a solid fill drawn after it covers it wholly, and
+ * for thin ones and words the solid fill it was drawn on.
+ */
+type Thin = { key: string; b: Box; c: Rgba | null; under?: Rgba; hid?: boolean; thin: boolean };
+type Drawn = { at: number; n: number; groups: Map<string, Group>; words: { x: number; y: number; w: string }[]; fills: { b: Box; c: Rgba }[]; thin: Thin[] };
 const drawn = new WeakMap<object, Drawn>(); // per canvas element (or a CanvasKit surface's element)
 const canvases = new Set<WeakRef<HTMLCanvasElement>>();
 const remember = (el: HTMLCanvasElement, d: Drawn) => {
   if (!drawn.has(el)) canvases.add(new WeakRef(el));
   drawn.set(el, d);
 };
-const fresh = (): Drawn => ({ at: Date.now(), n: 0, groups: new Map(), words: [] });
+const fresh = (): Drawn => ({ at: Date.now(), n: 0, groups: new Map(), words: [], fills: [], thin: [] });
+/**
+ * Whether what's drawn can be seen (round 10: a playhead drawn in its
+ * background's color was a guess for a reader without eyes). Solid fills
+ * over 3 px are what later shapes sit on (the last 64 kept); a thin shape or
+ * words keep the newest solid fill under their middle, and a solid fill drawn
+ * later over the whole of them hides them. drawLines says which ones a person
+ * can't see. See-through on purpose (alpha under 0.3: grid lines, shadows) is
+ * left alone.
+ */
+const seen = (d: Drawn, key: string, b: Box | null, c: Rgba | null, how: "solid" | "line" | "text" | "shape") => {
+  if (!b) return;
+  const w = b[2] - b[0], h = b[3] - b[1];
+  if (how === "solid" && w > 3 && h > 3) {
+    if (!c || c[3] < 0.95) return;
+    for (const x of d.thin) if (!x.hid && x.b[0] >= b[0] - 0.5 && x.b[2] <= b[2] + 0.5 && x.b[1] >= b[1] - 0.5 && x.b[3] <= b[3] + 0.5) x.hid = true;
+    d.fills.push({ b, c });
+    if (d.fills.length > 64) d.fills.shift();
+    return;
+  }
+  if ((c && c[3] < 0.3) || d.thin.length >= 1500) return;
+  // faint is asked only of thin shapes and words (a waveform or a path is only checked for being covered)
+  const thin = !!c && (how === "text" || (how !== "shape" && Math.min(w, h) <= 3));
+  let under: Rgba | undefined;
+  if (thin) {
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    for (let i = d.fills.length - 1; i >= 0 && !under; i--) { const f = d.fills[i].b; if (cx >= f[0] && cx <= f[2] && cy >= f[1] && cy <= f[3]) under = d.fills[i].c; }
+  }
+  d.thin.push({ key, b, c, under, thin });
+};
+const rgbaOf = (s: unknown): Rgba | null => (typeof s === "string" ? parseColor(s) ?? hexToRgb(s) : null);
 const grow = (d: Drawn, key: string, b: [number, number, number, number] | null) => {
   d.n++;
   let g = d.groups.get(key);
@@ -197,8 +251,9 @@ export function watchCanvas2D(every = 3000): () => void {
       return orig.apply(this, a);
     };
   };
-  wrap("fillRect", (c, a) => { const d = rec(c); if (d) grow(d, `fill rect ${style(c.fillStyle)}`, boxIn(c, +a[0]!, +a[1]!, +a[2]!, +a[3]!)); });
-  wrap("strokeRect", (c, a) => { const d = rec(c); if (d) grow(d, `line rect ${style(c.strokeStyle)}`, boxIn(c, +a[0]!, +a[1]!, +a[2]!, +a[3]!)); });
+  const alpha = (c: CanvasRenderingContext2D, x: Rgba | null): Rgba | null => (x ? [x[0], x[1], x[2], x[3] * c.globalAlpha] : null);
+  wrap("fillRect", (c, a) => { const d = rec(c); if (!d) return; const k = `fill rect ${style(c.fillStyle)}`, b = boxIn(c, +a[0]!, +a[1]!, +a[2]!, +a[3]!); grow(d, k, b); seen(d, k, b, alpha(c, rgbaOf(c.fillStyle)), "solid"); });
+  wrap("strokeRect", (c, a) => { const d = rec(c); if (!d) return; const k = `line rect ${style(c.strokeStyle)}`, b = boxIn(c, +a[0]!, +a[1]!, +a[2]!, +a[3]!); grow(d, k, b); seen(d, k, b, alpha(c, rgbaOf(c.strokeStyle)), "line"); });
   wrap("fill", (c) => { const d = rec(c); if (d) grow(d, `fill path ${style(c.fillStyle)}`, null); });
   wrap("stroke", (c) => { const d = rec(c); if (d) grow(d, `line path ${style(c.strokeStyle)}`, null); });
   wrap("drawImage", (c, a) => {
@@ -216,9 +271,13 @@ export function watchCanvas2D(every = 3000): () => void {
     textOf.set(c.canvas, list);
     const d = rec(c);
     if (!d) return;
-    const b = boxIn(c, +a[1]!, +a[2]!, 0, 0);
-    grow(d, `${stroke ? "line" : "fill"} text ${style(stroke ? c.strokeStyle : c.fillStyle)}`, null);
+    const b = boxIn(c, +a[1]!, +a[2]!, 0, 0), k = `${stroke ? "line" : "fill"} text ${style(stroke ? c.strokeStyle : c.fillStyle)}`;
+    grow(d, k, null);
     word(d, s, b[0], b[1]);
+    // the middle of the words, from where the baseline is
+    const em = (parseFloat(c.font.replace(/^.*?(\d+(\.\d+)?)px.*$/, "$1")) || 10) * ((c.canvas as HTMLCanvasElement).getBoundingClientRect().height / ((c.canvas as HTMLCanvasElement).height || 1));
+    const mid = c.textBaseline === "middle" ? b[1] : /top|hanging/.test(c.textBaseline) ? b[1] + em / 2 : b[1] - em * 0.35;
+    seen(d, k, [b[0] + 1, mid - 1, b[0] + 2, mid + 1], alpha(c, rgbaOf(stroke ? c.strokeStyle : c.fillStyle)), "text");
   };
   wrap("fillText", text(false));
   wrap("strokeText", text(true));
@@ -286,6 +345,11 @@ export function watchCanvasKit(ck: any, every = 3000): () => void {
     if (cur && (!cur.el || elOf.get(this) === cur.el)) { if (cur.el && cur.d.n) remember(cur.el, cur.d); cur = null; }
     return o.call(this, ...a);
   });
+  // clear(color): the whole canvas, the fill everything else sits on
+  patch(C, "clear", (o) => function (this: any, ...a: any[]) {
+    if (cur?.el) try { const c = a[0], r = cur.el.getBoundingClientRect(); if (c && c[3] > 0.95) seen(cur.d, "clear", [r.left, r.top, r.right, r.bottom], [c[0] * 255, c[1] * 255, c[2] * 255, c[3]], "solid"); } catch { /* never break drawing */ }
+    return o.apply(this, a);
+  });
   /** A box in the canvas's own units, through its matrix, in window px. */
   const place = (canvas: any, l: number, t: number, r: number, b: number): [number, number, number, number] | null => {
     const el = cur?.el;
@@ -297,20 +361,22 @@ export function watchCanvasKit(ck: any, every = 3000): () => void {
     return [er.left + Math.min(...pts.map((p) => p[0])) * sx, er.top + Math.min(...pts.map((p) => p[1])) * sy, er.left + Math.max(...pts.map((p) => p[0])) * sx, er.top + Math.max(...pts.map((p) => p[1])) * sy];
   };
   const color = (paint: any) => { try { const c = paint?.getColor?.(); if (!c) return "?"; return paint.getShader?.() ? "shader" : hexOf(c, 1); } catch { return "?"; } };
+  const rgba = (paint: any): Rgba | null => { try { const c = paint?.getColor?.(); return !c || paint.getShader?.() ? null : [c[0] * 255, c[1] * 255, c[2] * 255, c[3]]; } catch { return null; } };
   const kind = (paint: any) => (paint?.__line ? "line" : "fill");
-  const shape = (name: string, what: string, boxOf: (a: any[]) => [number, number, number, number] | null, paintAt: (a: any[]) => any) =>
+  const shape = (name: string, what: string, boxOf: (a: any[]) => [number, number, number, number] | null, paintAt: (a: any[]) => any, solid = false) =>
     patch(C, name, (o) => function (this: any, ...a: any[]) {
       // a busy frame: past 2000 shapes only counted, so a sampled frame stays cheap
       if (cur && cur.d.n >= 2000) cur.d.n++;
       else if (cur) try {
-        const p = paintAt(a), b = boxOf(a);
-        grow(cur.d, `${kind(p)} ${what} ${color(p)}`, b ? place(this, ...b) : null);
+        const p = paintAt(a), b = boxOf(a), k = `${kind(p)} ${what} ${color(p)}`, at = b ? place(this, ...b) : null;
+        grow(cur.d, k, at);
+        if (what !== "points") seen(cur.d, k, at, rgba(p), kind(p) === "line" || what === "line" ? "line" : solid ? "solid" : what === "mesh" || what === "path" ? "shape" : "line");
       } catch { /* never break drawing */ }
       return o.apply(this, a);
     });
   const r4 = (r: ArrayLike<number>): [number, number, number, number] => [r[0], r[1], r[2], r[3]];
-  shape("drawRect", "rect", (a) => r4(a[0]), (a) => a[1]);
-  shape("drawRRect", "rounded rect", (a) => r4(a[0]), (a) => a[1]);
+  shape("drawRect", "rect", (a) => r4(a[0]), (a) => a[1], true);
+  shape("drawRRect", "rounded rect", (a) => r4(a[0]), (a) => a[1], true);
   shape("drawDRRect", "ring", (a) => r4(a[0]), (a) => a[2]);
   shape("drawOval", "oval", (a) => r4(a[0]), (a) => a[1]);
   shape("drawCircle", "circle", (a) => [a[0] - a[2], a[1] - a[2], a[0] + a[2], a[1] + a[2]], (a) => a[3]);
@@ -324,7 +390,7 @@ export function watchCanvasKit(ck: any, every = 3000): () => void {
     patch(C, name, (o) => function (this: any, ...a: any[]) {
       if (cur) try {
         const b = dst(a), w = imageText.get(a[0]), p = b ? place(this, ...b) : null;
-        if (w !== undefined) { grow(cur.d, `text ${w.color}`, p); if (p) word(cur.d, w.w, p[0], p[3]); }
+        if (w !== undefined) { grow(cur.d, `text ${w.color}`, p); if (p) word(cur.d, w.w, p[0], p[3]); seen(cur.d, `text ${w.color}`, p, hexToRgb(w.color), "text"); }
         else grow(cur.d, "image", p);
       } catch { /* never break drawing */ }
       return o.apply(this, a);
@@ -342,6 +408,50 @@ export function watchCanvasKit(ck: any, every = 3000): () => void {
 }
 
 const px = (n: number) => Math.round(n);
+const FAINT_DRAWN = 1.5;
+/**
+ * Drawn shapes a person can't see, as layout problems (round 10, Fable's
+ * option 1): "faint-drawn #timeline: fill rect #1c1c1e 715,146 1x386 on
+ * #1c1c1e, contrast 1.0:1" (words, or one to three thin shapes, in nearly
+ * the color they sit on: a long run of them is a grid, subtle on purpose;
+ * so is anything half see-through), "hidden-drawn #timeline: fill mesh
+ * #1c1c1e ×4 at 40,90 120x50, covered by a solid fill drawn after it". Only
+ * when every shape of that kind and color is unseen: grid lines that vanish
+ * under clips but show between them are drawn as meant. At most 4 a canvas.
+ */
+function unseen(d: Drawn, on: string, r: DOMRect): string[] {
+  const by = new Map<string, Thin[]>();
+  for (const x of d.thin) {
+    if (x.b[2] < r.left || x.b[0] > r.right || x.b[3] < r.top || x.b[1] > r.bottom) continue; // not on screen
+    const list = by.get(x.key) ?? [];
+    list.push(x);
+    by.set(x.key, list);
+  }
+  const out: string[] = [];
+  const where = (x: Thin) => {
+    const l = Math.max(x.b[0], r.left), t = Math.max(x.b[1], r.top), rr = Math.min(x.b[2], r.right), bb = Math.min(x.b[3], r.bottom);
+    return `${px(l)},${px(t)} ${Math.max(1, px(rr - l))}x${Math.max(1, px(bb - t))}`;
+  };
+  const more = (n: number) => (n > 1 ? ` (and ${n - 1} more like it)` : "");
+  for (const [key, list] of by) {
+    if (out.length >= 4) break;
+    // thin shapes: only when all of them are covered (a grid under clips); words and shapes (a waveform): any that are
+    const hid = list.filter((x) => x.hid);
+    if (hid.length && (hid.length === list.length || hid.some((x) => !x.thin || key.includes("text")))) {
+      const shown = hid.filter((x) => !x.thin || key.includes("text"));
+      const x = (hid.length === list.length ? hid : shown)[0], n = hid.length === list.length ? hid.length : shown.length;
+      out.push(`hidden-drawn ${on}: ${key} ${where(x)}, covered by a solid fill drawn after it${n === list.length ? more(n) : ` (${n} of the ${list.length} like it)`}`);
+      continue;
+    }
+    const ratio = (x: Thin) => (x.thin && x.c && x.under ? contrast(over(x.c, x.under), x.under) : Infinity);
+    const words = key.includes(" text ") || key.startsWith("text ");
+    if (!words && (list.length > 3 || list.some((x) => (x.c?.[3] ?? 1) < 0.5))) continue;
+    if (!list.every((x) => x.hid || ratio(x) < FAINT_DRAWN)) continue;
+    const x = list.find((y) => !y.hid)!;
+    out.push(`faint-drawn ${on}: ${key} ${where(x)} on ${hexOf([...x.under!.slice(0, 3), 255])}, contrast ${ratio(x).toFixed(1)}:1${more(list.length)}`);
+  }
+  return out;
+}
 /**
  * What the canvases on screen drew in their last sampled frame, as lines
  * for the layout: "canvas #timeline 0,52 1440x700, 3 s before: 1204 shapes",
@@ -360,6 +470,7 @@ export function drawLines(maxGroups = 30, maxRows = 14): string[] {
     if (!d || !el.isConnected || r.width < 8 || r.height < 8) continue;
     const ago = Math.round((Date.now() - d.at) / 1000);
     if (ago > 120) continue;
+    out.push(...unseen(d, nameOf(el), r));
     out.push(`canvas ${nameOf(el)}${el.id ? "" : regionOf(el) ? ` in ${regionOf(el)}` : ""} ${px(r.left)},${px(r.top)} ${px(r.width)}x${px(r.height)}, ${ago} s before: ${d.n} shapes`);
     // what shows: boxes cut to the canvas, shapes and words wholly outside it left out
     const cut = (b: [number, number, number, number]) => { const l = Math.max(b[0], r.left), t = Math.max(b[1], r.top), rr = Math.min(b[2], r.right), bb = Math.min(b[3], r.bottom); return rr >= l && bb >= t ? [l, t, rr, bb] : null; };

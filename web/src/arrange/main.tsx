@@ -2065,7 +2065,8 @@ trace.state(() => {
   };
 });
 // What a key, press or command can change, read before and after each one (the trace's watchEffects):
-// a few short values, ids and bars only, nothing that walks the project. The playhead only while stopped.
+// a few short values, ids and bars only, nothing that walks the project. The playhead only while stopped
+// ("moving" while playing: round 10's "→none" read as a fault).
 trace.glance(() => {
   const r = st.range, some = (ids: readonly string[]) => (ids.length ? `${ids.slice(0, 3).join(",")}${ids.length > 3 ? ` +${ids.length - 3}` : ""}` : null);
   return {
@@ -2077,7 +2078,7 @@ trace.glance(() => {
     insert: mark ? `${model.barsText(mark.tick)} on ${mark.row}` : null,
     slot: st.slot ? `${st.slot.track}/${st.slot.scene}` : null, sessionClips: some(st.sessionSel),
     points: st.autoSel ? st.autoSel.ids.length : null, devices: some(st.fxSel),
-    playing: engine.playing(), playhead: engine.playing() ? null : model.barsText(playheadTick()),
+    playing: engine.playing(), playhead: engine.playing() ? "moving" : model.barsText(playheadTick()),
     loop: st.loop.on ? `${model.barsText(st.loop.s)}-${model.barsText(st.loop.e)}` : null,
     scroll: `${model.barsText(st.scrollTick)} ${Math.round(st.scrollY)}px`, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
     solo: st.solo.size || null, armed: st.armed, automation: st.autoShow ? "shown" : null,

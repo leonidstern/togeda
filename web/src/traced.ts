@@ -22,9 +22,10 @@ if (typeof window !== "undefined") {
   watchCanvas2D();
   watchKeys(trace);
   watchPresses(trace);
-  watchLayout(trace);
+  const screen = () => [...layoutLines(), ...drawLines()];
+  watchLayout(trace, 4000, screen);
   watchEffects(trace);
-  trace.layout(() => [...layoutLines(), ...drawLines()]);
+  trace.layout(screen);
   if (document.body) watchPopups(trace);
   else addEventListener("DOMContentLoaded", () => watchPopups(trace), { once: true });
 }

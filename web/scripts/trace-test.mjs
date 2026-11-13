@@ -141,7 +141,9 @@ check(Object.keys(T.KINDS).every((k) => T.dictionary().includes(`${k} `)), "the 
   for (let i = 0; i < 400; i++) tab.event("cmd", { id: "zoom-out", from: "key", w: 0, view: true }, t0 + 60_000 + i * 1000);
   const ring = tab.bundle({ now: t0 + 470_000 }), whole = tab.bundle({ now: t0 + 470_000, tab: evs });
   check(!ring.events.some((l) => l.includes("Move Clip")), "the last 200 alone lost the early undo");
-  check(whole.events[0].startsWith("13:00:00 open p1") && whole.events.some((l) => l.includes('undo "Move Clip" !quick-undo')), `with this tab's session the lines start at open and keep the undo: ${whole.events.slice(0, 3).join(" | ")}`);
+  check(whole.flags.some((l) => l.includes('undo "Move Clip" !quick-undo')) && whole.whole?.some((l) => l.includes('undo "Move Clip" !quick-undo')), `with this tab's session the flags and whole keep the early undo`);
+  // said once (Fable rec 4): the overview keeps only what whole doesn't say
+  check(whole.events.length > 0 && whole.events.every((l) => !whole.whole.includes(l)) && whole.events.filter((l) => !/^\d\d:\d\d:\d\d-/.test(l)).length <= 1, `the overview says only the summed-up minutes: ${whole.events.slice(-2).join(" | ")}`);
   check(whole.events.filter((l) => l.includes("zoom-out")).length < 60, "and the rest still sums up");
   check(whole.whole?.[0].startsWith("13:00:00 open p1") && whole.whole.some((l) => l.includes("zoom-out key 0w view ×")), `whole has every line, repeats merged: ${whole.whole?.length} lines`);
   check(ring.whole === undefined, "the last 200 alone has no whole");
@@ -152,8 +154,16 @@ check(Object.keys(T.KINDS).every((k) => T.dictionary().includes(`${k} `)), "the 
     ev(6, "play", { to: "start" }), ev(9, "play", { to: "stop" }),
     ev(10, "view", { what: "menu", to: "open" }), ev(10, "popup", { role: "menu", label: "Actions", items: "Mute | Solo" }), ev(11, "looks", { problem: "no-edge button \"Solo\" in #h 10,60 40x18: same color" }),
   ], new Map());
-  check(sq.map((e) => T.line(e)).join(" | ") === '13:00:00 popup menu Actions "rows m1" | 13:00:01 looks "no-edge button \\"Solo\\" in #h 10,20 40x18: same color" | 13:00:05 cmd view key 0w view "→ view arrange→session" | 13:00:06 play start 3s | 13:00:10 popup menu Actions "rows m1"',
+  check(sq.map((e) => T.line(e)).join(" | ") === '13:00:00 popup menu Actions "rows m1" | 13:00:01 looks "no-edge button \\"Solo\\" in #h 10,20 40x18: same color" | 13:00:05 cmd view key 0w view "→ view arrange→session" | 13:00:06 play start 3s by cmd view stop by itself | 13:00:10 popup menu Actions "rows m1"',
     `say it once: ${sq.map((e) => T.line(e)).join(" | ")}`);
+  // every state line says its cause (Fable rec 7): a key just before, or in the same moment after; else itself
+  const by = T.squeeze([
+    ev(20, "play", { to: "start" }), ev(20, "key", { keys: "Space", did: "→ playing false→true" }),
+    ev(30, "key", { keys: "Space" }), ev(30, "play", { to: "stop" }),
+    ev(40, "play", { to: "start" }), ev(52, "play", { to: "stop" }),
+    ev(60, "toast", { text: "Saved" }),
+  ], new Map()).filter((e) => e.k !== "key").map((e) => T.line(e)).join(" | ");
+  check(by === "13:00:20 play start by key Space | 13:00:30 play stop by key Space | 13:00:40 play start 12s by itself stop by itself | 13:00:60 toast Saved by itself".replace("13:00:60", "13:01:00"), `causes: ${by}`);
   // this tab's 2 hours and an earlier 2 hours together still fit the api's cap
   const busy = (from) => sess.map((e) => ({ ...e, t: e.t - t0 + from }));
   const both = tr.bundle({ now: t0 + 4 * 3600_000, tab: busy(t0 + 2 * 3600_000), session: { from: t0, to: t0 + 2 * 3600_000, events: sess } });
