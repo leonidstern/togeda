@@ -6,6 +6,7 @@
 
 import { PROTOCOL } from "./protocol";
 import { browserEnv, layoutLines, SessionStore, watchEffects, watchErrors, watchKeys, watchLayout, watchPopups, watchPresses, watchSlow } from "./trace/browser";
+import { drawLines, watchCanvas2D, watchCanvasKit, watchTiming } from "./trace/senses";
 import { createTrace } from "./trace/trace";
 
 export { pathTemplate } from "./apiPath";
@@ -17,11 +18,13 @@ export const trace = createTrace(() => ({ ...browserEnv(), protocol: PROTOCOL, p
 if (typeof window !== "undefined") {
   watchErrors(trace);
   watchSlow(trace);
+  watchTiming(trace);
+  watchCanvas2D();
   watchKeys(trace);
   watchPresses(trace);
   watchLayout(trace);
   watchEffects(trace);
-  trace.layout(() => layoutLines());
+  trace.layout(() => [...layoutLines(), ...drawLines()]);
   if (document.body) watchPopups(trace);
   else addEventListener("DOMContentLoaded", () => watchPopups(trace), { once: true });
 }
@@ -37,5 +40,7 @@ export function traceProject(project: string) {
   unsink = trace.sink((e) => s.add(e));
   trace.event("open", { project });
 }
+/** The timeline's CanvasKit, so the trace knows what it draws (the draw sense; a sampled frame every 3 s). */
+export const traceCanvasKit = (ck: unknown) => { if (typeof window !== "undefined") watchCanvasKit(ck); };
 /** The session store of the project open now, if any. */
 export const sessionStore = () => store;

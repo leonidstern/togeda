@@ -626,7 +626,16 @@ follow, add one line here in the same PR.
   `panel`, a `names` hash, `edits` = my own op count) and a drag's `step`
   gets its "→" too (`at`: the selected clips' track and bar). The reader
   stays Opus 5.5 (Leo 2026-11-13, "1" after round 9: Opus 18/18, Sonnet
-  15.5, Haiku 15 with more wrong claims).
+  15.5, Haiku 15 with more wrong claims). Goal (Leo 2026-11-13, "goal to make blind claude
+  better than with eyes", picks 2-5 of the universal senses): `web/src/trace/senses.ts`
+  and layoutLines add, for any web app, what each press did to the page's own elements
+  (control states, elements that came or went, address, requests; "nothing changed, 3
+  times in a row" is !again), visibility from computed styles (faint, faded, squeezed,
+  covered), timing (`lag` per key or click with wait/run/paint and the script, `stutter`
+  in drags, `slow` with its script; !lag) and the draw sense (what each canvas drew in a
+  sampled frame: shapes by kind, color and box, words by row; Canvas 2D by itself, the
+  timeline's CanvasKit through `traceCanvasKit`; words other than numbers hidden unless
+  names are ticked). Still no pixels.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

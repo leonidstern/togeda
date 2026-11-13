@@ -55,7 +55,10 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   play: { fields: [f("to"), f("secs", "s")], means: "playback started (start) or stopped (stop); \"start 4s\": it played 4 s and stopped, with nothing in between" },
   voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
-  slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
+  slow: { fields: [f("ms", "ms"), f("in")], means: "the page froze for this long with no key or click waiting on it; in = the script that ran longest (function file:position from what started it)" },
+  lag: { fields: [f("on"), f("ms", "ms"), f("wait", "ms-wait"), f("run", "ms-run"), f("paint", "ms-paint"), f("in")],
+    means: "a key or click took this long (200 ms or more) to show anything: on = the browser's event and what it was on; wait = before the page's code could start, run = the page's code, paint = drawing the result; in = the script that ran longest" },
+  stutter: { fields: [f("on"), f("n", "frames"), f("secs", "s"), f("worst", "ms-worst"), f("in")], means: "a drag (pointer held and moved) where this many frames took over 50 ms, so it moved in jerks; in = the script that ran longest" },
   key: { fields: [f("keys"), f("on"), f("did")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was, then what it did (see \"→\" below); keys typed in text fields are never logged" },
   popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut"), f("on"), f("items")],
     means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge; on = what was pressed to open it; items = its rows' names, in order" },
@@ -68,7 +71,7 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
 export type Data = Record<string, string | number | boolean | null | undefined>;
 /** One event: when (ms since 1970), its kind, its fields. */
 export type Ev = { t: number; k: string; d: Data };
-export type Flag = "noop" | "quick-undo" | "retry" | "off" | "error" | "refused" | "dropout" | "layout";
+export type Flag = "noop" | "quick-undo" | "retry" | "off" | "error" | "refused" | "dropout" | "layout" | "lag" | "again";
 
 const RING = 200;
 const QUICK_UNDO_MS = 5000;
@@ -149,6 +152,8 @@ export function flagsOf(evs: Ev[]): Flag[][] {
     }
     if ((e.k === "step" || e.k === "cmd") && Number(d.w) > 0) lastEdit = i;
     if (e.k === "looks") add(i, "layout");
+    if ((e.k === "lag" && Number(d.ms) >= 500) || e.k === "stutter" || (e.k === "slow" && Number(d.ms) >= 1000)) add(i, "lag");
+    if (/nothing changed, \d+ times in a row/.test(String(d.did ?? "")) && Number(String(d.did).match(/(\d+) times/)![1]) >= 3) add(i, "again");
     if (e.k === "undo" && lastEdit >= 0 && e.t - evs[lastEdit].t <= QUICK_UNDO_MS) {
       add(i, "quick-undo");
       // An unnamed Undo undid a write the trace didn't see (no step): don't pin it on an older edit.
@@ -278,6 +283,56 @@ export function headLines(lines: string[], cap: number): string[] {
   return to === lines.length ? lines : [...lines.slice(0, to), `… ${lines.length - to} more lines left out`];
 }
 
+// ---------- Colors (the visibility checks) ----------
+
+/** A CSS color as computed ("rgb(1, 2, 3)", "rgba(1, 2, 3, 0.5)", "color(srgb 0.1 0.2 0.3 / 0.5)") as [r, g, b, a] in 0-255 and 0-1; null when it can't be read. */
+export function parseColor(css: string): [number, number, number, number] | null {
+  let m = css.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]];
+  m = css.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
+  if (m) return [+m[1] * 255, +m[2] * 255, +m[3] * 255, m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]];
+  return null;
+}
+/** `top` drawn over `under` (opaque): what shows. */
+export function over(top: [number, number, number, number], under: [number, number, number, number]): [number, number, number, number] {
+  const a = top[3];
+  return [top[0] * a + under[0] * (1 - a), top[1] * a + under[1] * (1 - a), top[2] * a + under[2] * (1 - a), 1];
+}
+const lum = (c: [number, number, number, number]) => {
+  const ch = (v: number) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+};
+/** WCAG contrast ratio of two opaque colors, 1 (none) to 21. */
+export function contrast(a: [number, number, number, number], b: [number, number, number, number]): number {
+  const x = lum(a), y = lum(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+/** A color as #rrggbb, or #rrggbbaa when see-through. */
+export function hexOf(c: ArrayLike<number>, unit = 255): string {
+  const h = (v: number) => Math.max(0, Math.min(255, Math.round((v / unit) * 255))).toString(16).padStart(2, "0");
+  const a = c[3] ?? unit;
+  return `#${h(c[0])}${h(c[1])}${h(c[2])}${a < unit * 0.995 ? h(a) : ""}`;
+}
+
+// ---------- Words a canvas drew ----------
+
+/**
+ * Words a canvas drew travel as ‹…› until a bundle is made, because the
+ * page can't tell its own labels from someone's clip name there: numbers
+ * show as they are (bar numbers, timecode, dB); with "Include names" the
+ * words show; else an id when the page knows one (a track's name), else
+ * only how many letters ("‹6›").
+ */
+export function canvasWords(s: string, names: boolean, redact: (s: string) => string): string {
+  return s.replace(/‹([^›]*)›/g, (_, w: string) => {
+    if (names) return JSON.stringify(w);
+    const r = redact(w);
+    return r !== w ? r : `‹${w.length}›`;
+  });
+}
+/** How a word a canvas drew is kept: numbers as they are, anything else wrapped for canvasWords. */
+export const drawnWord = (w: string) => (/^[\d\s.,:;+\-−–/%|×xX()#]*$/.test(w) || /^-?[\d.]+\s?(dB|ms|s|Hz|kHz|bpm|%)$/.test(w) ? w.replace(/\s+/g, "") : `‹${w.slice(0, 40)}›`);
+
 // ---------- Fingerprint ----------
 
 /** FNV-1a, 32 bits, as 8 hex digits. */
@@ -287,7 +342,7 @@ export function hash(s: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-const ORDER: Flag[] = ["error", "refused", "dropout", "off", "retry", "noop", "quick-undo", "layout"];
+const ORDER: Flag[] = ["error", "refused", "dropout", "off", "retry", "again", "noop", "quick-undo", "lag", "layout"];
 
 /**
  * The same problem, the same hash: the most telling flagged event's kind,
@@ -301,7 +356,7 @@ export function fingerprint(evs: Ev[], view: string): string {
       if (!flags[i].includes(x)) continue;
       const e = evs[i];
       const what = e.k === "cmd" ? e.d.id : e.k === "dropout" ? e.d.cause : e.k === "api" ? `${e.d.method} ${e.d.path} ${e.d.status}`
-        : e.k === "error" ? e.d.at : e.k === "plugin" ? e.d.status : e.k === "step" ? e.d.name : e.k === "sync" ? e.d.why : e.k === "looks" ? String(e.d.problem ?? "").split(" ").slice(0, 2).join(" ") : "";
+        : e.k === "error" ? e.d.at : e.k === "plugin" ? e.d.status : e.k === "step" ? e.d.name : e.k === "sync" ? e.d.why : e.k === "looks" ? String(e.d.problem ?? "").split(" ").slice(0, 2).join(" ") : /^(lag|stutter|slow)$/.test(e.k) ? e.d.in : "";
       return hash(`${e.k}|${what ?? ""}|${x}|${view}`);
     }
   }
@@ -367,7 +422,7 @@ export type BundleOpts = {
 const LIMIT = 32_000; // characters for the last 200 events alone (no session store)
 const SESSION_LIMIT = 96_000; // every line of a 2-hour session in about 20 to 30k tokens; with an earlier session too, this tab's gets 2/5 and that one 3/5
 const OVERVIEW_LIMIT = 24_000; // this tab's session summed up: what a reader takes first
-const LAYOUT_LIMIT = 8_000; // the screen as text: about 2k tokens
+const LAYOUT_LIMIT = 12_000; // the screen as text, with what the canvases drew: about 3k tokens
 const LAYOUT_MS = 30 * 60_000; // a screen read longer ago than this is left out
 
 export function createTrace(env: () => Env = () => ({}), build = "dev") {
@@ -453,7 +508,7 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
           lines: compact(squeeze([...o.session.events].sort((a, c) => a.t - c.t), rows), { now: o.session.to, cap: before.length ? SESSION_LIMIT * 3 / 5 : SESSION_LIMIT, redact }) };
       }
       if (rows.size) b.rows = Object.fromEntries([...rows].map(([k, v]) => [k, redact(v)]));
-      if (kept && now - kept.at < LAYOUT_MS && kept.lines.length) b.layout = { at: kept.at, lines: headLines(kept.lines.map((x) => redact(x)), LAYOUT_LIMIT) };
+      if (kept && now - kept.at < LAYOUT_MS && kept.lines.length) b.layout = { at: kept.at, lines: headLines(kept.lines.map((x) => redact(canvasWords(x, !!o.names, redactFn))), LAYOUT_LIMIT) };
       if (o.names) { try { b.names = namesFn(); } catch { /* none */ } }
       return b;
     },
@@ -467,15 +522,24 @@ export type Trace = ReturnType<typeof createTrace>;
 export function dictionary(): string {
   return Object.entries(KINDS).map(([k, v]) => `${k} ${v.fields.map((x) => (x.flag ? `[${x.name}]` : `<${x.name}${x.unit ? `>${x.unit}` : ">"}`)).join(" ")}: ${v.means}`).join("\n")
     + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s; also on the edit when the Undo names it), !retry (the same command 3 times in 10 s),"
-    + " !off (pressed while greyed out), !error, !refused, !dropout, !layout (a layout problem showed). A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
+    + " !off (pressed while greyed out), !error, !refused, !dropout, !layout (a layout problem showed), !lag (a key or click took 0.5 s or more to show anything, a drag stuttered, or the page froze 1 s),"
+    + " !again (the same press or key did nothing 3 or more times in a row). A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
     + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch. A popup line ending \"rows m1\": its rows are under m1 in rows (a menu that opened more than once)."
     + "\n\"→ …\" as the last word of a key, press, cmd or step line: what changed in the 0.3 s after it, parts split by \"; \":"
     + " \"name a→b\" (a value of the page's own state: the selected track, clips, slot or range, the insert line, the playhead, the view, a scroll position, the open panel;"
     + " \"mix t2\" a track's fader, pan and mute (M); soloed: the soloed tracks; names: a hash of the track names (a rename); edits: the person's own writes to the project so far; ids, not names),"
     + " \"focus: X in #region\" (the keyboard moved there), \"#list scrolled down 96px\" (a list or grid moved; \"to x,y\" when where it was isn't known),"
-    + " \"menu opened\", \"sheet export opened\", \"then toast\" (other lines it caused, which follow it), or \"nothing changed\": none of these changed, so the key or press did nothing a person could see. What a line doesn't name didn't change: a selection that moved with no \"scrolled\" means no list followed it."
+    + " \"it pressed false→true\" (the pressed control's own state: pressed, expanded, checked, selected, current, disabled, hidden, open; another control's says its name),"
+    + " \"#panel +12 −3 elements\" (things that came into or went from that region), \"address /a→/b\", \"sent /v1/x 500\" (requests it made, with the answer's status),"
+    + " \"menu opened\", \"sheet export opened\", \"then toast\" (other lines it caused, which follow it), or \"nothing changed\": none of these changed, so the key or press did nothing a person could see (\"nothing changed, 3 times in a row\": the same press again). What a line doesn't name didn't change: a selection that moved with no \"scrolled\" means no list followed it."
     + " A cmd line that wrote (1w or more) has it only when something else changed too. No \"→\": it wasn't looked at (no key or click came before it)."
     + "\nlayout: the window as text when Send Feedback was pressed, in px from its top left: \"window WxH\", then what looks wrong"
     + " (outside: past the window's edge; cut-text: words clipped; overlap: two texts over each other; wrapped: a row's items dropped to another line;"
-    + " no-edge: a filled button the color of what's behind it), then each region as \"#id x,y wxh\". A canvas shows only as its box.";
+    + " no-edge: a filled button the color of what's behind it; faint: words or an icon too close to the color behind them, with the contrast (1:1 is invisible, 4.5:1 is what text should have) and both colors;"
+    + " faded: a control drawn see-through though it isn't turned off; squeezed: a list meant to scroll given almost no height; covered: something solid over a control's middle, so it can't be seen or pressed),"
+    + " then each region as \"#id x,y wxh\"."
+    + " Then what each canvas on screen drew in a frame shortly before (a canvas's insides aren't elements): \"canvas #id x,y wxh, N s before: N shapes\","
+    + " its shapes grouped as \"fill|line kind color ×count in x,y wxh\" (the box they cover together, window px; kinds: rect, rounded rect, path, mesh (a waveform's fill), circle, line, image, text image (a label);"
+    + " colors #rrggbb, #rrggbbaa when see-through), most first, then the words it wrote by row: \"words y 61 x 12-1400: 1 5 9 13\" (numbers as drawn; \"‹6›\" is a word of 6 letters"
+    + " that may be someone's name, shown only with names; \"no words\": it wrote none). Compare what's drawn with what should be there: a row of bar numbers that isn't there, an outline in an odd color, a shape with no fill.";
 }

@@ -169,11 +169,13 @@ A voice note can go on its own, without typed words.
 
 - **Where you are and what you just did** (on by default): your view, what's
   selected, and what you did in this project since you opened it, summed up
-  (the buttons and lists you clicked included, and what each key, click or
-  drag changed), plus where menus opened and what they offered, and how the
-  window was laid out, written as text (the boxes of panels and buttons, and
-  anything cut off, drawn over something else or pushed onto another line,
-  from when it first showed). This helps us find the problem without asking
+  (the buttons and lists you clicked included, what each key, click or
+  drag changed, and any that took long to show or stuttered), plus where
+  menus opened and what they offered, and how the window was laid out,
+  written as text (the boxes of panels and buttons, anything cut off, drawn
+  over something else, pushed onto another line, too faint to read or
+  covered, from when it first showed, and what the timeline drew: its
+  shapes, colors and numbers). This helps us find the problem without asking
   you for steps. Tracks and clips show as ids, not names. No audio, screen
   pictures or typed text go with it.
 - **Include an earlier session**: if the problem came before a reload, a

@@ -248,6 +248,14 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   e = t.event("key", { keys: "ArrowDown", on: "#session" });
   await wait(40);
   check(e.d.did === "→ nothing changed", `a key that changed nothing says so: ${e.d.did}`);
+  // The same key doing nothing again: it says how many times, and the third is flagged.
+  keydown("ArrowDown");
+  const again2 = t.event("key", { keys: "ArrowDown", on: "#session" });
+  keydown("ArrowDown");
+  const again3 = t.event("key", { keys: "ArrowDown", on: "#session" });
+  await wait(40);
+  check(again2.d.did === "→ nothing changed, 2 times in a row" && again3.d.did === "→ nothing changed, 3 times in a row", `again: ${again2.d.did} / ${again3.d.did}`);
+  check(JSON.stringify(T.flagsOf([again2, again3])) === '[[],["again"]]', "the third time is flagged !again");
   // A press that moved the keyboard and opened a menu.
   heard.win.pointerdown({ target: slot });
   document.activeElement = say;
@@ -317,6 +325,30 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   await wait(40);
   check(e.d.did === undefined, "a command with no key or click before it has no word");
   stop();
+}
+
+// ---------- More senses: colors, canvas words, timing flags ----------
+{
+  const white = T.parseColor("rgb(255, 255, 255)"), black = T.parseColor("rgba(0, 0, 0, 1)"), grey = T.parseColor("rgb(58, 58, 60)");
+  check(Math.round(T.contrast(white, black)) === 21 && T.contrast(grey, grey) === 1, "contrast: white on black 21:1, a color on itself 1:1");
+  const faintGrey = T.over(T.parseColor("rgba(255, 255, 255, 0.07)"), grey);
+  check(T.contrast(faintGrey, grey) < 1.5 && T.hexOf([28 / 255, 28 / 255, 30 / 255, 0.1], 1) === "#1c1c1e1a", `see-through white over grey is faint: ${T.contrast(faintGrey, grey).toFixed(2)}`);
+  check(JSON.stringify(T.parseColor("color(srgb 1 0 0 / 0.5)")) === "[255,0,0,0.5]" && T.parseColor("oklch(0.5 0.1 20)") === null, "srgb colors read, others left");
+  const redact = (s) => s.replace("Drums", "<track t1>");
+  const drawn = `  words y 164 x 546-900: 13 ${T.drawnWord("Drums")} ${T.drawnWord("Take 2")} ${T.drawnWord("-6 dB")} ${T.drawnWord("1:02.5")}`;
+  check(T.canvasWords(drawn, false, redact) === "  words y 164 x 546-900: 13 <track t1> ‹6› -6dB 1:02.5", `canvas words without names: ${T.canvasWords(drawn, false, redact)}`);
+  check(T.canvasWords(drawn, true, redact) === '  words y 164 x 546-900: 13 "Drums" "Take 2" -6dB 1:02.5', "with names they show");
+  const lag = ev(5, "lag", { on: "click #split", ms: 640, wait: 20, run: 580, paint: 40, in: "fill canvas.ts:88 from FrameRequestCallback" });
+  check(T.line(lag) === '13:00:05 lag "click #split" 640ms 20ms-wait 580ms-run 40ms-paint "fill canvas.ts:88 from FrameRequestCallback"', T.line(lag));
+  check(JSON.stringify(T.flagsOf([lag, ev(6, "lag", { ms: 250 }), ev(7, "stutter", { n: 4 })])) === '[["lag"],[],["lag"]]', "lag of 0.5 s or more and stutter are flagged");
+  // The layout's canvas words go through the bundle's hiding.
+  const tr = T.createTrace(() => ({}), "abc");
+  tr.redact(redact);
+  tr.layout(() => ["window 100x100", drawn]);
+  tr.event("cmd", { id: "x", w: 0 });
+  tr.keepLayout(t0);
+  check(tr.bundle({ now: t0 + 1000 }).layout.lines[1].includes("<track t1> ‹6›"), "a bundle hides a canvas's words");
+  check(T.dictionary().includes("canvas #id") && T.dictionary().includes("faint:"), "the dictionary explains canvases and the new checks");
 }
 
 // ---------- Api paths ----------

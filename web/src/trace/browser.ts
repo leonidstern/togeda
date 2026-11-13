@@ -9,10 +9,13 @@
 //   the window (a cut-off menu is a layout bug no event line shows).
 // - watchEffects(): what each key, press, command and drag's undo step did, on its own line:
 //   the page's glance before and after, where the keyboard went, which list
-//   scrolled and how far, what opened; or "nothing changed".
+//   scrolled and how far, what opened, and for any app the states of
+//   controls that flipped, elements that came or went, the address and the
+//   requests sent; or "nothing changed" (and how many times in a row).
 // - layoutLines(): the screen as text when Send Feedback opens: the window,
 //   its regions with their boxes, and what looks wrong (text cut off, text
-//   over text, things past the window's edge). A wireframe, never pixels.
+//   over text, things past the window's edge, too faint, faded, squeezed,
+//   covered). A wireframe, never pixels. senses.ts adds what canvases drew.
 // - SessionStore: every event also goes to IndexedDB, per project, so a
 //   session survives a reload or a crash. A session runs from opening the
 //   project until 30 minutes without an event; sessions older than 7 days
@@ -21,7 +24,7 @@
 //   "Where you are and what you just did", an earlier one only when the
 //   person ticks "Include an earlier session".
 
-import { changes, frames, type Env, type Ev, type Glance, type Trace } from "./trace";
+import { changes, contrast, frames, over, parseColor, type Env, type Ev, type Glance, type Trace } from "./trace";
 
 export function browserEnv(): Env {
   const ua = navigator.userAgent;
@@ -65,6 +68,7 @@ export function watchErrors(t: Trace): () => void {
 /** The page frozen 200 ms or more (long tasks; Chromium only, elsewhere nothing). */
 export function watchSlow(t: Trace, minMs = 200): () => void {
   if (typeof PerformanceObserver === "undefined" || !PerformanceObserver.supportedEntryTypes?.includes("longtask")) return () => {};
+  if (PerformanceObserver.supportedEntryTypes.includes("long-animation-frame")) return () => {}; // watchTiming says it, with the script
   const po = new PerformanceObserver((list) => {
     for (const e of list.getEntries()) if (e.duration >= minMs) t.event("slow", { ms: Math.round(e.duration) }, Math.round(performance.timeOrigin + e.startTime));
   });
@@ -88,12 +92,12 @@ function words(el: Element, max = 40): string {
   return out.trim().replace(/\s+/g, " ").slice(0, max);
 }
 /** What a press was on: its id (not a generated one), else its words, else its tag. */
-function pressName(el: Element): string {
+export function pressName(el: Element): string {
   if (el.id && !/^react-aria|^_r_/.test(el.id)) return `#${el.id}`;
   return words(el) || el.getAttribute("role") || el.tagName.toLowerCase();
 }
 /** The region an element is in: the nearest ancestor with an id of its own. */
-const regionOf = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.id && !/^react-aria|^_r_/.test(p.id)) return `#${p.id}`; return undefined; };
+export const regionOf = (el: Element) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.id && !/^react-aria|^_r_/.test(p.id)) return `#${p.id}`; return undefined; };
 
 /**
  * Each menu, list or dialog the page opens (React Aria and most kits portal
@@ -210,7 +214,7 @@ export function watchLayout(t: Trace, gapMs = 4000): () => void {
   });
   return () => { unsink(); clearTimeout(timer); };
 }
-const PROBLEM = /^(outside|cut-text|overlap|wrapped|no-edge) /;
+const PROBLEM = /^(outside|cut-text|overlap|wrapped|no-edge|faint|faded|squeezed|covered) /;
 
 /** A chord as words: "Ctrl+Alt+Shift+Meta+D", "ArrowDown". */
 export function chordOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">): string {
@@ -242,6 +246,14 @@ export function watchKeys(t: Trace): () => void {
   return () => { unsink(); removeEventListener("keydown", onKey, true); };
 }
 
+/** An address or request without its query and without ids (long or numbered parts become :id); another site shows as its host. */
+export function pathOf(url: string): string {
+  try {
+    const u = new URL(url, location.href);
+    const path = u.pathname.split("/").map((x) => (x.length >= 16 || (x.length >= 6 && /\d/.test(x) && /[a-z]/i.test(x)) || /^\d{3,}$/.test(x) ? ":id" : x)).join("/");
+    return u.origin === location.origin ? path : `${u.host}${path}`;
+  } catch { return "?"; }
+}
 /** How a line names a list or panel: its own id, else the region it's in, else its words. */
 const boxName = (el: Element) => (el.id && !/^react-aria|^_r_/.test(el.id) ? `#${el.id}` : regionOf(el) ?? pressName(el));
 
@@ -257,8 +269,60 @@ const boxName = (el: Element) => (el.id && !/^react-aria|^_r_/.test(el.id) ? `#$
  * it early. Keys and presses in text fields are never looked at.
  */
 export function watchEffects(t: Trace, settleMs = 300): () => void {
-  type Probe = { at: number; target: Element | null; focus: Element | null; state: Glance; scrolls: Map<Element, [number, number] | null>; ev: Ev | null; also: string[]; timer: number };
+  type Probe = { at: number; target: Element | null; focus: Element | null; state: Glance; scrolls: Map<Element, [number, number] | null>; ev: Ev | null; also: string[]; timer: number; url: string; mo: MutationObserver | null };
   let cur: Probe | null = null;
+  // Any app, with no glance of its own: what the page's elements did (states of controls, rows that came or went),
+  // the address, and the requests it sent. A press that did nothing again and again says how many times.
+  let dead = { name: "", at: 0, n: 0 };
+  const reqs: { at: number; what: string }[] = [];
+  let ro: PerformanceObserver | null = null;
+  if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("resource")) {
+    ro = new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as (PerformanceResourceTiming & { responseStatus?: number })[]) {
+        if (!/^(fetch|xmlhttprequest|beacon)$/.test(e.initiatorType)) continue;
+        reqs.push({ at: performance.timeOrigin + e.startTime, what: `${pathOf(e.name)}${e.responseStatus ? ` ${e.responseStatus}` : ""}` });
+        if (reqs.length > 40) reqs.shift();
+      }
+    });
+    ro.observe({ type: "resource", buffered: false });
+  }
+  const href = () => (typeof location === "undefined" ? "" : location.href);
+  const STATES = ["aria-pressed", "aria-expanded", "aria-checked", "aria-selected", "aria-current", "aria-disabled", "disabled", "hidden", "open"];
+  const domSaid = (p: Probe): string[] => {
+    const recs = p.mo?.takeRecords() ?? [];
+    p.mo?.disconnect();
+    p.mo = null;
+    const out: string[] = [];
+    const flips = new Map<Element, Map<string, [string | null, string | null]>>();
+    const rows = new Map<string, [number, number]>();
+    for (const m of recs) {
+      const el = m.target as Element;
+      if (m.type === "attributes" && m.attributeName) {
+        const per = flips.get(el) ?? new Map<string, [string | null, string | null]>();
+        const had = per.get(m.attributeName);
+        per.set(m.attributeName, [had ? had[0] : m.oldValue, el.getAttribute(m.attributeName)]);
+        flips.set(el, per);
+      } else if (m.type === "childList" && el !== document.body && el !== document.documentElement && !el.closest(POPUP)) {
+        const add = [...m.addedNodes].filter((n) => n instanceof Element).length, del = [...m.removedNodes].filter((n) => n instanceof Element).length;
+        if (!add && !del) continue;
+        const on = boxName(el), had = rows.get(on) ?? [0, 0];
+        rows.set(on, [had[0] + add, had[1] + del]);
+      }
+    }
+    const short = (a: string) => a.replace(/^aria-/, "");
+    const said = (v: string | null) => (v === null ? "none" : v === "" ? "on" : v);
+    let others = 0;
+    for (const [el, per] of flips) {
+      const real = [...per].filter(([, [a, b]]) => a !== b);
+      if (!real.length) continue;
+      const mine = p.target && (el === p.target || el.contains(p.target) || p.target.contains(el));
+      if (!mine && others++ >= 2) continue;
+      out.push(`${mine ? "it" : pressName(el)} ${real.map(([k, [a, b]]) => `${short(k)} ${said(a)}→${said(b)}`).join(", ")}`);
+    }
+    for (const [on, [add, del]] of [...rows].sort((a, b) => b[1][0] + b[1][1] - a[1][0] - a[1][1]).slice(0, 2))
+      out.push(`${on} ${add ? `+${add}` : ""}${add && del ? " " : ""}${del ? `−${del}` : ""} elements`);
+    return out;
+  };
   const known = new WeakMap<Element, [number, number]>(); // where each list was at its last scroll
   const idle = (f: () => void) => { if ("requestIdleCallback" in window) requestIdleCallback(f, { timeout: 300 }); else f(); };
   const finish = (p: Probe) => {
@@ -266,7 +330,7 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
     clearTimeout(p.timer);
     const e = p.ev;
     p.ev = null;
-    if (!e || e.d.did !== undefined) return;
+    if (!e || e.d.did !== undefined) { p.mo?.disconnect(); p.mo = null; return; }
     // A command that wrote says so itself (its w), so its own count of edits isn't news.
     const wrote = (e.k === "cmd" || e.k === "step") && (Number(e.d.w) > 0 || !!e.d.async);
     const parts = changes(p.state, t.glanceNow(), 6).filter((x) => !(wrote && x.startsWith("edits ")));
@@ -287,14 +351,28 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
       lists++;
     }
     for (const a of p.also) if (!(a.startsWith("view ") && told.has(a.split(" ")[1])) && !parts.includes(a)) parts.push(a);
+    // What the page's own elements did, the address and the requests: all a page with no glance has, after what the glance said.
+    if (href() !== p.url) parts.push(`address ${pathOf(p.url)}→${pathOf(href())}`);
+    for (const x of domSaid(p)) if (parts.length < 6) parts.push(x);
+    const sent = reqs.filter((r) => r.at >= p.at - 20);
+    if (sent.length && parts.length < 6) parts.push(`sent ${sent.slice(0, 2).map((r) => r.what).join(", ")}${sent.length > 2 ? ` +${sent.length - 2}` : ""}`);
     // "nothing changed" is only for what left no other mark.
     if (!parts.length && wrote) return;
-    t.amend(e, { did: `→ ${parts.length ? parts.slice(0, 6).join("; ").slice(0, 240) : "nothing changed"}` });
+    let none = "nothing changed";
+    if (!parts.length) {
+      // the same thing pressed again with nothing to show for it: say it was again
+      const name = e.k === "key" ? `key ${e.d.keys}` : e.k === "cmd" ? `cmd ${e.d.id}` : p.target ? pressName(p.target.closest(PRESSABLE) ?? p.target) : e.k;
+      dead = name === dead.name && p.at - dead.at < 3000 ? { name, at: p.at, n: dead.n + 1 } : { name, at: p.at, n: 1 };
+      if (dead.n > 1) none = `nothing changed, ${dead.n} times in a row`;
+    } else dead = { name: "", at: 0, n: 0 };
+    t.amend(e, { did: `→ ${parts.length ? parts.slice(0, 6).join("; ").slice(0, 240) : none}` });
   };
   const begin = (target: EventTarget | null) => {
     if (cur) finish(cur);
     if (typing(target)) return;
-    cur = { at: Date.now(), target: target instanceof Element ? target : null, focus: document.activeElement, state: t.glanceNow(), scrolls: new Map(), ev: null, also: [], timer: 0 };
+    const mo = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {});
+    mo?.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: STATES });
+    cur = { at: Date.now(), target: target instanceof Element ? target : null, focus: document.activeElement, state: t.glanceNow(), scrolls: new Map(), ev: null, also: [], timer: 0, url: href(), mo };
   };
   const onKey = (e: KeyboardEvent) => { if (!e.repeat && !/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) begin(e.target); };
   const onDown = (e: PointerEvent) => begin(e.target);
@@ -344,7 +422,8 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
   document.addEventListener("focusout", onFocusOut, true);
   return () => {
     unsink();
-    if (cur) clearTimeout(cur.timer);
+    ro?.disconnect();
+    if (cur) { clearTimeout(cur.timer); cur.mo?.disconnect(); }
     removeEventListener("keydown", onKeyOrEnter, true); removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("scroll", onScroll, true); document.removeEventListener("focusin", onFocusIn, true); document.removeEventListener("focusout", onFocusOut, true);
   };
@@ -361,7 +440,7 @@ const ownText = (el: Element) => [...el.childNodes].filter((n) => n.nodeType ===
 /** How a line names an element: #id, else its role and label, else its tag and words. */
 /** Words the app wrote on its own controls; anything else (comments, notes, what people typed) shows only as its tag. */
 const WORDY = "button,a,label,h1,h2,h3,h4,h5,h6,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab],[role=heading],[role=switch],[role=checkbox],[role=radio]";
-function nameOf(el: Element): string {
+export function nameOf(el: Element): string {
   if (el.id) return `#${el.id}`;
   const role = el.getAttribute("role"), label = el.getAttribute("aria-label");
   const own = el.closest(WORDY) && !el.closest("[data-trace-private]") ? ownText(el) : null;
@@ -376,7 +455,11 @@ const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parent
  * "cut-text" (its words don't fit and are clipped), "overlap" (two texts
  * drawn over each other), "outside" (a region past the window's edge),
  * "wrapped" (a row's items dropped onto another line), "no-edge" (a filled
- * button the color of what's behind it).
+ * button the color of what's behind it), "faint" (words or an icon too close
+ * to the color behind them: contrast from computed styles, no pixels),
+ * "faded" (a control see-through but not turned off), "squeezed" (a list
+ * meant to scroll given almost no height), "covered" (something solid over a
+ * control's middle).
  * Drawn things (a canvas) show only as their box; the page's state says
  * what's in them. Words come only from the app's own controls
  * (buttons, menu items, headings), never from what people wrote; mark
@@ -385,6 +468,8 @@ const inside = (el: Element) => { for (let p = el.parentElement; p; p = p.parent
 export function layoutLines(root: Element = document.body, cap = 160): string[] {
   const regions: string[] = [], wrong: string[] = [];
   const texts: { el: Element; r: DOMRect; layer: Element | null }[] = [];
+  const controls: { el: Element; r: DOMRect }[] = [];
+  const seeing = looking();
   const clipOf = new Map<Element, DOMRect | null>();
   /** The part of the window an element can show in: its scrolling and clipping ancestors cut it (null: none of it). */
   const room = (el: Element | null): DOMRect | null => {
@@ -401,6 +486,11 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
     const el = all[i];
     if (el.closest("svg") && el.tagName.toLowerCase() !== "svg") continue;
     const full = el.getBoundingClientRect();
+    // A list meant to scroll that got almost no room (a panel squeezed by its neighbours): its rows can't be reached.
+    if (el instanceof HTMLElement && full.width > 0 && full.height < 24 && el.scrollHeight > 40 && el.children.length && wrong.length < 60
+      && /auto|scroll/.test(getComputedStyle(el).overflowY) && (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true }))) {
+      wrong.push(`squeezed ${nameOf(el)}${inside(el)} ${box(full)}: shows ${Math.round(full.height)}px of ${el.scrollHeight}px`);
+    }
     if (!shown(el, full)) continue;
     const space = room(el.parentElement);
     const r = space && cross(space, full);
@@ -413,6 +503,18 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
         const top = Math.min(...kids.map((k) => k.r.top));
         const down = kids.filter((k) => k.r.top >= top + Math.max(4, kids[0]?.r.height ?? 0) * 0.75 && k.c.matches(`${WORDY},[id],[aria-label]`));
         if (kids.length > 1 && down.length) wrong.push(`wrapped ${nameOf(el)}${inside(el)} ${box(full)}: ${down.slice(0, 3).map((k) => nameOf(k.c)).join(", ")} dropped to the next line`);
+      }
+      if (el.matches(PRESSABLE) && !el.closest(OFF)) {
+        const op = seeing.opacity(el);
+        // Faded out but not turned off: it looks off and isn't, or it should look on.
+        if (op < 0.35) wrong.push(`faded ${nameOf(el)}${inside(el)} ${box(full)}: opacity ${op.toFixed(2)} but not disabled`);
+        else if (r.width >= 4 && r.height >= 4 && (el.id || el.getAttribute("aria-label") || ownText(el))) controls.push({ el, r });
+        // A control that is only a drawing (an icon): its lines' color against what's behind it.
+        const svg = !el.textContent?.trim() ? el.querySelector("svg") : null;
+        if (svg && op >= 0.35) {
+          const ratio = seeing.ratio(el, getComputedStyle(svg).color, op);
+          if (ratio !== null && ratio < FAINT_ICON) wrong.push(`faint ${nameOf(el)}${inside(el)} ${box(full)}: icon contrast ${ratio.toFixed(1)}:1 ${seeing.say(el, getComputedStyle(svg).color)}`);
+        }
       }
       if (el.matches("button,[role=button]")) {
         // A filled button the same color as what's behind it, with no border: its box can't be seen.
@@ -441,6 +543,11 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
     if (words) texts.push({ el, r: words, layer: el.closest(POPUP) });
     if (el instanceof HTMLElement) {
       const cs = getComputedStyle(el);
+      // Words too close to the color behind them to read (turned-off controls are meant to be dim).
+      if (words && wrong.length < 60 && !el.closest(OFF)) {
+        const ratio = seeing.ratio(el, cs.color, seeing.opacity(el));
+        if (ratio !== null && ratio < FAINT_TEXT) wrong.push(`faint ${nameOf(el)}${inside(el)} ${box(full)}: contrast ${ratio.toFixed(1)}:1 ${seeing.say(el, cs.color)}`);
+      }
       const clips = cs.textOverflow === "ellipsis" || /hidden|clip/.test(cs.overflowX + cs.overflowY);
       if (clips && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
         wrong.push(`cut-text ${nameOf(el)}${inside(el)} ${box(full)} needs ${el.scrollWidth}x${el.scrollHeight}`);
@@ -475,6 +582,13 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
           && showing(A.el, A.r) && showing(B.el, B.r)) wrong.push(`overlap ${nameOf(A.el)} ${box(A.r)} / ${nameOf(B.el)} ${box(B.r)}`);
       }
     }
+    // A control with something solid over its middle (not a menu or dialog, which are meant to cover): it can't be seen or pressed.
+    for (const c of controls.slice(0, 300)) {
+      if (wrong.length >= cap) break;
+      if (c.el.closest(POPUP)) continue;
+      const by = coverOf(c.el, c.r);
+      if (by) wrong.push(`covered ${nameOf(c.el)}${inside(c.el)} ${box(c.r)}: under ${nameOf(by)}${inside(by)}`);
+    }
   } finally {
     document.adoptedStyleSheets = sheets;
     for (const e of inert) e.inert = true;
@@ -482,6 +596,63 @@ export function layoutLines(root: Element = document.body, cap = 160): string[] 
   const head = [`window ${innerWidth}x${innerHeight}`];
   const rest = cap - head.length - Math.min(wrong.length, 60);
   return [...head, ...wrong.slice(0, 60), ...regions.slice(0, Math.max(0, rest))];
+}
+/** Controls turned off on purpose: dim is right for them. */
+const OFF = "[disabled],[aria-disabled=true],[inert],[data-trace-dim]";
+const FAINT_TEXT = 2; // contrast under 2:1 is hard to read for anyone (WCAG asks 4.5 for text, 3 for large; app chrome often sits near 3)
+const FAINT_ICON = 1.5;
+const clear = (c: [number, number, number, number] | null) => !c || c[3] < 0.02;
+/**
+ * What shows behind an element and how see-through it is, from computed
+ * styles (no pixels): its own and its ancestors' backgrounds laid over each
+ * other, and their opacities multiplied. Kept per element for one read.
+ */
+function looking() {
+  const bg = new Map<Element, [number, number, number, number]>(), op = new Map<Element, number>();
+  const base = (): [number, number, number, number] => {
+    for (const e of [document.body, document.documentElement]) { const c = e && parseColor(getComputedStyle(e).backgroundColor); if (c && !clear(c)) return over(c, [255, 255, 255, 1]); }
+    return [255, 255, 255, 1];
+  };
+  const back = (el: Element | null): [number, number, number, number] => {
+    if (!el) return base();
+    const had = bg.get(el);
+    if (had) return had;
+    const c = parseColor(getComputedStyle(el).backgroundColor);
+    const out = clear(c) ? back(el.parentElement) : c![3] >= 0.995 ? c! : over(c!, back(el.parentElement));
+    bg.set(el, out);
+    return out;
+  };
+  const opacity = (el: Element | null): number => {
+    if (!el) return 1;
+    const had = op.get(el);
+    if (had !== undefined) return had;
+    const out = (parseFloat(getComputedStyle(el).opacity) || 0) * opacity(el.parentElement);
+    op.set(el, out);
+    return out;
+  };
+  return {
+    opacity,
+    /** The contrast of `color` drawn at `alpha` in el, against what's behind el. */
+    ratio(el: Element, color: string, alpha: number): number | null {
+      const fg = parseColor(color);
+      if (!fg) return null;
+      const under = back(el);
+      return contrast(over([fg[0], fg[1], fg[2], fg[3] * alpha], under), under);
+    },
+    say: (el: Element, color: string) => `(${color.replace(/\s+/g, "")} on ${(() => { const c = back(el); return `rgb(${c.slice(0, 3).map(Math.round).join(",")})`; })()})`,
+  };
+}
+/** The first solid thing drawn over an element's middle that isn't part of it, a menu or a backdrop; null when nothing covers it. */
+function coverOf(el: Element, r: DOMRect): Element | null {
+  for (const c of document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)) {
+    if (c === el || el.contains(c) || c.contains(el)) return null;
+    if (c.closest(POPUP)) return null;
+    const cr = c.getBoundingClientRect();
+    if (cr.width * cr.height > innerWidth * innerHeight * 0.8) continue; // a backdrop or the page itself
+    const bg = parseColor(getComputedStyle(c).backgroundColor);
+    if ((bg && bg[3] > 0.5) || c.tagName === "CANVAS" || c.tagName === "IMG" || c.tagName === "VIDEO") return c;
+  }
+  return null;
 }
 /** Where two boxes cross, or null. */
 function cross(a: DOMRect, b: DOMRect): DOMRect | null {
