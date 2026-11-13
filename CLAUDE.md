@@ -594,6 +594,56 @@ follow, add one line here in the same PR.
   build is parked on local branch park/whisper-wasm), but a voice note of up
   to a minute goes with feedback ("record voice"), the comments' recorder,
   kept in the feedback row 180 days, played on /waitlist.
+  Pop-ups and layout (Leo 2026-11-12, pick 1 after the trace vs screencast
+  pilot): the trace logs where each menu, list or dialog opens and whether it
+  fits (`popup`), and Send Feedback keeps the window's layout as text
+  (`layoutLines` in `web/src/trace/browser.ts`: regions, cut-off text,
+  overlaps, past the edge, rows that wrapped, buttons with no visible edge;
+  words only from the app's own controls), so visual bugs need no
+  screenshot. Keys the page acts on outside named commands are logged too
+  (`key`, `watchKeys`), never keys typed in text fields (Leo 2026-11-12,
+  "do recs" after round 3). After the UX round (Leo 2026-11-12, "do only
+  trace fixes here"): presses that run no named command (`press`), wheel
+  scrolls over lists (`scroll`), each pop-up's item names, and layout
+  problems as they first show (`looks`, `watchLayout`: at most every 4 s,
+  idle, never while playing). UI test scripts that read the trace stay out
+  of the repo ("dont add it to togeda"). Keys, presses and
+  commands say what they did (Leo 2026-11-12, "do recs" on trace reading
+  time): the last word of a `key`, `press` or `cmd` line (`did`, "→ slot
+  t2/s1→t2/s2; #session-grid scrolled down 96px", or "→ nothing changed")
+  from `watchEffects`: the page's `trace.glance` (a few cheap values in
+  main.tsx: selection, slot, insert line, playhead, view) before and after,
+  the focus, lists that scrolled, what opened; a new thing a key can change
+  goes in the glance. Round 8 (Leo 2026-11-13, "do recs" twice, after
+  research on how others feed sessions to AI): "Where you are" sends this
+  tab's whole session in the project (`tab`, from the session store; the
+  tickbox is now "Include an earlier session"), as an overview (`events`:
+  whole near flags and in the last 2 minutes, a line per quiet minute) plus
+  every line in `whole` for a reader to look up; `squeeze` says each thing
+  once (repeated menu rows in a `rows` table, a layout problem once, echo
+  lines, play start and stop as one line; no loop folding, it cost accuracy
+  in LogSieve); the glance sees every edit (each track's `mix`, `soloed`,
+  `panel`, a `names` hash, `edits` = my own op count) and a drag's `step`
+  gets its "→" too (`at`: the selected clips' track and bar). The reader
+  stays Opus 5.5 (Leo 2026-11-13, "1" after round 9: Opus 18/18, Sonnet
+  15.5, Haiku 15 with more wrong claims). Goal (Leo 2026-11-13, "goal to make blind claude
+  better than with eyes", picks 2-5 of the universal senses): `web/src/trace/senses.ts`
+  and layoutLines add, for any web app, what each press did to the page's own elements
+  (control states, elements that came or went, address, requests; "nothing changed, 3
+  times in a row" is !again), visibility from computed styles (faint, faded, squeezed,
+  covered), timing (`lag` per key or click with wait/run/paint and the script, `stutter`
+  in drags, `slow` with its script; !lag) and the draw sense (what each canvas drew in a
+  sampled frame: shapes by kind, color and box, words by row; Canvas 2D by itself, the
+  timeline's CanvasKit through `traceCanvasKit`; words other than numbers hidden unless
+  names are ticked). Still no pixels. Fable's recs (Leo 2026-11-13, "lets try and test recs", options 1, 3, 4, 7 of the
+  Fable 5.2 review): `faint-drawn` / `hidden-drawn` layout problems for canvas words and
+  one to three thin shapes in their background's color, and for words or shapes covered by
+  a solid fill drawn after them (a grid, many thin lines or anything half see-through is
+  subtle on purpose and left alone); a lag's time after the handlers splits into `block`
+  (script still running: a timer, a promise) and paint, with every handler of the click
+  counted as run; with `whole`, `events` keeps only what whole doesn't say; play, view,
+  sheet and toast lines say `by key Space` / `by press …` / `by itself`, and the glance's
+  playhead reads "moving from <bar>" while playing (where play started or last jumped to).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

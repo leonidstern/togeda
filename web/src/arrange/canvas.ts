@@ -9,6 +9,7 @@
 
 import CanvasKitInit, { type Canvas, type CanvasKit, type GrDirectContext, type Image, type Paint, type Path, type Surface, type Vertices } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
+import { traceCanvasKit } from "../traced";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
 import { fadeGain, PPQ, Sorted, type FadeShape } from "./model";
@@ -301,6 +302,7 @@ export class ArrangeCanvas {
   static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
     // The panels' font loaded first, so the first frame's text isn't made in a stand-in (Inter loads where there's no SF Pro).
     const [ck] = await Promise.all([CanvasKitInit({ locateFile: () => ckWasm }), document.fonts.load(`500 10px ${SANS}`).catch(() => {})]);
+    traceCanvasKit(ck);
     const cv = new ArrangeCanvas(ck, el);
     document.fonts.addEventListener("loadingdone", () => { cv.fontsChanged(); cv.onSettled(); });
     return cv;
