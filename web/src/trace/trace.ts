@@ -15,9 +15,14 @@
 //   not JSON.
 // - flagsOf(): marks what a reader should look at first, in the browser:
 //   noop, quick-undo, retry, off, error, refused, dropout, layout.
+// - squeeze(): says each thing once: a menu's rows seen again go in a rows
+//   table ("rows m1"), a layout problem once, a view change its key already
+//   named goes, a play that only started and stopped is one line.
 // - compact(): full lines within 30 s of a flag (or of a time the person
 //   points at) and for the last 5 minutes; repeats merged ("×14"); the rest
-//   as one summary line per 5 minutes; then a size cap.
+//   as one summary line per 5 minutes; then a size cap. With this tab's
+//   session the bundle's `events` is an overview (last 2 minutes, a line per
+//   quiet minute) and `whole` has every line.
 // - changes(): what a key, press or command did, as words: the page's glance
 //   (trace.glance: a few short values a key can change) before and after it.
 //   The browser side (watchEffects) adds focus, scrolls and what opened, and
@@ -35,7 +40,7 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   open: { fields: [f("project")], means: "the project opened in this tab: a session starts" },
   cmd: { fields: [f("id"), f("from"), f("w", "w"), yes("view"), yes("async"), yes("off"), f("did")],
     means: "a command ran from a key, a menu or a panel; w = parts of the project it wrote (0w: it changed nothing); view: a command that only changes what's shown; async: it asks or loads first, so its writes come later; off: it was greyed out, so nothing ran; the last word, when there, is what it did (see \"→\" below)" },
-  step: { fields: [f("name"), f("w", "w"), f("ms", "ms")], means: "an undo step was made (the name Undo says); w = parts of the project it wrote" },
+  step: { fields: [f("name"), f("w", "w"), f("ms", "ms"), f("did")], means: "an undo step was made (the name Undo says); w = parts of the project it wrote; after a drag, the last word is what it changed (see \"→\" below)" },
   undo: { fields: [f("name"), f("kept", "kept")], means: "Undo ran; kept = values a collaborator changed since, left as they are" },
   redo: { fields: [f("name"), f("kept", "kept")], means: "Redo ran" },
   refused: { fields: [f("track")], means: "an edit was turned away: the track is protected by someone" },
@@ -47,13 +52,14 @@ export const KINDS: Record<string, { fields: Field[]; means: string }> = {
   plugin: { fields: [f("track"), f("key"), f("status")], means: "a plug-in's state changed in the Togeda app (failed, stopped, missing, limit, ok)" },
   view: { fields: [f("what"), f("to")], means: "what's on screen changed: the view (arrange, session), Detail View, a panel" },
   sheet: { fields: [f("id"), yes("open")], means: "a dialog opened (open) or closed" },
-  play: { fields: [f("to")], means: "playback started (start) or stopped (stop)" },
+  play: { fields: [f("to"), f("secs", "s")], means: "playback started (start) or stopped (stop); \"start 4s\": it played 4 s and stopped, with nothing in between" },
   voice: { fields: [f("to"), f("secs", "s")], means: "they started or stopped recording a voice note for the team (what they say about the screen fits the pointer lines at that time)" },
   error: { fields: [f("msg"), f("at")], means: "a script error the page didn't catch; at = the top stack frames" },
   slow: { fields: [f("ms", "ms")], means: "the page froze for this long (a long task)" },
   key: { fields: [f("keys"), f("on"), f("did")], means: "a key the page acted on that ran no named command (so no cmd line), and where the keyboard was, then what it did (see \"→\" below); keys typed in text fields are never logged" },
   popup: { fields: [f("role"), f("label"), f("at", "y-press"), f("top", "y-top"), f("h", "h"), f("win", "win"), f("rows", "rows"), yes("scrolls"), yes("cut"), f("on"), f("items")],
     means: "a menu, list or dialog opened, in px: y-press = where the press that opened it was (from the window's top), y-top = its top, h = its height, win = the window's height; scrolls: not all its rows show; cut: it reaches past the window's edge; on = what was pressed to open it; items = its rows' names, in order" },
+  field: { fields: [f("what"), f("on"), f("did")], means: "they pressed Enter in a text field or left it (a rename, a typed value); never what they typed, only its name, the region and what it changed (see \"→\" below); no line when it changed nothing" },
   press: { fields: [f("what"), f("on"), f("did")], means: "they clicked a button, tab or row that ran no named command (so no cmd line); what = its name, on = the region it's in, then what it did (see \"→\" below)" },
   scroll: { fields: [f("on"), f("dy", "px-wheel"), f("moved", "px")], means: "they turned the wheel or swiped over a list or panel; dy = how far they turned it, moved = how far it moved (0: it was already at its end, or doesn't scroll)" },
   looks: { fields: [f("problem")], means: "a layout problem when it first showed on screen, before Send (the same words as the layout lines: outside, cut-text, overlap, wrapped, no-edge)" },
@@ -155,6 +161,46 @@ export function flagsOf(evs: Ev[]): Flag[][] {
 
 // ---------- Compaction ----------
 
+/**
+ * Says each thing once (round 8: an 8-minute session was mostly the same
+ * menu's rows and the same layout problem again; research: PostHog's aliases,
+ * dictionary encoding): a layout problem already seen goes, a pop-up with the
+ * same rows as before says so by time, a view change the line before already
+ * names goes, a menu's "open" goes when its pop-up line follows, and a play
+ * that only started and stopped is one line. Nothing a reader needs is lost.
+ */
+export function squeeze(evs: Ev[], rows: Map<string, string> = new Map()): Ev[] {
+  const looks = new Set<string>();
+  // a pop-up's rows seen twice or more go in the rows table once (m1, m2…), the lines name them
+  const uses = new Map<string, number>();
+  for (const e of evs) if (e.k === "popup" && typeof e.d.items === "string" && e.d.items) uses.set(e.d.items, (uses.get(e.d.items) ?? 0) + 1);
+  const out: Ev[] = [];
+  let said = { t: 0, did: "" }; // the last key, press, cmd or step line's "→ …"
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i], next = evs[i + 1];
+    if (/^(key|press|cmd|step)$/.test(e.k)) said = { t: e.t, did: String(e.d.did ?? "") };
+    if (e.k === "view" && e.t - said.t <= 1000 && said.did.includes(`${e.d.what} `) && said.did.includes(`→${e.d.to}`)) continue;
+    if (e.k === "view" && e.d.what === "menu" && e.d.to === "open" && next?.k === "popup" && next.t - e.t <= 1000) continue;
+    if (e.k === "play" && e.d.to === "start" && next?.k === "play" && next.d.to === "stop" && next.t - e.t <= 60_000) {
+      out.push({ ...e, d: { ...e.d, secs: Math.max(1, Math.round((next.t - e.t) / 1000)) } });
+      i++;
+      continue;
+    }
+    if (e.k === "looks") {
+      const p = String(e.d.problem ?? "").replace(/ \d+,\d+ \d+x\d+/, ""); // the same problem where it moved a little
+      if (looks.has(p)) continue;
+      looks.add(p);
+    } else if (e.k === "popup" && typeof e.d.items === "string" && (uses.get(e.d.items) ?? 0) > 1) {
+      let key = [...rows].find(([, v]) => v === e.d.items)?.[0];
+      if (!key) { key = `m${rows.size + 1}`; rows.set(key, e.d.items); }
+      out.push({ ...e, d: { ...e.d, items: `rows ${key}` } });
+      continue;
+    }
+    out.push(e);
+  }
+  return out;
+}
+
 export type CompactOpts = {
   /** The time the bundle is made: the last 5 minutes before it stay whole. */
   now: number;
@@ -162,6 +208,8 @@ export type CompactOpts = {
   focus?: number[];
   /** Most characters for all lines together; the oldest go first. */
   cap?: number;
+  /** How far back from `now` every line stays whole (5 minutes; Infinity: all), and the length of a summed-up stretch (5 minutes). */
+  last?: number; bucket?: number;
   redact?: (s: string) => string;
 };
 
@@ -183,7 +231,8 @@ export function compact(evs: Ev[], o: CompactOpts): string[] {
     }
     return false;
   };
-  const keep = (e: Ev) => o.now - e.t <= LAST_MS || near(e.t);
+  const last = o.last ?? LAST_MS, bucketMs = o.bucket ?? BUCKET_MS;
+  const keep = (e: Ev) => o.now - e.t <= last || near(e.t);
   const lines: string[] = [];
   let i = 0;
   while (i < evs.length) {
@@ -197,8 +246,8 @@ export function compact(evs: Ev[], o: CompactOpts): string[] {
       i = j;
       continue;
     }
-    // a summary line for the quiet stretch, one per 5 minutes
-    const start = evs[i].t, end = start - (start % BUCKET_MS) + BUCKET_MS;
+    // a summary line for the quiet stretch, one per bucket
+    const start = evs[i].t, end = start - (start % bucketMs) + bucketMs;
     const counts = new Map<string, number>();
     let j = i;
     for (; j < evs.length && !keep(evs[j]) && evs[j].t < end; j++) {
@@ -290,6 +339,14 @@ export type Bundle = {
   flags: string[];
   events: string[];
   session?: { from: number; to: number; events: number; lines: string[] };
+  /**
+   * Every line of this tab's session, when `events` sums some of it up
+   * (research option 3, "overview first"): a reader takes `events` first and
+   * looks a stretch up here only when a summed-up line hides what it needs.
+   */
+  whole?: string[];
+  /** A pop-up's rows that showed more than once, written once: a popup line says "rows m1". */
+  rows?: Record<string, string>;
   /** The screen as text (layoutLines), kept when Send Feedback opened: what looked wrong first, then the regions. */
   layout?: { at: number; lines: string[] };
   /** Names for the ids in the lines, only when the person ticked "Include names". */
@@ -300,13 +357,16 @@ export type Bundle = {
 export type BundleOpts = {
   /** "Include names": names stay in the text and a names table comes along. */
   names?: boolean;
-  /** "Include my last session": its events, compacted. */
+  /** This tab's session in this project (the session store's events): the lines start where it began, not 200 events back. */
+  tab?: Ev[] | null;
+  /** "Include an earlier session": its events, compacted. */
   session?: { from: number; to: number; events: Ev[] } | null;
   now?: number;
 };
 
-const LIMIT = 32_000; // characters for the lines without the session
-const SESSION_LIMIT = 120_000; // a 2-hour session in about 20 to 40k tokens
+const LIMIT = 32_000; // characters for the last 200 events alone (no session store)
+const SESSION_LIMIT = 96_000; // every line of a 2-hour session in about 20 to 30k tokens; with an earlier session too, this tab's gets 2/5 and that one 3/5
+const OVERVIEW_LIMIT = 24_000; // this tab's session summed up: what a reader takes first
 const LAYOUT_LIMIT = 8_000; // the screen as text: about 2k tokens
 const LAYOUT_MS = 30 * 60_000; // a screen read longer ago than this is left out
 
@@ -369,19 +429,30 @@ export function createTrace(env: () => Env = () => ({}), build = "dev") {
       try { state = stateFn(); } catch (e) { state = { error: String(e) }; }
       let here = "";
       try { here = pointerFn(); } catch { /* none */ }
-      const evs = [...ring].sort((a, b) => a.t - b.t); // a freeze is stamped when it began, and arrives after
+      // A freeze is stamped when it began, and arrives after. This tab's session (round 8: a problem 5 minutes
+      // back had left the last 200) gives what came before the ring; the ring's own events carry what they did.
+      const live = [...ring].sort((a, b) => a.t - b.t), first = live.length ? live[0].t : Infinity;
+      const before = (o.tab ?? []).filter((e) => e.t < first).sort((a, b) => a.t - b.t);
+      const rows = new Map<string, string>();
+      const evs = squeeze([...before, ...live], rows);
       const fl = flagsOf(evs);
       const b: Bundle = {
         v: 1, at: now, tz: -new Date(now).getTimezoneOffset(), build, env: env(), state,
         pointer: { now: redact(here), recent: pointers.slice(-10).map((p) => `${clock(p.t)} ${redact(p.text)}`) },
         flags: capLines(evs.flatMap((e, i) => (fl[i].length ? [line(e, fl[i], redact)] : [])), 4000),
-        events: compact(evs, { now, cap: LIMIT, redact }),
+        // With this tab's session: an overview (whole near flags and in the last 2 minutes, a line per quiet minute), every line in `whole`.
+        events: before.length ? compact(evs, { now, cap: OVERVIEW_LIMIT, last: 2 * 60_000, bucket: 60_000, redact }) : compact(evs, { now, cap: LIMIT, redact }),
         fingerprint: fingerprint(evs, String(state.view ?? "")),
       };
+      if (before.length) {
+        const whole = compact(evs, { now, cap: o.session?.events.length ? SESSION_LIMIT * 2 / 5 : SESSION_LIMIT, last: Infinity, redact });
+        if (whole.length !== b.events.length || whole.some((x, i) => x !== b.events[i])) b.whole = whole;
+      }
       if (o.session && o.session.events.length) {
         b.session = { from: o.session.from, to: o.session.to, events: o.session.events.length,
-          lines: compact([...o.session.events].sort((a, c) => a.t - c.t), { now: o.session.to, cap: SESSION_LIMIT, redact }) };
+          lines: compact(squeeze([...o.session.events].sort((a, c) => a.t - c.t), rows), { now: o.session.to, cap: before.length ? SESSION_LIMIT * 3 / 5 : SESSION_LIMIT, redact }) };
       }
+      if (rows.size) b.rows = Object.fromEntries([...rows].map(([k, v]) => [k, redact(v)]));
       if (kept && now - kept.at < LAYOUT_MS && kept.lines.length) b.layout = { at: kept.at, lines: headLines(kept.lines.map((x) => redact(x)), LAYOUT_LIMIT) };
       if (o.names) { try { b.names = namesFn(); } catch { /* none */ } }
       return b;
@@ -397,9 +468,10 @@ export function dictionary(): string {
   return Object.entries(KINDS).map(([k, v]) => `${k} ${v.fields.map((x) => (x.flag ? `[${x.name}]` : `<${x.name}${x.unit ? `>${x.unit}` : ">"}`)).join(" ")}: ${v.means}`).join("\n")
     + "\nFlags after a line: !noop (a command that changed nothing), !quick-undo (undone within 5 s; also on the edit when the Undo names it), !retry (the same command 3 times in 10 s),"
     + " !off (pressed while greyed out), !error, !refused, !dropout, !layout (a layout problem showed). A line ending \"×N to HH:MM:SS\" is the same line N times in a row."
-    + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch."
-    + "\n\"→ …\" as the last word of a key, press or cmd line: what changed in the 0.3 s after it, parts split by \"; \":"
-    + " \"name a→b\" (a value of the page's own state: the selected track, clips, slot or range, the insert line, the playhead, the view, a scroll position; ids, not names),"
+    + " A line \"HH:MM:SS-HH:MM:SS N events: …\" sums up a quiet stretch. A popup line ending \"rows m1\": its rows are under m1 in rows (a menu that opened more than once)."
+    + "\n\"→ …\" as the last word of a key, press, cmd or step line: what changed in the 0.3 s after it, parts split by \"; \":"
+    + " \"name a→b\" (a value of the page's own state: the selected track, clips, slot or range, the insert line, the playhead, the view, a scroll position, the open panel;"
+    + " \"mix t2\" a track's fader, pan and mute (M); soloed: the soloed tracks; names: a hash of the track names (a rename); edits: the person's own writes to the project so far; ids, not names),"
     + " \"focus: X in #region\" (the keyboard moved there), \"#list scrolled down 96px\" (a list or grid moved; \"to x,y\" when where it was isn't known),"
     + " \"menu opened\", \"sheet export opened\", \"then toast\" (other lines it caused, which follow it), or \"nothing changed\": none of these changed, so the key or press did nothing a person could see. What a line doesn't name didn't change: a selection that moved with no \"scrolled\" means no list followed it."
     + " A cmd line that wrote (1w or more) has it only when something else changed too. No \"→\": it wasn't looked at (no key or click came before it)."

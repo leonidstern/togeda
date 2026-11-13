@@ -70,9 +70,9 @@ export function FeedbackButton() {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState({ text: "", err: false });
-  // What's sent with it (issue #218): where you are and what you just did
-  // (ticked), your last session and names (not ticked). Nothing leaves the
-  // browser before Send.
+  // What's sent with it (issue #218): where you are and what you did in this
+  // session (ticked), an earlier session and names (not ticked). Nothing
+  // leaves the browser before Send.
   const [where, setWhere] = useState(true);
   const [withSession, setWithSession] = useState(false);
   const [names, setNames] = useState(false);
@@ -90,7 +90,12 @@ export function FeedbackButton() {
   });
   useEffect(() => {
     if (!open) return;
-    void sessionStore()?.sessions().then((list) => { setSessions(list); setPick((p) => (list.some((x) => x.id === p) ? p : list[0]?.id ?? "")); });
+    // Earlier sessions only: the one going on now always goes with "Where you are".
+    const store = sessionStore();
+    void store?.sessions().then((all) => {
+      const list = all.filter((x) => x.id !== store.current.id);
+      setSessions(list); setPick((p) => (list.some((x) => x.id === p) ? p : list[0]?.id ?? ""));
+    });
   }, [open]);
   if (!collab()?.signed) return null;
   const sent = Boolean(msg.text) && !msg.err;
@@ -103,8 +108,10 @@ export function FeedbackButton() {
   /** The context as it will be sent, or null without consent. */
   const context = async (): Promise<Bundle | null> => {
     if (!where) return null;
-    const evs = withSession && chosen ? await sessionStore()?.events(chosen.id) ?? [] : [];
-    return trace.bundle({ names, session: evs.length && chosen ? { from: chosen.from, to: chosen.to, events: evs } : null });
+    const store = sessionStore();
+    const tab = store ? await store.events(store.current.id) : [];
+    const evs = withSession && chosen ? await store?.events(chosen.id) ?? [] : [];
+    return trace.bundle({ names, tab, session: evs.length && chosen ? { from: chosen.from, to: chosen.to, events: evs } : null });
   };
   const show = async () => {
     if (shown !== null) { setShown(null); return; }
@@ -122,7 +129,7 @@ export function FeedbackButton() {
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0;
       setMsg({ err: true, text: status === 429 ? "You've sent a lot of feedback today. Try again tomorrow."
-        : status === 413 ? "That's too much to send at once. Untick Include my last session or record a shorter note, then press Send again."
+        : status === 413 ? "That's too much to send at once. Untick Include an earlier session or record a shorter note, then press Send again."
         : "Couldn't send your feedback. Check your connection and try again." });
     }
     setBusy(false);
@@ -152,11 +159,11 @@ export function FeedbackButton() {
             <div className="flex flex-col gap-2" id="feedback-sent-with">
               <h3 className={sheetH3}>What's sent with it</h3>
               <Checkbox id="feedback-where" isSelected={where} onChange={(v) => { setWhere(v); setShown(null); }}>Where you are and what you just did</Checkbox>
-              <p className={cx("m-0", note)}>Your view, selection and last 200 actions and errors, so we can find the problem. No audio, no pictures of your screen, no text you typed.</p>
+              <p className={cx("m-0", note)}>Your view, selection and what you did in this project since you opened it, summed up, so we can find the problem. No audio, no pictures of your screen, no text you typed.</p>
               {where && (
                 <>
                   <Checkbox id="feedback-session" isSelected={withSession} isDisabled={!chosen} onChange={(v) => { setWithSession(v); setShown(null); }}>
-                    {chosen ? `Include my last session (${lengthText(chosen.to - chosen.from)})` : "Include my last session (none yet in this browser)"}
+                    {chosen ? `Include an earlier session (${lengthText(chosen.to - chosen.from)})` : "Include an earlier session (none yet in this browser)"}
                   </Checkbox>
                   {withSession && sessions.length > 1 && (
                     <div className="pl-[22px]">
@@ -164,7 +171,7 @@ export function FeedbackButton() {
                         options={sessions.map((x) => ({ id: x.id, label: `${whenText(x.from)} · ${lengthText(x.to - x.from)}` }))} />
                     </div>
                   )}
-                  <p className={cx("m-0", note)}>Everything you did in this project since you opened it, summed up. Kept in this browser for 7 days.</p>
+                  <p className={cx("m-0", note)}>If the problem came before a reload: what you did in this project then, summed up. Kept in this browser for 7 days.</p>
                   <Checkbox id="feedback-names" isSelected={names} onChange={(v) => { setNames(v); setShown(null); }}>Include names of tracks, clips and people</Checkbox>
                 </>
               )}

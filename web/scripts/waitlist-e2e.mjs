@@ -129,7 +129,7 @@ try {
   await R.locator("#shortcuts").waitFor();
   await R.keyboard.press("Escape");
   await R.locator("#shortcuts").waitFor({ state: "detached" });
-  await R.waitForTimeout(2500); // the store writes every 2 s
+  await R.waitForTimeout(4000); // the store writes every 2 s and holds the last 1.5 s back (what each did is added meanwhile)
   await R.reload();
   await R.waitForFunction(() => window.__arrange?.status().joined, null, { timeout: 30000 });
   await R.click("#send-feedback");
@@ -139,9 +139,15 @@ try {
   await R.fill("#feedback-body", "I'd like MIDI tracks, and a way to export only the selected section.");
   if (SHOTS) await R.locator("#feedback").screenshot({ path: `${SHOTS}/feedback.png` });
   await R.fill("#feedback-body", `I'd like MIDI tracks. ${run}`);
-  await R.getByText("Include my last session").click();
-  await R.locator("#feedback-session-pick").click();
-  await R.locator("[role=option]").nth(1).click(); // the session before the reload
+  await R.click("#feedback-show");
+  const now = await R.locator("#feedback-preview").textContent();
+  ok("this session goes with Where you are, from its start", /"\d\d:\d\d:\d\d open /.test(now), now.slice(0, 200));
+  await R.click("#feedback-show");
+  await R.getByText("Include an earlier session").click();
+  if (await R.locator("#feedback-session-pick").count()) { // more than one earlier session in this browser: the newest
+    await R.locator("#feedback-session-pick").click();
+    await R.locator("[role=option]").nth(0).click();
+  }
   await R.click("#feedback-show");
   const shown = await R.locator("#feedback-preview").textContent();
   ok("the session before the reload has the key command", /cmd shortcuts key \d+w view/.test(shown), shown.slice(0, 200));

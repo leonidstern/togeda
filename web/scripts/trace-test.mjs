@@ -131,6 +131,33 @@ check(Object.keys(T.KINDS).every((k) => T.dictionary().includes(`${k} `)), "the 
   check(withS.session.events === sess.length && size <= 120_000, `${sess.length} session events in ${withS.session.lines.length} lines, ${size} characters`);
   check(withS.session.lines.some((l) => l.includes("dropout plugins t2 3x !dropout")), "the session keeps its dropout whole");
   check(JSON.stringify(withS).length < 192 * 1024, "the whole bundle fits the api's cap");
+  // round 8: a problem 5 minutes back has left the last 200 events; this tab's session still has it
+  const tab = new T.createTrace(() => ({}), "abc");
+  const evs = [];
+  tab.sink((e) => evs.push(e));
+  tab.event("open", { project: "p1" }, t0);
+  tab.event("step", { name: "Move Clip", w: 1 }, t0 + 20_000);
+  tab.event("undo", { name: "Move Clip" }, t0 + 21_000);
+  for (let i = 0; i < 400; i++) tab.event("cmd", { id: "zoom-out", from: "key", w: 0, view: true }, t0 + 60_000 + i * 1000);
+  const ring = tab.bundle({ now: t0 + 470_000 }), whole = tab.bundle({ now: t0 + 470_000, tab: evs });
+  check(!ring.events.some((l) => l.includes("Move Clip")), "the last 200 alone lost the early undo");
+  check(whole.events[0].startsWith("13:00:00 open p1") && whole.events.some((l) => l.includes('undo "Move Clip" !quick-undo')), `with this tab's session the lines start at open and keep the undo: ${whole.events.slice(0, 3).join(" | ")}`);
+  check(whole.events.filter((l) => l.includes("zoom-out")).length < 60, "and the rest still sums up");
+  check(whole.whole?.[0].startsWith("13:00:00 open p1") && whole.whole.some((l) => l.includes("zoom-out key 0w view ×")), `whole has every line, repeats merged: ${whole.whole?.length} lines`);
+  check(ring.whole === undefined, "the last 200 alone has no whole");
+  // say it once: a menu's rows twice go in the rows table; a layout problem once; an echo of a view change; play start and stop as one line
+  const sq = T.squeeze([
+    ev(0, "popup", { role: "menu", label: "Actions", items: "Mute | Solo" }), ev(1, "looks", { problem: "no-edge button \"Solo\" in #h 10,20 40x18: same color" }),
+    ev(5, "cmd", { id: "view", from: "key", w: 0, view: true, did: "→ view arrange→session" }), ev(5, "view", { what: "view", to: "session" }),
+    ev(6, "play", { to: "start" }), ev(9, "play", { to: "stop" }),
+    ev(10, "view", { what: "menu", to: "open" }), ev(10, "popup", { role: "menu", label: "Actions", items: "Mute | Solo" }), ev(11, "looks", { problem: "no-edge button \"Solo\" in #h 10,60 40x18: same color" }),
+  ], new Map());
+  check(sq.map((e) => T.line(e)).join(" | ") === '13:00:00 popup menu Actions "rows m1" | 13:00:01 looks "no-edge button \\"Solo\\" in #h 10,20 40x18: same color" | 13:00:05 cmd view key 0w view "→ view arrange→session" | 13:00:06 play start 3s | 13:00:10 popup menu Actions "rows m1"',
+    `say it once: ${sq.map((e) => T.line(e)).join(" | ")}`);
+  // this tab's 2 hours and an earlier 2 hours together still fit the api's cap
+  const busy = (from) => sess.map((e) => ({ ...e, t: e.t - t0 + from }));
+  const both = tr.bundle({ now: t0 + 4 * 3600_000, tab: busy(t0 + 2 * 3600_000), session: { from: t0, to: t0 + 2 * 3600_000, events: sess } });
+  check(JSON.stringify(both).length < 192 * 1024, `this tab's and an earlier session together: ${JSON.stringify(both).length} characters`);
 }
 
 // ---------- Pop-ups and the screen as text ----------
@@ -243,6 +270,30 @@ check(/→ …/.test(T.dictionary()) && /nothing changed/.test(T.dictionary()) &
   const off = t.event("cmd", { id: "paste", from: "key", off: true });
   await wait(40);
   check(wrote.d.did === undefined && noop.d.did === "→ nothing changed" && off.d.did === undefined, "commands: only one that wrote nothing can say nothing changed");
+  // Round 8: a drag's step says where the clip went; a writing step's own edit count isn't news; a mute shows on its track.
+  state = { ...state, at: "t3 13.1.1", edits: 40, "mix t3": "0dB C" };
+  heard.win.pointerdown({ target: grid });
+  document.activeElement = body;
+  state = { ...state, at: "t6 13.1.2", edits: 41 };
+  const drag = t.event("step", { name: "Move Clip", w: 1, ms: 2 });
+  await wait(40);
+  check(drag.d.did === "→ at t3 13.1.1→t6 13.1.2", `a drag's step: ${drag.d.did}`);
+  check(T.line(drag) .endsWith('step "Move Clip" 1w 2ms "→ at t3 13.1.1→t6 13.1.2"'), "and its line ends with it");
+  heard.win.pointerdown({ target: say });
+  state = { ...state, "mix t3": "0dB C M", edits: 42 };
+  const mute = t.event("press", { what: "Mute", on: "#headers" });
+  await wait(40);
+  check(mute.d.did === "→ edits 41→42; mix t3 0dB C→0dB C M", `a mute press: ${mute.d.did}`);
+  // A rename in a text field: no keys logged, one field line with what it changed when they press Enter.
+  heard.doc.focusin({ target: field });
+  state = { ...state, names: "b2c3d4e5" };
+  heard.win.keydown({ key: "Enter", repeat: false, target: field });
+  await wait(40);
+  const fl = t.recent().filter((x) => x.k === "field");
+  check(fl.length === 1 && T.line(fl[0]).endsWith('field #name "→ names none→b2c3d4e5"'), `a rename's field line: ${fl.length && T.line(fl[0])}`);
+  heard.doc.focusout({ target: field });
+  await wait(40);
+  check(t.recent().filter((x) => x.k === "field").length === 1, "leaving it after Enter adds nothing");
   // The next key closes the one before it, with the state as it was then.
   keydown("ArrowUp");
   state = { ...state, track: "t1" };

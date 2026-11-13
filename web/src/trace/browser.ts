@@ -7,18 +7,19 @@
 //   stack frames; watchSlow(): the page frozen 200 ms or more (Chromium).
 // - watchPopups(): where each menu, list or dialog opened and whether it fit
 //   the window (a cut-off menu is a layout bug no event line shows).
-// - watchEffects(): what each key, press and command did, on its own line:
+// - watchEffects(): what each key, press, command and drag's undo step did, on its own line:
 //   the page's glance before and after, where the keyboard went, which list
 //   scrolled and how far, what opened; or "nothing changed".
 // - layoutLines(): the screen as text when Send Feedback opens: the window,
 //   its regions with their boxes, and what looks wrong (text cut off, text
 //   over text, things past the window's edge). A wireframe, never pixels.
-// - SessionStore: every event also goes to IndexedDB, per project, so "my
-//   last session" survives a reload or a crash. A session runs from opening
-//   the project until 30 minutes without an event; sessions older than 7
-//   days are deleted. Writes are batched every 2 s, off the hot path. It
-//   never leaves the browser unless the person ticks "Include my last
-//   session" and presses Send.
+// - SessionStore: every event also goes to IndexedDB, per project, so a
+//   session survives a reload or a crash. A session runs from opening the
+//   project until 30 minutes without an event; sessions older than 7 days
+//   are deleted. Writes are batched every 2 s, off the hot path. Nothing
+//   leaves the browser before Send: the session going on now goes with
+//   "Where you are and what you just did", an earlier one only when the
+//   person ticks "Include an earlier session".
 
 import { changes, frames, type Env, type Ev, type Glance, type Trace } from "./trace";
 
@@ -266,7 +267,9 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
     const e = p.ev;
     p.ev = null;
     if (!e || e.d.did !== undefined) return;
-    const parts = changes(p.state, t.glanceNow());
+    // A command that wrote says so itself (its w), so its own count of edits isn't news.
+    const wrote = (e.k === "cmd" || e.k === "step") && (Number(e.d.w) > 0 || !!e.d.async);
+    const parts = changes(p.state, t.glanceNow(), 6).filter((x) => !(wrote && x.startsWith("edits ")));
     const told = new Set(parts.map((x) => x.split(" ")[0]));
     const now = document.activeElement;
     if (now !== p.focus && !(now && p.target && (now === p.target || now.contains(p.target) || p.target.contains(now)))) {
@@ -284,8 +287,7 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
       lists++;
     }
     for (const a of p.also) if (!(a.startsWith("view ") && told.has(a.split(" ")[1])) && !parts.includes(a)) parts.push(a);
-    // A command that wrote says so itself: "nothing changed" is only for what left no other mark.
-    const wrote = e.k === "cmd" && (Number(e.d.w) > 0 || !!e.d.async);
+    // "nothing changed" is only for what left no other mark.
     if (!parts.length && wrote) return;
     t.amend(e, { did: `→ ${parts.length ? parts.slice(0, 6).join("; ").slice(0, 240) : "nothing changed"}` });
   };
@@ -304,8 +306,9 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
   };
   const unsink = t.sink((e) => {
     const p = cur;
-    if (!p || e.t < p.at - 50 || e.t > p.at + 3000) return;
-    if (!p.ev && /^(key|press|cmd)$/.test(e.k) && !e.d.off) {
+    // A step after a pointer down is a drag (a clip moved, a fade bent): it can end a while later.
+    if (!p || e.t < p.at - 50 || e.t > p.at + (e.k === "step" && !p.ev ? 60_000 : 3000)) return;
+    if (!p.ev && /^(key|press|cmd|step)$/.test(e.k) && !e.d.off) {
       p.ev = e;
       p.timer = window.setTimeout(() => idle(() => finish(p)), settleMs);
     } else if (e !== p.ev && p.also.length < 6) {
@@ -316,13 +319,34 @@ export function watchEffects(t: Trace, settleMs = 300): () => void {
       if (say && !p.also.includes(say)) p.also.push(say);
     }
   });
-  addEventListener("keydown", onKey, true);
+  // A text field (a rename, a typed fader value): what was typed is never logged, but what it changed is,
+  // as one "field" line when they press Enter or leave it (round 8: renames and volume typing left no line).
+  const fields = new Map<Element, Glance>();
+  const fieldDone = (el: Element) => {
+    const before = fields.get(el);
+    if (!before) return;
+    fields.delete(el);
+    // soon, not idle: the app commits on the same blur (its handler runs after ours), and Send Feedback's press is a blur
+    window.setTimeout(() => {
+      const parts = changes(before, t.glanceNow(), 6);
+      if (!parts.length) return;
+      const on = regionOf(el);
+      t.event("field", { what: el.getAttribute("aria-label")?.slice(0, 40) || nameOf(el), on: on || undefined, did: `→ ${parts.join("; ").slice(0, 240)}` });
+    }, Math.min(settleMs, 50));
+  };
+  const onFocusIn = (e: FocusEvent) => { if (typing(e.target) && e.target instanceof Element && !fields.has(e.target)) fields.set(e.target, t.glanceNow()); };
+  const onFocusOut = (e: FocusEvent) => { if (e.target instanceof Element) fieldDone(e.target); };
+  const onKeyOrEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.target instanceof Element && typing(e.target)) fieldDone(e.target); onKey(e); };
+  addEventListener("keydown", onKeyOrEnter, true);
   addEventListener("pointerdown", onDown, true);
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  document.addEventListener("focusin", onFocusIn, true);
+  document.addEventListener("focusout", onFocusOut, true);
   return () => {
     unsink();
     if (cur) clearTimeout(cur.timer);
-    removeEventListener("keydown", onKey, true); removeEventListener("pointerdown", onDown, true); document.removeEventListener("scroll", onScroll, true);
+    removeEventListener("keydown", onKeyOrEnter, true); removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("scroll", onScroll, true); document.removeEventListener("focusin", onFocusIn, true); document.removeEventListener("focusout", onFocusOut, true);
   };
 }
 

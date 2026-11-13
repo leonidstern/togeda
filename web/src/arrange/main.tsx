@@ -2071,6 +2071,8 @@ trace.glance(() => {
   return {
     view: st.view, detail: st.detailHidden ? "hidden" : st.fx ? "track" : "clip", browser: st.sidebar ? "open" : "closed",
     track: st.selectedTrack, tracks: st.trackSel.length > 1 ? some(st.trackSel) : null, clips: some(st.selection),
+    // where the selected clips are, so a drag's step says where a clip went ("t3 13.1.1→t6 13.1.2")
+    at: some(st.selection.slice(0, 3).map((id) => { const c = model.clipById(id); return c ? `${c.span.t} ${model.barsText(c.span.s)}` : "?"; })),
     range: r ? `${model.barsText(r.s)}-${model.barsText(r.e)} on ${r.tracks.length}` : null,
     insert: mark ? `${model.barsText(mark.tick)} on ${mark.row}` : null,
     slot: st.slot ? `${st.slot.track}/${st.slot.scene}` : null, sessionClips: some(st.sessionSel),
@@ -2081,8 +2083,29 @@ trace.glance(() => {
     solo: st.solo.size || null, armed: st.armed, automation: st.autoShow ? "shown" : null,
     // what's in the song, so a write outside a named step (New Return Track) still shows (cached lists)
     audioTracks: model.tracks().length, returnTracks: model.returns().length, songClips: model.clips().length,
+    // round 8: a mute, a fader key, an opened panel or a rename read "nothing changed"
+    panel: collab?.panel ? `${collab.panel}/${collab.panel === "comments" ? collab.commentsTab : collab.historyTab}` : null,
+    soloed: some([...st.solo]), names: trackNames(), edits: myEdits(),
+    ...mixGlance(),
   };
 });
+/** My own writes to the song so far (my peer's op count): any edit shows, a named step or not. */
+function myEdits(): number | null { try { return doc.oplogVersion().get(doc.peerIdStr) ?? 0; } catch { return null; } }
+/** The tracks' names as a short hash: a rename shows without the name. */
+function trackNames(): string {
+  let h = 0x811c9dc5;
+  for (const t of model.tracks()) for (let i = 0; i < t.name.length; i++) h = Math.imul(h ^ t.name.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+/** Each track's fader, pan and mute ("mix t2": "-3.5dB L20 M"), the first 48 tracks: one moved shows which. */
+function mixGlance(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const t of [...model.tracks(), ...model.returns()].slice(0, 48)) {
+    const pan = Math.round(t.pan * 100);
+    out[`mix ${t.id}`] = `${Math.round(t.volumeDb * 10) / 10}dB ${pan === 0 ? "C" : pan < 0 ? `L${-pan}` : `R${pan}`}${t.mute ? " M" : ""}`;
+  }
+  return out;
+}
 trace.pointer(() => info.text());
 info.sig.subscribe(() => trace.pointed(info.text()));
 /** The names in this song (project, tracks, clips, people), longest first, as one search; made at most every 2 s. */

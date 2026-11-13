@@ -614,7 +614,17 @@ follow, add one line here in the same PR.
   from `watchEffects`: the page's `trace.glance` (a few cheap values in
   main.tsx: selection, slot, insert line, playhead, view) before and after,
   the focus, lists that scrolled, what opened; a new thing a key can change
-  goes in the glance.
+  goes in the glance. Round 8 (Leo 2026-11-13, "do recs" twice, after
+  research on how others feed sessions to AI): "Where you are" sends this
+  tab's whole session in the project (`tab`, from the session store; the
+  tickbox is now "Include an earlier session"), as an overview (`events`:
+  whole near flags and in the last 2 minutes, a line per quiet minute) plus
+  every line in `whole` for a reader to look up; `squeeze` says each thing
+  once (repeated menu rows in a `rows` table, a layout problem once, echo
+  lines, play start and stop as one line; no loop folding, it cost accuracy
+  in LogSieve); the glance sees every edit (each track's `mix`, `soloed`,
+  `panel`, a `names` hash, `edits` = my own op count) and a drag's `step`
+  gets its "→" too (`at`: the selected clips' track and bar).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
