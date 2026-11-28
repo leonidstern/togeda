@@ -12,9 +12,27 @@ import { runLoader } from "./ui/loaderMotion";
 
 const svg = document.querySelector<SVGSVGElement>("#boot svg");
 const stop = svg ? runLoader(svg) : () => {};
-import("./main").catch((e: unknown) => {
-  // The app didn't load or couldn't open the project: say so instead of loading for ever.
+import("./main").catch(async (e: unknown) => {
+  // The app didn't load or couldn't open the project. Open an empty project instead (Leo 2026-11-28, "open
+  // empty project if something like this ever happens"): a new one only on this computer, so work can go on and
+  // the project that failed waits in Projects. Only once: if the empty one fails too, say so instead of loading
+  // for ever (or looping).
   console.error(e);
+  const params = new URLSearchParams(location.search);
+  if (!params.has("empty") && !location.pathname.startsWith("/r/")) {
+    try {
+      const { addLocalProject } = await import("../localProjects");
+      const { id } = addLocalProject("Untitled");
+      const next = new URLSearchParams();
+      next.set("empty", "1");
+      const dev = params.get("dev_user");
+      if (dev) next.set("dev_user", dev);
+      location.replace(`/p/${id}?${next}`);
+      return;
+    } catch (err) {
+      console.error(err);
+    }
+  }
   stop();
   const text = document.querySelector("#boot span");
   if (text) text.textContent = "Couldn't open the project. Reload the page to try again.";
