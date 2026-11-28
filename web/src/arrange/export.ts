@@ -175,10 +175,16 @@ let cleanup: number | null = null;
 let unlock: (() => void) | null = null;
 let current: string | null = null; // this tab's export folder
 let currentDir: FileSystemDirectoryHandle | null = null;
-const holdFiles = () => {
-  if (unlock || !navigator.locks) return;
-  void navigator.locks.request(EXPORT_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
+let locked: Promise<void> | null = null;
+/** Takes the shared lock (once for all exports of this tab) and resolves when it is held, so no folder is made before it protects it. */
+const holdFiles = (): Promise<void> => {
+  if (locked || !navigator.locks) return locked ?? Promise.resolve();
+  return locked = new Promise<void>((granted) => {
+    navigator.locks.request(EXPORT_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { unlock = done; granted(); }))
+      .catch(() => { locked = null; granted(); });
+  });
 };
+const letGoOfFiles = () => { unlock?.(); unlock = null; locked = null; };
 const removeFolder = (name: string) => navigator.storage.getDirectory()
   .then((root) => root.getDirectoryHandle(EXPORT_DIR))
   .then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});
@@ -192,7 +198,7 @@ export function sweepExportFiles() {
 }
 async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
   try {
-    holdFiles();
+    await holdFiles();
     currentDir = null;
     const root = await navigator.storage.getDirectory();
     if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
@@ -235,7 +241,8 @@ export function releaseExport(bytes = 0) {
     cleanup = null;
     if (!name || name !== current) return; // a newer export took over
     current = null;
-    void removeFolder(name).then(() => { unlock?.(); unlock = null; });
+    // Only when no newer export has started meanwhile: its folder needs the lock.
+    void removeFolder(name).then(() => { if (!current) letGoOfFiles(); });
   }, Math.max(60_000, bytes / 20_000));
 }
 

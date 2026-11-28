@@ -271,15 +271,31 @@ export class Media {
    * channels until the returned function lets them go.
    */
   async inMemory(hashes: Iterable<string>): Promise<() => void> {
-    const read: string[] = [];
+    const held: string[] = [];
     for (const h of new Set(hashes)) {
       const a = this.audio.get(h);
-      if (!a || a.channels) continue;
+      if (!a || (a.channels && !a.disk)) continue;
+      // Each caller holds the file itself, so a later release can't take the samples from an export still using them.
+      this.memHolds.set(h, (this.memHolds.get(h) ?? 0) + 1);
+      held.push(h);
+      if (a.channels) continue;
       const pcm = await this.pcm(h);
-      if (pcm && this.audio.get(h) === a && !a.channels) { a.channels = pcm; read.push(h); }
+      if (pcm && this.audio.get(h) === a && !a.channels) a.channels = pcm;
     }
-    return () => { for (const h of read) { const a = this.audio.get(h); if (a?.disk) a.channels = null; } };
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      for (const h of held) {
+        const n = (this.memHolds.get(h) ?? 1) - 1;
+        if (n > 0) { this.memHolds.set(h, n); continue; }
+        this.memHolds.delete(h);
+        const a = this.audio.get(h);
+        if (a?.disk) a.channels = null;
+      }
+    };
   }
+  private memHolds = new Map<string, number>();
 
   /**
    * Files that must be in memory whole (warped clips, Session clips): one
