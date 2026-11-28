@@ -21,6 +21,8 @@ const clip = z.object({
 const slot = z.object({ scene: z.int().check(z.gte(0)), clip, loop: z.boolean(), len: z.number().check(z.gt(0), z.lte(3600)) });
 const point = z.object({ sec, value: finite, hold: z.boolean() });
 const marker = z.object({ sec, name });
+const tempoPoint = z.object({ beat: z.number().check(z.gte(-1e6), z.lte(1e7)), bpm: z.number().check(z.gte(10), z.lte(1000)), linear: z.boolean() });
+const sigPoint = z.object({ beat: z.number().check(z.gte(0), z.lte(1e7)), n: z.int().check(z.gte(1), z.lte(32)), d: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8), z.literal(16), z.literal(32)]) });
 const track = z.object({
   kind: z.enum(["audio", "return"]), name, volumeDb: finite, pan: z.number().check(z.gte(-1), z.lte(1)), mute: z.boolean(),
   sends: z.array(z.object({ to: z.string(), db: finite, pre: z.boolean() })).check(z.maxLength(64)),
@@ -32,6 +34,8 @@ const head = z.object({
   bpm: z.number().check(z.gte(10), z.lte(1000)),
   sig: z.tuple([z.int().check(z.gte(1), z.lte(64)), z.int().check(z.gte(1), z.lte(64))]),
   tracks: z.array(z.unknown()).check(z.maxLength(1000)),
+  tempo: z.array(z.unknown()).check(z.maxLength(100_000)),
+  sigs: z.array(z.unknown()).check(z.maxLength(100_000)),
   master: z.object({ volumeDb: finite }),
   scenes: z.array(name).check(z.maxLength(256)),
 });
@@ -46,6 +50,8 @@ export function checkPlan(plan: Plan): Plan {
     if (ok.length < list.length) skip(what(list.length - ok.length));
     return ok;
   };
+  plan.tempo = keep(plan.tempo, tempoPoint, (n) => `${n} tempo change${n === 1 ? "" : "s"} with values out of range`);
+  plan.sigs = keep(plan.sigs, sigPoint, (n) => `${n} time signature change${n === 1 ? "" : "s"} with values out of range`);
   const points = (auto: Plan["master"]["auto"], where: string) => auto.map((a) => ({
     ...a, points: keep(a.points, point, (n) => `${where}: ${n} automation point${n === 1 ? "" : "s"} with values out of range`),
   }));

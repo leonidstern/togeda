@@ -18,13 +18,15 @@
 import type { WarpMode } from "../model";
 import { checkPlan } from "./check";
 import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
-import { kid, kids, parseXml, type El } from "./xml";
-import { Zip, normPath } from "./zip";
+import { kid, kids, parseXml, xsBool, type El } from "./xml";
+import { LIMIT_PRESET, Zip, normPath } from "./zip";
 import { BRIDGE } from "../bridge/name";
 
 export type Unit = "beats" | "seconds";
 
-export type PlanFx = { key: string; plugin: string; name: string; vendor: string; format: string; bypass: boolean; state: string | null };
+export type PlanFx = { key: string; plugin: string; name: string; vendor: string; format: string; bypass: boolean; state: string | null;
+  /** Parameters the file holds with a value (parameter id -> 0..1); played only when the plug-in has no saved settings, since the settings already hold them. */
+  params: Record<string, number> };
 /** One automation lane: `target` is "vol", "pan" or "fx:<slot key>:<param id>" (automation.md AUT-3). */
 export type PlanAuto = { target: string; name: string; points: { sec: number; value: number; hold: boolean }[] };
 export type PlanClip = {
@@ -85,6 +87,8 @@ export const MAX_IMPORT_STATE = 180_000;
 /** Return tracks the engine will have (ENG-24). */
 export const MAX_RETURNS = 4;
 const MIN_DB = -200; // -inf (CD-4)
+/** Most points a file's tempo ramps are sampled at (a ramp over thousands of beats would fill the tab's memory). */
+export const MAX_RAMP_SAMPLES = 20_000;
 
 const num = (s: string | undefined): number | undefined => {
   if (s === undefined || s === "") return undefined;
@@ -153,14 +157,20 @@ export class Tempo {
     const k = (b.bpm - a.bpm) / (b.beat - a.beat);
     return a.beat + (a.bpm * (Math.exp((k * (sec - a.sec)) / 60) - 1)) / k;
   }
-  /** Absolute seconds where beats-to-seconds bends: tempo points, and every quarter beat on ramps. */
+  /** True when `breaks()` had to sample ramps farther apart than a quarter beat to stay inside MAX_RAMP_SAMPLES. */
+  coarse = false;
+  /** Absolute seconds where beats-to-seconds bends: tempo points, and every quarter beat on ramps (farther apart on very long ones). */
   breaks(): number[] {
     if (this.constant) return [];
+    let ramp = 0;
+    this.p.forEach((a, i) => { const b = this.p[i + 1]; if (b && a.linear && b.bpm !== a.bpm) ramp += b.beat - a.beat; });
+    const step = Math.max(0.25, ramp / MAX_RAMP_SAMPLES);
+    this.coarse = step > 0.25;
     const out: number[] = [];
     this.p.forEach((a, i) => {
       out.push(a.sec);
       const b = this.p[i + 1];
-      if (b && a.linear && b.bpm !== a.bpm) for (let x = a.beat + 0.25; x < b.beat; x += 0.25) out.push(this.sec(x));
+      if (b && a.linear && b.bpm !== a.bpm) for (let x = a.beat + step; x < b.beat; x += step) out.push(this.sec(x));
     });
     return out;
   }
@@ -232,15 +242,18 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   const tempoPts: { beat: number; bpm: number; linear: boolean }[] = [];
   if (tempoAuto) {
     const u = unitOf(tempoAuto.attrs.timeUnit) ?? arrUnit;
-    let lastSec = 0, lastBeat = 0, lastBpm = baseBpm;
+    let lastSec = 0, lastBeat = 0, lastBpm = baseBpm, lastLinear = false;
     const pts = kids(tempoAuto, "RealPoint").map((p) => ({ t: num(p.attrs.time), v: num(p.attrs.value), linear: p.attrs.interpolation === "linear" }))
       .filter((p): p is { t: number; v: number; linear: boolean } => p.t !== undefined && p.v !== undefined && p.v > 0)
       .sort((a, b) => a.t - b.t);
     for (const p of pts) {
-      // Points in seconds: count beats as if each tempo held until the next point.
-      const beat = u === "beats" ? p.t : lastBeat + ((p.t - lastSec) * lastBpm) / 60;
+      // Points in seconds: a hold counts beats at its tempo; a ramp takes the beats that make the glide last exactly until the point
+      // (the mean of its two tempos on the log scale, as Tempo.span glides).
+      const dt = p.t - lastSec;
+      const beat = u === "beats" ? p.t
+        : lastBeat + (lastLinear && lastBpm !== p.v ? (dt * (p.v - lastBpm)) / (60 * Math.log(p.v / lastBpm)) : (dt * lastBpm) / 60);
       tempoPts.push({ beat, bpm: p.v, linear: p.linear });
-      lastSec = p.t; lastBeat = beat; lastBpm = p.v;
+      lastSec = p.t; lastBeat = beat; lastBpm = p.v; lastLinear = p.linear;
     }
   }
   const tempo = new Tempo(baseBpm, tempoPts);
@@ -319,6 +332,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     from: -Infinity, to: Infinity, breaks: tempo.breaks(), fades: [], inClip: false, name: "",
   };
 
+  if (tempo.coarse) change(`The file's tempo ramps are very long, so they're followed at up to ${MAX_RAMP_SAMPLES.toLocaleString("en-US")} points; clips on a steep ramp may sit a little off.`);
+
   const CONTENT = new Set(["Timeline", "Lanes", "Notes", "Clips", "ClipSlot", "Markers", "Warps", "Audio", "Video", "Points"]);
 
   function walk(el: El, parent: Ctx) {
@@ -361,7 +376,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   }
 
   function clip(c: El, ctx: Ctx) {
-    if (c.attrs.enable === "false") { const t = tally(ctx.track); if (t) t.disabled++; return; }
+    if (xsBool(c.attrs.enable) === false) { const t = tally(ctx.track); if (t) t.disabled++; return; }
     const T = num(c.attrs.time) ?? 0;
     const P = num(c.attrs.playStart) ?? 0;
     const playStop = num(c.attrs.playStop);
@@ -369,8 +384,9 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const S = ctx.abs(T, ctx.unit);
     const Sb = tempo.beat(S);
     // Offsets from the clip's start, in either unit, to absolute seconds and back.
-    const base = (d: number, u: Unit) => (u === "seconds" ? S + d : tempo.sec(Sb + d));
-    const binv = (a: number, u: Unit) => (u === "seconds" ? a - S : tempo.beat(a) - Sb);
+    // In the timeline's own unit they go through the parent's time (a warp on it stretches what's inside too).
+    const base = (d: number, u: Unit) => (u === ctx.unit ? ctx.abs(T + d, u) : u === "seconds" ? S + d : tempo.sec(Sb + d));
+    const binv = (a: number, u: Unit) => (u === ctx.unit ? ctx.inv(a, u) - T : u === "seconds" ? a - S : tempo.beat(a) - Sb);
     const dur = num(c.attrs.duration);
     const E = dur !== undefined ? ctx.abs(T + dur, ctx.unit) : playStop !== undefined ? base(playStop - P, U) : Infinity;
 
@@ -457,7 +473,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const from = Math.max(ctx.from, ctx.abs(0, "seconds"));
     const to = Math.min(ctx.to, ctx.abs(duration, "seconds"));
     if (!(to - from > 0.001) || !Number.isFinite(from) || !Number.isFinite(to)) return;
-    if (f.attrs.external === "true" || !zip.find(path)) { missing.add(f.attrs.path); return; }
+    if (xsBool(f.attrs.external) === true || !zip.find(path)) { missing.add(f.attrs.path); return; }
 
     const src0 = ctx.inv(from, "seconds"), src1 = ctx.inv(to, "seconds");
     const inside = [...new Set(ctx.breaks.filter((b) => b > from + 1e-6 && b < to - 1e-6))].sort((x, y) => x - y);
@@ -595,7 +611,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const v = num(e?.attrs.value);
     return e && v !== undefined ? toPan(v, undefined, e) : 0;
   };
-  const muteOf = (ch: El | null) => value(ch, "Mute")?.attrs.value === "true";
+  const muteOf = (ch: El | null) => xsBool(value(ch, "Mute")?.attrs.value) === true;
 
 
   // ----- Plug-ins -----
@@ -613,7 +629,11 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       if (role !== "audioFX") { left.push(`${name} (${role === "instrument" ? "instrument" : "MIDI effect"})`); continue; }
       const statePath = kid(d, "State")?.attrs.path;
       const stateEntry = statePath ? zip.find(statePath) : undefined;
-      const bytes = stateEntry ? new Uint8Array(await (await zip.read(stateEntry)).arrayBuffer()) : null;
+      let bytes: Uint8Array | null = null;
+      if (stateEntry) {
+        try { bytes = new Uint8Array(await (await zip.read(stateEntry, LIMIT_PRESET)).arrayBuffer()); }
+        catch { change(`${info.name}: the settings of ${name} couldn't be read from the file; it loads with its defaults.`); }
+      }
       let plugin: string | null = null, format = "", state: Uint8Array | null = null;
       if (d.name === "Vst3Plugin") {
         format = "VST3";
@@ -641,7 +661,15 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       }
       const key = newKey();
       slotOf.set(d, key);
-      out.push({ key, plugin, name, vendor: (d.attrs.deviceVendor ?? "").slice(0, 64), format, bypass: deviceOff(d), state: b64 });
+      const params: Record<string, number> = {};
+      if (!b64) {
+        for (const q of kid(d, "Parameters")?.children ?? []) {
+          const id = q.attrs.parameterID, raw = q.name === "BoolParameter" ? xsBool(q.attrs.value) : num(q.attrs.value);
+          if (id === undefined || !/^-?\d+$/.test(id) || raw === undefined) continue;
+          params[id] = toNorm(typeof raw === "boolean" ? (raw ? 1 : 0) : raw, undefined, q);
+        }
+      }
+      out.push({ key, plugin, name, vendor: (d.attrs.deviceVendor ?? "").slice(0, 64), format, bypass: deviceOff(d), state: b64, params });
     }
     if (left.length) skip(`${info.name}: ${left.join(", ")} (built-in devices and instruments from the other DAW can't be imported)`);
     return out;
@@ -743,7 +771,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const plan = planOf.get(info);
     if (!plan || !info.channel) continue;
     for (const s of kids(kid(info.channel, "Sends") ?? info.channel, "Send")) {
-      if (kid(s, "Enable")?.attrs.value === "false") continue;
+      if (xsBool(kid(s, "Enable")?.attrs.value) === false) continue;
       const to = s.attrs.destination ? returnKey.get(s.attrs.destination) : undefined;
       const vol = kid(s, "Volume");
       const v = num(vol?.attrs.value);

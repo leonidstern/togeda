@@ -528,7 +528,7 @@ export type ProjectFolder = { id: string; name: string; pos: number };
  */
 export type ImportLane = { target: string; meta: Record<string, unknown>; points: [number, number, number][] };
 /** What a DAWproject import writes (dawproject/apply.ts). Sends name their return by index into `tracks`. */
-export type ImportFx = Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "bypass" | "state" | "by"> & { stateHash?: string | null };
+export type ImportFx = Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "bypass" | "state" | "by"> & { stateHash?: string | null; /** Parameter id -> 0..1, for a plug-in that comes without saved settings. */ params?: Record<string, number> };
 export type ImportTrack = {
   kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   fx: ImportFx[];
@@ -3773,7 +3773,8 @@ export class Model {
         for (const [k, v] of Object.entries({ plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format,
           bypass: f.bypass, pos: from + i, by: f.by, state })) m.set(k, v as never);
         if (sh) m.set("sh", sh);
-        grow(200 + (state?.length ?? 0));
+        for (const [id, v] of Object.entries(f.params ?? {})) m.set(`p:${id}`, v);
+        grow(200 + (state?.length ?? 0) + Object.keys(f.params ?? {}).length * 24);
       });
     };
     if (spec.clearEmpty) {
