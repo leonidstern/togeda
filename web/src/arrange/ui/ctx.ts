@@ -208,6 +208,8 @@ export type Ctx = {
   drops: DropoutLog;
   /** A lane's node: the track id, or Main's for "master". */
   autoNode: (track: string) => string | null;
+  /** The lanes a track shows (automation's first, then those under it). */
+  autoShownOf: (track: string) => string[];
   /** Main's loudness while playing; reset starts integrated and true peak again. */
   loudness: (reset?: boolean) => ReturnType<Engine["loudness"]>;
   /** Tracks from another song (../trackCopy.ts): Bring Back Tracks, Import Tracks, Save as New Project. */

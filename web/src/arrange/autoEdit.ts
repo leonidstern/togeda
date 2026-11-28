@@ -3,7 +3,7 @@
 // them, and editing points with the pointer and keys. Recording (Touch, Latch) is in ./automation.ts; main.tsx
 // passes what this needs and routes the lane rows' events here.
 
-import { AUTO_H, AutoRecorder, canHold, fmtAuto, fromFrac, isHeld, lanePts, replaceRange, TARGETS, targetName, toFrac, toggleHold, type AutoMode } from "./automation";
+import { AUTO_H, AutoRecorder, canHold, fmtAuto, fromFrac, fxTarget, isHeld, lanePts, parseFxTarget, replaceRange, TARGETS, targetName, toFrac, toggleHold, type AutoMode } from "./automation";
 import { autoBox, contentY, pinShift, RULER_H, type AutoDraw, type Row, type View } from "./canvas";
 import { autoValueAt, type AutoPt, type AutoTarget, type Model } from "./model";
 import type { LocalState, MenuEntry } from "./ui/ctx";
@@ -18,6 +18,8 @@ export type AutoDeps = {
   staticValue: (track: string, target: AutoTarget) => number;
   /** The value I hear from a control now: a held control's, else its lane's or its static one. */
   heardValue: (track: string, target: AutoTarget) => number;
+  /** A track's plug-ins and the parameters each can automate (the project's saved list, else the plug-in host's). */
+  fxParams: (track: string) => { key: string; name: string; params: { id: string; name: string }[] }[];
 };
 
 type Drag = {
@@ -81,8 +83,17 @@ export function createAutoEdit(d: AutoDeps) {
   let hoverLine: string | null = null;
 
   const nodeOf = (track: string) => (track === "master" ? model.masterId() : track);
-  /** Main and a VCA have a volume lane only. */
-  const volOnly = (track: string) => track === "master" || !!model.track(track)?.vca;
+  /** A VCA has a volume lane only; Main has volume and its plug-ins' lanes, no pan. */
+  const volOnly = (track: string) => !!model.track(track)?.vca;
+  const noPan = (track: string) => track === "master" || volOnly(track);
+  /** Volume and Pan, as the track has them. */
+  const ownTargets = (track: string): AutoTarget[] => (noPan(track) ? ["vol"] : TARGETS);
+  /** The track's plug-in lanes with points, for plug-ins still on it. */
+  const fxWithPoints = (track: string): AutoTarget[] => {
+    const node = nodeOf(track), keys = new Set(d.fxParams(track).map((f) => f.key));
+    if (!node) return [];
+    return [...model.autoLanes().values()].filter((l) => l.node === node && l.pts.length && keys.has(parseFxTarget(l.target)?.slot ?? "")).map((l) => l.target as AutoTarget);
+  };
   const rowLane = (r: Row | undefined) => {
     if (!r || r.kind !== "auto" || !r.laneId) return null;
     const node = nodeOf(r.trackId);
@@ -95,8 +106,11 @@ export function createAutoEdit(d: AutoDeps) {
    */
   function shown(track: string): AutoTarget[] {
     if (volOnly(track)) return ["vol"];
-    const picked = st.autoShown.get(track);
+    const keys = new Set(d.fxParams(track).map((f) => f.key));
+    // A plug-in lane goes with its plug-in.
+    const picked = st.autoShown.get(track)?.filter((t) => { const fx = parseFxTarget(t); return !fx || keys.has(fx.slot); });
     if (picked?.length) return picked;
+    if (track === "master") return ["vol"];
     const node = nodeOf(track), has = (t: AutoTarget) => !!(node && model.autoLane(node, t)?.pts.length);
     return [!has("vol") && has("pan") ? "pan" : "vol"];
   }
@@ -269,7 +283,7 @@ export function createAutoEdit(d: AutoDeps) {
       const f0 = toFrac("vol", g.grab), z = toFrac("vol", 0);
       if (Math.abs((f0 + df - z) * boxH) < UNITY_STOP) { df = z - f0; unity = true; }
     }
-    const name = targetName(g.target);
+    const name = targetName(g.target, g.node);
     const now = g.grab !== undefined ? fromFrac(g.target, toFrac(g.target, g.grab) + df) : 0;
     const change = g.grab !== undefined ? fmtDelta(g.target, g.grab, now) : "";
     const value = `${name} ${fmtAuto(g.target, now)}${change ? ` (${change})` : ""}`;
@@ -335,7 +349,7 @@ export function createAutoEdit(d: AutoDeps) {
       { id: "draw-e", tick: e, v: outer(e + 0.001), sub: 3 },
     ].sort((a, b) => a.tick - b.tick || a.sub - b.sub);
     d.invalidate(false);
-    return `Drawing ${targetName(g.target)} ${fmtAuto(g.target, fromFrac(g.target, f))} at ${fmtTicks(tickAt(cx), true)} · from ${fmtTicks(s, true)} to ${fmtTicks(e, true)}`;
+    return `Drawing ${targetName(g.target, g.node)} ${fmtAuto(g.target, fromFrac(g.target, f))} at ${fmtTicks(tickAt(cx), true)} · from ${fmtTicks(s, true)} to ${fmtTicks(e, true)}`;
   }
 
   function up() {
@@ -406,7 +420,7 @@ export function createAutoEdit(d: AutoDeps) {
     const p = pointAt(r, l.node, l.target, x, y);
     const h = p?.id ?? null;
     if (h !== hover) { hover = h; d.invalidate(false); }
-    const name = targetName(l.target);
+    const name = targetName(l.target, l.node);
     if (!d.canEdit()) return `${name} automation`;
     if (p) return `${name} point ${fmtAuto(l.target, p.v)} at ${fmtTicks(p.tick, true)}: drag to move it (Shift: fine) · double-click or Option-click: remove it`;
     const s = selOn(l.node, l.target);
@@ -458,7 +472,7 @@ export function createAutoEdit(d: AutoDeps) {
     const v = d.heardValue(track, s.target);
     replaceRange(model, s.node, s.target, s.s, s.e, [{ tick: s.s, v }, { tick: s.e, v }], true, d.staticValue(track, s.target));
     st.autoSel = { ...s, ids: [] };
-    d.toast(`${targetName(s.target)} ${fmtAuto(s.target, v)} written to the selection`);
+    d.toast(`${targetName(s.target, s.node)} ${fmtAuto(s.target, v)} written to the selection`);
     return true;
   }
   const hasSelection = () => !!st.autoSel && (st.autoSel.e > st.autoSel.s || st.autoSel.ids.length > 0);
@@ -480,7 +494,7 @@ export function createAutoEdit(d: AutoDeps) {
       { id: "auto-delete", label: "Delete Selected Points", edit: true, disabled: !sel || (!sel.ids.length && sel.e <= sel.s), run: () => { st.autoSel = sel; deleteSelected(); } },
       { id: "auto-hold", label: "Hold Until Next Point", checked: !!sel?.ids.length && sel.ids.every((id) => isHeld(lanePts(model, node, target), id)),
         edit: true, disabled: !sel?.ids.length || !sel.ids.some((id) => canHold(lanePts(model, node, target), id)), run: () => { toggleHold(model, node, target, sel!.ids); } },
-      { id: "auto-write-sel", label: `Write Current ${targetName(target)} to Selection`, edit: true, disabled: !sel || sel.e <= sel.s, run: () => { st.autoSel = sel; writeToSelection(); } },
+      { id: "auto-write-sel", label: `Write Current ${targetName(target, node)} to Selection`, edit: true, disabled: !sel || sel.e <= sel.s, run: () => { st.autoSel = sel; writeToSelection(); } },
       "-",
       { id: "auto-mode", label: "Automation Mode", items: (["off", "read", "touch", "latch"] as const).map((m) => ({
         id: `auto-mode-${m}`, label: modeLabel(m), checked: m === "off" ? lane?.read === false : lane?.read !== false && mode === m,
@@ -489,11 +503,22 @@ export function createAutoEdit(d: AutoDeps) {
     );
     // The lane on the track opens the others under it; a lane under the track can go (its points stay).
     const list = shown(track), onTrack = list[0] === target;
-    if (onTrack && !volOnly(track))
-      for (const t of TARGETS) if (t !== target) {
+    if (onTrack && !volOnly(track)) {
+      for (const t of [...new Set([...ownTargets(track), ...fxWithPoints(track)])]) if (t !== target) {
         const on = list.includes(t);
-        items.push({ id: `auto-show-${t}`, label: on ? `Hide ${targetName(t)} Lane` : `Show ${targetName(t)} in Own Lane`, run: () => setShown(track, t, !on) });
+        items.push({ id: `auto-show-${t}`, label: on ? `Hide ${targetName(t, node)} Lane` : `Show ${targetName(t, node)} in Own Lane`, run: () => setShown(track, t, !on) });
       }
+      // Any plug-in parameter (Pro Tools' plug-in automation): a lane of its own under the track.
+      const fx = d.fxParams(track);
+      if (fx.length) items.push({ id: "auto-fx", label: "Show Plug-in Lane", items: fx.map((f) => ({
+        id: `auto-fx-${f.key}`, label: f.name, disabled: !f.params.length,
+        items: f.params.length ? f.params.slice(0, 300).map((p) => {
+          const t = fxTarget(f.key, p.id) as AutoTarget, on = list.includes(t);
+          return { id: `auto-fx-${f.key}-${p.id}`, label: p.name, checked: on, run: () => setShown(track, t, !on) };
+        }) : undefined,
+        run: () => {},
+      })) });
+    }
     if (!onTrack) items.push({ id: "auto-hide", label: "Hide This Lane", run: () => setShown(track, target, false) });
     items.push("-", { id: "auto-clear", label: "Clear Lane", danger: true, edit: true, disabled: !lane?.pts.length, run: () => { model.editAuto(node, target, { remove: lane!.pts.map((p) => p.id) }); clearSel(); } });
     return items;
@@ -503,10 +528,10 @@ export function createAutoEdit(d: AutoDeps) {
   function setMode(track: string, m: "off" | AutoMode) {
     const node = nodeOf(track);
     if (!node || !d.canEdit()) return;
-    const lane = model.autoLane(node, "vol"), pan = model.autoLane(node, "pan");
     const read = m !== "off";
-    for (const t of volOnly(track) ? (["vol"] as AutoTarget[]) : TARGETS) {
-      const l = t === "vol" ? lane : pan;
+    // Every lane of the track: Volume, Pan and its plug-ins'.
+    for (const t of [...new Set([...ownTargets(track), ...fxWithPoints(track)])]) {
+      const l = model.autoLane(node, t);
       if ((l?.read !== false) !== read && (l || !read)) model.setAutoRead(node, t, read);
     }
     if (m === "off" || m === "read") st.autoMode.delete(track); else st.autoMode.set(track, m);

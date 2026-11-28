@@ -15,9 +15,11 @@ import { Model, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxOff } from "../../src/arrange/model";
+import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
 import { ringOut } from "../../src/arrange/ringout";
 import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests/ws.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
+import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { midiClip, midiTrack, readNotes, setNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
@@ -533,7 +535,8 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
     for (const [n, [index, t]] of jobs.entries()) {
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const id = `render:${n}:${t.id}`;
-      const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params,
+      const auto = fxAutomation(m, t.id);
+      const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {},
         state: sl.state ?? (sl.stateHash ? o.parts.plugins.get(sl.stateHash) ?? null : null) }));
       ws.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, rate: 48000, slots });
       let chain;
@@ -763,6 +766,30 @@ function slot(o: Open, t: Track, ref: string) {
   return s;
 }
 
+/**
+ * A lane's target from what an agent writes: vol, pan, or a plug-in
+ * parameter as "<plug-in>/<parameter>" (the plug-in by number, name or key;
+ * the parameter by id or name, as `fx <p> <track> show <n>` lists them).
+ */
+function autoTarget(t: Track, spec: string): string {
+  if (spec === "vol" || spec === "pan") return spec;
+  if (spec.startsWith("fx:")) return spec;
+  const cut = spec.lastIndexOf("/");
+  if (cut < 0) throw new Error(`auto: vol, pan or <plug-in>/<parameter> (like "1/gain"); ${t.name}'s plug-ins: ${t.fx.map((f, i) => `${i + 1} ${f.name}`).join(", ") || "none"}`);
+  const s = /^\d+$/.test(spec.slice(0, cut)) ? t.fx[Number(spec.slice(0, cut)) - 1] : t.fx.find((f) => f.key === spec.slice(0, cut) || f.name.toLowerCase() === spec.slice(0, cut).toLowerCase());
+  if (!s) throw new Error(`no plug-in ${spec.slice(0, cut)} on ${t.name}; it has: ${t.fx.map((f, i) => `${i + 1} ${f.name}`).join(", ") || "none"}`);
+  const want = spec.slice(cut + 1), info = s.info?.find((p) => p.id === want || p.name.toLowerCase() === want.toLowerCase());
+  if (!info && !(want in s.params) && s.info?.length) throw new Error(`${s.name} has no parameter ${want}; see fx <p> ${t.name} show ${t.fx.indexOf(s) + 1}`);
+  return fxTarget(s.key, info?.id ?? want);
+}
+/** A lane's name for agents: vol, pan, or "<plug-in>/<parameter name>". */
+function autoName(t: Track, target: string): string {
+  const x = parseFxTarget(target);
+  if (!x) return target;
+  const s = t.fx.find((f) => f.key === x.slot);
+  return `${s?.name ?? "(removed plug-in)"}/${s?.info?.find((p) => p.id === x.param)?.name ?? x.param}`;
+}
+
 // ---------- What changed (diff, --dry-run, --json) ----------
 
 type Data = ReturnType<typeof data>;
@@ -861,7 +888,8 @@ function data(o: Open) {
       ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
       ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
       ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
-    automation: Object.fromEntries((["vol", "pan"] as const).map((k) => [k, (m.autoLane(t.id, k)?.pts ?? []).map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 100) / 100}`)]).filter(([, v]) => v.length)),
+    automation: Object.fromEntries([...m.autoLanes().values()].filter((l) => l.node === t.id && l.pts.length)
+      .map((l) => [autoName(t, l.target), l.pts.map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 1000) / 1000}`)])),
   });
   return {
     project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(),
@@ -1154,24 +1182,35 @@ export const OPS: Record<string, Op> = {
     },
   },
   auto: {
-    usage: "auto <project> <track|main> vol|pan [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
+    usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
     write: true,
-    help: "volume (dB) or pan (-1..1) automation: list, put points (5=-6 9.3=0), clear all or a range",
+    help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0), clear all or a range; no lane lists the track's lanes",
     run: (o, a) => {
-      const [tname, target, ...pts] = a.pos;
+      const [tname, spec, ...pts] = a.pos;
       const m = o.model;
-      if (target !== "vol" && target !== "pan") throw new Error("auto: vol or pan");
-      const node = (tname ?? "").toLowerCase() === "main" ? m.masterId() : track(o, tname ?? "").id;
+      const isMain = (tname ?? "").toLowerCase() === "main";
+      const node = isMain ? m.masterId() : track(o, tname ?? "").id;
       if (!node) throw new Error("no track");
-      const lane = () => m.autoLane(node, target);
-      const show = () => (lane()?.pts ?? []).map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 100) / 100}`).join(" ") || "no points";
+      const t = isMain ? m.masterTrack()! : m.track(node)!;
+      const fmt = (v: number) => Math.round(v * 1000) / 1000;
+      const lineOf = (target: string) => (m.autoLane(node, target)?.pts ?? []).map((p) => `${bar(o, p.tick)}=${fmt(p.v)}`).join(" ");
+      if (!spec) {
+        o.readOnly = true;
+        return [...m.autoLanes().values()].filter((l) => l.node === node && l.pts.length)
+          .map((l) => `${autoName(t, l.target)}${l.read ? "" : " (off)"}: ${lineOf(l.target)}`).join("\n") || `${t.name} has no automation`;
+      }
+      const target = autoTarget(t, spec);
+      const show = () => lineOf(target) || "no points";
       if (!pts.length && !a.flags.clear) { o.readOnly = true; return show(); }
       const from = a.flags.from ? tick(o, String(a.flags.from)) : -Infinity, to = a.flags.to ? tick(o, String(a.flags.to)) : Infinity;
-      const remove = a.flags.clear ? (lane()?.pts ?? []).filter((p) => p.tick >= from && p.tick <= to).map((p) => p.id) : [];
+      const lane = m.autoLane(node, target);
+      const remove = a.flags.clear ? (lane?.pts ?? []).filter((p) => p.tick >= from && p.tick <= to).map((p) => p.id) : [];
       const put = pts.map((x) => {
         const [at, v] = x.split("=");
         if (v === undefined) throw new Error(`"${x}": a point is <bar>=<value>, like 5=-6`);
-        return { tick: tick(o, at), v: num(v, "value") };
+        const n = num(v, "value");
+        if (parseFxTarget(target) && (n < 0 || n > 1)) throw new Error(`"${x}": a plug-in parameter goes from 0 to 1`);
+        return { tick: tick(o, at), v: n };
       });
       if (!m.editAuto(node, target, { remove, put })) throw new Error("the track is protected, or too many points");
       return show();
@@ -1305,6 +1344,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo",
       "togeda music <audio file> [--sections-to <project>] [--build <project>]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks",
+      "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
@@ -1316,6 +1356,55 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
     return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+  }
+  if (cmd === "picture") {
+    // togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]] (Leo 2026-11-28, video from the
+    // command line): size, rate, start timecode and cuts (as the window finds them), stills of each shot to look at;
+    // --to: where each cut falls in the project (bar.beat), --attach makes it the project's picture with its cut
+    // marks (the window links the file once), --markers puts a section at each cut ("Shot 2"…).
+    const a = parse(rest);
+    const file = a.pos[0] ? resolve(a.pos[0].replace(/^~(?=\/|$)/, homedir())) : "";
+    if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
+    const exe = [join(ROOT, "build-bridge", "togeda-picture"), join(ROOT, "build", "togeda-picture")].find((p2) => existsSync(p2));
+    if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
+    let raw = "";
+    try { raw = execFileSync(exe, [file, ...(a.flags.frames ? ["--frames", resolve(String(a.flags.frames))] : [])], { encoding: "utf8" }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }
+    const v = JSON.parse(raw.trim() || "{}");
+    if (v.error) throw new Error(`${basename(file)}: ${v.error}`);
+    const rate = nearestRate(v.fps);
+    const tcFrames = Math.round(v.tc * rate.fps);
+    const tcOf = (sec: number) => framesToTc(tcFrames + Math.round(sec * rate.fps), rate);
+    const out: Record<string, unknown> = { file: basename(file), size: `${v.w}x${v.h}`, fps: Math.round(v.fps * 1000) / 1000, seconds: v.dur, startTimecode: tcOf(0),
+      cuts: (v.cuts as number[]).map((t, i) => ({ shot: i + 2, at: Math.round(t * 1000) / 1000, timecode: tcOf(t) })), frames: v.frames };
+    if (a.flags.to) {
+      const o = await openKept(String(a.flags.to));
+      const m = o.model;
+      const atBar = (sec: number) => bar(o, m.framesToTicks(sec * RATE));
+      for (const c of out.cuts as { at: number; bar?: string }[]) c.bar = atBar(c.at);
+      if (a.flags.attach || a.flags.markers) {
+        o.agent = agent; o.what = `picture ${basename(file)}`;
+        const off = nameCommits(o, agent, o.what);
+        try {
+          if (a.flags.attach) {
+            const id = randomUUID().replace(/-/g, "").slice(0, 16);
+            m.setVideo({ id, name: basename(file), size: v.size, dur: v.dur, w: v.w, h: v.h, tc: tcFrames, by: agent }, rate);
+            if ((v.cuts as number[]).length) m.setVideoCuts(id, v.cuts);
+            out.attached = "the project's picture now; the Togeda window asks for the file once to play it";
+          }
+          if (a.flags.markers) {
+            m.addMarker(0, "Shot 1");
+            for (const c of out.cuts as { at: number; shot: number }[]) m.addMarker(m.framesToTicks(c.at * RATE), `Shot ${c.shot}`);
+          }
+          o.doc.commit();
+        } finally { off(); }
+        if (!dry) await saveKept(o); else kept.delete(o.file);
+      }
+    }
+    if (asJson) return text(out);
+    return [`${out.file}  ${out.size}  ${out.fps} fps  ${v.dur} s  starts ${out.startTimecode}`,
+      ...((out.cuts as { shot: number; at: number; timecode: string; bar?: string }[]).map((c) => `cut to shot ${c.shot} at ${c.at} s  ${c.timecode}${c.bar ? `  bar ${c.bar}` : ""}`)),
+      ...((v.frames as string[]).length ? [`stills: ${(v.frames as string[]).join("  ")}`] : []),
+      ...(out.attached ? [`attached: ${out.attached}`] : [])].join("\n");
   }
   if (cmd === "music") {
     // togeda music <file> [--sections-to <project>]: a reference as music: tempo, key, chords by bar, sections (Leo 2026-11-28).

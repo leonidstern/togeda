@@ -466,17 +466,41 @@ std::string musicOf(const Decoded& d) {
         std::vector<double> w2(M);
         for (size_t i = 0; i < M; ++i) w2[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
         std::vector<double> r2(M), i2(M);
-        // Per band, a frame's spectral flux (log rises, bin by bin) and how many of the band's bins rose by
-        // more than 6 dB at once: a drum hit lights up most of its band, a note's onset only a few bins.
-        std::array<std::vector<double>, 4> flux, spread;  // kick, snare's crack, hats; [3] the snare's body (150 Hz-1 kHz)
-        std::vector<double> prev(M / 2, -30.0);
-        const auto bandOf = [](double f) { return f >= 30 && f < 150 ? 0 : f >= 1500 && f < 5000 ? 1 : f >= 6000 ? 2 : f >= 150 && f < 1000 ? 3 : -1; };
-        for (long long at = 0; at + (long long)M <= frames; at += HM) {
-            for (size_t i = 0; i < M; ++i) r2[i] = mono[size_t(at) + i] * w2[i], i2[i] = 0;
+        // Hits apart from tones first (harmonic/percussive separation, Fitzgerald's median filtering): a bin
+        // whose neighbours across frequency are louder than its own across time is a hit's, else a tone's.
+        // The first 4 minutes, which hold a song's groove. Then per band, the hits' spectral flux (log rises,
+        // bin by bin) and how many of the band's bins rose by more than 6 dB at once.
+        const long long gFrames = std::min<long long>(frames, 4LL * 60 * kRate);
+        const size_t nF = gFrames >= (long long)M ? size_t((gFrames - (long long)M) / (long long)HM + 1) : 0, nB = M / 2;
+        std::vector<float> mag(nF * nB);
+        for (size_t fi = 0; fi < nF; ++fi) {
+            for (size_t i = 0; i < M; ++i) r2[i] = mono[fi * HM + i] * w2[i], i2[i] = 0;
             fft(r2, i2);
+            for (size_t k = 0; k < nB; ++k) mag[fi * nB + k] = float(std::sqrt(r2[k] * r2[k] + i2[k] * i2[k]));
+        }
+        constexpr int HW = 8;  // 17-wide medians
+        std::vector<float> perc(nF * nB), win;
+        win.reserve(2 * HW + 1);
+        for (size_t fi = 0; fi < nF; ++fi)
+            for (size_t k = 0; k < nB; ++k) {
+                win.clear();
+                for (int d = -HW; d <= HW; ++d) { const long long t = (long long)fi + d; if (t >= 0 && t < (long long)nF) win.push_back(mag[size_t(t) * nB + k]); }
+                std::nth_element(win.begin(), win.begin() + long(win.size() / 2), win.end());
+                const float harm = win[win.size() / 2];
+                win.clear();
+                for (int d = -HW; d <= HW; ++d) { const long long q = (long long)k + d; if (q >= 0 && q < (long long)nB) win.push_back(mag[fi * nB + size_t(q)]); }
+                std::nth_element(win.begin(), win.begin() + long(win.size() / 2), win.end());
+                const float hit = win[win.size() / 2];
+                const float h2 = harm * harm, p2 = hit * hit;
+                perc[fi * nB + k] = mag[fi * nB + k] * (p2 + h2 > 0 ? p2 / (p2 + h2) : 0.0f);
+            }
+        std::array<std::vector<double>, 4> flux, spread;  // kick, snare's crack, hats; [3] the snare's body (150 Hz-1 kHz)
+        const auto bandOf = [](double f) { return f >= 30 && f < 150 ? 0 : f >= 1500 && f < 5000 ? 1 : f >= 6000 ? 2 : f >= 150 && f < 1000 ? 3 : -1; };
+        std::vector<double> prev(nB, -30.0);
+        for (size_t fi = 0; fi < nF; ++fi) {
             double fl[4] = {}, up[4] = {}, cnt[4] = {};
-            for (size_t k = 1; k < M / 2; ++k) {
-                const double f = double(k) * kRate / double(M), lg = std::log10(r2[k] * r2[k] + i2[k] * i2[k] + 1e-12);
+            for (size_t k = 1; k < nB; ++k) {
+                const double f = double(k) * kRate / double(M), lg = std::log10(double(perc[fi * nB + k]) * perc[fi * nB + k] + 1e-12);
                 const int bd = bandOf(f);
                 if (bd >= 0) {
                     const double d = lg - prev[k];
@@ -500,15 +524,17 @@ std::string musicOf(const Decoded& d) {
         std::array<std::vector<std::pair<double, double>>, 3> hits;  // time, strength
         const double sixteenth = (60.0 * kRate / std::max(40.0, grid.bpm)) / 4;
         for (int b2 = 0; b2 < 3; ++b2) {
-            const auto& fl = flux[size_t(b2)];
+            // A snare is found by its body (150 Hz-1 kHz) rising wide, with its crack (1.5-5 kHz) at the same moment;
+            // a hat has hardly any body, a kick's body is under 150 Hz.
+            const auto& fl = flux[size_t(b2 == 1 ? 3 : b2)];
+            const double th = thr[size_t(b2 == 1 ? 3 : b2)];
             double last = -1e12;
             for (size_t fi = 1; fi + 1 < fl.size(); ++fi) {
-                if (fl[fi] < thr[size_t(b2)] || fl[fi] < fl[fi - 1] || fl[fi] < fl[fi + 1] || spread[size_t(b2)][fi] < (b2 == 0 ? 0.25 : 0.35)) continue;
-                // A snare has a body too: its crack (1.5-5 kHz) with a rise at 150 Hz-1 kHz in the same moment; hats have none.
+                if (fl[fi] < th || fl[fi] < fl[fi - 1] || fl[fi] < fl[fi + 1] || spread[size_t(b2 == 1 ? 3 : b2)][fi] < (b2 == 2 ? 0.35 : 0.25)) continue;
                 if (b2 == 1) {
-                    bool body = false;
-                    for (size_t g = fi > 2 ? fi - 2 : 0; g <= fi + 2 && g < flux[3].size(); ++g) body = body || (flux[3][g] > thr[3] && spread[3][g] > 0.25);
-                    if (!body) continue;
+                    bool crack = false;
+                    for (size_t g = fi > 2 ? fi - 2 : 0; g <= fi + 2 && g < flux[1].size(); ++g) crack = crack || spread[1][g] > 0.25;
+                    if (!crack || flux[0][fi] > 2 * fl[fi]) continue;  // no crack, or a kick's low end spilling up
                 }
                 const double t = double(fi * HM) + 0.85 * M;  // a hit shows once it's well into the window
                 if (t - last < (b2 == 0 ? 1.2 : 0.6) * sixteenth) continue;

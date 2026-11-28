@@ -88,7 +88,7 @@ function Detail() {
         )}
         {pts && (() => {
           const owner = pts.node === model.masterId() ? "Main" : model.track(pts.node)?.name ?? "?";
-          return <span className="flex items-center gap-2 min-w-0"><span className="font-medium text-base whitespace-nowrap">{targetName(pts.target)} Automation</span>
+          return <span className="flex items-center gap-2 min-w-0"><span className="font-medium text-base whitespace-nowrap">{targetName(pts.target, pts.node)} Automation</span>
             <span className="text-text2 text-sm whitespace-nowrap">on {owner} · {pts.ids.length === 1 ? "1 point" : `${pts.ids.length} points`}</span></span>;
         })()}
         {view === "clip" && !pts && !sclip && st.view !== "session" && clip && (

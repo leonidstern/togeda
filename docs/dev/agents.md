@@ -74,6 +74,20 @@ own tempo (its name, else measured). MIDI clips (the
 piano roll's notes) bounce through the same snapshot code, so a bounce
 matches the app's Export with them too.
 
+**Speed** (Leo 2026-11-28, "do 7 too"): `web/scripts/perf-headless.mjs` in
+local-tests' performance stage records togeda's times in perf.json (a
+command, batch and one by one, serve, bounce dry and printed, stems, analyze,
+compare, music; 12 tracks of 60 s), so perf-compare flags a slowdown.
+
+**Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
+(bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
+timecode (the timecode track), cuts found as the window's video worker finds
+them (16-bin histograms at 32x18, a cut where the change is far above the
+last 8 frames', half a second apart) and a still per shot. `--to` gives each
+cut's bar; `--attach` sets the project's picture (meta `video`, its cut
+marks; the window shows Link Video… to play it); `--markers` adds a section
+per shot. VP9 doesn't decode on a Mac: it says so.
+
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
 bands, dynamics, tempo (`findBeats`) and key (a chroma against the
 Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;
@@ -94,6 +108,21 @@ format), `remove`, `bypass <n> on|off`, `move <n> <to>`, `param <n> <id>
 pan), `--clear [--from --to]` takes them out. Checked: a bounce with
 volume and pan automation matches the app's Export (6 of 768,000 samples a
 24-bit step apart).
+
+**Plug-in automation** (Leo 2026-11-28, "1": an app feature, Pro Tools'
+plug-in lanes, with `togeda auto` on top): a lane's target is
+`fx:<slot key>:<parameter id>` (DAWproject import's form; `/` and `%` in an
+id as %2F, %25), values 0..1. The page sends each chain's lanes in Read as
+[timeline frame, value] (`automation.ts fxAutomation`): in the `chain` spec's
+slots (`auto`) and, when they change, an `auto` message; Bridge's chain sets
+each value before every 128 frames (`Chain::kAutoStep`, `Plugin::automate`:
+VST3 to the processor's queue, CLAP its event list, the plug-in helper with
+the next block in shared memory), so live, Native, Export, Commit and
+`togeda bounce` all play it. A parameter its lane plays isn't written back
+into the project. `togeda auto <p> <track> "<plug-in>/<parameter>" 1=0.2
+9=0.8` (plug-in by number, name or key; parameter by id or name), and
+`togeda auto <p> <track>` lists every lane. Checked: headless-e2e (printed
+ramp), bridge-e2e (live ramp), the hidden app's Export (same values).
 
 `pnpm togeda help` lists every command: info, json, history, import, track,
 return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,

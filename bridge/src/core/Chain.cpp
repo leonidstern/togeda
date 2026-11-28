@@ -214,6 +214,43 @@ void Chain::process(std::vector<uint8_t>& block) {
     processBlock(h, left, left + h.frames, false);
 }
 
+namespace {
+// A lane's value at timeline frame t: flat outside its points, straight between.
+float laneValue(const std::vector<std::pair<double, float>>& pts, double t) {
+    if (pts.empty()) return 0;
+    if (t <= pts.front().first) return pts.front().second;
+    if (t >= pts.back().first) return pts.back().second;
+    auto it = std::upper_bound(pts.begin(), pts.end(), t, [](double x, const std::pair<double, float>& p) { return x < p.first; });
+    const auto& b = *it;
+    const auto& a = *(it - 1);
+    if (b.first <= a.first) return b.second;
+    return float(a.second + (b.second - a.second) * ((t - a.first) / (b.first - a.first)));
+}
+// The slot's plug-in on a block; with automation, in steps of kAutoStep
+// frames, each lane's value set before its step.
+bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t) {
+    if (s.automation.empty()) return s.plugin->process(left, right, frames, t);
+    bool ok = true;
+    for (int at = 0; at < frames; at += Chain::kAutoStep) {
+        const int n = std::min(Chain::kAutoStep, frames - at);
+        BlockTime bt = t;
+        bt.sample = t.sample + at;
+        for (auto& a : s.automation) {
+            const float v = std::clamp(laneValue(a.pts, bt.sample), 0.0f, 1.0f);
+            if (v != a.last) s.plugin->automate(a.index, v), a.last = v;
+        }
+        ok = s.plugin->process(left + at, right + at, n, bt) && ok;
+    }
+    return ok;
+}
+}  // namespace
+
+void Chain::setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes) {
+    std::lock_guard<std::mutex> lock(slotsMutex_);
+    slot.automation.swap(lanes);
+    for (auto& a : slot.automation) a.last = NAN;
+}
+
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked) {
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
     // being preempted by other apps isn't the plug-ins' load.
@@ -252,6 +289,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 s->delayPos = 0;
                 s->mix = -1;
                 s->quiet = 0;
+                for (auto& a : s->automation) a.last = NAN;  // a play or a locate sets every lane again
                 if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
         } else if (latency_ != epochLatency_) {
@@ -298,7 +336,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs();
-                    const bool ok = s->plugin->process(left, right, h.frames, time);
+                    const bool ok = processSlot(*s, left, right, h.frames, time);
                     s->busyMs = s->busyMs + (threadCpuMs() - p0);
                     if (!ok) {
                         // Its output isn't used: the dry signal, lined up as bypass has it.

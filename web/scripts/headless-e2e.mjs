@@ -137,6 +137,13 @@ try {
     togeda("fx", G, "tone", "bypass", "1", "on");
     json("bounce", G, join(tmp, "byp.wav"));
     ok(samples(join(tmp, "byp.wav")).every((v, i) => v === src[i]), "a bypassed plug-in leaves the audio as it was");
+    // Plug-in automation (Leo 2026-11-28): Test Gain's gain from 0 at bar 1 to 0.5 at bar 2 (2 s at 120), then held: the host plays the lane.
+    togeda("fx", G, "tone", "bypass", "1", "off");
+    togeda("auto", G, "tone", "1/gain", "1=0", "2=0.5");
+    ok(/Test Gain\/gain: 1\.1\.1=0 2\.1\.1=0\.5/.test(togeda("auto", G, "tone")), "auto: a plug-in parameter's lane, listed by plug-in and parameter");
+    json("bounce", G, join(tmp, "auto.wav"));
+    const au = samples(join(tmp, "auto.wav")), win = (s) => { let p = 0; for (let i = Math.round(s * 48000); i < Math.round(s * 48000) + 480; i++) p = Math.max(p, Math.abs(au[2 * i])); return p / peakOf(src); };  // interleaved: frame i is au[2i]
+    ok(win(0.02) < 0.03 && Math.abs(win(1) - 0.5) < 0.03 && Math.abs(win(3) - 1) < 0.01, `plug-in automation printed: ${[0.02, 1, 3].map((t) => win(t).toFixed(2)).join(", ")} of the source at 0, 1, 3 s`);
   } else console.log("skip printed plug-ins (no daw-bridge-headless)");
 
   // A template: tracks, mix and plug-ins, no audio.
@@ -145,6 +152,16 @@ try {
   const tp = json("info", T).result;
   ok(tp.tracks.map((t) => t.name).join() === json("info", P).result.tracks.map((t) => t.name).join() && tp.tracks.every((t) => !t.clips.length) && !tp.files.length
     && tp.bpm === json("info", P).result.bpm && tp.sections.length === json("info", P).result.sections.length, "new --from: the tracks, tempo and sections, no audio");
+
+  // A video (Mac): rate, cuts, a still per shot; cuts as bars, the project's picture, sections at the cuts.
+  const picBin = join(HERE, "..", "..", "build-bridge", "togeda-picture");
+  if (process.platform === "darwin" && existsSync(picBin)) {
+    const V = join(tmp, "Film");
+    togeda("new", V);
+    const pv = json("picture", join(HERE, "fixtures", "picture-h264-pcm.mov"), "--frames", join(tmp, "stills"), "--to", V, "--attach", "--markers").result;
+    const vi = json("info", V).result;
+    ok(pv.cuts.length === 2 && Math.abs(pv.cuts[0].at - 2.002) < 0.05 && pv.frames.length === 3 && vi.sections.length === 3, `picture: cuts (${pv.cuts.map((c) => c.at).join(", ")} s), stills, sections at the cuts`);
+  } else console.log("skip picture (Mac with togeda-picture only)");
 
   // Analyze, compare, level.
   const a = json("analyze", P).result;

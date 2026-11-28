@@ -77,6 +77,16 @@ struct Slot {
     int fails = 0;  // chain thread: failed blocks in a row
     std::atomic<bool> stopped{false};
     char why[160] = {};
+    // Automation lanes for this slot's parameters (Leo 2026-11-28): timeline
+    // frame -> normalised value, straight between points, flat outside them.
+    // Written under the chain's slot lock (Chain::setAutomation), read by the
+    // chain thread, which sets each value before every kAutoStep frames.
+    struct AutoLane {
+        int index = -1;
+        std::vector<std::pair<double, float>> pts;
+        float last = NAN;  // the value last set; NaN: set it again
+    };
+    std::vector<AutoLane> automation;
     ~Slot();
 };
 
@@ -96,6 +106,11 @@ public:
     // Main thread.
     void setSlots(SlotList slots);
     SlotList slots() const;
+    // Main thread: a slot's automation lanes (this chain's, or one about to
+    // join it), swapped in under the slot lock.
+    void setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes);
+    // Frames processed between automation values.
+    static constexpr int kAutoStep = 128;
     // Re-reads each plug-in's latency. Returns the chain's new latency. The
     // running epoch lines its output up with it from the next block: when it
     // grew, the last frames sent go out again crossfaded into the new

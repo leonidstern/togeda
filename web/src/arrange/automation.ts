@@ -1,7 +1,12 @@
 // Automation lanes in the arrangement (automation.md), with Pro Tools'
 // modes: Off and Read are shared (AUT-15); Touch and Latch are mine only and
 // record what I move while playing; Write to Selection puts one value across
-// a time selection. Volume and pan, on tracks and on Main.
+// a time selection. Volume and pan, on tracks and on Main, and any plug-in
+// parameter (Leo 2026-11-28, Pro Tools' plug-in automation): target
+// `fx:<slot key>:<parameter id>` (as DAWproject import writes them; a "/"
+// or "%" in the id is written %2F, %25, since a lane ref ends at its "/"),
+// values 0..1 as the plug-in's own, played by the plug-in host (Bridge
+// Chain::setAutomation) live, in prints and in bounces.
 
 import { autoClamp, autoValueAt, type AutoPt, type AutoTarget, type Model } from "./model";
 import { dbToPos, fmtDb, fmtPan, posToDb } from "./values";
@@ -10,15 +15,43 @@ export const AUTO_H = 44;
 /** My recording mode for a track's lanes (local, PUX 1.1). Off is the shared Read switch. */
 export type AutoMode = "read" | "touch" | "latch";
 export const TARGETS: AutoTarget[] = ["vol", "pan"];
-export const targetName = (t: string) => (t === "vol" ? "Volume" : t === "pan" ? "Pan" : t);
+/** A plug-in parameter's lane target. */
+export const fxTarget = (slot: string, param: string) => `fx:${slot}:${param.replace(/%/g, "%25").replace(/\//g, "%2F")}`;
+/** The slot and parameter of a plug-in lane, or null for Volume and Pan. */
+export function parseFxTarget(t: string): { slot: string; param: string } | null {
+  if (!t.startsWith("fx:")) return null;
+  const at = t.indexOf(":", 3);
+  if (at < 0) return null;
+  return { slot: t.slice(3, at), param: t.slice(at + 1).replace(/%2F/g, "/").replace(/%25/g, "%") };
+}
+/** A plug-in lane's name, as the page knows it ("Pro-Q 3 Gain"): main.tsx sets it from the model and the plug-in host. */
+export const fxNames: { name: (node: string | null, t: string) => string | null } = { name: () => null };
+export const targetName = (t: string, node: string | null = null) =>
+  t === "vol" ? "Volume" : t === "pan" ? "Pan" : fxNames.name(node, t) ?? (parseFxTarget(t)?.param ?? t);
 
-/** Where a value sits in a lane: 0 at the bottom, 1 at the top (volume on the fader law, pan centre in the middle). */
-export const toFrac = (target: string, v: number) => (target === "vol" ? dbToPos(v) : (v + 1) / 2);
+/** Where a value sits in a lane: 0 at the bottom, 1 at the top (volume on the fader law, pan centre in the middle, plug-in values as they are). */
+export const toFrac = (target: string, v: number) => (target === "vol" ? dbToPos(v) : target === "pan" ? (v + 1) / 2 : v);
 export function fromFrac(target: string, f: number): number {
   f = Math.max(0, Math.min(1, f));
-  return autoClamp(target, target === "vol" ? posToDb(f) : f * 2 - 1);
+  return autoClamp(target, target === "vol" ? posToDb(f) : target === "pan" ? f * 2 - 1 : f);
 }
-export const fmtAuto = (target: string, v: number) => (target === "vol" ? fmtDb(v) : fmtPan(v));
+export const fmtAuto = (target: string, v: number) => (target === "vol" ? fmtDb(v) : target === "pan" ? fmtPan(v) : `${Math.round(v * 100)}%`);
+
+/**
+ * The plug-in lanes a chain plays (Read, with points), for the plug-in host:
+ * per slot, each parameter's points as [timeline frame, value]. Slots with
+ * none are left out.
+ */
+export function fxAutomation(model: Model, node: string): Record<string, Record<string, [number, number][]>> {
+  const out: Record<string, Record<string, [number, number][]>> = {};
+  for (const l of model.autoLanes().values()) {
+    if (l.node !== node || !l.read || !l.pts.length) continue;
+    const t = parseFxTarget(l.target);
+    if (!t) continue;
+    (out[t.slot] ??= {})[t.param] = l.pts.map((p) => [model.ticksToFrames(p.tick), Math.round(p.v * 1e5) / 1e5]);
+  }
+  return out;
+}
 
 /** A lane's points as the model has them (empty when it has none yet). */
 export const lanePts = (model: Model, node: string, target: string): AutoPt[] => model.autoLane(node, target)?.pts ?? [];

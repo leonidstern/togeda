@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The performance stage of local-tests.sh (--perf, and every night): the
 # timeline benches, streaming 64 and 128 files from disk, two collaboration
-# probes, the relay with a slow database, and the Bridge's plug-in stress
-# test. Each writes its numbers to <out>/perf.json with the computer's load
+# probes, the relay with a slow database, the agents' headless command line
+# (perf-headless) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
 # and busiest processes at that moment; then perf-compare.mjs compares them
 # with the previous run's perf.json (normally last night's) and flags anything
 # more than 20% worse, into <out>/perf.txt. About 10 minutes (more on a busy
@@ -52,6 +52,8 @@ run_perf timeline-bench 240 "RELAY_PORT=$P"
 run_perf perf-streaming 720 "RELAY_PORT=$((P + 1))"
 run_perf perf-collab 360 "RELAY_PORT=$((P + 2))"
 run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"
+# The agents' headless command line (togeda: a command, batch, serve, bounce, stems, analyze, compare, music; about 30 s).
+run_perf perf-headless 180
 if [ -n "${BRIDGE_BIN:-}" ]; then
   run_perf bridge-cpu 180 "RELAY_PORT=$((P + 5))"
 else

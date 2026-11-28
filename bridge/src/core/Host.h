@@ -103,6 +103,11 @@ public:
     // Main thread.
     virtual std::vector<ParamInfo> params() = 0;
     virtual void setParam(int index, float normalised) = 0;
+    // Automation (Leo 2026-11-28, plug-in lanes as in Pro Tools): the chain
+    // sets a parameter from its lane right before process(), on the chain's
+    // thread, for the audio that follows. No allocation, no callbacks to the
+    // page (the lane, not the plug-in, owns the value). By default setParam.
+    virtual void automate(int index, float normalised) { setParam(index, normalised); }
     virtual bool paramValue(int index, float& normalised, std::string& text) = 0;
     virtual std::vector<uint8_t> state() = 0;
     virtual bool setState(const std::vector<uint8_t>& data) = 0;

@@ -695,6 +695,11 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+- Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
+  lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
+  right-click Show Plug-in Lane, played by the plug-in host every 128
+  samples live and in every print (docs/dev/agents.md); Touch and Latch
+  stay volume and pan for now. `togeda auto` writes them.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

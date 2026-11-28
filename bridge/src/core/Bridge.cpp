@@ -76,6 +76,28 @@ int paramIndex(const Slot& slot, const std::string& id) {
     return -1;
 }
 
+// A slot's automation from the page (Leo 2026-11-28): {"<param id>": [[timeline frame, 0..1], ...]},
+// points in time order. Parameters it doesn't have are left out.
+std::vector<Slot::AutoLane> autoLanes(const Slot& slot, const json& a) {
+    std::vector<Slot::AutoLane> out;
+    if (!a.is_object()) return out;
+    for (auto& [id, pts] : a.items()) {
+        if (out.size() >= 256 || !pts.is_array()) break;
+        Slot::AutoLane l;
+        l.index = paramIndex(slot, id);
+        if (l.index < 0) continue;
+        for (const auto& p : pts) {
+            if (l.pts.size() >= 10000) break;
+            if (!p.is_array() || p.size() < 2 || !p[0].is_number() || !p[1].is_number()) continue;
+            const double f = p[0].get<double>();
+            if (!l.pts.empty() && f < l.pts.back().first) continue;
+            l.pts.emplace_back(f, std::clamp(p[1].get<float>(), 0.0f, 1.0f));
+        }
+        if (!l.pts.empty()) out.push_back(std::move(l));
+    }
+    return out;
+}
+
 std::vector<uint8_t> unhex(const std::string& s) {
     std::vector<uint8_t> out;
     for (size_t i = 0; i + 1 < s.size(); i += 2) out.push_back(uint8_t(std::stoi(s.substr(i, 2), nullptr, 16)));
@@ -681,6 +703,22 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             x->stereoOn = on && flag(msg, "stereo");
             x->metered = on;
         }
+        return;
+    }
+
+    if (t == "auto") {
+        // A slot's automation lanes changed (or turned off: none). Kept in
+        // the chain's spec too, for a slot still loading and the next apply.
+        auto it = s.tracks.find(track);
+        if (it == s.tracks.end()) return;
+        const std::string key = str(msg, "key", 100);
+        const json lanes = msg.contains("lanes") ? msg["lanes"] : json::object();
+        if (it->second.spec.contains("slots") && it->second.spec["slots"].is_array())
+            for (auto& sl : it->second.spec["slots"])
+                if (sl.is_object() && str(sl, "key", 100) == key) sl["auto"] = lanes;
+        if (it->second.chain)
+            for (auto& x : it->second.chain->slots())
+                if (x->key == key) it->second.chain->setAutomation(*x, autoLanes(*x, lanes));
         return;
     }
 
@@ -1865,6 +1903,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         if (desc) st["name"] = desc->name;
         if (slot) {
             slot->bypass = bypass;
+            ts.chain->setAutomation(*slot, autoLanes(*slot, sl.contains("auto") ? sl["auto"] : json()));
             next.push_back(slot);
             st["status"] = "ok";
             st["latency"] = slot->plugin->latency();

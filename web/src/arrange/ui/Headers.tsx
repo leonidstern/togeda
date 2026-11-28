@@ -11,7 +11,7 @@ import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
 import { autoValueAt, returnLetter, type AutoTarget, type Track } from "../model";
-import { fmtAuto, targetName } from "../automation";
+import { fmtAuto, parseFxTarget, targetName } from "../automation";
 import { useApp } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
 import { INSERT_LINE, Inserts, insertLines, TailLine } from "./Inserts";
@@ -177,15 +177,20 @@ function AutoControls({ r }: { r: Row }) {
   const lane = node ? model.autoLane(node, target) : undefined;
   if (track !== "master" && !model.track(track)) return null; // deleted since the rows were built
   const mode = lane?.read === false ? "off" : st.autoMode.get(track) ?? "read";
-  const targets = track === "master" ? [{ id: "vol", label: r.over ? "Volume" : "Main Volume" }] : model.track(track)?.vca ? [{ id: "vol", label: "Volume" }]
+  // Volume and Pan, then the plug-in lanes the track shows or has points in (Show Plug-in Lane in the lane's menu adds one).
+  const own = track === "master" ? [{ id: "vol", label: r.over ? "Volume" : "Main Volume" }] : model.track(track)?.vca ? [{ id: "vol", label: "Volume" }]
     : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
+  const fx = model.track(track)?.vca ? [] : [...new Set([...app.autoShownOf(track), ...[...model.autoLanes().values()].filter((l) => l.node === node && l.pts.length).map((l) => l.target)])]
+    .filter((t) => parseFxTarget(t) && (track === "master" ? model.masterTrack() : model.track(track))?.fx.some((f) => f.key === parseFxTarget(t)!.slot));
+  const targets = [...own, ...fx.map((t) => ({ id: t, label: targetName(t, node) }))];
+  const wide = !!parseFxTarget(target);
   return (
     <div className={cx("flex items-center flex-none", r.over ? "gap-px h-[18px]" : "gap-1.5")} data-auto={r.over ? `${track}/${target}` : undefined} data-auto-on-track={r.over ? track : undefined}
       onContextMenu={r.over ? (e) => { e.preventDefault(); e.stopPropagation(); act.autoMenu(track, target, e.clientX, e.clientY); } : undefined}>
       <Select small label={`Automation lane of ${track === "master" ? "Main" : model.track(track)?.name ?? ""}`} value={target}
-        className={cx(r.over ? "w-[72px]" : "w-[78px]", "flex-none")} data-auto-target={`${track}/${target}`} options={targets}
+        className={cx(wide ? "w-[112px]" : r.over ? "w-[72px]" : "w-[78px]", "flex-none")} data-auto-target={`${track}/${target}`} options={targets}
         onChange={(v) => act.autoTarget(track, target, v as AutoTarget)}
-        data-info={r.over ? "Automation drawn on this track: pick Volume or Pan · right-click the line for another lane under the track (A hides automation)" : undefined} />
+        data-info={r.over ? "Automation drawn on this track: pick Volume, Pan or a plug-in's lane · right-click the line for another lane under the track or a plug-in parameter (A hides automation)" : undefined} />
       <Select small label="Automation mode" value={mode} className={cx("w-[66px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-red")}
         data-auto-mode={track} isDisabled={!canEdit()} options={MODES} onChange={(v) => act.autoMode(track, v as never)}
         data-info="Off: the lanes don't play, for everyone · Read: they play · Touch and Latch: your moves while playing are recorded (only you are in Touch or Latch)" />
@@ -207,7 +212,7 @@ function AutoValue({ track, target }: { track: string; target: AutoTarget }) {
     return () => clearInterval(id);
   }, [app, track, target]);
   return <span ref={el} data-auto-value={`${track}/${target}`} className="flex-1 text-right text-micro text-text2 tabular-nums whitespace-nowrap"
-    data-info={`${targetName(target)} at the playhead`} />;
+    data-info={`${targetName(target, app.autoNode(track))} at the playhead`} />;
 }
 
 export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-2 p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
