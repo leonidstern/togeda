@@ -195,12 +195,14 @@ try {
 url="\${@: -1}"
 [ "$1" = "--version" ] && { echo 2026.11.20; exit 0; }
 if [ "$1" = "-J" ]; then
-  case "$url" in *block*) echo "ERROR: [youtube] block: HTTP Error 429: Too Many Requests" >&2; exit 1;; esac
-  echo "{\\"id\\":\\"\${url: -5}\\",\\"title\\":\\"Fake \${url: -5}\\",\\"extractor_key\\":\\"Youtube\\",\\"webpage_url\\":\\"$url\\"}"; exit 0
+  for u in "$@"; do case "$u" in http*) ;; *) continue;; esac
+    case "$u" in *block*) echo "ERROR: [youtube] block: HTTP Error 429: Too Many Requests" >&2; continue;; esac
+    echo "{\\"id\\":\\"\${u: -5}\\",\\"title\\":\\"Fake \${u: -5}\\",\\"extractor_key\\":\\"Youtube\\",\\"webpage_url\\":\\"$u\\",\\"original_url\\":\\"$u\\"}"
+  done; exit 0
 fi
 while [ $# -gt 0 ]; do case "$1" in -a) list="$2";; -o) out="$2";; esac; shift; done
 dir=$(dirname "$out"); echo batch >> ${JSON.stringify(join(tmp, "ytdlp-batches"))}
-while read -r u; do id="\${u: -5}"; cp ${JSON.stringify(join(tmp, "r1.wav"))} "$dir/$id.wav"; printf "%s\\t%s\\n" "$id" "$dir/$id.wav"; done < "$list"
+while read -r u; do id="\${u: -5}"; cp ${JSON.stringify(join(tmp, "r1.wav"))} "$dir/$id.wav"; printf "%s\\t%s\\t%s\\n" "$u" "$dir/$id.wav" "Fake $id"; done < "$list"
 `, { mode: 0o755 });
       Object.assign(process.env, { TOGEDA_YTDLP: fake, TOGEDA_DENO: "1", TOGEDA_LISTEN_OFF: "1" });
       const before = readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length;

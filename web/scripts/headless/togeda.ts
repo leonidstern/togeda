@@ -27,7 +27,7 @@ import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
-import { block, entries, loadLinks, renderBatch, saveLinks, siteGate, ytdlp } from "./links";
+import { block, entriesAll, loadLinks, renderBatch, saveLinks, siteGate, ytdlp } from "./links";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Music } from "./taste";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
@@ -793,10 +793,12 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
       // First what each link holds (metadata only: a playlist's or album's ids), then only songs not measured before,
       // within the day's cap, one yt-dlp run per site.
       const todo = new Map<string, { key: string; url: string; title: string }[]>();
+      const yt = (u: string) => !!y && !(/youtu/.test(u) && !y.deno);
+      const held = y ? await entriesAll(y, links.filter(yt)) : new Map();
       for (const url of links) {
         try {
-          if (!y || (/youtu/.test(url) && !y.deno)) { await silent(url, ""); continue; }
-          const got = await entries(y, url);
+          if (!yt(url)) { await silent(url, ""); continue; }
+          const got = held.get(url)!;
           if (got.error) {
             if (got.block) { block(store, got.site, got.error); saveLinks(store); await silent(url, `${got.site} blocked yt-dlp: ${got.error}`); continue; }
             failed.push(`${url}: ${got.error}`); continue;

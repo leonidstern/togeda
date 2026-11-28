@@ -555,6 +555,18 @@ be banned"; web/scripts/headless/links.ts):
   song's section cuts and drum rows are rough. Not piped (`-o -`): an M4A's index
   can sit at its end, so it's read from the file, which lives only until it's
   measured.
+  Measured with yt-dlp 2026.11.23 and Deno 2.9.8 (2026-11-28, 5 YouTube songs, 8.3 MB):
+  one yt-dlp run per song 188 s; one run for all 133 s; with single videos read
+  from their links (no metadata call) 100 s, about 18 s a song: the 8-12 s wait
+  and about 7 s of YouTube's own page and player work, while each song's analysis
+  (8-9 s) and AAC conversion (0.2 s) run during the next wait. The smallest stream
+  against the best (real, two songs; 1.3 against 3.4 MB, 2.2 against 5.8 MB): Rick
+  Astley's the same in tempo, key, bars, section cuts, energy, chords and swing,
+  bands within 1 dB to 8 kHz; Bohemian Rhapsody (free tempo) the same tempo and
+  key, 207 bars against 203 so cuts 1-4 bars apart, brightness 11% under.
+  A SoundCloud set (11 songs, 39.5 MB: its smallest stream is 128 kbps) in 315 s,
+  a Bandcamp album (24 songs, 58.9 MB of 128 kbps MP3) in 328 s; a removed video
+  and a 404 link each said why ("This video is unavailable", "HTTP Error 404").
 - **Polite**, as yt-dlp's own wiki asks (Extractors, YouTube: guests are limited to
   "~300 videos/hour", and it advises "a delay of around 5-10 seconds between
   downloads"; its `-t sleep` preset sleeps 10-20 s): one song at a time,

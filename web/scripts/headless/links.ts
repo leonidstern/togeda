@@ -7,7 +7,7 @@
 // each song fetched once ever (by its site's id, links.json), 50 songs a day per site, and a site that answers
 // with 429 or a bot check is left alone for 24 hours (silent playback for its links meanwhile).
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Measures } from "./taste";
@@ -56,6 +56,34 @@ export async function entries(y: { bin: string }, url: string): Promise<{ site: 
   return { site, list: [{ key: `${ex}:${j.id}`, url: j.webpage_url ?? url, title: j.title ?? j.id }] };
 }
 
+/** A YouTube video's id from its link (watch?v=, youtu.be/, shorts/), when the link is one video and not a playlist. */
+const youtubeId = (url: string) => (/youtu/.test(url) && !/[?&]list=|\/playlist/.test(url) ? /(?:[?&]v=|youtu\.be\/|\/shorts\/)([\w-]{11})/.exec(url)?.[1] ?? null : null);
+/**
+ * What every link holds, in one yt-dlp call (no audio): a single YouTube video by its link alone (no request at all),
+ * the rest with `-J --flat-playlist` together (one start-up, requests 1 s apart).
+ */
+export async function entriesAll(y: { bin: string }, urls: string[]): Promise<Map<string, Awaited<ReturnType<typeof entries>>>> {
+  const out = new Map<string, Awaited<ReturnType<typeof entries>>>(), ask: string[] = [];
+  for (const u of urls) { const id = youtubeId(u); if (id) out.set(u, { site: siteOf(u), list: [{ key: `youtube:${id}`, url: u, title: id }] }); else ask.push(u); }
+  if (!ask.length) return out;
+  const r = await run(y.bin, ["-J", "--flat-playlist", "--ignore-errors", "--no-warnings", "--sleep-requests", "1", ...ask], 300_000);
+  for (const line of r.out.split("\n").filter((l) => l.startsWith("{"))) {
+    const j = JSON.parse(line) as { _type?: string; id: string; title?: string; extractor_key?: string; ie_key?: string; webpage_url?: string; original_url?: string; entries?: { id: string; title?: string; ie_key?: string; url?: string; webpage_url?: string }[] };
+    const u = ask.find((x) => x === j.original_url) ?? ask.find((x) => !out.has(x) && (x === j.webpage_url || x.includes(j.id)));
+    if (!u) continue;
+    const site = siteOf(u), ex = (j.extractor_key ?? j.ie_key ?? site).toLowerCase();
+    out.set(u, j._type === "playlist" && j.entries
+      ? { site, list: j.entries.filter((e) => e && e.id).map((e) => ({ key: `${(e.ie_key ?? ex).toLowerCase()}:${e.id}`, url: e.webpage_url ?? e.url ?? u, title: e.title ?? e.id })) }
+      : { site, list: [{ key: `${ex}:${j.id}`, url: j.webpage_url ?? u, title: j.title ?? j.id }] });
+  }
+  const errs = r.err.split("\n").filter((l) => /ERROR/.test(l));
+  for (const u of ask) if (!out.has(u)) {
+    const line = errs.find((l) => { const m = /\] ([^:]+):/.exec(l); return !!m && u.includes(m[1].split("/").pop()!); }) ?? errs[0] ?? "ERROR: nothing found";
+    out.set(u, { site: siteOf(u), list: [], error: line.replace(/^ERROR:\s*/, "").slice(0, 200), block: blocked(line) });
+  }
+  return out;
+}
+
 /** The audio as a file togeda-render reads (WAV, FLAC, MP3): an AAC/M4A through the Mac's afconvert, else ffmpeg when here. */
 export function readable(file: string): string {
   if (/\.(wav|flac|mp3|aiff?)$/i.test(file)) return file;
@@ -77,27 +105,41 @@ export async function renderBatch(y: { bin: string }, songs: { key: string; url:
   const clean = () => rmSync(dir, { recursive: true, force: true });
   const onInt = () => { clean(); process.exit(130); };
   process.once("SIGINT", onInt);
-  const byId = new Map(songs.map((x) => [x.key.split(":").slice(1).join(":"), x]));
+  // Matched back by the URL given (a flat playlist's id can differ from the song's own once fully read).
+  const byUrl = new Map(songs.map((x) => [x.url, x])), byId = new Map(songs.map((x) => [x.key.split(":").slice(1).join(":"), x]));
+  const times = process.env.TOGEDA_LINK_TIMES ? (w: string) => say(`[${((Date.now() - t0) / 1000).toFixed(1)} s] ${w}`) : () => {};
+  const t0 = Date.now();
   const done: string[] = [], failed: { key: string; error: string }[] = [];
-  let block: string | null = null;
+  let block: string | null = null, bytes = 0;
   try {
     writeFileSync(join(dir, "list.txt"), songs.map((x) => x.url).join("\n") + "\n");
     await new Promise<void>((ok) => {
       const p = spawn(y.bin, ["-a", join(dir, "list.txt"), "--no-playlist", "-f", "worstaudio[ext=m4a]/worstaudio[ext=mp3]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/worstaudio",
-        "-o", join(dir, "%(id)s.%(ext)s"), "--print", "after_move:%(id)s\t%(filepath)s", "--ignore-errors",
+        "-o", join(dir, "%(id)s.%(ext)s"), "--print", "after_move:%(original_url)s\t%(filepath)s\t%(title)s", "--ignore-errors",
         "--sleep-requests", "1", "--sleep-interval", "8", "--max-sleep-interval", "12", "--limit-rate", "2M", "--no-part", "--no-mtime", "--no-warnings", "--no-progress"], { stdio: ["ignore", "pipe", "pipe"] });
       let buf = "", queue = Promise.resolve();
       p.stdout.on("data", (d) => {
         buf += d;
         let i;
         while ((i = buf.indexOf("\n")) >= 0) {
-          const [id, file] = buf.slice(0, i).split("\t");
+          const [orig, file, title] = buf.slice(0, i).split("\t");
           buf = buf.slice(i + 1);
-          const song = byId.get(id);
+          const song = byUrl.get(orig) ?? byId.get(orig);
           if (!song || !file) continue;
+          if (title && title !== "NA") song.title = title;
+          times(`fetched ${song.title} (${(statSync(file).size / 1e6).toFixed(2)} MB)`);
+          bytes += statSync(file).size;
+          // Measured while yt-dlp waits before the next song (its sleep runs on regardless).
           queue = queue.then(async () => {
             let dec = "";
-            try { dec = readable(file); await use(song, dec); done.push(song.key); } catch (e) { failed.push({ key: song.key, error: (e as Error).message }); }
+            try {
+              const c0 = Date.now();
+              dec = readable(file);
+              const c1 = Date.now();
+              await use(song, dec);
+              times(`measured ${song.title}: convert ${((c1 - c0) / 1000).toFixed(1)} s, analysis ${((Date.now() - c1) / 1000).toFixed(1)} s`);
+              done.push(song.key);
+            } catch (e) { failed.push({ key: song.key, error: (e as Error).message }); }
             for (const f of [file, dec]) if (f) rmSync(f, { force: true });
           });
         }
@@ -105,7 +147,7 @@ export async function renderBatch(y: { bin: string }, songs: { key: string; url:
       p.stderr.on("data", (d) => {
         for (const line of String(d).split("\n").filter((l) => /ERROR/.test(l))) {
           const id = /\[\w+\] ([\w-]+):/.exec(line)?.[1];
-          const song = id ? byId.get(id) : undefined;
+          const song = id ? byId.get(id) ?? songs.find((x) => x.url.includes(id)) : undefined;
           const err = line.replace(/^ERROR:\s*/, "").slice(0, 200);
           if (blocked(line)) { block = err; p.kill(); }
           failed.push({ key: song?.key ?? "?", error: err });
@@ -115,6 +157,7 @@ export async function renderBatch(y: { bin: string }, songs: { key: string; url:
       p.on("close", () => { queue.then(() => ok()); });
     });
   } finally { clean(); process.removeListener("SIGINT", onInt); }
+  times(`batch done: ${done.length} songs, ${(bytes / 1e6).toFixed(1)} MB fetched`);
   return { done, failed, block };
 }
 
