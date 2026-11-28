@@ -50,6 +50,7 @@ export async function packShare(ctx: ExportContext, opts: ExportOptions, r: Rend
   const name = outName(ctx, opts);
   const { w, h } = shareSize(probe, opts.lines ?? 1080);
   const out = await exportFile("share.mp4");
+  if (signal.aborted) throw new Error("cancelled"); // cancelled while the file was being opened: the listener below comes too late
   const job: ShareJob = {
     file, wav: r.files[0].data, ...frames, fps: p.r.fps, w, h, bitrate: shareBitrate(w, h),
     tc: opts.burnIn === false ? null : { start: p.tcFrames + frames.first, rate: p.r, ...p.burn }, out,

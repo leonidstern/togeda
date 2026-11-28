@@ -365,14 +365,24 @@ async function copy(file: File, post: (m: FromWorker) => void) {
   encoder.configure({ codec: pick.codec, width: w, height: h, bitrate, framerate: fps, latencyMode: "quality", ...(pick.mux === "avc" ? { avc: { format: "avc" as const } } : {}) });
   const canvas = new OffscreenCanvas(w, h), g = canvas.getContext("2d")!;
   const keyEvery = Math.max(1, Math.round(fps));
-  let n = 0;
-  await decodeAll(file, (frame) => {
-    if (failed) { frame.close(); throw failed; }
-    g.drawImage(frame, 0, 0, w, h);
-    const out = new VideoFrame(canvas, { timestamp: frame.timestamp, duration: frame.duration ?? Math.round(1e6 / fps) });
-    frame.close();
+  const each = Math.round(1e6 / fps);
+  let n = 0, started = false;
+  const put = (timestamp: number, duration: number) => {
+    const out = new VideoFrame(canvas, { timestamp, duration });
     encoder.encode(out, { keyFrame: n++ % keyEvery === 0 });
     out.close();
+  };
+  // Frames go in at the time the file plays them (its edit list: an empty lead, a trimmed start), so the copy's clock is the original's.
+  await decodeAll(file, (frame, shift) => {
+    if (failed) { frame.close(); throw failed; }
+    const at = Math.round(frame.timestamp + shift * 1e6);
+    if (at < -each / 2) { frame.close(); return; } // before the edit's start: not played
+    g.drawImage(frame, 0, 0, w, h);
+    const duration = frame.duration ?? each;
+    frame.close();
+    // A leading empty edit: the muxer starts at 0, so the first picture holds until its time.
+    if (!started) { started = true; for (let t = 0; t + each / 2 < at; t += each) put(t, each); }
+    put(Math.max(0, at), duration);
   }, post, () => encoder.encodeQueueSize > 8);
   await encoder.flush();
   encoder.close();
@@ -419,11 +429,15 @@ async function sound(file: File, post: (m: FromWorker) => void) {
   if (!a?.audio) { post({ kind: "audio", wav: null }); return; }
   const rate = a.audio.sample_rate, ch = Math.max(1, Math.min(8, a.audio.channel_count));
   const trak = mp4.getTrackById(a.id) as unknown as {
-    edts?: { elst?: { entries: { media_time: number }[] } };
+    edts?: { elst?: { entries: { media_time: number; segment_duration: number }[] } };
     mdia: { minf: { stbl: { stsd: { entries: Record<string, unknown>[] } } } };
   };
   const entry = trak.mdia.minf.stbl.stsd.entries[0] as { type?: string; esds?: { esd?: { descs?: { descs?: { data?: Uint8Array }[] }[] } } };
   const lead = Math.max(0, trak.edts?.elst?.entries.find((e) => e.media_time >= 0)?.media_time ?? 0) * rate / a.timescale;
+  // The edit list's empty lead (in movie time) is silence before the sound; the picture starts at time 0.
+  let emptyLead = 0;
+  for (const e of trak.edts?.elst?.entries ?? []) { if (e.media_time >= 0) break; emptyLead += e.segment_duration; }
+  const silence = Math.round((emptyLead / info.timescale) * rate);
   const parts: Float32Array[][] = Array.from({ length: ch }, () => []);
   let failed: unknown = null;
   const decoder = new AudioDecoder({
@@ -474,7 +488,11 @@ async function sound(file: File, post: (m: FromWorker) => void) {
     const all = new Float32Array(list.reduce((n, x) => n + x.length, 0));
     let o = 0;
     for (const x of list) { all.set(x, o); o += x.length; }
-    return all.subarray(Math.min(skip, all.length));
+    const played = all.subarray(Math.min(skip, all.length));
+    if (!silence || !played.length) return played;
+    const out = new Float32Array(silence + played.length);
+    out.set(played, silence);
+    return out;
   });
   post({ kind: "audio", wav: chans[0].length ? wav(chans, rate) : null });
 }
@@ -624,6 +642,7 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
   // The mix, a second at a time, never more than a second ahead of the picture.
   let made = 0, videoDone = false, af = 0;
   const pump = (async () => {
+    try {
     while (af < frames && !failed) {
       if (!videoDone && af > ((made + 1) / fps) * rate + rate) { await new Promise((ok) => setTimeout(ok, 4)); continue; }
       while (aenc.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 1));
@@ -634,21 +653,19 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
       aenc.encode(new AudioData({ format: "f32", sampleRate: rate, numberOfFrames: n, numberOfChannels: channels, timestamp: Math.round((af / rate) * 1e6), data }));
       af += n;
     }
+    } catch (e) { fail(e); }
   })();
 
   const canvas = new OffscreenCanvas(w, h), g = canvas.getContext("2d")!;
+  // The picture as it came (no burn-in), so a slot the file skips can repeat it with its own timecode.
+  const pic = new OffscreenCanvas(w, h), pg = pic.getContext("2d")!;
   // Burn-in: white on a dark box at the bottom (or top), sized to the picture (Medium: about 28 px of type at 1080 lines).
   const px = Math.max(12, Math.round(h * { small: 0.019, medium: 0.026, large: 0.036 }[j.tc?.size ?? "medium"]));
   g.font = `500 ${px}px ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
   const boxW = Math.ceil(g.measureText("00:00:00:00").width + px), boxH = Math.round(px * 1.5);
   const keyEvery = Math.max(1, Math.round(fps * 2));
-  let lastPost = 0;
-  await decodeAll(j.file, (frame, shift) => {
-    const n = Math.round((frame.timestamp / 1e6 + shift) * fps) - j.first; // this frame's place in the stretch
-    if (failed) { frame.close(); throw failed; }
-    if (n < made) { frame.close(); return; } // before the stretch (from the keyframe before it), or a repeat
-    g.drawImage(frame, 0, 0, w, h);
-    frame.close();
+  const slot = (at: number) => {
+    g.drawImage(pic, 0, 0);
     if (j.tc) {
       const x = Math.round((w - boxW) / 2), y = j.tc.top ? Math.round(px * 0.8) : h - boxH - Math.round(px * 0.8);
       g.fillStyle = "rgba(0,0,0,0.75)";
@@ -656,23 +673,33 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
       g.fillStyle = "#fff";
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.fillText(framesToTc(j.tc.start + made, j.tc.rate), w / 2, y + boxH / 2 + 1);
+      g.fillText(framesToTc(j.tc.start + at, j.tc.rate), w / 2, y + boxH / 2 + 1);
     }
-    // A frame the file skips (a gap) repeats the one before, so frame N stays frame first + N.
-    for (; made <= n && made < j.count; made++) {
-      const out = new VideoFrame(canvas, { timestamp: Math.round((made * 1e6) / fps), duration: Math.round(1e6 / fps) });
-      venc.encode(out, { keyFrame: made % keyEvery === 0 });
-      out.close();
-    }
-    if (performance.now() - lastPost > 300) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, made / j.count) }); }
-  }, () => {}, () => venc.encodeQueueSize > 8, j.first / fps, () => made >= j.count || !!failed);
+    const out = new VideoFrame(canvas, { timestamp: Math.round((at * 1e6) / fps), duration: Math.round(1e6 / fps) });
+    venc.encode(out, { keyFrame: at % keyEvery === 0 });
+    out.close();
+  };
+  let lastPost = 0, have = false;
+  try {
+    await decodeAll(j.file, (frame, shift) => {
+      const n = Math.round((frame.timestamp / 1e6 + shift) * fps) - j.first; // this frame's place in the stretch
+      if (failed) { frame.close(); throw failed; }
+      if (n < made) { frame.close(); return; } // before the stretch (from the keyframe before it), or a repeat
+      // A frame the file skips (a gap) repeats the one before, so frame N stays frame first + N.
+      if (have) while (made < n && made < j.count) slot(made++);
+      pg.drawImage(frame, 0, 0, w, h);
+      frame.close();
+      have = true;
+      while (made <= n && made < j.count) slot(made++); // the frame's own slot (the first one also fills any before it)
+      if (performance.now() - lastPost > 300) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, made / j.count) }); }
+    }, () => {}, () => venc.encodeQueueSize > 8, j.first / fps, () => made >= j.count || !!failed);
+  } catch (e) { fail(e); } // the encoders, the mix and the file are closed below, whatever stopped it
   if (!failed && made < j.count) failed = new Error(`the picture ended after ${made} of ${j.count} frames`);
   videoDone = true;
   await pump;
   if (!failed) await venc.flush().catch(fail);
   if (!failed) await aenc.flush().catch(fail);
-  venc.close();
-  aenc.close();
+  for (const e of [venc, aenc]) { try { e.close(); } catch { /* already closed */ } }
   if (failed) { await stream?.abort().catch(() => {}); throw failed instanceof Error ? failed : new Error(String(failed)); }
   muxer.finalize();
   await stream?.close();

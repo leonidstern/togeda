@@ -175,13 +175,21 @@ export function compareCuts(oldPrints: Prints, newPrints: Prints, fps: number, n
       } else added.push({ n0: f0, len: f1 - f0 });
     }
   }
+  // Past the cap, what's left is looked at no more: it counts as new picture, so every frame of the new cut is a run or added.
+  for (const [f0, f1] of todo) if (f1 > f0) added.push({ n0: f0, len: f1 - f0 });
   runs.sort((x, y) => x.n0 - y.n0);
   // Within a shot the shift can't change: runs a frame or two apart with shifts a frame or two apart (a compressed
   // copy of a slow shot) are one run at the longest one's shift; the few frames between them aren't new picture.
   const merged: (typeof runs[number] & { best: number })[] = [];
   for (const r of runs) {
     const last = merged[merged.length - 1], d = r.o0 - r.n0;
-    if (last && r.n0 - (last.n0 + last.len) <= 4 && Math.abs(d - (last.o0 - last.n0)) <= 2) {
+    // The frames between must still look like the old ones at the shift that wins: a flash between two matches is a change.
+    const gapFits = () => {
+      const use = r.len > last.best ? d : last.o0 - last.n0;
+      for (let f = last.n0 + last.len; f < r.n0; f++) if (dist(A, f, B, f + use) >= SAME) return false;
+      return true;
+    };
+    if (last && r.n0 - (last.n0 + last.len) <= 4 && Math.abs(d - (last.o0 - last.n0)) <= 2 && gapFits()) {
       const end = r.n0 + r.len;
       if (r.len > last.best) { last.best = r.len; last.o0 = last.n0 + d; }
       last.len = end - last.n0;

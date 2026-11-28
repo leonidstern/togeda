@@ -88,13 +88,14 @@ async function readOriginal(project: string, v: Video): Promise<File | null> {
   } catch { return null; }
 }
 /** Keeps `file` as cut `v`'s original; other cuts' stay while they are in the project. False when there's no room. */
-async function keepOriginal(project: string, v: Video, file: File, keep: string[]): Promise<boolean> {
+async function keepOriginal(project: string, v: Video, file: File, keep: string[], stopped: () => boolean = () => false): Promise<boolean> {
   try {
     const { quota = 0, usage = 0 } = await navigator.storage.estimate();
     if (quota && quota - usage < file.size * 1.1) return false;
     void navigator.storage.persist?.().catch(() => false);
     const dir = await originalsDir(project);
     for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (!keep.includes(name)) await dir.removeEntry(name).catch(() => {});
+    if (stopped()) return false; // unlinked while this waited: the file is never made
     const w = await (await dir.getFileHandle(v.id, { create: true })).createWritable();
     await w.write(file);
     await w.close();
@@ -221,38 +222,65 @@ export class PictureTrack {
     if (this.linked === v.id && (this.source === "original" || (copy && copy.hash === this.copyHash))) return;
     if (this.linked) this.detach();
     this.state = "missing";
+    // This look for the file is the current one only until the cut changes, the file is unlinked or the page closes.
+    const mine = ++this.req;
+    const stale = () => mine !== this.req || this.model.video()?.id !== v.id;
     // One handle per cut, so switching between v12 and v13 needs no linking again (before versions: one per project).
     const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.key(v.id))) ?? await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.project));
+    if (stale()) return;
     if (saved?.id === v.id && saved.handle) {
       this.handle = saved.handle;
       const p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
-      if (p === "granted") { try { await this.attach(await saved.handle.getFile(), v); } catch { this.state = "missing"; } }
+      if (stale()) return;
+      if (p === "granted") {
+        try {
+          const file = await saved.handle.getFile();
+          if (stale()) return; // another cut became the active one while the file was opened
+          await this.attach(file, v);
+        } catch { if (!stale()) this.state = "missing"; }
+      }
       else this.state = "permission";
     } else if (!keepsHandles()) {
       const kept = await readOriginal(this.project, v);
-      if (kept && this.model.video()?.id === v.id) await this.attach(kept, v, null);
+      if (stale()) return;
+      if (kept) await this.attach(kept, v, null);
     }
+    if (stale()) return;
     if ((this.state as LinkState) !== "linked" && copy) void this.useCopy(v, copy);
     this.onChange();
   }
 
-  /** Plays the shared copy: from this browser's storage, else downloaded once. */
+  /** Plays the shared copy: from this browser's storage, else downloaded once. A newer cut's copy takes over from one still coming down. */
   private async useCopy(v: Video, c: VideoCopy) {
-    if (this.fetching !== null) return;
-    let blob: Blob | null = await readCopy(this.project, c);
-    if (!blob) {
-      if (!this.media) return;
-      this.fetching = 0;
-      this.onChange();
-      blob = await this.media.fetchBlob(c.hash, (p) => { this.fetching = p; this.onChange(); }, "video/mp4").catch(() => null);
-      this.fetching = null;
-      if (!blob) { this.notify("Couldn't download the shared picture. Togeda tries again when you open the project."); this.onChange(); return; }
-      await keepCopy(this.project, c, blob, [c.hash, ...this.model.videoVersions().flatMap((x) => (x.copy ? [x.copy.hash] : []))]);
+    const key = `${v.id}/${c.hash}`;
+    if (this.copyJob === key) return;
+    this.copyJob = key;
+    this.fetching = null;
+    const mine = () => this.copyJob === key; // only the newest request shows progress or attaches
+    try {
+      let blob: Blob | null = await readCopy(this.project, c);
+      if (!mine()) return;
+      if (!blob) {
+        if (!this.media) return;
+        this.fetching = 0;
+        this.onChange();
+        blob = await this.media.fetchBlob(c.hash, (p) => { if (mine()) { this.fetching = p; this.onChange(); } }, "video/mp4").catch(() => null);
+        if (!mine()) return;
+        this.fetching = null;
+        if (!blob) { this.notify("Couldn't download the shared picture. Togeda tries again when you open the project."); this.onChange(); return; }
+        await keepCopy(this.project, c, blob, [c.hash, ...this.model.videoVersions().flatMap((x) => (x.copy ? [x.copy.hash] : []))]);
+        if (!mine()) return;
+      }
+      // Something else won meanwhile: the original got linked, or the copy changed.
+      if (this.state === "linked" || this.model.video()?.id !== v.id || this.model.videoCopy()?.hash !== c.hash) { this.onChange(); return; }
+      await this.attach(new File([blob], v.name, { type: "video/mp4" }), v, null, c.hash);
+    } finally {
+      if (mine()) { this.copyJob = null; this.fetching = null; }
     }
-    // Something else won meanwhile: the original got linked, or the copy changed.
-    if (this.state === "linked" || this.model.video()?.id !== v.id || this.model.videoCopy()?.hash !== c.hash) { this.onChange(); return; }
-    await this.attach(new File([blob], v.name, { type: "video/mp4" }), v, null, c.hash);
   }
+  private copyJob: string | null = null;
+  /** Which look for a cut's file is the current one (bumped by each, by unlink and by close). */
+  private req = 0;
 
   /** Someone with the file can share it: their original is linked and this browser can make video files. */
   canShare(): boolean {
@@ -328,9 +356,12 @@ export class PictureTrack {
   async allow() {
     const v = this.model.video();
     if (!this.handle || !v) return;
+    const mine = this.req;
     try {
       if (await this.handle.requestPermission?.({ mode: "read" }) === "denied") return;
-      await this.attach(await this.handle.getFile(), v);
+      const file = await this.handle.getFile();
+      if (mine !== this.req || this.model.video()?.id !== v.id) return; // the cut changed, or was unlinked, while the browser asked
+      await this.attach(file, v);
     } catch { this.notify(`Couldn't open ${this.handle.name}. Choose Link Video… to find it again.`); this.state = "missing"; }
     this.onChange();
   }
@@ -440,12 +471,21 @@ export class PictureTrack {
   }
   /** Safari, Firefox: the original into the browser's storage, so a reload finds it (see keepOriginal). */
   private async keepForReload(file: File, v: Video) {
-    if (await readOriginal(this.project, v)) return;
-    const keep = this.model.videoVersions().map((x) => x.v.id);
-    if (!(await keepOriginal(this.project, v, file, keep)) && this.linked === v.id) {
-      this.notify(`There isn't room in this browser to keep ${v.name}, so link it again after a reload.`);
-    }
+    // Unlink waits for this save to stop before it deletes the file, so a late save never brings the original back.
+    const job = { stop: false, done: Promise.resolve() };
+    this.keeping.set(v.id, job);
+    job.done = (async () => {
+      try {
+        if (await readOriginal(this.project, v)) return;
+        const keep = this.model.videoVersions().map((x) => x.v.id);
+        if (!(await keepOriginal(this.project, v, file, keep, () => job.stop)) && this.linked === v.id && !job.stop) {
+          this.notify(`There isn't room in this browser to keep ${v.name}, so link it again after a reload.`);
+        }
+      } finally { if (this.keeping.get(v.id) === job) this.keeping.delete(v.id); }
+    })();
+    await job.done;
   }
+  private keeping = new Map<string, { stop: boolean; done: Promise<void> }>();
 
   private detach() {
     this.el.pause();
@@ -467,6 +507,8 @@ export class PictureTrack {
 
   /** Another project opens in this page: the video and its window let go. */
   close() {
+    this.req++;
+    this.copyJob = null;
     this.detach();
     this.popup?.close();
     this.popup = null;
@@ -477,7 +519,13 @@ export class PictureTrack {
     this.detach();
     this.handle = null;
     const v = this.model.video();
-    if (v) { await idb((s) => s.delete(this.key(v.id)), true); await dropOriginal(this.project, v.id); }
+    this.req++;
+    if (v) {
+      const saving = this.keeping.get(v.id);
+      if (saving) { saving.stop = true; await saving.done.catch(() => {}); }
+      await idb((s) => s.delete(this.key(v.id)), true);
+      await dropOriginal(this.project, v.id);
+    }
     await idb((s) => s.delete(this.project), true);
     this.state = this.model.video() ? "missing" : "none";
     this.onChange();

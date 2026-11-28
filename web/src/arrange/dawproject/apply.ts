@@ -164,7 +164,7 @@ export async function importDawproject(file: File, h: {
     list.map((f) => {
       const stateHash = f.state ? (hashes.get(f.state) ?? null) : null;
       return { key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass,
-        state: stateHash ? null : f.state, stateHash, by: h.user };
+        state: stateHash ? null : f.state, stateHash, by: h.user, params: f.params };
     });
 
   let clipCount = 0, fxCount = 0, laneCount = 0;
@@ -284,7 +284,8 @@ export function liveWarp(warp: [number, number][], bpm: number | ((t: number) =>
   const wm: WarpMarker[] = [], at: number[] = [];
   for (const [t, src] of warp) {
     const m = { f: Math.round(src * rate), b: beatsOf(t) }, last = wm[wm.length - 1];
-    if (last && (m.f <= last.f || m.b <= last.b)) continue;
+    if (last && m.f < last.f) return null; // a point that goes back: the map isn't playable, the clip is rendered instead
+    if (last && (m.f === last.f || m.b <= last.b)) continue;
     // Source seconds per timeline second between two markers.
     const speed = last ? (m.f - last.f) / rate / (t - at[at.length - 1]) : 1;
     if (!(speed >= 1 / 8 && speed <= 8)) return null;

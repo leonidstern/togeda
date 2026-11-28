@@ -10,7 +10,7 @@ import { type Fades, type ImportTrack, type Model } from "../model";
 import { Session } from "../session";
 import { framesToTc, nearestRate, type Picture } from "../timecode";
 import { interleave } from "./pcm";
-import { readAaf, type AafClip, type AafPart } from "./read";
+import { cropGain, readAaf, type AafClip, type AafPart } from "./read";
 
 /** A stereo pair's files are often named Name.L and Name.R (or A1, A2): joined, they're Name. */
 const pairName = (name: string) => name.replace(/[._ -](L|R|Left|Right|A1|A2)$/i, "");
@@ -91,6 +91,7 @@ export async function importAaf(file: File, h: {
     const info = imported.get(keyOf(parts));
     if (!info) return null;
     let start = at + c.start, offset = parts[0].offset, length = c.length;
+    const off0 = offset, len0 = length; // gain keyframes are fractions of the clip as read, before any trimming below
     if (start < 0) { offset -= start; length += start; start = 0; cut++; } // before the song's start
     if (offset < 0) { start -= offset; length += offset; offset = 0; }
     // On whole ticks, as the song places clips: a clip that ends at an edit
@@ -103,7 +104,7 @@ export async function importAaf(file: File, h: {
     const fi = Math.min(frames, Math.round(c.fadeIn * rate)), fo = Math.min(frames, Math.round(c.fadeOut * rate));
     const xf = c.xf !== null ? Math.min(off, Math.round(c.xf * rate)) : null;
     const fades: Fades | null = fi || fo || xf ? [fi, fo, c.fadeInLin ? "lin" : "eqp", c.fadeOutLin ? "lin" : "eqp"] : null;
-    const gp = c.gain.map(([t, d]) => [Math.round(off + Math.max(0, Math.min(1, t)) * frames), d] as [number, number]);
+    const gp = cropGain(c.gain.map(([t, d]) => [(off0 + Math.max(0, Math.min(1, t)) * len0) * rate, d] as [number, number]), off, off + frames).map(([x, d]) => [Math.round(x), d] as [number, number]);
     const ch = parts.length === 1 ? parts[0].ch : null;
     const name = c.name.replace(/\.(wav|aif|aiff|mxf)$/i, "");
     return { tick: t0, blob: info.hash, frames, offset: off, name: parts.length > 1 ? pairName(name) : name, fades,

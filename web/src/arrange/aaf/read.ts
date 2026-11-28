@@ -53,6 +53,31 @@ export type AafPlan = {
 type Ctx = { gainDb: number; gain: [number, number][]; name: string | null; mute: boolean };
 type Rate = [number, number];
 const secs = (units: number, r: Rate) => (r[0] ? (units * r[1]) / r[0] : 0);
+/** A gain line's points cut to the window lo..hi (the same units as the points): points outside go, the value at a cut edge stays as a point there. */
+export function cropGain(pts: [number, number][], lo: number, hi: number): [number, number][] {
+  if (!pts.length) return [];
+  const sorted = [...pts].sort((a, b) => a[0] - b[0]);
+  const valueAt = (x: number): number => {
+    if (x <= sorted[0][0]) return sorted[0][1];
+    for (let i = 1; i < sorted.length; i++) {
+      const [x1, v1] = sorted[i], [x0, v0] = sorted[i - 1];
+      if (x <= x1) return x1 === x0 ? v1 : v0 + ((v1 - v0) * (x - x0)) / (x1 - x0);
+    }
+    return sorted[sorted.length - 1][1];
+  };
+  const inside = sorted.filter(([x]) => x >= lo && x <= hi);
+  const out: [number, number][] = [];
+  if (sorted[0][0] < lo && !(inside.length && inside[0][0] === lo)) out.push([lo, valueAt(lo)]);
+  out.push(...inside);
+  if (sorted[sorted.length - 1][0] > hi && !(inside.length && inside[inside.length - 1][0] === hi)) out.push([hi, valueAt(hi)]);
+  return out;
+}
+/** Gain keyframes (fractions of a clip `oldLen` long) for the part of it from `from` to `to` seconds: fractions of that part, boundary values kept. */
+function rebaseGain(gain: [number, number][], from: number, to: number, oldLen: number): [number, number][] {
+  const len = to - from;
+  if (!gain.length || len <= 0 || oldLen <= 0) return [];
+  return cropGain(gain.map(([f, d]) => [f * oldLen, d] as [number, number]), from, to).map(([t, d]) => [(t - from) / len, d] as [number, number]);
+}
 const db = (amp: number) => (amp > 0 ? 20 * Math.log10(amp) : -144);
 
 export async function readAaf(file: Blob): Promise<AafPlan> {
@@ -153,7 +178,7 @@ export async function readAaf(file: Blob): Promise<AafPlan> {
   // ---------- Clips on the sequence ----------
 
   /** The parts and gain of a segment on a track (a source clip, maybe under gain or channel operations). */
-  async function resolve(seg: AafObject, rate: Rate, len: number, ctx: Ctx): Promise<{ parts: AafPart[]; ctx: Ctx } | null> {
+  async function resolve(seg: AafObject, rate: Rate, len: number, ctx: Ctx): Promise<{ parts: AafPart[]; ctx: Ctx; at?: number; length?: number } | null> {
     if (seg.is("SourceClip")) {
       const hit = await chase(seg, 0, rate);
       if (!hit) return null;
@@ -170,8 +195,20 @@ export async function readAaf(file: Blob): Promise<AafPlan> {
     }
     if (seg.is("EssenceGroup")) { const s = (await seg.list(P.Choices))[0]; return s ? resolve(s, rate, len, ctx) : null; }
     if (seg.is("Sequence")) {
-      const inner = (await seg.list(P.Components)).filter((c) => !c.is("Filler"));
-      return inner.length === 1 ? resolve(inner[0], rate, len, ctx) : null;
+      // One clip with filler around it: the clip keeps its place and length inside the segment.
+      const all = await seg.list(P.Components), inner = all.filter((c) => !c.is("Filler"));
+      if (inner.length !== 1) return null;
+      let from = 0;
+      for (const c of all) { if (c === inner[0]) break; from += secs(c.i64(P.Length) ?? 0, rate); }
+      const own = secs(inner[0].i64(P.Length) ?? 0, rate), childLen = own > 0 ? own : len - from;
+      const r = await resolve(inner[0], rate, childLen, ctx);
+      if (!r) return null;
+      const shifted = from > 0 || childLen < len - 1e-9;
+      if (!shifted) return r;
+      // Gain lines made outside this segment were fractions of all of it.
+      const outer = r.ctx.gain.slice(0, ctx.gain.length), mine = r.ctx.gain.slice(ctx.gain.length);
+      const gain = [...rebaseGain(outer, from, from + childLen, len), ...mine];
+      return { ...r, ctx: { ...r.ctx, gain }, at: from + (r.at ?? 0), length: r.length ?? childLen };
     }
     if (seg.is("OperationGroup")) {
       const op = seg.auid(P.Operation) ?? "", inputs = await seg.list(P.InputSegments);
@@ -238,11 +275,21 @@ export async function readAaf(file: Blob): Promise<AafPlan> {
     let body: AafObject | null = seg, volumeDb = 0;
     while (body && body.is("OperationGroup")) {
       const op = body.auid(P.Operation) ?? "";
+      if (op === OP_CHANNELS) break; // a combiner of the slot's channels: resolve keeps every input
       if (OP_GAIN.has(op)) {
         for (const p of await body.list(P.Parameters)) {
           if (p.auid(P.ParameterDefinition) !== PARAM_AMPLITUDE) continue;
           if (p.is("ConstantValue")) { const v = indirectNumber(p.indirect(P.ConstantValue)); if (v !== null) volumeDb += db(v); }
-          else notes.add("Track volume automation isn't carried yet; each track keeps its first level.");
+          else {
+            // Keeps its first level: the line's value at the sequence's start.
+            let first: [number, number] | null = null;
+            for (const pt of p.is("VaryingValue") ? await p.list(P.PointList) : []) {
+              const t = pt.rational(P.PointTime), v = indirectNumber(pt.indirect(P.PointValue));
+              if (t && t[1] && v !== null && (!first || t[0] / t[1] < first[0])) first = [t[0] / t[1], v];
+            }
+            if (first) volumeDb += db(first[1]);
+            notes.add("Track volume automation isn't carried yet; each track keeps its first level.");
+          }
         }
       } else if (op === OP_PAN) notes.add("Track pan isn't carried yet.");
       body = (await body.list(P.InputSegments))[0] ?? null;
@@ -268,7 +315,7 @@ export async function readAaf(file: Blob): Promise<AafPlan> {
         const fi = c.is("SourceClip") ? secs(c.i64(P.FadeInLength) ?? 0, rate) : 0;
         const fo = c.is("SourceClip") ? secs(c.i64(P.FadeOutLength) ?? 0, rate) : 0;
         items.push({ kind: "clip", clip: {
-          name: r.ctx.name ?? plan.sources.get(r.parts[0].source)?.name ?? "Clip", start: pos, length: len, parts: r.parts,
+          name: r.ctx.name ?? plan.sources.get(r.parts[0].source)?.name ?? "Clip", start: pos + (r.at ?? 0), length: r.length ?? len, parts: r.parts,
           gainDb: r.ctx.gainDb, gain: r.ctx.gain, fadeIn: fi, fadeOut: fo, fadeInLin: c.u8(P.FadeInType) === 1, fadeOutLin: c.u8(P.FadeOutType) === 1, xf: null, mute: r.ctx.mute,
         } });
       } else {
@@ -286,9 +333,12 @@ export async function readAaf(file: Blob): Promise<AafPlan> {
         // The cut is at the transition's cut point: the clip before stops there
         // (its audio after is the handle the crossfade plays), the one after starts there.
         const cut = Math.min(Math.max(0, it.cut), it.len), edit = it.at + cut;
+        const oldA = ca.length, oldB = cb.length, shift = edit - cb.start;
         ca.length = Math.max(0, edit - ca.start);
-        cb.parts = cb.parts.map((p) => ({ ...p, offset: p.offset + (edit - cb.start) }));
-        cb.length -= edit - cb.start;
+        ca.gain = rebaseGain(ca.gain, 0, ca.length, oldA);
+        cb.parts = cb.parts.map((p) => ({ ...p, offset: p.offset + shift }));
+        cb.length -= shift;
+        cb.gain = rebaseGain(cb.gain, shift, oldB, oldB); // keyframes stay at their own times in the audio
         cb.start = edit;
         cb.xf = cut;
         cb.fadeIn = it.len - cut;

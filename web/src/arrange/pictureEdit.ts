@@ -290,6 +290,8 @@ export function createPictureEdit(d: PictureDeps) {
     if (!v || !d.canEdit() || locked("removing it")) return;
     const yes = await askConfirm({ title: "Delete the picture track?", message: `${v.name} leaves the project for everyone. Your audio stays as it is, and the file stays on your computer.`, ok: "Delete", danger: true });
     if (!yes) return;
+    // The dialog waited: someone may have switched cuts or locked the picture meanwhile.
+    if (model.video()?.id !== v.id || !d.canEdit() || locked("removing it")) return;
     model.setVideo(null);
     await pic.unlink();
     d.invalidate();
@@ -632,8 +634,11 @@ export function createPictureEdit(d: PictureDeps) {
     const v = model.video();
     if (!v || !d.canEdit()) return;
     const r = model.videoRate(), n = nominal(r.fps), first = v.tc, last = v.tc + Math.max(0, Math.round(v.dur * r.fps) - 1);
-    // FFOA: the hour after a leader (01:00:00:00 after 00:59:52:00), else the picture's first frame.
-    const hour = Math.ceil(first / (n * 3600)) * n * 3600;
+    // FFOA: the hour after a leader (01:00:00:00 after 00:59:52:00), else the picture's first frame. The hour is a timecode, so drop-frame's is 107892, not 108000.
+    const hourAt = (h: number) => tcToFrames(`${String(h).padStart(2, "0")}:00:00:00`, r);
+    const h0 = Number(framesToTc(first, r).slice(0, 2));
+    let hour = hourAt(h0) ?? first;
+    if (hour < first) hour = hourAt(h0 + 1) ?? first;
     const ffoa0 = hour > first && hour - first <= 60 * n && hour <= last ? hour : first;
     const got = await askForm({
       title: "Add head and tail pops",
@@ -686,7 +691,7 @@ export function createPictureEdit(d: PictureDeps) {
   // ---------- Conform to a new cut (./conform.ts) ----------
 
   type Change = { kind: "shift" | "added" | "removed" | "moved"; at: number; text: string };
-  let conform: { fromId: string; fromLabel: string; toId: string; toLabel: string; c: Comparison; changes: Change[] } | null = null;
+  let conform: { fromId: string; fromLabel: string; toId: string; toLabel: string; fps: number; c: Comparison; changes: Change[] } | null = null;
   /** The cut being compared with, while its frames are read. */
   let comparing: string | null = null;
   /** "2 s 6 f", "12 frames". */
@@ -737,7 +742,7 @@ export function createPictureEdit(d: PictureDeps) {
       if (model.video()?.id !== now.id) return;
       const c = compareCuts(a, b, model.videoRate().fps, model.videoCuts());
       if (unchanged(c)) { d.toast(`${toLabel} has the same picture as ${fromLabel}, frame for frame: nothing to conform.`); return; }
-      conform = { fromId: from.v.id, fromLabel, toId: now.id, toLabel, c, changes: changesOf(c, from.v, now, fromLabel) };
+      conform = { fromId: from.v.id, fromLabel, toId: now.id, toLabel, fps: model.videoRate().fps, c, changes: changesOf(c, from.v, now, fromLabel) };
     } finally {
       comparing = null;
       sheet.bump();
@@ -753,7 +758,7 @@ export function createPictureEdit(d: PictureDeps) {
     if (model.video()?.id === toId && d.canEdit()) await compare(fromId);
   }
   function conformInfo() {
-    if (!conform || conform.toId !== model.video()?.id) return null;
+    if (!conform || conform.toId !== model.video()?.id || conform.fps !== model.videoRate().fps) return null;
     return { from: conform.fromLabel, to: conform.toLabel, changes: conform.changes };
   }
   function closeConform() { conform = null; sheet.bump(); }
@@ -765,6 +770,8 @@ export function createPictureEdit(d: PictureDeps) {
   function conformNow() {
     const info = conform;
     if (!info || !d.canEdit() || info.toId !== model.video()?.id) return;
+    // Frame numbers in the comparison are at the rate it was made at.
+    if (info.fps !== model.videoRate().fps) { conform = null; sheet.bump(); d.toast("The cut's frame rate changed after the comparison. Compare the cuts again, then conform."); return; }
     const c = info.c, p = shared(), fps = p.rate.fps;
     const F = (f: number) => tickAt(p.at + f / fps);
     const spine = c.runs.filter((r) => !r.moved).sort((a, b) => a.n0 - b.n0);

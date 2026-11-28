@@ -23,13 +23,16 @@ const TREE_ID = /\b\d+@\d+\b/g;
 
 type Ids = Map<string, string>;
 
-/** Plain values with every known track id swapped for its copy's. */
-function swap(v: unknown, ids: Ids): unknown {
-  if (typeof v === "string") return ids.size && v.includes("@") ? v.replace(TREE_ID, (m) => ids.get(m) ?? m) : v;
-  if (Array.isArray(v)) return v.map((x) => swap(x, ids));
+/** Keys whose strings are what a person typed (names, comment text): copied as they are, never rewritten. */
+const WORDS = new Set(["name", "body", "text", "title", "comment"]);
+
+/** Plain values with every known track id swapped for its copy's; `key` is the field the value sits in. */
+function swap(v: unknown, ids: Ids, key?: string): unknown {
+  if (typeof v === "string") return ids.size && v.includes("@") && !(key && WORDS.has(key)) ? v.replace(TREE_ID, (m) => ids.get(m) ?? m) : v;
+  if (Array.isArray(v)) return v.map((x) => swap(x, ids, key));
   if (v && typeof v === "object" && !(v instanceof Uint8Array)) {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[swap(k, ids) as string] = swap(x, ids);
+    for (const [k, x] of Object.entries(v)) out[swap(k, ids) as string] = swap(x, ids, k);
     return out;
   }
   return v;
@@ -67,7 +70,7 @@ function fill(src: Container, dst: Container, ids: Ids, step: () => void, prune 
       const v = src.get(k), key = swap(k, ids) as string;
       if (prune && gone(v)) continue;
       if (isContainer(v)) fill(v, dst.setContainer(key, fresh(v.kind())), ids, step, prune);
-      else dst.set(key, swap(v, ids) as never);
+      else dst.set(key, swap(v, ids, k) as never);
       step();
     }
   } else if ((src instanceof LoroList && dst instanceof LoroList) || (src instanceof LoroMovableList && dst instanceof LoroMovableList)) {
@@ -219,7 +222,7 @@ export function cleanComments(src: LoroDoc, ids: Map<string, string>, me: string
       } else if (k === "reactions") {
         // Likes, removed (Leo 2026-11-28): old ones stay behind.
       } else if (isContainer(v)) fill(v, m.setContainer(k, fresh(v.kind())), ids, step);
-      else m.set(k, swap(v, ids) as never);
+      else m.set(k, swap(v, ids, k) as never);
       step();
     }
   }

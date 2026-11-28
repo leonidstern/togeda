@@ -9,7 +9,7 @@
 // "AU:<type>:<subtype>:<manufacturer>" and "CLAP:<plug-in id>".
 // ./write.ts turns them back into these files for export.
 
-import { kid, kids, parseXml, type El } from "./xml";
+import { kid, kids, parseXml, xsBool, type El } from "./xml";
 
 export function toBase64(b: Uint8Array): string {
   let s = "";
@@ -95,5 +95,5 @@ export function devices(channel: El): El[] {
 
 /** True when the device's On/Off parameter is off. */
 export function deviceOff(dev: El): boolean {
-  return kids(dev, "Enabled").some((e) => e.attrs.value === "false");
+  return kids(dev, "Enabled").some((e) => xsBool(e.attrs.value) === false);
 }

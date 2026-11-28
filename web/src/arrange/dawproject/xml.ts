@@ -88,3 +88,9 @@ export function parseXml(src: string): El {
 export const kids = (el: El, name: string): El[] => el.children.filter((c) => c.name === name);
 /** The first direct child named `name`. */
 export const kid = (el: El, name: string): El | undefined => el.children.find((c) => c.name === name);
+
+/** An XML Schema boolean: true or 1, false or 0; undefined for anything else (or an absent attribute). */
+export function xsBool(v: string | undefined): boolean | undefined {
+  const t = v?.trim();
+  return t === "true" || t === "1" ? true : t === "false" || t === "0" ? false : undefined;
+}
