@@ -63,17 +63,6 @@ Sound goes nowhere unless `--sound` (a silent clock, `DAW_BRIDGE_NATIVE_OUT=null
 `start` runs `togeda-agent serve` in the background: it holds the app and
 answers the other commands over HTTP on 127.0.0.1 (`agent.json` has its port).
 
-## MCP
-
-`togeda-agent mcp` is an MCP server on stdio with the same ops as tools
-(`togeda_project`, `togeda_do`, …). Each server starts its own Togeda on
-its first call and quits it when the client goes. For Claude Code, in a
-project's `.mcp.json`:
-
-```json
-{ "mcpServers": { "togeda": { "command": "node", "args": ["<repo>/web/scripts/agent/togeda-agent.mjs", "mcp", "--plugins", "au,vst3,clap"] } } }
-```
-
 ## In the code
 
 - `bridge/src/mac/TestControl.{h,mm}` `tbHeadless()`; `App.mm` (Accessory
@@ -82,4 +71,4 @@ project's `.mcp.json`:
   `window.__togedaHeadless` for the page).
 - `web/src/traced.ts` `window.togedaAgent` (screen, state, events, project),
   filled in by `arrange/main.tsx` `agentHook.project`. Only in headless runs.
-- `web/scripts/agent/ops.mjs` (the ops), `togeda-agent.mjs` (CLI, server, MCP).
+- `web/scripts/agent/ops.mjs` (the ops), `togeda-agent.mjs` (CLI and its server).

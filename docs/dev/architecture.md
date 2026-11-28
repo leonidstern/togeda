@@ -18,7 +18,7 @@
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |
 | `bridge/` | The Togeda app (once Togeda Bridge): hosts AU, VST3 and CLAP plug-ins for the browser over a local WebSocket; on a Mac also the Togeda app itself (the Togeda window in Apple's web view, project folders, the native engine, see [bridge.md](bridge.md)); Windows app and a headless build for tests | C++20, Objective-C++ |
 | `web/src/app.ts`, `localProjects.ts`, `outbox.ts`, `kept.ts` | The page inside the Togeda window: the Mac menu bar, projects only on this computer until Share puts them online, api calls kept until online, presets kept on the Mac | TypeScript |
-| `web/scripts/agent/` | Togeda for agents: `togeda-agent` (CLI and MCP) runs the Mac app headless, see [agents.md](agents.md) | JavaScript |
+| `web/scripts/agent/` | Togeda for agents: `togeda-agent` (CLI) runs the Mac app headless, see [agents.md](agents.md) | JavaScript |
 | `deploy/` | Staging setup and Railway service configs | |
 | `docs/guide/` | The user guide, published at https://togeda.app/docs by `docs/site/build.mjs` | Markdown |
 

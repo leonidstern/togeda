@@ -648,7 +648,7 @@ follow, add one line here in the same PR.
   AI design check) is its own public MIT repo, LeonidStern/census (Leo 2026-11-13, "lets move it as a
   separate thing there", "Public, MIT licence"): it is not in Togeda; the trace keeps layoutLines.
 - Headless for agents (Leo 2026-11-28, "to run headless with agents"):
-  `togeda-agent` (CLI and MCP, `web/scripts/agent/`, docs/dev/agents.md)
+  `togeda-agent` (CLI, no MCP: Leo "no mcp", `web/scripts/agent/`, docs/dev/agents.md)
   runs the real Mac app with `DAW_HEADLESS` (no window on screen, no Dock
   icon, never in front, own ports and folder) through the test driver, so
   agents work beside Leo's own Togeda. Mac and local builds only; a cloud

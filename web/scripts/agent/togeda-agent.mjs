@@ -7,7 +7,6 @@
 //   togeda-agent start [--name a1] [--plugins test|au,vst3,clap] [--songs <dir>]
 //   togeda-agent <op> [args…] [--name a1]     ops: togeda-agent help
 //   togeda-agent quit [--name a1] | list   (quit ends that agent's Togeda; stop is the transport)
-//   togeda-agent mcp                          an MCP server on stdio (one Togeda per server)
 //
 // TOGEDA_APP: a local build of the app (release builds have no driver); by
 // default build-bridge/Togeda.app of this checkout. Its page is the web build
@@ -136,59 +135,9 @@ async function start() {
   throw new Error(`agent "${name}" didn't start; see ${log}:\n${existsSync(log) ? readFileSync(log, "utf8").slice(-1500) : ""}`);
 }
 
-// ---------- MCP (stdio, JSON-RPC 2.0): one Togeda per server, started on the first call ----------
-async function mcp() {
-  const env = await agentEnv(flags.name ? name : `mcp-${process.pid}`, flags);
-  Object.assign(process.env, env);
-  const { run, OPS } = await import("./ops.mjs");
-  const { app } = await import("../app/driver.mjs");
-  const tools = Object.entries(OPS).map(([op, o]) => {
-    const props = {}, required = [];
-    for (const a of o.args ?? []) {
-      const key = a.replace(/[.?]+$/, "");
-      props[key] = a.endsWith("...") ? { type: "array", items: { type: "string" } } : key === "all" || key === "double" ? { type: "boolean" } : { type: "string" };
-      if (!a.endsWith("?")) required.push(key);
-    }
-    if (op === "bounce") props.kind = { type: "string", enum: ["mix", "stems"] };
-    if (op === "click") props.double = { type: "boolean" };
-    return { name: `togeda_${op}`, description: `Togeda (headless): ${o.help}.`, inputSchema: { type: "object", properties: props, required } };
-  });
-  const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
-  const fail = (id, message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }) + "\n");
-  let buf = "";
-  process.stdin.on("data", async (d) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (!line) continue;
-      let m;
-      try { m = JSON.parse(line); } catch { continue; }
-      if (m.method === "initialize") reply(m.id, { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "togeda", version: "0.1.0" } });
-      else if (m.method === "tools/list") reply(m.id, { tools });
-      else if (m.method === "tools/call") {
-        try {
-          const op = String(m.params.name).replace(/^togeda_/, "");
-          const r = await run(op, m.params.arguments ?? {});
-          reply(m.id, { content: [{ type: "text", text: typeof r === "string" ? r : JSON.stringify(r ?? null, null, 2) }] });
-        } catch (e) { reply(m.id, { content: [{ type: "text", text: String(e?.message ?? e) }], isError: true }); }
-      } else if (m.method === "ping") reply(m.id, {});
-      else if (m.id !== undefined) fail(m.id, `unknown method ${m.method}`);
-    }
-  });
-  process.stdin.on("end", async () => {
-    name = env.APP_DIR.split("/").pop();
-    await stopApp(await app());
-    if (!flags.name) rmSync(env.APP_DIR, { recursive: true, force: true });  // a nameless server's Togeda leaves nothing behind
-    process.exit(0);
-  });
-}
-
 const cmd = rest[0] ?? "help";
 try {
   if (cmd === "serve") await serve();
-  else if (cmd === "mcp") await mcp();
   else if (cmd === "start") await start();
   else if (cmd === "list") {
     const rows = existsSync(HOME) ? readdirSync(HOME).filter((n) => existsSync(infoPath(n))).map((n) => JSON.parse(readFileSync(infoPath(n), "utf8"))) : [];
@@ -196,7 +145,7 @@ try {
   } else if (cmd === "quit") out(await send(name, "quit", {}));
   else if (cmd === "help") {
     OPS_CACHE = await import("./ops.mjs");
-    out(["togeda-agent start [--name a1] [--plugins test|au,vst3,clap] [--songs <dir>] [--sound]", "togeda-agent quit|list   (quit ends the agent; stop stops playback)", "togeda-agent mcp", "", "ops (togeda-agent <op> … --name a1):",
+    out(["togeda-agent start [--name a1] [--plugins test|au,vst3,clap] [--songs <dir>] [--sound]", "togeda-agent quit|list   (quit ends the agent; stop stops playback)", "", "ops (togeda-agent <op> … --name a1):",
       ...Object.entries(OPS_CACHE.OPS).map(([k, o]) => `  ${[k, ...(o.args ?? [])].join(" ").padEnd(22)} ${o.help}`)].join("\n"));
   } else {
     OPS_CACHE = await import("./ops.mjs");

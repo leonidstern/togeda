@@ -1,7 +1,7 @@
 // What a headless agent can do with Togeda (./togeda-agent.mjs): the Mac app
 // with no window on screen (DAW_HEADLESS), driven through its test driver
 // (bridge/src/mac/TestControl.mm, ../app/). Every op takes plain fields and
-// answers text or JSON, the same for the CLI, its HTTP server and MCP.
+// answers text or JSON, the same for the CLI and its server.
 import { copyFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { AppContext } from "../app/page.mjs";
