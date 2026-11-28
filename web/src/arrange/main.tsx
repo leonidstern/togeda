@@ -8575,6 +8575,7 @@ async function switchProject(id: string, push = true) {
     load();
   } finally {
     switching = false;
+    invalidate(); // the scene again with edits allowed (it was built while switching, as if read only)
   }
 }
 addEventListener("popstate", () => { const id = projectFromUrl(); if (id && id !== project) void switchProject(id, false); });
