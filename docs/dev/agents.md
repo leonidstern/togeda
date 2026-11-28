@@ -396,3 +396,11 @@ Expanded Groove MIDI (Leo 2026-11-28, "use expanded as side connector",
 (107 MB); of each take's 43 kit files only the distinct ones are kept
 (4,473 of 45,537, about 55 MB), tagged with the kits that use them (808
 Simple, 909 Simple, Acoustic Kit…), credited as E-GMD (CC BY 4.0).
+Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"):
+`markRepeats` fingerprints every bar of every take (kick, snare, hats on the
+16th grid, ghost notes under velocity 40 left out), finds each take's main
+1- or 2-bar loop (non-overlapping repeats) and groups takes sharing one
+(only loops with a kick or snare count). Nothing is deleted: the index gets
+`loop` and `group`; `patterns` shows one take per group (`--all` every
+one); `pattern … --loop` places the main loop, repeated. Runs after every
+fetch, or `patterns repeats`.

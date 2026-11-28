@@ -29,7 +29,10 @@ const K = 36, S = 38, CLAP = 39, RIM = 37, CH = 42, PH = 44, OH = 46, CRASH = 49
 const TD11: Record<number, number> = { 22: CH, 26: OH, 40: S, 58: TL, 59: RIDE, 55: CRASH, 57: CRASH, 52: CRASH, 53: RIDE, 47: TM, 50: TH, 43: TL };
 
 export type Pattern = { name: string; source: "rules" | "groove"; kind: "drums" | "bass" | "chords" | "arp";
-  style: string; bpm: number; bars: number; fill?: boolean; tags: string[]; file?: string; credit?: string; drummer?: string };
+  style: string; bpm: number; bars: number; fill?: boolean; tags: string[]; file?: string; credit?: string; drummer?: string;
+  /** Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"): the take's main loop, its length in
+   *  bars and the bar it first plays at, how many times it comes back, and the group of takes sharing it (first is shown). */
+  loop?: { bars: number; at: number; repeats: number; key: string }; group?: string; sameAs?: number };
 
 // ---------- Rules ----------
 
@@ -234,4 +237,78 @@ export function applyFeel(notes: NoteIn[], feel: { offset: number[]; velocity: n
     const slot = ((s % 16) + 16) % 16;
     return { ...x, at: Math.max(0, x.at + feel.offset[slot] * amount), velocity: Math.max(1, Math.min(127, Math.round((x.velocity ?? 100) * (1 + (feel.velocity[slot] - 1) * amount)))) };
   });
+}
+
+// ---------- Repeats ----------
+
+/**
+ * A bar's fingerprint: kick, snare and hats (each folded to its role) on the 16th grid, as three
+ * 16-character rows; ghost notes (velocity under 40) left out, so a loop played with small
+ * variations still reads the same.
+ */
+function barPrints(p: Pattern): string[] {
+  const smf = readSmf(readFileSync(p.file!));
+  const notes = smf.tracks.flatMap((t) => t.notes);
+  const end = Math.max(0, ...notes.map((n) => n.t));
+  const bars = Math.max(1, Math.ceil((end + 0.01) / 4));
+  const rows = Array.from({ length: bars }, () => [Array(16).fill("."), Array(16).fill("."), Array(16).fill(".")]);
+  for (const n of notes) {
+    if (n.v < 40) continue;
+    const g = TD11[n.p] ?? n.p, role = g === K || g === 35 ? 0 : g === S || g === CLAP || g === RIM || g === 40 ? 1 : g === CH || g === OH || g === PH || g === RIDE || g === 53 ? 2 : -1;
+    if (role < 0) continue;
+    const s16 = Math.round(n.t * 4), b = Math.floor(s16 / 16);
+    if (b >= 0 && b < bars) rows[b][role][s16 % 16] = "x";
+  }
+  return rows.map((r) => r.map((x) => x.join("")).join("|"));
+}
+/** Marks repeats in the indexed takes, in place: each take's main loop and the groups of takes that share one. Nothing is deleted. */
+export function markRepeats(list: Pattern[]): { loops: number; groups: number; inGroups: number } {
+  const byKey = new Map<string, Pattern[]>();
+  let loops = 0;
+  for (const p of list) {
+    if (p.source !== "groove" || !p.file || !existsSync(p.file)) continue;
+    let prints: string[];
+    try { prints = barPrints(p); } catch { continue; }
+    // The 1- or 2-bar unit that repeats most (2 bars only when it repeats as often as the 1-bar one would cover).
+    let best: { bars: number; at: number; repeats: number; key: string } | null = null;
+    for (const len of [1, 2]) {
+      // Occurrences that don't overlap (a 2-bar loop played 4 times is 4, not 7).
+      const count = new Map<string, { n: number; at: number; last: number }>();
+      for (let i = 0; i + len <= prints.length; i += 1) {
+        const k = prints.slice(i, i + len).join("/");
+        if (!/x/.test(k)) continue;
+        const c = count.get(k) ?? { n: 0, at: i, last: -len };
+        if (i - c.last >= len) { c.n++; c.last = i; }
+        count.set(k, c);
+      }
+      for (const [k, c] of count) {
+        const cover = c.n * len;
+        if (c.n >= 2 && (!best || cover > best.repeats * best.bars * 1.25)) best = { bars: len, at: c.at + 1, repeats: c.n, key: k };
+      }
+    }
+    if (best) { p.loop = best; loops++; (byKey.get(best.key) ?? byKey.set(best.key, []).get(best.key)!).push(p); }
+  }
+  let groups = 0, inGroups = 0;
+  for (const [key, ps] of byKey) {
+    // Only loops with a kick or snare make takes "the same": a bar of ride alone is shared by half of jazz.
+    const [kick, snare] = key.split("/")[0].split("|");
+    if (ps.length < 2 || (!kick.includes("x") && !snare.includes("x"))) continue;
+    groups++; inGroups += ps.length;
+    const g = ps[0].name;
+    ps.forEach((p, i) => { p.group = g; p.sameAs = ps.length; if (i) p.tags = [...p.tags.filter((t) => t !== "same loop as another take"), "same loop as another take"]; });
+  }
+  return { loops, groups, inGroups };
+}
+/** Runs markRepeats over every indexed source and saves the indexes again. */
+export function indexRepeats(): string {
+  const out: string[] = [];
+  for (const n of ["groove-midi.json", "e-gmd.json"]) {
+    const f = join(GROOVE_DIR, n);
+    if (!existsSync(f)) continue;
+    const list = JSON.parse(readFileSync(f, "utf8")) as Pattern[];
+    const r = markRepeats(list);
+    writeFileSync(f, JSON.stringify(list));
+    out.push(`${n.replace(".json", "")}: ${list.length} takes, ${r.loops} with a main loop, ${r.groups} groups of takes sharing a loop (${r.inGroups} takes)`);
+  }
+  return out.join("\n") || "nothing fetched yet: togeda patterns fetch";
 }
