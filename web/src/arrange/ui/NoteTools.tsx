@@ -56,7 +56,7 @@ export function NoteTools({ c }: { c: Clip }) {
   };
   const fold = st.rollFold;
   return (
-    <div className="w-[232px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+    <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto">
       <div className={grid}>
         {/* 26: the project's scale, for every MIDI clip; agents are told it too. */}
         <span className={rowLabel}>Scale</span>
@@ -82,7 +82,6 @@ export function NoteTools({ c }: { c: Clip }) {
         className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium", st.rollDraw ? "bg-accent text-white" : "bg-ctl text-text")}>
         Draw (B)
       </ToggleButton>
-      <div className="h-px my-1 bg-seg" />
       {/* 28 + Quantize: one tool at a time, on the selected notes or the whole clip. */}
       <div className={grid}>
         <span className={rowLabel}>Tool</span>

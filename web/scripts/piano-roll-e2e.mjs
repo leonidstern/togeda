@@ -277,6 +277,8 @@ if (seen) {
   const nc = await page.evaluate(({ track, bar }) => { const id = __arrange.model.addMidiClip({ track, tick: 5 * bar, ticks: bar }); __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.act.invalidate(); return id; }, { track, bar });
   await sleep(400);
   const nnotes = () => page.evaluate((id) => __arrange.model.clipById(id).notes, nc);
+  // The panel's Notes tab has the tools (Clip has Start, End, Loop, Lock).
+  await page.click('[data-midi-tab="notes"]');
   // Scale: A minor from the two pop-ups.
   await page.click("#scale-root");
   await page.getByRole("option", { name: "A", exact: true }).click();
