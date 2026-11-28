@@ -74,10 +74,16 @@ async function start() {
   let next = 1;
   const waiting = new Map();
   const listeners = new Map();
+  let closed = null; // why the connection ended, once it has
+  const endAll = (why) => {
+    closed ??= new Error(why);
+    for (const w of waiting.values()) w.err(closed);
+    waiting.clear();
+  };
   const pump = async () => {
     for (;;) {
       const m = await ws.next(() => true, false, 2 ** 31 - 1).catch(() => null);
-      if (m === null) return;
+      if (m === null) return endAll("the app's test driver connection closed");
       if (m.event) { for (const f of listeners.get(m.event) ?? []) f(m); continue; }
       const w = waiting.get(m.id);
       waiting.delete(m.id);
@@ -85,10 +91,14 @@ async function start() {
     }
   };
   void pump();
-  const call = (op, fields = {}) => new Promise((ok, err) => {
+  proc.on("exit", () => endAll("the app quit"));
+  // A call that gets no answer in `ms` (default 5 min, APP_CALL_MS) fails, and so does every call after the connection ended.
+  const call = (op, fields = {}, ms = Number(process.env.APP_CALL_MS ?? 300_000)) => new Promise((ok, err) => {
+    if (closed) return err(closed);
     const id = next++;
-    waiting.set(id, { ok, err });
-    ws.send({ id, op, ...fields });
+    const timer = setTimeout(() => { waiting.delete(id); err(new Error(`the app didn't answer "${op}" in ${ms} ms`)); }, ms);
+    waiting.set(id, { ok: (v) => { clearTimeout(timer); ok(v); }, err: (e) => { clearTimeout(timer); err(e); } });
+    try { ws.send({ id, op, ...fields }); } catch (e) { waiting.delete(id); clearTimeout(timer); err(e); }
   });
   const on = (event, f) => {
     if (!listeners.has(event)) listeners.set(event, new Set());
@@ -101,7 +111,7 @@ async function start() {
     if (ready === "complete") break;
     await new Promise((r) => setTimeout(r, 200));
   }
-  return { call, on, dir, proc, log: () => log, quit: () => call("quit").catch(() => {}) };
+  return { call, on, dir, proc, log: () => log, quit: () => call("quit", {}, 5000).catch(() => {}) };
 }
 
 /** Whether the app driver is asked for (APP_DRIVER=1 or --app) and can run. */
