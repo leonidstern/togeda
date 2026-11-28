@@ -12,6 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
@@ -202,7 +203,14 @@ function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: n
 /** A tool built from bridge/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
 const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
 // In the package each platform has its tools in bin/<platform>: darwin (universal), linux-x64, linux-arm64.
-const binDir = () => join(ROOT, "bin", process.platform === "darwin" ? "darwin" : `${process.platform}-${process.arch}`);
+// In the package the native tools come in a package per platform (as esbuild's, Leo "go"): npm installs only the
+// one for this computer (optionalDependencies with os and cpu), @leonidstern/togeda-<platform>/bin.
+const PLATFORM = process.platform === "darwin" ? "darwin" : `${process.platform}-${process.arch}`;
+const binDir = () => {
+  try { return join(dirname(createRequire(import.meta.url).resolve(`@leonidstern/togeda-${PLATFORM}/package.json`)), "bin"); } catch {
+    return join(ROOT, "bin", PLATFORM); // a package packed with its tools inside (local tries)
+  }
+};
 const builtTool = (name: string) => (PACKAGED ? [join(binDir(), exeName(name))] : [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))]).find((p) => existsSync(p));
 
 /** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */

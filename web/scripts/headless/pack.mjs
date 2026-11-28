@@ -58,15 +58,31 @@ try {
 `);
 chmodSync(join(out, "togeda.mjs"), 0o755);
 
-// The native tools per platform: togeda-render is needed; the plug-in host and togeda-picture (Mac) when built.
+// The native tools: a package per platform (as esbuild's; Leo "go"): @leonidstern/togeda-<platform> with its os
+// and cpu, so npm installs only this computer's (optionalDependencies of the main package). togeda-render is
+// needed; the plug-in host, and togeda-picture on the Mac, when built. Written beside the main one, in
+// <out>-platforms/<platform>.
+const LIC = readFileSync(join(HERE, "package", "LICENSE"), "utf8");
+const platformsOut = `${out}-platforms`;
+rmSync(platformsOut, { recursive: true, force: true });
+const CPU = { darwin: ["arm64", "x64"], "linux-x64": ["x64"], "linux-arm64": ["arm64"] };
 for (const [platform, dir] of bins) {
-  mkdirSync(join(out, "bin", platform), { recursive: true });
+  const pkg = join(platformsOut, platform);
+  mkdirSync(join(pkg, "bin"), { recursive: true });
   for (const [name, need] of [["togeda-render", true], ["daw-bridge-headless", false], ["togeda-picture", false]]) {
     const from = join(dir, name);
     if (!existsSync(from)) { if (need) throw new Error(`no ${from}: cmake --build <build dir> --target ${name}`); if (platform === "darwin" || name !== "togeda-picture") console.warn(`${platform}: left out ${name} (not built)`); continue; }
-    copyFileSync(from, join(out, "bin", platform, name));
-    chmodSync(join(out, "bin", platform, name), 0o755);
+    copyFileSync(from, join(pkg, "bin", name));
+    chmodSync(join(pkg, "bin", name), 0o755);
   }
+  writeFileSync(join(pkg, "package.json"), `${JSON.stringify({
+    name: `@leonidstern/togeda-${platform}`, version, description: `togeda's native tools for ${platform} (installed by @leonidstern/togeda)`,
+    files: ["bin/", "LICENSE", "README.md"], os: [platform.split("-")[0]], cpu: CPU[platform],
+    repository: { type: "git", url: "git+https://github.com/leonidstern/togeda-cli.git" }, license: "PolyForm-Small-Business-1.0.0",
+    publishConfig: { access: "public" },
+  }, null, 2)}\n`);
+  writeFileSync(join(pkg, "README.md"), `# @leonidstern/togeda-${platform}\n\nThe native tools of [togeda](https://github.com/leonidstern/togeda-cli) for ${platform}. Install \`@leonidstern/togeda\`, not this.\n`);
+  writeFileSync(join(pkg, "LICENSE"), LIC);
 }
 
 // loro-crdt's Node build (CommonJS, its wasm beside it) and its MIT licence, in vendor/loro-crdt.
@@ -79,7 +95,8 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   name: "@leonidstern/togeda", version,
   description: "Togeda's headless command line: make, edit, mix and bounce Togeda projects from a terminal or an AI agent, no app or window",
   type: "module", bin: { togeda: "togeda.mjs" },
-  files: ["togeda.mjs", "togeda-main.mjs", "bin/", "vendor/", "SKILL.md", "README.md", "LICENSE"],
+  files: ["togeda.mjs", "togeda-main.mjs", "vendor/", "SKILL.md", "README.md", "LICENSE"],
+  optionalDependencies: Object.fromEntries(bins.map(([p]) => [`@leonidstern/togeda-${p}`, version])),
   os: [...new Set(bins.map(([p]) => p.split("-")[0]))], engines: { node: ">=20" },
   keywords: ["togeda", "daw", "music", "audio", "agent", "cli", "headless", "mix", "midi"],
   repository: { type: "git", url: "git+https://github.com/leonidstern/togeda-cli.git" },
@@ -94,4 +111,4 @@ copyFileSync(join(HERE, "package", "LICENSE"), join(out, "LICENSE"));
 // The public repo's issue forms (not in the npm package: `files` leaves .github out).
 mkdirSync(join(out, ".github", "ISSUE_TEMPLATE"), { recursive: true });
 for (const f of ["bug.yml", "idea.yml", "config.yml"]) copyFileSync(join(HERE, "package", "ISSUE_TEMPLATE", f), join(out, ".github", "ISSUE_TEMPLATE", f));
-console.log(`togeda ${version} in ${out}`);
+console.log(`togeda ${version} in ${out}, its tools in ${platformsOut}/${bins.map(([p]) => p).join(",")}`);
