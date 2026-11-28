@@ -1,5 +1,6 @@
 #include "AudioPriority.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -143,10 +144,11 @@ void AudioHelper::refresh() {
 #if defined(__APPLE__)
     if (!RealtimeThread::enabled()) return;
     const uint64_t gen = deviceGen.load(std::memory_order_acquire);
-    if (gen == generation_) return;
-    generation_ = gen;
-    leave();
-    {
+    const bool newDevice = gen != generation_;
+    if (!newDevice && !retryPolicy_) return;  // retryPolicy_: the kernel refused the last numbers
+    if (newDevice) {
+        generation_ = gen;
+        leave();
         std::lock_guard<std::mutex> l(deviceMutex);
         if (deviceWorkgroup) {
             auto wg = static_cast<os_workgroup_t>(deviceWorkgroup);
@@ -160,15 +162,21 @@ void AudioHelper::refresh() {
     // As Core Audio sizes its own I/O thread: the device's period, a share of
     // it computing. Without a device yet: 1 ms rounds (the link's cadence).
     const double period = audio_priority::devicePeriod() > 0 ? audio_priority::devicePeriod() : 0.001;
-    if (period != period_) {
-        period_ = period;
+    if (period != period_ || retryPolicy_) {
+        // The kernel takes a computation of at least 50 us (a 32-frame buffer at 192 kHz is
+        // 167 us, a 25% share 42 us) and refuses one past the constraint: clamp, don't lose it.
+        const double computation = std::max(period * share_, 60e-6);
+        const double constraint = std::max(period, computation);
         thread_time_constraint_policy_data_t p;
         p.period = uint32_t(toMach(period));
-        p.computation = uint32_t(toMach(period * share_));
-        p.constraint = uint32_t(toMach(period));
+        p.computation = uint32_t(toMach(computation));
+        p.constraint = uint32_t(toMach(constraint));
         p.preemptible = 1;
-        thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
-                          reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+        const kern_return_t kr =
+            thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                              reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+        retryPolicy_ = kr != KERN_SUCCESS;
+        if (!retryPolicy_) period_ = period;
     }
 #endif
 }

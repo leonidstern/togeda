@@ -164,10 +164,11 @@ fs::path AppServer::root() const {
     return root_;
 }
 
-fs::path AppServer::resolve(const std::string& target) const {
+fs::path AppServer::resolve(const std::string& target) const { return resolveIn(root(), target); }
+
+fs::path AppServer::resolveIn(const fs::path& base, const std::string& target) {
     const std::string path = cleanPath(target);
     if (path.empty()) return {};
-    const fs::path base = root();
     const auto file = [&](const std::string& rel) -> fs::path {
         std::error_code ec;
         const fs::path p = base / fs::path(rel).relative_path();
@@ -241,6 +242,14 @@ void AppServer::acceptLoop() {
         int on = 1;
         ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
 #endif
+        // A client that stops reading must not hold a send (and the file) past the idle time.
+#ifdef _WIN32
+        DWORD sndMs = kIdleMs;
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sndMs), sizeof sndMs);
+#else
+        timeval snd{kIdleMs / 1000, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &snd, sizeof snd);
+#endif
         int nodelay = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof nodelay);
         // A web view keeps about six connections; finished ones are joined as new ones come.
@@ -308,6 +317,14 @@ void AppServer::serve(Sock fd) {
 
         std::string status = "200 OK", type = "text/plain; charset=utf-8", body;
         fs::path file;
+        // One build for the file and the policy it is sent with (setRoot may run between).
+        fs::path base;
+        std::string policy;
+        {
+            std::lock_guard<std::mutex> l(rootMutex_);
+            base = root_;
+            policy = csp_;
+        }
         const std::string port = ":" + std::to_string(port_);
         if (host != "127.0.0.1" + port && host != "localhost" + port) {
             status = "421 Misdirected Request";
@@ -315,7 +332,7 @@ void AppServer::serve(Sock fd) {
         } else if (method != "GET" && method != "HEAD") {
             status = "405 Method Not Allowed";
             body = "Only GET.\n";
-        } else if ((file = resolve(target)).empty()) {
+        } else if ((file = resolveIn(base, target)).empty()) {
             status = "404 Not Found";
             body = "Not found.\n";
         }
@@ -330,7 +347,6 @@ void AppServer::serve(Sock fd) {
         // web/public/_headers: hashed files never change, pages and the rest always ask again.
         const bool immutable = path.rfind("/assets/", 0) == 0 || path.rfind("/engine/", 0) == 0 || path.rfind("/fonts/", 0) == 0;
         // The page may talk only to this build's own files and services (Leo 2026-11-08, best practices).
-        const std::string policy = csp();
         std::string res = "HTTP/1.1 " + status + "\r\nContent-Type: " + type +
                           "\r\nContent-Length: " + std::to_string(out.size()) +
                           "\r\nCross-Origin-Opener-Policy: same-origin"
