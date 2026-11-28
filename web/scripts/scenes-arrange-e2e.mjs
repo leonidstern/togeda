@@ -88,10 +88,9 @@ const align = await page.evaluate((t) => {
   const tl = document.querySelector("#timeline").getBoundingClientRect(), l = document.querySelector("#launcher").getBoundingClientRect();
   return { h: h && [h.top, h.bottom], c: c && [c.top, c.bottom], between: l.left >= document.querySelector("#headers").getBoundingClientRect().right - 1 && l.right <= tl.left + 1 };
 }, t0.id);
-ok("its cells sit on the tracks' rows", !!align.h && !!align.c && Math.abs(align.h[0] - align.c[0]) <= 3 && Math.abs(align.h[1] - align.c[1]) <= 4, JSON.stringify(align));
+ok("its cells are small strips at the top of the tracks' rows", !!align.h && !!align.c && Math.abs(align.h[0] - align.c[0]) <= 3 && align.c[1] - align.c[0] <= 21, JSON.stringify(align));
 ok("between the headers and the timeline", align.between);
-const notesDrawn = await page.$$eval("#launcher svg[data-notes]", (els) => els.filter((e) => Number(e.dataset.notes) > 0).length);
-ok("MIDI cells draw their notes", notesDrawn >= midi.length, `${notesDrawn}`);
+ok("no notes drawn in the cells", (await page.$$("#launcher svg[data-notes]")).length === 0);
 await shot("1-launcher.png");
 
 // Launch the variant: its tracks go off the arrangement, their clips grey, Back to Arrangement shows.

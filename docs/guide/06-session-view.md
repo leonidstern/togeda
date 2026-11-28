@@ -53,7 +53,7 @@ column stay on the right.
 
 **Audition versions without leaving the arrangement.** Once a project has
 scenes, the clip launcher sits between the track headers and the timeline,
-as in Bitwig: one column per scene, one cell per track, on the same rows.
+as in Bitwig: one column per scene, a small strip per track at the top of its row.
 When an agent posts several versions of a part as scenes, you play each one
 against the song and keep the one you like.
 

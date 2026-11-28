@@ -20,10 +20,12 @@ import { REVIEW } from "../../review/data";
 import { inkOn } from "../../palette";
 import { useApp } from "./ctx";
 import type { LocalState } from "./ctx";
-import { ClipRename, NotesPicture, SceneRename, Wave, type WaveData } from "./Session";
+import { ClipRename, SceneRename } from "./Session";
 
 /** A scene's column. */
-export const CELL = 84;
+export const CELL = 76;
+/** A cell's height: a strip at the top of its track's row. */
+const STRIP_H = 20;
 /** At most this many columns show; more scroll sideways. */
 const MAX_SHOWN = 4;
 
@@ -111,25 +113,25 @@ function SceneHead({ id, name, named }: { id: string; name: string; named: boole
 }
 
 function Cell({ track, scene, h }: { track: string; scene: string; h: number }) {
-  const { st, session, model, trackColor, media, canEdit } = useApp();
+  const { st, session, model, trackColor, canEdit } = useApp();
   const clip = session.data.at(track, scene);
   const t = model.track(track)!;
   return <CellFace track={track} scene={scene} h={h} clip={clip} color={trackColor(t)} name={t.name}
     selected={!!clip && st.sessionSel.includes(clip.id)} focused={st.slot?.track === track && st.slot.scene === scene}
-    renaming={!!clip && st.sessionRename === `clip:${clip.id}`} wave={clip?.blob ? media.wave(clip.blob) : undefined} editable={canEdit()} />;
+    renaming={!!clip && st.sessionRename === `clip:${clip.id}`} editable={canEdit()} />;
 }
 
 type CellProps = { track: string; scene: string; h: number; clip: SessionClip | undefined; color: string; name: string;
-  selected: boolean; focused: boolean; renaming: boolean; wave: WaveData | undefined; editable: boolean };
-const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, selected, focused, renaming, wave, editable }: CellProps) {
+  selected: boolean; focused: boolean; renaming: boolean; editable: boolean };
+const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, selected, focused, renaming, editable }: CellProps) {
   const { session, act, st } = useApp();
   const accepts = (dt: DataTransfer) => editable && dt.types.includes(SESSION_DRAG.clip);
-  const body = Math.max(0, h - 24);
   return (
     <div role="gridcell" data-launch-cell={`${track}/${scene}`} data-lclip={clip?.id} data-ltrack={clip ? track : undefined}
       aria-label={clip ? `${clip.name}, ${name}` : `Empty, ${name}`} aria-selected={selected || focused}
       className={cx("group/slot relative flex-none m-[2px] rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-panel/60")}
-      style={{ width: CELL - 4, height: h - 5, ...(clip ? { background: `color-mix(in srgb, ${color} 85%, var(--color-lane))` } : {}),
+      // A small strip at the row's top (Leo 2026-11-28, "can be just small strips no need to show midi there").
+      style={{ width: CELL - 4, height: Math.min(STRIP_H, h - 5), ...(clip ? { background: color, color: inkOn(color) } : {}),
         ...(selected || focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : {}) }}
       data-info={clip ? `${clip.name}: ▶ plays it over the arrangement on ${name}. Drag it onto the timeline to put it there.` : `Empty: ▪ stops ${name}'s launched clip`}
       onPointerDown={(ev) => {
@@ -151,9 +153,9 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
       }}>
       {clip ? (
         <>
-          <div className="h-4 flex items-center gap-0.5 pr-1 text-xs font-medium whitespace-nowrap overflow-hidden" style={{ background: color, color: inkOn(color) }}>
+          <div className="h-full flex items-center gap-0.5 pr-1 text-xs font-medium whitespace-nowrap overflow-hidden">
             <Button aria-label={`Launch ${clip.name}`} onPress={() => session.launch(track, scene)}
-              className="h-4 w-4 flex-none grid place-items-center border-0 bg-transparent p-0 text-current hover:bg-black/20
+              className="h-full w-4 flex-none grid place-items-center border-0 bg-transparent p-0 text-current hover:bg-black/20
                 group-data-[state=playing]/slot:text-green group-data-[state=stopping]/slot:text-green group-data-[state=pending]/slot:text-green
                 group-data-[state=pending]/slot:animate-[rec-blink_0.5s_steps(2)_infinite] group-data-[state=stopping]/slot:animate-[rec-blink_0.5s_steps(2)_infinite]
                 motion-reduce:!animate-none">
@@ -161,12 +163,11 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
             </Button>
             {renaming ? <ClipRename clip={clip} /> : <span className="overflow-hidden">{clip.name}</span>}
           </div>
-          {body > 4 && (clip.notes ? <NotesPicture clip={clip} color={color} w={CELL - 12} h={body} /> : <Wave clip={clip} color={color} wave={wave} w={CELL - 12} h={body} />)}
           <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-[linear-gradient(to_right,#fff_var(--p,0%),transparent_var(--p,0%))] pointer-events-none" aria-hidden="true" />
         </>
       ) : (
         <Button aria-label={`Stop ${name}`} onPress={() => session.stopTrack(track)}
-          className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-white/6">
+          className="absolute inset-0 m-auto size-4 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-white/6">
           <i className="size-2 rounded-1 bg-seg" aria-hidden="true" />
         </Button>
       )}
