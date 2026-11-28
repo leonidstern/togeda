@@ -1,6 +1,8 @@
 #include "Scan.h"
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
@@ -11,6 +13,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <objbase.h>
+#else
+#include <unistd.h>
 #endif
 
 #ifdef DAW_BRIDGE_VST3
@@ -33,6 +37,40 @@ int timeoutMs() {
     return v && std::atoi(v) > 0 ? std::atoi(v) : 60000;
 }
 
+
+// One scan for the whole computer (Leo 2026-11-28, iLok kept asking for a
+// licence and a sign-in): every Togeda on it (the app, agents' hidden apps,
+// the headless plug-in host, tests) has its own data folder, and each one
+// with no cache of its own opened every plug-in again, so iLok's checks ran
+// for every protected one, four at a time. A file read anywhere is read
+// from here by the others while its date is the same; one that crashed or
+// hung on a licence window is skipped by all of them until a Rescan.
+// DAW_BRIDGE_SCAN_SHARED: another file for it, or "off".
+fs::path sharedCacheFile(const std::string& format) {
+    std::string name = format;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    name += "-scan.json";
+    if (const char* v = std::getenv("DAW_BRIDGE_SCAN_SHARED"); v && *v)
+        return std::string(v) == "off" ? fs::path() : fs::u8path(v).parent_path() / name;
+#ifdef _WIN32
+    if (const char* l = std::getenv("LOCALAPPDATA"); l && *l) return fs::u8path(l) / "Togeda" / "Plug-in Scan" / name;
+#elif defined(__APPLE__)
+    if (const char* h = std::getenv("HOME"); h && *h) return fs::u8path(h) / "Library" / "Caches" / "Togeda" / name;
+#else
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return fs::u8path(x) / "togeda" / name;
+    if (const char* h = std::getenv("HOME"); h && *h) return fs::u8path(h) / ".cache" / "togeda" / name;
+#endif
+    return {};
+}
+
+json readJson(const fs::path& p) {
+    try {
+        json j = json::parse(readFile(p));
+        return j.is_object() ? j : json::object();
+    } catch (...) {
+        return json::object();
+    }
+}
 
 std::set<std::string> stringSet(const json& cache, const char* key) {
     std::set<std::string> out;
@@ -69,6 +107,15 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         hung = stringSet(cache, "hung");
     }
     const json old = cache.contains(spec.key) && cache[spec.key].is_object() ? cache[spec.key] : json::object();
+    const fs::path sharedFile = sharedCacheFile(spec.format);
+    const json sharedCache = sharedFile.empty() ? json::object() : readJson(sharedFile);
+    const json shared = sharedCache.contains(spec.key) && sharedCache[spec.key].is_object() ? sharedCache[spec.key] : json::object();
+    // Tests that shorten the timeout don't say what hangs for everyone.
+    const bool shareSkips = !std::getenv("DAW_BRIDGE_SCAN_TIMEOUT_MS");
+    if (!spec.retry && shareSkips) {
+        for (const auto& b : stringSet(sharedCache, "blocked")) blocked.insert(b);
+        for (const auto& h : stringSet(sharedCache, "hung")) hung.insert(h);
+    }
 
     const std::set<std::string> installed(paths.begin(), paths.end());
     for (auto* s : {&blocked, &hung})
@@ -82,6 +129,11 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         const int64_t stamp = fs::last_write_time(path, ec).time_since_epoch().count();
         if (old.contains(path) && old[path].value("stamp", int64_t(0)) == stamp && old[path].value("tags", false)) {
             entries[path] = old[path];
+            continue;
+        }
+        if (shared.contains(path) && shared[path].is_object() && shared[path].value("stamp", int64_t(0)) == stamp &&
+            shared[path].value("tags", false)) {
+            entries[path] = shared[path];  // read by another Togeda on this computer
             continue;
         }
         json quick;
@@ -110,8 +162,40 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         r.hung.assign(hung.begin(), hung.end());
         return r;
     };
+    // What this scan knows goes into the computer's cache (read again first:
+    // another Togeda may have written it meanwhile). Only when it changes.
+    const auto publish = [&] {
+        if (sharedFile.empty()) return;
+        json now = readJson(sharedFile);
+        json all = now.contains(spec.key) && now[spec.key].is_object() ? now[spec.key] : json::object();
+        std::set<std::string> b = stringSet(now, "blocked"), h = stringSet(now, "hung");
+        for (const auto& [path, entry] : entries.items()) {
+            all[path] = entry;
+            b.erase(path);  // read fine now (a Rescan)
+            h.erase(path);
+        }
+        if (shareSkips) {
+            b.insert(blocked.begin(), blocked.end());
+            h.insert(hung.begin(), hung.end());
+        }
+        const json next = {{spec.key, all}, {"blocked", b}, {"hung", h}};
+        if (next == now) return;
+        // Its own temporary file: several Togedas may write at once, the last rename wins.
+        fs::path tmp = sharedFile;
+#ifdef _WIN32
+        tmp += "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+#else
+        tmp += "." + std::to_string(getpid()) + ".tmp";
+#endif
+        std::error_code e;
+        if (writeFile(tmp, next.dump(1))) fs::rename(tmp, sharedFile, e);
+        if (e) fs::remove(tmp, e);
+    };
     save();  // also forgets plug-ins that were removed
-    if (todo.empty()) return result();
+    if (todo.empty()) {
+        publish();
+        return result();
+    }
 
     const std::string self = helperPath();
     const fs::path outDir = spec.cacheFile.parent_path() / "scan";
@@ -186,6 +270,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
     const size_t helpers = std::min<size_t>(kHelpers, (todo.size() + kBatch - 1) / kBatch);
     for (size_t n = 0; n < helpers; ++n) threads.emplace_back(helper, int(n));
     for (auto& t : threads) t.join();
+    publish();
     return result();
 }
 
@@ -202,6 +287,14 @@ bool runScanHelper(int argc, const char* const* argv, int& rc) {
     // A plug-in that crashes ends the helper quietly, without Windows' error dialog.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // as on the bridge's main thread
+#endif
+#ifndef _WIN32
+    // The bridge was killed: stop too. A plug-in's licence window (iLok) would
+    // otherwise keep this helper, and the window, up with nobody waiting.
+    std::thread([parent = getppid()] {
+        while (getppid() == parent) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        std::_Exit(3);
+    }).detach();
 #endif
     const std::string format = argv[2];
     std::istringstream list(readFile(argv[3]));

@@ -36,6 +36,20 @@ skipped until Rescan (`Host::retrySkipped`), and the window lists them
 (`BridgeStatus::skipped`). The e2e checks this with copies of the test CLAP
 named "Hangs" and "Crashes" (`DAW_BRIDGE_SCAN_TIMEOUT_MS` shortens the wait).
 
+One scan per computer (Leo 2026-11-28, iLok's licence and sign-in windows
+kept popping up): besides its own data folder's cache, every Togeda on the
+computer (the app, agents' hidden apps, the headless plug-in host, tests)
+reads and adds to a shared one (`~/Library/Caches/Togeda/vst3-scan.json`,
+`clap-scan.json`; Windows `%LOCALAPPDATA%\Togeda\Plug-in Scan`; Linux
+`~/.cache/togeda`; `DAW_BRIDGE_SCAN_SHARED` points elsewhere or is "off"). A
+file read anywhere isn't opened again while its date is the same, and one
+that crashed or hung (a licence window) is skipped everywhere until Rescan;
+skips found with a shortened timeout stay local. Before, each new data folder
+opened every plug-in again and iLok ran its checks for each protected one.
+`daw-bridge-headless` loads only the test plug-ins unless `DAW_BRIDGE_FORMATS`
+asks for real ones, and helpers (scan and plug-in) end when the bridge that
+started them is gone, even with their main thread stuck in a licence window.
+
 Offline rendering (exports, Commit) goes through `bridge.render()` in
 `web/src/arrange/bridge/client.ts`: the app loads its own copy of the
 track's chain (track id `render:<n>:<track>`) and the page streams blocks
