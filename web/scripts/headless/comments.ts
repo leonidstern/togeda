@@ -80,7 +80,8 @@ export function replyTo(o: CommentHost, id: string, body: string, by: string, re
   const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
   if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
   repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null,
-    ...(choices.length ? { choices: choices.map((c) => ({ label: c.label.slice(0, 200), ...(c.hint ? { hint: c.hint.slice(0, 120) } : {}) })), ...(recommend !== undefined ? { recommend } : {}) } : {}) });
+    // The app and the TUI letter or number the choices themselves: an agent's own "A: " or "1. " comes off.
+    ...(choices.length ? { choices: choices.map((c) => ({ label: c.label.replace(/^\s*(?:[A-Fa-f]|[1-6])\s*[:.)]\s+/, "").slice(0, 200), ...(c.hint ? { hint: c.hint.slice(0, 120) } : {}) })), ...(recommend !== undefined ? { recommend } : {}) } : {}) });
   t.set("progress", null);
   if (resolve) t.set("resolved", { by: `agent:${by}`, at: Date.now() });
   doc.setNextCommitMessage(`${by}: reply ${id}`);
