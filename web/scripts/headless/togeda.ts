@@ -7,7 +7,7 @@
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -932,7 +932,7 @@ const LIBRARY_READERS: { match: (vendor: string, name: string) => string | null;
   { match: (v, n) => (/fabfilter/i.test(v) ? n.replace(/\s*\((Mono|Stereo|Mono\/Stereo)\)$/i, "") : null), read: fabfilterLibrary },
 ];
 
-async function library(a: Args, asJson: boolean): Promise<string> {
+async function library(a: Args, asJson: boolean, agent = "agent"): Promise<string> {
   const [op, ...words] = a.pos;
   mkdirSync(LIB_DIR, { recursive: true });
   const all = (): Library[] => readdirSync(LIB_DIR).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as Library);
@@ -1006,8 +1006,71 @@ async function library(a: Args, asJson: boolean): Promise<string> {
     if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, limit) });
     return [...hits.slice(0, limit).map((e) => `${e.plugin}: ${e.name}  [${e.folder}]${e.source === "host" ? "  (loads by name)" : ""}${e.description ? `  ${e.description.slice(0, 100)}` : ""}`), `${hits.length} found`].join("\n");
   }
+  if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
-  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]");
+  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+}
+
+// ---------- Freesound (Leo 2026-11-28, "use freesound for now") ----------
+// Creative Commons sounds from freesound.org through its open API (v2), with the person's own API key
+// (freesound.org/apiv2/apply), kept in ~/.togeda/freesound.json or FREESOUND_API_KEY and sent only in the
+// Authorization header. Search: text, tags, bpm, tonality, loopable, license. Import: the HQ preview
+// (MP3, ~128 kbps; the original file needs Freesound's OAuth sign-in, not built), into Audio Files, at the
+// project's tempo and key as `sounds --import`, and each sound's credit in the project's Notes and in
+// "Credits.txt" in its folder: name, author, license, link (Attribution licenses require it).
+const FS_KEY_FILE = join(homedir(), ".togeda", "freesound.json");
+type FsSound = { id: number; name: string; tags: string[]; description: string; license: string; username: string; duration: number; url: string;
+  previews: Record<string, string>; bpm?: number; tonality?: string; loopable?: boolean };
+const fsLicense = (l: string) => (/0\/|zero|Creative Commons 0/i.test(l) ? "CC0 (no credit needed)" : /nc|NonCommercial/i.test(l) ? "CC BY-NC (credit; not for commercial use)" : /by/i.test(l) || /Attribution/i.test(l) ? "CC BY (credit required)" : l);
+async function freesound(words: string[], a: Args, asJson: boolean, agent: string): Promise<string> {
+  if (typeof a.flags.key === "string" && !words.length) {
+    mkdirSync(dirname(FS_KEY_FILE), { recursive: true });
+    writeFileSync(FS_KEY_FILE, JSON.stringify({ key: a.flags.key }), { mode: 0o600 });
+    return "Freesound key saved (only this computer has it)";
+  }
+  const key = process.env.FREESOUND_API_KEY ?? (existsSync(FS_KEY_FILE) ? (JSON.parse(readFileSync(FS_KEY_FILE, "utf8")) as { key?: string }).key : undefined);
+  if (!key) throw new Error("no Freesound API key: get one at https://freesound.org/apiv2/apply, then togeda library freesound --key <key>");
+  if (!words.length) throw new Error("library freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2]");
+  const filters: string[] = [];
+  if (a.flags.bpm !== undefined) { const b = num(a.flags.bpm, "bpm"); filters.push(`bpm:[${Math.floor(b - 2)} TO ${Math.ceil(b + 2)}]`); }
+  // A key in the project's spelling ("Am", "E minor") as Freesound writes tonality ("A minor").
+  if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (sc) filters.push(`tonality:"${["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][sc.root]} ${/minor|aeolian|dorian|phrygian/.test(sc.mode) ? "minor" : "major"}"`); }
+  if (a.flags.loop) filters.push("loopable:true");
+  if (a.flags.cc0) filters.push('license:"Creative Commons 0"');
+  const max = a.flags.max !== undefined ? Math.min(150, num(a.flags.max, "max")) : 15;
+  const q = new URLSearchParams({ query: words.join(" "), fields: "id,name,tags,description,license,username,duration,url,previews,bpm,tonality,loopable", page_size: String(max) });
+  if (filters.length) q.set("filter", filters.join(" "));
+  const res = await fetch(`https://freesound.org/apiv2/search/?${q}`, { headers: { Authorization: `Token ${key}` } });
+  if (!res.ok) throw new Error(`Freesound answered ${res.status}${res.status === 401 ? " (the API key isn't accepted)" : res.status === 429 ? " (too many searches for now: try again later)" : ""}`);
+  const found = ((await res.json()) as { results: FsSound[]; count: number });
+  const list = found.results ?? [];
+  if (a.flags.import) {
+    const pick = a.flags.pick ? String(a.flags.pick).split(",").map((x) => num(x, "pick") - 1) : [0];
+    const dir = join(homedir(), ".togeda", "freesound");
+    mkdirSync(dir, { recursive: true });
+    const lines: string[] = [];
+    for (const i of pick) {
+      const x = list[i];
+      if (!x) throw new Error(`no sound ${i + 1} in the results`);
+      const url = x.previews?.["preview-hq-mp3"];
+      if (!url) throw new Error(`${x.name}: no preview to download`);
+      const r = await fetch(url, { headers: { Authorization: `Token ${key}` } });
+      if (!r.ok) throw new Error(`${x.name}: download failed (${r.status})`);
+      const file = join(dir, `${x.id} ${x.name.replace(/[\\/:*?"<>|]+/g, "_").replace(/\.(wav|aiff?|flac|mp3|ogg)$/i, "")}.mp3`);
+      writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+      const project = String(a.flags.import);
+      lines.push(await run(["import", project, file, ...(a.flags.track ? ["--track", String(a.flags.track)] : []), ...(a.flags.at ? ["--at", String(a.flags.at)] : []), "--agent", agent]));
+      const credit = `Freesound: "${x.name}" by ${x.username}, ${x.license} (${fsLicense(x.license)}), ${x.url}`;
+      await run(["brief", project, "--add", credit, "--agent", agent]);
+      const o = await openKept(project);
+      appendFileSync(join(o.dir, "Credits.txt"), `${credit}\n`);
+      lines.push(`credit kept in the project's Notes and Credits.txt: ${credit}`);
+    }
+    return lines.join("\n");
+  }
+  if (asJson) return JSON.stringify({ count: found.count, sounds: list.map((x, i) => ({ n: i + 1, ...x, licenseInWords: fsLicense(x.license) })) }, null, 2);
+  return [...list.map((x, i) => `${i + 1} ${x.name}  ${x.duration?.toFixed(1)} s${x.bpm ? `  ${x.bpm} BPM` : ""}${x.tonality ? `  ${x.tonality}` : ""}${x.loopable ? "  loop" : ""}  by ${x.username}  ${fsLicense(x.license)}  ${x.url}`),
+    `${list.length} of ${found.count} (Freesound; --import <project> --pick n brings one in with its credit)`].join("\n");
 }
 
 async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, words: string): Promise<string> {
@@ -2128,7 +2191,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       ...(r.swingPercent ? [`swing ${r.swingPercent}% (50 straight, 67 triplet)`] : []),
       `bass: ${(r.bass as { pitch: number }[]).length} notes, top line: ${(r.top as { pitch: number }[]).length} notes${(out as { built?: string[] }).built ? `\nbuilt: ${(out as { built: string[] }).built.join(", ")}` : ""}`].join("\n");
   }
-  if (cmd === "library") return library(parse(rest), asJson);
+  if (cmd === "library") return library(parse(rest), asJson, agent);
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
     const a = parse(rest);

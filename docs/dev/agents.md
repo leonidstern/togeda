@@ -364,3 +364,17 @@ patch with its `ATTRIB_VALUE_DATA` tags and description; Omnisphere here:
 patches can't be loaded from outside (the instrument isn't hosted; FX-
 Omnisphere's state ignores a patch written into it), so those are picked in
 its own browser; agents suggest them by name. Nothing is sent anywhere.
+
+**Freesound** (Leo 2026-11-28, "use freesound for now": the one third-party
+service allowed for sounds): `togeda library freesound <words>` searches
+freesound.org's API v2 (`/apiv2/search/`, fields id, name, tags, description,
+license, username, duration, url, previews, bpm, tonality, loopable; filters
+bpm, tonality, loopable, license) with the person's own API key
+(`library freesound --key <key>` keeps it in ~/.togeda/freesound.json, mode
+600, sent only in the Authorization header). `--import <p> --pick n` brings
+in the HQ MP3 preview (the original needs Freesound's OAuth sign-in: not
+built), then writes the credit (name, author, license, link) to the
+project's Notes and Credits.txt. Other installed plug-ins mapped on this Mac
+(2026-11-28): 31 of 146 give sounds (Melda's numbered program slots and
+VST3 "ProgramChan" placeholders are dropped); readers for Omnisphere's
+library, Arturia's preset database (SQLite) and FabFilter's .ffp files.

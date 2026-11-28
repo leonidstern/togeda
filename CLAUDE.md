@@ -713,6 +713,9 @@ follow, add one line here in the same PR.
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files (Omnisphere's)
   are names, tags and descriptions to suggest, never loaded from outside.
+  Freesound is the one third-party sound service allowed (Leo 2026-11-28,
+  "use freesound for now"): the person's API key, every sound's license
+  shown, credits kept in the project's Notes and Credits.txt.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
