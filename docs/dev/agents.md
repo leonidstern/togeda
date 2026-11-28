@@ -549,9 +549,9 @@ a slot, `--clear` empties it) and `scene <p> <scene> --to-arrangement --at
 <bar>` (the scene's clips onto their tracks from that bar, each as long as
 its slot's loop): agents write variant scenes, the person launches them to
 pick, the pick is committed. Through `arrange/session.ts` (Session), the
-same data as Session View; slots hold audio only for now, so MIDI tracks
-are left out and said (MIDI clips in slots come with the Session View
-change; the command passes them on once session.ts takes them).
+same data as Session View and the launcher beside the timeline (#355): MIDI
+clips in MIDI tracks' slots, audio in audio tracks'; `--to-arrangement` is
+Session.toArrangement (one loop long, what lay under goes, as Paste does).
 
 **Find similar** (Leo 2026-11-28, "what algos there to find similar
 music", "do recs"): `togeda-render features <file>` (13 MFCCs' mean and

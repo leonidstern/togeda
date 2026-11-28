@@ -2722,7 +2722,7 @@ export const OPS: Record<string, Op> = {
   },
   scene: {
     usage: "scene <project> list | from-sections | add <name> [--at n] | rename <scene> <name> | delete <scene> | <scene> --track <track> --clip <#clip> [--loop on|off] | <scene> --track <track> --clear | <scene> --to-arrangement --at <bar>", write: true,
-    help: "Session View scenes (Leo 2026-11-28, \"ok do it\"): list them with their slots, make a scene per section (Make Scenes from Sections: each audio track's clip there, cut to the section), add, rename or delete one (by name or number), put an arrangement or Session clip in a slot (a copy), or commit a scene to the timeline at a bar (a variant picked by launching it)",
+    help: "Session View scenes (Leo 2026-11-28, \"ok do it\"): list them with their slots, make a scene per section (Make Scenes from Sections: each audio track's clip there, cut to the section), add, rename or delete one (by name or number), put an arrangement or Session clip in a slot (a copy; MIDI on MIDI tracks, audio on audio), or commit a scene to the timeline at a bar (a variant picked by launching it)",
     run: (o, a) => {
       const m = o.model, ses = new Session(m, by(a, o)), [verb, ...rest] = a.pos;
       const sceneOf = (ref: string) => {
@@ -2741,10 +2741,8 @@ export const OPS: Record<string, Op> = {
       };
       if (!verb || verb === "list") { o.readOnly = true; return jsonOut ? ses.scenes().map((sc) => ({ ...sc, slots: m.tracks().flatMap((t) => { const c = ses.at(t.id, sc.id); return c ? [{ track: t.name, clip: c.id, name: c.name }] : []; }) })) : listText(); }
       if (verb === "from-sections") {
-        const midi = m.tracks().filter((t) => t.midi).length;
         const made = ses.fromSections();
-        const filled = new Set(ses.clips().map((c) => c.track)), out = m.tracks().filter((t) => t.midi && !filled.has(t.id)).length;
-        return [`made ${made} scene${made === 1 ? "" : "s"} from the project's sections`, ...(midi && out ? [`${out} MIDI track${out === 1 ? "" : "s"} left out: this Togeda's Session View takes no MIDI clips yet`] : []), listText()].join("\n");
+        return [`made ${made} scene${made === 1 ? "" : "s"} from the project's sections (each track's clip there, MIDI with the notes heard there)`, listText()].join("\n");
       }
       if (verb === "add") { const name = rest.join(" "); const id = ses.addScene(name, a.flags.at ? Math.max(0, num(a.flags.at, "at") - 1) : undefined); return `scene ${name || "(no name)"} added (${ses.scenes().findIndex((x) => x.id === id) + 1})`; }
       if (verb === "rename") { const [ref, ...nm] = rest; const sc = sceneOf(ref ?? ""); ses.renameScene(sc.id, nm.join(" ")); return `scene ${ref} is ${nm.join(" ")}`; }
@@ -2754,29 +2752,9 @@ export const OPS: Record<string, Op> = {
       // scene's clips onto their tracks from that bar, each as long as its slot's loop (played again to fill it
       // when it loops), so a variant picked by launching it is committed to the timeline.
       if (a.flags["to-arrangement"]) {
-        const at = tick(o, String(a.flags.at ?? "1")), made: string[] = [], skipped: string[] = [];
-        for (const t of m.tracks()) {
-          const c = ses.at(t.id, sc.id);
-          if (!c) continue;
-          if (!c.blob) { skipped.push(t.name); continue; }
-          let s0 = at;
-          const end = at + c.len;
-          for (let k = 0; k < 256 && s0 < end - 1; k++) {
-            const id = m.addClip({ track: t.id, tick: s0, blob: c.blob, frames: c.n, name: c.name, offset: c.o, ch: c.ch }, false);
-            const placed = m.clipById(id);
-            if (!placed) break;
-            if (c.warp) m.setWarp(id, c.warp, c.wb);
-            if (c.wm.length) m.setWarpMarkers(id, c.wm);
-            if (c.gainDb) m.setClip(id, { gainDb: c.gainDb });
-            const len = m.lengthTicks(m.clipById(id)!);
-            if (s0 + len > end) m.setSpan(id, { ...m.clipById(id)!.span, n: Math.max(1, Math.round((c.n * (end - s0)) / len)) });
-            made.push(id);
-            if (!c.loop || len <= 0) break;
-            s0 += len;
-          }
-        }
-        m.doc.commit();
-        return [`${sc.name || "the scene"} at ${bar(o, at)}: ${made.length} clip${made.length === 1 ? "" : "s"} on the timeline`, ...(skipped.length ? [`not placed (no audio in the slot): ${skipped.join(", ")}`] : [])].join("\n");
+        const at = tick(o, String(a.flags.at ?? "1")), clips = ses.sceneClips(sc.id);
+        const made = ses.toArrangement(clips.map((c) => ({ id: c.id })), at);
+        return `${sc.name || "the scene"} at ${bar(o, at)}: ${made.length} clip${made.length === 1 ? "" : "s"} on the timeline (what lay under them went, as Paste does)`;
       }
       // A slot: <scene> --track <track> --clip <#clip> | --clear.
       if (!a.flags.track) throw new Error("scene <project> <scene> --track <track> --clip <#clip> (or --clear), or --to-arrangement --at <bar>");
@@ -2791,9 +2769,14 @@ export const OPS: Record<string, Op> = {
         const c = clip(o, ref);
         const there = ses.at(t.id, sc.id);
         if (there) ses.deleteClips([there.id], false);
-        id = ses.addClip({ track: t.id, scene: sc.id, blob: c.blob, frames: c.span.n, name: c.name || t.name, offset: c.span.o, ch: c.ch, gainDb: c.gainDb, warp: c.warp, wb: c.wb, wm: c.wm });
+        if (c.notes) {
+          // A MIDI clip: its notes as they sit in it, from its start, one clip long.
+          const a0 = c.span.o / m.midiFramesPerTick(), len = m.lengthTicks(c);
+          id = ses.addMidiClip({ track: t.id, scene: sc.id, ticks: len, name: c.name || t.name, len,
+            notes: c.notes.filter((n) => n.t >= a0 && n.t < a0 + len).map(({ id: _id, ...n }) => ({ ...n, t: n.t - a0 })) });
+        } else id = ses.addClip({ track: t.id, scene: sc.id, blob: c.blob, frames: c.span.n, name: c.name || t.name, offset: c.span.o, ch: c.ch, gainDb: c.gainDb, warp: c.warp, wb: c.wb, wm: c.wm });
       }
-      if (!id || !ses.clips().some((x) => x.id === id)) throw new Error(`${t.name} can't take a clip in ${sc.name}${t.midi ? ": this Togeda's Session View takes no MIDI clips yet" : " (protected?)"}`);
+      if (!id || !ses.clips().some((x) => x.id === id)) throw new Error(`${t.name} can't take that clip in ${sc.name} (MIDI on MIDI tracks, audio on audio tracks; or it's protected)`);
       if (a.flags.loop !== undefined) ses.setClip(id, { loop: a.flags.loop === true || a.flags.loop === "on" });
       return `${t.name} in ${sc.name}: ${ses.clips().find((x) => x.id === id)?.name} #${id}`;
     },

@@ -210,6 +210,14 @@ try {
     ok(/in Extra: /.test(togeda("scene", V, "Extra", "--track", "1", "--clip", `#${cid}`)) && /3 Extra .*#/.test(togeda("scene", V, "list")), "scene: an arrangement clip copied into a slot");
     const before = json("info", V).result.tracks.reduce((n, t) => n + t.clips.length, 0);
     ok(/Drop at 5\.1\.1: 1 clip on the timeline/.test(togeda("scene", V, "Drop", "--to-arrangement", "--at", "5")) && json("info", V).result.tracks.reduce((n, t) => n + t.clips.length, 0) === before + 1, "scene --to-arrangement: the scene's clip committed at bar 5");
+    // MIDI in slots (#355): a MIDI track's notes in its section's scene, and back onto the timeline.
+    togeda("midi-track", V, "Keys");
+    togeda("midi", V, "Keys", "--at", "2", "--bars", "1", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]');
+    togeda("scene", V, "add", "Keys only");
+    const kid = json("info", V).result.tracks.find((t) => t.name === "Keys").clips[0].id;
+    ok(/Keys in Keys only: /.test(togeda("scene", V, "Keys only", "--track", "Keys", "--clip", `#${kid}`)) && /1 clip on the timeline/.test(togeda("scene", V, "Keys only", "--to-arrangement", "--at", "9")) && json("bars", V, "Keys", "9").result.length === 2,
+      "scene: a MIDI clip in a MIDI track's slot, committed to bar 9 with its notes");
+    togeda("scene", V, "delete", "Keys only");
     togeda("scene", V, "rename", "Extra", "Ending"); togeda("scene", V, "delete", "Ending");
     ok(json("scene", V, "list").result.length === 2, "scene rename and delete");
   }
