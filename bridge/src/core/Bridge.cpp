@@ -145,6 +145,41 @@ private:
     int threads_ = 0;
 };
 
+// The page's asks of one plug-in in its own process, one after another on a thread of their own (it ends when
+// there's nothing to do): a helper still making other plug-ins (the demo score's 11 Omnisphere, 0.5 s each)
+// answers a parameter list or the settings only after them, and on the main thread the window waited.
+class AskQueue : public std::enable_shared_from_this<AskQueue> {
+public:
+    void post(std::function<void()> job) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(job));
+        if (running_) return;
+        running_ = true;
+        std::thread([self = shared_from_this()] { self->run(); }).detach();
+    }
+
+private:
+    void run() {
+        audio_priority::userInitiated();
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (queue_.empty()) {
+                    running_ = false;
+                    return;
+                }
+                job = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            job();
+        }
+    }
+    std::mutex mutex_;
+    std::deque<std::function<void()>> queue_;
+    bool running_ = false;
+};
+
 // A slot's automation from the page (Leo 2026-11-28): {"<param id>": [[timeline frame, 0..1], ...]},
 // points in time order. Parameters it doesn't have are left out.
 std::vector<Slot::AutoLane> autoLanes(const Slot& slot, const json& a) {
@@ -851,23 +886,47 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         if (x->key == key) slot = x;
     if (!slot) return fail("no-slot");
     Plugin& p = *slot->plugin;
+    // An ask that waits for the plug-in's answer: for one in its own process, on the slot's AskQueue, its
+    // message sent from the main thread once it's there (in order with its other asks); for others, here.
+    std::weak_ptr<Session> weakSession = sp;
+    const auto answer = [&, weakSession](std::function<json()> ask, std::function<void(json&)> onMainFirst = {}) {
+        if (!p.setUpAnyThread()) {
+            json m = ask();
+            if (onMainFirst) onMainFirst(m);
+            if (!m.is_null()) send(s, m);
+            return;
+        }
+        if (!slot->asks) slot->asks = std::make_shared<AskQueue>();
+        std::static_pointer_cast<AskQueue>(slot->asks)->post([this, weakSession, onMain = onMain_, ask, onMainFirst, keep = slot] {
+            auto m = std::make_shared<json>(ask());
+            onMain([this, weakSession, onMainFirst, m, keep] {
+                auto s2 = weakSession.lock();
+                if (!s2) return;
+                if (onMainFirst) onMainFirst(*m);
+                if (!m->is_null()) send(*s2, *m);
+            });
+        });
+    };
 
     if (t == "params") {
-        json list = json::array();
-        const auto all = p.params();
-        slot->paramIds.assign(all.size(), "");
-        for (const auto& pi : all) {
-            if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
-            slot->paramIds[size_t(pi.index)] = pi.id;
-        }
-        for (const auto& pi : all) {
-            if (list.size() >= 2000) break;
-            json item = {{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
-                         {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}};
-            if (pi.def >= 0) item["def"] = pi.def;
-            list.push_back(item);
-        }
-        return send(s, {{"t", "params"}, {"track", track}, {"key", key}, {"list", list}});
+        auto ids = std::make_shared<std::vector<std::string>>();
+        return answer([&p, track, key, ids] {
+            json list = json::array();
+            const auto all = p.params();
+            ids->assign(all.size(), "");
+            for (const auto& pi : all) {
+                if (pi.index >= int(ids->size())) ids->resize(size_t(pi.index) + 1);
+                (*ids)[size_t(pi.index)] = pi.id;
+            }
+            for (const auto& pi : all) {
+                if (list.size() >= 2000) break;
+                json item = {{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
+                             {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}};
+                if (pi.def >= 0) item["def"] = pi.def;
+                list.push_back(item);
+            }
+            return json{{"t", "params"}, {"track", track}, {"key", key}, {"list", list}};
+        }, [slot, ids](json&) { slot->paramIds = *ids; });
     }
     if (t == "set") {
         // By index (this page's parameter list) or by id (values from the project).
@@ -878,44 +937,52 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         // The plug-in's own text for the new value, so a knob reads right while
         // it moves (VST3 and CLAP don't report changes the host makes).
         // "echo" keeps the page from writing it into the project a second time.
-        float now;
-        std::string text;
-        if (p.paramValue(i, now, text)) {
-            const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
-            send(s, {{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"id", pid}, {"v", now}, {"text", text}, {"echo", true}});
-        }
-        return;
+        const std::string pid = slot->paramIds[size_t(i)];
+        return answer([&p, track, key, i, pid] {
+            float now;
+            std::string text;
+            if (!p.paramValue(i, now, text)) return json();
+            return json{{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"id", pid}, {"v", now}, {"text", text}, {"echo", true}};
+        });
     }
     // The plug-in's settings now, with its parameters' names and shown
     // values, so the page can show them to people without the plug-in. A
     // request's number ("req") comes back with them.
-    const auto stateMessage = [&](const std::string& type) {
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json();
+    const auto stateMessage = [&p, track, key, req, pluginId = slot->pluginId](const std::string& type) {
         const auto st = p.state();
         json info = json::array();
         for (const auto& pi : p.params()) {
             if (info.size() >= kMaxSavedParams) break;
             info.push_back({{"id", pi.id}, {"name", pi.name}, {"unit", pi.unit}, {"v", pi.value}, {"text", pi.text}});
         }
-        json m = {{"t", type}, {"track", track}, {"key", key}, {"plugin", slot->pluginId}, {"data", base64Encode(st)}, {"params", info}};
-        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
+        json m = {{"t", type}, {"track", track}, {"key", key}, {"plugin", pluginId}, {"data", base64Encode(st)}, {"params", info}};
+        if (!req.is_null()) m["req"] = req;
         return m;
     };
-    if (t == "state") return send(s, stateMessage("state"));
+    if (t == "state") return answer([stateMessage] { return stateMessage("state"); });
     // Presets the plug-in offers (its own and preset files), and loading one:
     // its settings come back as with "state", for the project.
     if (t == "presets") {
-        json list = json::array();
-        for (const auto& pr : p.presets()) {
-            if (list.size() >= 2000) break;
-            list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
-        }
-        json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
-        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
-        return send(s, m);
+        return answer([&p, track, key, req] {
+            json list = json::array();
+            for (const auto& pr : p.presets()) {
+                if (list.size() >= 2000) break;
+                list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
+            }
+            json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
+            if (!req.is_null()) m["req"] = req;
+            return m;
+        });
     }
     if (t == "loadPreset") {
-        if (!p.loadPreset(indexField(msg, "i"))) return fail("preset", slot->name + " didn't load that preset.");
-        return send(s, stateMessage("presetLoaded"));
+        const int i = indexField(msg, "i");
+        return answer([&p, stateMessage, i, req, name = slot->name] {
+            if (p.loadPreset(i)) return stateMessage("presetLoaded");
+            json e = {{"t", "error"}, {"code", "preset"}, {"for", "loadPreset"}, {"message", name + " didn't load that preset."}};
+            if (!req.is_null()) e["req"] = req;
+            return e;
+        });
     }
     if (t == "editor") {
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
@@ -2237,14 +2304,23 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             // state blob, which can be older (saved after a quiet moment).
             json values = sl.contains("params") && sl["params"].is_object() ? sl["params"] : json::object();
             const std::string name = desc->name;
-            host->create(plugin, rate, kMaxFrames,
+            Host::Start start{state, {}};
+            for (auto& [id, v] : values.items())
+                if (v.is_number()) start.values.emplace_back(id, std::clamp(v.get<float>(), 0.0f, 1.0f));
+            host->createStarted(plugin, rate, kMaxFrames, std::move(start),
                          [this, weak, onMain, track, key, plugin, name, state, values, request](std::unique_ptr<Plugin> p,
-                                                                                                  std::string err) {
+                                                                                                  std::string err,
+                                                                                                  std::shared_ptr<const Host::Started> started) {
                 std::shared_ptr<Plugin> holder(std::move(p));
                 auto setUp = std::make_shared<SetUp>();
-                // A plug-in in its own process is set up on a set-up thread first (setUpPlugin), then
-                // goes in on the main thread; others are set up there, once they're still wanted.
-                const bool apart = holder && holder->setUpAnyThread();
+                // Set up where it was made (a plug-in's helper: Host::createStarted), it goes straight in. Else a
+                // plug-in in its own process is set up on a set-up thread first (setUpPlugin), then goes in on the
+                // main thread; others are set up there, once they're still wanted.
+                if (started) {
+                    setUp->stateFailed = !started->stateOk;
+                    setUp->params = started->params;
+                }
+                const bool apart = started || (holder && holder->setUpAnyThread());
                 // Always continue on a fresh main-thread turn: some hosts call back inline.
                 auto install = [this, weak, onMain, track, key, plugin, name, state, values, request, holder, err, setUp, apart] {
                     auto sess = weak.lock();
@@ -2303,7 +2379,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                     }
                     applyChain(sess, track);
                 };
-                if (!apart) return onMain(install);
+                if (!apart || started) return onMain(install);
                 SetUps::shared().post([holder, state, values, setUp, onMain, install] {
                     setUpPlugin(*holder, state, values, *setUp);
                     onMain(install);
@@ -2345,16 +2421,43 @@ void Bridge::flushParams() {
             for (auto& slot : ts->second.chain->slots()) {
                 // A change of a plug-in that has been replaced under the same key is not the new one's.
                 if (slot->key != std::get<1>(tk) || slot->serial != std::get<2>(tk)) continue;
-                int n = 0;
-                for (int i : indices) {
-                    float v;
-                    std::string text;
-                    if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
-                    const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
-                    send(*sp, {{"t", "param"}, {"track", std::get<0>(tk)}, {"key", std::get<1>(tk)}, {"i", i}, {"id", pid},
-                               {"v", v}, {"text", text}});
+                // Each changed value with the plug-in's text, then "dirty". For a plug-in in its own process the
+                // values are asked on its AskQueue (Leo 2026-11-28: restoring 11 Omnisphere changed their
+                // parameters, and these asks waited 5 s on the main thread for a helper still making the rest).
+                const std::string track = std::get<0>(tk), key = std::get<1>(tk);
+                auto ask = [slot, track, key, indices = std::vector<int>(indices.begin(), indices.end())] {
+                    json out = json::array();
+                    int n = 0;
+                    for (int i : indices) {
+                        float v;
+                        std::string text;
+                        if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
+                        out.push_back({{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"v", v}, {"text", text}});
+                    }
+                    out.push_back({{"t", "dirty"}, {"track", track}, {"key", key}});
+                    return out;
+                };
+                std::weak_ptr<Session> weak = sp;
+                auto deliver = [this, weak, slot](json out) {
+                    auto s2 = weak.lock();
+                    if (!s2) return;
+                    for (auto& m : out) {
+                        if (m.value("t", "") == "param") {
+                            const int i = m["i"].get<int>();
+                            m["id"] = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
+                        }
+                        send(*s2, m);
+                    }
+                };
+                if (!slot->plugin->setUpAnyThread()) {
+                    deliver(ask());
+                    continue;
                 }
-                send(*sp, {{"t", "dirty"}, {"track", std::get<0>(tk)}, {"key", std::get<1>(tk)}});
+                if (!slot->asks) slot->asks = std::make_shared<AskQueue>();
+                std::static_pointer_cast<AskQueue>(slot->asks)->post([ask, deliver, onMain = onMain_] {
+                    auto out = std::make_shared<json>(ask());
+                    onMain([deliver, out] { deliver(std::move(*out)); });
+                });
             }
         }
     }

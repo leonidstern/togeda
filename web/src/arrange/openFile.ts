@@ -46,6 +46,14 @@ export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) 
   go(p.id);
 }
 
+/** How long a Finder open asks the server whether it has the file's project (it had no limit: 7.5 s when the server didn't answer). */
+export const SERVER_CHECK_MS = 1500;
+/** The server has the project and lets you open it; no answer in SERVER_CHECK_MS counts as no (it opens as a new project here). */
+const onServer = (id: string) => Promise.race([
+  api(`/v1/projects/${id}`).then(() => true, () => false),
+  new Promise<boolean>((r) => setTimeout(() => r(false), SERVER_CHECK_MS)),
+]);
+
 /** This computer has the song's doc (the window opened it before). */
 async function haveHere(id: string): Promise<boolean> {
   if (isLocalProject(id)) return true;
@@ -89,8 +97,9 @@ export async function seed(store: string, snapshot: Uint8Array): Promise<void> {
  * tells the person (a toast).
  */
 export async function takeOpens(bridge: BridgeClient, current: string, go: (id: string) => void, say: (text: string) => void,
-  merge: (song: SongParts, f: Offer) => Promise<unknown>): Promise<void> {
+  merge: (song: SongParts, f: Offer) => Promise<unknown>, busy: (on: boolean) => void = () => {}): Promise<void> {
   const files = await bridge.opens().catch(() => []);
+  if (files.length) busy(true); // the loader, while the file is read
   for (const f of files) {
     try {
       if (f.kind === "dawproject") {
@@ -105,7 +114,7 @@ export async function takeOpens(bridge: BridgeClient, current: string, go: (id: 
       const id = f.project || song.project;
       const offer: Offer = { token: f.token, name: f.name, audio: f.audio.map((a) => a.name) };
       // A song this computer has, or one you can open online: that song, and the file's new edits offered.
-      const known = !!id && ((await haveHere(id)) || (navigator.onLine && (await api(`/v1/projects/${id}`).then(() => true, () => false))));
+      const known = !!id && ((await haveHere(id)) || (navigator.onLine && (await onServer(id))));
       if (id && known) {
         if (id === current) { await merge(song, offer); continue; }
         await putKept(`open:${id}`, { ...offer, kind: "merge" } satisfies Pending);

@@ -959,7 +959,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     if (!name || name === p.name) return;
     if (isLocalProject(p.id)) renameLocalProject(p.id, name); // goes up with this name
     else await patch(p.id, { name });
-    if (p.id === current) location.reload(); // the toolbar and Togeda Bridge show the new name
+    if (p.id === current) window.dispatchEvent(new Event("togeda:renamed")); // the toolbar, the folder and the plug-in host take the new name (main.tsx), no reload
   });
   const leave = (p: ProjectRow) => run(async () => {
     if (!(await askConfirm({ title: `Leave “${p.name}”?`, message: "You lose access until someone shares it again.", ok: "Leave", danger: true }))) return;

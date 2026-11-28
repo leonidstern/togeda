@@ -783,8 +783,41 @@ public:
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
+        if (pluginProcess() == PluginProcess::Off) return inner_->create(id, rate, maxFrames, std::move(done));
+        make(id, rate, maxFrames, json(), [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json&) { done(std::move(p), std::move(e)); });
+    }
+    // In the helper, right after it's made: its settings, values, and parameter list come back with it.
+    void createStarted(const std::string& id, double rate, int maxFrames, Start start, StartedDone done) override {
+        if (pluginProcess() == PluginProcess::Off) return inner_->createStarted(id, rate, maxFrames, std::move(start), std::move(done));
+        json values = json::object();
+        for (const auto& [k, v] : start.values) values[k] = v;
+        const json extra = {{"state", base64Encode(start.state)}, {"values", values}};
+        make(id, rate, maxFrames, extra, [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+            std::shared_ptr<Started> started;
+            if (p && r.contains("params") && r["params"].is_array()) {
+                started = std::make_shared<Started>();
+                started->stateOk = r.value("stateOk", true);
+                for (const auto& x : r["params"]) {
+                    ParamInfo i;
+                    i.index = int(num(x, "index"));
+                    i.id = str(x, "id");
+                    i.name = str(x, "name");
+                    i.unit = str(x, "unit");
+                    i.value = float(num(x, "value"));
+                    i.text = str(x, "text");
+                    i.steps = int(num(x, "steps"));
+                    i.def = float(num(x, "def", -1));
+                    started->params.push_back(std::move(i));
+                }
+            }
+            done(std::move(p), std::move(e), std::move(started));
+        });
+    }
+
+private:
+    void make(const std::string& id, double rate, int maxFrames, const json& extra,
+              std::function<void(std::unique_ptr<Plugin>, std::string, const json&)> done) {
         const PluginProcess mode = pluginProcess();
-        if (mode == PluginProcess::Off) return inner_->create(id, rate, maxFrames, std::move(done));
         const std::string key = mode == PluginProcess::Together ? std::string("all")
                                 : mode == PluginProcess::PerPlugin ? id
                                                                    : std::to_string(gNextInst.load()) + "#";
@@ -796,7 +829,7 @@ public:
             if (!lease) {
                 std::string error;
                 auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error);
-                if (!started) return done(nullptr, error);
+                if (!started) return done(nullptr, error, json());
                 lease = std::make_shared<HelperLease>(std::move(started));
                 if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
             }
@@ -809,21 +842,21 @@ public:
         const std::string name = "/tgd" + std::to_string(getpid()) + "-" + std::to_string(gNextShm++);
 #endif
         ShmMap shm;
-        if (!shm.open(name, maxFrames, true)) return done(nullptr, "could not share audio with the plug-in's process");
+        if (!shm.open(name, maxFrames, true)) return done(nullptr, "could not share audio with the plug-in's process", json());
         auto box = std::make_shared<ShmMap>(std::move(shm));
-        helper->ask({{"t", "create"}, {"inst", inst}, {"plugin", id}, {"recipe", inner_->recipe(id)}, {"rate", rate},
-                     {"maxFrames", maxFrames}, {"shm", name}},
-                    [lease, inst, box, name, done = std::move(done)](const json& r) {
-                        ShmMap::unlink(name);  // both sides have it mapped (or never will)
-                        if (!r.value("ok", false)) {
-                            const std::string e = str(r, "error");
-                            return done(nullptr, e.empty() ? "could not load" : e);
-                        }
-                        done(std::make_unique<RemotePlugin>(lease, inst, std::move(*box), r), {});
-                    });
+        json req = {{"t", "create"}, {"inst", inst}, {"plugin", id}, {"recipe", inner_->recipe(id)}, {"rate", rate},
+                    {"maxFrames", maxFrames}, {"shm", name}};
+        if (extra.is_object()) req["start"] = extra;
+        helper->ask(req, [lease, inst, box, name, done = std::move(done)](const json& r) {
+            ShmMap::unlink(name);  // both sides have it mapped (or never will)
+            if (!r.value("ok", false)) {
+                const std::string e = str(r, "error");
+                return done(nullptr, e.empty() ? "could not load" : e, r);
+            }
+            done(std::make_unique<RemotePlugin>(lease, inst, std::move(*box), r), {}, r);
+        });
     }
 
-private:
     std::unique_ptr<Host> inner_;
     std::string program_;
     fs::path dataDir_;
@@ -966,25 +999,53 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             const double rate = num(req, "rate", 48000);
             const int maxFrames = int(num(req, "maxFrames", 4096));
             host->learn(id, str(req, "recipe"));
-            host->create(id, rate, maxFrames, [&, req, inst, shmName, rate, maxFrames](std::unique_ptr<Plugin> made, std::string err) {
-                auto holder = std::make_shared<std::unique_ptr<Plugin>>(std::move(made));
-                hooks.post([&, req, inst, shmName, rate, maxFrames, holder, err] {
-                    if (!*holder) return reply(req, {{"ok", false}, {"error", err.empty() ? "could not load" : err}});
-                    auto in = std::make_unique<Instance>();
-                    if (!in->shm.open(shmName, maxFrames, false))
-                        return reply(req, {{"ok", false}, {"error", "could not share audio with the bridge"}});
-                    in->plugin = std::move(*holder);
-                    in->rate = rate;
-                    Plugin* pl = in->plugin.get();
-                    pl->onParamChanged = [&, inst](int index) { send({{"t", "param"}, {"inst", inst}, {"index", index}}); };
-                    pl->onLatencyChanged = [&, inst, pl] { send({{"t", "latency"}, {"inst", inst}, {"latency", pl->latency()}}); };
-                    pl->onEditorClosed = [&, inst] { send({{"t", "editorClosed"}, {"inst", inst}}); };
-                    Instance* raw = in.get();
-                    in->thread = std::thread([&run, raw] { run(raw); });
-                    instances[inst] = std::move(in);
-                    reply(req, {{"latency", pl->latency()}, {"tail", pl->tailSeconds()}, {"editor", pl->hasEditor()}, {"instrument", pl->instrument()}});
-                });
-            });
+            // With its settings ("start": Host::createStarted): set up here, right after it's made, and back to the
+            // bridge at once, not behind the other plug-ins still being made on this main thread (11 Omnisphere:
+            // each came back only after the last was made, 6.4 s; Leo 2026-11-28 "do recs" 4).
+            const bool withStart = req.contains("start") && req["start"].is_object();
+            Host::Start start;
+            if (withStart) {
+                base64Decode(str(req["start"], "state"), start.state);
+                if (req["start"].contains("values") && req["start"]["values"].is_object())
+                    for (auto& [k, v] : req["start"]["values"].items())
+                        if (v.is_number()) start.values.emplace_back(k, v.get<float>());
+            }
+            auto finish = [&, req, inst, shmName, rate, maxFrames, withStart, start](std::unique_ptr<Plugin> made, std::string err,
+                                                                               std::shared_ptr<const Host::Started> started) {
+                if (!made) return reply(req, {{"ok", false}, {"error", err.empty() ? "could not load" : err}});
+                auto in = std::make_unique<Instance>();
+                if (!in->shm.open(shmName, maxFrames, false))
+                    return reply(req, {{"ok", false}, {"error", "could not share audio with the bridge"}});
+                in->plugin = std::move(made);
+                in->rate = rate;
+                Plugin* pl = in->plugin.get();
+                if (withStart && !started) started = startPlugin(*pl, start);
+                pl->onParamChanged = [&, inst](int index) { send({{"t", "param"}, {"inst", inst}, {"index", index}}); };
+                pl->onLatencyChanged = [&, inst, pl] { send({{"t", "latency"}, {"inst", inst}, {"latency", pl->latency()}}); };
+                pl->onEditorClosed = [&, inst] { send({{"t", "editorClosed"}, {"inst", inst}}); };
+                Instance* raw = in.get();
+                in->thread = std::thread([&run, raw] { run(raw); });
+                instances[inst] = std::move(in);
+                json r = {{"latency", pl->latency()}, {"tail", pl->tailSeconds()}, {"editor", pl->hasEditor()}, {"instrument", pl->instrument()}};
+                if (started) {
+                    json list = json::array();
+                    for (const auto& i : started->params)
+                        list.push_back({{"index", i.index}, {"id", i.id}, {"name", i.name}, {"unit", i.unit}, {"value", i.value},
+                                        {"text", i.text}, {"steps", i.steps}, {"def", i.def}});
+                    r["params"] = std::move(list);
+                    r["stateOk"] = started->stateOk;
+                }
+                reply(req, std::move(r));
+            };
+            auto made = [&, finish](std::unique_ptr<Plugin> p, std::string err, std::shared_ptr<const Host::Started> started) {
+                // Some hosts call back inline, or later on the main thread (AU): finish there at once. From another
+                // thread it goes to the main thread's queue.
+                if (hooks.onMain && hooks.onMain()) return finish(std::move(p), std::move(err), std::move(started));
+                auto holder = std::make_shared<std::unique_ptr<Plugin>>(std::move(p));
+                hooks.post([finish, holder, err, started] { finish(std::move(*holder), err, started); });
+            };
+            if (withStart) host->createStarted(id, rate, maxFrames, start, made);
+            else host->create(id, rate, maxFrames, [made](std::unique_ptr<Plugin> p, std::string err) { made(std::move(p), std::move(err), nullptr); });
             return;
         }
         if (t == "destroy") return stop(inst);

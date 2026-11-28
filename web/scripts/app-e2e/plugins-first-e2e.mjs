@@ -5,7 +5,8 @@
 //   - the loader stays up and counts the plug-ins ("Loading plug-ins: 3 of 8"), its bar filling;
 //   - the arrangement shows only once every plug-in has loaded;
 //   - the window answers all the while: settings restore off the app's main thread
-//     (bridge/src/core/Bridge.cpp SetUps), so no round trip to the page waits for them.
+//     (bridge/src/core/Bridge.cpp SetUps), so no round trip to the page waits for them;
+//   - a project file opened from the Finder switches in the page (no reload), the loader up at once.
 //
 // Usage: TOGEDA_APP=build-bridge/Togeda.app node web/scripts/app-e2e/plugins-first-e2e.mjs
 // (web/dist built; no local stack needed: the project is only on this computer).
@@ -62,6 +63,34 @@ try {
   // Their settings restore 4 at a time, never on the main thread: before, they took N × STATE_MS there in a row.
   const worst = Math.max(0, ...counting.map((p) => p.rtt));
   ok("the window answers while they load", worst < Math.min(300, STATE_MS / 2), `worst round trip ${worst} ms while counting; ${N} × ${STATE_MS} ms of settings`);
+
+  // Opening a project file (Finder, Open Recent, the Dock) switches in this page, no reload (Leo 2026-11-28,
+  // "cant be in place?"), with the loader from the moment the file is there and the count as before.
+  const slowProject = await page.evaluate(() => window.__arrange.project());
+  const bytes = await page.evaluate(async () => Array.from(await window.__arrange.songFileBytes()));
+  const { writeFileSync, mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = join(a.dir, "Opened");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "Slow.togeda");
+  writeFileSync(file, Buffer.from(bytes));
+  await page.menu("File/New Project");
+  ok("File › New Project opens in place", await until(page, (prev) => window.__arrange.project() !== prev && !document.querySelector("#loading"), slowProject, 30000));
+  await page.evaluate(() => { window.__samePage = true; });
+  const seen = [];
+  let watching = true;
+  const watcher = (async () => { while (watching) { const v = await a.call("eval", { js: `return JSON.stringify({ loader: !!document.querySelector("#loading, #boot"), text: document.querySelector("#loading [data-progress]")?.textContent ?? "", same: !!window.__samePage, project: window.__arrange?.project?.() ?? null })` }, 30000).catch(() => null);
+    const o = typeof v === "string" ? JSON.parse(v) : v; if (o) seen.push({ at: Date.now(), ...o }); await sleep(25); } })();
+  const t1 = Date.now();
+  await a.call("openFiles", { paths: [file] });
+  const back = await until(page, (id) => window.__arrange.project() === id && !document.querySelector("#loading"), slowProject, 40000);
+  watching = false;
+  await watcher;
+  const firstLoader = seen.find((x) => x.loader);
+  ok("a project file opens that project", back);
+  ok("in the same page (no reload)", seen.length > 0 && seen.every((x) => x.same), `${seen.filter((x) => !x.same).length} of ${seen.length} looks were a new page`);
+  ok("the loader shows at once", !!firstLoader && firstLoader.at - t1 < 500, firstLoader ? `${firstLoader.at - t1} ms` : "never");
+  ok("and counts its plug-ins", seen.some((x) => new RegExp(`of ${N}\\b`).test(x.text)), [...new Set(seen.map((x) => x.text).filter(Boolean))].join(" | "));
 } finally {
   await a.quit();
 }
