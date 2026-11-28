@@ -91,6 +91,12 @@ export interface SyncClient<P extends { colorIdx: number }> {
    * this tab's own.
    */
   adoptPeers(ids: string[]): Promise<void>;
+  /**
+   * Edits from a file (../arrange/songMerge.ts: an agent's run in the project's
+   * folder, a .togeda brought in): imported and kept in this browser's storage,
+   * as a collaborator's are, so a reload still has them.
+   */
+  take(bytes: Uint8Array): void;
   /** This browser's own peers for this project (its tabs, now and before). */
   ownPeers(): string[];
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
@@ -691,6 +697,12 @@ export async function openProject<P extends { colorIdx: number }>(
       return t ? { ...h, Authorization: `Bearer ${t}` } : h;
     },
     connect,
+    take(bytes: Uint8Array) {
+      const before = doc.oplogVersion();
+      doc.import(bytes);
+      const added = doc.export({ mode: "update", from: before });
+      if (added.length) void persist(added, null);
+    },
     async adoptPeers(ids: string[]) {
       const add = ids.filter((p) => p !== me && /^\d+$/.test(p));
       if (!add.length) return;
@@ -781,6 +793,7 @@ export async function openSnapshot<P extends { colorIdx: number }>(
     },
     connect: () => {},
     adoptPeers: async () => {},
+    take: (b) => { doc.import(b); },
     ownPeers: () => [],
     close: async () => {},
   };

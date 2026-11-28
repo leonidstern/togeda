@@ -3421,7 +3421,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     // togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]] (Leo 2026-11-28, video from the
     // command line): size, rate, start timecode and cuts (as the window finds them), stills of each shot to look at;
     // --to: where each cut falls in the project (bar.beat), --attach makes it the project's picture with its cut
-    // marks (the window links the file once), --markers puts a section at each cut ("Shot 2"…).
+    // marks, --markers puts a section at each cut ("Shot 2"…). --attach also puts the video in the project's folder
+    // (Picture/, beside the .togeda), where the Togeda window links it by itself, no Link Video click (Leo 2026-11-28, "build it").
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
@@ -3449,7 +3450,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
             const id = newKey();
             m.setVideo({ id, name: basename(file), size: v.size, dur: v.dur, w: v.w, h: v.h, tc: tcFrames, by: agent }, rate);
             if ((v.cuts as number[]).length) m.setVideoCuts(id, v.cuts);
-            out.attached = "the project's picture now; the Togeda window asks for the file once to play it";
+            out.attached = `the project's picture now; the Togeda window plays it from Picture/${basename(file)}`;
           }
           if (a.flags.markers) {
             m.addMarker(0, "Shot 1");
@@ -3457,6 +3458,15 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
           }
           o.doc.commit();
         } finally { off(); }
+        // The file first, then the song: a window that takes the song in finds the file there.
+        if (!dry && a.flags.attach) {
+          const dest = join(dirname(o.file), "Picture", basename(file));
+          if (resolve(file) !== resolve(dest) && !(existsSync(dest) && statSync(dest).size === statSync(file).size)) {
+            mkdirSync(dirname(dest), { recursive: true });
+            copyFileSync(file, `${dest}.part`);
+            renameSync(`${dest}.part`, dest); // never half a file under the name the window looks for
+          }
+        }
         if (!dry) await saveKept(o); else kept.delete(o.file);
       }
     }

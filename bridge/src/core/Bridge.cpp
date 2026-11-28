@@ -1330,9 +1330,28 @@ void Bridge::flushNative() {
 }
 #endif
 
+namespace {
+// A file directly in `dir`, neither of them a symbolic link: a .togeda from
+// someone else (a zip, a shared drive) could carry "Audio Files/take.wav" ->
+// ~/.ssh/id_ed25519, and the page reads what it names, and may upload it
+// (security review 2026-11-09).
+bool directlyIn(const fs::path& dir, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
+    const fs::path real = fs::canonical(file, ec);
+    if (ec) return false;
+    const fs::path home = fs::canonical(dir, ec);
+    return !ec && real.parent_path() == home;
+}
+// A file's own name: no folders, nothing hidden.
+bool plainName(const std::string& n) {
+    return !n.empty() && n.find('/') == std::string::npos && n.find('\\') == std::string::npos && n[0] != '.';
+}
+}  // namespace
+
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck")
+        t != "songCheck" && t != "songPicture")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1382,6 +1401,24 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             r["token"] = o.token;
             if (changed) songs_->seen(project);
         }
+        return send(s, r), true;
+    }
+    // The project's picture from its folder's Picture (Leo 2026-11-28, "build it"): an agent's
+    // `togeda picture <video> --to <song> --attach` puts the video there, and the window links it
+    // without asking (a Link Video click). The window reads it as an opened file (openRead with the token).
+    //   songPicture {project, name}  ->  songPictured {token?, size?}  (none when it isn't there)
+    if (t == "songPicture") {
+        const std::string name = str(msg, "name", 500);
+        const fs::path folder = songs_->folder(project);
+        json r = {{"t", "songPictured"}, {"req", req}};
+        if (folder.empty() || !plainName(name)) return send(s, r), true;
+        const fs::path dir = folder / "Picture", file = dir / name;
+        if (!directlyIn(dir, file)) return send(s, r), true;
+        std::error_code ec;
+        Offer o{randomHex(12), "picture", file.stem().string(), file};
+        offers_[o.token] = o;
+        r["token"] = o.token;
+        r["size"] = uint64_t(fs::file_size(file, ec));
         return send(s, r), true;
     }
     if (t == "songReveal") {
@@ -1449,18 +1486,8 @@ bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>
     f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
     return f.gcount() == std::streamsize(out.size());
 }
-// A file the song's own Audio Files folder holds, neither of them a symbolic
-// link: a .togeda from someone else (a zip, a shared drive) could carry
-// "Audio Files/take.wav" -> ~/.ssh/id_ed25519, and the page reads what it
-// names, and may upload it (security review 2026-11-09).
-bool inAudioFiles(const fs::path& dir, const fs::path& file) {
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
-    const fs::path real = fs::canonical(file, ec);
-    if (ec) return false;
-    const fs::path home = fs::canonical(dir, ec);
-    return !ec && real.parent_path() == home;
-}
+// A file the song's own Audio Files folder holds (directlyIn, above).
+bool inAudioFiles(const fs::path& dir, const fs::path& file) { return directlyIn(dir, file); }
 }  // namespace
 
 void Bridge::offerFile(const fs::path& given) {

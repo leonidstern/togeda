@@ -806,6 +806,10 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+  An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
+  picture --attach` copies the video into the project folder's Picture/ and
+  the window links it from there (Bridge `songPicture`), no Link Video…;
+  edits brought in from a file are kept in the window's storage (`take`).
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio

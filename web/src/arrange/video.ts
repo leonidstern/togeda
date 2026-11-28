@@ -173,6 +173,11 @@ export class PictureTrack {
   onChange: () => void = () => {};
   /** Says something went wrong or is needed (the page's toast). */
   notify: (text: string) => void = () => {};
+  /**
+   * The cut's file from the project's folder on this Mac (Picture/, where an agent's
+   * `togeda picture --attach` puts it), or null: the Togeda window sets it (main.tsx).
+   */
+  fromFolder: ((v: Video) => Promise<File | null>) | null = null;
 
   constructor(private project: string, private model: Model) {
     this.el = document.createElement("video");
@@ -244,6 +249,14 @@ export class PictureTrack {
       const kept = await readOriginal(this.project, v);
       if (stale()) return;
       if (kept) await this.attach(kept, v, null);
+    }
+    if (stale()) return;
+    // An agent attached it and put the file in the project's folder: linked from there, no Link Video click
+    // (Leo 2026-11-28, "build it"). Kept in the window's storage as a linked file is, so a reload finds it.
+    if ((this.state as LinkState) === "missing" && this.fromFolder) {
+      const file = await this.fromFolder(v).catch(() => null);
+      if (stale()) return;
+      if (file) await this.attach(file, v, null);
     }
     if (stale()) return;
     if ((this.state as LinkState) !== "linked" && copy) void this.useCopy(v, copy);

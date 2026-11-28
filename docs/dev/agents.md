@@ -85,7 +85,12 @@ timecode (the timecode track), cuts found as the window's video worker finds
 them (16-bin histograms at 32x18, a cut where the change is far above the
 last 8 frames', half a second apart) and a still per shot. `--to` gives each
 cut's bar; `--attach` sets the project's picture (meta `video`, its cut
-marks; the window shows Link Video… to play it); `--markers` adds a section
+marks) and puts the video in the project's folder, `Picture/<name>`
+(copied whole; a file of the same name and size stays); the Togeda window
+links it from there by itself (Bridge `songPicture`, then `openRead`;
+`PictureTrack.fromFolder`), keeps its copy as for a linked file, and
+plays it with no Link Video… click (Leo 2026-11-28, "build it"). Test:
+`web/scripts/agent-picture-e2e.mjs`. `--markers` adds a section
 per shot. VP9 doesn't decode on a Mac: it says so.
 
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
