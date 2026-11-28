@@ -45,6 +45,16 @@ constexpr const char* kPrefix = "CLAP:";
 std::thread::id gMainThread;
 thread_local bool tAudioThread = false;
 
+// What the plug-in's thread-check says about the calling thread: "audio" only while the host is inside one
+// of the plug-in's audio-thread calls (process, reset, start and stop processing, a flush while active).
+struct AudioScope {
+    bool was;
+    AudioScope() : was(tAudioThread) { tAudioThread = true; }
+    ~AudioScope() { tAudioThread = was; }
+};
+
+constexpr uint32_t kMaxPortChannels = 32;
+
 // One loaded .clap file or bundle. Never unloaded: plug-ins and their
 // threads may outlive any one instance.
 struct Module {
@@ -130,7 +140,13 @@ public:
         closeEditor();
         if (!plugin_) return;
         // The chain has stopped calling process() by now.
-        if (processing_) plugin_->stop_processing(plugin_);
+        {
+            std::lock_guard<std::mutex> audio(audioMutex_);
+            if (processing_) {
+                AudioScope scope;  // stop_processing is an audio-thread call, whichever thread tears down
+                plugin_->stop_processing(plugin_);
+            }
+        }
         if (active_) plugin_->deactivate(plugin_);
         plugin_->destroy(plugin_);
     }
@@ -157,30 +173,64 @@ public:
             instrument_ = true;
             midiDialect_ = !(np.supported_dialects & CLAP_NOTE_DIALECT_CLAP) && (np.supported_dialects & CLAP_NOTE_DIALECT_MIDI);
         }
-        // Stereo in, stereo out on the main ports (no sidechains yet).
-        clap_audio_port_info_t in{}, out{};
-        if (!ports || (!instrument_ && ports->count(plugin_, true) < 1) || ports->count(plugin_, false) < 1 ||
-            (!instrument_ && !ports->get(plugin_, 0, true, &in)) || !ports->get(plugin_, 0, false, &out)) {
+        // Stereo in (none for an instrument), stereo out on the main ports; other ports (sidechains, extra outputs)
+        // are fed silence and their output is thrown away, each with the channel count the plug-in declares for it.
+        if (!ports || (!instrument_ && ports->count(plugin_, true) < 1) || ports->count(plugin_, false) < 1) {
             error = "not an effect with an audio input";
             return false;
         }
-        if (instrument_) in.channel_count = 2;
-        if (in.channel_count != 2 || out.channel_count != 2) {
+        std::vector<uint32_t> inCh, outCh;
+        for (const bool input : {true, false}) {
+            auto& ch = input ? inCh : outCh;
+            for (uint32_t i = 0, n = ports->count(plugin_, input); i < n; ++i) {
+                clap_audio_port_info_t info{};
+                if (!ports->get(plugin_, i, input, &info)) {
+                    error = "not an effect with an audio input";
+                    return false;
+                }
+                if (info.channel_count > kMaxPortChannels) {
+                    error = "this plug-in has more audio channels than the bridge takes";
+                    return false;
+                }
+                ch.push_back(info.channel_count);
+            }
+        }
+        if ((!instrument_ && inCh[0] != 2) || outCh[0] != 2) {
             error = "this plug-in does not take stereo audio";
             return false;
         }
-        inPorts_ = ports->count(plugin_, true);
-        outPorts_ = ports->count(plugin_, false);
         readParams();
         if (!plugin_->activate(plugin_, rate_, 1, uint32_t(maxFrames))) {
             error = "the plug-in refused " + std::to_string(int(rate_)) + " Hz";
             return false;
         }
         active_ = true;
+        maxFrames_ = maxFrames;
         for (auto& b : in_) b.assign(size_t(maxFrames), 0.0f);
         for (auto& b : out_) b.assign(size_t(maxFrames), 0.0f);
-        // Other ports (sidechains, extra outputs) get silent buffers.
-        spare_.assign(size_t(maxFrames), 0.0f);
+        // Silence for the other inputs (never written), a buffer of their own for each other output channel.
+        silence_.assign(size_t(maxFrames), 0.0f);
+        discard_.clear();
+        for (size_t p = 1; p < outCh.size(); ++p)
+            for (uint32_t k = 0; k < outCh[p]; ++k) discard_.emplace_back(size_t(maxFrames), 0.0f);
+        inPtrs_.assign(inCh.size(), {});
+        outPtrs_.assign(outCh.size(), {});
+        inBufs_.assign(inCh.size(), clap_audio_buffer_t{nullptr, nullptr, 0, 0, 0});
+        outBufs_.assign(outCh.size(), clap_audio_buffer_t{nullptr, nullptr, 0, 0, 0});
+        for (size_t p = 0; p < inCh.size(); ++p) {
+            inPtrs_[p] = p == 0 ? std::vector<float*>{in_[0].data(), in_[1].data()}
+                                : std::vector<float*>(inCh[p], silence_.data());
+            inBufs_[p] = clap_audio_buffer_t{inPtrs_[p].data(), nullptr, inCh[p], 0, 0};
+        }
+        size_t next = 0;
+        for (size_t p = 0; p < outCh.size(); ++p) {
+            if (p == 0) {
+                outPtrs_[p] = {out_[0].data(), out_[1].data()};
+            } else {
+                for (uint32_t k = 0; k < outCh[p]; ++k) outPtrs_[p].push_back(discard_[next++].data());
+            }
+            outBufs_[p] = clap_audio_buffer_t{outPtrs_[p].data(), nullptr, outCh[p], 0, 0};
+        }
         return true;
     }
 
@@ -190,15 +240,23 @@ public:
         return t == UINT32_MAX ? 10.0 : double(t) / rate_;
     }
 
-    void reset() override {
-        if (active_) plugin_->reset(plugin_);
-    }
+    // Asked from the chain's thread: done by the next block, inside its audio-thread call.
+    void reset() override { resetPending_ = true; }
 
     bool instrument() const override { return instrument_; }
     void midi(const MidiEvent* e, int n) override { pendingMidi_ = e, nPendingMidi_ = n; }
 
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
-        tAudioThread = true;
+        // Never wait here. While the main thread restarts or flushes the plug-in, the block goes through as it came.
+        std::unique_lock<std::mutex> audio(audioMutex_, std::try_to_lock);
+        if (!audio.owns_lock()) return true;
+        if (!active_) {
+            std::snprintf(failure_, sizeof failure_, "it wouldn't start again after a restart");
+            return false;
+        }
+        AudioScope scope;
+        lastProcessMs_ = nowMs();
+        if (resetPending_.exchange(false) && processing_) plugin_->reset(plugin_);
         if (!processing_) {
             processing_ = plugin_->start_processing(plugin_);
             if (!processing_) {
@@ -215,15 +273,7 @@ public:
         {
             std::unique_lock<std::mutex> lock(pendingMutex_, std::try_to_lock);  // never wait here
             if (lock.owns_lock()) {
-                for (const auto& [id, v] : pending_) {
-                    clap_event_param_value_t e{};
-                    e.header = {sizeof e, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
-                    e.param_id = id;
-                    e.note_id = -1;
-                    e.port_index = e.channel = e.key = -1;
-                    e.value = v;
-                    events_.push_back(e);
-                }
+                for (const auto& [id, v] : pending_) events_.push_back(paramEvent(id, v));
                 pending_.clear();
             }
         }
@@ -272,16 +322,8 @@ public:
         tr.tsig_num = uint16_t(t.sigNum);
         tr.tsig_denom = uint16_t(t.sigDen);
 
-        float* inPtr[2] = {in_[0].data(), in_[1].data()};
-        float* outPtr[2] = {out_[0].data(), out_[1].data()};
-        float* sparePtr[2] = {spare_.data(), spare_.data()};
         std::vector<clap_audio_buffer_t>& ins = inBufs_;
         std::vector<clap_audio_buffer_t>& outs = outBufs_;
-        ins.assign(inPorts_, clap_audio_buffer_t{sparePtr, nullptr, 2, 0, 0});
-        outs.assign(outPorts_, clap_audio_buffer_t{sparePtr, nullptr, 2, 0, 0});
-        if (!ins.empty()) ins[0].data32 = inPtr;
-        outs[0].data32 = outPtr;
-
         clap_input_events_t inEvents{this, [](const clap_input_events_t* l) {
                                          return uint32_t(static_cast<ClapPlugin*>(l->ctx)->order_.size());
                                      },
@@ -289,10 +331,7 @@ public:
                                          auto& ev = static_cast<ClapPlugin*>(l->ctx)->order_;
                                          return i < ev.size() ? ev[i] : nullptr;
                                      }};
-        clap_output_events_t outEvents{this, [](const clap_output_events_t* l, const clap_event_header_t* h) {
-                                           static_cast<ClapPlugin*>(l->ctx)->fromPlugin(h);
-                                           return true;
-                                       }};
+        clap_output_events_t outEvents = outputEvents();
         clap_process_t p{};
         p.steady_time = steady_;
         p.frames_count = uint32_t(frames);
@@ -402,7 +441,11 @@ public:
                              rd->at += n;
                              return int64_t(n);
                          }};
+        // The restore and the event handoff are one step: edits queued before it are older than the
+        // restored values and are dropped; edits made after it queue as usual.
+        std::lock_guard<std::mutex> lock(pendingMutex_);
         if (!state_->load(plugin_, &s)) return false;
+        pending_.clear();
         readValues();
         return true;
     }
@@ -502,8 +545,68 @@ private:
         if (onParamChanged) onParamChanged(it->second);
     }
 
+    // Main thread: the plug-in asked for a restart (a latency or port change that only takes hold when it
+    // is activated again). Blocks that come meanwhile pass through unchanged; the chain hears the new
+    // latency from the new activation.
     void restarted() {
+        if (!plugin_ || !active_) return;
+        {
+            std::lock_guard<std::mutex> audio(audioMutex_);
+            if (processing_) {
+                AudioScope scope;
+                plugin_->stop_processing(plugin_);
+                processing_ = false;
+            }
+            plugin_->deactivate(plugin_);
+            active_ = plugin_->activate(plugin_, rate_, 1, uint32_t(maxFrames_));
+            resetPending_ = false;
+        }
         if (onLatencyChanged) onLatencyChanged();
+    }
+
+    // Main thread: the plug-in wants its parameter events handled (its own window moved a knob) and no
+    // block will carry them, because the chain is idle. Not while blocks run: they carry the events.
+    void flushIdle() {
+        if (!plugin_ || !params_ || !params_->flush) return;
+        std::lock_guard<std::mutex> audio(audioMutex_);
+        if (!active_ || nowMs() - lastProcessMs_ < 50) return;
+        AudioScope scope;  // flush while active is an audio-thread call, and never beside process()
+        if (processing_) {
+            plugin_->stop_processing(plugin_);
+            processing_ = false;
+        }
+        events_.clear();
+        {
+            std::lock_guard<std::mutex> lock(pendingMutex_);
+            for (const auto& [id, v] : pending_) events_.push_back(paramEvent(id, v));
+            pending_.clear();
+        }
+        const clap_input_events_t in = inputEvents();
+        const clap_output_events_t out = outputEvents();
+        params_->flush(plugin_, &in, &out);
+    }
+
+    static clap_event_param_value_t paramEvent(clap_id id, double v) {
+        clap_event_param_value_t e{};
+        e.header = {sizeof e, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+        e.param_id = id;
+        e.note_id = -1;
+        e.port_index = e.channel = e.key = -1;
+        e.value = v;
+        return e;
+    }
+    clap_input_events_t inputEvents() {
+        return {this, [](const clap_input_events_t* l) { return uint32_t(static_cast<ClapPlugin*>(l->ctx)->events_.size()); },
+                [](const clap_input_events_t* l, uint32_t i) -> const clap_event_header_t* {
+                    auto& ev = static_cast<ClapPlugin*>(l->ctx)->events_;
+                    return i < ev.size() ? &ev[i].header : nullptr;
+                }};
+    }
+    clap_output_events_t outputEvents() {
+        return {this, [](const clap_output_events_t* l, const clap_event_header_t* h) {
+                    static_cast<ClapPlugin*>(l->ctx)->fromPlugin(h);
+                    return true;
+                }};
     }
 
     // ---------- What the plug-in asks of the host ----------
@@ -518,7 +621,10 @@ private:
         static const clap_host_params_t params = {
             [](const clap_host_t*, clap_param_rescan_flags) {},
             [](const clap_host_t*, clap_id, clap_param_clear_flags) {},
-            [](const clap_host_t*) {}};  // changes wait for the next block
+            // A block carries the changes; with none coming (the chain is idle) the main thread flushes.
+            [](const clap_host_t* h) {
+                if (!tAudioThread) self(h)->onMain([](ClapPlugin* p) { p->flushIdle(); });
+            }};
         static const clap_host_latency_t latency = {
             [](const clap_host_t* h) { self(h)->onMain([](ClapPlugin* p) { p->restarted(); }); }};
         static const clap_host_state_t state = {[](const clap_host_t* h) {
@@ -561,9 +667,16 @@ private:
     const clap_plugin_latency_t* latency_ = nullptr;
     const clap_plugin_tail_t* tail_ = nullptr;
     const clap_plugin_gui_t* gui_ = nullptr;
-    bool active_ = false, processing_ = false;
-    uint32_t inPorts_ = 1, outPorts_ = 1;
-    std::vector<float> in_[2], out_[2], spare_;
+    std::atomic<bool> active_{false};
+    bool processing_ = false;  // under audioMutex_
+    int maxFrames_ = 0;
+    // One audio-thread call at a time (process, a restart, an idle flush); the audio thread never waits for it.
+    std::mutex audioMutex_;
+    std::atomic<bool> resetPending_{false};
+    std::atomic<double> lastProcessMs_{0};
+    std::vector<float> in_[2], out_[2], silence_;
+    std::vector<std::vector<float>> discard_;  // the other outputs' channels, written by the plug-in and never read
+    std::vector<std::vector<float*>> inPtrs_, outPtrs_;
     std::vector<clap_audio_buffer_t> inBufs_, outBufs_;
     std::vector<clap_event_param_value_t> events_;
     union NoteOrMidi { clap_event_note_t note; clap_event_midi_t midi; };

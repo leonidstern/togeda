@@ -15,6 +15,14 @@ namespace {
 constexpr double kBypassFadeSeconds = 0.01;  // on/off crossfade, short enough to feel instant
 constexpr float kSilence = 1e-6f;            // -120 dBFS: below this a block counts as silent
 
+// Adds to a time counter another thread may reset at the same moment (takeStats): one atomic step,
+// so a reset is never undone by an add that read the old total.
+void addMs(std::atomic<double>& total, double ms) {
+    double t = total.load(std::memory_order_relaxed);
+    while (!total.compare_exchange_weak(t, t + ms, std::memory_order_relaxed)) {
+    }
+}
+
 float peak(const float* a, const float* b, int n) {
     float p = 0;
     for (int i = 0; i < n; ++i) p = std::max(p, std::max(std::fabs(a[i]), std::fabs(b[i])));
@@ -65,12 +73,14 @@ void Chain::setSlots(SlotList slots) {
             if (d.size() < size_t(kMaxFrames)) d.assign(size_t(kMaxFrames), 0.0f);
     SlotList old;
     {
+        // The list and its delays and total latency appear together: a block must never meet a new
+        // slot whose delay line is still the wrong size, or the old total.
         std::lock_guard<std::mutex> lock(slotsMutex_);
         old.swap(slots_);
         slots_ = std::move(slots);
+        updateCycledLocked();
+        refreshLatencyLocked();
     }
-    updateCycled();
-    refreshLatency();
     // `old` is released here, on the main thread, after the swap: a plug-in
     // the chain no longer uses is never destroyed mid-block.
 }
@@ -82,6 +92,10 @@ Chain::SlotList Chain::slots() const {
 
 int Chain::refreshLatency() {
     std::lock_guard<std::mutex> lock(slotsMutex_);
+    return refreshLatencyLocked();
+}
+
+int Chain::refreshLatencyLocked() {
     int total = 0;
     for (auto& s : slots_) {
         const int l = std::max(0, s->plugin->latency());
@@ -289,7 +303,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             epoch_ = h.epoch;
             base_ = h.pos;
             nextIn_ = h.pos;
-            epochLatency_ = latency_;
+            epochLatency_ = latency_.load();
             nextOut_ = xfFrom_ = xfTo_ = h.pos;
             kept_ = 0;
             fadeFrom_ = INT32_MIN;
@@ -305,7 +319,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             }
         } else if (latency_ != epochLatency_) {
             realign = true;
-            epochLatency_ = latency_;
+            epochLatency_ = latency_.load();
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
@@ -352,7 +366,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs();
                     const bool ok = processSlot(*s, left, right, h.frames, time, ev, nev);
-                    s->busyMs = s->busyMs + (threadCpuMs() - p0);
+                    addMs(s->busyMs, threadCpuMs() - p0);
                     if (!ok) {
                         // Its output isn't used: the dry signal, lined up as bypass has it.
                         for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
@@ -360,6 +374,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                             const char* f = s->plugin->failure();
                             std::snprintf(s->why, sizeof s->why, "%s", f && *f ? f : "it reported an error while processing audio");
                             s->stopped.store(true, std::memory_order_release);
+                            stopped = true;  // this block too: a render must not send it as the dry signal
                             ++stops_;
                         }
                     } else {
@@ -381,7 +396,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             if (s->metered.load(std::memory_order_relaxed)) {
                 // After the fade, so a switched-off device reads in = out. Its
                 // dry copy is already delayed to line up with what comes out.
-                Slot::Level l;
+                Slot::Level l{};  // (the band arrays too: the ring copies whole entries, spectrum or not)
                 l.epoch = h.epoch;
                 l.pos = h.pos - upTo;
                 l.frames = h.frames;
@@ -417,8 +432,8 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     // Output frame i belongs to stream position pos + i - latency. Frames
     // before the epoch's start are the chain filling up: dropped.
     const int32_t outStart = h.pos - latency;
-    busyMs_ = busyMs_ + (threadCpuMs() - t0);
-    audioMs_ = audioMs_ + h.frames * 1000.0 / rate_;
+    addMs(busyMs_, threadCpuMs() - t0);
+    addMs(audioMs_, h.frames * 1000.0 / rate_);
     if (realign && outStart < nextOut_) {
         // Later than before: positions already sent come round again. The
         // last of them go out again, crossfaded into the new alignment.
@@ -535,12 +550,16 @@ void Chain::setTap(std::shared_ptr<const Sender> tap) {
 // ---------- Inside the audio interface's cycle (Host.h Cycler) ----------
 
 void Chain::updateCycled() {
+    std::lock_guard<std::mutex> lock(slotsMutex_);
+    updateCycledLocked();
+}
+
+void Chain::updateCycledLocked() {
     bool tap;
     {
-        std::lock_guard<std::mutex> l(tapMutex_);
+        std::lock_guard<std::mutex> l(tapMutex_);  // (taken after slotsMutex_ here, never the other way)
         tap = tap_ != nullptr;
     }
-    std::lock_guard<std::mutex> lock(slotsMutex_);
     std::shared_ptr<Cycler> cy;
     if (live_ && tap)
         for (auto& s : slots_)
@@ -640,6 +659,10 @@ void Chain::drainOut() {
 }
 
 bool Chain::enqueue(const BlockHeader& h, const float* left, const float* right, int from, int n) {
+    // Room for the whole range first (the cycles only free records): none of it is published unless all
+    // of it fits, so a caller that gets false still has every frame of it to process itself.
+    const uint32_t need = uint32_t((std::max(n, 0) + kRecFrames - 1) / kRecFrames);
+    if (inW_.load(std::memory_order_relaxed) - inR_.load(std::memory_order_acquire) + need > uint32_t(kInRecs)) return false;
     for (int done = 0; done < n;) {
         const uint32_t w = inW_.load(std::memory_order_relaxed);
         if (w - inR_.load(std::memory_order_acquire) >= uint32_t(kInRecs)) return false;

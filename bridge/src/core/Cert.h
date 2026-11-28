@@ -6,8 +6,10 @@
 // certificate for 127.0.0.1 and localhost with it, and then throws the
 // authority's private key away: it is never written to disk, so nothing can
 // ever sign another certificate with it (not the Dell/Zoom shipped-root
-// mistake, security critique 4). The user trusts that authority once from the
-// app ("Trust for Safari"), which asks for their password.
+// mistake, security critique 4). The user trusts that authority from the
+// app ("Trust for Safari"), which asks for their password. The certificate
+// is renewed 30 days before it ends, with a new authority (the old key is
+// gone): after a renewal "Trust for Safari" has to be done again.
 #pragma once
 
 #include <mbedtls/ctr_drbg.h>
@@ -36,13 +38,15 @@ class Random {
 public:
     Random();
     ~Random();
-    void fill(void* out, size_t n);
+    // False when the generator isn't seeded or fails: `out` is then all zero and must not be used.
+    bool fill(void* out, size_t n);
     mbedtls_ctr_drbg_context* drbg() { return &drbg_; }
 
 private:
     mbedtls_entropy_context entropy_;
     mbedtls_ctr_drbg_context drbg_;
     std::mutex mutex_;
+    bool ok_ = false;
 };
 Random& random();
 

@@ -154,8 +154,7 @@ int bioRecv(void* ctx, unsigned char* buf, size_t len) {
     return wouldBlock() ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 int rngCb(void* p, unsigned char* out, size_t n) {
-    static_cast<Random*>(p)->fill(out, n);
-    return 0;
+    return static_cast<Random*>(p)->fill(out, n) ? 0 : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
 }
 
 class Conn final : public Connection, public std::enable_shared_from_this<Conn> {

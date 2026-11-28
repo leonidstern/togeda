@@ -179,6 +179,8 @@ private:
 
     // ---- Inside the interface's cycle ----
     void updateCycled();  // after the slots or the tap change
+    void updateCycledLocked();  // the same, slotsMutex_ held
+    int refreshLatencyLocked();  // refreshLatency, slotsMutex_ held
     void handleCycled(std::vector<uint8_t>& block);  // chain thread
     bool startCycling();
     void stopCycling(bool keep);  // keep: process what's still queued here, else drop it
@@ -231,7 +233,7 @@ private:
     int epoch_ = -1;
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
-    int epochLatency_ = 0;
+    std::atomic<int> epochLatency_{0};  // written under slotsMutex_, read by the worker under queueMutex_
     // Output of this epoch: where the next frame goes, and the last kept_
     // frames sent before it (at the end of last_) to fade from when the
     // latency changes.

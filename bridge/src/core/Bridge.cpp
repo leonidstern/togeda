@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <fstream>
 #include <future>
+#include <stdexcept>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -67,7 +68,7 @@ constexpr double kLastCodeGraceMs = 30 * 1000, kLastCodeKnownMs = 5 * 60 * 1000;
 
 std::string randomHex(size_t bytes) {
     std::vector<uint8_t> b(bytes);
-    random().fill(b.data(), b.size());
+    if (!random().fill(b.data(), b.size())) throw std::runtime_error("no random numbers");  // never a token of zeros
     return hex(b.data(), b.size());
 }
 
@@ -336,10 +337,12 @@ void Bridge::newCode() {
 
 void Bridge::makeCode() {
     uint32_t r = 0;
-    random().fill(&r, sizeof r);
+    const bool random_ok = random().fill(&r, sizeof r);
     char buf[8];
     std::snprintf(buf, sizeof buf, "%06u", r % 1000000u);
-    code_ = options_.fixedCode.empty() ? buf : options_.fixedCode;  // tests pair again with the same code
+    // Without random numbers there is no code (nothing pairs) rather than a guessable one.
+    code_ = !options_.fixedCode.empty() ? options_.fixedCode  // tests pair again with the same code
+            : random_ok ? std::string(buf) : std::string();
     wrongCodes_ = 0;
     pairingPaused_ = false;
     codeMadeMs_ = nowMs();
