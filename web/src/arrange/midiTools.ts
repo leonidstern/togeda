@@ -58,6 +58,20 @@ export function snapToScale(s: Scale | null, p: number): number {
   return p;
 }
 
+// ---------- 57. Drum names (General MIDI) ----------
+
+/** Drum names for pitches on a drum track (the General MIDI map, as most drum machines and plug-ins use). */
+export const DRUMS: Record<string, number> = {
+  kick: 36, "kick 2": 35, rim: 37, snare: 38, clap: 39, "snare 2": 40, "tom 3": 43, "floor tom": 41, hat: 42, "closed hat": 42, "pedal hat": 44,
+  "tom 2": 47, "open hat": 46, "tom 1": 50, "high tom": 50, "mid tom": 47, "low tom": 45, crash: 49, ride: 51, china: 52, "ride bell": 53, tambourine: 54,
+  splash: 55, cowbell: 56, "crash 2": 57, shaker: 70, "conga high": 62, "conga low": 64,
+};
+const DRUM_NAME = new Map<number, string>([[35, "kick 2"], [36, "kick"], [37, "rim"], [38, "snare"], [39, "clap"], [40, "snare 2"], [41, "floor tom"], [42, "hat"],
+  [43, "tom 3"], [44, "pedal hat"], [45, "low tom"], [46, "open hat"], [47, "tom 2"], [48, "tom 2b"], [49, "crash"], [50, "tom 1"], [51, "ride"], [52, "china"],
+  [53, "ride bell"], [54, "tambourine"], [55, "splash"], [56, "cowbell"], [57, "crash 2"], [62, "conga high"], [64, "conga low"], [70, "shaker"]]);
+/** A drum's name for a pitch on a drum track, or null. */
+export const drumName = (p: number) => DRUM_NAME.get(p) ?? null;
+
 // ---------- 55. Grooves ----------
 
 /**
@@ -73,10 +87,19 @@ export function readGroove(v: unknown): Groove | null {
     ? { name: g.name, offsets: g.offsets!.map((x) => Math.max(-0.5, Math.min(0.5, x))), accents: g.accents!.map((x) => Math.max(0, Math.min(1, x))) } : null;
 }
 
+// ---------- 64. Which loop passes a note plays on (the Notes tab's Plays, `togeda` notes' "plays") ----------
+
+export const PLAYS: { id: string; label: string; oc?: "first" | "later"; rec?: [number, number] }[] = [
+  { id: "all", label: "Every Pass" }, { id: "first", label: "First Pass Only", oc: "first" }, { id: "later", label: "Not the First", oc: "later" },
+  { id: "1of2", label: "1st of Every 2", rec: [2, 1] }, { id: "2of2", label: "2nd of Every 2", rec: [2, 2] },
+  { id: "1of4", label: "1st of Every 4", rec: [4, 1] }, { id: "4of4", label: "4th of Every 4", rec: [4, 8] }, { id: "3of4", label: "3 of Every 4 (Not the 4th)", rec: [4, 7] },
+];
+export const playsOf = (o: { oc?: string; rec?: [number, number] } | undefined) => PLAYS.find((x) => x.oc === o?.oc && String(x.rec) === String(o?.rec))?.id ?? "all";
+
 // ---------- 28 + Quantize. Transformations ----------
 
 export type Change = { put: (Omit<Note, "id"> & { id?: string })[]; remove: string[] };
-export type Tool = "quantize" | "strum" | "arpeggiate" | "ornament" | "connect" | "velocity"
+export type Tool = "quantize" | "strum" | "arpeggiate" | "ornament" | "connect" | "velocity" | "spread"
   // Pitch and Time (Live's Pitch and Time Utilities, pick 41): one-click, on the Notes tab's buttons.
   | "fit" | "humanize" | "reverse" | "invert" | "stretch" | "length";
 /** The one-click Pitch and Time tools (pick 41), as the Notes tab shows them. */
@@ -87,6 +110,7 @@ export const UTILITIES: { id: Tool; label: string; set?: ToolSettings }[] = [
 export const TOOLS: { id: Tool; label: string }[] = [
   { id: "quantize", label: "Quantize" }, { id: "strum", label: "Strum" }, { id: "arpeggiate", label: "Arpeggiate" },
   { id: "ornament", label: "Ornament" }, { id: "connect", label: "Connect" }, { id: "velocity", label: "Velocity Shaper" },
+  { id: "spread", label: "Spread" },
 ];
 export type ToolSettings = {
   /** Quantize, Arpeggiate: the grid or rate, ticks. */
@@ -113,6 +137,14 @@ export type ToolSettings = {
   factor?: number;
   /** Set Length: every note this long, ticks. */
   length?: number;
+  /** Spread (pick 70, Bitwig's histogram): which value. */
+  of?: "velocity" | "chance";
+  /** Spread: % of each value's distance from the notes' middle (100 as they are, 0 all the same, 200 twice as wide). */
+  width?: number;
+  /** Spread: moved by this much (velocity 1-127, chance in %). */
+  shift?: number;
+  /** Spread: each note moved up to this far at random (velocity, or chance %), the same each time for the same notes. */
+  scatter?: number;
 };
 export const toolDefaults = (t: Tool): ToolSettings => ({
   quantize: { grid: PPQ / 4, strength: 1, swing: 0, ends: false, groove: null, feel: 0.5 },
@@ -121,6 +153,7 @@ export const toolDefaults = (t: Tool): ToolSettings => ({
   ornament: { kind: "flam" as const, amount: PPQ / 32 },
   connect: {},
   velocity: { from: 40, to: 120 },
+  spread: { of: "velocity" as const, width: 100, shift: 0, scatter: 0 },
   fit: {}, humanize: { amount: PPQ / 32 }, reverse: {}, invert: {}, stretch: { factor: 2 }, length: { length: PPQ / 4 },
 }[t]);
 
@@ -187,7 +220,7 @@ export function transform(tool: Tool, notes: Note[], set: ToolSettings, scale: S
         const seq = s.style === "down" ? [...ps].reverse() : s.style === "updown" ? [...ps, ...ps.slice(1, -1).reverse()] : ps;
         const start = Math.min(...ch.map((n) => n.t)), end = Math.max(...ch.map((n) => n.t + n.d));
         let r = 7;
-        for (let t = start, i = 0; t < end; t += g, i++) {
+        for (let t = start, i = 0; t < end && put.length < 20_000; t += g, i++) { // a clip holds 20,000 notes at most
           const n = s.style === "random" ? seq[(r = (r * 1103515245 + 12345) & 0x7fffffff) % seq.length] : seq[i % seq.length];
           put.push({ p: n.p, t, d: Math.min(g, end - t), v: n.v, ...(n.lk ? { lk: true } : {}) });
         }
@@ -232,6 +265,17 @@ export function transform(tool: Tool, notes: Note[], set: ToolSettings, scale: S
       return { remove: [], put: notes.map((n) => ({ ...keep(n), t: Math.max(0, Math.round(t0 + (n.t - t0) * f)), d: Math.max(1, Math.round(n.d * f)) })) };
     }
     case "length": return { remove: [], put: notes.map((n) => ({ ...keep(n), d: Math.max(1, Math.round(s.length ?? PPQ / 4)) })) };
+    case "spread": {
+      // Bitwig 5's value histogram: squeeze or widen the values round their middle, move them, scatter them.
+      const ch = s.of === "chance", get = (n: Note) => (ch ? (n.c ?? 1) * 100 : n.v);
+      const vs = notes.map(get), mid = (Math.min(...vs) + Math.max(...vs)) / 2, w = (s.width ?? 100) / 100;
+      const at = (n: Note) => mid + (get(n) - mid) * w + (s.shift ?? 0) + (roll(3, n.id, 0) * 2 - 1) * (s.scatter ?? 0);
+      return { remove: [], put: notes.map((n) => {
+        if (!ch) return { ...keep(n), v: clampV(at(n)) };
+        const c = Math.max(0, Math.min(100, Math.round(at(n)))) / 100;
+        return { ...keep(n), c: c >= 1 ? undefined : c };
+      }) };
+    }
     case "velocity": {
       const t0 = Math.min(...notes.map((n) => n.t)), t1 = Math.max(...notes.map((n) => n.t));
       return { remove: [], put: notes.map((n) => ({ ...keep(n), v: clampV(s.from! + (s.to! - s.from!) * (t1 > t0 ? (n.t - t0) / (t1 - t0) : 1)) })) };

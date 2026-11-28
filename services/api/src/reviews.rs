@@ -25,7 +25,6 @@
 //!   counts as an open. A link that is off or expired answers 410 with the
 //!   name of who sent it.
 //! - `POST /v1/review/{token}/comments {at?, until?, body, parent?, voice?}`.
-//! - `POST /v1/review/{token}/likes/{cid}`: thumbs up, again to take it back.
 //! - `POST /v1/review/{token}/voice {hash, size}`, then
 //!   `POST /v1/review/{token}/voice/{hash}/complete {upload}` and
 //!   `GET /v1/review/{token}/voice/{hash}` until it's `ready`: a voice note,
@@ -411,6 +410,7 @@ pub async fn list(
                       'at', c.at, 'until', c.until, 'body', c.body, 'internal', c.internal, 'voice', c.voice,
                       'done', c.done_at is not null,
                       'doneBy', (select {DISPLAY} from users u where u.id = c.done_by),
+                      -- Likes were removed (2026-11-28); pages from before still read these two.
                       'likes', cardinality(c.likes), 'likedBy', to_jsonb(c.likes),
                       'created', extract(epoch from c.created_at)::float8)
                     order by c.created_at), '[]') from review_comments c where c.review = r.id) as comments
@@ -790,29 +790,6 @@ pub async fn comment(
     .await?;
     let id = id.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;
     Ok(Json(json!({ "id": id })))
-}
-
-pub async fn like(
-    State(state): State<AppState>,
-    Path((token, cid)): Path<(String, String)>,
-) -> Result<Json<Value>> {
-    let (me, review) = reviewer(&state, &token).await?;
-    if !is_uuid(&cid) {
-        return Err(bad("bad comment"));
-    }
-    let liked: Option<bool> = sqlx::query_scalar(
-        "update review_comments set likes = case when $3::uuid = any(likes) then array_remove(likes, $3::uuid)
-                                                 else array_append(likes, $3::uuid) end
-         where id = $2::uuid and review = $1::uuid and not internal
-         returning $3::uuid = any(likes)",
-    )
-    .bind(&review)
-    .bind(&cid)
-    .bind(&me)
-    .fetch_optional(state.db()?)
-    .await?;
-    let liked = liked.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;
-    Ok(Json(json!({ "liked": liked })))
 }
 
 // ---------- A reviewer's voice notes ----------

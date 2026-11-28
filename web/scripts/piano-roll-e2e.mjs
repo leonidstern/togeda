@@ -269,6 +269,17 @@ if (seen) {
   ok("Keep B writes B's notes into those bars", [50, 57, 62].every((p) => kept.some((n) => n.p === p)) && !kept.some((n) => n.t < bar && ![50, 57, 62].includes(n.p)), JSON.stringify(kept.map((n) => [n.p, n.t])));
   const said = await page.evaluate((cid) => __arrange.collab().threads().find((t) => t.id === cid)?.replies.some((r) => r.body === "Kept B."), tk);
   ok("…and says so in the thread", !!said);
+  // Alternatives (pick 58): the original and take A stay on the clip; Use brings the original back.
+  await page.evaluate((id) => { __arrange.st.selection = [id]; __arrange.act.invalidate(); }, clip);
+  await sleep(300);
+  await page.click('[data-midi-tab="clip"]');
+  await sleep(200);
+  const alts = await page.locator("[data-alt-use]").evaluateAll((els) => els.map((e) => e.getAttribute("data-alt-use")));
+  ok("keeping B leaves the original and take A as alternatives", alts.includes("Original") && alts.includes("Take A"), JSON.stringify(alts));
+  await page.click('[data-alt-use="Original"]');
+  await sleep(300);
+  const back = await notes();
+  ok("Use on the original puts it back; B is kept as an alternative", !back.some((n) => n.t < bar && [50, 57, 62].includes(n.p)) && (await page.locator('[data-alt-use="Before Original"]').count()) === 1, JSON.stringify(back.map((n) => [n.p, n.t])));
 }
 
 // 14. Lock for agents (pick 15): right-click a note › Lock Note for Agents; an agent's edit then leaves it; the clip's button locks them all.
@@ -477,6 +488,55 @@ if (seen) {
   await sleep(300);
   ok("clicking the other clip's name focuses it", (await page.locator('[data-roll-clip][aria-pressed="true"]').getAttribute("data-roll-clip")) === other);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "multi-clip.png") });
+}
+
+// 20. Bitwig ideas: Snap to Key (66), Repeats (63), Clip Aliases (69), Spread (70).
+{
+  const nc = await page.evaluate(({ track, bar }) => { const id = __arrange.model.addMidiClip({ track, tick: 8 * bar, ticks: bar }); __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.st.rollFocus = null; __arrange.act.invalidate(); return id; }, { track, bar });
+  await sleep(500);
+  const nn = () => page.evaluate((id) => __arrange.model.clipById(id).notes, nc);
+  const el = page.locator("#piano-roll"), b = await el.boundingBox();
+  const [v0, v1] = (await el.getAttribute("data-view")).split(":").map(Number), top = Number(await el.getAttribute("data-top"));
+  const fpt = await page.evaluate(() => __arrange.model.midiFramesPerTick());
+  const sp = await page.evaluate((id) => __arrange.model.clipById(id).span, nc), sh = sp.s - sp.o / fpt, o0 = sp.o / fpt;
+  const x = (t) => b.x + 44 + ((t + sh - v0) / (v1 - v0)) * (b.width - 44), y = (row) => b.y + 24 + row * 10 + 5;
+  // Three rows in a row: A minor never has three semitones running, so a note off the key had to snap.
+  // (New notes take the last length used, 1¼ beats here: the clicks keep clear of them.)
+  for (let i = 0; i < 3; i++) { await page.mouse.dblclick(x(o0 + i * 1300 + 20), y(4 + i)); await sleep(150); }
+  let ns = await nn();
+  const inKey = (p) => [9, 11, 0, 2, 4, 5, 7].includes(p % 12);
+  ok("Snap to Key: notes added on three neighbouring rows all land in A minor", ns.length === 3 && ns.every((n) => inKey(n.p)), JSON.stringify(ns.map((n) => n.p)));
+  // Repeats: select one note, Notes tab › Repeats 4×.
+  await page.evaluate(({ id, nid }) => { __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, nid: ns[0].id });
+  await sleep(200);
+  await page.click('[data-midi-tab="notes"]');
+  await page.click("#op-repeats");
+  await page.getByRole("option", { name: "4×", exact: true }).click();
+  await sleep(200);
+  ns = await nn();
+  ok("Repeats 4× on the selected note", ns.find((n) => n.op?.rp === 4), JSON.stringify(ns.map((n) => n.op)));
+  // Duplicate as Alias, then an edit in the copy shows in the original.
+  await page.evaluate((id) => { __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.command("duplicate-alias"); }, nc);
+  await sleep(300);
+  const al = await page.evaluate((id) => __arrange.model.aliasesOf(id), nc);
+  ok("Duplicate as Alias makes a linked copy", al.length === 1);
+  await page.evaluate(({ id }) => __arrange.model.editNotes(id, { put: [{ p: 69, t: 0, d: 240, v: 90 }] }), { id: al[0] });
+  ok("…a note added to the copy is in the original", (await nn()).some((n) => n.p === 69));
+  await page.click('[data-midi-tab="clip"]');
+  ok("the Clip tab says it's an alias", await page.locator("[data-alias]").count() === 1);
+  // Spread: Tools › Spread, Width 0: every velocity the same.
+  await page.evaluate((id) => { const m = __arrange.model, c = m.clipById(id); m.editNotes(id, { put: c.notes.map((n, i) => ({ ...n, v: 30 + i * 20 })) }); __arrange.st.selection = [id]; __arrange.act.invalidate(); }, nc);
+  await sleep(200);
+  await page.click('[data-midi-tab="tools"]');
+  await page.click("#note-tool");
+  await page.getByRole("option", { name: "Spread", exact: true }).click();
+  await page.fill("#tool-width", "0");
+  await page.keyboard.press("Enter");
+  await page.click("[data-tool-apply]");
+  await sleep(300);
+  const vs = new Set((await nn()).map((n) => n.v));
+  ok("Spread at 0% gives every note the same velocity", vs.size === 1, JSON.stringify([...vs]));
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "bitwig-ideas.png") });
 }
 
 await browser.close();

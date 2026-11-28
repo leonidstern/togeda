@@ -261,6 +261,58 @@ follow, add one line here in the same PR.
   Groove quantize (pick 55): togeda-render's `music` gives `grooveTemplate`
   (16 offsets in 16ths, 16 accents), kept in meta `grooves`; Quantize's
   `groove` + `feel` follow it.
+  Agents, picks 56-62 (Leo 2026-11-28): track `role` (drums/bass/chords/
+  lead/pad, from the name when not given), GM drum names on drum tracks,
+  clip `alts` (kept takes and what Use replaced), `togeda check` on the
+  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`,
+  meta `agentsPropose` (Project Settings; note commands become take A on a
+  comment instead).
+  Bitwig recs (Leo 2026-11-28, "do recs" 63, 64, 66, 69, 70): note ops
+  (value 8 `op`: repeats `rp`/`rc`, occurrence `oc`, recurrence `rec`,
+  model.ts `playedIn` for the engine and drawing), Snap to Key in the roll
+  (Cmd places off the scale, drums skip it), Clip Aliases (clip key `alias`:
+  editNotes and setMidiLoop write every linked clip, same note ids; a copy
+  stays linked; `togeda alias`), Spread tool (velocity or chance: width,
+  shift, scatter).
+  Torture tests (Leo 2026-11-28, "write some torture tests and run them
+  headless"): `web/scripts/midi-torture-test.mjs` (local-tests, about 40 s;
+  `--quick`, `--seed`, `--rounds`). What it found and what follows from it:
+  an alias group plays its lead's notes (smallest clip id) and every edit
+  goes through the lead, so two people's edits can't leave copies apart;
+  notes are at most 1,024 bars long; Split skips a cut that rounds to a
+  clip's edge; `togeda` writes take a lock file and merge what another run
+  saved meanwhile. Loro's WebAssembly runs out of memory at about 10 million
+  operations in a project's history (~400 bytes each, 4 GB): not fixed, the
+  test keeps under it. Render torture (Leo 2026-11-28, "what about headless
+  render torture"): `web/scripts/render-torture-test.mjs` (local-tests,
+  about 20 s) bounces extreme projects through togeda-render and reads each
+  WAV back (finite, length, sound and silence, same file twice, operators
+  heard, ranges, stems). For it agents got notes' `repeats`/`curve`/`plays`
+  and `togeda midi --loop`. Plug-in torture (Leo 2026-11-28, "heavy on
+  plugins"): `web/scripts/plugin-torture-test.mjs` (local-tests, about 2.5
+  min, Mac): Apple AUs and free ones through the headless host. It found a
+  print failing "out of order" when a plug-in's latency grows mid-print
+  (AUPitch): prints (headless and the page's Export, bridge/client.ts) now
+  feed silence until every frame is back and take realigned positions again.
+  Headless prints run without real-time priority (Leo 2026-11-28, "yes"):
+  the CLI starts the plug-in host with `DAW_BRIDGE_RT=background` (no audio
+  workgroup, user-initiated QoS; helpers inherit it), so agents' renders give
+  way to what's playing; it was also faster (132 plug-ins 18.9 → 15.0 s).
+  Speed recs 1-5 (Leo 2026-11-28, "do recs" on Fable's audit): in a plug-in
+  helper AUs load in process (AuHost, out of process only as a fallback;
+  the app's own process keeps out of process first); chains of one routing
+  level print side by side (8 at a time, 192 plug-ins; togeda-render
+  `--order` gives `levels`, `--print-inputs` makes a level's inputs, each
+  loading only the prints that feed it); the loudness meter is vectorized
+  and on its own thread; renderNotes skips notes that already ended
+  (`Snapshot::noteEndMax`). Same files to the bit; 132 plug-ins 15 s → 1.2 s.
+  The host's per-track cap went 16 → 64 (kMaxSlots dropped the 17th plug-in
+  and on silently); the CLI fails a chain the host took only part of.
+  Options 6 and 7 ("try"): the prints talk to the host over plain WebSocket
+  on loopback with a zero mask (web/scripts/headless/printChain.mjs) and wait
+  for its "listening" line instead of polling: 132 plug-ins 1.31 → 1.2 s, a
+  2-minute one 8.15 → 7.2 s. Worker threads with a connection each were
+  slower (7.2 → 9.7 s) and were left out.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
@@ -758,6 +810,10 @@ raise only if Leo reports zoom blur or lag), Sequence Clips, Align Starts to
 Insert Line, showing a knob's automation lane when it moves, pushing later
 automation points, fade-anchored trims, and Pro Tools' Scrub, audition with
 pre-roll, zoom presets and named track heights (left out as rudimentary),
+likes on comments (Leo 2026-11-28, "remove likes feature": gone from the
+panel, review pages and the .csv; the api's like route too, the db column and
+the review reply's `likes` fields stay for pages from before; claimComments
+still rewrites old offline `reactions` keys so the relay takes them),
 new comments in Togeda Bridge (banners, an inbox that works with the browser
 closed, reply from a banner; Leo 2026-10-29 "no"),
 and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,

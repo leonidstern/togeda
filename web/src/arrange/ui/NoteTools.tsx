@@ -8,8 +8,8 @@ import { useState } from "react";
 import { ToggleButton } from "react-aria-components";
 import { cx, Push, Seg, segItemSm, segOn, Select } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
-import { PPQ, type Clip } from "../model";
-import { ROOTS, SCALES, TOOLS, UTILITIES, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
+import { PPQ, type Clip, type Note, type NoteOps } from "../model";
+import { PLAYS, playsOf, ROOTS, SCALES, TOOLS, UTILITIES, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
 import { useApp } from "./ctx";
 
 const GRIDS = [
@@ -17,6 +17,7 @@ const GRIDS = [
   { id: String(Math.round(PPQ / 3)), label: "1/8T" }, { id: String(Math.round(PPQ / 6)), label: "1/16T" },
 ];
 const SHORT = [{ id: String(PPQ / 16), label: "1/64" }, { id: String(PPQ / 8), label: "1/32" }, { id: String(PPQ / 4), label: "1/16" }];
+/** Occurrence and recurrence as one pick (pick 64): which passes of the clip's loop a note plays on. */
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
 const pct = "w-[52px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40";
@@ -56,6 +57,13 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
     bump();
   };
   const fold = st.rollFold;
+  /** One value for every selected note, or "mixed". */
+  const common = <T,>(f: (n: Note) => T) => { const vs = [...new Set(picked.map((n) => String(f(n))))]; return vs.length === 1 ? vs[0] : "mixed"; };
+  const setOps = (name: string, f: (o: NoteOps) => NoteOps) => {
+    if (!edit || !picked.length) return;
+    undo.step(name, () => { model.editNotes(c.id, { put: picked.map((n) => { const op = f({ ...(n.op ?? {}) }); for (const k of Object.keys(op) as (keyof NoteOps)[]) if (op[k] === undefined) delete op[k]; return { ...n, op: Object.keys(op).length ? op : undefined }; }) }); });
+    bump();
+  };
   return (
     <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto [&>*]:shrink-0">
       {part === "notes" && <>
@@ -132,6 +140,17 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
           <span className={rowLabel}>Before</span>
           <Select id="tool-before" label="How far before" small className="w-fit" value={String(set.amount)} options={SHORT} onChange={(v) => put("amount", Number(v))} />
         </>}
+        {tool === "spread" && <>
+          <span className={rowLabel}>Of</span>
+          <Select id="tool-of" label="Which value to spread" small className="w-fit" value={set.of!} onChange={(v) => put("of", v)}
+            options={[{ id: "velocity", label: "Velocity" }, { id: "chance", label: "Chance" }]} />
+          <span className={rowLabel}>Width</span>
+          <span className="flex items-center gap-1.5"><Num id="tool-width" label="Width: 100 as they are, below squeezes them together, above spreads them out" value={set.width!} min={0} max={400} onSet={(v) => put("width", v)} /> %</span>
+          <span className={rowLabel}>Shift</span>
+          <Num id="tool-shift" label={set.of === "chance" ? "Shift every chance, %" : "Shift every velocity"} value={set.shift!} min={-127} max={127} onSet={(v) => put("shift", v)} />
+          <span className={rowLabel}>Scatter</span>
+          <Num id="tool-scatter" label="Scatter: each note moves up to this far at random" value={set.scatter!} min={0} max={100} onSet={(v) => put("scatter", v)} />
+        </>}
         {tool === "velocity" && <>
           <span className={rowLabel}>From</span>
           <Num id="tool-from" label="Velocity at the first note" value={set.from!} min={1} max={127} onSet={(v) => put("from", v)} />
@@ -145,6 +164,22 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       {tool === "connect" && <span className="text-text2 text-xs leading-[1.35]">Each note lasts until the next one starts.</span>}
       </>}
       {part === "notes" && <>
+      {/* 63, 64: Bitwig's Operators on the selected notes: repeats, and which loop passes they play on. */}
+      {picked.length > 0 && <div className={grid}>
+        <span className={rowLabel}>Repeats</span>
+        <span className="flex items-center gap-1">
+          <Select id="op-repeats" label="Repeats inside each note" small className="w-fit" value={String(common((n) => n.op?.rp ?? 1))}
+            options={[{ id: "1", label: "Off" }, ...[2, 3, 4, 6, 8, 12, 16].map((k) => ({ id: String(k), label: `${k}×` })), { id: "mixed", label: "Mixed", disabled: true }]}
+            onChange={(v) => setOps("Repeats", (o) => ({ ...o, rp: Number(v) > 1 ? Number(v) : undefined }))} />
+          <Select id="op-curve" label="Repeats speed up or slow down" small className="w-fit" value={String(common((n) => n.op?.rc ?? 0))}
+            options={[{ id: "-0.6", label: "Slower" }, { id: "0", label: "Even" }, { id: "0.6", label: "Faster" }, { id: "mixed", label: "Mixed", disabled: true }]}
+            onChange={(v) => setOps("Repeat Curve", (o) => ({ ...o, rc: Number(v) || undefined }))} />
+        </span>
+        <span className={rowLabel}>Plays</span>
+        <Select id="op-plays" label="Which loop passes the notes play on" small className="w-fit" value={common((n) => playsOf(n.op))}
+          options={[...PLAYS.map((x) => ({ id: x.id, label: x.label })), { id: "mixed", label: "Mixed", disabled: true }]}
+          onChange={(v) => setOps("Plays On", (o) => { const x = PLAYS.find((p) => p.id === v)!; return { ...o, oc: x.oc, rec: x.rec }; })} />
+      </div>}
       {/* 41: Pitch and Time, one click each, on the same notes. */}
       <div className="flex flex-wrap gap-1 mt-1" role="group" aria-label="Pitch and Time">
         {UTILITIES.map((u) => (

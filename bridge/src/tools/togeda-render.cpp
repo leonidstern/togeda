@@ -38,6 +38,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -1412,6 +1415,8 @@ int main(int argc, char** argv) {
     // and the prints (t<i>.f32, main.f32: planar left then right, from --prints-at) the export plays.
     int printTrack = -2;
     std::string printOut, printsDir;
+    std::vector<int> printMany;  // --print-inputs <i,j,...> <dir>: each track's input to <dir>/in<i>.f32, side by side (speed rec 2)
+    std::string printManyDir;
     long long printsAt = 0;
     struct Section {
         long long start, end;
@@ -1426,6 +1431,11 @@ int main(int argc, char** argv) {
         else if (a == "--analyze") analyze = true;
         else if (a == "--order") order = true;
         else if (a == "--print-input" && i + 2 < argc) printTrack = std::atoi(argv[++i]), printOut = argv[++i];
+        else if (a == "--print-inputs" && i + 2 < argc) {
+            std::istringstream in(argv[++i]);
+            for (std::string n; std::getline(in, n, ',');) printMany.push_back(std::atoi(n.c_str()));
+            printManyDir = argv[++i];
+        }
         else if (a == "--prints" && i + 1 < argc) printsDir = argv[++i];
         else if (a == "--prints-at" && i + 1 < argc) printsAt = std::atoll(argv[++i]);
         else if (a == "--section" && i + 1 < argc) {
@@ -1537,8 +1547,19 @@ int main(int argc, char** argv) {
             return true;
         };
         prints.tracks.assign(raw.tracks.size(), nullptr);
+        // A chain's input plays only the prints of tracks that feed it (none for a plain track): loading every
+        // earlier print for each chain took 59 ms an input, 5 ms this way (speed rec 3, 2026-11-28).
+        const bool lazy = printTrack >= 0 || !printMany.empty();
+        daw::Snapshot need;
+        if (lazy) need = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
+        const auto needed = [&](size_t t) {
+            if (!lazy) return true;
+            if (printTrack >= 0 && need.feeds(int(t), printTrack)) return true;
+            for (int m : printMany) if (m < 0 || need.feeds(int(t), m)) return true;
+            return false;
+        };
         for (size_t t = 0; t < raw.tracks.size(); ++t)
-            if (load(fs::path(printsDir) / ("t" + std::to_string(t) + ".f32"), printBufs[t])) prints.tracks[t] = printBufs[t].data(), havePrints = true;
+            if (needed(t) && load(fs::path(printsDir) / ("t" + std::to_string(t) + ".f32"), printBufs[t])) prints.tracks[t] = printBufs[t].data(), havePrints = true;
         if (load(fs::path(printsDir) / "main.f32", mainBuf)) prints.master = mainBuf.data(), havePrints = true;
         prints.at = printsAt;
         prints.frames = int(std::max(0LL, pf));
@@ -1557,6 +1578,53 @@ int main(int argc, char** argv) {
         daw::LoudnessMeter meter(kRate);
         daw::EncodeStats stats;
         std::vector<float> l(8192), r(8192);
+        if (ch == 2) {
+            // The loudness meter on its own thread, fed the same blocks in the same order (speed rec 4).
+            struct Blk { std::vector<float> l, r; int n = 0; };
+            std::mutex mu;
+            std::condition_variable cv;
+            std::deque<Blk> q, spare;
+            bool done = false;
+            std::thread mt([&] {
+                for (;;) {
+                    Blk b;
+                    {
+                        std::unique_lock<std::mutex> lock(mu);
+                        cv.wait(lock, [&] { return done || !q.empty(); });
+                        if (q.empty()) return;
+                        b = std::move(q.front());
+                        q.pop_front();
+                    }
+                    meter.add(b.l.data(), b.r.data(), b.n);
+                    {
+                        std::lock_guard<std::mutex> lock(mu);
+                        spare.push_back(std::move(b));
+                    }
+                    cv.notify_all();
+                }
+            });
+            for (int n; (n = ex.render(l.data(), r.data(), 8192, pp)) > 0;) {
+                Blk b;
+                {
+                    std::unique_lock<std::mutex> lock(mu);
+                    cv.wait(lock, [&] { return q.size() < 32; });
+                    if (!spare.empty()) b = std::move(spare.front()), spare.pop_front();
+                }
+                b.l.assign(l.begin(), l.begin() + n), b.r.assign(r.begin(), r.begin() + n), b.n = n;
+                {
+                    std::lock_guard<std::mutex> lock(mu);
+                    q.push_back(std::move(b));
+                }
+                cv.notify_all();
+                at += daw::encode(l.data(), r.data(), ch, n, daw::SampleFormat::Int24, 1.0f, wav.data() + at, stats);
+            }
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                done = true;
+            }
+            cv.notify_all();
+            mt.join();
+        } else
         for (int n; (n = ex.render(l.data(), r.data(), 8192, pp)) > 0;) {
             if (ch == 2) meter.add(l.data(), r.data(), n);
             at += daw::encode(l.data(), r.data(), ch, n, daw::SampleFormat::Int24, 1.0f, wav.data() + at, stats);
@@ -1587,8 +1655,41 @@ int main(int argc, char** argv) {
         const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
         std::string o;
         for (int i : view.order) o += (o.empty() ? "" : ",") + std::to_string(i);
-        std::printf("{\"order\":[%s],\"tracks\":%zu}\n", o.c_str(), raw.tracks.size());
+        // Each track's level (0: no other track feeds it; else 1 + its deepest feeder's): a level's chains print side by side.
+        std::vector<int> level(raw.tracks.size(), 0);
+        for (int i : view.order)
+            for (int u = 0; u < int(raw.tracks.size()); ++u)
+                if (view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
+        std::string lv;
+        for (int x : level) lv += (lv.empty() ? "" : ",") + std::to_string(x);
+        std::printf("{\"order\":[%s],\"levels\":[%s],\"tracks\":%zu}\n", o.c_str(), lv.c_str(), raw.tracks.size());
         return 0;
+    }
+    if (!printMany.empty()) {
+        const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
+        std::atomic<size_t> next{0};
+        std::atomic<int> bad{0};
+        const unsigned n = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(), unsigned(printMany.size())));
+        std::vector<std::thread> pool;
+        for (unsigned w = 0; w < n; ++w)
+            pool.emplace_back([&] {
+                daw::RouteBuffers rb;
+                std::vector<float> l(static_cast<size_t>(frames)), r(static_cast<size_t>(frames));
+                for (size_t i; (i = next++) < printMany.size();) {
+                    const int track = printMany[i];
+                    for (long long at = 0; at < frames; at += 4096) {
+                        const int m = int(std::min<long long>(4096, frames - at));
+                        daw::printInput(view, track, from + at, l.data() + at, r.data() + at, m, pp, rb);
+                    }
+                    std::ofstream f(fs::path(printManyDir) / ("in" + std::to_string(track) + ".f32"), std::ios::binary);
+                    f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
+                    f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+                    if (!f) ++bad;
+                }
+            });
+        for (auto& t : pool) t.join();
+        std::printf("{\"inputs\":%zu,\"frames\":%lld}\n", printMany.size(), frames);
+        return bad ? 1 : 0;
     }
     if (printTrack >= -1) {
         // What a chain gets (daw::printInput, the page's daw_export_input), from `from` for `frames`, planar into a file.

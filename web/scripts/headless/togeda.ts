@@ -12,18 +12,19 @@ import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, type FxSlot, type Track } from "../../src/arrange/model";
+import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxSlot, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
 import { ringOut } from "../../src/arrange/ringout";
-import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests/ws.mjs";
+import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
+import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
-import { addComment, listComments, progressOn, replyTakes, replyTo } from "./comments";
+import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
 import { LIBRARY_READERS, type LibEntry } from "./libraries";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
@@ -55,8 +56,8 @@ function keyShift(from: Scale, to: Scale): number {
 
 // ---------- Projects on disk ----------
 
-// readOnly: the run only read (nothing to save); commentsChanged: comments.ts wrote the comments doc.
-type Open = { readOnly?: boolean; commentsChanged?: boolean; file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
+// readOnly: the run only read (nothing to save); commentsChanged: comments.ts wrote the comments doc; read: the file as this run read it (save merges what changed since).
+type Open = { readOnly?: boolean; commentsChanged?: boolean; read?: { mtime: number; size: number }; file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
 
 /** The .togeda of a project: the file itself, or the one in a project folder. */
 function songFileOf(path: string): string {
@@ -81,7 +82,24 @@ async function open(path: string): Promise<Open> {
   let dir = dirname(file);
   if (basename(dir) === "Agents" && basename(dirname(dir)) === "Backups") dir = dirname(dirname(dir));
   else if (basename(dir) === "Backups") dir = dirname(dir);
-  return { file, dir, parts, doc, model, project: parts.project ?? randomUUID(), name };
+  return { file, dir, parts, doc, model, project: parts.project ?? randomUUID(), name, read: stamp(file) };
+}
+
+/**
+ * One writer at a time (torture test, 2026-11-28: 16 agents writing one project at once kept 2 of 16 notes): a lock
+ * file next to the project, made with O_EXCL; one older than 60 s is a crashed run's and is taken over.
+ */
+async function withLock<T>(file: string, f: () => Promise<T>): Promise<T> {
+  const lock = `${file}.lock`, until = Date.now() + 30_000;
+  for (;;) {
+    try { closeSync(openSync(lock, "wx")); break; } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      if (Date.now() > until) throw new Error(`${basename(file)} is being written by another run (${basename(lock)}); try again`);
+      await new Promise((r) => setTimeout(r, 15 + Math.random() * 30));
+    }
+  }
+  try { return await f(); } finally { rmSync(lock, { force: true }); }
 }
 
 /** A folder's .togeda files, newest first. */
@@ -89,7 +107,19 @@ const backupsIn = (dir: string) => readdirSync(dir).filter((n) => n.endsWith(".t
 const keepNewest = (dir: string, n: number) => { for (const x of backupsIn(dir).slice(n)) rmSync(join(dir, x.n)); };
 
 /** Writes the project back: a backup of what was there first (Backups/, the newest 10), then the new file in one move. */
-async function save(o: Open) {
+async function save(o: Open) { await withLock(o.file, () => saveLocked(o)); }
+async function saveLocked(o: Open) {
+  // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT),
+  // so neither run's edits are lost.
+  if (existsSync(o.file) && o.read && (() => { const now = stamp(o.file); return now.mtime !== o.read.mtime || now.size !== o.read.size; })()) {
+    const disk = await readSongFile(new Uint8Array(readFileSync(o.file)));
+    o.doc.import(disk.song);
+    if (disk.comments && o.parts.comments && disk.comments !== o.parts.comments) {
+      const c = new LoroDoc(); c.import(o.parts.comments); c.import(disk.comments);
+      o.parts = { ...o.parts, comments: c.export({ mode: "snapshot" }) };
+    } else if (disk.comments && !o.parts.comments) o.parts = { ...o.parts, comments: disk.comments };
+    for (const [k, v] of disk.plugins) if (!o.parts.plugins.has(k)) o.parts.plugins.set(k, v);
+  }
   // Before each agent run, the file as it was (Backups/Agents, the newest 20; Leo 2026-11-28 "backups with
   // agent edits too"). Backups/ itself stays the app's: at most one every 5 minutes, the newest 10.
   if (existsSync(o.file)) {
@@ -106,9 +136,10 @@ async function save(o: Open) {
     }
   }
   const blob = songFileBlob({ project: o.project, name: o.name, song: o.doc.export({ mode: "snapshot" }), comments: o.parts.comments, plugins: o.parts.plugins });
-  const tmp = `${o.file}.part`;
+  const tmp = `${o.file}.${process.pid}.part`;
   writeFileSync(tmp, new Uint8Array(await blob.arrayBuffer()));
   renameSync(tmp, o.file);
+  o.read = stamp(o.file);
 }
 
 /** The empty project, as the relay and the window make one (localProjects.ts startSong). */
@@ -616,7 +647,6 @@ async function level(o: Open, b: { target: number; only?: string[] }) {
 // ---------- Plug-ins printed directly (rec 7: no app) ----------
 
 const PREROLL = 2 * RATE; // as the page's prints.ts: reverbs and compressors already going
-const RENDER_BLOCK = 4096;
 
 /** The headless plug-in host (bridge daw-bridge-headless), built beside togeda-render. */
 const hostBin = (): string | null => process.env.TOGEDA_PLUGIN_HOST ?? builtTool("daw-bridge-headless") ?? null;
@@ -638,21 +668,25 @@ async function openHost(dbg: (w: string) => void = () => {}) {
   // A port nobody has (the system picks it), so two hosts one after the other never meet on one.
   const port = await new Promise<number>((ok, no) => { const sv = createServer(); sv.on("error", no); sv.listen(0, "127.0.0.1", () => { const p = (sv.address() as { port: number }).port; sv.close(() => ok(p)); }); });
   const code = "735193", origin = "http://togeda-agent";
-  const host = spawn(bin, [], { env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(port), DAW_BRIDGE_CODE: code, DAW_BRIDGE_ORIGINS: origin,
+  // Offline: no real-time priority, low priority instead (Leo 2026-11-28), so an agent's print never takes the
+  // real-time cores from what's playing on this computer (TOGEDA_PRINT_RT=1 gives it back, for timing tests).
+  const host = spawn(bin, [], { env: { ...process.env, DAW_BRIDGE_RT: process.env.TOGEDA_PRINT_RT === "1" ? "1" : "background", DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(port), DAW_BRIDGE_CODE: code, DAW_BRIDGE_ORIGINS: origin,
     DAW_BRIDGE_FORMATS: process.env.TOGEDA_PLUGIN_FORMATS ?? (process.platform === "darwin" ? "au,vst3,clap,test" : "vst3,clap,test") }, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
-  host.stdout.on("data", (d) => { log += d; });
-  host.stderr.on("data", (d) => { log += d; });
+  // Ready the moment it says so (speed option 7: polling every 50 ms waited ~50 ms a bounce for a host up in 7).
+  let ready: () => void = () => {};
+  const up = new Promise<void>((r) => { ready = r; });
+  const hear = (d: Buffer) => { log += d; if (log.includes("listening")) ready(); };
+  host.stdout.on("data", hear);
+  host.stderr.on("data", hear);
+  host.once("exit", () => ready());
   try {
-    for (let i = 0; i < 200 && !log.includes("listening"); i++) { if (host.exitCode !== null) break; await new Promise((r) => setTimeout(r, 50)); }
+    await Promise.race([up, new Promise((r) => setTimeout(r, 10_000))]);
     if (!log.includes("listening")) throw new Error(`the plug-in host didn't start: ${log.slice(-300)}`);
     dbg("host listening");
-    const ws = await bridgeConnect({ port, data, origin });
-    if (!ws.send) throw new Error(`the plug-in host refused: ${ws.status}`);
-    await ws.msg("hello");
-    ws.send({ t: "pair", code, name: "togeda" });
-    const paired = await ws.msg("paired", 15000);
-    if (paired.code) throw new Error(`the plug-in host didn't pair: ${paired.code}`);
+    // Plain WebSocket on loopback, no TLS, and a zero mask (speed option 6): the audio is all local.
+    const hostInfo = { port, data, origin, code };
+    const ws = await pairedHost(bridgeConnect, hostInfo);
     dbg("paired");
     // Closing waits for the host to end (its port and plug-in helpers free for the next one).
     const close = () => new Promise<void>((done) => {
@@ -721,55 +755,49 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   const dir = join(o.dir, "Bounced Files", ".render", "prints");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  const order: number[] = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()).order;
+  const { order, levels } = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()) as { order: number[]; levels?: number[] };
   const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
   if (main && mainT && plays(mainT)) jobs.push([-1, mainT]);
 
   const { ws, close } = await openHost(dbg);
   try {
-    for (const [n, [index, t]] of jobs.entries()) {
-      // The chain as the page sends it for a render (bridge render chains: every block processed).
-      const id = `render:${n}:${t.id}`;
+    const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
+    const jobOf = (n: number, index: number, t: Track) => {
       const auto = fxAutomation(m, t.id);
+      // The chain as the page sends it for a render (bridge render chains: every block processed).
       const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
-      ws.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, rate: 48000, slots });
-      let chain;
-      for (;;) {
-        chain = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
-        if (chain.t === "error") throw new Error(`${t.name}'s plug-ins: ${chain.message ?? chain.code}`);
-        const bad = chain.slots?.find((x: { status: string }) => x.status !== "ok" && x.status !== "loading");
-        if (bad) throw new Error(`${t.name}: ${slots.find((x) => x.key === bad.key)?.plugin ?? bad.key} didn't load (${bad.status}${bad.error ? `: ${bad.error}` : ""})`);
-        dbg(`chain ${t.name}: ${JSON.stringify(chain.slots?.map((x: { status: string }) => x.status))}`);
-        if (chain.slots?.every((x: { status: string }) => x.status === "ok")) break;
-      }
-      // Its input, with the prints made so far.
-      const input = join(dir, "input.f32");
-      execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(frames), "-", "--from", String(at), "--print-input", String(index), input,
-        "--prints", dir, "--prints-at", String(at)]);
-      const buf = readFileSync(input), inL = new Float32Array(buf.buffer, buf.byteOffset, frames), inR = new Float32Array(buf.buffer, buf.byteOffset + frames * 4, frames);
-      const out = new Float32Array(frames * 2), latency = chain.latency ?? 0, end = frames + latency;
-      const zero = new Float32Array(RENDER_BLOCK);
-      const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
-      let sent = 0, got = 0;
-      while (got < frames) {
-        while (sent < end && sent - got < 8 * RENDER_BLOCK) {
-          const k = Math.min(RENDER_BLOCK, end - sent), have = Math.max(0, Math.min(k, frames - sent));
-          const l = new Float32Array(k), r = new Float32Array(k);
-          if (have > 0) { l.set(inL.subarray(sent, sent + have)); r.set(inR.subarray(sent, sent + have)); } else { l.set(zero.subarray(0, k)); r.set(zero.subarray(0, k)); }
-          const b = block({ stream: chain.stream, epoch: 1, pos: sent, left: l, right: r, timeline: at + sent, bpm });
-          b.writeInt32LE(sigNum, 20); b.writeInt32LE(sigDen, 24);
-          ws.send(b, true);
-          sent += k;
-        }
-        const r = parseOut(await ws.next((x: Buffer) => x.readUInt16LE(2) === chain.stream, true, 30_000));
-        if (r.pos !== got) throw new Error(`${t.name}: the plug-in host sent audio out of order`);
-        const keep = Math.max(0, Math.min(r.frames, frames - r.pos));
-        out.set(r.left.subarray(0, keep), r.pos); out.set(r.right.subarray(0, keep), frames + r.pos);
-        got = r.pos + r.frames;
-      }
-      dbg(`printed ${t.name}`);
-      ws.send({ t: "unchain", track: id });
-      writeFileSync(join(dir, index < 0 ? "main.f32" : `t${index}.f32`), Buffer.from(out.buffer));
+      return { id: `render:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+        input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`), frames, at, bpm, sigNum, sigDen };
+    };
+    // Speed rec 2 (2026-11-28): chains that don't feed each other (one level of the routing) print side by side,
+    // up to 8 at a time and 192 plug-ins in all; their inputs come from one togeda-render call a level
+    // (--print-inputs). 132 plug-ins on 32 tracks: 15 s → about 1 s with rec 1.
+    const levelOf = (index: number) => (index < 0 ? Infinity : levels?.[index] ?? 0);
+    let n = 0;
+    for (const lv of [...new Set(jobs.map(([i]) => levelOf(i)))].sort((x, y) => x - y)) {
+      const group = jobs.filter(([i]) => levelOf(i) === lv);
+      const base = [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(frames), "-", "--from", String(at), "--prints", dir, "--prints-at", String(at)];
+      if (group[0][0] < 0) execFileSync(render, [...base, "--print-input", "-1", join(dir, "input.f32")]);
+      else execFileSync(render, [...base, "--print-inputs", group.map(([i]) => i).join(","), dir]);
+      // Side by side on this connection, within the budget: a chain waits while the ones printing hold too
+      // many plug-ins (the host takes 256 a connection). Workers with a connection each were tried (option 6):
+      // slower here, 7.2 → 9.7 s on 32 chains, so not used.
+      const list = group.map(([index, t]) => jobOf(n++, index, t)), queue = [...list];
+      const MAX_CHAINS = 8, MAX_PLUGINS = 192;
+      await new Promise<void>((done, fail) => {
+        let running = 0, busy = 0, failed = false;
+        const pump = () => {
+          if (failed) return;
+          if (!queue.length && !running) return done();
+          while (queue.length && running < MAX_CHAINS && (running === 0 || busy + queue[0].slots.length <= MAX_PLUGINS)) {
+            const j = queue.shift()!, size = Math.max(1, j.slots.length);
+            running++; busy += size;
+            printChain(ws, j).then(() => { running--; busy -= size; pump(); }, (e) => { failed = true; fail(e); });
+          }
+        };
+        pump();
+      });
+      dbg(`printed level ${lv}: ${list.length} chains`);
     }
     rmSync(join(dir, "input.f32"), { force: true });
   } finally {
@@ -1512,7 +1540,7 @@ function info(o: Open): string {
   const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}${sc ? `  ${scaleName(sc)}` : ""}  ends ${d.end}  ${o.file}`];
   if (d.sections.length) lines.push(`sections: ${d.sections.map((s) => `${s.at} ${s.name}`).join(" · ")}`);
   d.tracks.forEach((t, i) => {
-    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
+    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}${o.model.track(t.id)?.role ? ` ${o.model.track(t.id)!.role}` : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
     for (const c of t.clips) lines.push(`    ${c.at}-${c.to}  ${c.name}  ${c.notes !== undefined ? `${c.notes} notes` : `${c.seconds}s`}${c.gainDb ? `  ${c.gainDb} dB` : ""}${c.muted ? "  muted" : ""}  #${c.id}`);
   });
   for (const r of d.returns) lines.push(`return ${r.name}  ${r.volumeDb.toFixed(1)} dB`);
@@ -1637,15 +1665,26 @@ export const OPS: Record<string, Op> = {
     },
   },
   "midi-track": {
-    usage: "midi-track <project> <name> [--after <track>]", write: true, help: "a new MIDI track (notes play a test tone for now)",
-    run: (o, a) => { const id = midiTrack(o.model, a.pos.join(" ") || "MIDI", { after: a.flags.after ? track(o, String(a.flags.after)).id : null, by: by(a) }); return `MIDI track ${o.model.track(id)?.name}  ${id}`; },
+    usage: "midi-track <project> <name> [--after <track>] [--role drums|bass|chords|lead|pad|none]", write: true, help: "a new MIDI track (notes play a test tone for now); its role from --role, else from its name",
+    run: (o, a) => {
+      const role = a.flags.role === "none" ? null : a.flags.role ? String(a.flags.role) as TrackRole : undefined;
+      const id = midiTrack(o.model, a.pos.join(" ") || "MIDI", { after: a.flags.after ? track(o, String(a.flags.after)).id : null, by: by(a), role });
+      const t = o.model.track(id);
+      return `MIDI track ${t?.name}${t?.role ? ` (${t.role})` : ""}  ${id}`;
+    },
   },
   midi: {
-    usage: "midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n]", write: true,
-    help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start)",
+    usage: "midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n] [--loop beats]", write: true,
+    help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start); --loop repeats its first beats to its end",
     run: (o, a) => {
       const t = track(o, a.pos.join(" "));
       const id = midiClip(o.model, t.id, tick(o, String(a.flags.at ?? "1")), a.flags.bars ? num(a.flags.bars, "bars") : 1, notesArg(a), { name: a.flags.name ? String(a.flags.name) : undefined, by: by(a) });
+      if (a.flags.loop !== undefined) {
+        const beats = num(a.flags.loop, "loop");
+        if (!(beats > 0)) throw new Error("--loop: beats, more than 0");
+        const c = o.model.clipById(id)!;
+        o.model.setMidiLoop(id, [c.span.o / o.model.midiFramesPerTick(), Math.round(beats * 960)], false);
+      }
       return `MIDI clip on ${t.name} at ${bar(o, o.model.clipById(id)!.span.s)}, ${o.model.clipById(id)!.notes!.length} notes  #${id}`;
     },
   },
@@ -1664,7 +1703,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity> [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity|spread> [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -1675,6 +1714,8 @@ export const OPS: Record<string, Op> = {
         ...(f.kind ? { kind: String(f.kind) as never } : {}),
         ...(f.groove ? { groove: (() => { const g = o.model.grooves().find((x) => x.name === String(f.groove)); if (!g) throw new Error(`no groove "${f.groove}": ${o.model.grooves().map((x) => x.name).join(", ") || "none yet (togeda music <file> --groove-to <project>)"}`); return g; })() } : {}),
         ...(f.feel !== undefined ? { feel: num(f.feel, "feel") } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
+        ...(f.of ? { of: (String(f.of) === "chance" ? "chance" : "velocity") as "chance" | "velocity" } : {}), ...(f.width !== undefined ? { width: num(f.width, "width") } : {}),
+        ...(f.shift !== undefined ? { shift: num(f.shift, "shift") } : {}), ...(f.scatter !== undefined ? { scatter: num(f.scatter, "scatter") } : {}),
       };
       const n = transformNotes(o.model, clip(o, (ref ?? "").replace(/^#/, "")).id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
       return `${tool}: ${n} notes written`;
@@ -1693,6 +1734,63 @@ export const OPS: Record<string, Op> = {
   grid: {
     usage: "grid <project> <5-8> [--tracks Bass,Keys] [--step 1/16]", help: "MIDI tracks' notes in some bars as a step grid (X loud, x, o soft, - holds), to read like a drum machine",
     run: (o, a) => gridText(o.model, a.pos[0] ?? "1-4", { tracks: a.flags.tracks ? String(a.flags.tracks).split(",").map((x) => track(o, x.trim()).id) : undefined, step: a.flags.step ? gridOf(String(a.flags.step)) : undefined }),
+  },
+  "match-groove": {
+    usage: "match-groove <project> <reference audio> [--at <bar>]", help: "the project's drums and bass against the groove and bassline `music` hears in a reference (% alike, the bars most different)",
+    run: (o, a) => {
+      const file = resolve(String(a.pos[0] ?? "").replace(/^~(?=\/|$)/, homedir()));
+      if (!existsSync(file)) throw new Error("usage: togeda match-groove <project> <reference audio> [--at <bar>]");
+      const r = JSON.parse(execFileSync(renderBin(), ["music", file], { encoding: "utf8", maxBuffer: 64 << 20 }).trim());
+      const m = matchReference(o.model, r, a.flags.at ? num(a.flags.at, "at") : 1);
+      if (a.flags.json) return m;
+      const pc = (v: number | null) => (v === null ? "—" : `${v}%`);
+      return [`drums against ${basename(file)}: kick ${pc(m.drums.kick)}, snare ${pc(m.drums.snare)}, hats ${pc(m.drums.hats)}`, `bass: ${pc(m.bass)} on the same notes`,
+        ...(m.bars.length ? [`most different bars: ${m.bars.map((b) => `${b.bar} (${b.score}%)`).join(", ")}`] : [])].join("\n");
+    },
+  },
+  check: {
+    usage: "check <project> [--rules <text>]", help: "the brief's rules checked against the MIDI: in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat",
+    run: (o, a) => {
+      const r = checkBrief(o.model, a.flags.rules ? String(a.flags.rules) : o.model.notes());
+      if (a.flags.json) return r;
+      if (!r.rules.length) return "no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat)";
+      return [`rules: ${r.rules.join(" · ")}`, r.broken.length ? `broken (${r.broken.length}):` : "all kept", ...r.broken.slice(0, 40).map((x) => `  ${x}`)].join("\n");
+    },
+  },
+  alternatives: {
+    usage: "alternatives <project> <#clip> [--bars 5-8 --label L --add json | --use <label>]", write: true,
+    help: "other versions of some bars kept on a MIDI clip: list (no flags), add one (doesn't play until used), or use one",
+    run: (o, a) => {
+      const c = clip(o, (a.pos[0] ?? "").replace(/^#/, ""));
+      if (a.flags.use) return useAltByLabel(o.model, c.id, String(a.flags.use), { by: by(a, o) });
+      if (a.flags.add || a.flags.file) return addAlt(o.model, c.id, String(a.flags.bars ?? "1"), String(a.flags.label ?? "Alternative"), notesArg(a, "add"), { by: by(a, o) });
+      o.readOnly = true;
+      return readAlts(o.model, c.id);
+    },
+  },
+  propose: {
+    usage: "propose <project> <on|off>", write: true, help: "on: agents' note changes arrive as takes on a comment for you to keep, instead of changing the song",
+    run: (o, a) => { const on = a.pos[0] === "on"; o.model.meta.set("agentsPropose", on); o.doc.commit(); return `agents ${on ? "propose (their note changes come as takes to keep)" : "edit directly"}`; },
+  },
+  role: {
+    usage: "role <project> <track> <drums|bass|chords|lead|pad|none>", write: true, help: "what a track's part does: drum names, the harmony check and agents read it",
+    run: (o, a) => {
+      const [ref, r] = a.pos, t = track(o, ref ?? "");
+      if (r !== "none" && !TRACK_ROLES.includes(r as TrackRole)) throw new Error(`role: ${TRACK_ROLES.join(", ")} or none`);
+      o.model.setTrackRole(t.id, r === "none" ? null : r as TrackRole);
+      return `${t.name}: ${r}`;
+    },
+  },
+  alias: {
+    usage: "alias <project> <#clip> <#clip>… | alias <project> <#clip> --unlink", write: true,
+    help: "links MIDI clips as aliases (Bitwig's): they take the first one's notes, and a note edit to one is an edit to all",
+    run: (o, a) => {
+      const ids = a.pos.map((r) => clip(o, r.replace(/^#/, "")).id);
+      if (a.flags.unlink) { o.model.unlinkAliases(ids); return `unlinked ${ids.length}`; }
+      if (ids.length < 2) throw new Error("alias: give two clips or more (or --unlink)");
+      o.model.linkAliases(ids);
+      return `linked ${ids.length}: ${ids.join(", ")}`;
+    },
   },
   "copy-bars": {
     usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|strum|… with its flags]", write: true,
@@ -1732,8 +1830,8 @@ export const OPS: Record<string, Op> = {
     },
   },
   comments: {
-    usage: "comments <project> [--all]", help: "open comments (--all: resolved too) with their place: track and bars",
-    run: (o, a) => listComments(o, !!a.flags.all),
+    usage: "comments <project> [--all] [--for <agent>]", help: "open comments (--all: resolved too) with their place: track and bars",
+    run: (o, a) => listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined),
   },
   comment: {
     usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, or the whole project; --suggest: a change you propose there, which the person can tap Do It on",
@@ -1911,8 +2009,9 @@ export const OPS: Record<string, Op> = {
       const rows: { t: number; l: number; msg: string; peer: string }[] = [];
       for (const [peer, list] of o.doc.getAllChanges()) for (const c of list) if (c.message || a.flags.all) rows.push({ t: c.timestamp, l: c.lamport, msg: c.message ?? "(edit)", peer: String(peer) });
       rows.sort((x, y) => y.t - x.t || y.l - x.l);
+      // One run's commits once (by peer); two runs of the same command, in the same second, both.
       const seen = new Set<string>();
-      return rows.filter((r) => { const k = `${r.t}|${r.msg}`; if (seen.has(k)) return false; seen.add(k); return true; })
+      return rows.filter((r) => { const k = `${r.peer}|${r.t}|${r.msg}`; if (seen.has(k)) return false; seen.add(k); return true; })
         .slice(0, 50).map((r) => `${r.t ? new Date(r.t * 1000).toISOString().replace("T", " ").slice(0, 19) : "(no time)          "}  ${r.msg}`).join("\n") || "no named edits";
     },
   },
@@ -2678,7 +2777,14 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
   o.readOnly = false; o.commentsChanged = false; // a kept project (serve) carries them from the last run
-  try { if (op.write) setIcon(o, agent, icon); r = await op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
+  // Agents propose (pick 62): note commands leave the song as it was and hand their change over as a take.
+  const proposing = op.write && !dry && o.model.meta.get("agentsPropose") === true && PROPOSE.has(cmd);
+  const snap = proposing ? notesNow(o.model) : null;
+  try {
+    if (op.write) setIcon(o, agent, icon);
+    r = await op.run(o, a);
+    if (snap) { const p = proposeInstead(o as never, snap, agent, o.what); if (p.length) r = `${typeof r === "string" ? `${r}\n` : ""}proposed instead (agents propose is on):\n${p.map((x) => `  ${x}`).join("\n")}`; }
+  } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
     if (dry) { kept.delete(o.file); return text(r, chg); }
@@ -2687,6 +2793,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   }
   return text(asJson && cmd === "info" ? data(o) : r, chg); // info's JSON is the project's data, as json gives it
 }
+
+/** The commands whose note changes become proposals when the project says agents propose (pick 62). */
+const PROPOSE = new Set(["notes", "bars", "transform", "copy-bars"]);
 
 /**
  * togeda watch (idea 8): what changes in a project as it happens, as lines (or

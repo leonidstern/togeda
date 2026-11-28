@@ -18,7 +18,7 @@ namespace bridge {
 
 constexpr int kDefaultPort = 47800;
 constexpr int kMaxFrames = 4096;       // per binary block
-constexpr int kMaxSlots = 16;          // plug-ins per track
+constexpr int kMaxSlots = 64;          // plug-ins per track (was 16, which dropped a 17th and later silently: torture test 2026-11-28)
 constexpr int kMaxInstances = 256;     // per browser connection (security critique 10): 64 tracks × 4
 constexpr size_t kMaxState = 4u << 20; // plug-in state blob, bytes
 constexpr size_t kMaxSavedParams = 512; // parameter names sent with a state blob

@@ -27,8 +27,12 @@ public:
     void begin(int frames);
     void end();
 
-    // False with DAW_BRIDGE_RT=0.
+    // False with DAW_BRIDGE_RT=0 or DAW_BRIDGE_RT=background.
     static bool enabled();
+    // DAW_BRIDGE_RT=background (Leo 2026-11-28): offline work only (agents' headless prints). No real-time
+    // workgroup: the chain and helper threads always give way to whatever is playing on this computer, but
+    // stay at user-initiated QoS (macOS), not utility, so they keep the performance cores and finish fast.
+    static bool background();
     // The work interval this thread runs in (an os_workgroup_t), or nullptr.
     void* workgroup() const { return workgroup_; }
 

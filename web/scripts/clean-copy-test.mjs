@@ -108,7 +108,7 @@ assert.equal(c1.get("orig"), undefined, "the sharer's own comment needs no note"
 assert.deepEqual(c1.get("anchor"), { t: ids.get(drums), s: 0 }, "on the copy's track");
 assert.deepEqual(c1.get("replies").get("r1").author, "me-id");
 assert.deepEqual(c1.get("replies").get("r1").orig, { id: "ben-id", name: "Ben" });
-assert.deepEqual(c1.get("reactions").keys(), ["👍|me-id"]);
+assert.equal(c1.get("reactions"), undefined, "old likes stay behind (likes were removed, 2026-11-28)");
 assert.equal(c2.get("author"), "me-id");
 assert.deepEqual(c2.get("orig"), { id: "ben-id", name: "Ben" }, "who wrote it is kept");
 assert.equal(c2.get("resolved").by, "me-id");

@@ -69,8 +69,6 @@ export type Reply = { id: string; author: string; at: number; body: string; ment
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
   editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null; orig?: Orig;
-  /** Comment or reply id to the people who liked it. */
-  likes: Record<string, string[]>;
   /** A reviewer's comment (or one on a reviewer's page): which review, by its number. */
   review?: { id: string; n: number; comment: string };
   /** An agent's edit shown as a thread (agentEdits.ts): Revert and Keep instead of replies. */
@@ -80,7 +78,6 @@ export type Thread = {
   suggest?: boolean;
 };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
-export const LIKE = "👍";
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: "network" | "local" };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
@@ -490,16 +487,6 @@ export async function mountCollab(h: CollabHooks) {
         h.toast("Copied a link to this comment.");
       } catch { h.toast("Couldn't copy the link. Your browser blocked the clipboard."); }
     },
-    /** 👍 on a comment (mid = the thread id) or a reply, or takes it back. */
-    like(tid: string, mid: string) {
-      const m = thread(tid);
-      if (!m || !c.canComment()) return;
-      // A mergeable map: two people's first likes on an older thread land in the same one.
-      const map = m.ensureMergeableMap("reactions");
-      const key = `${mid}|${c.myId()}`;
-      map.set(key, map.get(key) ? null : LIKE);
-      comments!.doc.commit();
-    },
     exportComments(kind: "midi" | "csv") {
       const list = c.visible();
       const name = (c.info?.name || "Project").replace(/[\\/:*?"<>|]+/g, " ").trim() || "Project";
@@ -528,7 +515,6 @@ export async function mountCollab(h: CollabHooks) {
       m.set("editedAt", null);
       m.set("deleted", null);
       m.setContainer("replies", new LoroMap());
-      m.ensureMergeableMap("reactions");
       comments.doc.commit();
       c.openThread = id;
       c.draft = null;
@@ -539,7 +525,7 @@ export async function mountCollab(h: CollabHooks) {
     /**
      * Save as New Project's Bring Their Comments: the other project's threads
      * on the copied tracks and clips (inside `range` when there is one), with
-     * their replies and 👍, pointing at the copies. Answers how many came.
+     * their replies, pointing at the copies. Answers how many came.
      */
     /** Sends the comments not yet sent (Save as New Project reads them from the api next). */
     flushComments: () => comments?.flush() ?? Promise.resolve(),
@@ -551,8 +537,8 @@ export async function mountCollab(h: CollabHooks) {
       const copy = (to: LoroMap, m: LoroMap) => {
         for (const k of m.keys()) {
           const v = m.get(k);
-          if (k === "reactions" && v instanceof LoroMap) copy(to.ensureMergeableMap("reactions"), v);
-          else if (v instanceof LoroMap) copy(to.setContainer(k, new LoroMap()), v);
+          if (k === "reactions") continue; // likes, removed (Leo 2026-11-28): old ones aren't brought along
+          if (v instanceof LoroMap) copy(to.setContainer(k, new LoroMap()), v);
           else to.set(k, v as never);
         }
       };
@@ -754,7 +740,7 @@ export async function mountCollab(h: CollabHooks) {
       if (!firstSeen.has(e.id)) firstSeen.set(e.id, e.at || Date.now());
       const anchor: Anchor = p0 ? { k: "time", s: p0.s, e: Math.max(...places.filter((x) => x.track === p0.track).map((x) => x.e)), track: p0.track } : { k: "song" };
       return { id: `ag:${e.id}`, author: `agent:${e.by}`, at: firstSeen.get(e.id)!, body: `${e.what}${where ? `\n${where}` : ""}`, anchor, resolved: null,
-        editedAt: null, deleted: null, replies: [], mentions: [], voice: null, likes: {}, agent: e };
+        editedAt: null, deleted: null, replies: [], mentions: [], voice: null, agent: e };
     });
   }
 
@@ -769,15 +755,10 @@ export async function mountCollab(h: CollabHooks) {
         const r = peer.valid(peer.reply, raw, `reply ${rid}`);
         return r && !r.deleted ? [{ ...r, id: rid, voice: r.voice ?? null, deleted: r.deleted }] : [];
       }).sort((a, b) => a.at - b.at);
-      const likes: Record<string, string[]> = {};
-      for (const [k, e] of Object.entries(v.reactions ?? {})) {
-        const at = k.lastIndexOf("|");
-        if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
-      }
       // A comment on a time moves with Delete Time, Insert Silence and tempo changes (Model.timeComments).
       const d = v.anchor.k === "time" ? model.commentShift(id) : 0;
       const anchor: Anchor = d && v.anchor.k === "time" ? { ...v.anchor, s: v.anchor.s + d, e: v.anchor.e === null ? null : v.anchor.e + d } : v.anchor;
-      out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
+      out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies });
     }
     // Whole-song comments first, then in timeline order (each place read once, not per comparison).
     const tick = new Map(out.map((t) => [t, t.anchor.k === "song" ? -1 : c.tickOf(t.anchor)]));
@@ -792,14 +773,12 @@ export async function mountCollab(h: CollabHooks) {
   const mixTrack = () => (c.reviewer ? model.tracks()[0]?.id ?? null : null);
 
   function reviewThreads(): Thread[] {
-    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; likedBy: string[]; who: string;
+    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; who: string;
       voice?: Voice | null };
     const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
       id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
       anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
       resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: x.voice ?? null,
-      // Reviewers' 👍, shown (not given) in the panel.
-      likes: x.likedBy.length ? { [`rv:${x.id}`]: x.likedBy.map((id) => `rv:${id}`) } : {},
       replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: y.voice ?? null, deleted: null })),
       review: { id: review.id, n: review.n, comment: x.id },
     }));

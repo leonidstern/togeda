@@ -932,7 +932,10 @@ export class BridgeClient {
       loaded = null;
       stream = ready.stream;
       this.post({ type: "render", stream, on: true });
-      const end = total + ready.latency;  // the last `latency` frames come out after that much more input
+      // The last `latency` frames come out after that much more input. Input goes on (the caller's silence past the
+      // end) until every frame came back: a plug-in whose latency grows while it prints realigns, and the positions
+      // it sent come round again (Chain::processBlock), the later copy wins (plugin-torture-test, AUPitch). Cap: 10 s.
+      const end = total + Math.max(ready.latency, 10 * 48000);
       let sent = 0, got = 0;
       const next = () => new Promise<ArrayBuffer>((ok, no) => {
         const take = () => {
@@ -961,7 +964,7 @@ export class BridgeClient {
         }
         const d = await next(), dv = new DataView(d);
         const pos = dv.getInt32(8, true), n = dv.getInt32(12, true);
-        if (pos !== got) throw new Error(`${BRIDGE_START} sent audio out of order.`);
+        if (pos > got) throw new Error(`${BRIDGE_START} skipped some audio.`);
         const audio = new Float32Array(d, 64, n * 2), keep = Math.min(n, total - pos);
         if (keep > 0) await o.write(pos, audio.slice(0, keep), audio.slice(n, n + keep));
         got = pos + n;

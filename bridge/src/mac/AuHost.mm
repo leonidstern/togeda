@@ -23,6 +23,7 @@
 
 #include "Front.h"
 #include "Host.h"
+#include "RemoteHost.h"
 #include "Util.h"
 
 namespace bridge {
@@ -345,8 +346,19 @@ public:
         return true;
     }
 
+    // In a plug-in helper the unit is in this process, and AUAudioUnit's fullState hands a version 2 unit's
+    // state to the main queue and waits up to a second for it: from the main queue (where the helper runs a
+    // chain's messages) that wait always timed out, a second a plug-in (plugin-torture-test, 2026-11-28). The
+    // unit's own ClassInfo property does it here, at once.
+    NSDictionary* classInfo() {
+        if (!inPluginHelper() || !unit_.audioUnit) return nil;
+        CFPropertyListRef plist = nullptr;
+        UInt32 size = sizeof plist;
+        if (AudioUnitGetProperty(unit_.audioUnit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &plist, &size) != noErr || !plist) return nil;
+        return CFBridgingRelease(plist);
+    }
     std::vector<uint8_t> state() override {
-        NSDictionary* s = au_.fullState;
+        NSDictionary* s = classInfo() ?: au_.fullState;
         if (!s) return {};
         NSData* d = [NSPropertyListSerialization dataWithPropertyList:s
                                                                format:NSPropertyListBinaryFormat_v1_0
@@ -360,6 +372,15 @@ public:
         NSData* d = [NSData dataWithBytes:data.data() length:data.size()];
         id plist = [NSPropertyListSerialization propertyListWithData:d options:0 format:nil error:nil];
         if (![plist isKindOfClass:[NSDictionary class]]) return false;
+        if (inPluginHelper() && unit_.audioUnit) {
+            CFPropertyListRef ref = (__bridge CFPropertyListRef)plist;
+            if (AudioUnitSetProperty(unit_.audioUnit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &ref, sizeof ref) == noErr) {
+                // As fullState's setter does: whoever shows the parameters reads them again.
+                AudioUnitParameter all = {unit_.audioUnit, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
+                AUParameterListenerNotify(nullptr, nullptr, &all);
+                return true;
+            }
+        }
         au_.fullState = plist;
         return true;
     }
@@ -527,24 +548,31 @@ public:
         AudioComponentDescription d;
         if (!parseId(id, d)) return done(nullptr, "not an Audio Unit id");
         auto cb = std::make_shared<std::function<void(std::unique_ptr<Plugin>, std::string)>>(std::move(done));
+        // In a plug-in helper (one process per plug-in, RemoteHost.h) the unit is already on its own: it loads
+        // in this process (Leo 2026-11-28, speed rec 1: 132 AUs loaded in 11.7 s through Apple's extra
+        // out-of-process service, 15 s → 4 s a bounce), and out of process only if that fails (Intel-only
+        // units under Rosetta). In the app's or host's own process: out of process first, as before.
+        if (inPluginHelper()) return instantiate(d, kAudioComponentInstantiation_LoadInProcess, rate, maxFrames, cb, false, true);
         instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, cb, true);
     }
 
 private:
     using Done = std::shared_ptr<std::function<void(std::unique_ptr<Plugin>, std::string)>>;
     void instantiate(AudioComponentDescription d, AudioComponentInstantiationOptions opts, double rate,
-                     int maxFrames, Done done, bool retryInProcess) {
+                     int maxFrames, Done done, bool retryInProcess, bool retryOutOfProcess = false) {
         [AVAudioUnit instantiateWithComponentDescription:d
                                                  options:opts
                                        completionHandler:^(AVAudioUnit* unit, NSError* err) {
           if (!unit) {
               if (retryInProcess) return instantiate(d, 0, rate, maxFrames, done, false);
+              if (retryOutOfProcess) return instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, done, false);
               return (*done)(nullptr, err ? utf8(err.localizedDescription) : "could not load");
           }
           auto p = std::make_unique<AuPlugin>(unit, rate, maxFrames);
           std::string error;
           if (!p->setup(maxFrames, error)) {
               if (retryInProcess) return instantiate(d, 0, rate, maxFrames, done, false);
+              if (retryOutOfProcess) return instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, done, false);
               return (*done)(nullptr, error);
           }
           (*done)(std::move(p), {});

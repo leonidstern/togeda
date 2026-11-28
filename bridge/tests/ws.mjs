@@ -7,7 +7,11 @@ import net from "node:net";
 import path from "node:path";
 import tls from "node:tls";
 
-export function connect({ port, data, secure = true, origin, host = `127.0.0.1:${port}` }) {
+const ZERO_MASK = Buffer.alloc(4);
+
+// zeroMask: frames go out with a zero mask (allowed; a mask only guards proxies), so nothing is XORed byte
+// by byte: the headless prints (web/scripts/headless/togeda.ts) send hundreds of MB this way.
+export function connect({ port, data, secure = true, origin, host = `127.0.0.1:${port}`, zeroMask = false }) {
   return new Promise((resolve, reject) => {
     const sock = secure
       ? tls.connect({ host: "127.0.0.1", port, ca: fs.readFileSync(path.join(data, "ca.pem")), ALPNProtocols: ["http/1.1"] })
@@ -66,6 +70,7 @@ export function connect({ port, data, secure = true, origin, host = `127.0.0.1:$
       const head = len < 126 ? Buffer.from([binary ? 0x82 : 0x81, 0x80 | len])
         : len < 65536 ? Buffer.from([binary ? 0x82 : 0x81, 0x80 | 126, len >> 8, len & 255])
         : (() => { const h = Buffer.alloc(10); h[0] = binary ? 0x82 : 0x81; h[1] = 0x80 | 127; h.writeBigUInt64BE(BigInt(len), 2); return h; })();
+      if (zeroMask) { sock.cork(); sock.write(head); sock.write(ZERO_MASK); sock.write(body); sock.uncork(); return; }
       const masked = Buffer.alloc(len);
       for (let i = 0; i < len; i++) masked[i] = body[i] ^ mask[i & 3];
       sock.write(Buffer.concat([head, mask, masked]));

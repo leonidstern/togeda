@@ -4,7 +4,7 @@
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
 import { roll } from "./midiTools";
-import { DEFAULT_FADE_FRAMES, isWarped, Model, notesIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, isWarped, Model, playedIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
 import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
@@ -669,7 +669,7 @@ export class Engine {
     const rate = model.rate(), fpt = model.midiFramesPerTick();
     const midiNotes = (ti: number, c: Clip, s: number, e: number) => {
       const o = c.span.o / fpt, a = o + (s - c.span.s), b = Math.min(o + c.span.n / fpt, o + (e - c.span.s));
-      for (const n of notesIn(c, a, b)) {
+      for (const n of playedIn(c, a, b)) {
         // Chance and velocity range (pick 27): rolled again on each play (Engine.reroll), the same within one.
         if (n.off || (n.c !== undefined && roll(this.noteSeed, n.id, n.t) >= n.c)) continue; // deactivated (pick 40), or not this time
         const v = n.r ? Math.max(1, n.v - Math.round(roll(this.noteSeed ^ 0x5bd1e995, n.id, n.t) * n.r)) : n.v;

@@ -17,12 +17,12 @@ import { Button } from "react-aria-components";
 import { ago, ApiError } from "../account";
 import { personColor } from "../palette";
 import { Icon } from "../ui/Icon";
-import { Avatar, cx, Faces, fieldClass, Push } from "../ui/kit";
+import { Avatar, cx, fieldClass, Push } from "../ui/kit";
 import { leaveVoice, RecordButton, TakeBar, TakePlayer, useRecorder } from "../arrange/ui/VoiceNote";
 import { AskHost } from "../ui/ask";
 import type { VoiceRecorder } from "../arrange/voice";
 import { Ended } from "../ui/Ended";
-import { coverSrc, fmtTime, like, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sectionAt, sectionsOf, sendVoice, whereIn, type ReviewComment, type ReviewView } from "./data";
+import { coverSrc, fmtTime, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sectionAt, sectionsOf, sendVoice, whereIn, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
@@ -313,17 +313,6 @@ function ThreadCard({ t, r, token, voices, open, top, touch, onToggle, onDone }:
   const [failed, setFailed] = useState("");
   const rec = useRecorder(top ? "top" : `t:${t.id}`, `on comment ${t.n}`, open);
   const hasTake = rec.state === "done" && !!rec.take;
-  const thumb = async () => { await like(token, t.id).catch(() => {}); await onDone(); };
-  // One tap opens or closes the thread; a double-tap gives a 👍 instead, so a
-  // tap waits a moment to see whether a second one follows.
-  const pending = useRef(0);
-  const hold = useRef(0), held = useRef(false);
-  const [who, setWho] = useState(false);
-  const likers = t.likedBy.flatMap((id) => r.people.filter((p) => p.id === id));
-  const tap = () => {
-    if (pending.current) { clearTimeout(pending.current); pending.current = 0; void thumb(); return; }
-    pending.current = window.setTimeout(() => { pending.current = 0; onToggle(); }, 300);
-  };
   const send = async () => {
     if ((!reply.trim() && !hasTake) || rec.state === "recording") return;
     setBusy(true);
@@ -336,28 +325,13 @@ function ThreadCard({ t, r, token, voices, open, top, touch, onToggle, onDone }:
   };
   return (
     <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-2 bg-panel px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) tap(); }}>
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) onToggle(); }}>
       <div className={cx("flex items-center gap-1.5", small)}>
         <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
         {t.at !== null ? whereIn(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
       </div>
-      <Message name={t.name} at={t.created} body={t.body} voice={t.voice} voices={voices}>
-        {/* On the message, as Telegram's reactions (Leo 2026-10-28): double-tap the comment, or tap the 👍. */}
-        {/* With who: their avatar icons on the chip; their names in words when the thread is open, or on a long press. */}
-        {(t.likes > 0 || open) && (
-          <div className="mt-1 flex items-center gap-2 flex-wrap">
-            <Button data-review-like={t.id} aria-pressed={t.liked} aria-label={t.liked ? "Take back your thumbs up" : "Thumbs up"}
-              onPress={() => { if (held.current) { held.current = false; return; } void thumb(); }}
-              onPressStart={() => { clearTimeout(hold.current); hold.current = window.setTimeout(() => { held.current = true; setWho((w) => !w); }, 500); }}
-              onPressEnd={() => clearTimeout(hold.current)}
-              className={cx("h-6 pl-1.5 pr-1 border-0 rounded-2 text-sm inline-flex items-center gap-1.5 [-webkit-touch-callout:none]", t.liked ? "bg-accent/35 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
-              <Icon name="thumb" />{likers.length > 0 && <Faces people={likers.map((p) => ({ name: p.name, color: personColor(p.name) }))} ring={t.liked ? "color-mix(in srgb, var(--color-accent) 30%, var(--color-ctl))" : "var(--color-ctl)"} />}
-            </Button>
-            {(open || who) && likers.length > 0 && <span data-review-likers className={small}>{likers.map((p) => (p.id === r.me.id ? "You" : p.name)).join(", ")}</span>}
-          </div>
-        )}
-      </Message>
+      <Message name={t.name} at={t.created} body={t.body} voice={t.voice} voices={voices} />
       {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} voice={x.voice} voices={voices} />)
         : t.replies.length > 0 && <div className="text-sm text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}</div>}
       {open && (

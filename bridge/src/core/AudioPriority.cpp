@@ -107,11 +107,12 @@ void background() {
 AudioHelper::AudioHelper(double computeShare) : share_(computeShare) {
 #if defined(__APPLE__)
     if (!RealtimeThread::enabled()) {
-        qos(QOS_CLASS_USER_INTERACTIVE);
+        qos(RealtimeThread::background() ? QOS_CLASS_USER_INITIATED : QOS_CLASS_USER_INTERACTIVE);
         return;
     }
 #elif defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), RealtimeThread::enabled() ? THREAD_PRIORITY_TIME_CRITICAL : THREAD_PRIORITY_HIGHEST);
+    SetThreadPriority(GetCurrentThread(), RealtimeThread::enabled() ? THREAD_PRIORITY_TIME_CRITICAL
+                                          : RealtimeThread::background() ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_HIGHEST);
     if (RealtimeThread::enabled()) {
         DWORD task = 0;
         mmcss_ = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
