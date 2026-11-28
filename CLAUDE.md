@@ -238,7 +238,12 @@ follow, add one line here in the same PR.
   through `arrange/midiOps.ts` (beats from the clip's start, pitch names, C3 =
   60), one named commit per call. Later stages: changed bars tinted, comments
   on ranges, agent edits wait while you edit, A/B/C versions; instruments
-  stay parked. MIDI *controllers* work through Togeda Bridge (not Web MIDI);
+  stay parked. Smart undo (Leo 2026-11-28, "do it"): an agent's edit is the
+  commits named "<agent>: <what>" (one run, `arrange/agentEdits.ts`); the
+  agent bar (ui/AgentBar.tsx) and Edit › Revert Last Agent Edit revert it
+  from `doc.diff(deps → change)`, keeping values changed since, as one Undo
+  step; the headless thread owns backups and versions on the file side.
+  MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC

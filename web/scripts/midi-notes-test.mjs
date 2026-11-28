@@ -21,6 +21,7 @@ const relink = (c) => mods.reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "
 for (const m of mods) await strip(m, relink);
 const { Model, PPQ, notesIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
 const ops = await import((await strip("midiOps", relink)).href);
+const agent = await import((await strip("agentEdits", relink)).href);
 for (const t of tmps) rmSync(t);
 const { LoroDoc } = await import("loro-crdt");
 
@@ -117,6 +118,33 @@ const bar = 4 * PPQ;
   ok("a bad pitch says which note and why", threw.includes("note 1") && threw.includes("X9"), threw);
   const changes = [...m.doc.exportJsonUpdates().changes].map((ch) => ch.msg).filter(Boolean);
   ok("each call is named in the history", changes.some((s) => s === "Claude: Add MIDI Clip on Bass") && changes.some((s) => s?.startsWith("Claude: ")), JSON.stringify(changes));
+}
+
+{ // Revert an agent's edit (agentEdits.ts): its values go back, what it made goes, a newer change by someone else stays.
+  const leo = song("leo");
+  const t = leo.addMidiTrack("Bass");
+  const id = leo.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 45, t: 0, d: PPQ, v: 100 }, { p: 52, t: PPQ, d: PPQ, v: 100 }] });
+  const docA = new LoroDoc();
+  docA.import(leo.doc.export({ mode: "snapshot" }));
+  const claude = new Model(docA, "claude");
+  const [n1, n2] = claude.clipById(id).notes;
+  ops.setNotes(claude, id, { remove: [n1.id], add: [{ pitch: "G1", at: 2, length: 1 }] }, { by: "Claude" });
+  claude.editNotes(id, { put: [{ ...n2, v: 30 }] }, false);
+  docA.setNextCommitMessage("Claude: Change Velocity on Bass");
+  docA.commit();
+  const t2 = ops.midiTrack(claude, "Keys", { by: "Claude" });
+  leo.doc.import(docA.export({ mode: "update", from: leo.doc.oplogVersion() }));
+  const edits = agent.agentEdits(leo.doc);
+  ok("the window lists the agent's edits, newest first", edits.length === 3 && edits[0].what === "New MIDI Track Keys" && edits.every((e) => e.by === "Claude"), JSON.stringify(edits.map((e) => e.what)));
+  ok("its own edits aren't listed", agent.agentEdits(docA).length === 0);
+  // Leo changes the agent's velocity-30 note after it, then reverts both note edits and the new track.
+  leo.editNotes(id, { put: [{ ...leo.clipById(id).notes.find((n) => n.id === n2.id), v: 64 }] });
+  for (const e of edits) agent.revertEdit(leo.doc, e);
+  leo.doc.commit();
+  const after = leo.clipById(id).notes;
+  ok("Revert puts back the note it removed and takes out the one it added", after.some((n) => n.id === n1.id && n.p === 45) && !after.some((n) => n.p === 43), JSON.stringify(after));
+  ok("a value changed after the agent stays (Leo's velocity 64)", after.find((n) => n.id === n2.id)?.v === 64);
+  ok("a track the agent made goes", !leo.track(t2));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

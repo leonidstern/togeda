@@ -745,6 +745,16 @@ clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and
 repeats like any audio clip, and its notes go with it.
 
+### Agents' edits
+
+**See what an agent changed, and take it back.** When an agent edits the
+project (through Togeda's command line), a bar under the toolbar names each
+edit and who made it, like "Claude · Add Notes on Bass". **Revert** takes
+that edit back, **Revert All** takes back every edit listed, and **Keep**
+clears the bar. Edit › **Revert Last Agent Edit** does the same for the
+newest one. Anything you changed after the agent stays as you left it, and
+**Cmd+Z** brings the agent's edit back.
+
 ## Moving around
 
 **Get anywhere in a keystroke.**

@@ -38,6 +38,8 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
+import { agentEdits } from "./agentEdits";
+import { revertAgentEdits } from "./ui/AgentBar";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
@@ -5088,6 +5090,13 @@ function newTrack() {
   ui.bump();
   requestAnimationFrame(() => reveal(id, null)); // again once heights that follow the headers have settled
 }
+/** Agents' edits of the last day, read again only when the project's history grows (menus ask often). */
+let agentMemo: { key: string; list: ReturnType<typeof agentEdits> } | null = null;
+function recentAgentEdits() {
+  const key = `${JSON.stringify(model.doc.oplogFrontiers())}|${Math.floor(Date.now() / 60000)}`;
+  if (agentMemo?.key !== key) agentMemo = { key, list: agentEdits(model.doc, Date.now() - 24 * 3600 * 1000) };
+  return agentMemo.list;
+}
 /** New MIDI Track (Leo 2026-11-28, piano roll stage 1): as New Audio Track, named "MIDI N". */
 function newMidiTrack() {
   if (!canEdit()) return;
@@ -5637,6 +5646,11 @@ commands.push(
   { id: "new-vca", label: "New VCA", group: "Tracks", keys: [], run: () => newVca(), enabled: () => model.track(st.selectedTrack)?.kind === "audio" && !model.track(st.selectedTrack)?.vca },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
   { id: "new-midi-track", label: "New MIDI Track", group: "Tracks", keys: [], run: newMidiTrack },
+  // Smart undo (Leo 2026-11-28): an agent's last edit taken back, as the agent bar's Revert (ui/AgentBar.tsx).
+  { id: "revert-agent", label: "Revert Last Agent Edit", group: "Edit", keys: [], run: () => {
+    const e = recentAgentEdits()[0];
+    if (e) toast(revertAgentEdits(ctx as never, [e])); else toast("No agent edits in the last day.");
+  }, enabled: () => canEdit() && recentAgentEdits().length > 0 },
   { id: "insert-midi-clip", label: "Insert MIDI Clip", group: "Edit", keys: ["Mod+Shift+M"], run: () => insertMidiClip(),
     enabled: () => model.tracks().some((t) => t.midi) },
   { id: "delete-track", label: "Delete Selected Tracks", group: "Tracks", keys: ["Mod+Delete"], run: () => deleteTracks(), enabled: () => !!model.track(st.selectedTrack) },
@@ -7724,7 +7738,7 @@ const menuBar = (() => {
       ] },
       { title: "Edit", items: [
         { native: "undo", label: undo.next() ? `Undo ${undo.next()}` : "Undo", enabled: undo.canUndo() },
-        { native: "redo", label: undo.next(true) ? `Redo ${undo.next(true)}` : "Redo", enabled: undo.canRedo() }, "-",
+        { native: "redo", label: undo.next(true) ? `Redo ${undo.next(true)}` : "Redo", enabled: undo.canRedo() }, cmdItem("revert-agent"), "-",
         { native: "cut", enabled: hasSel() }, { native: "copy", enabled: hasSel() }, { native: "paste" }, cmdItem("paste-fill"), cmdItem("delete"), "-",
         cmdItem("duplicate"), cmdItem("repeat"), "-",
         cmdItem("split"), cmdItem("heal"), cmdItem("consolidate"), cmdItem("strip-silence"),

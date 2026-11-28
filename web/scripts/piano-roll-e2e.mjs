@@ -179,6 +179,26 @@ if (SHOTS) {
   await page.screenshot({ path: join(SHOTS, "roll-window.png") });
 }
 
+// 11. An agent's edit arrives (another peer's commit named "Claude: …"): the bar lists it, Revert takes it back, Cmd+Z brings it again.
+await page.evaluate((id) => {
+  const m = __arrange.model, fork = m.doc.fork();
+  const claude = new m.constructor(fork, "claude");
+  fork.setNextCommitMessage("Claude: Add Notes on MIDI 1");
+  claude.editNotes(id, { put: [{ p: 40, t: 0, d: 480, v: 100 }, { p: 47, t: 480, d: 480, v: 100 }] });
+  m.doc.import(fork.export({ mode: "update", from: m.doc.oplogVersion() }));
+}, clip);
+await sleep(400);
+ok("the agent bar names the agent's edit", (await page.locator("#agent-bar").innerText().catch(() => "")).includes("Add Notes on MIDI 1"));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "agent-bar.png") });
+const before = (await notes()).length;
+await page.locator("[data-agent-revert]").first().click();
+await sleep(300);
+ok("Revert takes the agent's notes out", (await notes()).length === before - 2 && !(await page.locator("#agent-bar").isVisible()), `${before} -> ${(await notes()).length}`);
+await page.locator("#piano-roll canvas").focus();
+await page.keyboard.press(`${mod}+z`);
+await sleep(300);
+ok("Cmd+Z brings the agent's edit back", (await notes()).length === before, String((await notes()).length));
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

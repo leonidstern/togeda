@@ -235,7 +235,7 @@ function bounce(o: Open, b: BounceOpts) {
     ...(i >= 0 ? { track: all[i]?.name } : {}), ...r,
     ...(missing?.length ? { missing: missing.map((h: string) => m.files().find((f) => f.hash === h)?.name ?? h) } : {}),
   }));
-  const notes = [m.clips().some((c) => c.warp?.on) && "warped clips played unwarped", m.tracks().some((t) => t.fx.length) && "plug-ins left out (dry): they come later"].filter(Boolean);
+  const notes = [m.clips().some((c) => c.warp?.on && !c.notes) && "warped clips played unwarped", m.tracks().some((t) => t.fx.length) && "plug-ins left out (dry): they come later"].filter(Boolean);
   return named.length === 1 ? { ...named[0], ...(notes.length ? { notes } : {}) } : { files: named, ...(notes.length ? { notes } : {}) };
 }
 
