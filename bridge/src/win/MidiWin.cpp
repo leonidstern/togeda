@@ -102,13 +102,28 @@ public:
         in->name = name;
         const MMRESULT r = midiInOpen(&in->h, index, DWORD_PTR(&WinMidi::inProc), DWORD_PTR(in.get()), CALLBACK_FUNCTION);
         if (r != MMSYSERR_NOERROR) return error = openError(r), false;
-        for (int i = 0; i < kBuffers; ++i) {
+        // Every step is checked: a port that didn't start isn't kept (a retry opens it again).
+        int prepared = 0;
+        MMRESULT failed = MMSYSERR_NOERROR;
+        for (int i = 0; i < kBuffers && failed == MMSYSERR_NOERROR; ++i) {
             in->hdr[i].lpData = in->buf[i];
             in->hdr[i].dwBufferLength = kBufferSize;
-            midiInPrepareHeader(in->h, &in->hdr[i], sizeof(MIDIHDR));
-            midiInAddBuffer(in->h, &in->hdr[i], sizeof(MIDIHDR));
+            failed = midiInPrepareHeader(in->h, &in->hdr[i], sizeof(MIDIHDR));
+            if (failed != MMSYSERR_NOERROR) break;
+            ++prepared;
+            failed = midiInAddBuffer(in->h, &in->hdr[i], sizeof(MIDIHDR));
         }
-        midiInStart(in->h);
+        if (failed == MMSYSERR_NOERROR) failed = midiInStart(in->h);
+        if (failed != MMSYSERR_NOERROR) {
+            {
+                std::lock_guard<std::mutex> closing(in->mutex);
+                in->closing = true;  // buffers handed back by the reset aren't added again
+            }
+            midiInReset(in->h);
+            for (int i = 0; i < prepared; ++i) midiInUnprepareHeader(in->h, &in->hdr[i], sizeof(MIDIHDR));
+            midiInClose(in->h);
+            return error = "Windows didn't start it (error " + std::to_string(failed) + ")", false;
+        }
         ins_[name] = std::move(in);
         return true;
     }
@@ -189,7 +204,9 @@ private:
     void post(Task t) {
         {
             std::lock_guard<std::mutex> lock(queueMutex_);
-            if (queue_.size() >= kMaxQueued) return;
+            // A backlog of output is bounded, but an input buffer's return always goes in: it's out of
+            // the driver's queue until the worker hands it back, and each port has only kBuffers of them.
+            if (!t.in && queue_.size() >= kMaxQueued) return;
             queue_.push_back(std::move(t));
         }
         cv_.notify_one();
@@ -242,10 +259,12 @@ private:
             if (b[0] == 0xF8 || b[0] == 0xFE) return;  // clock, active sensing
             const int data = midiDataBytes(b[0]);
             if (data >= 0 && cb.message) cb.message(in->name, b, size_t(1 + data));
-        } else if (msg == MIM_LONGDATA) {
+        } else if (msg == MIM_LONGDATA || msg == MIM_LONGERROR) {
+            // MIM_LONGERROR: an invalid or incomplete message; the partial one goes, the buffer comes back.
             auto* hdr = reinterpret_cast<MIDIHDR*>(p1);
             const auto* d = reinterpret_cast<const uint8_t*>(hdr->lpData);
-            for (DWORD i = 0; i < hdr->dwBytesRecorded; ++i) {
+            if (msg == MIM_LONGERROR) in->sysex.clear();
+            for (DWORD i = 0; msg == MIM_LONGDATA && i < hdr->dwBytesRecorded; ++i) {
                 if (d[i] == 0xF0) in->sysex.clear();
                 if (in->sysex.size() < MidiParser::kMaxSysex) in->sysex.push_back(d[i]);
                 if (d[i] == 0xF7) {
