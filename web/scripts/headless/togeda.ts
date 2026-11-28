@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { algoNotes, applyFeel, feelOf, fetchExpanded, fetchGroove, grooveNotes, indexRepeats, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
+import { algoNotes, GMD_CREDIT, styleSpecs, applyFeel, feelOf, fetchExpanded, fetchGroove, grooveNotes, indexRepeats, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -1410,7 +1410,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => { const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null); return `track ${o.model.track(id)?.name}  ${id}`; },
   },
   pattern: {
-    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <groove take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
+    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <groove take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --style rock | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
     help: "a pattern into a MIDI clip: a rule pattern (house, techno-fill, bass-acid, arp-up… in the project's key) or a Groove MIDI take (gmd-…); --feel lays a drummer's timing and accents on it",
     run: (o, a) => {
       const m = o.model, [name] = a.pos;
@@ -1424,6 +1424,7 @@ export const OPS: Record<string, Op> = {
       const key = { root: sc?.root ?? 9, minor: sc ? ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(sc.mode) : true };
       // --loop: the take's main loop (its repeating bar or two), played again to fill the bars.
       let notes: ReturnType<typeof ruleNotes>;
+      let algoCredit = "";
       if (p.source === "groove" && a.flags.loop) {
         if (!p.loop) throw new Error(`${p.name} has no repeating loop (a fill, or played freely); place it whole`);
         const unit = grooveNotes(p, p.loop.bars, p.loop.at);
@@ -1432,9 +1433,15 @@ export const OPS: Record<string, Op> = {
       } else if (p.name === "algo") {
         // Rhythm algorithms: a spec per drum (patterns.ts algoRows), --seed for the random ones.
         const sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
-        notes = algoNotes({ kick: sp("kick") ?? "e4", snare: sp("snare") ?? "e2+4", hats: sp("hats") ?? "n2" }, bars, a.flags.seed ? num(a.flags.seed, "seed") : 1);
+        const seed = a.flags.seed ? num(a.flags.seed, "seed") : 1;
+        // --style: each drum's rule drawn as that style plays it (styleSpecs); a drum given its own spec keeps it.
+        const st = typeof a.flags.style === "string" ? styleSpecs(String(a.flags.style).toLowerCase(), seed) : null;
+        const chosen = { kick: sp("kick") ?? st?.kick ?? "e4", snare: sp("snare") ?? st?.snare ?? "e2+4", hats: sp("hats") ?? st?.hats ?? "n2" };
+        notes = algoNotes(chosen, bars, seed);
+        if (st) algoCredit = `algo --style ${a.flags.style}: kick ${chosen.kick}, snare ${chosen.snare}, hats ${chosen.hats} (learned from ${GMD_CREDIT.split(",")[0]} loops)`;
       } else notes = p.source === "groove" ? grooveNotes(p, bars, a.flags.from ? num(a.flags.from, "from") : 1) : ruleNotes(p.name, bars, key);
       const credits: string[] = p.credit ? [`${p.name}: ${p.credit}`] : [];
+      if (algoCredit && !/^algo --style (house|techno|trance|garage|breakbeat|dnb|dubstep|trap|electro):/.test(algoCredit)) credits.push(algoCredit);
       if (a.flags.feel) {
         const want = String(a.flags.feel).toLowerCase(), takes = groovePatterns();
         if (!takes.length) throw new Error("--feel needs Groove MIDI: togeda patterns fetch");

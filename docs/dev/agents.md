@@ -417,3 +417,9 @@ complements 4 / 6 / 5, deep 88 / 26 / 66, cellular automata 237 / 291 /
 a loop made by some rule: 145 (112 without cellular automata), so 348 loops
 are the drummers' own; necklaces 474; style probability grids 35; beat-cell
 Markov moves seen in other loops 436.
+`algo --style <style>` (Leo 2026-11-28, "yes"): styleRules counts, per
+drum, which rule specs make the style's loop bars (Euclidean, every n,
+additive) and how many bars no rule makes; styleSpecs draws a spec by
+those shares (common ones only), else that style's Markov chain as often as
+its bars aren't rule-made (funk and hip-hop kicks: nearly always). Togeda's
+own electronic styles are their rule rows. The choice goes into Credits.

@@ -386,9 +386,9 @@ export function algoRows(spec: string, bars: number, drum: 0 | 1 | 2, seed: numb
     for (const l of loops) for (const b of l.rows) { n++; for (let i = 0; i < STEPS; i++) if (b[drum][i] === "x") chance[i]++; }
     return Array.from({ length: bars }, () => chance.map((c) => (rand() < c / n ? "x" : ".")).join(""));
   }
-  if (spec === "markov") {
-    const loops = loopBars();
-    if (!loops.length) throw new Error("markov: needs Groove MIDI's loops (togeda patterns fetch)");
+  if ((m = /^markov(?::(\w+))?$/.exec(spec))) {
+    const loops = loopBars().filter((l) => !m![1] || l.style === m![1]);
+    if (!loops.length) throw new Error(`markov${m[1] ? `:${m[1]}` : ""}: needs Groove MIDI's loops (togeda patterns fetch)${m[1] ? ` with style ${m[1]}` : ""}`);
     const next = new Map<string, string[]>(), starts: string[] = [];
     for (const l of loops) {
       const cells = l.rows.flatMap((b) => [0, 4, 8, 12].map((o) => b[drum].slice(o, o + 4)));
@@ -414,4 +414,50 @@ export function algoNotes(specs: { kick?: string; snare?: string; hats?: string 
   const pitch = { kick: K, snare: S, hats: CH }, out: NoteIn[] = [];
   for (const name of order) (rows[name] ?? []).forEach((r, b) => { for (let s = 0; s < STEPS; s++) if (r[s] === "x") out.push({ pitch: pitch[name], at: b * 4 + s / 4, length: 0.25, velocity: s % 4 === 0 ? 105 : 85 }); });
   return out.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * A style's rhythm rules (Leo 2026-11-28, "for algos are they mapped to style somehow?", "yes"): from the
+ * style's loops, per drum, which rule specs make its bars and how often, and how many bars no rule makes.
+ * An electronic style Togeda writes itself (house, techno…) is its own rows.
+ */
+export function styleRules(style: string): { specs: [string, number][]; ruleShare: number; loops: number }[] {
+  const d = DRUMS[style];
+  if (d) {
+    const role = (p: number) => (p === K ? 0 : p === S || p === CLAP || p === RIM ? 1 : p === CH || p === OH || p === RIDE ? 2 : -1);
+    const rows = [".".repeat(16), ".".repeat(16), ".".repeat(16)];
+    for (const [p, row] of Object.entries(d.grid)) { const r = role(Number(p)); if (r >= 0) rows[r] = [...rows[r]].map((c, i) => (c === "x" || row[i] !== "." ? "x" : ".")).join(""); }
+    return rows.map((r) => ({ specs: [[r, 1]] as [string, number][], ruleShare: 1, loops: 0 }));
+  }
+  const loops = loopBars().filter((l) => l.style === style);
+  if (loops.length < 4) throw new Error(`style ${style}: ${loops.length} loops to learn from (togeda patterns fetch; styles: ${[...new Set(loopBars().map((l) => l.style))].join(", ")}, or ${Object.keys(DRUMS).join(", ")})`);
+  const specs: string[] = [];
+  for (let k = 1; k <= 16; k++) for (let r = 0; r < 16; r++) specs.push(`e${k}+${r}`);
+  for (let n = 2; n <= 8; n++) for (let o = 0; o < n; o++) specs.push(`n${n}+${o}`);
+  for (const a of ["332", "3322", "3332", "33334", "323", "233", "2332", "3223"]) for (let r = 0; r < 16; r++) specs.push(`a${a}+${r}`);
+  const byRow = new Map<string, string>();
+  for (const sp of specs) { const r = algoRows(sp, 1, 0, 1, () => [])[0]; if (!byRow.has(r)) byRow.set(r, sp); }
+  return [0, 1, 2].map((d2) => {
+    const count = new Map<string, number>();
+    let made = 0, bars = 0;
+    for (const l of loops) for (const b of l.rows) { bars++; const sp = byRow.get(b[d2]) ?? (b[d2].includes("x") ? null : "-"); if (sp) { made++; count.set(sp, (count.get(sp) ?? 0) + 1); } }
+    return { specs: [...count].sort((x, y) => y[1] - x[1]).map(([sp, n]) => [sp, n / Math.max(1, made)] as [string, number]), ruleShare: made / Math.max(1, bars), loops: loops.length };
+  });
+}
+/** Per drum, a spec drawn the way the style plays it: one of its rules by their share, else (as often as its bars aren't rule-made) its Markov chain. */
+export function styleSpecs(style: string, seed: number): { kick: string; snare: string; hats: string } {
+  const rules = styleRules(style), rand = seeded(seed * 31 + 7);
+  const pick = (d: number) => {
+    const r = rules[d];
+    // The style's common rules only (5% or more of its rule-made bars; "no part" only when that's the usual).
+    const common = r.specs.filter(([sp, w]) => w >= 0.05 && (sp !== "-" || w >= 0.5));
+    const total = common.reduce((a, [, w]) => a + w, 0);
+    if (!common.length || (rand() >= Math.min(1, r.ruleShare * 1.3) && r.loops >= 8)) return r.loops >= 8 ? `markov:${style}` : common[0]?.[0] ?? "-";
+    let x = rand() * total;
+    for (const [sp, w] of common) { if ((x -= w) <= 0) return sp; }
+    return common[0][0];
+  };
+  // Hats left out are mostly quiet ones the fingerprints skip (ghost strokes), not a style with none.
+  const hats = pick(2);
+  return { kick: pick(0), snare: pick(1), hats: hats === "-" && rules[2].loops >= 8 ? `markov:${style}` : hats };
 }
