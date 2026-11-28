@@ -98,7 +98,15 @@ export function createTempoEdit(d: TempoDeps) {
   }
   function sigAt(x: number) {
     const m = model.tempoMap();
-    return m.sigs.find((s) => { const sx = xOf(m.tickOfBar(s.bar)); return x >= sx - 2 && x <= sx + 30; }) ?? null;
+    // Where hit areas overlap, the marker whose start is nearest the pointer.
+    let best: (typeof m.sigs)[number] | null = null, bd = Infinity;
+    for (const s of m.sigs) {
+      const sx = xOf(m.tickOfBar(s.bar));
+      if (x < sx - 2 || x > sx + 30) continue;
+      const dist = Math.abs(x - sx);
+      if (dist < bd) { bd = dist; best = s; }
+    }
+    return best;
   }
 
   // ---------- Pointer ----------
@@ -128,7 +136,8 @@ export function createTempoEdit(d: TempoDeps) {
     const m = model.tempoMap(), i = m.points.findIndex((p) => p.id === g.id), p = m.points[i];
     if (!p) return null;
     // Sideways on the grid (Shift: free), and it stays between its neighbours; up and down by the row's scale (Shift: fine).
-    const t = d.snap(p.tick + (tick - g.tick0), shift);
+    // Straight up or down changes only the tempo: a point left off the grid (Shift-drag) keeps its tick.
+    const t = Math.abs(x - g.x0) < 1 ? p.tick : d.snap(p.tick + (tick - g.tick0), shift);
     g.tick = Math.max((m.points[i - 1]?.tick ?? 0) + 1, Math.min((m.points[i + 1]?.tick ?? Infinity) - 1, t));
     const { top, bottom } = tempoBox(r);
     const db = ((g.y0 - y) / Math.max(1, bottom - top)) * (g.hi - g.lo) * (shift ? 0.1 : 1);

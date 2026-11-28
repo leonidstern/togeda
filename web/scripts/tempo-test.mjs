@@ -52,6 +52,12 @@ for (const bpm of [100, 120, 128, 140]) {
   const x = loop(bpm, 4, { hats: 0 });
   ok(`4 bars at ${bpm}, kick and snare only`, guess(x) === bpm, String(guess(x)));
 }
+// Five evenly spaced beats in 2.5 s: 120 BPM (every beat count from 2 to 64 is tried, not only the usual meters).
+{
+  const frames = Math.round(2.5 * RATE), five = new Float32Array(frames);
+  for (let b = 0; b < 5; b++) for (let i = 0, at = Math.round(b * 0.5 * RATE); i < 9000 && at + i < frames; i++) five[at + i] += 0.9 * Math.sin((2 * Math.PI * 55 * i) / RATE) * Math.exp(-i / 2500);
+  ok("five beats in 2.5 s are 120 BPM", guess(five) === 120, String(guess(five)));
+}
 const dnb = guess(loop(174, 8, { sixteenths: true }));
 ok("8 bars at 174 (or its half time)", dnb === 174 || dnb === 87, String(dnb));
 ok("MP3 padding: 4 bars at 92 plus 1105 frames", guess(loop(92, 4, { extra: 1105 })) === 92, String(guess(loop(92, 4, { extra: 1105 }))));

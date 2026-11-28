@@ -59,7 +59,10 @@ export async function readSongFile(bytes: Uint8Array): Promise<SongParts> {
   };
   let info: { format?: unknown; project?: unknown; name?: unknown } = {};
   const head = await get("togeda.json");
-  try { if (head) info = JSON.parse(new TextDecoder().decode(head)) as typeof info; } catch { /* a bad index: the song still opens */ }
+  try {
+    const parsed: unknown = head ? JSON.parse(new TextDecoder().decode(head)) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) info = parsed as typeof info; // null, a number or a list is no index
+  } catch { /* a bad index: the song still opens */ }
   if (typeof info.format === "number" && info.format > FORMAT) throw new Error("This project was saved by a newer Togeda. Update Togeda, then open it again.");
   const song = await get("song.loro");
   if (!song) throw new Error("This .togeda has no project in it.");

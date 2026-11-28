@@ -70,8 +70,8 @@ export function renameSongFolder(project: string, name: string): Promise<void> {
  * shared one takes its folder, with its Audio Files, and this page stops
  * writing the shared one's (it opens the new project next).
  */
-export function moveSongFolder(from: string, to: string): Promise<void> {
-  return current?.move(from, to) ?? Promise.resolve();
+export function moveSongFolder(from: string, to: string, resume = false): Promise<boolean> {
+  return current?.move(from, to, resume) ?? Promise.resolve(true);
 }
 
 /**
@@ -109,7 +109,8 @@ class SongFolder {
   private working = false;
   private warned = false;
 
-  private checkOff = false; // an app without songCheck
+  private checkOff = false; // an app without songCheck: it never answers, so only a few misses in a row say so
+  private checkMisses = 0;
   constructor(private bridge: BridgeClient, private now: () => OpenSong, private outside?: OutsideEdits) {
     setInterval(() => this.tick(), POLL_MS);
     // The file another writer changed comes in before anything is written over it (the app also refuses that write).
@@ -134,14 +135,19 @@ class SongFolder {
   bridgeNow(): BridgeClient { return this.bridge; }
 
   private stopped = false;
-  move(from: string, to: string): Promise<void> {
+  /** Whether the app took the folder over. `resume`: this undoes an earlier move, and the folder keeps syncing the project it is back with. */
+  move(from: string, to: string, resume = false): Promise<boolean> {
+    let moved = false;
+    // No app to ask: this Mac holds no folder for the project, so there is nothing to hand over (Leo 2026-11-28, "do recs").
+    if (this.bridge.state !== "ready") return Promise.resolve(true);
     return this.run(async () => {
       const s = this.now();
       if (s && s.project === from && this.openFor === from) await this.writeSong(s).catch(() => {});
       this.stopped = true;
       this.openFor = null;
       await this.bridge.songMove(from, to);
-    });
+      moved = true;
+    }).then(() => { if (!moved || resume) this.stopped = false; return moved; });
   }
 
   /** Writes the song now if it changed since the last write (the window is closing). */
@@ -167,7 +173,7 @@ class SongFolder {
   private tick() {
     if (this.working || this.stopped) return;
     const now = this.now();
-    if (!now || this.bridge.state !== "ready") { if (this.bridge.state !== "ready") this.openFor = null; return; }
+    if (!now || this.bridge.state !== "ready") { if (this.bridge.state !== "ready") { this.openFor = null; this.checkOff = false; this.checkMisses = 0; } return; } // a new connection asks again
     const s = this.renamed?.project === now.project ? { ...now, name: this.renamed.name } : now;
     const t = Date.now();
     if (this.openFor !== s.project || this.openName !== s.name) {
@@ -210,7 +216,8 @@ class SongFolder {
 
   private async check(project: string) {
     const r = await this.bridge.songCheck(project).catch(() => null);
-    if (!r) { this.checkOff = true; return; } // an older app: it never says
+    if (!r) { if (++this.checkMisses >= 3) this.checkOff = true; return; } // an older app never answers; a busy or reconnecting one does the next time
+    this.checkMisses = 0;
     if (this.openFor !== project || (!r.changed && !r.audio.length)) return;
     if (!r.token) return;
     await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
@@ -229,14 +236,16 @@ class SongFolder {
     const all = s.model.tracks().map((t) => t.id);
     const hashes = new Set(s.model.trackCopyNeeds(all).states);
     for (const f of s.model.masterTrack()?.fx ?? []) if (f.stateHash) hashes.add(f.stateHash);
+    // The snapshots are taken together with the list of settings, before the first wait: a change meanwhile
+    // can't leave a file whose snapshot names a setting the file doesn't hold (the next write has it).
+    const song = s.doc.export({ mode: "snapshot" }), comments = s.comments ? s.comments.export({ mode: "snapshot" }) : null;
     const plugins = new Map<string, string>();
     for (const h of hashes) {
       const b64 = await loadFxState(s.project, h);
       if (b64) plugins.set(h, b64);
     }
     const blob = songFileBlob({
-      project: s.project, name: s.name, song: s.doc.export({ mode: "snapshot" }),
-      comments: s.comments ? s.comments.export({ mode: "snapshot" }) : null, plugins,
+      project: s.project, name: s.name, song, comments, plugins,
     });
     try {
       await this.put(s.project, "song", blob);

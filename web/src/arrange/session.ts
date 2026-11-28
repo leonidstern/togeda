@@ -132,9 +132,10 @@ export class Session {
   }
   /** Removes scenes and the clips in them. */
   deleteScenes(ids: string[]) {
-    const gone = new Set(ids);
+    // A scene holding a clip on a protected track stays, with its clips: removing only the row would hide them for good.
+    const clips = this.clips(), gone = new Set(ids.filter((id) => !clips.some((c) => c.scene === id && this.model.shut(c.track))));
     for (let i = this.list.length - 1; i >= 0; i--) if (gone.has(this.list.get(i) as string)) this.list.delete(i, 1);
-    this.deleteClips(this.clips().filter((c) => gone.has(c.scene)).map((c) => c.id), false);
+    this.deleteClips(clips.filter((c) => gone.has(c.scene)).map((c) => c.id), false);
     this.model.doc.commit();
   }
   moveScene(id: string, to: number) {

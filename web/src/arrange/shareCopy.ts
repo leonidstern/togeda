@@ -107,14 +107,22 @@ async function seedStore(store: string, doc: LoroDoc): Promise<void> {
     r.onsuccess = () => ok(r.result);
     r.onerror = () => err(r.error);
   });
-  const tx = db.transaction("kv", "readwrite");
-  const kv = tx.objectStore("kv");
-  const peer = doc.peerIdStr;
-  kv.put(doc.export({ mode: "snapshot" }), "snap");
-  kv.put([peer], "peers");
-  kv.put({ ackedOwn: 0 }, `meta:${peer}`);
-  await new Promise<void>((ok, err) => { tx.oncomplete = () => ok(); tx.onerror = () => err(tx.error); });
-  db.close();
+  try {
+    const tx = db.transaction("kv", "readwrite");
+    const kv = tx.objectStore("kv");
+    const peer = doc.peerIdStr;
+    kv.put(doc.export({ mode: "snapshot" }), "snap");
+    kv.put([peer], "peers");
+    kv.put({ ackedOwn: 0 }, `meta:${peer}`);
+    // A commit can abort with no request error: that ends the wait too.
+    await new Promise<void>((ok, err) => {
+      tx.oncomplete = () => ok();
+      tx.onerror = () => err(tx.error);
+      tx.onabort = () => err(tx.error ?? new Error("The browser couldn't save the project."));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 /** The local song's name once its clean copy is shared. */

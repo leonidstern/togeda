@@ -264,6 +264,8 @@ export type Route = { to: string | null; wanted: string | null; problem: "loop" 
 export type Send = [db: number, pre: boolean];
 export const MAX_RETURNS = 4;     // ENG-24, PUX-228
 export const SEND_OFF_DB = -200;  // -inf (CD-4)
+/** A grouped track's Output when Main was picked on purpose (an unset Output plays into its group). */
+export const MAIN_OUT = "master";
 export const returnLetter = (i: number) => String.fromCharCode(65 + i);
 /** Key for a send drag's live value in LocalState.liveVol. */
 export const sendKey = (track: string, ret: string) => `send:${track}:${ret}`;
@@ -974,6 +976,20 @@ export class Model {
     if (v && g?.id === v.id && g.track === id) return "time";
     return tb === "bars" || tb === "time" ? tb : v ? "time" : "bars";
   }
+  /** The deepest level a track can sit at: walk() reads no further, so a deeper one would vanish from track lists and routing. */
+  private static readonly MAX_DEPTH = 8;
+  /** How many levels a node's own members reach below it (0 for a track with none). */
+  private heightBelow(n: LoroTreeNode): number {
+    let h = 0;
+    for (const c of n.children() ?? []) if (!c.data.get("deleted")) h = Math.max(h, 1 + this.heightBelow(c));
+    return h;
+  }
+  /** The level a node is at: 0 at the top. */
+  private levelOf(n: LoroTreeNode): number {
+    let d = 0;
+    for (let p = n.parent(); p && d < 64; p = p.parent()) d++;
+    return d;
+  }
   /** Live track nodes in track order: each group, then its members (a deleted group hides its members). */
   private walk(): { n: LoroTreeNode; parent: string | null; depth: number }[] {
     const out: { n: LoroTreeNode; parent: string | null; depth: number }[] = [];
@@ -981,7 +997,7 @@ export class Model {
       for (const n of ns) {
         if (n.data.get("deleted")) continue;
         out.push({ n, parent, depth });
-        if (n.data.get("group") === true && depth < 8) visit(n.children() ?? [], nodeKey(n), depth + 1);
+        if (n.data.get("group") === true && depth < Model.MAX_DEPTH) visit(n.children() ?? [], nodeKey(n), depth + 1);
       }
     };
     visit(this.tree.roots(), null, 0);
@@ -1060,9 +1076,10 @@ export class Model {
     const out = new Map<string, Route>();
     const vcas = new Set(tracks.filter((t) => t.vca).map((t) => t.id)); // a VCA carries no audio
     for (const t of tracks) {
-      const wanted = t.out && t.out !== t.id && !t.vca ? t.out : null;
+      const main = t.out === MAIN_OUT && !t.vca; // Main picked on purpose: not into its group
+      const wanted = t.out && t.out !== MAIN_OUT && t.out !== t.id && !t.vca ? t.out : null;
       let problem: Route["problem"] = null;
-      let to = wanted ?? (t.parent && ids.has(t.parent) ? t.parent : null); // no Audio To: into its group
+      let to = main ? null : wanted ?? (t.parent && ids.has(t.parent) ? t.parent : null); // no Audio To: into its group
       if (to && (!ids.has(to) || vcas.has(to))) { problem = "missing"; to = null; }
       for (let x = to, k = 0; x && k <= tracks.length; x = out.get(x)?.to ?? null, k++)
         if (x === t.id) { problem = "loop"; to = null; break; }
@@ -1254,6 +1271,20 @@ export class Model {
       if (tracks && !(c.track && tracks.includes(c.track))) continue;
       const now = c.s + this.shiftOf(c.id);
       this.shiftBy(c.id, Math.max(0, Math.round(at(now))) - now);
+    }
+  }
+  /** Moves the take-copy ranges (`cmp:`) on `tracks` (null: every track) the way `at` says, so a comp stays over the audio it was made of. Doesn't commit. */
+  private shiftComps(at: (tick: number) => number, tracks: string[] | null = null) {
+    for (const t of this.tracks()) {
+      if (!t.comps.length || (tracks && !tracks.includes(t.id))) continue;
+      const d = this.trackNode(t.id)?.data;
+      if (!d) continue;
+      for (const c of t.comps) {
+        const s = Math.max(0, Math.round(at(c.s))), e = Math.max(0, Math.round(at(c.e)));
+        if (s === c.s && e === c.e) continue;
+        if (e <= s) d.delete(`cmp:${c.id}`); // the time it covered was deleted
+        else d.set(`cmp:${c.id}`, { s, e, lane: c.lane, at: c.at });
+      }
     }
   }
   /** A clip's span as stored. */
@@ -1657,12 +1688,12 @@ export class Model {
     node.data.set(`send:${returnId}`, [db <= -60 ? SEND_OFF_DB : Math.round(db * 10) / 10, pre] satisfies Send);
     this.doc.commit();
   }
-  /** Audio To: the track or return `id` plays into; null for the master. */
+  /** Audio To: the track or return `id` plays into; null for Main (kept as such inside a group, whose members play into it unless Main is picked). */
   setAudioTo(id: string, to: string | null) {
     if (this.shut(id)) return;
     const node = this.trackNode(id);
     if (!node || node.data.get("kind") !== "audio" || to === id) return;
-    node.data.set("out", to);
+    node.data.set("out", to === null && node.parent() ? MAIN_OUT : to);
     this.doc.commit();
   }
   /** Audio From: the track a take on `id` records from; null for the microphone. */
@@ -1916,6 +1947,8 @@ export class Model {
    * a rack) under a new key, so the bridge loads it fresh.
    */
   copyFx(fromTrack: string, key: string, toTrack: string, index: number, move: boolean, newKey: string) {
+    // The chain it goes into, and (for a move) the one it leaves, are checked before anything is written.
+    if (this.shut(toTrack) || (move && this.shut(fromTrack))) return;
     const from = this.fxSlot(fromTrack, key), data = this.fxNode(toTrack);
     if (!from || !data) return;
     const m = data.setContainer(`fx:${newKey}`, new LoroMap());
@@ -2151,7 +2184,11 @@ export class Model {
   moveIntoGroup(id: string, group: string | null) {
     const node = this.trackNode(id);
     if (!node || id === group || (group && this.inside(group, id)) || (group && node.data.get("vca") === true)) return;
-    if (group) { const g = this.trackNode(group); if (!g) return; node.move(g, g.children()?.length ?? 0); }
+    if (group) {
+      const g = this.trackNode(group);
+      if (!g || this.levelOf(g) + 1 + this.heightBelow(node) > Model.MAX_DEPTH) return; // too deep: it would drop out of the track list
+      node.move(g, g.children()?.length ?? 0);
+    }
     else { const p = node.parent(); if (!p) return; node.moveAfter(p); }
     this.doc.commit();
   }
@@ -2175,6 +2212,9 @@ export class Model {
     if (!picked.length) return null;
     const first = this.trackNode(picked[0].id)!;
     const parent = first.parent();
+    // The new group takes the first one's level and the picked tracks go one below it, so none may end up past the supported depth.
+    const at = this.levelOf(first);
+    if (picked.some((t) => at + 1 + this.heightBelow(this.trackNode(t.id)!) > Model.MAX_DEPTH)) return null;
     const g = parent ? parent.createNode(first.index() ?? 0) : this.tree.createNode(undefined, first.index() ?? 0);
     g.data.set("id", g.id);
     for (const [k, v] of Object.entries({ kind: "audio", group: true, name, color: picked[0].color, volumeDb: 0, pan: 0, mute: false }))
@@ -2314,10 +2354,10 @@ export class Model {
           return a > 4 && b > a ? `${x.slice(0, a + 1)}${fresh(x.slice(a + 1, b))}${x.slice(b)}` : null;
         });
       } else if (k.startsWith("lane:")) d.set(`lane:${fresh(k.slice(5))}`, v as never);
-      else if (k.startsWith("comp:")) d.set(k, (typeof v === "string" ? fresh(v) : v) as never);
+      else if (k.startsWith("comp:")) d.set(k, (typeof v === "string" && v ? fresh(v) : v) as never); // "" plays no take there: it stays ""
       else if (k.startsWith("cmp:")) {
         const c = v as { lane?: unknown } | null;
-        if (c && typeof c.lane === "string") d.set(`cmp:${newId()}`, { ...c, lane: fresh(c.lane) } as never);
+        if (c && typeof c.lane === "string") d.set(`cmp:${newId()}`, { ...c, lane: c.lane ? fresh(c.lane) : "" } as never);
       } else if (!(v instanceof LoroMap)) d.set(k, v as never);
     }
     // Clips: arrangement and Session View alike, in their order (a later one plays over an earlier one).
@@ -2405,7 +2445,7 @@ export class Model {
       return n;
     };
     // The node's own keys (not its clips and points), with fresh plug-in, rack and lane ids.
-    const copyData = (to: LoroMap, from: LoroMap) => {
+    const copyData = (to: LoroMap, from: LoroMap, tb: Timebase = "bars") => {
       const plain = (m: LoroMap, into: LoroMap, key: (k: string) => string | null, value = (_k: string, v: unknown) => v) => {
         for (const k of m.keys()) {
           const v = m.get(k), nk = key(k);
@@ -2430,10 +2470,12 @@ export class Model {
           });
           grow(200);
         } else if (k.startsWith("lane:")) to.set(`lane:${freshId(k.slice(5))}`, v as never);
-        else if (k.startsWith("comp:")) to.set(k, (typeof v === "string" ? freshId(v) : v) as never);
+        else if (k.startsWith("comp:")) to.set(k, (typeof v === "string" && v ? freshId(v) : v) as never); // "" plays no take there: it stays ""
         else if (k.startsWith("cmp:")) {
           const c = v as { lane?: unknown; s?: number; e?: number } | null;
-          if (c && typeof c.lane === "string" && !range) to.set(`cmp:${newId()}`, { ...c, lane: freshId(c.lane) } as never);
+          // The take copy's bounds move with the clips: the same timeline and timebase (at), the empty lane kept as it is.
+          if (c && typeof c.lane === "string" && typeof c.s === "number" && typeof c.e === "number" && !range)
+            to.set(`cmp:${newId()}`, { ...c, s: at(c.s, tb), e: at(c.e, tb), lane: c.lane ? freshId(c.lane) : "" } as never);
         } else if (!(v instanceof LoroMap)) to.set(k, v as never);
       }
     };
@@ -2492,7 +2534,7 @@ export class Model {
       const t = byId.get(sid), from = src.node(sid);
       if (!t || !from) continue;
       const node = this.newNode(), d = node.data;
-      copyData(d, from.data);
+      copyData(d, from.data, t.timebase);
       d.set("name", nameOf(t.name));
       const parent = t.parent ? copied.get(t.parent) : undefined;
       const pnode = parent ? this.trackNode(parent) : undefined;
@@ -2512,6 +2554,7 @@ export class Model {
       }
       const route = (id: string | null) => {
         if (!id) return null;
+        if (id === MAIN_OUT) return MAIN_OUT;
         if (copied.has(id)) return copied.get(id)!;
         if (srcReturns.some((r) => r.id === id)) return placeReturn(id);
         return null;
@@ -3378,6 +3421,7 @@ export class Model {
       else if (m.tick > s) { if (atCut) this.markerMap.delete(m.id); else { this.moveMarker(m, s); atCut = true; } }
     }
     this.shiftComments((t) => (t >= e ? t - len : t > s ? s : t));
+    this.shiftComps((t) => (t >= e ? t - len : t > s ? s : t));
     this.doc.commit();
   }
 
@@ -3408,6 +3452,7 @@ export class Model {
     }
     for (const m of this.markers()) if (m.tick >= s) this.shiftBy(m.id, len);
     this.shiftComments((t) => (t >= s ? t + len : t));
+    this.shiftComps((t) => (t >= s ? t + len : t));
     this.doc.commit();
   }
 
@@ -3427,6 +3472,7 @@ export class Model {
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
     for (const c of work.values()) if (on.has(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
     this.shiftComments((t) => (t >= e ? t - len : t > s ? s : t), tracks);
+    this.shiftComps((t) => (t >= e ? t - len : t > s ? s : t), tracks);
     this.doc.commit();
   }
   /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
@@ -3446,20 +3492,30 @@ export class Model {
       this.copySound(right, { ...c, fades: null });
     }
     this.shiftComments((t) => (t >= s ? t + len : t), tracks);
+    this.shiftComps((t) => (t >= s ? t + len : t), tracks);
     this.doc.commit();
   }
 
-  /** Copies the automation points in [s, e) to start at `to`, every lane. Doesn't commit. */
-  private copyAutoRange(s: number, e: number, to: number) {
+  /** The automation points in [s, e), every lane, as they are now (read before an edit that would move them). */
+  private readAutoRange(s: number, e: number): { ref: string; tick: number; v: number; sub: number }[] {
     this.settleAuto();
     const pts = this.doc.getMap("autoPts"), shifts = this.shifts(), hidden = this.autoHidden();
+    const out: { ref: string; tick: number; v: number; sub: number }[] = [];
     for (const id of [...pts.keys()]) {
       if (hidden.has(id)) continue;
       const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
       const tick = p ? p[1] + (shifts.get(id) ?? 0) : -1;
       if (!p || tick < s || tick >= e) continue;
+      out.push({ ref: p[0], tick, v: p[2], sub: p[3] ?? 0 });
+    }
+    return out;
+  }
+  /** Puts points read by readAutoRange from `s` so they start at `to`. Doesn't commit. */
+  private putAutoRange(list: { ref: string; tick: number; v: number; sub: number }[], s: number, to: number) {
+    const pts = this.doc.getMap("autoPts");
+    for (const p of list) {
       const nid = newId();
-      pts.set(nid, [p[0], Math.round(tick - s + to) - this.shiftOf(nid), p[2], p[3] ?? 0]);
+      pts.set(nid, [p.ref, Math.round(p.tick - s + to) - this.shiftOf(nid), p.v, p.sub]);
     }
   }
   /**
@@ -3472,12 +3528,12 @@ export class Model {
     if (this.anyShut()) return null;
     const len = Math.round(e - s);
     if (len <= 0) return null;
+    // The section is read first: making room at `to` can move or cut its second half.
+    const pieces = this.rangePieces(this.tracks().map((t) => t.id), s, s + len);
+    const auto = this.readAutoRange(s, s + len);
     this.insertTime(to, len);
-    // The source moved later when it was at or after `to`.
-    const a = s >= to ? s + len : s, b = a + len;
-    const pieces = this.rangePieces(this.tracks().map((t) => t.id), a, b);
-    if (pieces.length) this.pasteClips(pieces.map((c) => ({ clip: c, span: { ...c.span, s: c.span.s - a + to }, lane: null })));
-    this.copyAutoRange(a, b, to);
+    if (pieces.length) this.pasteClips(pieces.map((c) => ({ clip: c, span: { ...c.span, s: c.span.s - s + to }, lane: null })));
+    this.putAutoRange(auto, s, to);
     let id: string | null = null;
     if (marker) {
       id = this.addMarker(to, marker.name);
@@ -3492,8 +3548,9 @@ export class Model {
   }
   /** Deletes a section's marker and its time from the whole song (Ardour's Delete Section). One undo step. */
   deleteSongRange(markerId: string | null, s: number, e: number) {
-    if (this.anyShut()) return;
-    if (markerId) { this.markerMap.delete(markerId); this.doc.commit(); }
+    if (this.anyShut() || Math.round(e - s) <= 0) return;
+    // The marker goes in the same commit as the time (one undo step): deleteTime commits both.
+    if (markerId) this.markerMap.delete(markerId);
     this.deleteTime(s, e);
   }
 
@@ -3532,6 +3589,7 @@ export class Model {
   /** Fades and crossfades (Clip.xf) on several clips, one undo step. */
   setFades(edits: { id: string; fades: Fades; xf: number | null; xs?: "eqp" | "lin" | null }[]) {
     edits = edits.filter((x) => this.free([x.id]).length);
+    this.keepTakes(edits.map((x) => x.id)); // a take's fade changes its sound: the comp keeps what it played
     for (const e of edits) {
       const m = this.clip(e.id);
       if (!m) continue;
@@ -4026,6 +4084,8 @@ export class Model {
   editTempo(put: { id?: string; tick?: number; bpm?: number; ramp?: boolean }[], remove: string[] = []): string[] {
     if (this.shut("tempo")) return [];
     const tm = this.doc.getMap("tempo"), map = this.tempoMap(), made: string[] = [];
+    // The whole batch is checked first: a bad entry mustn't leave the removals done.
+    for (const e of put) if (!e.id && !Number.isFinite(e.tick)) throw new Error("A new tempo point needs a tick.");
     return this.retempo(() => {
       for (const id of remove) tm.delete(id);
       for (const e of put) {
@@ -4084,6 +4144,8 @@ export class Model {
       const d = this.trackNode(t.id)!.data;
       for (const c of t.comps) d.set(`cmp:${c.id}`, { s: to(c.s), e: to(c.e), lane: c.lane, at: c.at });
     }
+    // Written ranges are settled against the old timeline first: moved points must not land inside a range that never covered them.
+    if (timed.size) this.settleAuto();
     const pts = this.doc.getMap("autoPts");
     for (const id of pts.keys()) {
       const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);

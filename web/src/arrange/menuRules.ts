@@ -21,8 +21,8 @@ export function tidy<T extends RuleEntry>(items: T[]): T[] {
 
 /**
  * What's wrong with a menu, as sentences (none: it keeps the rules). `keyOf` gives a command's key in the
- * chosen key set; an entry with a command's id shows exactly that key. `labelOf` gives the one label an id
- * has across menus, when the caller collects them (the walker); a different label is reported.
+ * chosen key set; an entry with a command's id shows exactly that key. `labels` collects the one label a
+ * leaf entry's id has across menus (the walker); a different label is reported. Submenus are left out of that rule.
  */
 export function menuProblems(items: RuleEntry[], o: {
   keyOf?: (id: string) => string | undefined; isCommand?: (id: string) => boolean;
@@ -45,10 +45,11 @@ export function menuProblems(items: RuleEntry[], o: {
     if (/\.\.\.$/.test(e.label)) out.push(`${where}: three dots instead of an ellipsis (…)`);
     if (e.keys && /\b(Cmd|Ctrl|Option|Alt|Shift)-click\b/.test(e.keys)) out.push(`${where}: a click written in words; use the key glyphs`);
     if (o.isCommand?.(e.id) && o.keyOf && !e.items && (e.keys ?? undefined) !== o.keyOf(e.id)) out.push(`${where}: shows "${e.keys ?? ""}", the key set's key is "${o.keyOf(e.id) ?? ""}"`);
-    if (o.labels && !e.header) {
+    // Leaf entries only: a submenu's label may change with the selection ("Track Color", "Color of 3 Tracks"), so its label is neither recorded nor compared.
+    if (o.labels && !e.header && !e.items) {
       const was = o.labels.get(e.id);
       if (was === undefined) o.labels.set(e.id, e.label);
-      else if (was !== e.label && !e.items) out.push(`${where}: the id "${e.id}" is "${was}" in another menu`);
+      else if (was !== e.label) out.push(`${where}: the id "${e.id}" is "${was}" in another menu`);
     }
     if (e.items) out.push(...menuProblems(e.items, o, `${where} › `));
   }

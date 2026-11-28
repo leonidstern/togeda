@@ -9,7 +9,7 @@ const src = readFileSync(new URL("../src/arrange/timecode.ts", import.meta.url),
 const { code } = await transformWithEsbuild(src, "timecode.ts", { loader: "ts", format: "esm" });
 const tmp = new URL("./.timecode-test.mjs", import.meta.url);
 writeFileSync(tmp, code);
-const { RATES, framesToTc, tcToFrames, nearestRate, rateId, frameAt, timeOfFrame, tcAt, timeOfTc, lengthToFrames, framesToLength } = await import(tmp.href);
+const { RATES, framesToTc, tcToFrames, nearestRate, rateId, rateLabel, frameAt, timeOfFrame, tcAt, timeOfTc, lengthToFrames, framesToLength } = await import(tmp.href);
 rmSync(tmp);
 
 let failed = 0;
@@ -57,6 +57,15 @@ eq("timecode two seconds of picture in", tcAt(p, 2 + 48 * 1001 / 24000), "01:00:
 ok("frame start round-trips", frameAt(p, timeOfFrame(p, 500)) === 500);
 ok("a timecode before the song is null", timeOfTc(p, 24 * 3600 - 100) === null);
 ok("a timecode finds its time", Math.abs(timeOfTc(p, 24 * 3600 + 24) - (2 + 24 * 1001 / 24000)) < 1e-9);
+// A picture that starts at 23:59:59:23 runs on past midnight: the next frame's label is 00:00:00:00 and maps back.
+{
+  const q = { rate: rate("24"), tc: 24 * 86400 - 1, at: 0, offset: 0 };
+  ok("the frame after 23:59:59:23 is labelled 00:00:00:00", tcAt(q, 1 / 24 + 1e-6) === "00:00:00:00");
+  ok("that label maps back across the wrap", Math.abs(timeOfTc(q, 0, 100) - 1 / 24) < 1e-9, String(timeOfTc(q, 0, 100)));
+  ok("with no length a label before the start stays null", timeOfTc(q, 0) === null);
+}
+ok("a rate that isn't listed shows its own number", rateLabel({ fps: 48, df: false }) === "48 fps", rateLabel({ fps: 48, df: false }));
+ok("a listed rate keeps its label", rateLabel(rate("29.97df")) === "29.97 fps Drop");
 const late = { ...p, offset: 2 };
 eq("offset shows the picture later", frameAt(late, 2 + 2 * 1001 / 24000), 0);
 

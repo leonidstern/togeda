@@ -74,6 +74,10 @@ export function sessionActions(d: Deps): Ctx["session"] {
   /** Items go into the slot, then the slots below on the same track (as in Live), adding scenes as needed. */
   function placeItems(items: Item[], track: string, scene: string | null) {
     if (!canEdit() || !items.length) return;
+    // Checked after the files came in, before any slot is written: the scene may be gone, the audio may have no length.
+    if (scene && !data.scenes().some((s) => s.id === scene)) { toast("That scene was deleted while the files came in. Drop them again."); return; }
+    const bad = items.find((it) => !((media.get(it.hash)?.frames ?? it.frames) > 0));
+    if (bad) { toast(`Couldn't add ${bad.name}: its audio has no length. The slots stay as they were.`); return; }
     const added = group(() => {
       const order = data.scenes().map((s) => s.id);
       let at = scene ? order.indexOf(scene) : order.length;
