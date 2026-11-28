@@ -829,8 +829,11 @@ selected track's chain with each plug-in's main settings by name (space bypass,
 [ ] move, d remove, a add); enter shows its parameters from the project (no
 plug-in loaded to look) and sets one (0-1). Edits made in
 it are named "you: …". The file is watched every 500 ms, so the window's or
-an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
-playback.
+an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Space plays
+the mix from the first bar in view through afplay (bounced with plug-ins,
+kept until the project changes) with a playhead; Space pauses, ←→ jump 4
+bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
+parameters.
 
 **On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
 and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
