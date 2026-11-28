@@ -1301,8 +1301,10 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return true;
     }
     if (t == "songMove") {
-        // Stop Sharing: the project made on this Mac from the shared one keeps its folder.
-        if (!songs_->move(project, str(msg, "to", 100))) return fail("song-folder", "The project's folder can't move to it.");
+        // Stop Sharing: the project made on this Mac from the shared one keeps its folder. A project with no folder
+        // here has nothing to hand over, so that is done too (Leo 2026-11-28, "do recs").
+        if (!songs_->folder(project).empty() && !songs_->move(project, str(msg, "to", 100)))
+            return fail("song-folder", "The project's folder can't move to it.");
         return send(s, {{"t", "songMoved"}, {"req", req}}), true;
     }
     if (t == "songLock") {

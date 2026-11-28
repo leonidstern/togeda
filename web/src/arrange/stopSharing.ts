@@ -154,8 +154,36 @@ export async function stopSharing(d: StopSharingDeps): Promise<string | null> {
       await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${id}/versions`, project: id,
         body: { name: v.name, kind: "named", id: crypto.randomUUID(), at: v.at, vv: v.vv }, what: `Save version “${v.name}”` });
     }
-    // An edit that came in while this ran isn't in the copy: the online project stays open rather than lose it.
-    if (revision() !== at) throw new Error("Someone edited the project while it was copied. Nothing was closed; try again.");
+    // An edit that came in while this ran isn't in the copy yet: bring its files down and copy the project again, up
+    // to 3 times, before giving up with the online project still open (Leo 2026-11-28, "do recs": retry, then ask).
+    let seen = at;
+    const sentVoices = new Set(voices.keys());
+    for (let again = 0; revision() !== seen; again++) {
+      if (again === 3) throw new Error("Someone kept editing the project while it was copied. Nothing was closed; try again.");
+      d.progress("Copying the latest edits…");
+      const before = new Set(have);
+      await gather();
+      const fresh = [...new Set(missing)].filter((m) => !asked.has(m));
+      if (fresh.length) {
+        if (!(await d.ask(fresh))) { forgetLocalProject(id); return null; }
+        for (const m of fresh) asked.add(m);
+      }
+      if (!stable()) continue;
+      seen = revision();
+      await seed(`daw-${id}`, d.song.export({ mode: "snapshot" }));
+      if (d.comments) await seed(`daw-${id}-comments`, d.comments.export({ mode: "snapshot" }));
+      for (const hash of have) {
+        if (before.has(hash) || lost.has(hash)) continue;
+        await queueUploadFor(id, hash, (await d.size(hash)) ?? 0, projectAudio(d.song).get(hash) || undefined);
+      }
+      for (const [hash, blob] of voices) {
+        if (sentVoices.has(hash)) continue;
+        sentVoices.add(hash);
+        await putKept(`voice:${hash}`, blob);
+        await queueUploadFor(id, hash, blob.size, undefined, "voice");
+      }
+      for (const b64 of settings.values()) await storeFxState(id, b64).catch(() => {});
+    }
     // The folder goes to the new project before the online one closes: a refused move stops here, with nothing closed.
     d.progress("Moving the project's folder…");
     if (!(await d.moveFolder(d.project, id).catch(() => false))) throw new Error("Togeda couldn't hand the project's folder over, so the shared project stays as it was.");

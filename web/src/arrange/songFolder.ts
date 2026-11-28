@@ -138,6 +138,8 @@ class SongFolder {
   /** Whether the app took the folder over. `resume`: this undoes an earlier move, and the folder keeps syncing the project it is back with. */
   move(from: string, to: string, resume = false): Promise<boolean> {
     let moved = false;
+    // No app to ask: this Mac holds no folder for the project, so there is nothing to hand over (Leo 2026-11-28, "do recs").
+    if (this.bridge.state !== "ready") return Promise.resolve(true);
     return this.run(async () => {
       const s = this.now();
       if (s && s.project === from && this.openFor === from) await this.writeSong(s).catch(() => {});
