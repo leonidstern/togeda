@@ -27,7 +27,8 @@ import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 import { applyConventions, conventionStemNames, conventionsOp } from "./conventions";
 import { loudnessMiss, readConventions } from "../../src/arrange/conventions";
-import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, source as genSource, SOURCES, vary } from "../../generative";
+import { audioUnder, featuresFor, rank, type By } from "./similar";
+import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -397,8 +398,9 @@ function streaming(l: Look) {
  * services would play it, and suggested commands (not run: try them with
  * --dry-run).
  */
-async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string }) {
+async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string; deep?: boolean }) {
   const mine = await analyze(o, b);
+  const deep = b.deep && refs.length ? await compareDeep(o, resolve(refs[0].replace(/^~(?=\/|$)/, homedir()))) : null;
   let theirs: Look[] = [], label: string;
   if (b.before || b.runs || b.since) {
     theirs = [await analyze(before(o, { runs: b.runs ?? 1, since: b.since }), b)];
@@ -456,7 +458,109 @@ async function compare(o: Open, refs: string[], b: { from?: string; to?: string;
   return {
     comparedWith: label, columns: ["mix", "reference", "difference"], ...rows, bands,
     tempo: { project: mine.project.bpm, mix: mine.tempo, reference: theirs.map((l) => l.tempo) }, key: { mix: mine.key, reference: theirs.map((l) => l.key) },
-    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: moves, plugins: mine.plugins,
+    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: [...moves, ...(deep?.suggested ?? [])], plugins: mine.plugins,
+    ...(deep ? { deep: deep.report } : {}),
+  };
+}
+
+/**
+ * compare --deep (Leo 2026-11-28, compare recs 1-4): the mix (bounced dry) and the first reference read as
+ * music (sections, energy by bar, groove by bar, swing) and fingerprinted (low end): section by section,
+ * the arrangement's shape, the groove, the low end, each difference with a command to try.
+ */
+async function compareDeep(o: Open, ref: string) {
+  if (!existsSync(ref)) throw new Error(`no reference file ${ref}`);
+  const dir = mkdtempSync(join(tmpdir(), "togeda-deep-")), mix = join(dir, "mix.wav");
+  await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
+  type M = { bpm: number; sections: { label: string; fromBar: number; toBar: number; levelDb: number }[]; energy: { bar: number; db: number; bright: number; width: number; low: number }[];
+    groove: { bar: number; kick: string; snare: string; hats: string }[]; swingPercent: number | null; chords: string[]; key: { fromBar: number; key: string }[] };
+  const music = (f: string) => JSON.parse(execFileSync(renderBin(), ["music", f], { encoding: "utf8", maxBuffer: 64 << 20 })) as M;
+  const feat = (f: string) => JSON.parse(execFileSync(renderBin(), ["features", f], { encoding: "utf8" })) as { lowSidePercent: number; duckDb: number; bands: number[]; flatness: number };
+  const [mm, rm, mf, rf] = [music(mix), music(ref), feat(mix), feat(ref)];
+  rmSync(dir, { recursive: true, force: true });
+  const r1 = (x: number) => Math.round(x * 10) / 10, P = JSON.stringify(o.dir), suggested: string[] = [], say: string[] = [];
+  // 1. Section by section, in order (the last ones paired from the end when the counts differ).
+  const avgIn = (m: M, a: number, z: number, k: "db" | "bright" | "width" | "low") => { const v = m.energy.filter((e) => e.bar >= a && e.bar <= z).map((e) => e[k]); return v.length ? r1(v.reduce((x, y) => x + y, 0) / v.length) : null; };
+  const n = Math.min(mm.sections.length, rm.sections.length);
+  const sections = Array.from({ length: n }, (_, i) => {
+    const a = mm.sections[i], c = rm.sections[i];
+    const row = (k: "db" | "bright" | "width" | "low") => { const x = avgIn(mm, a.fromBar, a.toBar, k), y = avgIn(rm, c.fromBar, c.toBar, k); return { mix: x, reference: y, difference: x === null || y === null ? null : r1(x - y) }; };
+    const out = { mix: `${a.label} bars ${a.fromBar}-${a.toBar}`, reference: `${c.label} bars ${c.fromBar}-${c.toBar}`, loudnessDb: row("db"), brightPercent: row("bright"), widthPercent: row("width"), lowPercent: row("low") };
+    const d = out.loudnessDb.difference, lowD = out.lowPercent.difference;
+    if (d !== null && Math.abs(d) >= 3) say.push(`section ${i + 1} (${out.mix}) is ${Math.abs(d)} dB ${d > 0 ? "louder" : "quieter"} than theirs (${out.reference}) against the rest of the song`);
+    if (lowD !== null && Math.abs(lowD) >= 10) say.push(`section ${i + 1} has ${Math.abs(lowD)} points ${lowD > 0 ? "more" : "less"} low end than theirs`);
+    return out;
+  });
+  // 2. The arrangement: sections, length, where full energy first arrives (within 1.5 dB of the loudest bar).
+  const full = (m: M) => { const top = Math.max(...m.energy.map((e) => e.db)); return m.energy.find((e) => e.db >= top - 1.5)?.bar ?? null; };
+  const arrangement = { sections: [mm.sections.length, rm.sections.length], bars: [mm.energy.length, rm.energy.length], fullEnergyAtBar: [full(mm), full(rm)] };
+  if (arrangement.fullEnergyAtBar[0] && arrangement.fullEnergyAtBar[1] && Math.abs(arrangement.fullEnergyAtBar[0] - arrangement.fullEnergyAtBar[1]) >= 8)
+    say.push(`your track reaches full energy at bar ${arrangement.fullEnergyAtBar[0]}, theirs at bar ${arrangement.fullEnergyAtBar[1]}`);
+  // 3. The groove: each drum's most common bar, steps that differ, swing.
+  const usual = (m: M, k: "kick" | "snare" | "hats") => { const c = new Map<string, number>(); for (const g of m.groove) if (/[KSH]/.test(g[k])) c.set(g[k], (c.get(g[k]) ?? 0) + 1); return [...c].sort((x, y) => y[1] - x[1])[0]?.[0] ?? ".".repeat(16); };
+  const groove = (["kick", "snare", "hats"] as const).map((k) => { const a = usual(mm, k), c = usual(rm, k); return { drum: k, mix: a, reference: c, differentSteps: [...a].filter((x, i) => (x !== ".") !== (c[i] !== ".")).length }; });
+  const swing = { mix: mm.swingPercent, reference: rm.swingPercent };
+  const off = groove.filter((g) => g.differentSteps >= 3);
+  if (off.length) {
+    say.push(`the groove differs on ${off.map((g) => `${g.drum} (${g.differentSteps} steps)`).join(", ")}`);
+    suggested.push(`togeda pattern ${P} algo --kick ${groove[0].reference.replace(/[KSH]/g, "x")} --snare ${groove[1].reference.replace(/[KSH]/g, "x")} --hats ${groove[2].reference.replace(/[KSH]/g, "x")} --bars 4 --track "Ref drums" --dry-run   # their drum pattern, to try next to yours`);
+  }
+  if (swing.mix !== null && swing.reference !== null && Math.abs(swing.mix - swing.reference) >= 4)
+    say.push(`swing: yours ${swing.mix}%, theirs ${swing.reference}%`), suggested.push(`togeda vary ${P} '#<drums clip>' --swing ${r1(swing.reference / 100)} --dry-run   # their swing`);
+  // 4. The low end: mono under 120 Hz, and the mids ducking after each beat (sidechain).
+  const low = { sidePercentUnder120Hz: { mix: r1(mf.lowSidePercent), reference: r1(rf.lowSidePercent) }, duckAfterBeatDb: { mix: r1(mf.duckDb), reference: r1(rf.duckDb) } };
+  if (mf.lowSidePercent - rf.lowSidePercent >= 5) say.push(`your low end is wider: ${r1(mf.lowSidePercent)}% side under 120 Hz, theirs ${r1(rf.lowSidePercent)}% (keep bass mono)`);
+  if (rf.duckDb - mf.duckDb <= -2) {
+    say.push(`theirs pumps: the mids dip ${r1(mf.duckDb - rf.duckDb)} dB more after each beat than yours (sidechain)`);
+    suggested.push(`togeda auto ${P} <pad or bass track> vol --shape duck --from 1 --to 9 --depth ${Math.min(10, Math.round(mf.duckDb - rf.duckDb + 2))} --dry-run   # a pump like theirs`);
+  }
+  // 5. Harmony (compare 7): chord rhythm, how many chords, the loop they repeat, chords outside the key; only
+  // between two files that have notes (flatness as in similar), in numerals so any key compares.
+  const pitched = mf.flatness < 0.25 && rf.flatness < 0.25;
+  const harmony = pitched ? (() => {
+    const a = harmonyOf(mm), c = harmonyOf(rm);
+    if (!a || !c) return null;
+    if (Math.abs(a.barsPerChord - c.barsPerChord) >= 1) say.push(`chord rhythm: yours changes chord every ${a.barsPerChord} bars, theirs every ${c.barsPerChord}`);
+    if (Math.abs(a.distinct - c.distinct) >= 3) say.push(`${a.distinct} different chords in yours, ${c.distinct} in theirs`);
+    if (a.asMajor.join(" ") === c.asMajor.join(" ")) say.push(`the same progression as theirs (${c.loopChords.join(" ")} in their key)`);
+    else if (a.loopBars && c.loopBars && a.loopBars !== c.loopBars) say.push(`your chords repeat every ${a.loopBars} bars, theirs every ${c.loopBars}`);
+    if (Math.abs(a.outsideKeyPercent - c.outsideKeyPercent) >= 20) say.push(`${a.outsideKeyPercent}% of your bars have a chord outside the key, ${c.outsideKeyPercent}% of theirs`);
+    return { mix: a, reference: c };
+  })() : null;
+  return { report: { sections, arrangement, groove, swing, lowEnd: low, harmony: harmony ?? (pitched ? "no chords found" : "left out: one of them has no notes (drums or noise)"), summary: say }, suggested };
+}
+
+const PCS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const NUMERALS = ["I", "bII", "II", "bIII", "III", "IV", "#IV", "V", "bVI", "VI", "bVII", "VII"];
+/**
+ * A file's harmony from togeda-render's chords by bar: numerals against its first key (lower case = minor),
+ * bars per chord, chords used, the shortest loop (1-8 bars) that 80% of bars repeat, chords outside the key.
+ */
+function harmonyOf(m: { chords: string[]; key: { key: string }[] }) {
+  const bars = m.chords.filter((c) => c !== "N");
+  if (bars.length < 2 || !m.key.length) return null;
+  const key = m.key[0].key, tonic = PCS.indexOf(key.replace(/m$/, "")), minor = key.endsWith("m");
+  const num = (ch: string) => { const r = PCS.indexOf(ch.replace(/m$/, "")); if (r < 0 || tonic < 0) return ch; const n = NUMERALS[(r - tonic + 12) % 12]; return ch.endsWith("m") ? n.replace(/[IV]+/, (r2) => r2.toLowerCase()) : n; };
+  const seq = m.chords.map((c) => (c === "N" ? "-" : num(c)));
+  const runs: string[] = [];
+  for (const x of seq) if (x !== "-" && runs[runs.length - 1] !== x) runs.push(x);
+  let loopBars = 0;
+  for (let p = 1; p <= 8 && !loopBars; p++) {
+    let same = 0, all = 0;
+    for (let i = p; i < seq.length; i++) if (seq[i] !== "-") { all++; if (seq[i] === seq[i - p]) same++; }
+    if (all >= p && same / all >= 0.8) loopBars = p;
+  }
+  const loopNums: string[] = [];
+  for (const x of (loopBars ? seq.slice(seq.findIndex((y) => y !== "-")).slice(0, loopBars) : runs.slice(0, 8))) if (x !== "-" && loopNums[loopNums.length - 1] !== x) loopNums.push(x);
+  // Numerals count from the tonic's major scale, so a minor key's own III, VI and VII are bIII, bVI and bVII.
+  const inKey = minor ? ["i", "ii", "bIII", "iv", "v", "V", "bVI", "bVII"] : ["I", "ii", "iii", "IV", "V", "vi"];
+  const named = (n: string) => { const up = n.replace(/[iv]+/, (r2) => r2.toUpperCase()), i = NUMERALS.indexOf(up); if (i < 0 || tonic < 0) return n; return PCS[(tonic + i) % 12] + (n === up ? "" : "m"); };
+  return {
+    key, barsPerChord: Math.round((bars.length / Math.max(1, runs.length)) * 10) / 10, distinct: new Set(bars).size,
+    loopBars: loopBars || null, loop: loopNums, loopChords: loopNums.map(named),
+    // The loop counted from the relative major, so Am F C G in A minor and in C major (one key read two ways) match.
+    asMajor: loopNums.map((n) => { const c2 = named(n), r = PCS.indexOf(c2.replace(/m$/, "")), t = (tonic + (minor ? 3 : 0)) % 12; const x = NUMERALS[(r - t + 12) % 12]; return c2.endsWith("m") ? x.replace(/[IV]+/, (r2) => r2.toLowerCase()) : x; }),
+    outsideKeyPercent: Math.round((100 * seq.filter((x) => x !== "-" && !inKey.includes(x)).length) / bars.length),
   };
 }
 
@@ -1147,6 +1251,114 @@ function sectionSpan(o: Open, key: string) {
 }
 
 /** export --m4a (afconvert, the Mac's AAC encoder) or --dawproject (dawproject/write.ts, the audio decoded by togeda-render). */
+/**
+ * EQ match (Leo 2026-11-28, compare 5): the octave bands where the mix differs from the reference by 2 dB or
+ * more (62 Hz to 8 kHz; the sub and air left to taste), each moved half the way, at most 6 dB, on an
+ * AUNBandEQ (its parameters: Bypass 1000+n, Type 2000+n, Frequency 3000+n 10-23,520 Hz, Gain 4000+n -96 to
+ * 24 dB, Bandwidth 5000+n 0.05-5 octaves, all linear 0-1; types 0 bell, 7 low shelf, 8 high shelf).
+ */
+async function eqMatch(o: Open, a: Args): Promise<string> {
+  if (process.platform !== "darwin") throw new Error("match uses Apple's AUNBandEQ: a Mac only for now");
+  const ref = a.pos[0];
+  if (!ref) throw new Error("match <project> <reference.wav>");
+  const c = await compare(o, [ref], { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined });
+  const moves = c.bands.filter((b) => b.difference !== null && Math.abs(b.difference) >= 2 && b.hz >= 60 && b.hz <= 8500)
+    .sort((x, y) => Math.abs(y.difference!) - Math.abs(x.difference!)).slice(0, 6).sort((x, y) => x.hz - y.hz)
+    .map((b) => ({ hz: b.hz, gain: Math.max(-6, Math.min(6, Math.round((-b.difference! / 2) * 10) / 10)) }));
+  if (!moves.length) return `already within 2 dB of ${basename(ref)} in every band from 62 Hz to 8 kHz: no EQ added`;
+  const m = o.model, target = typeof a.flags.track === "string" && a.flags.track.toLowerCase() !== "main" ? track(o, a.flags.track) : m.masterTrack();
+  if (!target) throw new Error("no Main to put it on");
+  const eq = findPlugin("AU:aufx:nbeq:appl"), key = newKey();
+  m.addFx(target.id, { key, plugin: eq.id, name: eq.name, vendor: eq.vendor, format: eq.format }, true);
+  const lin = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  moves.forEach((mv, i) => {
+    const shelf = mv.hz < 70 ? 7 : mv.hz >= 8000 ? 8 : 0;
+    m.setFxParam(target.id, key, String(1000 + i), 0);
+    m.setFxParam(target.id, key, String(2000 + i), shelf / 10);
+    m.setFxParam(target.id, key, String(3000 + i), lin(mv.hz, 10, 23520));
+    m.setFxParam(target.id, key, String(4000 + i), lin(mv.gain, -96, 24));
+    m.setFxParam(target.id, key, String(5000 + i), lin(1, 0.05, 5));
+  });
+  // The bands not used stay off.
+  for (let i = moves.length; i < 16; i++) m.setFxParam(target.id, key, String(1000 + i), 1);
+  const hz = (x: number) => (x >= 1000 ? `${x / 1000} kHz` : `${x} Hz`);
+  return [`EQ match to ${basename(ref)} on ${target.name} (AUNBandEQ):`, ...moves.map((mv) => `  ${mv.gain > 0 ? "+" : ""}${mv.gain} dB ${mv.hz < 70 ? "low shelf" : mv.hz >= 8000 ? "high shelf" : "bell, 1 octave"} at ${hz(mv.hz)}`),
+    `then: togeda compare ${JSON.stringify(o.dir)} ${JSON.stringify(ref)} (or compare --before) to see it closer; Revert takes it out`].join("\n");
+}
+
+/** A WAV (24-bit stereo, 48 kHz) from planar samples. */
+function wav24(path: string, l: Float32Array, r: Float32Array) {
+  const n = l.length, b = Buffer.alloc(44 + n * 6);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 6, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * 6, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write("data", 36); b.writeUInt32LE(n * 6, 40);
+  for (let i = 0; i < n; i++) for (const [c, x] of [[0, l[i]], [1, r[i]]] as const) b.writeIntLE(Math.round(Math.max(-1, Math.min(1, x)) * 8388607), 44 + i * 6 + c * 3, 3);
+  writeFileSync(path, b);
+}
+/**
+ * Level-matched A/B (Leo 2026-11-28, compare 6): the mix's stretch (the bars given, else its loudest
+ * --seconds) and the reference's loudest stretch of the same length, each brought to -16 LUFS, then
+ * A, B, A, B with half a second between, as one WAV, plus A and B apart.
+ */
+async function abClips(o: Open, a: Args): Promise<string> {
+  const ref = a.pos[0] ? resolve(a.pos[0].replace(/^~(?=\/|$)/, homedir())) : "";
+  if (!ref || !existsSync(ref)) throw new Error("ab <project> <reference.wav>");
+  const dir = mkdtempSync(join(tmpdir(), "togeda-ab-")), mix = join(dir, "mix.wav");
+  const ranged = !!(a.flags.from || a.flags.to);
+  await bounce(o, { out: mix, tail: 0, tailGiven: ranged, from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined, stems: false, heard: false, dry: false, app: false });
+  const read = (f: string) => { const out = join(dir, `${basename(f)}.f32`), info = JSON.parse(execFileSync(renderBin(), ["decode", f, out], { encoding: "utf8" })) as { frames: number; channels: number }; const buf = readFileSync(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4); return { l: all.subarray(0, info.frames), r: info.channels > 1 ? all.subarray(info.frames, 2 * info.frames) : all.subarray(0, info.frames) }; };
+  const A0 = read(mix), B0 = read(ref);
+  const secs = a.flags.seconds ? num(a.flags.seconds, "seconds") : 10, n = ranged ? A0.l.length : Math.min(A0.l.length, Math.round(secs * 48000));
+  // The loudest stretch: the window of n frames with the most energy (in 0.1 s steps).
+  const loudest = (x: { l: Float32Array; r: Float32Array }, len: number) => {
+    const step = 4800, e: number[] = [];
+    for (let i = 0; i + step <= x.l.length; i += step) { let s2 = 0; for (let k = i; k < i + step; k++) s2 += x.l[k] * x.l[k] + x.r[k] * x.r[k]; e.push(s2); }
+    const w = Math.max(1, Math.floor(len / step));
+    let best = 0, bestE = -1, run2 = e.slice(0, w).reduce((p, q) => p + q, 0);
+    for (let i = 0; i + w <= e.length; i++) { if (i) run2 += e[i + w - 1] - e[i - 1]; if (run2 > bestE) bestE = run2, best = i; }
+    const at = best * step;
+    return { l: x.l.slice(at, at + len), r: x.r.slice(at, at + len) };
+  };
+  const A = ranged ? { l: A0.l.slice(0, n), r: A0.r.slice(0, n) } : loudest(A0, n), B = loudest(B0, Math.min(n, B0.l.length));
+  // Each to -16 LUFS (its integrated loudness from togeda-render).
+  const lufsOf = (x: { l: Float32Array; r: Float32Array }, name: string) => { const f = join(dir, name); wav24(f, x.l, x.r); return (JSON.parse(execFileSync(renderBin(), ["analyze-wav", f], { encoding: "utf8" })) as { lufs: number }).lufs; };
+  const la = lufsOf(A, "a.wav"), lb = lufsOf(B, "b.wav"), ga = 10 ** ((-16 - la) / 20), gb = 10 ** ((-16 - lb) / 20);
+  const scale = (x: { l: Float32Array; r: Float32Array }, g: number) => ({ l: x.l.map((v) => v * g), r: x.r.map((v) => v * g) });
+  const As = scale(A, ga), Bs = scale(B, gb), gap = new Float32Array(24000);
+  const seq = [As, Bs, As, Bs], total = seq.reduce((t, x) => t + x.l.length + gap.length, 0), L = new Float32Array(total), R = new Float32Array(total);
+  let at = 0;
+  for (const x of seq) { L.set(x.l, at); R.set(x.r, at); at += x.l.length + gap.length; }
+  const outDir = join(o.dir, "Bounced Files");
+  mkdirSync(outDir, { recursive: true });
+  const out = a.flags.out ? resolve(String(a.flags.out)) : join(outDir, `${o.name} - AB with ${basename(ref).replace(/\.[^.]+$/, "")}.wav`);
+  wav24(out, L, R);
+  wav24(out.replace(/\.wav$/, " - A.wav"), As.l, As.r);
+  wav24(out.replace(/\.wav$/, " - B.wav"), Bs.l, Bs.r);
+  rmSync(dir, { recursive: true, force: true });
+  let clip = 0;
+  for (const x of [As.l, As.r, Bs.l, Bs.r]) for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > clip) clip = Math.abs(x[i]);
+  return JSON.stringify({ file: out, order: "A (yours), B (reference), A, B", seconds: Math.round((A.l.length / 48000) * 10) / 10, loudness: { mixWas: la, referenceWas: lb, both: -16 },
+    ...(clip > 1 ? { note: "a quieter part was raised past full scale and clipped: try --seconds or other bars" } : {}) }, null, 2);
+}
+
+/** togeda similar's answer: the reference against every audio file under the folders (your sound places by default). */
+async function similarText(ref: string, a: Args, asJson: boolean): Promise<string> {
+  const ins = a.flags.in ? [String(a.flags.in)] : [];
+  for (let i = 0; i < process.argv.length; i++) if (process.argv[i] === "--in" && process.argv[i + 1] && !ins.includes(process.argv[i + 1])) ins.push(process.argv[i + 1]);
+  const roots = ins.length ? ins.map((x) => resolve(x.replace(/^~(?=\/|$)/, homedir()))) : [...soundRoots(), join(homedir(), ".togeda", "freesound")].filter((d) => existsSync(d));
+  const files = audioUnder(roots, AUDIO_EXT).filter((f) => f !== ref);
+  const t0 = Date.now();
+  const feats = await featuresFor([ref, ...files], renderBin(), (d, n) => { if (n > 50 && d % 50 === 0) process.stderr.write(`\rreading ${d}/${n} files…${d === n ? "\n" : ""}`); });
+  const rf = feats.get(ref);
+  if (!rf) throw new Error(`can't read ${ref}`);
+  feats.delete(ref);
+  const by = String(a.flags.by ?? "all") as By;
+  if (!["all", "timbre", "rhythm", "harmony"].includes(by)) throw new Error("--by timbre, rhythm or harmony");
+  const ranked = rank(rf, feats, by).slice(0, a.flags.max ? num(a.flags.max, "max") : 20);
+  if (asJson) return JSON.stringify({ reference: ref, compared: feats.size, by, closest: ranked }, null, 2);
+  return [`closest to ${basename(ref)} by ${by} (of ${feats.size} files, ${((Date.now() - t0) / 1000).toFixed(1)} s):`,
+    ...ranked.map((r, i) => `${String(i + 1).padStart(3)}  ${r.distance.toFixed(2)}  ${by === "all" ? `(${Object.entries(r.parts).map(([k, v]) => `${k} ${v}`).join(", ")})  ` : ""}${r.file.replace(homedir(), "~")}`)].join("\n");
+}
+
 async function exportAs(o: Open, a: Args): Promise<string> {
   if (a.flags.m4a) {
     if (process.platform !== "darwin") throw new Error("export --m4a uses the Mac's own AAC encoder (afconvert); on this computer bounce a WAV instead");
@@ -1420,7 +1632,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   pattern: {
-    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --style rock | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
+    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [--steps n] [algo: --style rock | rock+funk | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
     help: "a pattern from the generative side into a MIDI clip: rules (house, techno-fill, bass-acid, arp-up… in the project's key), rhythm algorithms (algo), or a drummer's take (gmd-…, egmd-…); --feel lays a drummer's timing and accents on it",
     run: (o, a) => {
       const m = o.model, [name] = a.pos;
@@ -1442,7 +1654,8 @@ export const OPS: Record<string, Op> = {
           drums = dt ? m.clips().filter((c) => c.span.t === dt.id && c.notes).flatMap((c) => { const off = (c.span.s - at) / (m.ticksPerBar() / 4); return readNotes(m, c.id).map((n) => ({ pitch: n.note, at: n.at + off, length: n.length })); }).filter((n) => n.at >= 0 && n.at < bars * 4) : [];
         }
       }
-      const { notes, credits } = makeNotes(p, { bars, key, drums, hits: a.flags.hits ? num(a.flags.hits, "hits") : undefined, rotate: a.flags.rotate ? num(a.flags.rotate, "rotate") : undefined, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed: a.flags.seed ? num(a.flags.seed, "seed") : undefined,
+      const time = timeOf(m.sig(), a.flags.steps ? num(a.flags.steps, "steps") : undefined);
+      const { notes, credits } = makeNotes(p, { bars, key, drums, time, hits: a.flags.hits ? num(a.flags.hits, "hits") : undefined, rotate: a.flags.rotate ? num(a.flags.rotate, "rotate") : undefined, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed: a.flags.seed ? num(a.flags.seed, "seed") : undefined,
         algo: { kick: sp("kick"), snare: sp("snare"), hats: sp("hats"), style: sp("style") }, feel: sp("feel"), amount: a.flags.amount !== undefined ? num(a.flags.amount, "amount") : undefined });
       const trackName = String(a.flags.track ?? ({ drums: "Drums", bass: "Bass", chords: "Chords", arp: "Arp" } as const)[p.kind]);
       const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === trackName.toLowerCase())?.id ?? midiTrack(m, trackName, { by: by(a, o) });
@@ -1456,21 +1669,26 @@ export const OPS: Record<string, Op> = {
     },
   },
   arrange: {
-    usage: "arrange <project> <genre> [--key Am] [--melody] [--seed n] [--at <bar>]", write: true,
+    usage: "arrange <project> <genre> [--key Am] [--bars n | --form \"intro 8, drop 16, break 4…\"] [--bpm [n]] [--sig 7/8] [--steps n] [--melody] [--seed n] [--at <bar>]", write: true,
     help: "a whole song from the generative side: the genre's form as sections, drums with fills, builds, drops and breaks, a bass locked to the kick, chords, arps (and a melody): house, techno, trance, garage, breakbeat, dnb, dubstep, trap, electro",
     run: (o, a) => {
       const m = o.model, genre = String(a.pos[0] ?? "").toLowerCase();
       if (!FORMS[genre]) throw new Error(`arrange <project> <genre>: ${Object.keys(FORMS).join(", ")}`);
       if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
       const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(sc.mode) : true };
-      const plan = arrangeSong(genre, key, { melody: !!a.flags.melody, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1 });
+      // The project's time (Leo 2026-11-28, "make it time independent"): its tempo and signature stay unless
+      // --bpm or --sig say otherwise; the form is the genre's, or --form's, fitted to --bars.
+      if (typeof a.flags.sig === "string") { const [n, d] = a.flags.sig.split("/").map(Number); if (!(n > 0) || ![2, 4, 8, 16].includes(d)) throw new Error("--sig like 4/4, 3/4, 6/8, 7/8"); m.setSig(n, d); }
+      if (a.flags.bpm !== undefined) m.setTempo(a.flags.bpm === true ? FORMS[genre].bpm : num(a.flags.bpm, "bpm"));
+      const plan = arrangeSong(genre, key, { melody: !!a.flags.melody, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1,
+        form: typeof a.flags.form === "string" ? parseForm(a.flags.form) : undefined, bars: a.flags.bars ? num(a.flags.bars, "bars") : undefined,
+        time: timeOf(m.sig(), a.flags.steps ? num(a.flags.steps, "steps") : undefined) });
       const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();
-      if (!a.flags.at) m.setTempo(plan.bpm);
       for (const sec of plan.sections) m.addMarker(start + sec.at * tpb, sec.name);
       const trackFor = (name: string) => m.tracks().find((x) => x.midi && x.name === name)?.id ?? midiTrack(m, name, { by: by(a, o) });
       for (const c of plan.clips) midiClip(m, trackFor(c.part), start + c.at * tpb, c.bars, c.notes, { name: c.name, by: by(a, o) });
       const total = plan.sections.reduce((x, y) => x + y.bars, 0);
-      return [`${genre} at ${plan.bpm} BPM${a.flags.at ? " (tempo kept)" : ""}, ${total} bars:`, ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy})`), `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
+      return [`${genre} at ${m.bpm()} BPM${a.flags.bpm === undefined ? ` (the project's; ${genre} is usually ${plan.bpm}: --bpm sets it)` : ""}, ${m.sig().join("/")}, ${total} bars:`, ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy})`), `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
     },
   },
   vary: {
@@ -1699,11 +1917,21 @@ export const OPS: Record<string, Op> = {
     },
   },
   compare: {
-    usage: "compare <project> <reference.wav…> | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
-    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands",
+    usage: "compare <project> <reference.wav…> [--deep] | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
+    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands; --deep: section by section, the arrangement, the groove and the low end against the first reference",
     run: (o, a) => compare(o, a.pos, { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
       before: !!a.flags.before, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined, since: a.flags.since ? String(a.flags.since) : undefined,
-      with: a.flags.with ? String(a.flags.with) : undefined }),
+      with: a.flags.with ? String(a.flags.with) : undefined, deep: !!a.flags.deep }),
+  },
+  match: {
+    usage: "match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>]", write: true,
+    help: "EQ match: an EQ (Apple's AUNBandEQ, on every Mac) on Main or a track, set from the octave-band differences to the reference: half of each gap of 2 dB or more, ±6 dB at most, shelves at the ends; then compare --before tells if it got closer",
+    run: async (o, a) => eqMatch(o, a),
+  },
+  ab: {
+    usage: "ab <project> <reference.wav> [--from <bar> --to <bar>] [--seconds 10] [--out <file>]",
+    help: "a level-matched A/B: your mix (its loudest stretch, or the bars given) then the reference's loudest stretch, both at -16 LUFS, twice, as one WAV in Bounced Files/ (and A and B apart), to judge by ear without louder-sounds-better",
+    run: async (o, a) => abClips(o, a),
   },
   level: {
     usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,
@@ -2028,7 +2256,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
-      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
+      "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
+      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
@@ -2338,6 +2567,19 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return [...list.slice(0, max).map((p) => `${p.name}  ${p.kind}${p.bpm ? `  ${p.bpm} BPM` : ""}  ${p.bars} bar${p.bars === 1 ? "" : "s"}  ${genSource(p.source)?.name ?? p.source}${p.drummer ? ` (${p.drummer})` : ""}${p.loop ? `  loop: ${p.loop.bars} bar${p.loop.bars > 1 ? "s" : ""} from bar ${p.loop.at}, ×${p.loop.repeats}` : ""}${p.sameAs ? `  (${p.sameAs} takes share it)` : ""}  ${p.tags.filter((t) => !t.startsWith("kit ")).join(", ")}`),
       `${list.length} found${missing.length ? ` (more after: togeda patterns fill ${missing.join(" / ")})` : ""}`].join("\n");
   }
+  if (cmd === "similar") {
+    // togeda similar <file> [--in dir]… [--by timbre|rhythm|harmony] [--max n]: the closest files in your library.
+    const a = parse(rest);
+    let ref = a.pos[0] ? resolve(a.pos[0].replace(/^~(?=\/|$)/, homedir())) : "";
+    if (!ref || !existsSync(ref)) throw new Error("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]");
+    // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library.
+    if (ref.endsWith(".togeda") || (statSync(ref).isDirectory() && readdirSync(ref).some((n) => n.endsWith(".togeda")))) {
+      const out = join(mkdtempSync(join(tmpdir(), "togeda-similar-")), "mix.wav");
+      await run(["bounce", ref, out, "--dry", "--json"]);
+      ref = out;
+    }
+    return similarText(ref, a, asJson);
+  }
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
     const a = parse(rest);
@@ -2346,6 +2588,16 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       min: a.flags.min !== undefined ? num(a.flags.min, "min") : undefined, max: a.flags.max !== undefined ? num(a.flags.max, "max") : undefined,
       bpm: a.flags.bpm ? num(a.flags.bpm, "bpm") : undefined, key: a.flags.key ? String(a.flags.key) : undefined,
     });
+    // --like <file>: the sounds found, closest to it first (the find-similar fingerprint).
+    if (typeof a.flags.like === "string") {
+      const ref = resolve(a.flags.like.replace(/^~(?=\/|$)/, homedir()));
+      const feats = await featuresFor([ref, ...list.map((x) => x.path)], renderBin());
+      const rf = feats.get(ref);
+      if (!rf) throw new Error(`--like: can't read ${a.flags.like}`);
+      feats.delete(ref);
+      const order = new Map(rank(rf, feats, (String(a.flags.by ?? "all")) as By).map((r, i) => [r.file, i]));
+      list.sort((x, y) => (order.get(x.path) ?? 1e9) - (order.get(y.path) ?? 1e9));
+    }
     // --tempo: the tempo from the audio itself (Auto-Warp's beat finder) where the name doesn't say it.
     if (a.flags.tempo) for (const x of list) if (x.bpm === null) {
       try { const j = JSON.parse(execFileSync(renderBin(), ["beats", x.path], { encoding: "utf8" })); if (j.bpm > 0 && j.confidence > 2) x.bpm = Math.round(j.bpm * 10) / 10; } catch { /* none */ }

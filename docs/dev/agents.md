@@ -461,3 +461,56 @@ inverted, an answer home, beats on chord tones) and nearestLoop in index.ts
 kick and snare steps counting double, placed when 12 or fewer differ, else
 its own rows as an algo pattern). Commands: `arrange`, `vary`, `pattern
 bass-on-kick|bass-in-gaps|arp-euclid|melody`, `music … --drums-to`.
+
+**Free time** (Leo 2026-11-28, "make it time independent idk feels to
+restricted"): patterns follow the project's signature and tempo
+(common.ts Time: beats a bar, steps a bar; `--steps`). Algorithms make
+their rows at any number of steps (Euclidean, additive, every n, deep and
+the rest; learned grids and Markov resampled); everything written in 4/4
+16ths is fitted (fitTime: a shorter bar keeps its first beats, a longer
+one plays its start again, another grid moves notes to the nearest step,
+16ths keep human timing). `arrange` never changes the tempo without
+`--bpm`, takes `--sig`, `--bars` (form scaled, parts in 2-bar steps) and
+`--form "name bars [low|build|high|break]"`; `--style a+b` mixes styles
+per drum.
+
+**Find similar** (Leo 2026-11-28, "what algos there to find similar
+music", "do recs"): `togeda-render features <file>` (13 MFCCs' mean and
+spread, chroma turned to the key's tonic with major/minor from
+Krumhansl-Kessler, tempo and beat strength, onsets a second and their
+band shares per bin, 10 octave bands, RMS, crest, spectral flatness
+100 Hz-5 kHz) over up to 2 minutes from the 15% mark; web/scripts/headless/
+similar.ts caches them in ~/.togeda/similar (by path, size, time; the file
+name carries the fingerprint's version) and ranks by a weighted distance
+(timbre 0.45, rhythm 0.35, harmony 0.2; each feature scaled by its spread
+across the set; harmony only between two tonal files, flatness under 0.25;
+flatness weighs into timbre). `similar <file|project>` (a project is
+bounced dry first), `sounds … --like`. Checked on the Loopcloud exports:
+drums find percussion loops, vocals find vocals, Rhodes find chord loops;
+keys against keys is the weakest.
+
+**compare --deep** (Leo 2026-11-28, "other recs": compare 1-4): the mix
+bounced dry and the first reference read by `togeda-render music` and
+`features`: sections paired in order (loudness, brightness, width, low end
+against the rest of each song), the bar full energy first arrives, each
+drum's most common bar and swing, the side share under 120 Hz and how far
+the mids dip 20-80 ms after each beat against just before the next
+(sidechain). Differences become summary lines and suggested commands
+(pattern algo with their rows, vary --swing, auto --shape duck).
+Harmony (compare 7, Leo "do recs"): only when both files have notes
+(flatness under 0.25, as `similar`), from `music`'s chords by bar as
+numerals against each file's first key: bars per chord, chords used, the
+shortest loop of 1-8 bars that 80% of bars repeat, the share of bars with a
+chord outside the key. Loops compare from the relative major, so one
+progression read in A minor and in C major still matches.
+
+**match and ab** (Leo 2026-11-28, "more on 5", "and 6"): `togeda match`
+puts Apple's AUNBandEQ (every Mac) on Main or a track from compare's
+octave-band differences: bands from 62 Hz to 8 kHz off by 2 dB or more, at
+most 6, each moved half the way (shelves at the ends; its parameters are
+linear: Frequency 10-23,520 Hz, Gain -96 to 24 dB, Bandwidth 0.05-5
+octaves, Type n/10, Bypass 1000+n). Checked: the 1 kHz gap went from -4.6
+to -0.5 dB. `togeda ab` bounces the mix (with plug-ins), takes its loudest
+--seconds (or the bars given) and the reference's loudest stretch, brings
+both to -16 LUFS and writes A, B, A, B with half a second between, plus A
+and B apart, to Bounced Files.
