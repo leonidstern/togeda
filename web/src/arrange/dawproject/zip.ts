@@ -4,7 +4,12 @@
 // entries are plain Blob slices; deflated ones go through the browser's
 // DecompressionStream. ZIP64 archives (over 4 GB) are supported.
 
-export type ZipEntry = { name: string; method: number; csize: number; usize: number; local: number };
+import { crc32 } from "../zipwrite";
+
+export type ZipEntry = { name: string; method: number; csize: number; usize: number; local: number; crc: number };
+
+/** How much one entry may expand to (the bytes actually produced, not the size it declares): project.xml and other metadata, plug-in settings, audio. */
+export const LIMIT_META = 64 * 2 ** 20, LIMIT_PRESET = 16 * 2 ** 20, LIMIT_MEDIA = 4 * 2 ** 30;
 
 const u16 = (v: DataView, o: number) => v.getUint16(o, true);
 const u32 = (v: DataView, o: number) => v.getUint32(o, true);
@@ -48,6 +53,7 @@ export class Zip {
     for (let at = 0, k = 0; k < count && at + 46 <= cd.byteLength; k++) {
       if (u32(cd, at) !== 0x02014b50) throw new Error("broken ZIP directory");
       const method = u16(cd, at + 10);
+      const crc = u32(cd, at + 16);
       let csize = u32(cd, at + 20), usize = u32(cd, at + 24), local = u32(cd, at + 42);
       const nameLen = u16(cd, at + 28), extraLen = u16(cd, at + 30), commentLen = u16(cd, at + 32);
       const name = utf8.decode(new Uint8Array(cd.buffer, cd.byteOffset + at + 46, nameLen));
@@ -62,7 +68,7 @@ export class Zip {
         }
         e += 4 + len;
       }
-      if (!name.endsWith("/")) entries.set(normPath(name), { name, method, csize, usize, local });
+      if (!name.endsWith("/")) entries.set(normPath(name), { name, method, csize, usize, local, crc });
       at += 46 + nameLen + extraLen + commentLen;
     }
     return new Zip(blob, entries);
@@ -78,19 +84,35 @@ export class Zip {
     return undefined;
   }
 
-  /** An entry's contents. Stored entries are slices of the file, read lazily. */
-  async read(e: ZipEntry): Promise<Blob> {
+  /**
+   * An entry's contents, checked against the CRC the archive holds for it (a damaged entry throws, it isn't
+   * imported as good). `limit` caps what it may expand to: a deflated entry is cut off the moment its output
+   * passes the cap (or the size it declared). A stored entry is a lazy slice of the file, read once to check it.
+   */
+  async read(e: ZipEntry, limit = LIMIT_MEDIA): Promise<Blob> {
+    if (e.usize > limit) throw new Error(`${e.name}: too large to open here`);
     const head = await bytes(this.blob, e.local, e.local + 30);
     if (u32(head, 0) !== 0x04034b50) throw new Error(`broken ZIP entry ${e.name}`);
     const start = e.local + 30 + u16(head, 26) + u16(head, 28);
     const raw = this.blob.slice(start, start + e.csize);
-    if (e.method === 0) return raw;
-    if (e.method !== 8) throw new Error(`${e.name}: unsupported ZIP compression (${e.method})`);
-    const stream = raw.stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    return new Response(stream).blob();
+    if (e.method !== 0 && e.method !== 8) throw new Error(`${e.name}: unsupported ZIP compression (${e.method})`);
+    const damaged = () => new Error(`${e.name}: damaged (its checksum doesn't match)`);
+    const reader = (e.method === 0 ? raw.stream() : raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).getReader();
+    const cap = Math.min(limit, e.usize), chunks: Uint8Array[] = [];
+    let total = 0, crc = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > cap) { await reader.cancel().catch(() => {}); throw new Error(`${e.name}: larger than it says, so it wasn't opened`); }
+      crc = crc32(value, crc);
+      if (e.method === 8) chunks.push(value); // a stored entry stays a slice of the file
+    }
+    if (crc !== e.crc) throw damaged();
+    return e.method === 0 ? raw : new Blob(chunks as BlobPart[]);
   }
 
   async text(e: ZipEntry): Promise<string> {
-    return (await this.read(e)).text();
+    return (await this.read(e, LIMIT_META)).text();
   }
 }

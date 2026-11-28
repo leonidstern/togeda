@@ -21,13 +21,16 @@ export function zip(entries: { name: string; data: Blob; crc: number }[], now = 
   const enc = new TextEncoder();
   const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
   const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const TOO_BIG = "This export is over 4 GB, too big for one ZIP. Export fewer tracks at a time.";
+  if (entries.length >= 0xffff) throw new Error(TOO_BIG);
   const parts: BlobPart[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
   for (const e of entries) {
     const name = enc.encode(e.name);
     const size = e.data.size;
-    if (offset + size > 0xfffffffe) throw new Error("This export is over 4 GB, too big for one ZIP. Export fewer tracks at a time.");
+    // The whole entry (header, name, data) must end inside the 32-bit offsets.
+    if (offset + 30 + name.length + size > 0xfffffffe) throw new Error(TOO_BIG);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
@@ -57,6 +60,7 @@ export function zip(entries: { name: string; data: Blob; crc: number }[], now = 
     offset += 30 + name.length + size;
   }
   const cdSize = central.reduce((s, c) => s + c.length, 0);
+  if (offset + cdSize > 0xfffffffe) throw new Error(TOO_BIG);
   const end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true);
   end.setUint16(8, entries.length, true);
