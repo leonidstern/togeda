@@ -17,10 +17,11 @@ const strip = async (name, edit = (c) => c) => {
   tmps.push(tmp);
   return tmp;
 };
-const relink = (c) => ["midiTools", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+const relink = (c) => ["midiTools", "smf", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
 for (const m of mods) await strip(m, relink);
 const { Model, PPQ, notesIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
 const tools = await import((await strip("midiTools", relink)).href);
+const smf = await import((await strip("smf", relink)).href);
 const ops = await import((await strip("midiOps", relink)).href);
 const agent = await import((await strip("agentEdits", relink)).href);
 for (const t of tmps) rmSync(t);
@@ -251,6 +252,31 @@ const bar = 4 * PPQ;
   const m = song();
   m.saveGroove(g);
   ok("the project keeps grooves by name", m.grooves().length === 1 && m.grooves()[0].name === "Ref");
+}
+
+{ // .mid (52), harmony (50), bars (51).
+  const bytes = smf.writeSmf([{ name: "Bass", notes: [{ p: 45, t: 0, d: 1, v: 100, ch: 0 }, { p: 52, t: 1.5, d: 0.5, v: 80, ch: 0 }] }], 96, [4, 4]);
+  const back = smf.readSmf(bytes);
+  ok("a .mid reads back: name, tempo, notes in beats", back.tracks[0].name === "Bass" && back.bpm === 96 && JSON.stringify(back.tracks[0].notes.map((n) => [n.p, n.t, n.d, n.v])) === "[[45,0,1,100],[52,1.5,0.5,80]]", JSON.stringify(back));
+  let bad = ""; try { smf.readSmf(new Uint8Array([1, 2, 3])); } catch (e) { bad = e.message; }
+  ok("not a .mid says so", bad.includes("not a MIDI file"));
+  const w = (ps) => { const a = Array(12).fill(0); for (const p of ps) a[p % 12] += 1; return a; };
+  ok("chords: A C E is Am, F A C is F, G B D F is G7", ops.chordOf(w([57, 60, 64])) === "Am" && ops.chordOf(w([53, 57, 60])) === "F" && ops.chordOf(w([55, 59, 62, 65])) === "G7");
+  const m = song();
+  m.setScale(tools.parseScale("A minor"));
+  const ch = ops.midiTrack(m, "Chords"), bs = ops.midiTrack(m, "Bass");
+  ops.editBars(m, ch, "1-2", { add: [{ pitch: "A2", at: 0, length: 4 }, { pitch: "C3", at: 0, length: 4 }, { pitch: "E3", at: 0, length: 4 }, { pitch: "F2", at: 4, length: 4 }, { pitch: "A2", at: 4, length: 4 }, { pitch: "C3", at: 4, length: 4 }] });
+  ops.editBars(m, bs, "1-2", { add: [{ pitch: "A1", at: 0, length: 4 }, { pitch: "F#1", at: 4, length: 4 }] });
+  const h = ops.harmony(m);
+  ok("harmony: Am then F, the F# outside A minor", h.bars[0].chord === "Am" && h.bars[1].chord.startsWith("F") && h.bars[1].outOfScale.some((x) => x.startsWith("F#1")), JSON.stringify(h.bars));
+  ok("reading bars gives beats from the first bar", JSON.stringify(ops.readBars(m, bs, "2").map((n) => [n.pitch, n.at])) === '[["F#1",0]]');
+  ops.editBars(m, bs, "2", { clear: true, add: [{ pitch: "F1", at: 0, length: 4 }] });
+  ok("replacing bar 2 puts F1 in place of F#1", JSON.stringify(ops.readBars(m, bs, "1-2").map((n) => n.pitch)) === '["A1","F1"]');
+  ops.copyBars(m, bs, "1-2", 5);
+  ok("copy-bars repeats bars 1-2 at bar 5", JSON.stringify(ops.readBars(m, bs, "5-6").map((n) => [n.pitch, n.at])) === '[["A1",0],["F1",4]]');
+  const out = ops.exportMid(m);
+  const again = song(), made = ops.importMid(again, out, { tick: 0 });
+  ok("a project's MIDI goes out as .mid and comes back in, a part per track", made.length === 2 && made.find((x) => again.track(x.track).name === "Bass")?.notes === 4, JSON.stringify(made.map((x) => [again.track(x.track).name, x.notes])));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

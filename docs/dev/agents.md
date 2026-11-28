@@ -178,6 +178,15 @@ runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
 (`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
 --amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
 Notes take `chance` (0-1) and `range` (0-126) too.
+`togeda bars <project> <track> 5-8` reads a MIDI track's notes in those bars
+(beats from the first bar); `--add`, `--clear` and `--replace` edit just those
+bars. `togeda copy-bars <project> <track> 1-4 --to 5 [--track-to t] [--tool
+…]` repeats bars, optionally through a note tool. `togeda harmony <project>
+[5-8]` lists each bar's chord, notes outside the scale, clashes between
+tracks (a semitone or minor 9th at once), notes per track and a bass above C3.
+`togeda midi-import <project> <file.mid> [--at bar] [--track t]` and
+`togeda midi-export <project> <out.mid> [#clip…]` move .mid files in and out
+(src/arrange/smf.ts, our own reader and writer).
 `togeda music <file> --groove-to <project> [--groove-name n]` keeps the
 reference's groove (per 16th: timing against the grid and accent, from
 togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>

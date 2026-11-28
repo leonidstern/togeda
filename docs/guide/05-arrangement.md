@@ -781,6 +781,14 @@ everywhere in Togeda. With two or more notes selected, small markers sit
 over the ends of the selection on the ruler: drag one to stretch or squeeze
 the notes' timing (Live's Note Stretch).
 
+**Bring MIDI in, take it out.** Drop a .mid file on the timeline, or use
+Import, and each of its parts lands on a MIDI track from that bar (onto the
+MIDI track under it, when you drop it on one). **Save as MIDI File…** in the
+clip menu saves the selected MIDI clips as a .mid, a part per track.
+
+In the piano roll, **Z** zooms to the selected notes (or all of them) and
+**X** zooms back.
+
 **Chance and velocity range.** Click **Vel** under the keys to switch the lane
 to **Chance**, then drag a note's stem down so it plays only some of the
 time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it

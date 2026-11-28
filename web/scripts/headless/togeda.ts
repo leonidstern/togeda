@@ -21,7 +21,7 @@ import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { gridOf, midiClip, midiTrack, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { copyBars, editBars, exportMid, gridOf, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 
@@ -994,6 +994,53 @@ export const OPS: Record<string, Op> = {
       };
       const n = transformNotes(o.model, clip(o, (ref ?? "").replace(/^#/, "")).id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
       return `${tool}: ${n} notes written`;
+    },
+  },
+  bars: {
+    usage: "bars <project> <track> <5-8> [--clear] [--add json | --replace json | --file notes.json]", write: true,
+    help: "a MIDI track's notes in some bars: read (no flags), add, clear or replace (at: beats from the first bar)",
+    run: (o, a) => {
+      const [ref, range] = a.pos, t = track(o, ref ?? "");
+      const add = a.flags.replace !== undefined ? notesArg(a, "replace") : notesArg(a, "add");
+      if (!add.length && !a.flags.clear && a.flags.replace === undefined) { (o as { readOnly?: boolean }).readOnly = true; return readBars(o.model, t.id, range ?? ""); }
+      return editBars(o.model, t.id, range ?? "", { clear: !!a.flags.clear || a.flags.replace !== undefined, add }, { by: by(a, o) });
+    },
+  },
+  "copy-bars": {
+    usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|strum|… with its flags]", write: true,
+    help: "copies a MIDI track's bars to start at another bar (onto another track with --track-to), optionally through a note tool",
+    run: (o, a) => {
+      const [ref, range] = a.pos, t = track(o, ref ?? ""), f = a.flags;
+      const set = { ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}), ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}),
+        ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined && f.tool === "velocity" ? { to: num(f.to, "to") } : {}), ...(f.factor !== undefined ? { factor: num(f.factor, "factor") } : {}) };
+      return copyBars(o.model, t.id, range ?? "", num(f.to, "--to bar"), { to: f["track-to"] ? track(o, String(f["track-to"])).id : undefined, tool: f.tool ? String(f.tool) as Tool : undefined, settings: set, by: by(a, o) });
+    },
+  },
+  harmony: {
+    usage: "harmony <project> [<5-8>]", help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track; a bass above C3",
+    run: (o, a) => {
+      const h = harmony(o.model, a.pos[0]);
+      if (a.flags.json) return h;
+      return [`scale: ${h.scale ?? "none (togeda scale)"}`, ...h.bars.map((b) => `${String(b.bar).padStart(4)}  ${b.chord.padEnd(6)} ${Object.entries(b.notes).map(([k, v]) => `${k} ${v}`).join(", ")}${b.outOfScale.length ? `  · out of scale: ${b.outOfScale.join(", ")}` : ""}${b.clashes.length ? `  · clash: ${b.clashes.join("; ")}` : ""}`),
+        ...(h.bassHigh.length ? [`bass above C3: ${h.bassHigh.join(", ")}`] : [])].join("\n");
+    },
+  },
+  "midi-import": {
+    usage: "midi-import <project> <file.mid> [--at <bar>] [--track <track>]", write: true, help: "a .mid as MIDI tracks (a track per part, or all onto --track)",
+    run: (o, a) => {
+      const file = resolve(String(a.pos[0] ?? "").replace(/^~(?=\/|$)/, homedir()));
+      const r = importMid(o.model, new Uint8Array(readFileSync(file)), { tick: a.flags.at ? tick(o, String(a.flags.at)) : 0, track: a.flags.track ? track(o, String(a.flags.track)).id : null, name: basename(file, extname(file)), by: by(a, o) });
+      return r.map((x) => `${o.model.track(x.track)?.name}: ${x.notes} notes  #${x.clip}`).join("\n");
+    },
+  },
+  "midi-export": {
+    usage: "midi-export <project> <out.mid> [#clip…]", help: "MIDI clips (or all of them) as a .mid, a part per clip",
+    run: (o, a) => {
+      const [out, ...refs] = a.pos;
+      const bytes = exportMid(o.model, refs.length ? refs.map((r) => clip(o, r.replace(/^#/, "")).id) : null);
+      const file = resolve(String(out).replace(/^~(?=\/|$)/, homedir()));
+      writeFileSync(file, bytes);
+      return `${file} (${bytes.length} bytes)`;
     },
   },
   comments: {

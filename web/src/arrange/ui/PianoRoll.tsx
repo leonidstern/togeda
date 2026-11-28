@@ -86,6 +86,7 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
   const select = (ids: Iterable<string>) => { app.st.noteSel = { clip: clip.id, ids: [...ids] }; app.ui.bump(); redraw((n) => n + 1); };
   const [zoom, setZoom] = useState<{ clip: string; v0: number; v1: number } | null>(null);
   const lastLen = useRef(0);
+  const zoomBack = useRef<({ clip: string; v0: number; v1: number } | null)[]>([]);
   useEffect(() => { if (!grab.current) setDraft({}); }, [clip]);
 
   const fpt = model.midiFramesPerTick();
@@ -638,6 +639,19 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
     if (!editable) return;
     const ids = [...selIds];
     if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA") { ev.preventDefault(); select(base.map((n) => n.id)); return; }
+    // Z: the roll zoomed to the selected notes (or all of them), X: back (pick 39, Live).
+    if ((ev.code === "KeyZ" || ev.code === "KeyX") && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
+      ev.preventDefault();
+      if (ev.code === "KeyX") { const back = zoomBack.current.pop(); setZoom(back ?? null); return; }
+      const sel = base.filter((n) => selIds.has(n.id)), these = sel.length ? sel : base;
+      if (!these.length) return;
+      const a = Math.min(...these.map((n) => n.t)) + shift, b = Math.max(...these.map((n) => n.t + n.d)) + shift, pad = Math.max(PPQ / 4, (b - a) * 0.08);
+      zoomBack.current.push(zoomed ?? null);
+      view(a - pad, b + pad);
+      const hi = Math.max(...these.map((n) => n.p)), lo = Math.min(...these.map((n) => n.p));
+      setTop({ clip: clip.id, p: clamp(Math.round((hi + lo) / 2 + rows() / 2), rows() - 1, 127) });
+      return;
+    }
     if (ev.code === "KeyB" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); app.st.rollDraw = !app.st.rollDraw; app.ui.bump(); redraw((k) => k + 1); return; }
     if (!ids.length) return;
     const chosen = base.filter((n) => selIds.has(n.id));

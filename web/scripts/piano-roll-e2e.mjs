@@ -417,6 +417,31 @@ if (seen) {
   ok("Quantize › Groove puts the note where the groove plays that 16th (half a 16th late) and leans its velocity to the accent", gq.n.t - gq.o === 240 + 120 && gq.n.v > 60, JSON.stringify(gq));
 }
 
+// 18. A .mid through Import (pick 52), and Z / X in the roll (pick 39).
+{
+  // A tiny .mid by hand: format 0, 96 ticks a beat, C3 then E3, a beat each.
+  const trk = [0x00, 0xff, 0x03, 4, ...Buffer.from("Riff"), 0x00, 0x90, 60, 100, 96, 0x80, 60, 0, 0x00, 0x90, 64, 90, 96, 0x80, 64, 0, 0x00, 0xff, 0x2f, 0x00];
+  const mid = Buffer.from([...Buffer.from("MThd"), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from("MTrk"), 0, 0, 0, trk.length, ...trk]);
+  const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
+  await page.setInputFiles("#file", { name: "riff.mid", mimeType: "audio/midi", buffer: mid });
+  await sleep(800);
+  const riff = await page.evaluate(() => { const m = __arrange.model, t = m.tracks().find((x) => x.name === "Riff"); const c = t && m.clips().find((x) => x.span.t === t.id); return t ? { midi: !!t.midi, notes: c?.notes?.map((n) => [n.p, n.t - c.span.o / m.midiFramesPerTick()]) } : null; });
+  ok("importing a .mid makes a MIDI track with its notes", (await page.evaluate(() => __arrange.model.tracks().length)) === tracksBefore + 1 && riff?.midi && JSON.stringify(riff.notes) === `[[60,0],[64,${PPQ}]]`, JSON.stringify(riff));
+  // Z zooms the roll to the selected notes; X goes back.
+  const rid = await page.evaluate(() => { const m = __arrange.model, t = m.tracks().find((x) => x.name === "Riff"), c = m.clips().find((x) => x.span.t === t.id); __arrange.st.selection = [c.id]; __arrange.st.noteSel = { clip: c.id, ids: [c.notes[0].id] }; __arrange.act.invalidate(); return c.id; });
+  await sleep(400);
+  const span0 = (await page.locator("#piano-roll").getAttribute("data-view")).split(":").map(Number);
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("z");
+  await sleep(200);
+  const span1 = (await page.locator("#piano-roll").getAttribute("data-view")).split(":").map(Number);
+  await page.keyboard.press("x");
+  await sleep(200);
+  const span2 = (await page.locator("#piano-roll").getAttribute("data-view")).split(":").map(Number);
+  ok("Z zooms the roll in to the selected note, X back", span1[1] - span1[0] < (span0[1] - span0[0]) / 2 && span2.join() === span0.join(), `${span0} → ${span1} → ${span2}`);
+  void rid;
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
