@@ -614,6 +614,8 @@ function diskWave(blob: string, a: Audio, perPeak: number, srcPerTick: number, s
 }
 const stripLevels = new Map<string, { v: number; lv: Float32Array; block: number }>();
 const diskLevels = new Map<string, { v: number; lv: Float32Array | null }>();
+/** Counts the disk levels that have arrived: a Strip Silence plan made from peaks while they were read is stale then. */
+let stripEpoch = 0;
 /** The levels of a file that plays from disk: read once in the background, null until then (then a redraw). */
 function diskLevelsOf(blob: string, ch: number | null, v: number): Float32Array | null {
   const key = `${blob}|${ch ?? ""}`, had = diskLevels.get(key);
@@ -622,6 +624,7 @@ function diskLevelsOf(blob: string, ch: number | null, v: number): Float32Array 
   void media.pcm(blob).then((pcm) => {
     if (!pcm || diskLevels.get(key)?.v !== v) return;
     diskLevels.set(key, { v, lv: levels(pcm, ch) });
+    stripEpoch++;
     ui.bump();
     invalidate(false);
   });
@@ -649,7 +652,7 @@ let stripMemo: { key: string; parts: StripPart[]; waiting: string } | null = nul
 function stripPlan(): { parts: StripPart[]; waiting: string } {
   const r = st.range;
   const cs = (r ? rangeClips(r) : selectedClips()).filter((c) => !c.lane && !!c.blob);
-  const key = JSON.stringify([stripV, r && [r.s, r.e], cs.map((c) => [c.id, c.span, c.gainDb, c.blob, c.ch, media.get(c.blob!)?.version ?? -1])]);
+  const key = JSON.stringify([stripEpoch, stripV, r && [r.s, r.e], cs.map((c) => [c.id, c.span, c.gainDb, c.blob, c.ch, media.get(c.blob!)?.version ?? -1])]);
   if (stripMemo?.key === key) return stripMemo;
   const parts: StripPart[] = [];
   let waiting = "";
@@ -2226,6 +2229,8 @@ const importReason = (error: string) =>
 let playStart: number | null = null;
 /** Play Selection (Option+[) stops at the selection's end. */
 let stopAt: number | null = null;
+/** Play Selection is one pass: the arrangement loop waits while it runs and comes back when it ends or is canceled. */
+function endStopAt() { if (stopAt === null) return; stopAt = null; applyLoop(); }
 const RETURN_KEY = "daw.stopReturn";
 /** Stop returns to where play started: this browser's choice, else on in the Pro Tools keys (Control+N switches it). */
 function stopReturns(): boolean {
@@ -2299,7 +2304,7 @@ function stop() {
   autoStop();
   launcher.stopped();
   dirtyEngine = true;
-  stopAt = null;
+  endStopAt();
   if (engine.playing()) { engine.stop(); showTick(st.stopTick); }
   else { st.stopTick = 0; st.scrollTick = 0; playheadWins = { mark, range: st.range }; } // a second Stop (or a double-click) returns to the start, as in Live, and shows it
   sync.setPresence({ play: null });
@@ -2321,7 +2326,7 @@ function togglePlay() {
   if (cueing) { cueing = null; return; }
   locating = null;
   if (!engine.playing()) { playFromCursor(); return; }
-  autoStop(); st.stopTick = stopPlace(); stopAt = null; launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
+  autoStop(); st.stopTick = stopPlace(); endStopAt(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
   showTick(st.stopTick);
   invalidate(false);
 }
@@ -2333,6 +2338,7 @@ function playSelection() {
   locate(from);
   play();
   stopAt = r ? r[1] : null;
+  if (stopAt !== null) applyLoop();
 }
 /** A stopped playhead off screen comes into view (Pro Tools: the window follows a locate). */
 function showTick(t: number) {
@@ -2349,7 +2355,7 @@ function showTick(t: number) {
 let locating: object | null = null;
 function locate(tick: number) {
   st.stopTick = Math.max(0, tick);
-  stopAt = null;
+  endStopAt();
   locating = null;
   if (!engine.playing()) { showTick(st.stopTick); playheadWins = { mark, range: st.range }; }
   else playStart = st.stopTick;
@@ -2374,7 +2380,7 @@ function locate(tick: number) {
 }
 function applyLoop() {
   // Launched clips keep their own loops, so the arrangement loop waits until Back to Arrangement.
-  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.active(), model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
+  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.active() && stopAt === null, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
   invalidate(false);
 }
 
@@ -2569,8 +2575,15 @@ async function calibrateLatency() {
     ui.bump();
   }
 }
+/** A Record press waits for the input to open: a second press, or a switch to another project, can't start a take meanwhile. */
+let recStarting = false;
 async function startRecording() {
-  if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
+  if (!canEdit() || rec.on || rec.saving || recStarting || !engine.ready) return;
+  recStarting = true;
+  const origin = project;
+  try { await beginRecording(origin); } finally { recStarting = false; }
+}
+async function beginRecording(origin: string) {
   // Nothing armed: the selected track if it has no audio yet, so a take never
   // replaces what another track plays (B8). A track's Input is None until
   // picked (Leo 2026-11-10), so a new track would record nothing.
@@ -2590,10 +2603,12 @@ async function startRecording() {
     const src = from === null ? undefined : engine.trackIndexOf(from);
     if (pair === null && src === undefined) { toast("The microphone records in Playback Engine: Browser. In Native, pick your interface's In 1-2… or another track as the Input."); return; }
     try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
+    if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
   } else if (pair !== null) {
     toast(`${pairName(pair)} records in Playback Engine: Native (Audio menu), where takes from the interface land exactly.`);
     return;
   } else if (!(await openRecorder(!from))) return;
+  if (project !== origin || !engine.ready) return; // another project opened while the input opened
   rec.on = true;
   rec.native = engine.nativeOn;
   rec.track = track;
@@ -3376,7 +3391,7 @@ function laneDrag(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: 
   d.moved = true;
   const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
   st.laneSel = e > s ? { track: d.track, lane: d.lane, s, e } : null;
-  invalidate(false);
+  sceneLater(); // the scene's range is built from it
 }
 
 /** The tracks from one row to another, top to bottom; a take lane counts as its track. */
@@ -3465,7 +3480,7 @@ function cancelDrag() {
   else if (d.kind === "zoom") { st.pxPerTick = d.px0; st.scrollTick = d.scroll0; invalidate(false); }
   else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
   else if (d.kind === "range") select([]);
-  else if (d.kind === "comp") { st.laneSel = null; invalidate(false); }
+  else if (d.kind === "comp") { st.laneSel = null; sceneLater(); }
   else if (d.kind === "height") setTrackHeight(d.id, d.h0, true);
   else if (d.kind === "fade") { fadeDraft = null; scene = buildScene(); }
   else if (d.kind === "repeat") scene = buildScene();
@@ -3518,7 +3533,7 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "comp") {
-    if (!d.moved) { st.laneSel = null; invalidate(false); } // a click on a take clears its selection
+    if (!d.moved) { st.laneSel = null; sceneLater(); } // a click on a take clears its selection
     return;
   }
   if (d.kind === "repeat") {
@@ -3736,15 +3751,16 @@ canvasEl.addEventListener("contextmenu", (ev) => {
   if (drag || (isMac && ev.ctrlKey && ev.metaKey)) return; // Control+Cmd+drag slips or stretches, it isn't a right-click
   const { x, y } = local(ev);
   const h = canvas.hit(scene, view(), x, y);
-  if (REVIEW) { // a reviewer's page: comment or play here, nothing of the project's
-    openMenu(ev.clientX, ev.clientY, [
-      { id: "comment-here", label: "Add Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
-      { id: "review-play-here", label: "Play from Here", run: () => { locate(Math.max(0, h.tick)); if (!engine.playing()) play(); } },
-    ]);
-    return;
-  }
+  if (REVIEW) { openMenu(ev.clientX, ev.clientY, reviewMenu(h.tick)); return; }
   openMenu(ev.clientX, ev.clientY, canvasMenu(h, x, y));
 });
+/** A reviewer's page: comment or play here, nothing of the project's (the mouse and Shift+F10 open the same menu). */
+function reviewMenu(tick: number): MenuEntry[] {
+  return [
+    { id: "comment-here", label: "Add Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, tick)) },
+    { id: "review-play-here", label: "Play from Here", run: () => { locate(Math.max(0, tick)); if (!engine.playing()) play(); } },
+  ];
+}
 
 canvasEl.addEventListener("wheel", (ev) => {
   ev.preventDefault();
@@ -4956,10 +4972,13 @@ let lastLoudness: { lufs: number; truePeak: number; lra: number; samplePeak: num
 async function removeGaps() {
   if (!canEdit()) return;
   const r = st.range, all = model.tracks().filter(holdsClips).map((t) => t.id);
-  const tracks = r ? r.tracks : selectedTracks().filter((t) => t !== "master").length ? selectedTracks().filter((t) => t !== "master") : all;
+  const eligible = new Set(all);
+  const picked = (r ? r.tracks : selectedTracks().filter((t) => t !== "master")).filter((t) => eligible.has(t));
+  const tracks = r || selectedTracks().filter((t) => t !== "master").length ? picked : all;
+  if (!tracks.length) { toast("Pick tracks with clips to remove gaps from."); return; }
   const a = await askForm({
     title: "Remove Gaps",
-    message: `${r ? "In the selection" : "Across the project"} on ${tracks.length === all.length ? "every track" : tracksText(tracks.length)}: where nothing plays for longer than the first time, the gap shrinks to the second. ${tracks.length === all.length ? "Sections and automation move with it." : "Only these tracks move."}`,
+    message: `${r ? "In the selection" : "Across the project"} on ${all.every((t) => tracks.includes(t)) ? "every track" : tracksText(tracks.length)}: where nothing plays for longer than the first time, the gap shrinks to the second. ${all.every((t) => tracks.includes(t)) ? "Sections and automation move with it." : "Only these tracks move."}`,
     fields: [{ id: "over", label: "Gaps longer than (seconds)", value: gapOver }, { id: "leave", label: "Shrink them to (seconds)", value: gapLeave }],
     ok: "Remove Gaps",
   });
@@ -4980,7 +4999,7 @@ async function removeGaps() {
   const secs = (t: number, sec: number) => model.ticksFor(t, model.rate() * sec);
   const cut = gaps.filter(([s, e]) => e - s > secs(s, over)).map(([s, e]) => [s + secs(s, leave), e] as const).filter(([s, e]) => e - s >= 1);
   if (!cut.length) { toast(`No gaps longer than ${over} s ${r ? "in the selection" : "on those tracks"}.`); return; }
-  const whole = tracks.length === all.length;
+  const whole = all.length > 0 && all.every((t) => on.has(t)); // the same tracks as the whole song, not just as many
   undo.step("Remove Gaps", () => {
     for (const [s, e] of [...cut].reverse()) { if (whole) model.deleteTime(s, e); else model.deleteTimeOn(tracks, s, e); }
   });
@@ -5310,8 +5329,10 @@ async function pickGo() {
   if (!p || !s || p.busy || !p.on.length || !canEdit()) return;
   pickSet({ busy: true, error: "" });
   const release = holdReload("Import Tracks");
+  const dest = model; // the project the media is made ready for
   try {
     const missing = await readyHere(s.model, p.on, s.project, project);
+    if (model !== dest) { pickSet({ busy: false, error: "Another project opened meanwhile. Nothing was imported." }); return; }
     const ids = s.model.tracks().filter((t) => p.on.includes(t.id)).map((t) => t.id);
     // At the Insert Line: the first clip of the lot starts there.
     let shift = 0;
@@ -5384,10 +5405,12 @@ async function startFromTracks() {
   if (doc.getMap("meta").get("madeFrom") || !canEdit()) { clean(); return; }
   toast("Bringing in the tracks…");
   const release = holdReload("Save as New Project");
+  const dest = model;
   try {
     const src = await projectSong(from, sync.user);
     const comments = params.get("comments") === "1" ? await projectComments(from).catch(() => null) : null;
     const missing = await readyHere(src, ids, from, project, comments ? voiceHashes(comments) : []);
+    if (model !== dest) return; // another project opened while the media was made ready: it isn't this one's to fill
     let res: ReturnType<Model["copyTracksFrom"]> | null = null;
     undo.step("Save as New Project", () => {
       model.startFrom(src, range);
@@ -6268,7 +6291,13 @@ function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false, la
 }
 const menuRuleDeps = () => ({ keyOf: keyOfId, isCommand: (id: string) => commands.some((c) => c.id === id), commandLabel: (id: string) => commands.find((c) => c.id === id)?.label });
 /** Tests (menus-e2e): every right-click menu as it would open now, and what breaks the rules across them (one label per id). */
+/** True while menuReport() builds menus to look at them: building a menu must not select anything then. */
+let menuProbe = false;
 function menuReport() {
+  menuProbe = true;
+  try { return menuReportOf(); } finally { menuProbe = false; }
+}
+function menuReportOf() {
   const clip = scene.clips.find((c) => c.editable);
   const track = st.selectedTrack ?? model.tracks()[0]?.id ?? null;
   const menus: Record<string, MenuEntry[]> = {
@@ -6320,7 +6349,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (row?.kind === "tempo") return tempoEdit.menu(h.tick, x, y);
   if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
-  if (row && row.kind !== "master") st.selectedTrack = row.trackId;
+  if (row && row.kind !== "master" && !menuProbe) st.selectedTrack = row.trackId;
   const takeItems: MenuEntry[] = [];
   if (row?.kind === "lane" && row.laneId) {
     const t = model.tracks().find((x) => x.id === row.trackId);
@@ -6342,7 +6371,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   ] });
   const fades: MenuEntry = { id: "fades-menu", label: "Fades", items: [cmd("fades"), cmd("crossfade"), "-", cmd("remove-crossfade")] };
   if (h.clip && !inRange) { // inside a range the range's menu, and the range stays
-    if (!st.selection.includes(h.clip.key)) select([h.clip.key]);
+    if (!menuProbe && !st.selection.includes(h.clip.key)) select([h.clip.key]);
     const one = h.clip.editable ? h.clip.clipId : null;
     const c = one ? model.clipById(one) : undefined;
     const at = snap(h.tick);
@@ -6716,6 +6745,13 @@ addEventListener("keydown", (ev) => {
   }
   const cv = canvasEl.getBoundingClientRect();
   const clip = scene.clips.find((c) => st.selection.includes(c.key));
+  if (REVIEW) {
+    const tick = clip ? clip.s : playheadTick();
+    const v = view(), x = Math.max(0, Math.min(cv.width - 40, (tick - v.scrollTick) * v.pxPerTick + 12));
+    const y = clip ? Math.max(RULER_H, Math.min(cv.height - 20, rowTop(v, rows[clip.row]) + 18)) : RULER_H + 12;
+    openMenu(cv.left + x, cv.top + y, reviewMenu(tick), true);
+    return;
+  }
   if (clip) {
     const r = rows[clip.row], v = view();
     const x = Math.max(0, Math.min(cv.width - 40, (clip.s - v.scrollTick) * v.pxPerTick + 12));
