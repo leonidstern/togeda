@@ -223,10 +223,26 @@ class SongFolder {
     const r = await this.bridge.songCheck(project).catch(() => null);
     if (!r) { if (++this.checkMisses >= 3) this.checkOff = true; return; } // an older app never answers; a busy or reconnecting one does the next time
     this.checkMisses = 0;
-    if (this.openFor !== project || (!r.changed && !r.audio.length)) return;
-    if (!r.token) return;
-    await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
-    if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
+    if (this.openFor !== project) return;
+    if ((r.changed || r.audio.length) && r.token) {
+      await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
+      if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
+    }
+    // Agents while the window has the project open (Leo 2026-11-28, "do recs" 2 and 3): "flush" asks for the song
+    // as it is now, unsaved edits and plug-in settings included; "edit" is an agent's edits, brought in here (the
+    // window stays the song file's one writer), then written. Each is answered so the agent goes on.
+    for (const it of r.inbox) {
+      let error: string | undefined;
+      try {
+        if (it.kind === "edit") {
+          if (!it.token) throw new Error("no token");
+          await this.outside!(project, it.token, true, []);
+        }
+        const s = this.now();
+        if (s && s.project === project) await this.writeSong(s);
+      } catch (e) { error = (e as Error).message || "the window couldn't take it"; }
+      await this.bridge.songInboxDone(project, it.id, error).catch(() => {});
+    }
   }
 
   /** The song's frontiers and its comments': what the song file holds. */

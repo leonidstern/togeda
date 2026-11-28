@@ -185,6 +185,7 @@ export class BridgeClient {
   private sent = new Map<string, string>();  // track -> chain signature last sent
   private on = new Set<number>();            // links switched on in the engine
   private stateTimers = new Map<string, number>();
+  private editorPoll = 0;
   private lastSync: [Model, string, string] | null = null;
   private noState = new Set<string>();        // settings hashes that couldn't be fetched: load with defaults
   private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
@@ -448,6 +449,14 @@ export class BridgeClient {
       case "editor": {
         const k = `${msg.track}|${msg.key}`;
         msg.open ? this.editors.add(k) : this.editors.delete(k);
+        // Changes made inside a plug-in's own window count (Leo 2026-11-28, "i made different presets from omni,
+        // its not count as changes?"): a patch or preset loaded there moves no parameter, so its settings are read
+        // when the window closes and every 3 s while one is open; the project only changes when they did.
+        if (!msg.open) this.send({ t: "state", track: msg.track, key: msg.key });
+        if (this.editors.size && !this.editorPoll) this.editorPoll = window.setInterval(() => {
+          if (!this.editors.size) { clearInterval(this.editorPoll); this.editorPoll = 0; return; }
+          for (const e of this.editors) { const [track, key] = e.split("|"); if (!this.stateTimers.has(e)) this.send({ t: "state", track, key }); }
+        }, 3000);
         return this.onChange();
       }
       case "stats":
@@ -545,6 +554,7 @@ export class BridgeClient {
       case "songLocked":
       case "songWritten":
       case "songChecked":
+      case "songInboxDone":
       case "songPictured":
       case "agentStarted":
       case "opens":
@@ -654,10 +664,14 @@ export class BridgeClient {
    * this app wrote or saw it: then a token to read it (openRead), and the
    * sounds another writer put in Audio Files. An older app never says so.
    */
-  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[] }> {
+  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[]; inbox: { id: string; kind: "flush" | "edit"; token?: string }[] }> {
     const m = await this.request({ t: "songCheck", project }, 10_000);
-    if (m.t !== "songChecked") return { changed: false, audio: [] };
-    return { changed: m.changed, token: m.token, audio: m.audio };
+    if (m.t !== "songChecked") return { changed: false, audio: [], inbox: [] };
+    return { changed: m.changed, token: m.token, audio: m.audio, inbox: m.inbox ?? [] };
+  }
+  /** An agent's ask is answered: it goes from the inbox, and "<id>.done" tells the agent (`error`: why not). */
+  async songInboxDone(project: string, id: string, error?: string): Promise<void> {
+    await this.request({ t: "songInboxDone", project, id, ...(error ? { error } : {}) }, 10_000);
   }
   /**
    * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):

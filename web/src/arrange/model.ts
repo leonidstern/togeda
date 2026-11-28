@@ -2169,7 +2169,7 @@ export class Model {
    * A blob over MAX_FX_STATE isn't saved (the last one that fit stays);
    * parameter values still are. Returns false then, so the page can say so.
    */
-  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]): boolean {
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], message?: string): boolean {
     if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
@@ -2177,10 +2177,12 @@ export class Model {
     const blob = fits ? state : ((m.get("state") as string) ?? null);
     const info = fxInfo(params);
     if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
+    const was = m.get("state");
     m.set("state", blob);
     if (fits && m.get("sh") != null) m.set("sh", null);
     m.set("info", info);
     m.set("by", this.user);
+    if (message && was !== blob) (this.doc as unknown as { setNextCommitMessage?: (x: string) => void }).setNextCommitMessage?.(message);
     this.doc.commit();
     return fits;
   }
@@ -2188,16 +2190,19 @@ export class Model {
    * The same, for settings already stored in the bucket under `hash`: only
    * the hash goes into the project, and an older inline blob is dropped.
    */
-  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[]) {
+  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], message?: string) {
     if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return;
     const info = fxInfo(params);
     if (m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
-    if (m.get("sh") !== hash) m.set("sh", hash);
+    const changed = m.get("sh") !== hash;
+    if (changed) m.set("sh", hash);
     if (m.get("state") != null) m.set("state", null);
     m.set("info", info);
     m.set("by", this.user);
+    // Settings changed inside a plug-in's window (a patch, a preset) are a named edit: history and diff say so.
+    if (message && changed) (this.doc as unknown as { setNextCommitMessage?: (x: string) => void }).setNextCommitMessage?.(message);
     this.doc.commit();
   }
   /** Moves a track before another one, or after the last one when `before` is null. */

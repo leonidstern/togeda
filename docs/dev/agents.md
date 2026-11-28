@@ -149,7 +149,26 @@ edits too, versioning, smart undo"): every commit of a run is named
 `Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
 minutes, the newest 10, the CLI keeps to it). The open window saves a version
 before each run it brings in, named after it ("Before Claude: tempo 98"), so
-History › Versions goes back to just before any agent's edit. Edit's Revert
+History › Versions goes back to just before any agent's edit.
+
+**The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
+app): while the Togeda window has a project open, the app writes a heartbeat in
+its folder every second (`.togeda-window`: its process and the time;
+`SongFolders::heartbeat`, Bridge `tick`). `togeda` then never writes the song
+file itself: before reading it puts `<id>.flush` in `.togeda-inbox/` (the
+window writes the song now, unsaved edits included; up to 3 s, then the file
+as it is), and instead of saving it puts its song file there as `<id>.togeda`
+(the window brings it in as an outside edit, with its version, then writes;
+up to 60 s, else the run fails and nothing is saved). The window answers each
+with `<id>.done` (Bridge `songCheck` lists the asks, `songInboxDone`
+answers; songFolder.ts `check`). `TOGEDA_NO_WINDOW=1` skips it. Settings
+changed inside a plug-in's window are read when it closes and every 3 s while
+it's open (bridge/client.ts), so a patch picked in Omnisphere counts; a preset
+whose name changed is a named commit ("Rhodes: Omnisphere preset → Humble
+Rhodes", `presetName` in presetName.ts, also in `diff`, `info` and `fx`). A
+.togeda opened from a folder under the songs root that no project keeps stays
+there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
+"<name> 2". Checked: headless-e2e with TOGEDA_APP, song-folders-e2e. Edit's Revert
 Agent Edit (the window's smart undo) reads the same names. Plug-in ids in a
 command are written as the plug-in's name ("fx Bass add Omnisphere"). A project
 `togeda new` made carries meta `madeBy`. Until a person's first edit (any commit
