@@ -334,6 +334,60 @@ function analyze(o: Open, b: { from?: string; to?: string }) {
   };
 }
 
+/**
+ * The mix next to a reference track (idea 2 of "what else"): loudness, range,
+ * peaks, low/mid/high balance and stereo width side by side, and what to move
+ * toward it, in plain words.
+ */
+function compare(o: Open, ref: string, b: { from?: string; to?: string }) {
+  const mine = analyze(o, b);
+  const file = resolve(ref.replace(/^~(?=\/|$)/, homedir()));
+  if (!existsSync(file)) throw new Error(`no reference file ${ref}`);
+  const r: Analysis = JSON.parse(execFileSync(renderBin(), ["analyze-wav", file], { encoding: "utf8" }).trim());
+  const d = (x: number | null, y: number | null) => (x === null || y === null ? null : Math.round((x - y) * 10) / 10);
+  const rows = {
+    lufs: [mine.lufs, r.lufs, d(mine.lufs, r.lufs)], loudnessRange: [mine.loudnessRange, r.range, d(mine.loudnessRange, r.range)],
+    truePeak: [mine.truePeak, r.truePeak, d(mine.truePeak, r.truePeak)],
+    lowPercent: [mine.balance.lowPercent, r.balance.lowPercent, d(mine.balance.lowPercent, r.balance.lowPercent)],
+    midPercent: [mine.balance.midPercent, r.balance.midPercent, d(mine.balance.midPercent, r.balance.midPercent)],
+    highPercent: [mine.balance.highPercent, r.balance.highPercent, d(mine.balance.highPercent, r.balance.highPercent)],
+    correlation: [mine.mono.correlation, r.mono.correlation, d(mine.mono.correlation, r.mono.correlation)],
+  };
+  const say: string[] = [];
+  const lu = rows.lufs[2] as number | null;
+  if (lu !== null && Math.abs(lu) >= 1) say.push(`${Math.abs(lu)} LU ${lu < 0 ? "quieter" : "louder"} than the reference${lu < 0 ? " (Togeda adds no limiter: a master would bring it up)" : ""}`);
+  for (const [k, word] of [["lowPercent", "low end (under 250 Hz)"], ["midPercent", "mids (250 Hz to 4 kHz)"], ["highPercent", "highs (over 4 kHz)"]] as const) {
+    const x = rows[k][2] as number | null;
+    if (x !== null && Math.abs(x) >= 5) say.push(`${Math.abs(x)} points ${x > 0 ? "more" : "less"} ${word}`);
+  }
+  const w = rows.correlation[2] as number | null;
+  if (w !== null && Math.abs(w) >= 0.1) say.push(w > 0 ? "narrower (more mono) than the reference" : "wider than the reference");
+  const dr = rows.loudnessRange[2] as number | null;
+  if (dr !== null && Math.abs(dr) >= 2) say.push(`${Math.abs(dr)} LU ${dr > 0 ? "more" : "less"} loudness range (dynamics)`);
+  return { reference: basename(file), columns: ["mix", "reference", "difference"], ...rows, summary: say.length ? say : ["close to the reference"], plugins: mine.plugins };
+}
+
+/**
+ * Gain staging (idea 3): each track's fader set so the track plays at
+ * `target` LUFS in the mix (As Heard), a starting balance. Tracks with volume
+ * automation, silent ones and Main are left alone. One run, one Revert.
+ */
+function level(o: Open, b: { target: number; only?: string[] }) {
+  const a = analyze(o, {});
+  const m = o.model, out: string[] = [];
+  for (const t of a.tracks) {
+    const tr = [...m.tracks(), ...m.returns()].find((x) => x.name === t.name);
+    if (!tr || (b.only && !b.only.some((n) => n.toLowerCase() === tr.name.toLowerCase()))) continue;
+    if (t.lufs === null) { out.push(`${tr.name}: silent, left`); continue; }
+    if (m.autoLane(tr.id, "vol")?.pts.length) { out.push(`${tr.name}: has volume automation, left`); continue; }
+    const next = Math.max(-60, Math.min(6, Math.round((tr.volumeDb + (b.target - t.lufs)) * 10) / 10));
+    if (Math.abs(next - tr.volumeDb) < 0.1) { out.push(`${tr.name}: ${tr.volumeDb} dB (already there)`); continue; }
+    m.setTrack(tr.id, { volumeDb: next });
+    out.push(`${tr.name}: ${tr.volumeDb} → ${next} dB (was ${t.lufs} LUFS)`);
+  }
+  return out.join("\n");
+}
+
 function bounce(o: Open, b: BounceOpts) {
   // Plug-ins that play: the app prints them (--dry leaves them out, as before).
   if (!b.dry && playingPlugins(o).length) return bounceInApp(o, b);
@@ -722,6 +776,16 @@ export const OPS: Record<string, Op> = {
       o.model.setFades(edits);
       return `${edits.length} clip(s) faded`;
     },
+  },
+  compare: {
+    usage: "compare <project> <reference.wav> [--from <bar>] [--to <bar>]",
+    help: "the mix next to a reference track: loudness, range, peaks, low/mid/high, stereo width, and what differs",
+    run: (o, a) => compare(o, a.pos[0] ?? "", { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined }),
+  },
+  level: {
+    usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,
+    help: "gain staging: each track's fader so it plays at the target LUFS in the mix (not tracks with volume automation)",
+    run: (o, a) => level(o, { target: a.flags.target !== undefined ? num(a.flags.target, "target") : -20, only: a.flags.tracks ? String(a.flags.tracks).split(",") : undefined }),
   },
   analyze: {
     usage: "analyze <project> [--from <bar>] [--to <bar>]",
