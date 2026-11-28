@@ -25,9 +25,23 @@ pnpm togeda info ~/Music/Togeda/Beat                    # tracks, clips with #id
 pnpm togeda bounce ~/Music/Togeda/Beat                  # Bounced Files/<name> - mix.wav, LUFS, true peak
 ```
 
+**Fastest: `togeda serve`** keeps projects open in memory (opened again
+only when their file changed on disk) and takes each command as a JSON array
+over HTTP on 127.0.0.1 (port 47870, `--port`; `~/.togeda/serve.json` says
+which): about 2 ms an edit (saved to the file each time, so the window
+picks it up) and 0.3 ms a read, against about 50 ms for a `togeda` process.
+One command at a time, as from a shell; a batch's lines go in `stdin`:
+
+```sh
+pnpm togeda serve &
+curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "-4", "--agent", "Claude"]'
+curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
+```
+
 `pnpm togeda help` lists every command: info, json, history, import, track,
 return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,
-bounce, and `batch` (many commands in one open and save: 21 edits in 0.07 s
+bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
+`--stems` for all, `--heard` for As Heard), and `batch` (many commands in one open and save: 21 edits in 0.07 s
 against 1.3 s one by one). `--agent <name>` (or `TOGEDA_AGENT`) names the
 run.
 
@@ -45,10 +59,12 @@ or id; clips by `#id`.
 
 The bounce is the same audio as the app's Export (sample for sample on a
 plain mix), without plug-ins (dry) and with warped clips unwarped for now.
-`togeda-render` runs `daw::Player` directly (what NativeEngine runs; the
-native engine test checks they agree), decodes the files on all cores, and
-Audio Files' hashes are kept in `Bounced Files/.render/hashes.json`: 20 × 3
-min bounces in 0.9 s. `TOGEDA_RENDER_TIMES=1` says where the time went.
+`togeda-render` renders as the page's Export does (`exportView`,
+`daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
+same as the app's, mono stems for mono tracks), decodes the files on all
+cores, renders stems side by side, and Audio Files' hashes are kept in
+`Bounced Files/.render/hashes.json`: 20 × 3 min, the mix in 0.9 s, all 21
+stems in 1.0 s. `TOGEDA_RENDER_TIMES=1` says where the time went.
 `togeda.mjs` bundles `togeda.ts` with the page's modules (esbuild from vite,
 cached in `.build/` until a source changes) and gives them stand-ins for
 `location` and `localStorage`. The snapshot is the page's own

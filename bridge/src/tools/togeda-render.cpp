@@ -4,7 +4,8 @@
 // core/NativeEngine.h runs it: native-engine-test checks the two give the
 // same samples), run as fast as it goes into a WAV.
 //
-//   togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav>
+//   togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav | -> [--from <frame>]
+//                 [--stem <track>=<out.wav>]... [--heard]
 //   togeda-render probe <file>
 //
 // sources.tsv: one line per engine source, "<id>\t<sha256>\t<file>". The
@@ -12,7 +13,11 @@
 // all cores (the engine's media code, resampled to 48 kHz as the app does).
 // Writes 24-bit stereo 48 kHz and prints one JSON line: frames, seconds,
 // LUFS, true peak, sample peak, missing files. Plug-ins aren't played (dry).
-// TOGEDA_RENDER_TIMES=1 prints where the time went (stderr).
+// --from: start at that frame (a range: <frames> long from there). --stem:
+// a track's stem as the app's Export makes it (daw::exportView: For Mixing,
+// or As Heard with --heard), one file each; the files are decoded once for
+// all of them. "-" for the mix: stems only. One JSON line per file, the mix
+// first. TOGEDA_RENDER_TIMES=1 prints where the time went (stderr).
 //
 // probe: an audio file's format from its header (no decode), for import:
 // {"rate","channels","frames"}, or {"error"} with exit code 2.
@@ -138,9 +143,22 @@ std::string esc(const std::string& s) {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "probe") return probe(argv[2]);
-    if (argc != 5) {
-        std::fprintf(stderr, "usage: togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav>\n       togeda-render probe <file>\n");
+    if (argc < 5) {
+        std::fprintf(stderr, "usage: togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav|-> [--from <frame>] [--stem <track>=<out.wav>]... [--heard]\n       togeda-render probe <file>\n");
         return 1;
+    }
+    long long from = 0;
+    bool heard = false;
+    std::vector<std::pair<int, std::string>> stems;
+    for (int i = 5; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--from" && i + 1 < argc) from = std::max(0LL, std::atoll(argv[++i]));
+        else if (a == "--heard") heard = true;
+        else if (a == "--stem" && i + 1 < argc) {
+            const std::string v = argv[++i];
+            const auto eq = v.find('=');
+            if (eq != std::string::npos) stems.emplace_back(std::atoi(v.substr(0, eq).c_str()), v.substr(eq + 1));
+        }
     }
     const auto tStart = std::chrono::steady_clock::now();
     const auto bytes = readAll(argv[1]);
@@ -192,38 +210,78 @@ int main(int argc, char** argv) {
         }
         if (list[i].id >= 0) snap.sources[size_t(list[i].id)] = daw::Source{decoded[i].planar.data(), decoded[i].frames, decoded[i].channels};
     }
+    const daw::Snapshot raw = snap;  // exportView takes an unprepared snapshot
     snap.prepare();
     const auto tDecoded = std::chrono::steady_clock::now();
 
-    // As an export: from frame 0 at full level (no declick at the start).
+    // As an export: from `from` at full level (no declick at the start).
     const long long frames = std::max(0LL, std::atoll(argv[3]));
-    std::vector<float> l(static_cast<size_t>(frames)), r(static_cast<size_t>(frames));
-    daw::Player player;
-    daw::Transport t;
-    t.playing = true;
-    float peaks[daw::kMaxTracks];
-    for (long long at = 0; at < frames; at += daw::Player::kMaxBlock) {
-        float master = 0;
-        player.process(snap, t, l.data() + at, r.data() + at, int(std::min<long long>(daw::Player::kMaxBlock, frames - at)), peaks, master);
-    }
-    const auto tMixed = std::chrono::steady_clock::now();
-    daw::LoudnessMeter meter(kRate);
-    for (long long at = 0; at < frames; at += 8192) meter.add(l.data() + at, r.data() + at, int(std::min<long long>(8192, frames - at)));
-    const auto tMeasured = std::chrono::steady_clock::now();
-    if (!writeWav(argv[4], l, r)) {
-        std::printf("{\"error\":\"can't write %s\"}\n", esc(argv[4]).c_str());
-        return 1;
-    }
-    if (std::getenv("TOGEDA_RENDER_TIMES")) {
-        const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-        std::fprintf(stderr, "decode %.0f ms, mix %.0f ms, loudness %.0f ms, write %.0f ms\n", ms(tStart, tDecoded), ms(tDecoded, tMixed),
-                     ms(tMixed, tMeasured), ms(tMeasured, std::chrono::steady_clock::now()));
-    }
     auto num = [](double v) { return std::isfinite(v) ? std::to_string(std::round(v * 10) / 10) : std::string("null"); };
     std::string miss;
     for (auto& m : missing) miss += (miss.empty() ? "\"" : ",\"") + esc(m) + "\"";
-    std::printf("{\"frames\":%lld,\"seconds\":%.3f,\"lufs\":%s,\"truePeak\":%s,\"samplePeak\":%s,\"missing\":[%s]}\n", frames,
-                double(frames) / kRate, num(meter.integrated()).c_str(), num(meter.truePeakDb()).c_str(), num(meter.samplePeakDb()).c_str(),
-                miss.c_str());
-    return 0;
+    int failed = 0;
+    std::atomic<int> failedAt{0};
+    // One pass as the page's export makes it (arrange_main.cpp daw_export_*): exportView, daw::Exporter, daw::encode.
+    // The mix and As Heard stems are stereo; a For Mixing stem has its track's channels (a mono track: a mono file).
+    const auto render = [&](int track, const std::string& out) -> std::string {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto mode = heard ? daw::StemMode::AsHeard : daw::StemMode::ForMixing;
+        const int channels = track < 0 || heard ? 2 : daw::trackChannels(raw, track);
+        daw::Exporter ex(daw::exportView(raw, track, mode, raw.master), channels, from + frames, from, track < 0);
+        const int ch = ex.channels();
+        std::vector<uint8_t> wav(64 + size_t(frames) * size_t(ch) * 3);
+        size_t at = size_t(daw::wavHeader(wav.data(), ch, kRate, daw::SampleFormat::Int24, frames));
+        daw::LoudnessMeter meter(kRate);
+        daw::EncodeStats stats;
+        std::vector<float> l(8192), r(8192);
+        for (int n; (n = ex.render(l.data(), r.data(), 8192)) > 0;) {
+            if (ch == 2) meter.add(l.data(), r.data(), n);
+            at += daw::encode(l.data(), r.data(), ch, n, daw::SampleFormat::Int24, 1.0f, wav.data() + at, stats);
+        }
+        wav.resize(at);
+        const auto t1 = std::chrono::steady_clock::now();
+        std::ofstream f(out, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(wav.data()), std::streamsize(wav.size()));
+        if (!f) {
+            ++failedAt;
+            return "{\"track\":" + std::to_string(track) + ",\"error\":\"can't write " + esc(out) + "\"}";
+        }
+        if (std::getenv("TOGEDA_RENDER_TIMES")) {
+            const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+            std::fprintf(stderr, "%s: render %.0f ms, write %.0f ms\n", track < 0 ? "mix" : ("stem " + std::to_string(track)).c_str(), ms(t0, t1),
+                         ms(t1, std::chrono::steady_clock::now()));
+        }
+        const double peakDb = stats.peak > 0 ? 20 * std::log10(double(stats.peak)) : -INFINITY;
+        char line[512];
+        std::snprintf(line, sizeof line, "\",\"channels\":%d,\"from\":%lld,\"frames\":%lld,\"seconds\":%.3f,\"lufs\":%s,\"truePeak\":%s,\"samplePeak\":%s,\"missing\":[",
+                      ch, from, frames, double(frames) / kRate, ch == 2 ? num(meter.integrated()).c_str() : "null",
+                      ch == 2 ? num(meter.truePeakDb()).c_str() : "null", num(peakDb).c_str());
+        return "{\"track\":" + std::to_string(track) + ",\"file\":\"" + esc(out) + line + miss + "]}";
+    };
+    if (std::getenv("TOGEDA_RENDER_TIMES"))
+        std::fprintf(stderr, "decode %.0f ms\n", std::chrono::duration<double, std::milli>(tDecoded - tStart).count());
+    if (std::string(argv[4]) != "-") std::printf("%s\n", render(-1, argv[4]).c_str());
+    // Stems side by side, a few at once (each holds its whole file in memory).
+    std::vector<std::string> lines(stems.size());
+    {
+        std::atomic<size_t> next{0};
+        const unsigned n = std::max(1u, std::min<unsigned>({std::thread::hardware_concurrency(), 8u, unsigned(stems.size())}));
+        std::vector<std::thread> pool;
+        for (unsigned w = 0; w < n && !stems.empty(); ++w)
+            pool.emplace_back([&] {
+                for (size_t i; (i = next++) < stems.size();) {
+                    const auto& [track, out] = stems[i];
+                    if (track < 0 || track >= int(raw.tracks.size())) {
+                        ++failedAt;
+                        lines[i] = "{\"track\":" + std::to_string(track) + ",\"error\":\"no such track\"}";
+                        continue;
+                    }
+                    lines[i] = render(track, out);
+                }
+            });
+        for (auto& t : pool) t.join();
+    }
+    for (const auto& l : lines) std::printf("%s\n", l.c_str());
+    failed += failedAt.load();
+    return failed ? 1 : 0;
 }
