@@ -1,0 +1,45 @@
+# Publishes togeda to npm when package.json on main has a version npm doesn't have yet (as labit's
+# publish.yml): built and pushed here by Togeda's private repo (its cli-package.yml), tagged vX.Y.Z.
+#
+# No token: npm trusted publishing (OIDC). One-time setup on npmjs.com, package togeda → Trusted publisher →
+# GitHub Actions, repository leonidstern/togeda-cli, workflow publish.yml. Each version gets provenance.
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the vX.Y.Z tag
+  id-token: write # trusted publishing
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Which version
+        id: v
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "togeda@$version" version >/dev/null 2>&1; then echo "release=0" >> "$GITHUB_OUTPUT"; else echo "release=1" >> "$GITHUB_OUTPUT"; fi
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: Publish
+        if: steps.v.outputs.release == '1'
+        run: npx --yes npm@11.6.2 publish --access public --provenance
+      - name: Tag
+        if: steps.v.outputs.release == '1'
+        run: |
+          git tag "v${{ steps.v.outputs.version }}"
+          git push origin "v${{ steps.v.outputs.version }}"

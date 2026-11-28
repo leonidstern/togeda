@@ -831,3 +831,16 @@ plug-in loaded to look) and sets one (0-1). Edits made in
 it are named "you: …". The file is watched every 500 ms, so the window's or
 an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
 playback.
+
+**On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
+and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
+package `togeda` (the bundle built with `TOGEDA_PACKAGED=1`, so its paths
+are the package's: bin/ for togeda-render, the plug-in host and
+togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
+loro-crdt as its one dependency, PolyForm Small Business 1.0.0 (as labit),
+Mac only for now. About 2 MB to download, 26 MB installed.
+`.github/workflows/cli-package.yml` (by hand, with a version) builds the
+tools universal, signs and notarizes them, packs, tries the install outside
+the repo, and pushes the package to the public repo leonidstern/togeda-cli,
+whose publish.yml (`package/repo/`) publishes to npm by trusted publishing,
+as labit does. This repo stays private.

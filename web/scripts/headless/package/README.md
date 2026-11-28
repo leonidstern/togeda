@@ -1,0 +1,58 @@
+# togeda
+
+**Make music from a terminal. Or let your agent do it.** `togeda` is the
+command line of [Togeda](https://togeda.app), the DAW for working together.
+It opens a Togeda project, edits it with the same project code the app uses,
+mixes, bounces and listens, with no app or window. Your open Togeda window
+brings the edits in by itself within about a second.
+
+```sh
+npm i -g togeda
+togeda new ~/Music/Togeda/Night\ Drive
+togeda arrange ~/Music/Togeda/Night\ Drive techno --key Am --bars 64
+togeda bounce ~/Music/Togeda/Night\ Drive
+```
+
+Mac (Apple Silicon and Intel), Node 20 or newer.
+
+## Built for agents
+
+**One command, one change, one undo.** Every run is named after the agent
+that made it ("Claude: tempo 98"), a backup is kept before each run, and the
+Togeda window can revert any agent's run or keep it. No MCP server is needed:
+agents such as Claude Code, Codex or Cursor call `togeda` like any other
+command.
+
+- `togeda guide` prints how to work as an agent: notation, commands, checking
+  a bounce. Give it to your agent once.
+- `--json` on every command, `--dry-run` on every edit.
+- `togeda serve` keeps projects open for fast runs over HTTP on 127.0.0.1.
+
+## What it does
+
+- **Arrange and write:** tracks, clips, MIDI notes, patterns (Togeda's own
+  rules for electronic styles, rhythm algorithms, real drummers' takes from
+  Groove MIDI, fetched on request), whole arrangements, variations.
+- **Mix:** faders, pans, sends, your own AU, VST3 and CLAP plug-ins (headless),
+  automation of any plug-in parameter, gain staging, EQ match.
+- **Listen:** `analyze` (loudness, peaks, dynamics, bands, width per section),
+  `music` (tempo, key, chords, sections, groove, top line, energy),
+  `compare` against references, section by section, `similar` across your
+  library, level-matched A/B clips.
+- **Bounce:** the mix or stems as WAV, plug-ins printed.
+- **Comments:** read the comments people leave in Togeda, answer in their
+  threads, show progress, ask with choices, leave suggestions.
+
+`togeda help` lists every command.
+
+## Your data
+
+Projects stay in their folders on your Mac. Fingerprints, mapped plug-in
+libraries and downloaded patterns are kept in `~/.togeda`. Nothing is sent
+anywhere, except Freesound searches when you give `togeda` your own
+Freesound API key.
+
+## Licence
+
+[PolyForm Small Business 1.0.0](LICENSE): free for individuals and small
+businesses. Copyright 2026 Leonid Stern.

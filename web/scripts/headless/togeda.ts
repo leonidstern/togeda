@@ -40,7 +40,10 @@ import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
 const AGENT_BACKUPS = 20;
-const ROOT = resolve(dirname(process.argv[1]), "../../..");
+// The npm package (pack.mjs, `npm i -g togeda`) builds with TOGEDA_PACKAGED=1: its files sit beside the bundle
+// (bin/ for the native tools, SKILL.md for the guide); from the repo they are found from the checkout.
+const PACKAGED = process.env.TOGEDA_PACKAGED === "1";
+const ROOT = PACKAGED ? dirname(fileURLToPath(import.meta.url)) : resolve(dirname(process.argv[1]), "../../..");
 /** What togeda keeps on this computer (plug-in host data, libraries, Freesound, serve.json). */
 const KEEP = join(homedir(), ".togeda");
 
@@ -198,7 +201,7 @@ function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: n
 
 /** A tool built from bridge/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
 const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
-const builtTool = (name: string) => [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))].find((p) => existsSync(p));
+const builtTool = (name: string) => (PACKAGED ? [join(ROOT, "bin", exeName(name))] : [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))]).find((p) => existsSync(p));
 
 /** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */
 function renderBin(): string {
@@ -374,6 +377,7 @@ function playingPlugins(o: Open): string[] {
  * minutes unused (`togeda-agent quit --name togeda-bounce` ends it now).
  */
 function bounceInApp(o: Open, b: BounceOpts) {
+  if (PACKAGED) throw new Error("bounce --app drives the Togeda app from Togeda's repo; from npm, bounce prints plug-ins with the headless plug-in host (no --app)");
   const cli = join(ROOT, "web/scripts/agent/togeda-agent.mjs");
   const agent = (args: string[], timeout = 15 * 60_000) => execFileSync(process.execPath, [cli, ...args, "--name", "togeda-bounce"], { encoding: "utf8", timeout });
   const live = (() => { try { return JSON.parse(readFileSync(join(homedir(), ".togeda-agents", "togeda-bounce", "agent.json"), "utf8")); } catch { return null; } })();
@@ -3374,7 +3378,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   }
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
-    return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    return readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
   }
   if (cmd === "agent-brief") {
     // What an agent started from the app (Ask Agent) or togeda tui gets as its system prompt (Leo 2026-11-28, "claude
@@ -3406,7 +3410,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
-    const exe = [join(ROOT, "build-bridge", "togeda-picture"), join(ROOT, "build", "togeda-picture")].find((p2) => existsSync(p2));
+    const exe = builtTool("togeda-picture");
     if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
     let raw = "";
     try { raw = execFileSync(exe, [file, ...(a.flags.frames ? ["--frames", resolve(String(a.flags.frames))] : [])], { encoding: "utf8" }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }

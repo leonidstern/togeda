@@ -1,0 +1,88 @@
+# The npm package `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks 2a and labit's
+# licence): built here, by hand only ("Run workflow" with a version), and handed to the public repo
+# leonidstern/togeda-cli, whose own publish.yml puts it on npm (trusted publishing, as labit). This repo stays
+# private: the public one gets only the built package (web/scripts/headless/pack.mjs) and its workflow.
+#
+# One-time setup (Leo): the repo leonidstern/togeda-cli; a fine-grained token with Contents: write on it as
+# this repo's secret CLI_REPO_TOKEN; on npmjs.com, after the first publish, package togeda → Trusted
+# publisher → GitHub Actions, repository leonidstern/togeda-cli, workflow publish.yml.
+name: CLI package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.1.0"
+        required: true
+
+jobs:
+  package:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew list ninja >/dev/null 2>&1 || brew install ninja
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The native tools (universal, macOS 12 and later)
+        run: >-
+          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          && cmake --build build --target togeda-render daw-bridge-headless togeda-picture
+      - name: Sign with Developer ID and notarize
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
+          if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
+          # The plug-in host loads people's plug-ins: the app's entitlements.
+          codesign --force --options runtime --timestamp --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" build/togeda-render build/togeda-picture
+          ditto -c -k build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait --output-format json > "$RUNNER_TEMP/notarize.json" || true
+          cat "$RUNNER_TEMP/notarize.json"
+          STATUS=$(plutil -extract status raw "$RUNNER_TEMP/notarize.json" 2>/dev/null || echo unknown)
+          if [ "$STATUS" != "Accepted" ]; then echo "Notarization: $STATUS"; exit 1; fi
+      - name: Pack
+        run: node web/scripts/headless/pack.mjs "${{ inputs.version }}" --bin build --out "$RUNNER_TEMP/togeda-cli"
+      - name: Try it as installed, outside the repo
+        run: |
+          (cd "$RUNNER_TEMP/togeda-cli" && npm pack --silent)
+          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/togeda-cli/togeda-${{ inputs.version }}.tgz"
+          rm "$RUNNER_TEMP/togeda-cli/togeda-${{ inputs.version }}.tgz"
+          cd "$RUNNER_TEMP" && T="$RUNNER_TEMP/try/bin/togeda"
+          "$T" new "$RUNNER_TEMP/P" && "$T" pattern "$RUNNER_TEMP/P" techno --bars 4 && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
+      - name: Hand it to leonidstern/togeda-cli (its publish.yml puts it on npm)
+        env:
+          GH_TOKEN: ${{ secrets.CLI_REPO_TOKEN }}
+          V: ${{ inputs.version }}
+        run: |
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/leonidstern/togeda-cli.git" "$RUNNER_TEMP/repo"
+          cd "$RUNNER_TEMP/repo"
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R "$RUNNER_TEMP/togeda-cli/." .
+          cp -R "$GITHUB_WORKSPACE/web/scripts/headless/package/repo/." .
+          git config user.name "togeda-cli bot"
+          git config user.email "noreply@togeda.app"
+          git add -A
+          git commit -m "togeda $V"
+          git push origin HEAD:main
