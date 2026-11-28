@@ -133,7 +133,7 @@ export function aafSequence(model: Model, media: Media, o: { warps: Warps; pictu
   // ---------- What stays here ----------
   const fx = model.tracks().some((t) => t.fx.length) || !!model.masterTrack()?.fx.length;
   const sends = model.returns().length > 0;
-  const routed = model.tracks().some((t) => t.out);
+  const routed = model.tracks().some((t) => t.out && t.out !== "master");
   const left = [fx && "plug-ins", sends && "sends and returns", routed && "Output routing"].filter(Boolean) as string[];
   if (left.length) report.push(`AAF has no place for ${left.length > 1 ? `${left.slice(0, -1).join(", ")} and ${left[left.length - 1]}` : left[0]}: each track comes in dry, at its volume and pan.`);
   if (mutedTracks) report.push(`AAF has no track mute, so the clips of ${mutedTracks === 1 ? "the muted track come" : `${mutedTracks} muted tracks come`} in muted.`);
