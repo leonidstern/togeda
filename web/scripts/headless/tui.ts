@@ -130,8 +130,10 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"], ["notes", "4 Notes"], ["fx", "5 Plug-ins"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
 
   function arrangement(cols: number, rows: number): string[] {
-    const nameW = 10, metaW = 22, cellW = Math.max(8, cols - nameW - metaW - 4);
     const bars = songBars();
+    // A song shorter than the window: the bars end where it ends and the track's level and plug-ins follow right
+    // after, not across an empty gap.
+    const nameW = 10, metaW = 22, cellW = Math.min(bars + 1, Math.max(8, cols - nameW - metaW - 4));
     bar0 = Math.max(0, Math.min(bar0, Math.max(0, bars - cellW)));
     const lines: string[] = [];
     // Sections over their bars, then the bar ruler.
