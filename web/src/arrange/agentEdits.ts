@@ -157,7 +157,10 @@ export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: s
 const DAY = 24 * 3600 * 1000;
 /** Edits reverted on this page (the bar's Revert, Edit › Revert Last Agent Edit). */
 const reverted = new Set<string>();
-export function markReverted(ids: string[]) { for (const id of ids) reverted.add(id); }
+export function markReverted(ids: string[]) { for (const id of ids) reverted.add(id); stamp++; }
+/** Changes whenever an edit is kept or reverted here (the Comments panel reads its threads again). */
+let stamp = 0;
+export const agentStamp = () => stamp;
 const keptKey = (project: string) => `togeda.agentKept.${project}`;
 const kept = new Map<string, string[]>();
 /** Edits kept with Keep (by id), this browser's own memory. */
@@ -169,6 +172,7 @@ export function keptOf(project: string): string[] {
 export function keepEdits(project: string, ids: string[]) {
   const next = [...keptOf(project), ...ids].slice(-500);
   kept.set(project, next);
+  stamp++;
   try { localStorage.setItem(keptKey(project), JSON.stringify(next)); } catch { /* private window */ }
 }
 let openMemo: { key: string; list: AgentEdit[] } | null = null;

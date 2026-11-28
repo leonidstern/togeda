@@ -51,6 +51,7 @@ function keptInfo(project: string): { name: string; role: z.output<typeof projec
 }
 import type { Row, View } from "./canvas";
 import { Model, type Takes } from "./model";
+import { agentStamp, editPlaces, openAgentEdits, type AgentEdit } from "./agentEdits";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
 import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
@@ -70,6 +71,8 @@ export type Thread = {
   likes: Record<string, string[]>;
   /** A reviewer's comment (or one on a reviewer's page): which review, by its number. */
   review?: { id: string; n: number; comment: string };
+  /** An agent's edit shown as a thread (agentEdits.ts): Revert and Keep instead of replies. */
+  agent?: AgentEdit;
 };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export const LIKE = "👍";
@@ -216,7 +219,7 @@ export async function mountCollab(h: CollabHooks) {
     /** Edit and Delete of one's own words: not on review comments (the review keeps what was said). */
     canEditOwn: (t: Thread) => !t.review && !c.reviewer,
     /** Voice notes, 👍 and Copy Link: the project's own comments only (a review keeps plain words). */
-    inDoc: (t?: Thread) => !c.reviewer && !t?.review,
+    inDoc: (t?: Thread) => !c.reviewer && !t?.review && !t?.agent,
     /** Voice notes: on the project's comments, and on reviews' too (a reviewer's page, the team's replies to reviewers). */
     canVoice: (t?: Thread) => c.canComment() && (c.inDoc(t) || !!c.reviewer || !!t?.review),
     canEditProject: () => sync.canEdit(),
@@ -235,7 +238,7 @@ export async function mountCollab(h: CollabHooks) {
      */
     threads(): Thread[] {
       const d = comments?.doc;
-      const key = `${d ? `${d.opCount()}+${d.getPendingTxnLength()}` : "-"}|${model.stamp()}`;
+      const key = `${d ? `${d.opCount()}+${d.getPendingTxnLength()}` : "-"}|${model.stamp()}|ag${agentStamp()}`;
       const m = threadMemo;
       if (m && m.key === key && m.reviews === c.reviews && m.reviewer === c.reviewer) return m.list;
       const list = readThreads();
@@ -729,8 +732,29 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Reading the threads (Collab.threads keeps the result) ----------
 
+  /**
+   * Agents' edits as threads (Leo 2026-11-28, "agent edits in Comments"): one per edit nobody kept or
+   * reverted here, under the agent's name, on the bars it changed, with Revert and Keep (ui/Collab.tsx).
+   */
+  const firstSeen = new Map<string, number>();
+  function agentThreads(): Thread[] {
+    if (c.reviewer || h.version) return [];
+    return openAgentEdits(model.doc, project).map((e) => {
+      const places = editPlaces(model.doc, model, e);
+      const map = model.tempoMap(), p0 = places[0];
+      const where = places.slice(0, 3).map((x) => {
+        const a = Math.round(map.barAt(x.s)) + 1, b = Math.round(map.barAt(x.e));
+        return `${model.track(x.track)?.name ?? "a track"}, ${b > a ? `bars ${a}–${b}` : `bar ${a}`}`;
+      }).join("; ");
+      if (!firstSeen.has(e.id)) firstSeen.set(e.id, e.at || Date.now());
+      const anchor: Anchor = p0 ? { k: "time", s: p0.s, e: Math.max(...places.filter((x) => x.track === p0.track).map((x) => x.e)), track: p0.track } : { k: "song" };
+      return { id: `ag:${e.id}`, author: `agent:${e.by}`, at: firstSeen.get(e.id)!, body: `${e.what}${where ? `\n${where}` : ""}`, anchor, resolved: null,
+        editedAt: null, deleted: null, replies: [], mentions: [], voice: null, likes: {}, agent: e };
+    });
+  }
+
   function readThreads(): Thread[] {
-    const out: Thread[] = reviewThreads();
+    const out: Thread[] = [...reviewThreads(), ...agentThreads()];
     if (cmap) for (const id of cmap.keys()) {
       const m = cmap.get(id);
       if (!(m instanceof LoroMap)) continue;

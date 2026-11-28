@@ -40,7 +40,7 @@ import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid } from "./midiOps";
-import { revertAgentEdits } from "./ui/AgentBar";
+import { revertAgentEdits } from "./ui/agentRevert";
 import { withTake } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, fxNames, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";

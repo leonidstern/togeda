@@ -194,7 +194,8 @@ tracks (a semitone or minor 9th at once), notes per track and a bass above C3.
 reference's groove (per 16th: timing against the grid and accent, from
 togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>
 [--feel 0-1]` quantizes to it, in the window too (Tools › Quantize › Groove).
-The window shows an agent's edits in the agent bar with Revert, tints the
+The window shows each agent edit as a thread in the Comments panel (author
+`agent:<name>`, pinned on its bars) with Revert and Keep, tints the
 bars it changed, and holds a pickup while the person drags or types.
 
 MIDI notes (piano roll stage 1, `src/arrange/midiOps.ts`): pitch as a name

@@ -240,7 +240,9 @@ follow, add one line here in the same PR.
   on ranges, agent edits wait while you edit, A/B/C versions; instruments
   stay parked. Smart undo (Leo 2026-11-28, "do it"): an agent's edit is the
   commits named "<agent>: <what>" (one run, `arrange/agentEdits.ts`); the
-  agent bar (ui/AgentBar.tsx) and Edit › Revert Last Agent Edit revert it
+  Comments panel (an agent thread per open edit, Revert/Keep; ui/Collab.tsx
+  AgentActions, ui/agentRevert.ts; Leo moved it there from a bar, 2026-11-28)
+  and Edit › Revert Last Agent Edit revert it
   from `doc.diff(deps → change)`, keeping values changed since, as one Undo
   step; the headless thread owns backups and versions on the file side.
   Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
