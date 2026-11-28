@@ -71,7 +71,11 @@ type Grab =
   | { kind: "loop-s" | "loop-e" | "loop-move"; x0: number; l0: [number, number]; moved: boolean }
   | { kind: "ruler"; x0: number; moved: boolean };
 
-export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
+/**
+ * `others`: more selected MIDI clips (Live's Multi-Clip Editing, pick 14): their notes show in their tracks'
+ * colors behind this clip's, read-only; a click on one, or on its name over the ruler, focuses it (`onFocus`).
+ */
+export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; color: string; others?: Clip[]; onFocus?: (clip: string) => void }) {
   const app = useApp();
   const { model, canEdit, undo } = app;
   const box = useRef<HTMLDivElement>(null);
@@ -104,13 +108,19 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
 
   // Pitches shown: the clip's notes in the middle at first (C3 up an octave for an empty clip).
   const [top, setTop] = useState<{ clip: string; p: number } | null>(null);
-  const span0 = base.length ? [Math.min(...base.map((n) => n.p)), Math.max(...base.map((n) => n.p))] : [60, 72];
+  // The other clips' notes, as they sit on the timeline (ticks) and in pitch.
+  const otherNotes = others.flatMap((oc) => {
+    const ofs = oc.span.s - oc.span.o / fpt, ol = oc.span.o / fpt, oe = ol + oc.span.n / fpt;
+    return notesIn(oc, ol, oe).filter((n) => !n.off).map((n) => ({ clip: oc.id, track: oc.span.t, p: n.p, s: n.t + ofs, e: Math.min(n.t + n.d, oe) + ofs }));
+  });
+  const pitches = [...base.map((n) => n.p), ...otherNotes.map((n) => n.p)];
+  const span0 = pitches.length ? [Math.min(...pitches), Math.max(...pitches)] : [60, 72];
   const rows = () => Math.max(1, Math.floor(((box.current?.clientHeight ?? 200) - RULER - VEL) / ROW));
   // The rows, top to bottom (Fold, pick 31): every pitch, the pitches with notes, or the scale's.
   const scale = model.scale();
   const fold = app.st.rollFold;
   const all = Array.from({ length: 128 }, (_, i) => 127 - i);
-  const list = fold === "notes" && base.length ? [...new Set(base.map((n) => n.p))].sort((a, b) => b - a)
+  const list = fold === "notes" && pitches.length ? [...new Set(pitches)].sort((a, b) => b - a)
     : fold === "scale" && scale ? all.filter((p) => inScale(scale, p)) : all;
   const indexOf = new Map(list.map((p, i) => [p, i]));
   const topP0 = top && top.clip === clip.id ? top.p : clamp(Math.round((span0[0] + span0[1]) / 2 + rows() / 2), rows() - 1, 127);
@@ -121,7 +131,8 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
   useEffect(() => { if (!top || top.clip !== clip.id) setTop({ clip: clip.id, p: topP }); });
 
   // The view: the clip with a beat on either side, or where it was zoomed to.
-  const f0 = Math.max(0, s - PPQ), f1 = e + PPQ;
+  const allS = Math.min(s, ...others.map((c) => c.span.s)), allE = Math.max(e, ...others.map((c) => model.clipEnd(c)));
+  const f0 = Math.max(0, allS - PPQ), f1 = allE + PPQ;
   const zoomed = zoom && zoom.clip === clip.id ? zoom : null;
   const v0 = zoomed?.v0 ?? f0, v1 = zoomed?.v1 ?? f1;
   const view = (a: number, b: number) => {
@@ -306,6 +317,16 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
     // Notes: the track's color, selected ones blue (the accent means selected).
     g.save();
     g.beginPath(); g.rect(KEYS, RULER, w - KEYS, gridBottom - RULER); g.clip();
+    // The other selected clips' notes, in their tracks' colors, faint and behind (pick 14).
+    for (const n of otherNotes) {
+      const nx0 = x(n.s), nx1 = x(n.e), ny = y(n.p);
+      if (ny + ROW < RULER || ny >= gridBottom || nx1 < KEYS || nx0 > w) continue;
+      const t = model.track(n.track);
+      g.globalAlpha = 0.4;
+      g.fillStyle = t ? app.trackColor(t) : C.sel;
+      g.beginPath(); g.roundRect(nx0 + 0.5, ny + 2, Math.max(2, nx1 - nx0 - 1), ROW - 4, 1); g.fill();
+    }
+    g.globalAlpha = 1;
     for (const n of notes) {
       const nx0 = x(n.t + shift), nx1 = x(n.t + n.d + shift), ny = y(n.p);
       if (ny + ROW < RULER || ny >= gridBottom || nx1 < KEYS || nx0 > w) continue;
@@ -459,6 +480,12 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       }
     } else {
       const hit = noteAt(px, py);
+      // Another selected clip's note: that clip becomes the one the roll edits (Live's Focus).
+      if (!hit && others.length && onFocus) {
+        const { x, y } = geom();
+        const o2 = otherNotes.find((n) => py >= y(n.p) && py < y(n.p) + ROW && px >= x(n.s) - 1 && px <= x(n.e) + 1);
+        if (o2) { onFocus(o2.clip); return; }
+      }
       // Draw mode (pick 32, B): a click on a note takes it out, on the grid draws notes along the drag.
       if (drawing && hit) { write("Delete Note", [], [hit.n.id]); select([]); return; }
       if (drawing) {
@@ -719,6 +746,18 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
   return (
     <div ref={box} id="piano-roll" data-rows={list.length} data-draw={app.st.rollDraw ? 1 : 0} data-notes={notes.length} data-selected={selIds.size} data-view={`${Math.round(v0)}:${Math.round(v1)}`} data-top={topP}
       className="flex-1 min-w-0 relative overflow-hidden bg-lane">
+      {others.length > 0 && (
+        // The selected clips by track, over the ruler: the focused one lit; a click focuses another (pick 14).
+        <div className="absolute right-1.5 top-[3px] z-[1] flex gap-1" role="group" aria-label="Clips in the piano roll">
+          {[clip, ...others].sort((a, b) => a.span.s - b.span.s).map((c) => {
+            const t = model.track(c.span.t);
+            return <button key={c.id} type="button" data-roll-clip={c.id} aria-pressed={c.id === clip.id} onClick={() => onFocus?.(c.id)}
+              className={`h-[18px] px-1.5 border-0 rounded-1 text-xs inline-flex items-center gap-1 ${c.id === clip.id ? "bg-seg text-text" : "bg-panel text-text2"}`}>
+              <span className="size-2 rounded-1" style={{ background: t ? app.trackColor(t) : C.sel }} />{t?.name ?? "MIDI"}{[clip, ...others].filter((o) => o.span.t === c.span.t).length > 1 ? ` · ${model.barsText(c.span.s)}` : ""}
+            </button>;
+          })}
+        </div>
+      )}
       <canvas ref={cv} tabIndex={0} className="absolute inset-0 touch-none outline-none" aria-label={`Piano roll of ${clip.name}: ${notes.length} notes`} role="img"
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} onContextMenu={onMenu} onKeyDown={onKey}
         onPointerLeave={() => { if (!grab.current) info.dom(""); }} />

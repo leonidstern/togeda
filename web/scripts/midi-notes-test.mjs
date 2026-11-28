@@ -279,5 +279,12 @@ const bar = 4 * PPQ;
   ok("a project's MIDI goes out as .mid and comes back in, a part per track", made.length === 2 && made.find((x) => again.track(x.track).name === "Bass")?.notes === 4, JSON.stringify(made.map((x) => [again.track(x.track).name, x.notes])));
 }
 
+{ // Notes as a step grid (pick 49).
+  const m = song(), bs = ops.midiTrack(m, "Bass");
+  ops.editBars(m, bs, "1", { add: [{ pitch: "A1", at: 0, length: 0.5, velocity: 110 }, { pitch: "A1", at: 1, length: 0.25, velocity: 50 }, { pitch: "E2", at: 2, length: 1, velocity: 80 }] });
+  const g = ops.gridText(m, "1");
+  ok("the grid shows starts by loudness, holds and rests, high to low", g.includes("E2    |........x---....|") && g.includes("A1    |X-..o...........|"), g);
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

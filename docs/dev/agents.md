@@ -181,7 +181,10 @@ Notes take `chance` (0-1) and `range` (0-126) too.
 `togeda bars <project> <track> 5-8` reads a MIDI track's notes in those bars
 (beats from the first bar); `--add`, `--clear` and `--replace` edit just those
 bars. `togeda copy-bars <project> <track> 1-4 --to 5 [--track-to t] [--tool
-…]` repeats bars, optionally through a note tool. `togeda harmony <project>
+…]` repeats bars, optionally through a note tool. `togeda grid <project> 5-8 [--tracks Bass,Keys] [--step 1/16]` prints MIDI
+tracks' notes as a step grid (a row per pitch, `X`/`x`/`o` starts by loudness,
+`-` holds, `|` bar lines), easier for a model to read than JSON.
+`togeda harmony <project>
 [5-8]` lists each bar's chord, notes outside the scale, clashes between
 tracks (a semitone or minor 9th at once), notes per track and a bass above C3.
 `togeda midi-import <project> <file.mid> [--at bar] [--track t]` and

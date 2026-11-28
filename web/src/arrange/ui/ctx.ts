@@ -77,6 +77,8 @@ export type LocalState = {
   rollDraw: boolean;
   rollLane: "vel" | "chance";
   noteSel: { clip: string; ids: string[] };
+  /** Multi-clip editing (Leo 2026-11-28, pick 14, Live's): the selected MIDI clip the piano roll edits; the others show. */
+  rollFocus: string | null;
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */

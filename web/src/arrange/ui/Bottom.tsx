@@ -47,12 +47,16 @@ export function Bottom() {
 }
 
 function Detail() {
-  const { st, act, model, trackColor, commands, bridge, session, canEdit } = useApp();
+  const { st, act, model, trackColor, commands, bridge, session, canEdit, ui } = useApp();
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
-  const clip = ids.length === 1 ? model.clipById(ids[0]) : undefined;
+  // Several MIDI clips selected (on up to 8 tracks, Live's Multi-Clip Editing, pick 14): one piano roll shows them all
+  // and edits the focused one.
+  const picked = ids.map((x) => model.clipById(x)).filter((c): c is NonNullable<typeof c> => !!c);
+  const multi = ids.length > 1 && picked.length === ids.length && picked.every((c) => !!c.notes) && new Set(picked.map((c) => c.span.t)).size <= 8 ? picked : null;
+  const clip = ids.length === 1 ? model.clipById(ids[0]) : multi ? multi.find((c) => c.id === st.rollFocus) ?? multi[0] : undefined;
   const track = view === "track"
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
@@ -128,7 +132,8 @@ function Detail() {
         : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
           : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
         : pts ? <PointProps sel={pts} />
-        : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} /><PianoRoll clip={clip} color={color} /></div>
+        : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} /><PianoRoll clip={clip} color={color}
+            others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} /></div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
     </>
