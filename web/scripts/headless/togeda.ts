@@ -664,7 +664,12 @@ async function openHost(dbg: (w: string) => void = () => {}) {
   if (!bin) throw new Error(NO_HOST);
   const data = join(KEEP, "plugin-host");
   mkdirSync(data, { recursive: true });
-  for (const f of ["vst3-cache.json", "clap-cache.json"]) { const src = join(appData(), f); if (existsSync(src)) copyFileSync(src, join(data, f)); }
+  // The app's scan only when it is newer than the host's own: copying an older one over it every run made the
+  // host open again every plug-in updated since, and iLok asked for a licence each time (Leo 2026-11-28).
+  for (const f of ["vst3-cache.json", "clap-cache.json"]) {
+    const src = join(appData(), f), to = join(data, f);
+    if (existsSync(src) && (!existsSync(to) || statSync(src).mtimeMs > statSync(to).mtimeMs)) copyFileSync(src, to);
+  }
   // A port nobody has (the system picks it), so two hosts one after the other never meet on one.
   const port = await new Promise<number>((ok, no) => { const sv = createServer(); sv.on("error", no); sv.listen(0, "127.0.0.1", () => { const p = (sv.address() as { port: number }).port; sv.close(() => ok(p)); }); });
   const code = "735193", origin = "http://togeda-agent";
