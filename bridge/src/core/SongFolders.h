@@ -89,6 +89,18 @@ public:
     // (as if the window had written them), by file name.
     std::vector<std::string> adoptAudio(const std::string& project);
 
+    // Agents and the open window (Leo 2026-11-28, "do recs" on syncing headless with the app): while the window
+    // has the project open, `togeda` sees a heartbeat file in its folder (.togeda-window: this app's process and
+    // the time, written at most once a second while the window looks), and asks through .togeda-inbox/ instead of
+    // writing the song file: "<id>.flush" (write the song now, so I read your latest) or "<id>.togeda" (my edits:
+    // bring them in and write). The window answers each with "<id>.done" ("ok" or why not).
+    struct InboxItem { std::string id, kind; fs::path file; };  // kind "flush" or "edit"
+    void heartbeat(const std::string& project);
+    void heartbeatEnd(const std::string& project);  // the window closed it
+    std::vector<InboxItem> inbox(const std::string& project) const;
+    // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.
+    void inboxDone(const std::string& project, const std::string& id, const std::string& answer);
+
     // Seconds since 1970; tests set their own clock.
     std::function<double()> now;
 

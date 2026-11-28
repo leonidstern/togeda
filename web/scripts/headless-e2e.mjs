@@ -522,6 +522,11 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
       ok(bpm === 101, "the open window brings an agent's edit in");
       const shown = JSON.parse(agent("eval", "!!document.querySelector('#agent-Claude')"));
       ok(shown, "…and shows the agent in the toolbar");
+      // Through the inbox (one writer): the window wrote the file itself.
+      ok(!existsSync(join(W, ".togeda-inbox")) || readdirSync(join(W, ".togeda-inbox")).length === 0, "…through the window's inbox, nothing left in it");
+      // An edit in the window an agent reads at once, before the window's own save (4 s after edits stop).
+      agent("eval", "(__arrange.model.setTempo(97), __arrange.model.doc.commit(), true)");
+      ok(/\b97 BPM\b/.test(togeda("info", W)), "an agent reads the window's unsaved edit");
     } finally { try { agent("quit"); } catch { /* gone */ } rmSync(join((await import("node:os")).homedir(), ".togeda-agents", name), { recursive: true, force: true }); }
   } else console.log("skip the open window (no TOGEDA_APP)");
 } catch (e) {

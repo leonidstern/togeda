@@ -222,6 +222,7 @@ private:
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
     int songConn_ = 0;  // the connection whose song is the window's now
+    std::string songProject_;  // ... and that song (agents see a heartbeat in its folder, SongFolders::heartbeat)
     bool handleSongs(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Files opened from the Finder (offerFile): waiting for the window, then
     // readable by token until the app quits.

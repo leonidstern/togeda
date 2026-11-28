@@ -672,6 +672,8 @@ void Bridge::onClose(Connection::Ptr c) {
     sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
     if (songConn_ == c->id) {
         songConn_ = 0;
+        if (songs_ && !songProject_.empty()) songs_->heartbeatEnd(songProject_);
+        songProject_.clear();
         if (platform_.songFolder) platform_.songFolder("");
     }
     if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
@@ -1484,7 +1486,7 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture")
+        t != "songCheck" && t != "songPicture" && t != "songInboxDone")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1499,6 +1501,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (t == "songClose") {
         if (songConn_ == s.conn->id) {
             songConn_ = 0;
+            if (!songProject_.empty()) songs_->heartbeatEnd(songProject_);
+            songProject_.clear();
             if (platform_.songFolder) platform_.songFolder("");
         }
         return true;
@@ -1525,6 +1529,19 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const auto audio = songs_->adoptAudio(project);
         const bool changed = songs_->changedOutside(project);
         json r = {{"t", "songChecked"}, {"req", req}, {"changed", changed}, {"audio", audio}};
+        // The window has it open (agents ask through the inbox, SongFolders.h): the heartbeat, and what they asked.
+        songs_->heartbeat(project);
+        json inbox = json::array();
+        for (const auto& it : songs_->inbox(project)) {
+            json x = {{"id", it.id}, {"kind", it.kind}};
+            if (it.kind == "edit") {
+                Offer o{randomHex(12), "togeda", it.file.stem().string(), it.file};
+                offers_[o.token] = o;
+                x["token"] = o.token;
+            }
+            inbox.push_back(x);
+        }
+        if (!inbox.empty()) r["inbox"] = inbox;
         if (changed || !audio.empty()) {
             // A token reads the song file and its Audio Files, as a file opened from the Finder does.
             const fs::path file = songs_->songPath(project);
@@ -1535,6 +1552,12 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             if (changed) songs_->seen(project);
         }
         return send(s, r), true;
+    }
+    //   songInboxDone {project, id, error?}  ->  songInboxDone {}: the inbox item goes, "<id>.done" answers the agent.
+    if (t == "songInboxDone") {
+        const std::string err = str(msg, "error", 400);
+        songs_->inboxDone(project, str(msg, "id", 40), err.empty() ? "ok" : err);
+        return send(s, {{"t", "songInboxDone"}, {"req", req}}), true;
     }
     // The project's picture from its folder's Picture (Leo 2026-11-28, "build it"): an agent's
     // `togeda picture <video> --to <song> --attach` puts the video there, and the window links it
@@ -1564,6 +1587,9 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error);
         if (dir.empty()) return fail("song-folder", error);
         songConn_ = s.conn->id;
+        if (!songProject_.empty() && songProject_ != project) songs_->heartbeatEnd(songProject_);
+        songProject_ = project;
+        songs_->heartbeat(project);
         if (platform_.songFolder) platform_.songFolder(dir.string());
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
                         {"locked", songs_->locked(project)}}),
@@ -2515,6 +2541,9 @@ void Bridge::flushLevels() {
 }
 
 void Bridge::tick() {
+    // The window's project: its heartbeat once a second, kept by the app itself so a busy or hidden page
+    // (its timers slowed) never looks closed to an agent.
+    if (songs_ && songConn_ && !songProject_.empty()) songs_->heartbeat(songProject_);
     // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
     if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
         lastCode_ = code_;

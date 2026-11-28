@@ -87,8 +87,46 @@ function songFileOf(path: string): string {
   throw new Error(`no project at ${path} (a project folder or a .togeda file)`);
 }
 
-async function open(path: string): Promise<Open> {
+// ---------- The open window (Leo 2026-11-28, "do recs" 2 and 3 on syncing headless with the app) ----------
+// While the Togeda window has a project open, its folder has a heartbeat (.togeda-window: the app's process and
+// the time, renewed every second; bridge/src/core/SongFolders.h). Then `togeda` asks the window through
+// .togeda-inbox/: "<id>.flush" before reading (the window writes the song now, unsaved edits and plug-in settings
+// included) and "<id>.togeda" instead of writing the song file (the window brings the edits in and writes it, so
+// it stays the file's one writer). The window answers "<id>.done". TOGEDA_NO_WINDOW=1 skips it (tests).
+function windowHas(dir: string): boolean {
+  if (process.env.TOGEDA_NO_WINDOW) return false;
+  try {
+    const { pid, at } = JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")) as { pid: number; at: number };
+    if (Date.now() / 1000 - at > 4) return false;
+    try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return false; }
+    return true;
+  } catch { return false; }
+}
+async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array }, waitMs: number): Promise<string | null> {
+  const box = join(dir, ".togeda-inbox");
+  mkdirSync(box, { recursive: true });
+  const id = randomUUID().replace(/-/g, "");
+  const file = join(box, `${id}.${"flush" in ask ? "flush" : "togeda"}`), done = join(box, `${id}.done`);
+  const tmp = join(box, `${id}.part`);
+  writeFileSync(tmp, "flush" in ask ? "" : ask.song);
+  renameSync(tmp, file);
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    if (existsSync(done)) { const a = readFileSync(done, "utf8"); rmSync(done, { force: true }); return a; }
+    if (!windowHas(dir)) break; // the window closed meanwhile
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  rmSync(file, { force: true });
+  return null;
+}
+/** The window writes the song now when it has it open, so this run reads the person's latest. */
+async function freshen(file: string): Promise<void> {
+  if (windowHas(dirname(file))) await askWindow(dirname(file), { flush: true }, 3000).catch(() => null);
+}
+
+async function open(path: string, fresh = false): Promise<Open> {
   const file = songFileOf(path);
+  if (!fresh) await freshen(file);
   const parts = await readSongFile(new Uint8Array(readFileSync(file)));
   const doc = new LoroDoc();
   doc.import(parts.song);
@@ -156,6 +194,12 @@ async function saveLocked(o: Open) {
     }
   }
   const blob = songFileBlob({ project: o.project, name: o.name, song: o.doc.export({ mode: "snapshot" }), comments: o.parts.comments, plugins: o.parts.plugins });
+  // The window has the project open: it brings the edits in and writes the file (one writer).
+  if (windowHas(o.dir) && basename(dirname(o.file)) !== "Backups" && basename(dirname(o.file)) !== "Agents") {
+    const answer = await askWindow(o.dir, { song: new Uint8Array(await blob.arrayBuffer()) }, 60_000);
+    if (answer === "ok") { o.read = stamp(o.file); return; }
+    throw new Error(answer === null ? "Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved" : `Togeda has this project open and didn't take the edit: ${answer}`);
+  }
   const tmp = `${o.file}.${process.pid}.part`;
   writeFileSync(tmp, new Uint8Array(await blob.arrayBuffer()));
   renameSync(tmp, o.file);
@@ -3407,9 +3451,10 @@ const stamp = (file: string) => { try { const st = statSync(file); return { mtim
 async function openKept(path: string): Promise<Open> {
   if (!serving) return open(path);
   const file = songFileOf(path);
+  await freshen(file);
   const k = kept.get(file), now = stamp(file);
   if (k && k.mtime === now.mtime && k.size === now.size) return k.o;
-  const o = await open(file);
+  const o = await open(file, true);
   kept.set(file, { o, ...now });
   return o;
 }
