@@ -1109,11 +1109,13 @@ export async function mountCollab(h: CollabHooks) {
     const name = given ?? await askText({ title: "Save Version", label: "Version name", ok: "Save" });
     if (!name) return;
     sync.doc.commit();
-    await settle();
+    // The mark is the project as it was when Save was pressed: an edit that lands while we wait doesn't count.
     const vv = [...sync.doc.oplogVersion().encode()].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const savedAt = Date.now();
+    await settle();
     try {
       const now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
-        body: { name, kind: "named", id: crypto.randomUUID(), at: Date.now(), vv }, what: `Save version “${name}”` });
+        body: { name, kind: "named", id: crypto.randomUUID(), at: savedAt, vv }, what: `Save version “${name}”` });
       if (!quiet) h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
     } catch (e) { console.warn(e); h.toast("Couldn't save the version."); }
     await loadVersions();
@@ -1168,19 +1170,27 @@ export async function mountCollab(h: CollabHooks) {
       return;
     }
     try {
-      const bytes = new Uint8Array(await api(`/v1/projects/${project}/versions/${id}/snapshot`, { project, raw: true }));
-      const target = new LoroDoc();
-      target.import(bytes);
-      applyState(sync.doc, target, c.nameOf(c.myId()));
-      sync.doc.setNextCommitMessage(`restore ${id}`);
-      sync.doc.commit();
+      try {
+        const bytes = new Uint8Array(await api(`/v1/projects/${project}/versions/${id}/snapshot`, { project, raw: true }));
+        const target = new LoroDoc();
+        target.import(bytes);
+        applyState(sync.doc, target, c.nameOf(c.myId()));
+        sync.doc.setNextCommitMessage(`restore ${id}`);
+        sync.doc.commit();
+      } catch (e) {
+        console.warn(e);
+        h.toast("Couldn't restore the version. Check your connection and try again.");
+        return;
+      }
+      // The project has changed by now: a failed History entry is retried on its own, never by applying the version again.
       await settle();
-      await api(`/v1/projects/${project}/versions`, { method: "POST", body: { kind: "restore", name: `Restored ${when}` }, project });
+      let logged = false;
+      for (let i = 0; i < 2 && !logged; i++) {
+        try { await api(`/v1/projects/${project}/versions`, { method: "POST", body: { kind: "restore", name: `Restored ${when}` }, project }); logged = true; }
+        catch (e) { console.warn(e); }
+      }
       sync.setPresence({ restored: { id, at: v.at, n: Date.now() } });
-      h.toast(`Restored the version from ${when}. ${keyLabel("Mod+Z")} undoes it.`);
-    } catch (e) {
-      console.warn(e);
-      h.toast("Couldn't restore the version. Check your connection and try again.");
+      h.toast(`Restored the version from ${when}.${logged ? "" : " Couldn't add it to History."} ${keyLabel("Mod+Z")} undoes it.`);
     } finally {
       await api(`/v1/projects/${project}/restore-lock`, { method: "DELETE", project }).catch(() => {});
       void loadVersions();
@@ -1266,12 +1276,15 @@ export function applyState(doc: LoroDoc, target: LoroDoc, by: string) {
   syncMap(doc.getMap("meta"), target.getMap("meta"));
   syncMap(doc.getMap("markers"), target.getMap("markers"));
   // Mix groups: made since the version are deleted, as tracks are.
+  // syncMap removes the keys the version lacks, so those groups are read first and written back as deleted.
   const mix = doc.getMap("mixGroups"), tmix = target.getMap("mixGroups");
-  syncMap(mix, tmix);
+  const gone: [string, Record<string, unknown>][] = [];
   for (const id of mix.keys()) {
     const g = mix.get(id) as Record<string, unknown> | undefined;
-    if (tmix.get(id) === undefined && g && typeof g === "object" && !g.deleted) mix.set(id, { ...g, deleted: true });
+    if (tmix.get(id) === undefined && g && typeof g === "object" && !g.deleted) gone.push([id, g]);
   }
+  syncMap(mix, tmix);
+  for (const [id, g] of gone) mix.set(id, { ...g, deleted: true });
   const clips = doc.getMap("clips"), tclips = target.getMap("clips");
   for (const id of clips.keys()) {
     const c = clips.get(id);
