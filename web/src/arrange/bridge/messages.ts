@@ -91,6 +91,8 @@ const message = z.discriminatedUnion("t", [
     t: z.literal("songChecked"), req: z.int(), changed: z.boolean(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))),
     audio: z.array(str).check(z.maxLength(5000)),
   }),
+  // The project's picture in its folder's Picture (an agent attached it): read it with openRead and the token; none when it isn't there.
+  z.object({ t: z.literal("songPictured"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
   z.object({ t: z.literal("agentStarted"), req: z.int(), thread: str }),
   z.object({

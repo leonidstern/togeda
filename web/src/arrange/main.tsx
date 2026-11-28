@@ -77,7 +77,7 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
-import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { moveSongFolder, onSongFolderOpen, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
@@ -394,6 +394,13 @@ function newPic() {
   p.onChange = () => invalidate();
   p.onThumb = () => invalidate(false);
   p.media = pipe;
+  // In the Togeda window: a picture an agent attached is read from the project's folder (Picture/), no Link Video click.
+  if (inApp && !REVIEW) p.fromFolder = async (v) => {
+    if (bridge.state !== "ready" || !songFolderShown(project)) return null; // looked for again once the folder is open
+    const f = await bridge.songPicture(project, v.name);
+    if (!f || (v.size && f.size !== v.size)) return null; // another file by that name: not this cut
+    return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
+  };
   if (REVIEW && p.mode === "dock") p.setMode("float"); // a reviewer's page has no Detail View to dock in
   return p;
 }
@@ -8503,6 +8510,8 @@ agentHook.bringIn = async (songB64, sounds) => {
 };
 
 startAgentAsk(bridge, () => ui.bump(), toast);
+// The folder opens after the song: a picture an agent put in it is looked for then (./video.ts fromFolder).
+onSongFolderOpen((p) => { if (p === project && pic.state === "missing") void pic.refresh(); });
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };

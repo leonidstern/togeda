@@ -545,6 +545,7 @@ export class BridgeClient {
       case "songLocked":
       case "songWritten":
       case "songChecked":
+      case "songPictured":
       case "agentStarted":
       case "opens":
       case "openFile":
@@ -657,6 +658,14 @@ export class BridgeClient {
     const m = await this.request({ t: "songCheck", project }, 10_000);
     if (m.t !== "songChecked") return { changed: false, audio: [] };
     return { changed: m.changed, token: m.token, audio: m.audio };
+  }
+  /**
+   * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):
+   * a token to read it (openRead) and its size, or null when it isn't there (or the app is older).
+   */
+  async songPicture(project: string, name: string): Promise<{ token: string; size: number } | null> {
+    const m = await this.request({ t: "songPicture", project, name }, 10_000).catch(() => null);
+    return m?.t === "songPictured" && m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : null;
   }
   /**
    * Ask Agent (../agentAsk.ts): the app starts Claude Code on the project's folder for this comment, `resume`

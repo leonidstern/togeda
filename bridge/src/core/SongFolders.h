@@ -5,6 +5,8 @@
 //
 //   <Song name>.togeda   the song with its whole history (a Loro snapshot)
 //   Audio Files/         the song's audio as it came in, one file per sound
+//   Picture/             the song's video, as an agent's `togeda picture --attach`
+//                        puts it; the window links it from there (songPicture)
 //   Bounced Files/       where the window's exports offer to save
 //   Backups/             <Song name> <date time>.togeda, at most one per 5
 //                        minutes, the newest 10
