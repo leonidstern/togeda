@@ -1,0 +1,129 @@
+// Comments for agents (Leo 2026-11-28, piano roll stage 2, pick 12): you
+// comment on a range of a track in the window ("busier in bars 5-8, stay in A
+// minor"); an agent reads the open comments here, makes its edit, and answers
+// in the thread. Comments live in the .togeda beside the project (the window
+// brings them in with the agent's edits, ../../src/arrange/songMerge.ts). An
+// agent's words show under its name: the author is "agent:<name>".
+
+import { LoroDoc, LoroMap } from "loro-crdt";
+import { PPQ, type Model, type Takes } from "../../src/arrange/model";
+import { pitchOf, type NoteIn } from "../../src/arrange/midiOps";
+
+type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
+type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown }> };
+
+export type CommentHost = { model: Model; parts: { comments: Uint8Array | null }; commentsChanged?: boolean };
+
+function open(o: CommentHost): LoroDoc {
+  const doc = new LoroDoc();
+  if (o.parts.comments) doc.import(o.parts.comments);
+  return doc;
+}
+function done(o: CommentHost, doc: LoroDoc) {
+  o.parts.comments = doc.export({ mode: "snapshot" });
+  o.commentsChanged = true;
+}
+
+/** Where a comment is, in words an agent acts on: the track, the bars (a range's end bar is the last one it covers). */
+function where(m: Model, a: Anchor): { track: string | null; from: string | null; to: string | null; text: string } {
+  if (a.k === "song") return { track: null, from: null, to: null, text: "the whole project" };
+  if (a.k === "clip") {
+    const c = m.clipById(a.clip), t = c ? m.track(c.span.t)?.name ?? null : null;
+    const s = c ? c.span.s + a.dt : null, e = c && a.dl ? c.span.s + a.dt + a.dl : null;
+    return { track: t, from: s !== null ? m.barsText(s) : null, to: e !== null ? m.barsText(e) : null, text: `${c?.name ?? "a clip"}${t ? ` on ${t}` : ""}${s !== null ? ` at ${m.barsText(s)}` : ""}` };
+  }
+  const t = a.track ? m.track(a.track)?.name ?? null : null;
+  return { track: t, from: m.barsText(a.s), to: a.e !== null ? m.barsText(a.e) : null,
+    text: `${t ? `${t}, ` : ""}${a.e !== null ? `${m.barsText(a.s)} to ${m.barsText(a.e)}` : m.barsText(a.s)}` };
+}
+
+/** The comments, oldest first; open ones only unless `all`. */
+export function listComments(o: CommentHost, all = false) {
+  const doc = open(o), map = doc.getMap("comments");
+  const out = [];
+  for (const id of map.keys()) {
+    const v = map.get(id);
+    if (!(v instanceof LoroMap)) continue;
+    const r = v.toJSON() as Raw;
+    if (r.deleted || (!all && r.resolved)) continue;
+    const replies = Object.entries(r.replies ?? {}).filter(([, x]) => x && !x.deleted)
+      .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, ...((x as { takes?: Takes }).takes ? { takes: (x as { takes: Takes }).takes.list.map((k) => k.label) } : {}) }))
+      .sort((a, b) => a.at - b.at);
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, replies });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** An answer in a comment's thread, under the agent's name; `resolve` marks it done too. */
+export function replyTo(o: CommentHost, id: string, body: string, by: string, resolve = false): string {
+  const text = body.trim().slice(0, 4000);
+  if (!text) throw new Error("reply: some words to say");
+  const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
+  if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
+  let replies = t.get("replies");
+  if (!(replies instanceof LoroMap)) replies = t.setContainer("replies", new LoroMap());
+  const rid = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  (replies as LoroMap).set(rid, { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null });
+  if (resolve) t.set("resolved", { by: `agent:${by}`, at: Date.now() });
+  doc.setNextCommitMessage(`${by}: reply ${id}`);
+  doc.commit();
+  done(o, doc);
+  return `replied to ${id}${resolve ? " and resolved it" : ""}`;
+}
+
+/** A new comment from the agent (a note for you): on a track's bars, a moment, or the whole project. */
+export function addComment(o: CommentHost, body: string, anchor: Anchor, by: string): string {
+  const text = body.trim().slice(0, 4000);
+  if (!text) throw new Error("comment: some words to say");
+  const doc = open(o), map = doc.getMap("comments");
+  const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const m = map.setContainer(id, new LoroMap());
+  m.set("author", `agent:${by}`); m.set("at", Date.now()); m.set("body", text); m.set("mentions", []);
+  m.set("anchor", anchor); m.set("resolved", null); m.set("editedAt", null); m.set("deleted", null);
+  m.setContainer("replies", new LoroMap());
+  doc.setNextCommitMessage(`${by}: comment`);
+  doc.commit();
+  done(o, doc);
+  return id;
+}
+
+/**
+ * A/B/C takes as the answer to a comment (stage 3): each a list of notes for
+ * one MIDI clip (beats from the clip's start, as `togeda notes`), over the
+ * comment's bars on that clip (else the bars the takes' notes cover). Nothing
+ * in the song changes: the person hears each in place and keeps one.
+ */
+export function replyTakes(o: CommentHost, id: string, clipId: string, takes: NoteIn[][], by: string, words?: string): string {
+  if (takes.length < 2 || takes.length > 6) throw new Error("takes: 2 to 6 of them (--a, --b, --c …)");
+  const m = o.model, c = m.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  if (c.nl) throw new Error(`${c.name} is locked for agents: no takes for it`);
+  const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
+  if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
+  const o0 = c.span.o / m.midiFramesPerTick();
+  const list = takes.map((notes, i) => ({ label: String.fromCharCode(65 + i), notes: notes.map((n, k) => {
+    const p = pitchOf(n.pitch);
+    if (p === null || !(n.at >= 0) || !(n.length > 0)) throw new Error(`take ${String.fromCharCode(65 + i)}, note ${k + 1}: pitch, at (beats, 0 or more) and length (beats) please`);
+    return [p, Math.round(o0 + n.at * PPQ), Math.max(1, Math.round(n.length * PPQ)), Math.max(1, Math.min(127, Math.round(n.velocity ?? 100)))] as [number, number, number, number];
+  }) }));
+  // The bars: the comment's range on this clip's track, else what the takes cover (whole bars).
+  const a = (t.toJSON() as Raw).anchor;
+  let s: number, e: number;
+  if (a.k === "time" && a.e !== null && (!a.track || a.track === c.span.t)) { s = m.midiSourceTick(c, a.s); e = m.midiSourceTick(c, a.e); }
+  else {
+    const all = list.flatMap((x) => x.notes), bar = m.ticksPerBar();
+    s = Math.floor((Math.min(...all.map((n) => n[1])) - o0) / bar) * bar + o0;
+    e = Math.ceil((Math.max(...all.map((n) => n[1] + n[2])) - o0) / bar) * bar + o0;
+  }
+  if (!(e > s)) throw new Error("takes: they cover no bars");
+  const payload: Takes = { clip: c.id, s, e, list };
+  let replies = t.get("replies");
+  if (!(replies instanceof LoroMap)) replies = t.setContainer("replies", new LoroMap());
+  const rid = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const text = (words ?? `${list.length} takes: ${list.map((x) => x.label).join(", ")}. Tap one to hear it in place, then keep the one you like.`).slice(0, 4000);
+  (replies as LoroMap).set(rid, { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null, takes: payload });
+  doc.setNextCommitMessage(`${by}: takes ${id}`);
+  doc.commit();
+  done(o, doc);
+  return `${list.length} takes on ${id} (${m.barsText(m.midiTickOnTimeline(c, s))} to ${m.barsText(m.midiTickOnTimeline(c, e))})`;
+}

@@ -98,6 +98,8 @@ export type DrawClip = {
   quick?: boolean;
   /** Logic's loop pointer: the name bar's right corner drags out repeats (main.tsx loopClip). */
   loop?: boolean;
+  /** A MIDI clip's notes in timeline ticks, drawn as short bars from its lowest to its highest pitch. */
+  notes?: { s: number; e: number; p: number }[];
   top?: boolean;                                   // being dragged: drawn over the others (N3)
   /** Fade lengths in ticks and shapes; `handles` when the clip is hovered or selected (as Live). */
   /** xin, xout: that edge is a crossfade, drawn with Scene.xfades; only the fade-in's square shows (it sets the part after the edit). */
@@ -142,6 +144,8 @@ export type Scene = {
   range?: { s: number; e: number; rows: number[] } | null;
   /** Crossfades where clips meet (model.ts Clip.xf), in ticks. */
   xfades?: { row: number; s: number; e: number; lin: boolean }[];
+  /** Bars an agent changed and nobody has kept or reverted yet (ui/AgentBar.tsx): a wash in the agent's color, a line on top. */
+  tints?: { row: number; s: number; e: number; color: string }[];
   /** Strip Silence's preview, in ticks: what goes (dark) and what stays (outlined). */
   strip?: { row: number; s: number; e: number; keep: boolean }[];
   /** Quantize Audio's preview: the cuts on these rows and where each goes (quantize.ts). */
@@ -542,6 +546,17 @@ export class ArrangeCanvas {
       const sel = range ? (range.rows.includes(clip.row) && range.s < clip.e && range.e > clip.s ? { s: Math.max(range.s, clip.s), e: Math.min(range.e, clip.e) } : null)
         : clip.sel ? { s: clip.s, e: clip.e } : null;
       this.drawClip(c, clip, r, x0, x1, view, sel);
+    }
+    for (const tn of scene.tints ?? []) {
+      const r = scene.rows[tn.row];
+      if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
+      const a = Math.max(0, this.x(view, tn.s)), b = Math.min(w, this.x(view, tn.e));
+      if (b <= a) continue;
+      p.setStyle(ck.PaintStyle.Fill);
+      p.setColor(hex(ck, tn.color, 0.22));
+      c.drawRect(ck.LTRBRect(a, r.y + 3, b, r.y + r.h - 3), p);
+      p.setColor(hex(ck, tn.color, 0.95));
+      c.drawRect(ck.LTRBRect(a, r.y + 1, b, r.y + 3), p);
     }
     for (const g of scene.ghosts) {
       // Past the last row: a drop that makes a new track.
@@ -1228,6 +1243,20 @@ export class ArrangeCanvas {
     for (const h of clip.highlights ?? []) {
       p.setColor(hex(ck, clip.color, 0.3));
       c.drawRect(ck.LTRBRect(this.x(view, h.s), y0, this.x(view, h.e), y1), p);
+    }
+    if (clip.notes?.length) {
+      // MIDI: each note a bar at its pitch, the clip's range of pitches filling the body (Live).
+      let lo = 127, hi = 0;
+      for (const n of clip.notes) { lo = Math.min(lo, n.p); hi = Math.max(hi, n.p); }
+      const top = y0 + head + 3, bottom = y1 - 3, rows = Math.max(hi - lo + 1, 12);
+      const rh = Math.max(1, Math.min(4, (bottom - top) / rows)), mid = (lo + hi) / 2;
+      p.setColor(hex(ck, dark(clip.color) ? C.white : C.ink, clip.dim ? 0.4 : 0.8));
+      for (const n of clip.notes) {
+        const nx0 = Math.max(x0, this.x(view, n.s)), nx1 = Math.min(x1, this.x(view, n.e));
+        if (nx1 < 0 || nx0 > view.width || nx1 <= nx0) continue;
+        const y = (top + bottom) / 2 - (n.p - mid) * rh - rh / 2;
+        c.drawRect(ck.XYWHRect(nx0, Math.max(top, Math.min(bottom - rh, y)), Math.max(1, nx1 - nx0 - 1), rh), p);
+      }
     }
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {

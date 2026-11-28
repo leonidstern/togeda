@@ -701,6 +701,83 @@ track's own clip, as Pro Tools' main playlist keeps copies.
 
 ![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 
+## MIDI clips and the piano roll
+
+**Write notes right on the track.** A MIDI track holds MIDI clips: notes, not
+audio. Open one in Clip View and its piano roll shows the notes on a grid,
+with the keys down the left, the bars along the top and each note's velocity
+underneath. Agents can write notes too, through the same project file, and
+you refine them here.
+
+For now a MIDI track plays a plain test tone, so you can hear the notes'
+pitches and timing. Instruments come later.
+
+![A bass line in the piano roll, with the Bass and Keys MIDI tracks above](images/piano-roll.png)
+
+To start:
+
+1. Choose **Track › New MIDI Track**.
+2. Double-click an empty spot on it, or press **Cmd+Shift+M** (Insert MIDI
+   Clip). You get a one-bar clip there, or a clip across the selected time.
+3. Double-click the grid in Clip View to add a note.
+
+In the piano roll:
+
+- **Click a key** to hear it.
+- **Double-click** the grid to add a note one grid step long, and
+  **double-click a note** to delete it.
+- **Drag a note** to move it in time and pitch. Drag its **right edge** to
+  change its length, or its **left edge** to move its start. **Option**-drag
+  copies it.
+- **Drag on the empty grid** to select notes in a box, and **Shift** adds to
+  the selection. **Delete** removes the selected notes, **↑ ↓** move them a
+  semitone (with **Shift**, an octave), **← →** move them a grid step, and
+  **Cmd+A** selects every note.
+- **Drag a stem** in the velocity lane to set that note's velocity. With
+  several notes selected, they all change by the same amount.
+- Notes snap to the toolbar's grid, or to sixteenths when the grid is Bar,
+  Frame or Off. Hold **Cmd** to place them freely.
+- **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
+  **Shift+scroll** to move along the clip.
+
+**Loop** in the clip's settings repeats part of the clip to its end, like a
+clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
+or change its length. The clip itself moves, trims, splits, copies and
+repeats like any audio clip, and its notes go with it.
+
+### Agents' edits
+
+**See what an agent changed, and take it back.** When an agent edits the
+project (through Togeda's command line), a bar under the toolbar names each
+edit and who made it, like "Claude · Add Notes on Bass". **Revert** takes
+that edit back, **Revert All** takes back every edit listed, and **Keep**
+clears the bar. Edit › **Revert Last Agent Edit** does the same for the
+newest one. Anything you changed after the agent stays as you left it, and
+**Cmd+Z** brings the agent's edit back.
+
+The bars an agent changed are tinted in its color on the tracks until you
+keep or revert them, and the bar says where ("Bass, bars 5–8"), so you know
+where to listen. An agent's edit never lands in the middle of what you're
+doing: while you drag something or type, it waits until you let go.
+
+To ask an agent for a change, select bars on a track and add a comment
+("busier here, stay in A minor"). The agent reads it, makes its edit and
+answers in the comment's thread under its own name.
+
+**Pick the best take.** An agent can answer with a few versions of those
+bars instead of one: **A**, **B**, **C** under its reply. Tap one to hear it
+in place, looped over those bars. The clip and the piano roll show it while it
+plays, and nothing is saved. **Original** goes back to what's in the project.
+**Keep B** writes that version into the clip (Cmd+Z takes it back) and says
+so in the thread.
+
+**Keep what you love.** Lock notes so agents leave them alone: right-click
+them in the piano roll and choose **Lock Notes for Agents**, or click **Lock
+for Agents** in a MIDI clip's settings to lock all of its notes. Locked notes
+have a thin frame. An agent can't change, move or delete them, or delete the
+clip or track they're on. You still edit them as usual, and the lock stays
+with them.
+
 ## Moving around
 
 **Get anywhere in a keystroke.**

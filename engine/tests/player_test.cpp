@@ -770,6 +770,28 @@ int main() {
         check(again == all, "played again with every page in: the same samples as in memory");
     }
 
+    {  // MIDI notes play the test tone: inside their frames only, with its fades, the same in any block size.
+        daw::Snapshot s;
+        s.tracks.push_back({});
+        s.notes.push_back({.track = 0, .start = 1000, .length = 4800, .inc = 440.0 / 48000.0, .gain = 0.5f});
+        s.notes.push_back({.track = 0, .start = 2000, .length = 960, .inc = 660.0 / 48000.0, .gain = 0.25f});
+        auto out = render(s, 0, 8192);
+        check(out[999] == 0.0f && out[5800] == 0.0f && out[8000] == 0.0f, "notes: silent outside them");
+        float peak = 0.0f;
+        for (int i = 1500; i < 1900; ++i) peak = std::max(peak, std::fabs(out[std::size_t(i)]));
+        check(peak > 0.4f && peak < 0.7f, "notes: the tone at its velocity's gain");
+        check(std::fabs(out[1001]) < 0.01f, "notes: a soft start, no click");
+        bool same = true;
+        auto later = render(s, 1280, 4096);  // started elsewhere: each frame the same
+        for (int i = 0; i < 4096; ++i) if (std::fabs(later[std::size_t(i)] - out[std::size_t(1280 + i)]) > 1e-6f) same = false;
+        check(same, "notes: no state, a locate plays the same samples");
+        daw::Snapshot other = s;
+        other.notes[0].track = 1;
+        other.tracks.push_back({.mute = true});
+        auto quiet = render(other, 0, 8192);
+        check(quiet[1500] == 0.0f && std::fabs(quiet[2500]) > 0.0f, "notes: on their own track, muted with it");
+    }
+
     check(rt::allocs == 0, "the audio path never allocates or frees (Player::process)");
     if (failures == 0) std::puts("player_test: all passed");
     return failures == 0 ? 0 : 1;

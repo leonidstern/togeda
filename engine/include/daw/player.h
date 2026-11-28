@@ -99,6 +99,18 @@ struct ClipPlay {
     int env = -1;           // index into Snapshot::envs, -1 for a flat gain
 };
 
+// A MIDI note heard as the test tone (MIDI clips, stage 1, Leo 2026-11-28:
+// "no need synths now maybe s1 for tests"): a plain sine with a soft second
+// harmonic, 3 ms in and 10 ms out inside its length. It keeps no state, so
+// any block of it (a locate, an export) is the same sound.
+struct NotePlay {
+    int track = 0;
+    int64_t start = 0;   // timeline frame
+    int64_t length = 0;  // frames
+    double inc = 0.0;    // cycles per frame (its pitch at the project rate)
+    float gain = 0.0f;   // linear, from its velocity
+};
+
 // Return tracks (ENG-24, PUX-228): up to four. A return has no clips; its
 // input is the sum of every audio track's send to it, pre-fader (after the
 // track's plug-ins) or post-fader (after volume and pan). Returns render
@@ -145,6 +157,7 @@ using TrackSet = std::array<uint64_t, kMaxTracks / 64>;
 struct Snapshot {
     std::vector<TrackPlay> tracks;
     std::vector<ClipPlay> clips;
+    std::vector<NotePlay> notes;  // sorted by track, then start (prepare)
     std::vector<Source> sources;
     std::vector<GainEnv> envs;  // clip gain lines (ClipPlay::env)
     std::vector<AutoLane> lanes;  // volume and pan automation (TrackPlay::volLane, panLane, masterLane)

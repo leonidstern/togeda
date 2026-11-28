@@ -180,6 +180,18 @@ bool readSnapshot(const uint8_t* data, std::size_t size, Snapshot& s) {
                 s.clips.push_back(c);
                 break;
             }
+            case 12: {  // note
+                NotePlay n;
+                n.track = f.i32();
+                n.start = f.frame();
+                n.length = f.frame();
+                n.inc = f.f64();
+                n.gain = f.f32();
+                if (!f.ok) return false;
+                if (n.length > 0 && n.track >= 0 && n.track < int(s.tracks.size()) && n.inc > 0.0 && n.inc < 0.5)
+                    s.notes.push_back(n);
+                break;
+            }
             default:
                 break;  // a later version's record
         }

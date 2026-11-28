@@ -156,6 +156,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + |
 | Spot Clip… (type where it starts) | Option+P |
 | Rename Clip… | Option+Shift+N |
+| Insert MIDI Clip (on a MIDI track) | Cmd+Shift+M |
 | Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← (Windows: Tab / Alt+←) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 

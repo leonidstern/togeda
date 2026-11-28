@@ -1,0 +1,276 @@
+// The piano roll (Leo 2026-11-28, stage 1): New MIDI Track, a MIDI clip from
+// a double-click, notes added, moved, lengthened, copied, box-selected,
+// transposed, deleted and back with Undo, velocity from the lane, the loop,
+// and the test tone in an export where the notes are (silence where none).
+// Usage: RELAY_BIN=services/target/release/relay \
+//        node web/scripts/piano-roll-e2e.mjs http://localhost:4173/ [screenshot dir]
+
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { chromium } from "./app/playwright.mjs";
+
+const APP = process.argv[2];
+const SHOTS = process.argv[3];
+if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... piano-roll-e2e.mjs <app url> [shots dir]");
+const PORT = process.env.RELAY_PORT ?? "8101";
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const relay = spawn(process.env.RELAY_BIN, [], { env: { ...process.env, PORT, SUPABASE_URL: "" }, stdio: "ignore" });
+process.on("exit", () => relay.kill());
+await sleep(1000);
+
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
+page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
+await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+const PPQ = await page.evaluate(() => __arrange.model.ticksPerBar() / 4);
+const bar = PPQ * 4;
+
+// 1. New MIDI Track, then a one-bar clip from a double-click on it.
+await page.evaluate(() => __arrange.command("new-midi-track"));
+await page.keyboard.press("Enter");
+const track = await page.evaluate(() => __arrange.model.tracks().find((t) => t.midi)?.id);
+ok("New MIDI Track makes a MIDI track", !!track);
+const rowAt = (tick) => page.evaluate(({ track, tick }) => {
+  const { st } = __arrange, r = __arrange.rows().find((x) => x.kind === "track" && x.trackId === track);
+  const cv = document.querySelector("#canvas").getBoundingClientRect();
+  return { x: cv.left + (tick - st.scrollTick) * st.pxPerTick, y: cv.top + __arrange.rulerH + r.y - st.scrollY + r.h / 2 };
+}, { track, tick });
+let p = await rowAt(bar + PPQ / 2);
+await page.mouse.dblclick(p.x, p.y);
+await sleep(300);
+const clip = await page.evaluate((t) => __arrange.model.clips().find((c) => c.span.t === t)?.id, track);
+const clipOf = () => page.evaluate((id) => { const c = __arrange.model.clipById(id); return c && { s: c.span.s, len: Math.round(__arrange.model.lengthTicks(c)), notes: c.notes, ml: c.ml ?? null }; }, clip);
+let c = await clipOf();
+ok("a double-click on a MIDI track makes a one-bar MIDI clip on the bar", !!c && c.s === bar && c.len === bar && c.notes.length === 0, JSON.stringify(c));
+ok("the Clip View shows the piano roll", await page.locator("#piano-roll").isVisible());
+
+// The roll's geometry, read from its data and size (KEYS 44, RULER 24, ROW 10, VEL 52 in ui/PianoRoll.tsx).
+const roll = async () => {
+  const el = page.locator("#piano-roll");
+  const box = await el.boundingBox();
+  const [v0, v1] = (await el.getAttribute("data-view")).split(":").map(Number), top = Number(await el.getAttribute("data-top"));
+  const fpt = await page.evaluate(() => __arrange.model.midiFramesPerTick());
+  const cc = await page.evaluate((id) => __arrange.model.clipById(id).span, clip);
+  const shift = cc.s - cc.o / fpt;
+  return {
+    box, top, shift,
+    x: (srcTick) => box.x + 44 + ((srcTick + shift - v0) / (v1 - v0)) * (box.width - 44),
+    y: (pitch) => box.y + 24 + (top - pitch) * 10 + 5,
+    vel: () => box.y + box.height - 26,
+  };
+};
+let r = await roll();
+const notes = async () => (await clipOf()).notes;
+
+// 2. Double-click the grid: a note, a sixteenth long (the grid's Bar snap falls back to 1/16).
+const pitch0 = r.top - 4;
+await page.mouse.dblclick(r.x(PPQ + 20), r.y(pitch0));
+await sleep(200);
+let n = await notes();
+ok("a double-click adds a note on the grid at that pitch", n.length === 1 && n[0].p === pitch0 && n[0].t % (PPQ / 4) === 0, JSON.stringify(n));
+if (SHOTS) await page.locator("#detail").screenshot({ path: join(SHOTS, "roll-1-note.png") }).catch(() => {});
+
+// 3. Drag it a beat later and two rows up.
+const first = n[0];
+r = await roll();
+ok("adding a note doesn't scroll the keys", r.top === (await page.evaluate(() => Number(document.querySelector("#piano-roll").dataset.top))));
+await page.mouse.move(r.x(first.t + first.d / 3), r.y(first.p));
+await page.mouse.down();
+await page.mouse.move(r.x(first.t + first.d / 3 + PPQ), r.y(first.p + 2), { steps: 6 });
+await page.mouse.up();
+await sleep(150);
+n = await notes();
+ok("dragging a note moves it on the grid and by rows", n.length === 1 && n[0].t === first.t + PPQ && n[0].p === first.p + 2, JSON.stringify(n));
+
+// 4. Drag its right edge: longer, snapped.
+const moved = n[0];
+r = await roll();
+await page.mouse.move(r.x(moved.t + moved.d) - 2, r.y(moved.p));
+await page.mouse.down();
+await page.mouse.move(r.x(moved.t + moved.d + PPQ) - 2, r.y(moved.p), { steps: 6 });
+await page.mouse.up();
+await sleep(150);
+n = await notes();
+ok("dragging the right edge makes it longer, on the grid", n[0].d === moved.d + PPQ, `${moved.d} -> ${n[0].d}`);
+
+// 5. Option-drag copies.
+const long = n[0];
+r = await roll();
+await page.mouse.move(r.x(long.t + long.d / 2), r.y(long.p));
+await page.keyboard.down("Alt");
+await page.mouse.down();
+await page.mouse.move(r.x(long.t + long.d / 2 + bar / 2), r.y(long.p - 3), { steps: 6 });
+await page.mouse.up();
+await page.keyboard.up("Alt");
+await sleep(150);
+n = await notes();
+ok("Option-drag copies the note", n.length === 2 && n.some((x) => x.id === long.id && x.t === long.t) && n.some((x) => x.id !== long.id && x.t === long.t + bar / 2 && x.p === long.p - 3), JSON.stringify(n));
+
+// 6. Box-select both, Up transposes, Delete removes, Cmd+Z brings them back.
+r = await roll();
+await page.mouse.move(r.x(0) + 2, r.box.y + 27);
+await page.mouse.down();
+await page.mouse.move(r.box.x + r.box.width - 10, r.y(Math.min(...n.map((x) => x.p)) - 1), { steps: 6 });
+await page.mouse.up();
+ok("a box over the grid selects both notes", (await page.locator("#piano-roll").getAttribute("data-selected")) === "2");
+await page.keyboard.press("ArrowUp");
+await sleep(150);
+const up = await notes();
+ok("Up moves the selected notes a semitone", up.every((x) => n.find((y) => y.id === x.id).p + 1 === x.p), JSON.stringify(up.map((x) => x.p)));
+await page.keyboard.press("Delete");
+await sleep(150);
+ok("Delete removes the selected notes (not the clip)", (await notes()).length === 0 && (await clipOf()) !== null);
+await page.keyboard.press(`${mod}+z`);
+await sleep(300);
+ok("Undo brings them back in one step", (await notes()).length === 2, String((await notes()).length));
+
+// 7. Velocity: dragging a stem down lowers it.
+n = await notes();
+const v0 = n[0].v;
+r = await roll();
+await page.mouse.move(r.x(n[0].t) + 1, r.vel());
+await page.mouse.down();
+await page.mouse.move(r.x(n[0].t) + 1, r.vel() + 15, { steps: 5 });
+await page.mouse.up();
+await sleep(150);
+const after = (await notes()).find((x) => x.id === n[0].id);
+ok("dragging a velocity stem down lowers its velocity", after.v < v0, `${v0} -> ${after.v}`);
+
+// 8. Loop: on, the clip's notes repeat; the brace sits on the ruler.
+await page.click("#midi-loop");
+await sleep(200);
+c = await clipOf();
+ok("Loop on sets the clip's loop", !!c.ml && c.ml[1] > 0, JSON.stringify(c.ml));
+await page.click("#midi-loop");
+await sleep(200);
+
+// 9. The test tone: an export of the mix is loud where the notes are and silent before the clip.
+const rms = await page.evaluate(async ({ bar }) => {
+  const { files } = await __arrange.exportRender({ kind: "mix", mode: "heard", format: "float32", range: "song", plugins: "printed", tracks: [], notes: "", gainDb: new Map() });
+  const f = files.find((x) => x.key === "mix");
+  const b = await f.data.arrayBuffer(), v = new DataView(b);
+  let o = 12;
+  while (String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)) !== "data") o += 8 + v.getUint32(o + 4, true);
+  const x = new Float32Array(b.slice(o + 8, o + 8 + v.getUint32(o + 4, true)));
+  const m = __arrange.model, notes = m.clips().find((c) => c.notes).notes, c = m.clips().find((c) => c.notes);
+  const shift = c.span.s - c.span.o / m.midiFramesPerTick();
+  const frame = (t) => Math.round(m.ticksToFrames(t)) * 2; // stereo
+  const level = (a, z) => { let s = 0, k = 0; for (let i = Math.max(0, a); i < Math.min(x.length, z); i++) { s += x[i] * x[i]; k++; } return 20 * Math.log10(Math.sqrt(s / Math.max(1, k)) || 1e-9); };
+  const n0 = notes[0];
+  return { during: level(frame(n0.t + shift + n0.d / 4), frame(n0.t + shift + n0.d / 2)), before: level(frame(bar / 4), frame(bar / 2)), frames: x.length / 2 };
+}, { bar });
+ok("the export plays the test tone where a note is", rms.during > -30, rms.during.toFixed(1));
+ok("…and nothing before the clip", rms.before < -100, rms.before.toFixed(1));
+
+// 10. The timeline draws the notes in the clip.
+const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.clipId === id)?.notes?.length ?? 0, clip);
+const inside = (await notes()).filter((x) => x.t < bar).length; // the copy went past the clip's end: kept, not heard or drawn (Live)
+ok("the clip on the timeline draws the notes inside it", drawn === inside && inside === 1, `${drawn} of ${inside}`);
+if (SHOTS) {
+  await page.locator("#piano-roll").click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.screenshot({ path: join(SHOTS, "roll-window.png") });
+}
+
+// 11. An agent's edit arrives (another peer's commit named "Claude: …"): the bar lists it, Revert takes it back, Cmd+Z brings it again.
+await page.evaluate((id) => {
+  const m = __arrange.model, fork = m.doc.fork();
+  const claude = new m.constructor(fork, "claude");
+  fork.setNextCommitMessage("Claude: Add Notes on MIDI 1");
+  claude.editNotes(id, { put: [{ p: 40, t: 0, d: 480, v: 100 }, { p: 47, t: 480, d: 480, v: 100 }] });
+  m.doc.import(fork.export({ mode: "update", from: m.doc.oplogVersion() }));
+}, clip);
+await sleep(400);
+const barText = await page.locator("#agent-bar").innerText().catch(() => "");
+ok("the agent bar names the agent's edit and where", barText.includes("Add Notes on MIDI 1") && barText.includes("MIDI 1, bar 2"), barText.replace(/\n/g, " | "));
+const tints = await page.evaluate(() => __arrange.scene().tints ?? []);
+ok("the bar it changed is tinted on the timeline", tints.length === 1 && tints[0].s === bar && tints[0].e === 2 * bar, JSON.stringify(tints));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "agent-bar.png") });
+const before = (await notes()).length;
+await page.locator("[data-agent-revert]").first().click();
+await sleep(300);
+ok("Revert takes the agent's notes out", (await notes()).length === before - 2 && !(await page.locator("#agent-bar").isVisible()), `${before} -> ${(await notes()).length}`);
+await page.locator("#piano-roll canvas").focus();
+await page.keyboard.press(`${mod}+z`);
+await sleep(300);
+ok("Cmd+Z brings the agent's edit back", (await notes()).length === before, String((await notes()).length));
+
+// 12. An agent's edit waits while you drag a note (pick 24): untilFree resolves only once the drag ends.
+r = await roll();
+const vis = (await notes()).filter((x) => x.p <= r.top && x.p > r.top - 12 && x.t < bar).sort((a, b) => a.t - b.t)[0];
+await page.mouse.move(r.x(vis.t + vis.d / 2), r.y(vis.p));
+await page.mouse.down();
+await page.mouse.move(r.x(vis.t + vis.d / 2) + 30, r.y(vis.p), { steps: 3 });
+await page.evaluate(() => { window.__free = false; __arrange.untilFree().then(() => { window.__free = true; }); });
+await sleep(600);
+const heldWhileDragging = !(await page.evaluate(() => window.__free));
+await page.mouse.up();
+await sleep(400);
+ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDragging && (await page.evaluate(() => window.__free)), `${heldWhileDragging} ${await page.evaluate(() => [window.__free, document.activeElement?.tagName])}`);
+
+// 13. A/B/C takes on an agent's reply: tapping B plays it in place (the clip shows its notes, nothing saved); Keep writes it.
+const tk = await page.evaluate(({ id, bar }) => {
+  const m = __arrange.model, c = m.clipById(id), col = __arrange.collab(), doc = col.commentsDoc();
+  const o = c.span.o / m.midiFramesPerTick(), cid = "t" + Date.now();
+  const LoroMap = doc.getMap("comments").constructor;
+  const th = doc.getMap("comments").setContainer(cid, new LoroMap());
+  th.set("author", "agent:Leo"); th.set("at", Date.now()); th.set("body", "Busier here"); th.set("mentions", []);
+  th.set("anchor", { k: "time", s: c.span.s, e: c.span.s + bar, track: c.span.t }); th.set("resolved", null); th.set("editedAt", null); th.set("deleted", null);
+  const reps = th.setContainer("replies", new LoroMap());
+  const take = (p) => [[p, o, 240, 100], [p + 7, o + 480, 240, 100], [p + 12, o + 960, 240, 100]];
+  reps.set("r" + Date.now(), { author: "agent:Claude", at: Date.now(), body: "2 takes", mentions: [], deleted: null,
+    takes: { clip: id, s: o, e: o + bar, list: [{ label: "A", notes: take(45) }, { label: "B", notes: take(50) }] } });
+  doc.commit();
+  if (col.panel !== "comments") col.togglePanel("comments");
+  col.openThread = cid;
+  __arrange.act.invalidate();
+  return cid;
+}, { id: clip, bar });
+await sleep(500);
+const takeB = page.locator('[data-take="B"]').first();
+const seen = await takeB.isVisible().catch(() => false);
+ok("the agent's reply shows its takes A and B", seen);
+if (seen) {
+  const saved = (await notes()).length;
+  await takeB.click();
+  await sleep(400);
+  const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.clipId === id)?.notes?.map((n) => n.p) ?? [], clip);
+  ok("tapping B plays it in place: the clip shows B's notes", drawn.includes(50) && drawn.includes(57) && drawn.includes(62), JSON.stringify(drawn));
+  ok("…and nothing is saved yet", (await notes()).length === saved);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "takes.png") });
+  await page.locator("[data-take-keep]").click();
+  await sleep(500);
+  const kept = await notes();
+  ok("Keep B writes B's notes into those bars", [50, 57, 62].every((p) => kept.some((n) => n.p === p)) && !kept.some((n) => n.t < bar && ![50, 57, 62].includes(n.p)), JSON.stringify(kept.map((n) => [n.p, n.t])));
+  const said = await page.evaluate((cid) => __arrange.collab().threads().find((t) => t.id === cid)?.replies.some((r) => r.body === "Kept B."), tk);
+  ok("…and says so in the thread", !!said);
+}
+
+// 14. Lock for agents (pick 15): right-click a note › Lock Note for Agents; an agent's edit then leaves it; the clip's button locks them all.
+{
+  r = await roll();
+  const ln = (await notes()).filter((x) => x.p <= r.top && x.p > r.top - 12 && x.t < bar).sort((a, b) => a.t - b.t)[0];
+  if (ln) {
+    await page.mouse.click(r.x(ln.t + ln.d / 2), r.y(ln.p), { button: "right" });
+    await page.getByRole("menuitem", { name: /Lock Note/ }).click();
+    await sleep(300);
+    ok("right-click › Lock Note for Agents locks it", (await notes()).find((x) => x.id === ln.id)?.lk === true);
+    const kept = await page.evaluate(({ id, nid }) => { const m = __arrange.model; m.editNotes(id, { remove: [nid] }, true, "agent"); return m.clipById(id).notes.some((x) => x.id === nid); }, { id: clip, nid: ln.id });
+    ok("an agent's delete leaves the locked note", kept);
+  } else ok("a note in view to lock", false);
+  await page.click("#midi-agent-lock");
+  await sleep(300);
+  ok("Lock for Agents locks the whole clip", (await page.evaluate((id) => __arrange.model.clipById(id).nl === true, clip)));
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "locked.png") });
+}
+
+await browser.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

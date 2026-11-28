@@ -11,6 +11,7 @@ namespace daw {
 int64_t exportLength(const Snapshot& s) {
     int64_t end = 0;
     for (const ClipPlay& c : s.clips) end = std::max(end, c.start + c.length);
+    for (const NotePlay& n : s.notes) end = std::max(end, n.start + n.length);
     return end;
 }
 
@@ -35,10 +36,12 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
     v.masterLane = track < 0 || mode == StemMode::AsHeard ? s.masterLane : -1;
     if (track < 0) {
         v.clips = s.clips;
+        v.notes = s.notes;
     } else if (s.tracks[std::size_t(track)].ret >= 0) {
         // A return's stem: every send into it (shared mutes kept), through it,
         // alone. Soloing it does exactly that (see daw/player.h).
         v.clips = s.clips;
+        v.notes = s.notes;
         TrackPlay& r = v.tracks[std::size_t(track)];
         r.mute = false;
         r.solo = true;
@@ -61,6 +64,8 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
                     if (x == track) in[u] = 1;
         for (const ClipPlay& c : s.clips)
             if (c.track >= 0 && std::size_t(c.track) < in.size() && in[std::size_t(c.track)]) v.clips.push_back(c);
+        for (const NotePlay& n : s.notes)
+            if (n.track >= 0 && std::size_t(n.track) < in.size() && in[std::size_t(n.track)]) v.notes.push_back(n);
         for (std::size_t i = 0; i < v.tracks.size(); ++i) {
             TrackPlay& t = v.tracks[i];
             if (int(i) == track) {
