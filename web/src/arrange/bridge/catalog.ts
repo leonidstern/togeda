@@ -17,8 +17,10 @@ const put = (k: string, v: string | null) => {
   try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private window: send again next time */ }
 };
 
-export const catalogOn = () => get(OFF) !== "1";
-export function setCatalogOn(on: boolean) { put(OFF, on ? null : "1"); if (!on) queue.clear(); }
+// A switch turned off on this page stays off here even when the browser can't save it.
+let offHere = false;
+export const catalogOn = () => !offHere && get(OFF) !== "1";
+export function setCatalogOn(on: boolean) { offHere = !on; put(OFF, on ? null : "1"); if (!on) queue.clear(); }
 /** Shows the one-time notice; the arranger sets it to its toast. */
 export const catalog = { notify: (_text: string) => {} };
 

@@ -173,6 +173,7 @@ export class BridgeClient {
   hwPings = new Map<string, { busy: boolean; ok?: boolean; frames?: number; error?: string }>();
 
   private worker: Worker | null = null;
+  private attempt = 0;                        // the latest connect(); disconnect() ends it
   private nonce = "";
   private sent = new Map<string, string>();  // track -> chain signature last sent
   private on = new Set<number>();            // links switched on in the engine
@@ -225,7 +226,9 @@ export class BridgeClient {
    *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
     if (!this.mod) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
+    const me = ++this.attempt;
     const access = await this.watchAccess();
+    if (me !== this.attempt) return; // Disconnect (or a newer Connect) came while waiting
     if (access?.state === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
     this.change("connecting", access?.state === "prompt" ? askingText() : "");
     // A first socket on the page: Chrome shows its local-network prompt for
@@ -233,7 +236,9 @@ export class BridgeClient {
     let url = "";
     for (const u of URLS) {
       if (await probe(u, access)) { url = u; break; }
+      if (me !== this.attempt) return;
     }
+    if (me !== this.attempt) return;
     if (!url) {
       if (this.access === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
       if (quiet) return this.change("off", "");
@@ -293,6 +298,7 @@ export class BridgeClient {
   }
 
   disconnect() {
+    this.attempt++; // a probe still running must not reopen Bridge
     this.post({ type: "close" });
     this.change("off", "");
   }
@@ -535,6 +541,12 @@ export class BridgeClient {
       case "songUploading":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
+        return;
+      // The app's recording answers (nativeRecord, nativeRecordStop, nativeTakeRead): by their request.
+      case "nativeRec":
+      case "nativeTake":
+      case "nativeTakeData":
+        if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         return;
       case "error":
         // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
@@ -895,6 +907,7 @@ export class BridgeClient {
       return { latency: 0 };
     }
     if (this.state !== "ready") throw new Error(`${BRIDGE_START} isn't connected, so these plug-ins can't render.`);
+    if (o.signal?.aborted) throw new Error("Render canceled."); // an abort that came before the listener below is never replayed
 
     const id = `${RENDER}${this.nextRender++}:${trackId}`;
     const inbox: ArrayBuffer[] = [];
