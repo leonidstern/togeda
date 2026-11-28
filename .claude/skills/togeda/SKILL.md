@@ -31,6 +31,9 @@ headless on their Mac with one tool, this command line, and no web tools.
 - **Choices:** `reply . <id> "<question>" --choice "<what>" --hint "<why>"
   … --recommend A`, each choice one short line without a letter or number
   (the app letters them).
+- **Only togeda:** never suggest installing, allowing or running another
+  program (yt-dlp, ffmpeg, a downloader): links are played in the browser by
+  `taste add … --on-request`, never downloaded.
 - **A command failed:** read its error, check the usage in `togeda help`, try
   again; tell the person only what still doesn't work.
 - `togeda agent-brief` prints these rules, this guide and every command: the
