@@ -222,6 +222,12 @@ try {
       const compared = Object.keys(tc.measures).length, outside = tc.outside.filter((l) => !/^inside|^(the start|the first|before|after|the last|the end)/.test(l)).length;
       ok(/like Arranged \(3 songs\)/.test(made) && /chords: /.test(made) && json("info", D).result.tracks.some((t) => t.name === "Melody") && outside <= compared / 2,
         `arrange --like: a draft from a profile, ${compared - outside} of ${compared} measures inside its ranges`);
+      // The ones the first drafts missed (density per band, breaks, the low end, the top line): each within a loose
+      // margin of the profile's own range (three songs: a range can be a single value).
+      const near = (k, by) => { const r = tc.measures[k]; return !r || (r.yours >= Math.min(r.p10, r.median) - by(r) && r.yours <= Math.max(r.p90, r.median) + by(r)); };
+      const loose = (r) => Math.max(0.5, Math.abs(r.median) * 0.4);
+      const missed = ["busyLow", "busyMid", "breakShare", "dropoutShare", "hookRange", "hookNotes"].filter((k) => !near(k, k.endsWith("Share") ? () => 0.15 : loose));
+      ok(!missed.length, `arrange --like: density, breaks, low end and top line near the profile${missed.length ? ` (outside: ${missed.map((k) => `${k} ${tc.measures[k].yours} vs ${tc.measures[k].p10}-${tc.measures[k].p90}`).join(", ")})` : ""}`);
     }
     {
       // Links only ever played (muted players): a stand-in player (no sound at all) that logs when each slot starts and ends.

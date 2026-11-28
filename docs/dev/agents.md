@@ -587,6 +587,25 @@ where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
 (cached in ~/.togeda/taste/music-1 by path, size, time).
 
+A draft like a profile (Leo 2026-11-28, "ok", "why not drums/melody?"; named
+`--like`): `arrange <p> --like <profile> [--bars n] [--bpm n] [--key …] [--seed n]`
+(web/generative/like.ts) writes a whole draft whose numbers fall inside the
+profile's ranges, from statistics only, never a song's notes or loop. Profiles keep
+each song's shape (taste.ts `shapeOf`: section lengths and levels, each drum step's
+chance, swing, feel, the chord loop as numerals, the top line's range, steps,
+density and repetition). The draft takes the median form (sections, intro, the bar
+of full energy, contrast, builds, fills, gaps, impacts, a break as long as the
+songs' break share), a new numeral loop from the songs' chord moves (never one of
+their loops, rotations included), drums from the step chances, a bass and a chord
+ostinato as busy as the songs' hits a second per band (in every section, so the low
+end never drops out; a break is quieter, not emptier) and a legato top line with
+their range, steps and notes a bar. The fresh draft against Viatrium (17 songs):
+8 measures outside before the density fix, 4 after (2 of them test tones: the top
+band and width). headless-e2e checks a fresh draft against a profile of three
+arranged songs: at most half outside, and density, breaks, low end and top line
+near the profile. `taste check` on a project prints its instruments when a MIDI
+track has one (a dry bounce would mute them).
+
 Links (Leo 2026-11-28: "need on request", "muted players, 5 at once", "listen full
 tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts):
 links are only ever played, never downloaded: no yt-dlp or other downloader, and no

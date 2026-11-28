@@ -494,6 +494,18 @@ pid_t webkitPid(WKWebView* w, const char* name) {
 
 - (void)stream:(SCStream*)stream didStopWithError:(NSError*)error { if (!_done) fail([NSString stringWithFormat:@"capture stopped: %@", error.localizedDescription]); }
 
+// A link that isn't there: the site's own answer says so (2026-11-28: a missing Bandcamp track is a 404 that shows the
+// artist's page, whose player then played another song).
+- (void)webView:(WKWebView*)webView decidePolicyForNavigationResponse:(WKNavigationResponse*)r decisionHandler:(void (^)(WKNavigationResponsePolicy))done {
+    NSHTTPURLResponse* h = [r.response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse*)r.response : nil;
+    if (r.forMainFrame && h && h.statusCode >= 400 && !self.listOnly) {
+        done(WKNavigationResponsePolicyCancel);
+        [self finish:[NSString stringWithFormat:@"not found: %@ answered %ld for this link", self.site, (long)h.statusCode]];
+        return;
+    }
+    done(WKNavigationResponsePolicyAllow);
+}
+
 - (void)finish:(NSString*)error {
     if (_done.exchange(true)) return;
     [self.stream stopCaptureWithCompletionHandler:^(NSError*) {}];

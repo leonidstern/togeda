@@ -758,7 +758,9 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
   if (end <= 0) throw new Error("nothing to hear: the project has no clips");
   const dir = mkdtempSync(join(tmpdir(), "togeda-ear-")), mix = join(dir, "mix.wav");
   try {
-    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: true, app: false })) as { lufs?: number | null };
+    // Dry (fast) unless an instrument plays a MIDI track: then its sound is the music, so the plug-ins are printed.
+    const instruments = o.model.tracks().some((t) => !t.mute && t.fx.some((f) => !fxOff(t, f) && f.inst));
+    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: !instruments, app: false })) as { lufs?: number | null };
     const lines = barLines(o, end);
     const ear = JSON.parse(execFileSync(renderBin(), ["ear", mix, "--bars", lines.join(",")], { encoding: "utf8", maxBuffer: 64 << 20 })) as Ear;
     // music (about 8 s for a song) for chords, swing and, without markers, sections; left out when only the ear counts (taste learn).
@@ -1043,7 +1045,8 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
 function arrangeFromProfile(o: Open, a: Args, name: string): string {
   const p = loadProfile(name);
   if (!p) throw new Error(`no taste profile "${name}" (togeda taste list)`);
-  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => ({ ...x.shape!, fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: x.measures.introBars, contrastDb: x.measures.contrastDb, longestStill: x.measures.longestStill, fullEnergyBar: x.measures.fullEnergyBar }));
+  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => ({ ...x.shape!, fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: x.measures.introBars, contrastDb: x.measures.contrastDb, longestStill: x.measures.longestStill, fullEnergyBar: x.measures.fullEnergyBar,
+    busyLow: x.measures.busyLow, busyMid: x.measures.busyMid, busyHigh: x.measures.busyHigh, breakShare: x.measures.breakShare }));
   if (!songs.length) throw new Error(`${name} has no song shapes yet: taste add its songs again (they're measured from the cache)`);
   const m = o.model;
   if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }

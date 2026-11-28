@@ -792,6 +792,10 @@ follow, add one line here in the same PR.
   (listening notes, monotony, transitions), taste profiles in
   ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
+  `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
+  `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
+  a new chord loop, bass, top line) from the songs' statistics only, never
+  their notes or loops.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files (Omnisphere's)
