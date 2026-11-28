@@ -1721,7 +1721,8 @@ export class ArrangeCanvas {
       }
     }
     // My playhead.
-    const px = Math.round(this.x(view, scene.playhead)) + 0.5;
+    // On whole device pixels, not CSS pixels: on a Retina screen it moves in half steps, twice as smooth.
+    const px = (Math.round((this.x(view, scene.playhead) - 0.5) * this.dpr) + 0.5 * this.dpr) / this.dpr;
     if (px >= 0 && px <= view.width) {
       p.setColor(hex(ck, C.white));
       const tri = this.poly([px - 5, MARKERS_H, px + 5, MARKERS_H, px, MARKERS_H + 7]);
