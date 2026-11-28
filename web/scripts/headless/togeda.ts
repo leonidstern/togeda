@@ -11,7 +11,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { Model, type Track } from "../../src/arrange/model";
+import { Model, PPQ, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxOff } from "../../src/arrange/model";
@@ -831,6 +831,58 @@ function autoTarget(t: Track, spec: string): string {
   if (!info && !(want in s.params) && s.info?.length) throw new Error(`${s.name} has no parameter ${want}; see fx <p> ${t.name} show ${t.fx.indexOf(s) + 1}`);
   return fxTarget(s.key, info?.id ?? want);
 }
+/**
+ * Ready-made automation shapes (Leo 2026-11-28, electronic rec 8), written over --from..--to (bars) in one
+ * edit, replacing what the lane had there:
+ * - duck: a sidechain pump every --every (default 1/4: each beat): down to --low at the hit, back to --high
+ *   by 60% of the step, as a compressor keyed from a kick. Volume: --depth dB (default 8) under the fader.
+ * - ramp: --start to --end across the range (a riser, a filter opening over 8 bars).
+ * - sine, triangle, saw, square: an LFO between --low and --high, one cycle every --every.
+ * Values in the lane's own units: dB for vol, -1..1 for pan, 0..1 for a plug-in parameter; --low and --high
+ * default to the control's value now and a --depth under it (8 dB, 0.5 of a parameter).
+ */
+function autoShape(o: Open, node: string, trackKey: string, target: string, f: Record<string, string | boolean>) {
+  const m = o.model, shape = String(f.shape);
+  if (!f.from || !f.to) throw new Error("--shape needs --from <bar> --to <bar>");
+  const s = tick(o, String(f.from)), e = tick(o, String(f.to));
+  if (e <= s) throw new Error("--to comes after --from");
+  const fx = parseFxTarget(target), tr = trackKey === "master" ? m.masterTrack() : m.track(node);
+  const now = target === "vol" ? (trackKey === "master" ? m.master().volumeDb : tr?.volumeDb ?? 0) : target === "pan" ? tr?.pan ?? 0
+    : fx ? tr?.fx.find((x) => x.key === fx.slot)?.params[fx.param] ?? 0.5 : 0;
+  const depth = f.depth !== undefined ? num(f.depth, "depth") : target === "vol" ? 8 : target === "pan" ? 1 : 0.5;
+  const high = f.high !== undefined ? num(f.high, "high") : now;
+  const low = f.low !== undefined ? num(f.low, "low") : target === "vol" ? now - depth : target === "pan" ? now - depth : Math.max(0, now - depth);
+  const every = (() => {
+    const w = String(f.every ?? (shape === "duck" ? "1/4" : "1"));
+    const [a, b] = w.split("/").map(Number);
+    if (!(a > 0) || (b !== undefined && !(b > 0))) throw new Error(`--every: a note length like 1/4, 1/8, 1 (a bar) or 2 (bars), not ${w}`);
+    return (b ? (a / b) * PPQ * 4 : a * m.ticksPerBar());
+  })();
+  const pts: { tick: number; v: number }[] = [];
+  const at = (t: number, v: number) => { if (t >= s && t <= e) pts.push({ tick: Math.round(t), v }); };
+  if (shape === "ramp") {
+    const a0 = f.start !== undefined ? num(f.start, "start") : low, z = f.end !== undefined ? num(f.end, "end") : high;
+    at(s, a0); at(e, z);
+  } else if (shape === "duck") {
+    for (let t = s; t < e; t += every) { at(t, low); at(t + every * 0.25, low + (high - low) * 0.7); at(t + every * 0.6, high); }
+    at(e, high);
+  } else if (["sine", "triangle", "saw", "square"].includes(shape)) {
+    for (let t = s; t < e; t += every) {
+      const end = Math.min(e, t + every) - 1;
+      if (shape === "saw") { at(t, low); at(end, high); }
+      else if (shape === "square") { at(t, high); at(t + every / 2 - 1, high); at(t + every / 2, low); at(end, low); }
+      else if (shape === "triangle") { at(t, low); at(t + every / 2, high); }
+      else for (let k = 0; k < 8; k++) at(t + (k / 8) * every, low + (high - low) * (0.5 - 0.5 * Math.cos((2 * Math.PI * k) / 8)));
+    }
+    at(e, low);
+  } else throw new Error("--shape duck, ramp, sine, triangle, saw or square");
+  pts.sort((x, y) => x.tick - y.tick);
+  const lane = m.autoLane(node, target);
+  const remove = (lane?.pts ?? []).filter((p) => p.tick >= s && p.tick <= e).map((p) => p.id);
+  // Points at the same tick go in order (sub), so a square's edge is a jump.
+  const put = pts.map((p, i) => ({ tick: p.tick, v: p.v, sub: i && pts[i - 1].tick === p.tick ? 1 : 0 }));
+  if (!m.editAuto(node, target, { remove, put, range: [s, e] })) throw new Error("the track is protected, or too many points");
+}
 /** A lane's name for agents: vol, pan, or "<plug-in>/<parameter name>". */
 function autoName(t: Track, target: string): string {
   const x = parseFxTarget(target);
@@ -1310,9 +1362,9 @@ export const OPS: Record<string, Op> = {
     },
   },
   auto: {
-    usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
+    usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]",
     write: true,
-    help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0), clear all or a range; no lane lists the track's lanes",
+    help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range",
     run: async (o, a) => {
       const [tname, spec, ...pts] = a.pos;
       const m = o.model;
@@ -1335,6 +1387,7 @@ export const OPS: Record<string, Op> = {
       }
       const target = autoTarget(isMain ? m.masterTrack()! : m.track(node)!, spec);
       const show = () => lineOf(target) || "no points";
+      if (a.flags.shape) return autoShape(o, node, isMain ? "master" : node, target, a.flags), show();
       if (!pts.length && !a.flags.clear) { o.readOnly = true; return show(); }
       const from = a.flags.from ? tick(o, String(a.flags.from)) : -Infinity, to = a.flags.to ? tick(o, String(a.flags.to)) : Infinity;
       const lane = m.autoLane(node, target);
@@ -1477,7 +1530,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo",
-      "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
+      "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
@@ -1562,13 +1615,90 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       chords: r.chords,
     };
     // The groove each section keeps: a 16th counts where most of its bars hit (one bar's bleed and ghost notes drop out).
-    type G = { bar: number; kick: string; snare: string; hats: string };
+    type G = { bar: number; kick: string; snare: string; hats: string; kickVel?: string; snareVel?: string; hatsVel?: string };
     const grooveOf = (from: number, to: number) => {
       const bars = (r.groove as G[]).filter((g) => g.bar >= from && g.bar <= to);
       const keep = (k: "kick" | "snare" | "hats", ch: string) => [...Array(16)].map((_, i) => (bars.filter((g) => g[k][i] === ch).length * 2 > bars.length ? ch : ".")).join("");
-      return { kick: keep("kick", "K"), snare: keep("snare", "S"), hats: keep("hats", "H") };
+      // Accents (rec 4): each kept 16th's usual strength over its bars, 1-9 (7 is the drum's usual hit).
+      const acc = (k: "kick" | "snare" | "hats", row: string) => [...row].map((c, i) => {
+        if (c === ".") return ".";
+        const v = bars.map((g) => Number(g[`${k}Vel`]?.[i])).filter((x) => x > 0);
+        return v.length ? String(Math.round(v.reduce((x, y) => x + y, 0) / v.length)) : "7";
+      }).join("");
+      const kick = keep("kick", "K"), snare = keep("snare", "S"), hats = keep("hats", "H");
+      return { kick, snare, hats, kickAccents: acc("kick", kick), snareAccents: acc("snare", snare), hatsAccents: acc("hats", hats) };
     };
-    (out as Record<string, unknown>).groove = (r.sections as { label: string; fromBar: number; toBar: number }[]).map((x) => ({ section: x.label, bars: `${x.fromBar}-${x.toBar}`, ...grooveOf(x.fromBar, x.toBar) }));
+    const secs = r.sections as { label: string; fromBar: number; toBar: number }[];
+    (out as Record<string, unknown>).groove = secs.map((x) => ({ section: x.label, bars: `${x.fromBar}-${x.toBar}`, ...grooveOf(x.fromBar, x.toBar) }));
+    // Fills and changes (rec 5): bars whose drums differ from their section's groove: no drums (a break), more
+    // hits late in the bar (a fill), or simply another pattern.
+    const drumChanges: { bar: number; what: string }[] = [];
+    for (const x of secs) {
+      const g = grooveOf(x.fromBar, x.toBar), usual = g.kick + g.snare + g.hats, hitsIn = (t: string) => [...t].filter((c) => c !== ".").length;
+      if (hitsIn(usual) < 3) continue;
+      for (const b of (r.groove as G[]).filter((y) => y.bar >= x.fromBar && y.bar <= x.toBar)) {
+        const now = b.kick + b.snare + b.hats;
+        const diff = [...now].filter((c, i) => (c !== ".") !== (usual[i] !== ".")).length;
+        const late = (t: string) => hitsIn(t.slice(12, 16)) + hitsIn(t.slice(28, 32)) + hitsIn(t.slice(44, 48));
+        // A break: the kick and snare drop out (what's left, hats or a bass's attack, doesn't hold the beat).
+        if (hitsIn(now) <= hitsIn(usual) / 4 || (hitsIn(g.kick) + hitsIn(g.snare) >= 3 && !hitsIn(b.kick) && !hitsIn(b.snare))) drumChanges.push({ bar: b.bar, what: "break (drums out)" });
+        else if (hitsIn(b.snare) >= 8 && hitsIn(b.snare) >= 2 * hitsIn(g.snare)) drumChanges.push({ bar: b.bar, what: "snare roll" });
+        else if (diff >= 4 && late(now) >= late(usual) + 3) drumChanges.push({ bar: b.bar, what: "fill" });
+        else if (diff >= 6) drumChanges.push({ bar: b.bar, what: "another pattern" });
+      }
+    }
+    (out as Record<string, unknown>).drumChanges = drumChanges;
+    // The energy map (rec 7): each section's loudness, brightness, width and low end, and where it builds and drops.
+    type E = { bar: number; db: number; bright: number; width: number; low: number };
+    const energy = (r.energy ?? []) as E[];
+    if (energy.length) {
+      const avg = (from: number, to: number, k: keyof E) => { const v = energy.filter((e) => e.bar >= from && e.bar <= to).map((e) => e[k]); return v.length ? Math.round((v.reduce((x, y) => x + y, 0) / v.length) * 10) / 10 : null; };
+      const builds: string[] = [], drops: string[] = [];
+      // A build: 2 or more bars in a row each louder or brighter than the last, 3 dB or 50% brighter in all.
+      for (let i = 1; i < energy.length;) {
+        let j = i;
+        while (j < energy.length && (energy[j].db > energy[j - 1].db + 0.3 || energy[j].bright > energy[j - 1].bright * 1.08)) j++;
+        if (j - i >= 2 && (energy[j - 1].db - energy[i - 1].db >= 3 || energy[j - 1].bright >= energy[i - 1].bright * 1.5)) builds.push(`bars ${energy[i - 1].bar}-${energy[j - 1].bar}`);
+        i = j + 1;
+      }
+      // A drop: a bar 4 dB louder than the one before, or the low end coming back (+15 points) after a quieter stretch.
+      for (let i = 1; i < energy.length; i++)
+        if (energy[i].db >= energy[i - 1].db + 4 || energy[i].low >= energy[i - 1].low + 15) drops.push(`bar ${energy[i].bar}`);
+      (out as Record<string, unknown>).energy = {
+        sections: secs.map((x) => ({ section: x.label, bars: `${x.fromBar}-${x.toBar}`, db: avg(x.fromBar, x.toBar, "db"), brightPercent: avg(x.fromBar, x.toBar, "bright"), widthPercent: avg(x.fromBar, x.toBar, "width"), lowPercent: avg(x.fromBar, x.toBar, "low") })),
+        builds, drops, bars: energy,
+      };
+    }
+    // Motifs (rec 2): a phrase of the top line (1 or 2 bars) that comes back at other bars, as notes or a step away.
+    {
+      const top = r.top as { pitch: number; at: number; length: number }[], nb = r.bars as number;
+      const grid = new Array(nb * 16).fill(-1);
+      for (const n of top) for (let k = 0; k < Math.round(n.length * 4); k++) { const i = Math.round(n.at * 4) + k; if (i >= 0 && i < grid.length) grid[i] = n.pitch; }
+      const motifs: { bars: string; length: number; comesBackAt: number[]; transposed: number[] }[] = [];
+      const used = new Set<number>();
+      for (const L of [2, 1]) {
+        for (let a0 = 0; a0 + L <= nb; a0++) {
+          if (used.has(a0)) continue;
+          const seg = grid.slice(a0 * 16, (a0 + L) * 16);
+          if (seg.filter((p) => p >= 0).length < 4 * L) continue;
+          const back: number[] = [], shift: number[] = [];
+          for (let b0 = a0 + L; b0 + L <= nb; b0++) {
+            const other = grid.slice(b0 * 16, (b0 + L) * 16);
+            // The same shape at any transposition: the most common pitch difference where both play.
+            const diffs = new Map<number, number>();
+            seg.forEach((p, i) => { if (p >= 0 && other[i] >= 0) diffs.set(other[i] - p, (diffs.get(other[i] - p) ?? 0) + 1); });
+            const [d, n] = [...diffs].sort((x, y) => y[1] - x[1])[0] ?? [0, 0];
+            const both = seg.filter((p, i) => p >= 0 || other[i] >= 0).length;
+            if (both && n / both >= 0.8) { back.push(b0 + 1); shift.push(d); }
+          }
+          if (back.length) {
+            motifs.push({ bars: L === 1 ? `${a0 + 1}` : `${a0 + 1}-${a0 + L}`, length: L, comesBackAt: back, transposed: shift });
+            for (const b of [a0, ...back.map((x) => x - 1)]) for (let k = 0; k < L; k++) used.add(b + k);
+          }
+        }
+      }
+      (out as Record<string, unknown>).motifs = motifs.sort((x, y) => y.comesBackAt.length * y.length - x.comesBackAt.length * x.length).slice(0, 4);
+    }
     (out as Record<string, unknown>).swingPercent = r.swingPercent;
     // The groove as a template (pick 55): --groove-to <project> keeps it there, so Quantize can follow it.
     const tpl = readGroove({ name: String(a.flags["groove-name"] ?? basename(file).replace(/\.[^.]+$/, "")), ...(r.grooveTemplate ?? {}) });
@@ -1615,15 +1745,21 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         add("Chords", chordNotes);
         add("Bass", (r.bass as NoteIn[]).map((n) => ({ ...n, velocity: 100 })));
         const drums: NoteIn[] = [];
+        // Each section's groove with its accents; a bar heard as a fill, break or other pattern plays its own hits (rec 5).
+        const vel = (d: string | undefined, top: number) => Math.round(top * Math.min(1.25, Number(d || 7) / 7));
+        const odd = new Set(drumChanges.map((c) => c.bar));
         for (const x of r.sections as { fromBar: number; toBar: number }[]) {
           const g = grooveOf(x.fromBar, x.toBar);
-          for (let b = x.fromBar; b <= x.toBar; b++)
+          for (let b = x.fromBar; b <= x.toBar; b++) {
+            const own = odd.has(b) ? (r.groove as G[]).find((y) => y.bar === b) : undefined;
+            const row = own ? { kick: own.kick, snare: own.snare, hats: own.hats, kickAccents: own.kickVel, snareAccents: own.snareVel, hatsAccents: own.hatsVel } : g;
             for (let i = 0; i < 16; i++) {
               const at = (b - 1) * 4 + i / 4;
-              if (g.kick[i] === "K") drums.push({ pitch: 36, at, length: 0.25, velocity: 110 });
-              if (g.snare[i] === "S") drums.push({ pitch: 38, at, length: 0.25, velocity: 100 });
-              if (g.hats[i] === "H") drums.push({ pitch: 42, at, length: 0.25, velocity: 80 });
+              if (row.kick[i] === "K") drums.push({ pitch: 36, at, length: 0.25, velocity: Math.min(127, vel(row.kickAccents?.[i], 100)) });
+              if (row.snare[i] === "S") drums.push({ pitch: 38, at, length: 0.25, velocity: Math.min(127, vel(row.snareAccents?.[i], 95)) });
+              if (row.hats[i] === "H") drums.push({ pitch: 42, at, length: 0.25, velocity: Math.min(127, vel(row.hatsAccents?.[i], 75)) });
             }
+          }
         }
         add("Drums", drums);
         add("Melody", (r.top as NoteIn[]).map((n) => ({ ...n, velocity: 90 })));
@@ -1645,7 +1781,13 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     if (asJson) return text(out);
     return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
       `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows,
-      ...((out as { groove?: { section: string; bars: string; kick: string; snare: string; hats: string }[] }).groove ?? []).flatMap((g) => [`groove ${g.section} (bars ${g.bars}):`, `  kick  ${g.kick}`, `  snare ${g.snare}`, `  hats  ${g.hats}`]),
+      ...((out as { groove?: { section: string; bars: string; kick: string; snare: string; hats: string; kickAccents: string; snareAccents: string; hatsAccents: string }[] }).groove ?? []).flatMap((g) => [`groove ${g.section} (bars ${g.bars}), accents 1-9 under each:`, `  kick  ${g.kick}`, `        ${g.kickAccents}`, `  snare ${g.snare}`, `        ${g.snareAccents}`, `  hats  ${g.hats}`, `        ${g.hatsAccents}`]),
+      ...(drumChanges.length ? [`drum changes: ${drumChanges.map((c) => `bar ${c.bar} ${c.what}`).join(", ")}`] : []),
+      ...((out as { energy?: { sections: { section: string; bars: string; db: number; brightPercent: number; widthPercent: number; lowPercent: number }[]; builds: string[]; drops: string[] } }).energy
+        ? (() => { const e = (out as { energy: { sections: { section: string; bars: string; db: number; brightPercent: number; widthPercent: number; lowPercent: number }[]; builds: string[]; drops: string[] } }).energy;
+          return ["energy (loudness dB, bright % over 4 kHz, width %, low % under 150 Hz):", ...e.sections.map((x) => `  ${x.section} bars ${x.bars}: ${x.db} dB, bright ${x.brightPercent}, width ${x.widthPercent}, low ${x.lowPercent}`),
+            ...(e.builds.length ? [`  builds: ${e.builds.join(", ")}`] : []), ...(e.drops.length ? [`  drops: ${e.drops.join(", ")}`] : [])]; })() : []),
+      ...(((out as { motifs?: { bars: string; comesBackAt: number[]; transposed: number[] }[] }).motifs ?? []).map((m) => `motif bars ${m.bars} comes back at ${m.comesBackAt.map((b, i) => `${b}${m.transposed[i] ? ` (${m.transposed[i] > 0 ? "+" : ""}${m.transposed[i]})` : ""}`).join(", ")}`)),
       ...(r.swingPercent ? [`swing ${r.swingPercent}% (50 straight, 67 triplet)`] : []),
       `bass: ${(r.bass as { pitch: number }[]).length} notes, top line: ${(r.top as { pitch: number }[]).length} notes${(out as { built?: string[] }).built ? `\nbuilt: ${(out as { built: string[] }).built.join(", ")}` : ""}`].join("\n");
   }

@@ -142,6 +142,11 @@ try {
     togeda("fx", G, "tone", "bypass", "1", "off");
     togeda("auto", G, "tone", "1/gain", "1=0", "2=0.5");
     ok(/Test Gain\/[Gg]ain: 1\.1\.1=0 2\.1\.1=0\.5/.test(togeda("auto", G, "tone")), "auto: a plug-in parameter's lane, listed by plug-in and parameter");
+    // Shapes (electronic rec 8): a duck on every beat of bar 3 is 4 dips back to the fader, one edit.
+    togeda("auto", G, "tone", "vol", "--shape", "duck", "--from", "3", "--to", "4");
+    const duck = togeda("auto", G, "tone", "vol");
+    ok((duck.match(/=-8/g) ?? []).length === 4 && /4\.1\.1=0/.test(duck), `auto --shape duck: four dips of 8 dB in bar 3 (${duck.slice(0, 80)}…)`);
+    togeda("auto", G, "tone", "vol", "--clear");
     json("bounce", G, join(tmp, "auto.wav"));
     const au = samples(join(tmp, "auto.wav")), win = (s) => { let p = 0; for (let i = Math.round(s * 48000); i < Math.round(s * 48000) + 480; i++) p = Math.max(p, Math.abs(au[2 * i])); return p / peakOf(src); };  // interleaved: frame i is au[2i]
     ok(win(0.02) < 0.03 && Math.abs(win(1) - 0.5) < 0.03 && Math.abs(win(3) - 1) < 0.01, `plug-in automation printed: ${[0.02, 1, 3].map((t) => win(t).toFixed(2)).join(", ")} of the source at 0, 1, 3 s`);

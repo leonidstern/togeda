@@ -80,7 +80,38 @@ for (const c of cases) {
 }
 const f1 = ([tp, fp, fn]) => (2 * tp / (2 * tp + fp + fn) || 0).toFixed(2);
 console.log(`F1 kick ${f1(tot.K)} snare ${f1(tot.S)} hats ${f1(tot.H)}  swing ${swingErr.join(" ")}`);
+// An electronic arrangement (Leo 2026-11-28, recs 5 and 7): 4 bars of chords alone, a 4-bar build (noise
+// rising, snares speeding up), an 8-bar drop with kick and bass (its 4th bar a break, drums out).
+let arrangeOk = true;
+{
+  const bpm = 128, beat = (60 / bpm) * R, bars = 16, len = Math.round(bars * 4 * beat + R), o = new Float32Array(len + R);
+  for (let b = 0; b < bars; b++) {
+    const at0 = Math.round(b * 4 * beat), n = Math.round(4 * beat), ch = [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]][b % 4];
+    for (let i = 0; i < n; i++) { const t = i / R; let v = 0; for (const k of ch) v += Math.sin(2 * Math.PI * 220 * 2 ** (k / 12) * t) * 0.04; o[at0 + i] += v; }
+    if (b >= 4 && b < 8) {  // the build: noise rising, snares in 8ths then 16ths
+      for (let i = 0; i < n; i++) o[at0 + i] += rnd() * 0.02 * (1 + (b - 4) * 2 + (i / n) * 2);
+      const every = b < 6 ? 2 : 1;
+      for (let s16 = 0; s16 < 16; s16 += every) snare(o, at0 + Math.round(s16 * beat / 4), 1);
+    }
+    if (b >= 8 && b !== 11) for (let q = 0; q < 4; q++) { kick(o, at0 + Math.round(q * beat), 0); hat(o, at0 + Math.round((q + 0.5) * beat), false); if (q % 2) snare(o, at0 + Math.round(q * beat), 0); }
+    if (b >= 8) for (let i = 0; i < n; i++) { const t = (i % beat) / R; o[at0 + i] += Math.sin(2 * Math.PI * 55 * 2 ** (ch[0] / 12) * i / R) * 0.3 * Math.exp(-t * 2); }
+  }
+  const f = join(DIR, "arrange.wav"), b = Buffer.alloc(44 + len * 4);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + len * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(R, 24); b.writeUInt32LE(R * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(len * 4, 40);
+  let pk = 0; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(o[i]));
+  for (let i = 0; i < len; i++) { const v = Math.round((o[i] / pk) * 0.8 * 32767); b.writeInt16LE(v, 44 + i * 4); b.writeInt16LE(v, 46 + i * 4); }
+  writeFileSync(f, b);
+  const m = JSON.parse(execFileSync(process.execPath, [join(ROOT, "web/scripts/headless/togeda.mjs"), "music", f, "--json"], { encoding: "utf8" })).result;
+  const builds = m.energy?.builds ?? [], drops = m.energy?.drops ?? [], changes = m.drumChanges ?? [];
+  const inBuild = builds.some((x) => { const [a, z] = x.replace("bars ", "").split("-").map(Number); return a >= 4 && z <= 9 && z - a >= 2; });
+  const drop9 = drops.some((x) => Math.abs(Number(x.replace("bar ", "")) - 9) <= 1);
+  const break12 = changes.some((c) => Math.abs(c.bar - 12) <= 1 && /break/.test(c.what));
+  if (process.env.SHOW === "arrange") console.log(JSON.stringify(m.groove), execFileSync(BIN, ["music", f], { encoding: "utf8" }).match(/"groove":\[[^\]]*\]/)?.[0]);
+  console.log(`arrangement: builds ${builds.join(", ") || "none"}; drops ${drops.join(", ") || "none"}; drum changes ${changes.map((c) => `${c.bar} ${c.what}`).join(", ") || "none"}`);
+  arrangeOk = inBuild && drop9 && break12;
+  console.log(`  ${inBuild ? "ok  " : "FAIL"} a build in bars 5-8 · ${drop9 ? "ok  " : "FAIL"} the drop at bar 9 · ${break12 ? "ok  " : "FAIL"} the break at bar 12`);
+}
 rmSync(DIR, { recursive: true, force: true });
 const low = Object.entries(FLOOR).filter(([k, v]) => Number(f1(tot[k])) < v);
 console.log(low.length ? `FAIL under the floor: ${low.map(([k, v]) => `${k} ${f1(tot[k])} < ${v}`).join(", ")}` : "all passed");
-process.exit(low.length ? 1 : 0);
+process.exit(low.length || !arrangeOk ? 1 : 0);

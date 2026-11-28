@@ -303,3 +303,20 @@ answers the other commands over HTTP on 127.0.0.1 (`agent.json` has its port).
 - `web/src/traced.ts` `window.togedaAgent` (screen, state, events, project),
   filled in by `arrange/main.tsx` `agentHook.project`. Only in headless runs.
 - `web/scripts/agent/ops.mjs` (the ops), `togeda-agent.mjs` (CLI and its server).
+
+**Melodies, rhythm, electronic** (Leo 2026-11-28, "do recs" 1, 2, 4, 5, 7, 8):
+`togeda music` follows the top line as one voice (frames of 4096 every 1024,
+harmonic salience less the second around it, a Viterbi path where leaps
+cost; melody-bench: 0.87 of a test tune's 16ths, 0.52 before) and names its
+motifs (a 1- or 2-bar phrase that comes back, transposed or not); each drum
+hit has an accent 1-9 (7 is that drum's usual hit; `kickVel` etc. per bar,
+`kickAccents` per section, velocities in `--build`); bars that differ from
+their section's groove are drum changes (break, snare roll, fill, another
+pattern), and `--build` plays those bars as heard; the energy map gives
+loudness, brightness (over 4 kHz), width and low end (under 150 Hz) per bar
+and section, with builds and drops. Kicks and snares come from each hit's
+shape (a snare's noise still there 30 ms on; groove-bench: snare F1 0.83,
+kick 0.76). `togeda auto … --shape duck|ramp|sine|triangle|saw|square`
+draws a sidechain pump, a riser or an LFO over bars in one edit. Benches:
+`web/scripts/groove-bench.mjs` (with an electronic arrangement: build, drop,
+break) and `web/scripts/melody-bench.mjs`, both in local-tests.
