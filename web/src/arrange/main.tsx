@@ -39,6 +39,7 @@ import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
+import { exportMid, importMid } from "./midiOps";
 import { revertAgentEdits } from "./ui/AgentBar";
 import { withTake } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
@@ -265,6 +266,10 @@ const freshState = (): LocalState => ({
   detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
   tryTake: null,
+  rollFold: "off",
+  rollDraw: false,
+  rollLane: "vel",
+  noteSel: { clip: "", ids: [] },
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -1441,7 +1446,7 @@ function sceneNow(): Scene {
   /** A MIDI clip's notes as they sit on the timeline (its loop repeated), for drawing. */
   const midiDraw = (c: Clip, span: Span) => {
     const fpt = model.midiFramesPerTick(), o = span.o / fpt;
-    return notesIn(c, o, o + span.n / fpt).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
+    return notesIn(c, o, o + span.n / fpt).filter((n) => !n.off).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
   };
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
@@ -2237,6 +2242,7 @@ function play() {
   stopClipPreview(); // the transport takes over from a Clip FX preview
   if (!engine.ready || cueing) return;
   if (!engine.started) engine.start();
+  if (model.clips().some((c) => c.notes?.some((n) => n.c !== undefined || n.r))) engine.reroll(); // a new roll of chance and velocity range each play
   engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
   const go = () => {
     engine.play(model.ticksToFrames(st.stopTick));
@@ -6074,7 +6080,11 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
   // The piano roll keeps the keys that edit its notes (ui/PianoRoll.tsx); Space, Cmd+Z and the rest still work.
-  if (t.closest("#piano-roll")) return /^(Arrow|Delete$|Backspace$)/.test(ev.key) || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA");
+  if (t.closest("#piano-roll")) return /^(Arrow|Delete$|Backspace$)/.test(ev.key) || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA")
+    || (ev.code === "KeyB" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) // B: Draw mode in the piano roll (Live), not Split
+    || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyD" && !ev.shiftKey && !ev.altKey) // Cmd+D: duplicate the selected notes (pick 37)
+    || ((ev.key === "0" || ev.code === "Digit0") && !ev.metaKey && !ev.ctrlKey && !ev.altKey) // 0: deactivate notes (pick 40)
+    || ((ev.code === "KeyZ" || ev.code === "KeyX") && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey); // Z / X: zoom the roll (pick 39)
   // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
   if (ev.code === "Space" && t.matches("input[inputmode=decimal]")) return false;
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
@@ -6688,6 +6698,21 @@ async function importAt(files: File[], trackId: string | null, tick: number, how
   const projects = files.filter((f) => PROJECT_FILE.test(f.name));
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
+  // .mid files (pick 52): onto the MIDI track under them, else a new MIDI track per part, from the bar.
+  const mids = files.filter((f) => MIDI_FILE.test(f.name));
+  files = files.filter((f) => !mids.includes(f));
+  for (const f of mids) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const onto = trackId && model.track(trackId)?.midi ? trackId : null;
+    const map = model.tempoMap(), at = map.tickOfBar(Math.floor(map.barAt(Math.max(0, tick)) + 1e-9));
+    try {
+      let made: { clip: string; track: string; notes: number }[] = [];
+      undo.step("Import MIDI", () => { made = importMid(model, bytes, { tick: at, track: onto, name: f.name.replace(/\.midi?$/i, ""), by: null }); });
+      st.selection = made.map((x) => x.clip);
+      toast(`Imported ${f.name}: ${made.map((x) => `${model.track(x.track)?.name} (${x.notes} notes)`).join(", ")}.`);
+    } catch (e) { toast(`Couldn't import ${f.name}: ${e instanceof Error ? e.message : String(e)}`); }
+  }
+  if (!files.length) { invalidate(); return; }
   const added: string[] = [];
   const place = await stampedPlaces(files, tick, how.paste ? "pasted" : "dropped");
   // The toast counts "3 of 30" while the files are read (stress X4: a batch
@@ -6930,6 +6955,8 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
 
 /** Whole projects that come in as tracks: a .dawproject from a DAW, an .aaf from a video editor. */
 const PROJECT_FILE = /\.(dawproject|aaf)$/i;
+/** Standard MIDI Files (pick 52, ./smf.ts). */
+const MIDI_FILE = /\.midi?$/i;
 
 /**
  * A .dawproject (./dawproject/) or an editor's .aaf (./aaf/): its tracks join
@@ -7428,7 +7455,7 @@ async function pasteFiles(files: File[], text: string) {
   if (REVIEW || !canEdit()) { toast("Only editors can add audio."); return; }
   if (st.view === "session") { const v = keyOfId("view"); toast(`Paste audio files in the Arrangement: ${v ? `press ${v}, then ` : "go back to it, then "}${keyLabel("Mod+V")} over a track.`); return; }
   if (dragging()) return;
-  const usable = files.filter((f) => AUDIO_FILE.test(f.name) || PROJECT_FILE.test(f.name) || f.type.startsWith("audio/"));
+  const usable = files.filter((f) => AUDIO_FILE.test(f.name) || PROJECT_FILE.test(f.name) || MIDI_FILE.test(f.name) || f.type.startsWith("audio/"));
   if (!usable.length) {
     // Chrome on a Mac used to paste a Finder file as its icon (image.png), the name as text.
     toast(files.every((f) => f.type.startsWith("image/")) && AUDIO_NAME.test(text)
@@ -7801,6 +7828,11 @@ const menuBar = (() => {
         sub("clip:nudge", "Nudge", [cmdItem("nudge-left"), cmdItem("nudge-right"), cmdItem("nudge-frame-left"), cmdItem("nudge-frame-right")]), "-",
         cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), "-",
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
+        // Pick 52: MIDI clips as a .mid (a part per track).
+        act("clip:save-mid", "Save as MIDI File…", () => {
+          const ids = selectedClips().filter((c) => c.notes).map((c) => c.id);
+          if (ids.length) saveBlob(new Blob([exportMid(model, ids) as BlobPart], { type: "audio/midi" }), `${(c0?.name || "MIDI").replace(/[\\/:*?"<>|]/g, "_")}.mid`);
+        }, { enabled: selectedClips().some((c) => !!c.notes) }),
       ] },
       { title: "Track", items: [
         cmdItem("new-track"), cmdItem("new-midi-track"), cmdItem("new-return"), cmdItem("new-vca"), cmdItem("new-mix-group"), "-",

@@ -72,6 +72,11 @@ export type LocalState = {
   loop: { on: boolean; s: number; e: number };
   /** A take tried in place (ui/Takes.tsx): heard and drawn instead of the clip's notes in its bars, never saved. Its key: reply id and take. */
   tryTake: { clip: string; s: number; e: number; notes: import("../model").Note[]; key: string } | null;
+  /** The piano roll (Live ideas, Leo 2026-11-28): fold to the notes' rows or the scale's, Draw mode (B), the lane under the grid, the selected notes. */
+  rollFold: "off" | "notes" | "scale";
+  rollDraw: boolean;
+  rollLane: "vel" | "chance";
+  noteSel: { clip: string; ids: string[] };
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */

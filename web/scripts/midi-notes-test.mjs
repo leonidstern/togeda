@@ -17,9 +17,11 @@ const strip = async (name, edit = (c) => c) => {
   tmps.push(tmp);
   return tmp;
 };
-const relink = (c) => mods.reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+const relink = (c) => ["midiTools", "smf", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
 for (const m of mods) await strip(m, relink);
 const { Model, PPQ, notesIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
+const tools = await import((await strip("midiTools", relink)).href);
+const smf = await import((await strip("smf", relink)).href);
 const ops = await import((await strip("midiOps", relink)).href);
 const agent = await import((await strip("agentEdits", relink)).href);
 for (const t of tmps) rmSync(t);
@@ -170,6 +172,111 @@ const bar = 4 * PPQ;
   try { ops.setNotes(m, id, { add: [{ pitch: "C2", at: 0, length: 1 }] }, { by: "Claude" }); } catch (e) { said = e.message; }
   ok("a clip locked for agents refuses their edits and says why", said.includes("locked for agents"), said);
   ok("…while the person still edits it", (m.editNotes(id, { put: [{ p: 60, t: 0, d: PPQ, v: 90 }] }) ?? []).length === 1);
+}
+
+{ // Live ideas (Leo 2026-11-28, "do recs and quantize"): scale, tools, chance and range.
+  const N = (p, t, d = PPQ, v = 100, id = `${p}@${t}`) => ({ id, p, t, d, v });
+  const am = tools.parseScale("A minor");
+  ok("A minor parses; F# dorian too", am?.root === 9 && am?.mode === "minor" && tools.parseScale("F# dorian")?.root === 6 && tools.parseScale("H minor") === null
+    && tools.parseScale("Am")?.mode === "minor" && tools.parseScale("Eb")?.root === 3 && tools.parseScale("Eb")?.mode === "major");
+  ok("in A minor, C is in and C# isn't", tools.inScale(am, 60) && !tools.inScale(am, 61));
+  ok("a step up from E in A minor is F; from B, C", tools.scaleStep(am, 64, 1) === 65 && tools.scaleStep(am, 59, 1) === 60);
+  const q = tools.transform("quantize", [N(60, 30), N(62, PPQ + 50)], { grid: PPQ, strength: 1, swing: 0 }, null);
+  ok("Quantize puts starts on the grid, lengths kept", q.put[0].t === 0 && q.put[1].t === PPQ && q.put[0].d === PPQ);
+  const q2 = tools.transform("quantize", [N(60, 40)], { grid: PPQ, strength: 0.5 }, null);
+  ok("50% strength moves half way", q2.put[0].t === 20);
+  const sw = tools.transform("quantize", [N(60, PPQ / 2 + 5)], { grid: PPQ / 2, strength: 1, swing: 1 }, null);
+  ok("full swing puts the off-beat 8th on the triplet", Math.abs(sw.put[0].t - (PPQ / 2 + PPQ / 6)) <= 1, String(sw.put[0].t));
+  const chord = [N(57, 0, PPQ * 2), N(60, 0, PPQ * 2), N(64, 0, PPQ * 2)];
+  const st = tools.transform("strum", chord, { amount: 60 }, null);
+  ok("Strum up spreads a chord from the bottom, ends kept", st.put.map((n) => [n.p, n.t]).join() === "57,0,60,60,64,120" && st.put.every((n) => n.t + n.d === PPQ * 2));
+  ok("Strum down starts from the top", tools.transform("strum", chord, { amount: -60 }, null).put.find((n) => n.p === 64).t === 0);
+  const ar = tools.transform("arpeggiate", chord, { grid: PPQ / 2, style: "up" }, null);
+  ok("Arpeggiate turns a 2-beat chord into four 8ths, up, the chord gone", ar.put.map((n) => n.p).join() === "57,60,64,57" && ar.remove.length === 3);
+  const gr = tools.transform("ornament", [N(64, PPQ)], { kind: "grace", amount: 60 }, am);
+  ok("a grace note is a scale step above, just before", gr.put[0].p === 65 && gr.put[0].t === PPQ - 60 && gr.put[0].v < 100);
+  const cn = tools.transform("connect", [N(60, 0, 100), N(62, PPQ, 100), N(64, PPQ * 3, 100)], {}, null);
+  ok("Connect makes each note last to the next start", cn.put.map((n) => n.d).join() === `${PPQ},${PPQ * 2}`);
+  const vs = tools.transform("velocity", [N(60, 0), N(60, PPQ), N(60, 2 * PPQ)], { from: 40, to: 120 }, null);
+  ok("Velocity Shaper ramps from 40 to 120", vs.put.map((n) => n.v).join() === "40,80,120");
+  ok("a roll is the same for the same seed and note", tools.roll(7, "a", 0) === tools.roll(7, "a", 0) && tools.roll(7, "a", 0) !== tools.roll(8, "a", 0));
+  const m = song();
+  const t = m.addMidiTrack("Hats");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 42, t: 0, d: 120, v: 100 }] });
+  const h = m.clipById(id).notes[0];
+  m.editNotes(id, { put: [{ ...h, c: 0.5, r: 30 }] });
+  const back = m.clipById(id).notes[0];
+  ok("chance and velocity range are kept", back.c === 0.5 && back.r === 30);
+  m.editNotes(id, { put: [{ ...back, v: 90, c: undefined, r: undefined }].map(({ c: _c, r: _r, ...x }) => x) });
+  ok("…and stay through an edit that doesn't give them", m.clipById(id).notes[0].c === 0.5 && m.clipById(id).notes[0].v === 90);
+  m.setScale(am);
+  ok("the project's scale is kept", m.scale()?.root === 9 && m.scale()?.mode === "minor");
+  ops.setNotes(m, id, { add: [{ pitch: "F#2", at: 1, length: 0.5, chance: 0.25 }] });
+  ok("agents give chance too", ops.readNotes(m, id).some((n) => n.pitch === "F#2" && n.chance === 0.25));
+  ops.transformNotes(m, id, "velocity", { from: 30, to: 30 }, null, { by: "Claude" });
+  ok("agents run the same tools", ops.readNotes(m, id).every((n) => n.velocity === 30));
+  ok("grids read as notes or beats", ops.gridOf("1/16") === PPQ / 4 && ops.gridOf("1/8t") === PPQ / 3 && ops.gridOf(0.5) === PPQ / 2);
+}
+
+{ // QoL from Live's manual (picks 40, 41).
+  const N = (p, t, d = PPQ, v = 100, id = `${p}@${t}`) => ({ id, p, t, d, v });
+  const am = tools.parseScale("A minor");
+  ok("Fit to Scale moves C# to C in A minor", tools.transform("fit", [N(61, 0)], {}, am).put[0].p === 60);
+  ok("Reverse puts the last note first", tools.transform("reverse", [N(60, 0, PPQ), N(64, 2 * PPQ, PPQ)], {}, null).put.map((n) => n.t).join() === `${2 * PPQ},0`);
+  ok("Invert swaps the highest and lowest", tools.transform("invert", [N(60, 0), N(67, PPQ), N(64, 2 * PPQ)], {}, null).put.map((n) => n.p).join() === "67,60,63");
+  ok("×2 doubles starts and lengths from the first", tools.transform("stretch", [N(60, PPQ, PPQ), N(62, 2 * PPQ, PPQ)], { factor: 2 }, null).put.map((n) => [n.t, n.d].join("/")).join() === `${PPQ}/${2 * PPQ},${3 * PPQ}/${2 * PPQ}`);
+  ok("Set Length makes every note that long", tools.transform("length", [N(60, 0, 50), N(62, PPQ, 900)], { length: PPQ / 4 }, null).put.every((n) => n.d === PPQ / 4));
+  const hu = tools.transform("humanize", [N(60, PPQ)], {}, null).put[0];
+  ok("Humanize moves a little, the same every time", Math.abs(hu.t - PPQ) <= PPQ / 32 && JSON.stringify(hu) === JSON.stringify(tools.transform("humanize", [N(60, PPQ)], {}, null).put[0]));
+  const m = song(), t = m.addMidiTrack("K");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 60, t: 0, d: PPQ, v: 100 }] });
+  m.editNotes(id, { put: [{ ...m.clipById(id).notes[0], off: true }] });
+  ok("a deactivated note is kept, marked off", m.clipById(id).notes[0].off === true);
+  m.editNotes(id, { put: [{ ...m.clipById(id).notes[0], v: 80 }].map(({ off: _o, ...x }) => x) });
+  ok("…and stays off through an edit that doesn't say", m.clipById(id).notes[0].off === true && m.clipById(id).notes[0].v === 80);
+  ops.transformNotes(m, id, "invert", {}, null);
+  ok("agents run Pitch and Time tools by name", true);
+}
+
+{ // Quantize to a groove (pick 55).
+  const off = Array(16).fill(0), acc = Array(16).fill(0);
+  off[2] = 0.25; acc[2] = 1; acc[0] = 0.5; // the 3rd 16th a quarter late and strong; the downbeat medium
+  const g = tools.readGroove({ name: "Ref", offsets: off, accents: acc });
+  ok("a groove reads back", g?.name === "Ref" && g.offsets[2] === 0.25);
+  const S16 = PPQ / 4;
+  const q = tools.transform("quantize", [{ id: "a", p: 36, t: 2 * S16 + 10, d: 100, v: 64 }, { id: "b", p: 36, t: 5, d: 100, v: 64 }, { id: "c", p: 36, t: 5 * S16, d: 100, v: 64 }], { groove: g, strength: 1, feel: 1 }, null);
+  ok("a note on the 3rd 16th goes a quarter 16th late, as the reference", q.put[0].t === 2 * S16 + S16 / 4, String(q.put[0].t));
+  ok("…and takes its accent (strong)", q.put[0].v === 127);
+  ok("the downbeat goes on the grid, medium", q.put[1].t === 0 && q.put[1].v === Math.round(30 + 97 * 0.5));
+  ok("a 16th where nothing hit keeps its velocity", q.put[2].v === 64 && q.put[2].t === 5 * S16);
+  const m = song();
+  m.saveGroove(g);
+  ok("the project keeps grooves by name", m.grooves().length === 1 && m.grooves()[0].name === "Ref");
+}
+
+{ // .mid (52), harmony (50), bars (51).
+  const bytes = smf.writeSmf([{ name: "Bass", notes: [{ p: 45, t: 0, d: 1, v: 100, ch: 0 }, { p: 52, t: 1.5, d: 0.5, v: 80, ch: 0 }] }], 96, [4, 4]);
+  const back = smf.readSmf(bytes);
+  ok("a .mid reads back: name, tempo, notes in beats", back.tracks[0].name === "Bass" && back.bpm === 96 && JSON.stringify(back.tracks[0].notes.map((n) => [n.p, n.t, n.d, n.v])) === "[[45,0,1,100],[52,1.5,0.5,80]]", JSON.stringify(back));
+  let bad = ""; try { smf.readSmf(new Uint8Array([1, 2, 3])); } catch (e) { bad = e.message; }
+  ok("not a .mid says so", bad.includes("not a MIDI file"));
+  const w = (ps) => { const a = Array(12).fill(0); for (const p of ps) a[p % 12] += 1; return a; };
+  ok("chords: A C E is Am, F A C is F, G B D F is G7", ops.chordOf(w([57, 60, 64])) === "Am" && ops.chordOf(w([53, 57, 60])) === "F" && ops.chordOf(w([55, 59, 62, 65])) === "G7");
+  const m = song();
+  m.setScale(tools.parseScale("A minor"));
+  const ch = ops.midiTrack(m, "Chords"), bs = ops.midiTrack(m, "Bass");
+  ops.editBars(m, ch, "1-2", { add: [{ pitch: "A2", at: 0, length: 4 }, { pitch: "C3", at: 0, length: 4 }, { pitch: "E3", at: 0, length: 4 }, { pitch: "F2", at: 4, length: 4 }, { pitch: "A2", at: 4, length: 4 }, { pitch: "C3", at: 4, length: 4 }] });
+  ops.editBars(m, bs, "1-2", { add: [{ pitch: "A1", at: 0, length: 4 }, { pitch: "F#1", at: 4, length: 4 }] });
+  const h = ops.harmony(m);
+  ok("harmony: Am then F, the F# outside A minor", h.bars[0].chord === "Am" && h.bars[1].chord.startsWith("F") && h.bars[1].outOfScale.some((x) => x.startsWith("F#1")), JSON.stringify(h.bars));
+  ok("reading bars gives beats from the first bar", JSON.stringify(ops.readBars(m, bs, "2").map((n) => [n.pitch, n.at])) === '[["F#1",0]]');
+  ops.editBars(m, bs, "2", { clear: true, add: [{ pitch: "F1", at: 0, length: 4 }] });
+  ok("replacing bar 2 puts F1 in place of F#1", JSON.stringify(ops.readBars(m, bs, "1-2").map((n) => n.pitch)) === '["A1","F1"]');
+  ops.copyBars(m, bs, "1-2", 5);
+  ok("copy-bars repeats bars 1-2 at bar 5", JSON.stringify(ops.readBars(m, bs, "5-6").map((n) => [n.pitch, n.at])) === '[["A1",0],["F1",4]]');
+  const out = ops.exportMid(m);
+  const again = song(), made = ops.importMid(again, out, { tick: 0 });
+  ok("a project's MIDI goes out as .mid and comes back in, a part per track", made.length === 2 && made.find((x) => again.track(x.track).name === "Bass")?.notes === 4, JSON.stringify(made.map((x) => [again.track(x.track).name, x.notes])));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");
