@@ -118,7 +118,11 @@ type Saved = { b: string; stamp: number };
 async function keep(d: ProcDeps, state: string | null): Promise<{ sh: string | null; st: string | null }> {
   if (!state) return { sh: null, st: null };
   try { return { sh: await storeFxState(d.project, state), st: null }; }
-  catch { return { sh: null, st: state.length <= INLINE_STATE ? state : null }; }
+  catch {
+    if (state.length <= INLINE_STATE) return { sh: null, st: state };
+    // Neither the bucket nor the step itself can hold them: the step would be a render nobody can redo. It isn't made.
+    throw new Error("The plug-in's settings couldn't be saved with this step. Check your connection and try again; the clip stays as it was.");
+  }
 }
 
 /** A saved step's settings, to render it again. */
