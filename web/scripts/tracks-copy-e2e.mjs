@@ -169,7 +169,7 @@ await shot(E, "import-tracks.png", "#track-pick");
 ok("the button counts them", (await E.textContent("#track-pick [data-act=go]")).trim() === "Import 2 Tracks");
 await E.click("#track-pick [data-act=go]");
 await sleep(3000);
-const pickErr = await E.textContent("#track-pick [role=alert]").catch(() => "");
+const pickErr = await E.evaluate(() => document.querySelector("#track-pick [role=alert]")?.textContent ?? ""); // the picker closes after a good import: no waiting for an alert
 if (pickErr) console.log("picker says:", pickErr);
 const srcTracks = await tracksOf(A);
 ok("Drums and Bass come in with their clips", await until(E, (want) => want.every((w) => __arrange.model.tracks().some((t) => t.name === w.name && __arrange.model.clips().filter((c) => c.span.t === t.id).length === w.clips)),
