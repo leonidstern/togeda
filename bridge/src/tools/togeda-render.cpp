@@ -523,39 +523,138 @@ std::string musicOf(const Decoded& d) {
         // Hits per band, once: a local peak over the threshold, spread wide, one a 16th (its tail not again).
         std::array<std::vector<std::pair<double, double>>, 3> hits;  // time, strength
         const double sixteenth = (60.0 * kRate / std::max(40.0, grid.bpm)) / 4;
-        for (int b2 = 0; b2 < 3; ++b2) {
-            // A snare is found by its body (150 Hz-1 kHz) rising wide, with its crack (1.5-5 kHz) at the same moment;
-            // a hat has hardly any body, a kick's body is under 150 Hz.
-            const auto& fl = flux[size_t(b2 == 1 ? 3 : b2)];
-            const double th = thr[size_t(b2 == 1 ? 3 : b2)];
+        // Kicks and snares by each hit's shape (2026-11-28, Leo "do 6"): at every hit (the hits' spectral flux
+        // over all bands peaking), how much each band's hit energy rose and how long it lasted. A kick rises
+        // under 150 Hz; a snare's noise (1.5-5 kHz) rises and is still there 30 ms on, which a kick's click,
+        // a closed hat or a bass note's attack isn't; hats as before, by their own band.
+        std::array<std::vector<double>, 4> E;  // dB per frame: low 30-150 Hz, body 150 Hz-1 kHz, crack 1.5-5 kHz, air over 6 kHz
+        for (auto& e : E) e.assign(nF, -120.0);
+        std::vector<double> total(nF, 0.0);
+        {
+            // Rises are counted from a floor (a thousandth of the song's mean hit energy), so near-silent bins
+            // creeping up don't make hits of their own.
+            double meanP = 0;
+            for (float v : perc) meanP += double(v) * v;
+            const double eps = std::max(1e-12, 1e-3 * meanP / double(std::max<size_t>(1, perc.size())));
+            std::vector<double> prevAll(nB, std::log10(eps));
+            for (size_t fi = 0; fi < nF; ++fi) {
+                double en[4] = {};
+                for (size_t k = 1; k < nB; ++k) {
+                    const double f = double(k) * kRate / double(M), p2 = double(perc[fi * nB + k]) * perc[fi * nB + k];
+                    const int bd = f >= 30 && f < 150 ? 0 : f >= 150 && f < 1000 ? 1 : f >= 1500 && f < 5000 ? 2 : f >= 6000 ? 3 : -1;
+                    if (bd >= 0) en[bd] += p2;
+                    const double lg = std::log10(p2 + eps), d = lg - prevAll[k];
+                    if (d > 0 && f >= 30) total[fi] += d;
+                    prevAll[k] = lg;
+                }
+                for (int bd = 0; bd < 4; ++bd) E[size_t(bd)][fi] = 10 * std::log10(en[bd] + 1e-12);
+            }
+        }
+        struct Hit { double t; double rise[4], peak[4], keep[4]; };
+        std::vector<Hit> onsets;
+        {
+            std::vector<double> sorted = total;
+            std::sort(sorted.begin(), sorted.end());
+            const double floorT = sorted.empty() ? 1 : 0.2 * sorted[size_t(double(sorted.size()) * 0.99)];
+            double lastT = -1e12;
+            for (size_t fi = 4; fi + 8 < nF; ++fi) {
+                bool peak = total[fi] >= floorT;
+                for (size_t g = fi - 2; g <= fi + 2 && peak; ++g) if (g != fi && total[g] > total[fi]) peak = false;
+                if (!peak) continue;
+                const double t = double(fi * HM) + 0.85 * M;
+                if (t - lastT < 0.3 * sixteenth) continue;
+                Hit h{};
+                h.t = lastT = t;
+                for (int bd = 0; bd < 4; ++bd) {
+                    const auto& e = E[size_t(bd)];
+                    double before = 0, pk = -200;
+                    for (size_t g = fi - 4; g <= fi - 2; ++g) before += e[g] / 3;
+                    for (size_t g = fi; g <= fi + 2; ++g) pk = std::max(pk, e[g]);
+                    h.rise[bd] = pk - before, h.peak[bd] = pk, h.keep[bd] = e[fi + 6] - pk;
+                }
+                onsets.push_back(h);
+            }
+        }
+        const auto pct = [&](int bd, double q) {
+            std::vector<double> v;
+            for (auto& h : onsets) v.push_back(h.peak[bd]);
+            if (v.empty()) return 0.0;
+            std::sort(v.begin(), v.end());
+            return v[std::min(v.size() - 1, size_t(double(v.size()) * q))];
+        };
+        const double lowTop = pct(0, 0.9), bodyTop = pct(1, 0.9), crackTop = pct(2, 0.9);
+        if (std::getenv("TOGEDA_GROOVE_DEBUG"))
+            for (auto& h : onsets)
+                std::fprintf(stderr, "%.3f s  rise %.0f %.0f %.0f %.0f  peak %.0f %.0f %.0f %.0f  keep %.0f %.0f %.0f %.0f\n", h.t / kRate, h.rise[0], h.rise[1], h.rise[2], h.rise[3],
+                             h.peak[0] - lowTop, h.peak[1] - bodyTop, h.peak[2] - crackTop, h.peak[3], h.keep[0], h.keep[1], h.keep[2], h.keep[3]);
+        for (auto& h : onsets) {
+
+            // A dark snare has little crack: its body (150 Hz-1 kHz) rising and lasting instead, while the low end doesn't lead.
+            const bool noisy = (h.rise[2] >= 6 && h.keep[2] >= -14 && h.peak[2] >= crackTop - 10 && (h.peak[2] >= h.peak[3] - 6 || h.rise[1] >= 9))
+                || (h.rise[1] >= 9 && h.keep[1] >= -12 && h.rise[1] >= h.rise[0] && h.peak[1] >= bodyTop - 10);
+            if (noisy) hits[1].push_back({h.t, std::pow(10.0, (std::max(h.peak[2] - crackTop, h.peak[1] - bodyTop)) / 20)});
+            // A kick under a snare: its low end at a kick's full strength, not the snare's own low spill.
+            if (h.rise[0] >= 6 && h.peak[0] >= lowTop - (noisy ? 6 : 12))
+                hits[0].push_back({h.t, std::pow(10.0, (h.peak[0] - lowTop) / 20)});
+        }
+        {
+            // Hats: their band's own hits, as before.
+            const auto& fl = flux[2];
+            const double th = thr[2];
             double last = -1e12;
             for (size_t fi = 1; fi + 1 < fl.size(); ++fi) {
-                if (fl[fi] < th || fl[fi] < fl[fi - 1] || fl[fi] < fl[fi + 1] || spread[size_t(b2 == 1 ? 3 : b2)][fi] < (b2 == 2 ? 0.35 : 0.25)) continue;
-                if (b2 == 1) {
-                    bool crack = false;
-                    for (size_t g = fi > 2 ? fi - 2 : 0; g <= fi + 2 && g < flux[1].size(); ++g) crack = crack || spread[1][g] > 0.25;
-                    if (!crack || flux[0][fi] > 2 * fl[fi]) continue;  // no crack, or a kick's low end spilling up
-                }
-                const double t = double(fi * HM) + 0.85 * M;  // a hit shows once it's well into the window
-                if (t - last < (b2 == 0 ? 1.2 : 0.6) * sixteenth) continue;
-                hits[size_t(b2)].push_back({last = t, fl[fi]});
+                if (fl[fi] < th || fl[fi] < fl[fi - 1] || fl[fi] < fl[fi + 1] || spread[2][fi] < 0.35) continue;
+                const double t = double(fi * HM) + 0.85 * M;
+                if (t - last < 0.6 * sixteenth) continue;
+                hits[2].push_back({last = t, fl[fi]});
             }
+        }
+        // The beats as a steady grid for placing hits: each one where a straight line through it and its four
+        // neighbours each side puts it (a tracked beat leans toward swung or pushed hits near it).
+        std::vector<double> sb(grid.beats.size());
+        for (size_t q = 0; q < grid.beats.size(); ++q) {
+            const size_t lo = q >= 4 ? q - 4 : 0, hi = std::min(grid.beats.size() - 1, q + 4);
+            double mx = 0, my = 0, sxx = 0, sxy = 0;
+            const double n = double(hi - lo + 1);
+            for (size_t j = lo; j <= hi; ++j) mx += double(j) / n, my += double(grid.beats[j]) / n;
+            for (size_t j = lo; j <= hi; ++j) sxx += (double(j) - mx) * (double(j) - mx), sxy += (double(j) - mx) * (double(grid.beats[j]) - my);
+            sb[q] = sxx > 0 ? my + sxy / sxx * (double(q) - mx) : double(grid.beats[q]);
+        }
+        // The beat found can sit an 8th off (on the "and"s, with syncopated or swung drums). Snares fall on the
+        // beats (the backbeat): when they fall mostly on the "and"s, the hits move half a beat.
+        {
+            int on = 0, off = 0;
+            for (int b2 = 1; b2 < 2; ++b2)
+                for (auto [t, st] : hits[size_t(b2)]) {
+                    auto it = std::upper_bound(sb.begin(), sb.end(), t);
+                    if (it == sb.begin() || it == sb.end()) continue;
+                    const double a = double(*(it - 1)), frac = (t - a) / (double(*it) - a);
+                    if (frac < 0.15 || frac > 0.85) ++on;
+                    else if (frac > 0.35 && frac < 0.65) ++off;
+                }
+            if (off >= 4 && off > 2 * on)
+                for (auto& hs : hits)
+                    for (auto& [t, st] : hs) {
+                        auto it = std::upper_bound(sb.begin(), sb.end(), t);
+                        if (it == sb.begin() || it == sb.end()) continue;
+                        t -= (double(*it) - double(*(it - 1))) / 2;
+                    }
         }
         for (size_t bi = 0; bi < bars.size(); ++bi) {
             const size_t q0 = grid.downbeat + bi * 4;
-            if (q0 + 4 > grid.beats.size()) break;
-            const double barEnd = q0 + 4 < grid.beats.size() ? double(grid.beats[q0 + 4]) : double(bars[bi].end);
+            if (q0 + 4 > sb.size()) break;
+            const double barEnd = q0 + 4 < sb.size() ? double(sb[q0 + 4]) : double(bars[bi].end);
             std::array<std::string, 3> row{std::string(16, '.'), std::string(16, '.'), std::string(16, '.')};
             for (int b2 = 0; b2 < 3; ++b2) {
                 // Only the bar's strong hits of each kind: at least half the strongest (ghost notes and bleed left out).
                 double strongest = 0;
-                for (auto [t, st] : hits[size_t(b2)]) if (t >= double(grid.beats[q0]) - sixteenth / 2 && t < barEnd - sixteenth / 2) strongest = std::max(strongest, st);
+                for (auto [t, st] : hits[size_t(b2)]) if (t >= double(sb[q0]) - sixteenth / 2 && t < barEnd - sixteenth / 2) strongest = std::max(strongest, st);
                 for (auto [t, st] : hits[size_t(b2)]) {
-                    if (t < double(grid.beats[q0]) - sixteenth / 2 || t >= barEnd - sixteenth / 2 || st < 0.5 * strongest) continue;
+                    if (t < double(sb[q0]) - sixteenth / 2 || t >= barEnd - sixteenth / 2 || st < 0.5 * strongest) continue;
                     size_t q = q0;
-                    while (q + 1 < q0 + 4 && q + 1 < grid.beats.size() && t >= grid.beats[q + 1] - sixteenth / 2) ++q;
-                    const double len = (q + 1 < grid.beats.size() ? double(grid.beats[q + 1]) : double(grid.beats[q]) + 4 * sixteenth) - grid.beats[q];
-                    const double frac = (t - grid.beats[q]) / len;
+                    while (q + 1 < q0 + 4 && q + 1 < sb.size() && t >= sb[q + 1] - sixteenth / 2) ++q;
+                    const double len = (q + 1 < sb.size() ? double(sb[q + 1]) : double(sb[q]) + 4 * sixteenth) - sb[q];
+                    const double frac = (t - sb[q]) / len;
                     const int slot = int(q - q0) * 4 + int(std::lround(std::max(0.0, frac) * 4));
                     if (slot >= 0 && slot < 16) row[size_t(b2)][size_t(slot)] = sym[b2];
                     if (b2 == 2 && frac > 0.35 && frac < 0.8) swingPos.push_back(frac);

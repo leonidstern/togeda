@@ -1,0 +1,86 @@
+// Groove bench (Leo 2026-11-28, "do 6": snares in togeda music): synthetic songs with a known drum
+// pattern (four on the floor, backbeat, hip-hop, drum and bass; four snare sounds: bright, crisp, dark,
+// clap; two kicks; 8th swing on some), bass and chords over them. Scores togeda-render music's kick,
+// snare and hats rows per 16th (F1) and the swing it hears; fails under the floors below.
+//   node web/scripts/groove-bench.mjs      (SHOW=<case> prints one case's rows)
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
+const BIN = ["build-bridge", "build", "build/Release"].map((d) => join(ROOT, d, process.platform === "win32" ? "togeda-render.exe" : "togeda-render")).find((p) => existsSync(p));
+if (!BIN) { console.log("skip: no togeda-render (cmake --build build-bridge --target togeda-render)"); process.exit(0); }
+const DIR = mkdtempSync(join(tmpdir(), "groove-bench-"));
+// 2026-11-28 after the fix: kick 0.76, snare 0.83, hats 0.76 (before: 0.48, 0.38, 0.78).
+const FLOOR = { K: 0.7, S: 0.78, H: 0.7 };
+const R = 48000;
+let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
+function kick(o, at, kind) { const n = R * 0.4; for (let i = 0; i < n; i++) { const t = i / R, f = kind ? 45 + 120 * Math.exp(-t * 40) : 50 + 90 * Math.exp(-t * 25); o[at + i] += Math.sin(2 * Math.PI * f * t * (1 + 0)) * Math.exp(-t * (kind ? 9 : 6)) * 0.9 + (i < 200 ? rnd() * 0.3 * (1 - i / 200) : 0); } }
+// bandpass-ish noise: one-pole highpass then lowpass
+function snare(o, at, kind) {
+  const n = R * 0.3; let lp = 0, hp = 0, prev = 0;
+  const [body, bodyAmp, noiseAmp, decay, lpC] = [[190, 0.5, 0.5, 18, 0.5], [230, 0.25, 0.7, 25, 0.7], [160, 0.7, 0.3, 14, 0.35], [0, 0, 0.8, 30, 0.6]][kind];
+  for (let i = 0; i < n; i++) {
+    const t = i / R, x = rnd(); hp = 0.97 * (hp + x - prev); prev = x; lp += lpC * (hp - lp);
+    const clap = kind === 3 ? (t < 0.03 ? (Math.floor(t / 0.01) % 2 ? 0.4 : 1) : 1) : 1;
+    o[at + i] += (body ? Math.sin(2 * Math.PI * body * t) * bodyAmp * Math.exp(-t * 30) : 0) + lp * noiseAmp * Math.exp(-t * decay) * clap;
+  }
+}
+function hat(o, at, open) { const n = R * (open ? 0.25 : 0.06); let prev = 0, hp = 0; for (let i = 0; i < n; i++) { const t = i / R, x = rnd(); hp = 0.6 * (hp + x - prev); prev = x; o[at + i] += hp * 0.25 * Math.exp(-t * (open ? 12 : 70)); } }
+function tones(o, bpm, bars, root) {
+  const bar = (60 / bpm) * 4 * R, chords = [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]];
+  for (let b = 0; b < bars; b++) { const c = chords[b % 4], s = Math.round(b * bar);
+    for (let i = 0; i < bar; i++) { const t = i / R; let v = 0; for (const k of c) v += Math.sin(2 * Math.PI * root * 2 * 2 ** (k / 12) * t) * 0.05;
+      const bt = (i % (bar / 4)) / R; v += Math.sin(2 * Math.PI * root / 2 * 2 ** (c[0] / 12) * t) * 0.25 * Math.exp(-bt * 3); o[s + i] += v; } }
+}
+const pats = [
+  { name: "four", k: "K...K...K...K...", s: "....S.......S...", h: "H.H.H.H.H.H.H.H." },
+  { name: "backbeat", k: "K......K..K.....", s: "....S.......S...", h: "H.H.H.H.H.H.H.H." },
+  { name: "hiphop", k: "K.....K...K.....", s: "....S.......S..S", h: "HHHHHHHHHHHHHHHH" },
+  { name: "dnb", k: "K.........K.....", s: "....S.......S...", h: "H.H.H.H.H.H.H.H." },
+];
+const cases = [];
+let ci = 0;
+for (const p of pats) for (const sn of [0, 1, 2, 3]) {
+  const bpm = [96, 124, 140, 174][ci % 4] * (p.name === "dnb" ? 1 : 1), swing = ci % 3 === 0 ? 0.62 : 0.5, bars = 8, kk = ci % 2;
+  if (p.name === "dnb" && bpm < 160) { ci++; continue; }
+  const beat = (60 / bpm) * R, len = Math.round(bars * 4 * beat + R), o = new Float32Array(len + R);
+  tones(o, bpm, bars, 110 * 2 ** ((ci % 5) / 12));
+  for (let b = 0; b < bars; b++) for (let s = 0; s < 16; s++) {
+    const off = s % 4 === 2 ? (swing - 0.5) * beat : 0;  // 8th swing
+    const at = Math.round(b * 4 * beat + s * beat / 4 + off);
+    if (p.k[s] === "K") kick(o, at, kk);
+    if (p.s[s] === "S") snare(o, at, sn);
+    if (p.h[s] === "H") hat(o, at, s === 14 && b % 2 === 1);
+  }
+  const f = join(DIR, `c${ci}.wav`), b = Buffer.alloc(44 + len * 4);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + len * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(R, 24); b.writeUInt32LE(R * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(len * 4, 40);
+  let pk = 0; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(o[i]));
+  for (let i = 0; i < len; i++) { const v = Math.round((o[i] / pk) * 0.8 * 32767); b.writeInt16LE(v, 44 + i * 4); b.writeInt16LE(v, 46 + i * 4); }
+  writeFileSync(f, b);
+  cases.push({ f, p, sn, bpm, swing, kk });
+  ci++;
+}
+const tot = { K: [0, 0, 0], S: [0, 0, 0], H: [0, 0, 0] }; let swingErr = [];
+for (const c of cases) {
+  const r = JSON.parse(execFileSync(BIN, ["music", c.f], { encoding: "utf8" }));
+  
+  const rows = (r.groove ?? []).slice(1, -1); // whole bars inside the song
+  const line = [];
+  for (const [key, want] of [["kick", c.p.k], ["snare", c.p.s], ["hats", c.p.h]]) {
+    let tp = 0, fp = 0, fn = 0;
+    for (const row of rows) { const got = row[key] ?? ""; for (let i = 0; i < 16; i++) { const a = got[i] && got[i] !== ".", w = want[i] !== "."; if (a && w) tp++; else if (a) fp++; else if (w) fn++; } }
+    const t = tot[key[0].toUpperCase()]; t[0] += tp; t[1] += fp; t[2] += fn;
+    line.push(`${key} ${tp}/${fp}/${fn}`);
+    if (process.env.SHOW && c.f.endsWith(`c${process.env.SHOW}.wav`)) console.log(key, want, rows.map((r) => r[key]).join(" "));
+  }
+  if (c.swing > 0.5) swingErr.push(`${r.swingPercent ?? "null"}(62)`);
+  console.log(`${c.p.name.padEnd(8)} snare${c.sn} ${c.bpm} bpm${c.swing > 0.5 ? " swing" : ""} bpm→${r.bpm ?? r.tempo} rows ${rows.length}: ${line.join("  ")}`);
+}
+const f1 = ([tp, fp, fn]) => (2 * tp / (2 * tp + fp + fn) || 0).toFixed(2);
+console.log(`F1 kick ${f1(tot.K)} snare ${f1(tot.S)} hats ${f1(tot.H)}  swing ${swingErr.join(" ")}`);
+rmSync(DIR, { recursive: true, force: true });
+const low = Object.entries(FLOOR).filter(([k, v]) => Number(f1(tot[k])) < v);
+console.log(low.length ? `FAIL under the floor: ${low.map(([k, v]) => `${k} ${f1(tot[k])} < ${v}`).join(", ")}` : "all passed");
+process.exit(low.length ? 1 : 0);

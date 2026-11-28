@@ -109,7 +109,8 @@ the Togeda app print them instead (slower).
 
 1. `togeda music ref.wav` and `togeda compare <p> ref.wav` to read it; `togeda brief <p> "…"` the plan.
 2. `togeda music ref.wav --build <p>`: a starting skeleton. Chords and sections are
-   reliable; the drum groove, bass and top line are rough guesses: edit them.
+   reliable; the drum groove is right on clear beats (kick, snare, hats; check
+   the tempo it found first); bass and top line are rough guesses: edit them.
 3. `togeda sounds … --import <p>` for loops and one-shots that fit (tempo, key).
 4. Edit, `level`, bounce, `compare --before` / `compare <p> ref.wav`, repeat.
 
