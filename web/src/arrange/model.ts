@@ -18,6 +18,7 @@
 
 import { LoroDoc, LoroMap, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
+import { CC_POINTS_MAX, isCcLane, readCcPts, type CcLanes, type CcPt } from "./ccLanes";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 import { nearestRate, nominal, RATES, type Rate } from "./timecode";
@@ -332,6 +333,8 @@ export type Clip = {
   alts?: Alt[];
   /** Clip Aliases (pick 69, Bitwig 6's): clips with the same id play the same notes; an edit to one is an edit to all. */
   alias?: string;
+  /** Controller lanes (pick 2, ccLanes.ts): pitch bend, pressure and CCs by lane id, points in source ticks. */
+  cc?: CcLanes;
 };
 export type Alt = { id: string; label: string; by: string; s: number; e: number; notes: [number, number, number, number][] };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
@@ -1178,9 +1181,9 @@ export class Model {
     for (const c of out) if (c.alias && c.notes) { lead ??= new Map(); const l = lead.get(c.alias); if (!l || c.id < l.id) lead.set(c.alias, c); }
     if (lead) for (let i = 0; i < out.length; i++) {
       const c = out[i], l = c.alias && c.notes ? lead.get(c.alias) : undefined;
-      if (!l || l === c || (c.notes === l.notes && c.ml === l.ml)) continue;
+      if (!l || l === c || (c.notes === l.notes && c.ml === l.ml && c.cc === l.cc)) continue;
       const kept = this.aliasView.get(c);
-      out[i] = kept && kept.of === l ? kept.view : (() => { const view = { ...c, notes: l.notes, ml: l.ml }; if (!l.ml) delete view.ml; this.aliasView.set(c, { of: l, view }); return view; })();
+      out[i] = kept && kept.of === l ? kept.view : (() => { const view = { ...c, notes: l.notes, ml: l.ml, cc: l.cc }; if (!l.ml) delete view.ml; if (!l.cc) delete view.cc; this.aliasView.set(c, { of: l, view }); return view; })();
     }
     return out;
   }
@@ -1219,9 +1222,15 @@ export class Model {
       ...(c.get("midi") === true ? this.readNotes(c) : {}),
     };
   }
-  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alts" | "alias"> {
+  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alts" | "alias" | "cc"> {
     const notes: Note[] = [];
+    let cc: CcLanes | null = null;
     for (const k of c.keys()) {
+      if (k.startsWith("cc:")) {
+        const pts = isCcLane(k.slice(3)) ? readCcPts(c.get(k)) : null;
+        if (pts) (cc ??= {})[k.slice(3)] = pts;
+        continue;
+      }
       if (!k.startsWith("n:")) continue;
       const n = readNote(k.slice(2), c.get(k));
       if (n) notes.push(n);
@@ -1230,7 +1239,7 @@ export class Model {
     const ml = c.get("ml");
     const loop = Array.isArray(ml) && ml.length === 2 && ml.every(Number.isFinite) && ml[0] >= 0 && ml[1] > 0 ? { ml: [ml[0], ml[1]] as [number, number] } : {};
     const alts = Array.isArray(c.get("alts")) ? (c.get("alts") as Alt[]).filter((x) => x && typeof x.id === "string" && Array.isArray(x.notes) && x.e > x.s) : [];
-    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}), ...(alts.length ? { alts } : {}), ...(typeof c.get("alias") === "string" ? { alias: c.get("alias") as string } : {}) };
+    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}), ...(alts.length ? { alts } : {}), ...(typeof c.get("alias") === "string" ? { alias: c.get("alias") as string } : {}), ...(cc ? { cc } : {}) };
   }
 
   // ---------- Time shifts (Delete Time, Insert Silence) ----------
@@ -2892,6 +2901,24 @@ export class Model {
     }
     if (commit) this.doc.commit();
   }
+  /**
+   * A controller lane's points on a MIDI clip (pick 2, ccLanes.ts), or null to remove the lane; every alias of
+   * the clip too, as the notes. Points in source ticks, values 0..1. No commit when commit is false.
+   */
+  setClipCC(clipId: string, lane: string, pts: CcPt[] | null, commit = true) {
+    if (!isCcLane(lane)) return;
+    const lead = this.clipById(clipId)?.alias ? this.aliasLead(clipId) : clipId;
+    const c = this.clipById(lead), m = this.clip(lead);
+    if (!c?.notes || !m || !this.free([lead]).length || !this.track(c.span.t)?.midi) return;
+    const clean = pts ? readCcPts(pts.slice(0, CC_POINTS_MAX)) : null;
+    for (const id of [lead, ...this.aliasesOf(lead)]) {
+      const x = this.clip(id);
+      if (!x) continue;
+      if (clean) x.set(`cc:${lane}`, clean);
+      else if (x.get(`cc:${lane}`) !== undefined) x.delete(`cc:${lane}`);
+    }
+    if (commit) this.doc.commit();
+  }
   /** Where a MIDI clip's source tick sits on the timeline (ticks), and back. */
   midiTickOnTimeline(c: Clip, srcTick: number): number { return c.span.s + srcTick - c.span.o / this.midiFramesPerTick(); }
   midiSourceTick(c: Clip, tick: number): number { return tick - c.span.s + c.span.o / this.midiFramesPerTick(); }
@@ -2919,6 +2946,7 @@ export class Model {
       if (src.nl) m.set("nl", true);
       if (src.alts?.length) m.set("alts", src.alts);
       if (src.alias) m.set("alias", src.alias); // a copy or a piece of an alias stays linked
+      for (const [lane, pts] of Object.entries(src.cc ?? {})) m.set(`cc:${lane}`, pts);
     }
   }
 

@@ -605,7 +605,12 @@ EMSCRIPTEN_KEEPALIVE void daw_export_input(int track, double pos, int frames, fl
 EMSCRIPTEN_KEEPALIVE int daw_export_events(int track, double pos, int frames, daw::NoteEvent* out, int max) {
     if (!gExportSrc || frames <= 0 || track < 0) return 0;
     if (!gPrintView) gPrintView = std::make_unique<daw::Snapshot>(daw::exportView(*gExportSrc, -1, daw::StemMode::AsHeard, 1.0f));
-    return daw::noteEvents(*gPrintView, track, int64_t(pos), frames, out, max);
+    // Its controllers are chased where a print starts or jumps.
+    static std::vector<int64_t> next;
+    if (next.size() < std::size_t(track) + 1) next.resize(std::size_t(track) + 1, -1);
+    const bool chase = next[std::size_t(track)] != int64_t(pos);
+    next[std::size_t(track)] = int64_t(pos) + frames;
+    return daw::noteEvents(*gPrintView, track, int64_t(pos), frames, out, max, chase);
 }
 EMSCRIPTEN_KEEPALIVE void daw_export_end() {
     gPrints = {};

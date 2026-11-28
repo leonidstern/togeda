@@ -40,11 +40,13 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
     if (track < 0) {
         v.clips = s.clips;
         v.notes = s.notes;
+        v.ctrls = s.ctrls;
     } else if (s.tracks[std::size_t(track)].ret >= 0) {
         // A return's stem: every send into it (shared mutes kept), through it,
         // alone. Soloing it does exactly that (see daw/player.h).
         v.clips = s.clips;
         v.notes = s.notes;
+        v.ctrls = s.ctrls;
         TrackPlay& r = v.tracks[std::size_t(track)];
         r.mute = false;
         r.solo = true;
@@ -69,6 +71,8 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
             if (c.track >= 0 && std::size_t(c.track) < in.size() && in[std::size_t(c.track)]) v.clips.push_back(c);
         for (const NotePlay& n : s.notes)
             if (n.track >= 0 && std::size_t(n.track) < in.size() && in[std::size_t(n.track)]) v.notes.push_back(n);
+        for (const CtrlPlay& c : s.ctrls)
+            if (c.track >= 0 && std::size_t(c.track) < in.size() && in[std::size_t(c.track)]) v.ctrls.push_back(c);
         for (std::size_t i = 0; i < v.tracks.size(); ++i) {
             TrackPlay& t = v.tracks[i];
             if (int(i) == track) {

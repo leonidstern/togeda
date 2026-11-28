@@ -75,7 +75,8 @@ export type LocalState = {
   /** The piano roll (Live ideas, Leo 2026-11-28): fold to the notes' rows or the scale's, Draw mode (B), the lane under the grid, the selected notes. */
   rollFold: "off" | "notes" | "scale";
   rollDraw: boolean;
-  rollLane: "vel" | "chance";
+  /** The roll's bottom lane: velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts). */
+  rollLane: "vel" | "chance" | `cc:${string}`;
   noteSel: { clip: string; ids: string[] };
   /** Multi-clip editing (Leo 2026-11-28, pick 14, Live's): the selected MIDI clip the piano roll edits; the others show. */
   rollFocus: string | null;

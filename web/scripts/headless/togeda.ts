@@ -23,7 +23,7 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
@@ -2666,6 +2666,21 @@ export const OPS: Record<string, Op> = {
       if (!a.flags.add && !a.flags.file && !a.flags.remove && !a.flags.clear) { o.readOnly = true; return readNotes(o.model, c.id); }
       const ids = setNotes(o.model, c.id, { add: notesArg(a, "add"), remove: a.flags.remove ? String(a.flags.remove).split(",") : [], clear: !!a.flags.clear }, { by: by(a) });
       return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
+    },
+  },
+  cc: {
+    usage: "cc <project> <#clip> [<lane> --points json | <lane> --clear]", write: true,
+    help: "a MIDI clip's controller lanes (pitch bend, mod wheel, sustain, CC 0-119, pressure): read (no lane), or a lane's points [[beat, value], …] (pitch bend −1..1, the rest 0..127), straight lines between; the track's instrument plays them",
+    run: (o, a) => {
+      const c = clip(o, a.pos[0].replace(/^#/, ""));
+      if (!a.pos[1]) { o.readOnly = true; return readCc(o.model, c.id); }
+      const lane = a.pos.slice(1).join(" ");
+      if (a.flags.clear) { setCc(o.model, c.id, lane, null, { by: by(a) }); return `${c.name}: ${lane} cleared`; }
+      if (a.flags.points === undefined) throw new Error("cc: --points [[beat, value], …] or --clear");
+      const pts = JSON.parse(String(a.flags.points));
+      if (!Array.isArray(pts) || !pts.every((p) => Array.isArray(p) && p.length === 2)) throw new Error("--points: [[beat, value], …]");
+      const n = setCc(o.model, c.id, lane, pts, { by: by(a) });
+      return `${c.name}: ${lane}, ${n} points`;
     },
   },
   scale: {

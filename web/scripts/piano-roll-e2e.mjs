@@ -339,8 +339,9 @@ if (seen) {
   let dn = await nnotes();
   ok("a drag in Draw mode draws a note per 16th on one row", dn.length === 4 && new Set(dn.map((n) => n.p)).size === 1 && dn.every((n) => n.d === PPQ / 4), JSON.stringify(dn.map((n) => [n.p, n.t - o0])));
   await page.keyboard.press("b");
-  // Chance lane: click its name, then drag the first stem down.
+  // Chance lane: pick it from the lane's name, then drag the first stem down.
   await page.mouse.click(rr.b.x + 10, rr.vel());
+  await page.click('[data-menu="lane-chance"]');
   await sleep(100);
   const first = dn.sort((a, b) => a.t - b.t)[0];
   await page.mouse.move(rr.x(first.t) + 1, rr.vel() - 10);
@@ -350,7 +351,38 @@ if (seen) {
   await sleep(200);
   dn = await nnotes();
   ok("the Chance lane sets a note's chance", (dn.find((n) => n.id === first.id)?.c ?? 1) < 1, JSON.stringify(dn.find((n) => n.id === first.id)));
+  // Controller lanes (pick 2): Pitch Bend from the lane's menu; a drag draws a line, a point drags, Clear clears.
   await page.mouse.click(rr.b.x + 10, rr.vel());
+  await page.click('[data-menu="lane-cc-pb"]');
+  await sleep(100);
+  const laneY = (v) => rr.b.y + rr.b.height - 4 - 42 * v;
+  const t0 = Math.min(...dn.map((n) => n.t)), t1 = t0 + PPQ;
+  await page.mouse.move(rr.x(t0), laneY(0.5));
+  await page.mouse.down();
+  await page.mouse.move(rr.x(t1), laneY(1), { steps: 12 });
+  await page.mouse.up();
+  await sleep(200);
+  const pb = () => page.evaluate((id) => __arrange.model.clipById(id).cc?.pb ?? null, nc);
+  let line = await pb();
+  ok("a drag in the Pitch Bend lane draws a line, thinned to a few points", !!line && line.length >= 2 && line.length <= 4 && line[0][1] < 0.6 && line[line.length - 1][1] > 0.9, JSON.stringify(line));
+  if (SHOTS) await page.locator("#piano-roll").screenshot({ path: join(SHOTS, "roll-pitch-bend.png") });
+  const last = line[line.length - 1];
+  await page.mouse.move(rr.x(last[0]), laneY(last[1]));
+  await page.mouse.down();
+  await page.mouse.move(rr.x(last[0]), laneY(0.25), { steps: 4 });
+  await page.mouse.up();
+  await sleep(200);
+  line = await pb();
+  ok("dragging a point moves it", Math.abs(line[line.length - 1][1] - 0.25) < 0.05, JSON.stringify(line));
+  await page.mouse.click(rr.x(t0) + 30, laneY(0.5), { button: "right" });
+  await page.click('[data-menu="cc-clear"]');
+  await sleep(200);
+  ok("Clear Pitch Bend takes the lane out", (await pb()) === null);
+  await page.keyboard.press(`${mod}+z`);
+  await sleep(200);
+  ok("…and Undo brings it back", ((await pb())?.length ?? 0) >= 2);
+  await page.mouse.click(rr.b.x + 10, rr.vel());
+  await page.click('[data-menu="lane-vel"]');
   // Quantize: an off-grid note, selected, then Apply.
   await page.evaluate(({ id, o0 }) => { const m = __arrange.model; const [nid] = m.editNotes(id, { put: [{ p: 60, t: o0 + 1000, d: 200, v: 90 }] }); __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, o0 });
   await sleep(300);

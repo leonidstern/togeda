@@ -816,10 +816,20 @@ over the ruler, to edit that one instead.
 In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **X** zooms back.
 
-**Chance and velocity range.** Click **Vel** under the keys to switch the lane
-to **Chance**, then drag a note's stem down so it plays only some of the
+**Chance and velocity range.** Click **Vel** under the keys and pick
+**Chance**, then drag a note's stem down so it plays only some of the
 time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
 plays up to that much softer, at random. Each play rolls again.
+
+**Bend it, sweep it, hold it.** The lane under the keys also draws pitch
+bend, the mod wheel and any controller. Click **Vel** and pick **Pitch
+Bend**, **Mod Wheel**, **Expression**, **Sustain**, **Volume**, **Pan**,
+**Brightness**, **Breath** or **Pressure**. Drag across the lane to draw a
+line; drag a point to move it, double-click a point to delete it, and
+right-click the lane to clear it. The clip's instrument plays the lanes
+live and in every export; start anywhere and it gets each lane's value
+there first, as Pro Tools and Logic chase controllers. A track without an
+instrument ignores them.
 
 **Notes that change as the loop plays.** Select notes and open **Notes** in
 the clip's panel. **Repeats** plays each note 2 to 16 times inside its own

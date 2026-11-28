@@ -3,6 +3,7 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
+import { ccEvents } from "./ccLanes";
 import { roll } from "./midiTools";
 import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
@@ -683,6 +684,8 @@ export class Engine {
         // With an instrument first on the track, its chain plays the note (note on/off); else the test tone.
         if (f1 > f0) sw.note(ti, f0, f1 - f0, 440 * Math.pow(2, (n.p - 69) / 12) / rate, 0.3 * (v / 127), n.p, v, inst);
       }
+      // Controller lanes (pick 2, ccLanes.ts): only an instrument hears them, at most one change a lane every 2 ms.
+      if (inst && c.cc) for (const x of ccEvents(c, a, b, (0.002 * rate) / fpt)) sw.ctrl(ti, model.ticksToFrames(c.span.s + x.t - o), x.st, x.d1, x.d2);
     };
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported

@@ -103,7 +103,7 @@ const stats = await page.evaluate(() => __arrange.bridge.linkStats?.[0] ?? null)
 ok("…without dropouts", !stats || stats.dropouts === 0, JSON.stringify(stats));
 
 // A printed export of the track's stem: the square wave at C4 on beat 1 and A4 on beat 3, silence on beats 2 and 4.
-const stem = await page.evaluate(async (id) => {
+const printStem = (id) => page.evaluate(async (id) => {
   const { files } = await __arrange.exportRender({ kind: "stems", mode: "heard", format: "float32", range: "song", plugins: "printed",
     tracks: [id], notes: "", gainDb: new Map() });
   const f = files.find((x) => x.key === id);
@@ -120,10 +120,27 @@ const stem = await page.evaluate(async (id) => {
     return { peak: +peak.toFixed(3), hz: Math.round(zc / 2 / ((b - a) / rate)) };
   };
   return { b1: look(0.1 * beat, 0.9 * beat), b2: look(1.1 * beat, 1.9 * beat), b3: look(2.1 * beat, 2.9 * beat), b4: look(3.1 * beat, 3.9 * beat) };
-}, ids.keys);
+}, id);
+const stem = await printStem(ids.keys);
 ok("the export has C4 on beat 1 (262 Hz)", stem.b1.peak > 0.1 && Math.abs(stem.b1.hz - 262) < 6, JSON.stringify(stem.b1));
 ok("…A4 on beat 3 (440 Hz)", stem.b3.peak > 0.1 && Math.abs(stem.b3.hz - 440) < 8, JSON.stringify(stem.b3));
 ok("…and silence on beats 2 and 4 (no test tone)", stem.b2.peak < 1e-4 && stem.b4.peak < 1e-4, `${JSON.stringify(stem.b2)} ${JSON.stringify(stem.b4)}`);
+
+// Controller lanes (pick 2): Volume (CC7) at half the whole clip, pitch bend up a whole step (Test Synth: ±2
+// semitones) from beat 3. The export: half as loud, and A4 bent to B4.
+await page.evaluate((id) => {
+  const m = __arrange.model, c = m.clips().find((x) => x.span.t === id && x.notes), Q = 960, o = c.span.o / m.midiFramesPerTick();
+  m.setClipCC(c.id, "7", [[o, 64 / 127]]);
+  m.setClipCC(c.id, "pb", [[o, 0.5], [o + 2 * Q - 1, 0.5], [o + 2 * Q, 1]]);
+}, ids.keys);
+const bent = await printStem(ids.keys);
+ok("Volume at half: the instrument plays half as loud", Math.abs(bent.b1.peak - 0.126) < 0.01 && Math.abs(bent.b1.hz - 262) < 6, JSON.stringify(bent.b1));
+ok("pitch bend up a whole step: A4 plays as B4 (494 Hz)", Math.abs(bent.b3.hz - 494) < 9, JSON.stringify(bent.b3));
+// Playing from beat 4 (a jump): the lanes are chased, so the instrument starts bent and at half volume.
+await page.evaluate(() => { __arrange.act.locate(960 * 2 + 480); __arrange.act.play(); });
+const chased = await peak(500);
+await page.evaluate(() => __arrange.act.stop());
+ok("…and played from a jump, the lanes are chased (half volume)", chased > 0.25 * playing && chased < 0.7 * playing, `peak ${chased.toFixed(3)} of ${playing.toFixed(3)}`);
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

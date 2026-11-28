@@ -115,6 +115,31 @@ int main() {
     std::vector<float> sine(48000);
     for (std::size_t i = 0; i < sine.size(); ++i) sine[i] = std::sin(0.0571f * float(i));
 
+    {  // Controller lanes (pick 2): a track's controller changes come with its notes, offs, then controllers, then
+       // ons at one frame; a jump chases each controller's value (its last change before, else its first).
+        auto s = oneTrack(sine);
+        s.notes.push_back({.track = 0, .start = 100, .length = 50, .inc = 0.01, .gain = 0.1f, .pitch = 60, .velocity = 90, .out = true});
+        s.ctrls.push_back({0, 100, 0xE0, 0, 64});  // pitch bend to the middle, at the note's start
+        s.ctrls.push_back({0, 120, 0xB0, 1, 30});  // mod wheel
+        s.ctrls.push_back({0, 400, 0xB0, 1, 90});
+        s.ctrls.push_back({0, 500, 0xB0, 7, 100});
+        s.prepare();
+        daw::NoteEvent ev[16];
+        int n = daw::noteEvents(s, 0, 0, 200, ev, 16);
+        check(n == 4 && ev[0].frame == 100 && ev[0].status == 0xE0 && ev[1].status == 0x90 && ev[2].frame == 120 && ev[2].data2 == 30 &&
+                  ev[3].status == 0x80 && ev[3].frame == 150, "controllers come with the notes, a bend ahead of its note on");
+        n = daw::noteEvents(s, 0, 450, 10, ev, 16, true);
+        bool bend = false, mod = false, vol = false;
+        for (int i = 0; i < n; ++i) {
+            bend |= ev[i].status == 0xE0 && ev[i].data2 == 64 && ev[i].frame == 0;
+            mod |= ev[i].status == 0xB0 && ev[i].data1 == 1 && ev[i].data2 == 90;
+            vol |= ev[i].status == 0xB0 && ev[i].data1 == 7 && ev[i].data2 == 100;
+        }
+        check(n == 3 && bend && mod && vol, "a jump chases every controller (the last before, else the first)");
+        check(daw::noteEvents(s, 0, 450, 10, ev, 16) == 0, "without a jump, nothing between changes");
+        check(daw::noteEvents(s, 1, 0, 1000, ev, 16, true) == 0, "another track gets none");
+    }
+
     {  // A clip plays its source from its offset, at its start, with its gain.
         auto s = oneTrack(sine);
         s.clips.push_back({.track = 0, .start = 1000, .length = 2000, .source = 0, .offset = 300, .gain = 0.5f});

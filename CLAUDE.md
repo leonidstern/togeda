@@ -327,6 +327,13 @@ follow, add one line here in the same PR.
   once a plug-in is scanned again (new or updated, or Rescan): no forced
   rescan, which would open every plug-in (iLok windows).
   Test Synth (Test:Bridge:Synth:1) for tests; instruments-e2e.mjs.
+  Controller lanes (Leo 2026-11-28, pick 2): pitch bend, pressure and CC
+  0-119 on MIDI clips (clip key `cc:<lane>` = [source tick, 0..1] points,
+  one key per lane; `arrange/ccLanes.ts`), drawn in the roll's bottom lane
+  (its name opens a lane menu), played only by the track's instrument as
+  controller changes (snapshot op 13 `ctrl`, at most one every 2 ms a lane,
+  chased on any jump: bridge.cpp `evNext`), `togeda cc`. VST3 gets them
+  through IMidiMapping, CLAP as MIDI when its note port takes MIDI.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
