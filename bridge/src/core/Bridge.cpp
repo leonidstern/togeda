@@ -1724,7 +1724,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     agentRuns_[thread] = cancel;
     send(s, {{"t", "agentStarted"}, {"req", req}, {"thread", thread}});
     auto onMain = onMain_;
-    std::weak_ptr<bool> alive = alive_;
+    std::weak_ptr<std::atomic<bool>> alive = alive_;
     const int conn = s.conn->id;
     std::thread([this, onMain, alive, conn, project, thread, dir, script, prompt, resume, out, err, cancel] {
         ProcessOptions po;
