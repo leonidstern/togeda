@@ -320,3 +320,17 @@ kick 0.76). `togeda auto … --shape duck|ramp|sine|triangle|saw|square`
 draws a sidechain pump, a riser or an LFO over bars in one edit. Benches:
 `web/scripts/groove-bench.mjs` (with an electronic arrangement: build, drop,
 break) and `web/scripts/melody-bench.mjs`, both in local-tests.
+
+**Busy tracks** (Leo 2026-11-28, "test on busy tracks"): `BUSY=1` on both
+benches adds a saw pad, a 16th arpeggio in the lead's register, a shaker,
+tom fills, a reverb and a loud master. That broke the tempo (an arpeggio on
+every 16th makes 2/3, 3/4, 4/5 of it as likely), so `music` checks the
+related tempos against the kick and snare onsets (under 150 Hz, 1.5-5 kHz)
+at the beat, two beats and the bar, and lays even beats again when one wins
+by 15%. A snare needs a body (150 Hz-1 kHz) near its top band and a kick
+its low end within 15 dB of it, so a hats loop has neither. On ties of the
+chord rule the bar starts at the audio's first strong sound (a loop's one).
+Real loops (88 Loopcloud exports in ~/Music, their tempo from their length):
+tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
+and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
+right, the drums-out bars found.

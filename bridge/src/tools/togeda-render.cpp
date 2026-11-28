@@ -366,6 +366,73 @@ std::string musicOf(const Decoded& d) {
         grid.beats.insert(grid.beats.begin(), front.begin(), front.end());
         grid.downbeat += uint32_t(front.size());
     }
+    // Tempo check for busy tracks (Leo 2026-11-28, "test on busy tracks"): an arpeggio or shaker on every 16th
+    // makes 2/3, 3/4 or 4/3 of the tempo look as good to the beat finder. The kick and snare decide: their
+    // onsets (flux under 150 Hz, and 1.5-5 kHz at half weight) should repeat at the beat, two beats and the
+    // bar. Each related tempo is scored so, a little toward 120 BPM, and the beats are laid again, evenly,
+    // when another wins clearly.
+    if (grid.beats.size() >= 8 && grid.confidence > 2) {
+        constexpr size_t TN = 2048, TH = 512;
+        std::vector<double> tw(TN), tr(TN), ti(TN), prevL(TN / 2, 0.0), env;
+        for (size_t i = 0; i < TN; ++i) tw[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(TN - 1));
+        for (long long at = 0; at + (long long)TN <= frames; at += TH) {
+            for (size_t i = 0; i < TN; ++i) tr[i] = mono[size_t(at) + i] * tw[i], ti[i] = 0;
+            fft(tr, ti);
+            double fl = 0;
+            for (size_t k = 1; k < TN / 2; ++k) {
+                const double f = double(k) * kRate / double(TN);
+                const bool low = f >= 30 && f < 150, mid = f >= 1500 && f < 5000;
+                if (!low && !mid) continue;
+                const double lg = std::log10(tr[k] * tr[k] + ti[k] * ti[k] + 1e-9), d = lg - prevL[k];
+                if (d > 0) fl += (low ? 1.0 : 0.5) * d;
+                prevL[k] = lg;
+            }
+            env.push_back(fl);
+        }
+        double mean = 0;
+        for (double v : env) mean += v / double(std::max<size_t>(1, env.size()));
+        for (double& v : env) v = std::max(0.0, v - mean);
+        const auto ac = [&](double lag) {
+            const size_t l = size_t(std::lround(lag));
+            if (l == 0 || l >= env.size()) return 0.0;
+            double sum = 0;
+            for (size_t i = 0; i + l < env.size(); ++i) sum += env[i] * env[i + l];
+            return sum / double(env.size() - l);
+        };
+        const double period = (double(grid.beats.back()) - double(grid.beats.front())) / double(grid.beats.size() - 1);
+        const double bpm0 = 60.0 * kRate / period;
+        const auto score = [&](double bpm) {
+            const double T = 60.0 * kRate / bpm / double(TH), prior = std::exp(-0.5 * std::pow(std::log2(bpm / 120.0) / 1.0, 2));
+            return (ac(T) + ac(2 * T) + ac(4 * T)) * (0.5 + prior);
+        };
+        double best = bpm0, bestS = score(bpm0);
+        const double base = bestS;
+        for (double r : {2.0 / 3, 3.0 / 4, 4.0 / 5, 4.0 / 3, 3.0 / 2, 5.0 / 4, 0.5, 2.0}) {
+            const double b = bpm0 * r;
+            if (b < 60 || b > 200) continue;
+            const double sc = score(b);
+            if (std::getenv("TOGEDA_TEMPO_DEBUG")) std::fprintf(stderr, "tempo %.1f: %.3g (found %.1f: %.3g)\n", b, sc, bpm0, base);
+            if (sc > bestS) bestS = sc, best = b;
+        }
+        if (best != bpm0 && bestS > 1.15 * base) {
+            // Even beats at the new tempo, fine-tuned (±3%) with their phase to where the kicks and snares land most.
+            double bestPh = 0, bestSum = -1, T = 60.0 * kRate / best;
+            for (double b = best * 0.97; b <= best * 1.03; b += 0.05) {
+                const double Tb = 60.0 * kRate / b;
+                for (int k = 0; k < 64; ++k) {
+                    const double ph = Tb * k / 64;
+                    double sum = 0;
+                    for (double t = ph; t < double(frames); t += Tb) { const size_t f = size_t(t / double(TH)); if (f < env.size()) sum += env[f] + (f + 1 < env.size() ? env[f + 1] : 0); }
+                    if (sum > bestSum) bestSum = sum, bestPh = ph, T = Tb, best = b;
+                }
+            }
+            grid.beats.clear();
+            // An onset is heard about a frame into its window: the phase found is a frame late.
+            for (double t = std::max(0.0, bestPh - double(TN) / 2 + double(TH)); t < double(frames); t += T) grid.beats.push_back(uint32_t(t));
+            grid.bpm = best;
+            grid.downbeat = 0;
+        }
+    }
     // Chroma frames (16384, hop 4096): harmony 110 Hz to 2 kHz, bass 40 to 220 Hz.
     constexpr size_t N = 16384, H = 4096;  // 2.9 Hz a bin: bass notes a semitone apart stay apart
     std::vector<std::array<double, 12>> chroma, bass;
@@ -425,11 +492,25 @@ std::string musicOf(const Decoded& d) {
     if (beat) {
         std::vector<std::string> per;
         for (size_t i = 0; i + 1 < grid.beats.size(); ++i) { double lv; per.push_back(chordOf(frameOf(grid.beats[i]), frameOf(grid.beats[i + 1]), lv)); }
+        // On a tie (a loop, a drum part: one chord), the bar line where the audio starts: the beat nearest its
+        // first strong sound (a loop's first sample is its one), else findBeats' own.
+        size_t prefer = grid.downbeat % 4;
+        {
+            float pk = 0;
+            for (float v : mono) pk = std::max(pk, std::fabs(v));
+            for (long long i = 0; i < frames; ++i)
+                if (std::fabs(mono[size_t(i)]) > 0.3f * pk) {
+                    size_t near = 0;
+                    for (size_t q = 1; q < grid.beats.size(); ++q) if (std::llabs((long long)grid.beats[q] - i) < std::llabs((long long)grid.beats[near] - i)) near = q;
+                    if (std::llabs((long long)grid.beats[near] - i) < (long long)(0.1 * kRate) && i < (long long)(0.5 * kRate)) prefer = near % 4;
+                    break;
+                }
+        }
         int bestScore = -1;
         for (size_t off = 0; off < 4; ++off) {
             int score = 0;
             for (size_t i = off + 4; i < per.size(); i += 4) score += per[i] != per[i - 1] ? 1 : 0;
-            if (score > bestScore || (score == bestScore && off == grid.downbeat % 4)) bestScore = score, downbeat = off;
+            if (score > bestScore || (score == bestScore && off == prefer)) bestScore = score, downbeat = off;
         }
     }
     grid.downbeat = uint32_t(downbeat);
@@ -574,15 +655,18 @@ std::string musicOf(const Decoded& d) {
         if (std::getenv("TOGEDA_GROOVE_DEBUG"))
             for (auto& h : onsets)
                 std::fprintf(stderr, "%.3f s  rise %.0f %.0f %.0f %.0f  peak %.0f %.0f %.0f %.0f  keep %.0f %.0f %.0f %.0f\n", h.t / kRate, h.rise[0], h.rise[1], h.rise[2], h.rise[3],
-                             h.peak[0] - lowTop, h.peak[1] - bodyTop, h.peak[2] - crackTop, h.peak[3], h.keep[0], h.keep[1], h.keep[2], h.keep[3]);
+                             h.peak[0], h.peak[1], h.peak[2], h.peak[3], h.keep[0], h.keep[1], h.keep[2], h.keep[3]);
         for (auto& h : onsets) {
 
             // A dark snare has little crack: its body (150 Hz-1 kHz) rising and lasting instead, while the low end doesn't lead.
-            const bool noisy = (h.rise[2] >= 6 && h.keep[2] >= -14 && h.peak[2] >= crackTop - 10 && (h.peak[2] >= h.peak[3] - 6 || h.rise[1] >= 9))
-                || (h.rise[1] >= 9 && h.keep[1] >= -12 && h.rise[1] >= h.rise[0] && h.peak[1] >= bodyTop - 10);
+            // A snare has a body; a hat (even an open one, which rings on) has its energy far above it.
+            const bool bodied = h.peak[1] >= h.peak[3] - 10;
+            const bool noisy = bodied && ((h.rise[2] >= 6 && h.keep[2] >= -14 && h.peak[2] >= crackTop - 10 && (h.peak[2] >= h.peak[3] - 6 || h.rise[1] >= 9))
+                || (h.rise[1] >= 9 && h.keep[1] >= -12 && h.rise[1] >= h.rise[0] && h.peak[1] >= bodyTop - 10));
             if (noisy) hits[1].push_back({h.t, std::pow(10.0, (std::max(h.peak[2] - crackTop, h.peak[1] - bodyTop)) / 20)});
             // A kick under a snare: its low end at a kick's full strength, not the snare's own low spill.
-            if (h.rise[0] >= 6 && h.peak[0] >= lowTop - (noisy ? 6 : 12))
+            // ...and a kick's low end isn't far under its top (a hats loop's "lows" are 40 dB down).
+            if (h.rise[0] >= 6 && h.peak[0] >= lowTop - (noisy ? 6 : 12) && h.peak[0] >= h.peak[3] - 15)
                 hits[0].push_back({h.t, std::pow(10.0, (h.peak[0] - lowTop) / 20)});
         }
         {

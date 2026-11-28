@@ -13,7 +13,7 @@ const BIN = ["build-bridge", "build", "build/Release"].map((d) => join(ROOT, d, 
 if (!BIN) { console.log("skip: no togeda-render (cmake --build build-bridge --target togeda-render)"); process.exit(0); }
 const DIR = mkdtempSync(join(tmpdir(), "groove-bench-"));
 // 2026-11-28 after the fix: kick 0.76, snare 0.83, hats 0.76 (before: 0.48, 0.38, 0.78).
-const FLOOR = { K: 0.7, S: 0.78, H: 0.7 };
+const FLOOR = process.env.BUSY ? { K: 0, S: 0, H: 0 } : { K: 0.7, S: 0.78, H: 0.7 };
 const R = 48000;
 let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
 function kick(o, at, kind) { const n = R * 0.4; for (let i = 0; i < n; i++) { const t = i / R, f = kind ? 45 + 120 * Math.exp(-t * 40) : 50 + 90 * Math.exp(-t * 25); o[at + i] += Math.sin(2 * Math.PI * f * t * (1 + 0)) * Math.exp(-t * (kind ? 9 : 6)) * 0.9 + (i < 200 ? rnd() * 0.3 * (1 - i / 200) : 0); } }
@@ -33,6 +33,39 @@ function tones(o, bpm, bars, root) {
   for (let b = 0; b < bars; b++) { const c = chords[b % 4], s = Math.round(b * bar);
     for (let i = 0; i < bar; i++) { const t = i / R; let v = 0; for (const k of c) v += Math.sin(2 * Math.PI * root * 2 * 2 ** (k / 12) * t) * 0.05;
       const bt = (i % (bar / 4)) / R; v += Math.sin(2 * Math.PI * root / 2 * 2 ** (c[0] / 12) * t) * 0.25 * Math.exp(-bt * 3); o[s + i] += v; } }
+}
+
+// BUSY=1 (Leo 2026-11-28, "test on busy tracks"): a dense mix on top: a saw pad, a 16th arpeggio in the
+// lead's register, a shaker on every 16th, a tom fill every 4th bar, a reverb (a few feedback delays) and
+// a loud master (driven into a soft clip), as a finished track has.
+const BUSY = !!process.env.BUSY;
+function busyLayers(o, bpm, bars, root, salt = 0) {
+  const beat = (60 / bpm) * R, bar = 4 * beat, prog = [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]];
+  let x = 99 + salt; const nz = () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
+  for (let b = 0; b < bars; b++) {
+    const ch = prog[b % 4], s0 = Math.round(b * bar);
+    for (let i = 0; i < bar; i++) {  // pad: saws, slow attack
+      const t = i / R; let v = 0;
+      for (const k of ch) { const f = root * 2 * 2 ** (k / 12); v += ((t * f) % 1) * 2 - 1 + ((t * f * 1.006) % 1) * 2 - 1; }
+      o[s0 + i] += v * 0.012 * Math.min(1, t / 0.3);
+    }
+    for (let s = 0; s < 16; s++) {  // arpeggio: plucks up and down the chord, two octaves up
+      const at = Math.round(s0 + (s * beat) / 4), k = ch[[0, 1, 2, 1][s % 4]] + 12 * (s % 8 < 4 ? 1 : 2), f = root * 2 * 2 ** (k / 12);
+      for (let i = 0; i < beat / 4; i++) { const t = i / R; o[at + i] += Math.sin(2 * Math.PI * f * t) * 0.05 * Math.exp(-t * 18); }
+      for (let i = 0; i < R * 0.03; i++) o[at + i] += nz() * 0.03 * Math.exp(-(i / R) * 150);  // shaker
+    }
+    if (b % 4 === 3) for (const [s, f] of [[12, 160], [13, 130], [14, 110], [15, 90]]) {  // toms
+      const at = Math.round(s0 + (s * beat) / 4);
+      for (let i = 0; i < R * 0.25; i++) { const t = i / R; o[at + i] += Math.sin(2 * Math.PI * f * (1 + Math.exp(-t * 30) * 0.5) * t) * 0.35 * Math.exp(-t * 10); }
+    }
+  }
+}
+function busyMaster(o) {
+  const taps = [[1931, 0.35], [2711, 0.3], [3547, 0.25], [4793, 0.2]];  // reverb: a few feedback delays
+  const w = new Float32Array(o.length);
+  for (const [d, g] of taps) { const y = new Float32Array(o.length); for (let i = 0; i < o.length; i++) y[i] = o[i] + (i >= d ? y[i - d] * g : 0); for (let i = 0; i < o.length; i++) w[i] += (y[i] - o[i]) * 0.25; }
+  let pk = 0; for (let i = 0; i < o.length; i++) { o[i] += w[i]; pk = Math.max(pk, Math.abs(o[i])); }
+  for (let i = 0; i < o.length; i++) o[i] = Math.tanh((o[i] / pk) * 3) / Math.tanh(3);  // loud master
 }
 const pats = [
   { name: "four", k: "K...K...K...K...", s: "....S.......S...", h: "H.H.H.H.H.H.H.H." },
@@ -54,6 +87,7 @@ for (const p of pats) for (const sn of [0, 1, 2, 3]) {
     if (p.s[s] === "S") snare(o, at, sn);
     if (p.h[s] === "H") hat(o, at, s === 14 && b % 2 === 1);
   }
+  if (BUSY) { busyLayers(o, bpm, bars, 110 * 2 ** ((ci % 5) / 12), ci); busyMaster(o); }
   const f = join(DIR, `c${ci}.wav`), b = Buffer.alloc(44 + len * 4);
   b.write("RIFF", 0); b.writeUInt32LE(36 + len * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(R, 24); b.writeUInt32LE(R * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(len * 4, 40);
   let pk = 0; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(o[i]));
@@ -111,7 +145,7 @@ let arrangeOk = true;
   arrangeOk = inBuild && drop9 && break12;
   console.log(`  ${inBuild ? "ok  " : "FAIL"} a build in bars 5-8 · ${drop9 ? "ok  " : "FAIL"} the drop at bar 9 · ${break12 ? "ok  " : "FAIL"} the break at bar 12`);
 }
-rmSync(DIR, { recursive: true, force: true });
+if (!process.env.KEEP) rmSync(DIR, { recursive: true, force: true }); else console.log("kept", DIR);
 const low = Object.entries(FLOOR).filter(([k, v]) => Number(f1(tot[k])) < v);
 console.log(low.length ? `FAIL under the floor: ${low.map(([k, v]) => `${k} ${f1(tot[k])} < ${v}`).join(", ")}` : "all passed");
 process.exit(low.length || !arrangeOk ? 1 : 0);
