@@ -6841,7 +6841,8 @@ async function importAt(files: File[], trackId: string | null, tick: number, how
   if (got.length && canEdit()) undo.step(got.length === 1 ? `${verb} Audio` : `${verb} ${got.length} Files`, () => {
     for (const { i, info } of got) {
       const name = info.name.slice(0, 64);
-      const t = added.length === 0 && trackId && model.track(trackId) ? trackId : model.addTrack(name, undefined, after);
+      // Audio never lands on a MIDI track: it gets an audio track of its own, as placeAudio does.
+      const t = added.length === 0 && trackId && model.track(trackId) && !model.track(trackId)?.midi ? trackId : model.addTrack(name, undefined, after);
       after = t;
       // An empty track nobody named takes the file's name, as a new track would.
       const into = model.track(t);

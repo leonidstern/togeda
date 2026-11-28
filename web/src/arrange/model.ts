@@ -2876,6 +2876,7 @@ export class Model {
     if (!m || !c?.notes || !a) return null;
     const was = c.notes.filter((n) => n.t >= a.s && n.t < a.e && !n.lk);
     const ids = this.editNotes(clipId, { remove: was.map((n) => n.id), put: a.notes.map(([p, t, d, v]) => ({ p, t, d, v })) }, false, by ? "agent" : "person");
+    if (ids === null) return null; // refused (locked for agents, or a MIDI clip on an audio track): the alternative stays
     m.set("alts", [...(c.alts ?? []).filter((x) => x.id !== altId), { id: newId(), label: `Before ${a.label}`, by, s: a.s, e: a.e, notes: was.map((n) => [n.p, n.t, n.d, n.v] as [number, number, number, number]) }].slice(-16));
     return ids;
   }
@@ -2983,7 +2984,7 @@ export class Model {
    */
   /** `lane` on a move: a take dragged to another lane, or onto the track itself (null). */
   placeClips(moves: { id: string; span: Span; lane?: string | null }[], copy = false): string[] {
-    moves = moves.filter((m) => (copy || this.free([m.id]).length) && !this.shut(m.span.t) && this.fitsAt(m.id, m.span.t));
+    moves = moves.filter((m) => (copy || this.free([m.id]).length) && !this.shut(m.span.t) && this.fitsAt(m.id, m.span.t, copy));
     // Reads the song as it was (the tempo map, clip lengths) while it writes: none of it changes here.
     return this.reading(() => this.placeNow(moves, copy));
   }
@@ -3256,9 +3257,19 @@ export class Model {
     return this.reading(() => this.pasteNow(items));
   }
   /** A clip can go onto this track: its own, or another of its kind (MIDI clips on MIDI tracks, audio on audio). */
-  fitsAt(clipId: string, track: string): boolean {
+  fitsAt(clipId: string, track: string, copy = false): boolean {
     const c = this.clipById(clipId);
-    return !c || c.span.t === track || fitsTrack(c, this.track(track));
+    // A copy is a new clip: it must fit even on its own track (a MIDI clip left on an audio track makes none there).
+    return !c || (!copy && c.span.t === track) || fitsTrack(c, this.track(track));
+  }
+  /** A copy of a clip at `span`, with its sound (notes, warp, gain, fades), over whatever is there (no trims): the CLI's copy. */
+  copyClip(clipId: string, span: Span): string | null {
+    const c = this.clipById(clipId);
+    if (!c || this.shut(span.t) || !this.fitsAt(clipId, span.t, true)) return null;
+    const id = this.addClip({ track: span.t, tick: span.s, blob: c.blob, frames: span.n, name: c.name, offset: span.o, ch: c.ch }, false);
+    this.copySound(id, c);
+    this.doc.commit();
+    return id;
   }
   private pasteNow(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
     const work = this.workingClips();

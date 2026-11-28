@@ -680,7 +680,7 @@ function LiveStrip({ c }: { c: Col | null }) {
           <span className="flex-1" />
           {pan !== null && <PanKnob id={id} pan={pan} name={name} />}
           {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="h-ctl-sm flex items-center justify-center text-sm font-medium">Main</span>}
-          {RECORDING && c?.kind === "audio" && <ArmButton c={c} />}
+          {RECORDING && c?.kind === "audio" && !c.t.midi && <ArmButton c={c} />}
         </div>
         <LiveFader id={id} db={db} name={name} />
       </div>
