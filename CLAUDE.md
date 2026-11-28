@@ -719,6 +719,11 @@ follow, add one line here in the same PR.
   step and one toast per batch with Undo and Show Conventions; editing a rule
   changes no track (Apply to Existing Tracks does). Agents: `togeda
   conventions` (`--check`), and the skill says read first, check after.
+- Conventions bench (Leo 2026-11-28, "build it after #305"): five delivery
+  specs an agent turns into conventions with the togeda CLI only, scored on
+  what the project ends up as (`web/scripts/conventions-bench.mjs`); reference
+  answers in local-tests, Claude Code headless nightly in the perf stage
+  (perf.json, compared night to night); local only, never CI.
 - togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by

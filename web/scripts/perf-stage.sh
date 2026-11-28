@@ -2,7 +2,7 @@
 # The performance stage of local-tests.sh (--perf, and every night): the
 # timeline benches, streaming 64 and 128 files from disk, two collaboration
 # probes, the relay with a slow database, the agents' headless command line
-# (perf-headless) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
+# (perf-headless), the conventions bench with an agent (conventions-bench) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
 # and busiest processes at that moment; then perf-compare.mjs compares them
 # with the previous run's perf.json (normally last night's) and flags anything
 # more than 20% worse, into <out>/perf.txt. About 10 minutes (more on a busy
@@ -54,6 +54,14 @@ run_perf perf-collab 360 "RELAY_PORT=$((P + 2))"
 run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"
 # The agents' headless command line (togeda: a command, batch, serve, bounce, stems, analyze, compare, music; about 30 s).
 run_perf perf-headless 180
+# Conventions bench with an agent (Claude Code headless, five delivery specs; a few minutes, uses your Claude plan):
+# its scores go in perf.json, so a worse night shows. CONVENTIONS_AGENT=off skips it.
+if [ "${CONVENTIONS_AGENT:-claude}" != off ] && command -v claude >/dev/null; then
+  run_perf conventions-bench 1800 "AGENT=${CONVENTIONS_AGENT:-claude}"
+else
+  line="Skip    conventions-bench: no claude command (or CONVENTIONS_AGENT=off)"
+  RESULTS+=("$line"); echo "  $line"
+fi
 if [ -n "${BRIDGE_BIN:-}" ]; then
   run_perf bridge-cpu 180 "RELAY_PORT=$((P + 5))"
 else

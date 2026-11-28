@@ -1,0 +1,10 @@
+Stem delivery for "Midnight Garage" (album: Night Shift), mastering + sync library
+
+- Stems: DRUMS, BASS, KEYS, VOX. Every track goes to exactly one stem.
+  Drums = kick, snare, overheads, toms. Bass = bass DI and bass amp.
+  Keys = piano, synths. Vox = lead and backing vocals.
+- Stems named like: 01_DRUMS_Midnight Garage.wav (number, stem, song title)
+  in that order, 2-digit number.
+- No limiting and no loudness target on the stems or the mix: mastering does that.
+  Just leave peaks below -1 dBTP.
+- Arrangement stays on the grid (bars), this is music, not picture.

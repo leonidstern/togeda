@@ -1,0 +1,19 @@
+From: Post Supervisor <post@harbourlight.tv>
+Subject: Harbour Light EP104 - audio deliverables
+
+Hi all,
+
+Final mix specs for EP104 (network: broadcast, US):
+
+- Loudness: -24 LKFS integrated (ATSC A/85), true peak no higher than -2 dBTP.
+- Stems: DX, MX, FX. Each stem as its own interleaved WAV, 48k/24, full length.
+  - DX = all dialog, including ADR and loop group.
+  - MX = all score and source music.
+  - FX = sound effects, backgrounds and Foley.
+- File names: EP104_<STEM>_v<version>.wav, e.g. EP104_DX_v2.wav. This is the
+  second delivery, so v2.
+- Everything is locked to picture: keep all audio on timecode, not bars.
+- Please keep a saved version of what you deliver.
+
+Thanks,
+Mara

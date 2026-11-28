@@ -1,0 +1,8 @@
+hey! for the Low Tide podcast, ep 42, can you set the session up like this:
+
+- loudness -16 LUFS, peaks under -1 dBTP (apple podcasts / spotify)
+- two stems for the editor: VOX (host + guest) and MUS (music bed + stings)
+- name them Ep42_VOX.wav and Ep42_MUS.wav
+- please save a version before every export, we keep losing track of which mix went out
+
+cheers, Jo

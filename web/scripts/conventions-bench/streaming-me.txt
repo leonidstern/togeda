@@ -1,0 +1,10 @@
+DELIVERY SPECIFICATION - STREAMING ORIGINAL
+Title: Tidewater, Season 1, Episode 3 (project name: Tidewater 103)
+
+1. Program loudness: -27 LKFS (+/- 2 LU), dialog gated. Maximum true peak -2 dBTP.
+2. Deliver the following stems, 48 kHz / 24-bit WAV:
+   a. DIALOG stem: all production dialog and ADR.
+   b. M&E stem: music and effects together, with no dialog, for foreign dubbing.
+3. Naming: <Project Name>_<Stem>.wav  (e.g. "Tidewater 103_DIALOG.wav").
+4. All elements must stay in sync with picture (timecode based session).
+5. No archive copy required.

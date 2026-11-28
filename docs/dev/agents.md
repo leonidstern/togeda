@@ -100,6 +100,20 @@ second fill, no toast. `bounce --stems` names stems by the pattern and
 first, check after, and how to turn a delivery spec into conventions. Test:
 `web/scripts/conventions-e2e.mjs` (local-tests).
 
+**Conventions bench** (Leo 2026-11-28, "build it after #305"):
+`web/scripts/conventions-bench.mjs` gives an agent five delivery specs
+(`conventions-bench/*.txt`: a US network episode with DX/MX/FX at -24 LKFS, a
+streamer's DIALOG and M&E at -27, a podcast at -16, an album's stems with no
+loudness target, and a vague email) and a starting project each, lets it work
+with the togeda command line only, and scores the project against the answer
+in `cases.json`: each track's Output, timebase, the stem tracks' file names,
+loudness, Save Version, `--check`, and whether it said what was unclear. Without
+`AGENT` it plays the reference answers (local-tests' headless step: the
+scorer and the CLI, must score 1); `AGENT=claude` runs Claude Code headless
+(`claude -p`, only `node togeda.mjs` allowed) in the perf stage every night, its
+scores in perf.json (`conventions <case>`, higher better) so perf-compare
+shows a worse night. `CONVENTIONS_AGENT=off` skips it.
+
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
 bands, dynamics, tempo (`findBeats`) and key (a chroma against the
 Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;

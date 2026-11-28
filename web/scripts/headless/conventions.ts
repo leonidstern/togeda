@@ -41,8 +41,14 @@ const color = (v: string): number => {
 };
 const minus = (x: number) => String(x).replace("-", "−");
 
-function listing(c: Conventions) {
+function listing(c: Conventions, o: Host) {
+  const m = o.model, all = [...m.tracks(), ...m.returns()];
+  const nameOf = (id: string | null) => (id ? all.find((t) => t.id === id)?.name ?? "?" : "Main");
   return {
+    // What the project is now, for an agent (and the conventions bench) to compare with the rules.
+    trackState: m.tracks().filter((t) => !t.vca).map((t) => ({ name: t.name, color: COLOR_NAMES[t.color], output: nameOf(t.out), timebase: t.timebase,
+      convention: c.tracks.find((r) => r.id === m.conventionOf(t.id)) ? ruleLabel(c.tracks.find((r) => r.id === m.conventionOf(t.id))!) : null })),
+    stemFiles: c.stemNames ? Object.fromEntries([...stemNamesFor(all, c, o.name)].map(([id, f]) => [nameOf(id), f])) : null,
     tracks: c.tracks.map((r, i) => ({ n: i + 1, id: r.id, by: r.by, match: r.all ? "new tracks" : r.match, color: r.set.color !== undefined ? COLOR_NAMES[r.set.color] : null,
       output: r.set.out ?? null, timebase: r.set.tb ?? null })),
     delivery: { stemNames: c.stemNames || null, version: c.version, lufs: c.lufs, truePeak: c.truePeak, saveVersionBeforeExport: c.saveVersion },
@@ -103,7 +109,7 @@ export const conventionsOp = (measure: (file: string) => { lufs: number | null; 
     const m = o.model, c = readConventions(m);
     const by = String(a.flags.by ?? o.agent ?? process.env.TOGEDA_AGENT ?? "agent");
     if (a.flags.check) { o.readOnly = true; return check(o, a, measure); }
-    if (!sub || sub === "list") { o.readOnly = true; return { ...listing(c), summary: lines(c).split("\n") }; }
+    if (!sub || sub === "list") { o.readOnly = true; return { ...listing(c, o), summary: lines(c).split("\n") }; }
     const set = (): TrackRule["set"] => {
       const s: TrackRule["set"] = {};
       if (typeof a.flags.color === "string") s.color = color(a.flags.color);
