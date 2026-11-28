@@ -64,6 +64,7 @@ HardwareHub::HardwareHub(std::unique_ptr<AudioDuplex> duplex, std::unique_ptr<Ha
     }
     if (duplex_) hostPerFrame_ = duplex_->hostRate() / kRate;
     keeper_ = std::thread([this] { keeper(); });
+    midiThread_ = std::thread([this] { midiWorker(); });
 }
 
 HardwareHub::~HardwareHub() {
@@ -75,6 +76,9 @@ HardwareHub::~HardwareHub() {
     keeper_.join();
     if (duplex_ && running_) duplex_->stop();
     running_ = false;
+    midiQuit_ = true;
+    midiWake_.notify_all();
+    midiThread_.join();
 }
 
 void HardwareHub::save() {
@@ -96,7 +100,8 @@ HardwareHub::Status HardwareHub::status() {
 void HardwareHub::pick(const std::string& id) {
     {
         std::lock_guard<std::mutex> l(mutex_);
-        if (id == picked_) return;
+        // The same interface again is a retry when its last open failed (it was unplugged, and is back).
+        if (id == picked_ && (error_.empty() || running_)) return;
         picked_ = id;
         error_.clear();
         reopen_ = true;
@@ -153,7 +158,7 @@ void HardwareHub::keeper() {
             for (size_t i = 0; i < size_t(kChannels) * kRing; ++i) out_[i].store(0, std::memory_order_relaxed);
             std::string err;
             const std::string id = picked_;
-            hostPerFrame_ = duplex_->hostRate() / kRate;
+            hostPerFrame_.store(duplex_->hostRate() / kRate, std::memory_order_relaxed);
             // Its first cycle may come before start() returns.
             generation_.fetch_add(1, std::memory_order_acq_rel);
             running_.store(true, std::memory_order_release);
@@ -269,15 +274,16 @@ void HardwareHub::cycle(const float* const* in, int ins, float* const* out, int 
         std::atomic<float>* ring = &out_[size_t(c) * kRing];
         for (int i = 0; i < frames; ++i) out[c][i] = ring[(io + i) & kMask].exchange(0.0f, std::memory_order_relaxed);
     }
-    anchorSeq_.fetch_add(1, std::memory_order_acq_rel);
-    anchorFrame_ = io;
-    anchorHost_ = hostTime;
+    anchorSeq_.fetch_add(1, std::memory_order_acq_rel);  // odd: being written
+    anchorFrame_.store(io, std::memory_order_relaxed);
+    anchorHost_.store(hostTime, std::memory_order_relaxed);
+    anchorPerFrame_.store(hostPerFrame_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     anchorSeq_.fetch_add(1, std::memory_order_release);
     io_.store(io + frames, std::memory_order_release);
 }
 
-bool HardwareHub::waitUntil(int64_t frame, int ms) const {
-    const int gen = generation();
+bool HardwareHub::waitUntil(int64_t frame, int ms, int gen) const {
+    if (gen < 0) gen = generation();
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (now() < frame) {
         if (!running() || generation() != gen || std::chrono::steady_clock::now() > end) return false;
@@ -289,17 +295,20 @@ bool HardwareHub::waitUntil(int64_t frame, int ms) const {
 void HardwareHub::write(int pair, int64_t at, const float* l, const float* r, int n, const void* who, bool render) {
     if (!running() || pair < 0 || pair >= kPairs || n <= 0) return;
     const int64_t t = now();
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        Claim& c = claims_[pair];
-        if (c.who.load() != who) {
-            const bool idle = !c.who.load() || t - c.last.load() > kRate / 2;
-            if (!idle && !(render && !c.render)) return;  // another chain plays through it (a render goes first)
-            c.who = who;
-            c.render = render;
-        }
-        if (c.last.load() < at + n) c.last = at + n;
+    // The claim is held through the stores: a render that takes the pair over waits for this write to
+    // finish, so a live writer can't put its samples over the render's after losing the pair.
+    std::lock_guard<std::mutex> lk(mutex_);
+    Claim& c = claims_[pair];
+    if (c.who.load() != who) {
+        const bool idle = !c.who.load() || t - c.last.load() > kRate / 2;
+        if (!idle && !(render && !c.render)) return;  // another chain plays through it (a render goes first)
+        c.who = who;
+        c.render = render;
+        // A cycle that checked the old claim may still be writing: it ends within a cycle's time, and
+        // none that starts later writes (writeCycle sees the new claim).
+        for (int i = 0; i < 200 && inCycle_.load(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
+    if (c.last.load() < at + n) c.last = at + n;
     // Not into the cycle playing now, or the next: they may be read already.
     const int64_t from = t + 2 * buffer();
     std::atomic<float>* L = &out_[size_t(pair) * 2 * kRing];
@@ -377,31 +386,33 @@ void HardwareHub::read(int pair, int64_t at, float* l, float* r, int n) const {
     }
 }
 
-uint64_t HardwareHub::hostAt(int64_t frame) const {
-    int64_t f0;
-    uint64_t h0;
+void HardwareHub::anchor(int64_t& frame, uint64_t& host, double& perFrame) const {
     for (;;) {
         const uint32_t s = anchorSeq_.load(std::memory_order_acquire);
         if (s & 1) continue;
-        f0 = anchorFrame_;
-        h0 = anchorHost_;
-        if (anchorSeq_.load(std::memory_order_acquire) == s) break;
+        frame = anchorFrame_.load(std::memory_order_relaxed);
+        host = anchorHost_.load(std::memory_order_relaxed);
+        perFrame = anchorPerFrame_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (anchorSeq_.load(std::memory_order_relaxed) == s) return;
     }
-    const double h = double(h0) + double(frame - f0) * hostPerFrame_;
+}
+
+uint64_t HardwareHub::hostAt(int64_t frame) const {
+    int64_t f0;
+    uint64_t h0;
+    double per;
+    anchor(f0, h0, per);
+    const double h = double(h0) + double(frame - f0) * per;
     return h > 0 ? uint64_t(h) : 0;
 }
 
 int64_t HardwareHub::frameAt(uint64_t host) const {
     int64_t f0;
     uint64_t h0;
-    for (;;) {
-        const uint32_t s = anchorSeq_.load(std::memory_order_acquire);
-        if (s & 1) continue;
-        f0 = anchorFrame_;
-        h0 = anchorHost_;
-        if (anchorSeq_.load(std::memory_order_acquire) == s) break;
-    }
-    return f0 + int64_t(std::llround((double(host) - double(h0)) / hostPerFrame_));
+    double per;
+    anchor(f0, h0, per);
+    return f0 + int64_t(std::llround((double(host) - double(h0)) / per));
 }
 
 // By the cycle's size the interface runs at now (the Mac's buffer size can
@@ -430,7 +441,36 @@ void HardwareHub::setRoundTrip(int frames) {
 }
 
 void HardwareHub::midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when) {
-    if (midi_ && !port.empty()) midi_->send(port, data, n, when);
+    if (!midi_ || port.empty()) return;
+    if (tCycleIo == INT64_MIN) return midi_->send(port, data, n, when);
+    // On the interface's I/O thread: hand it to the MIDI thread; nothing here can wait.
+    if (n == 0 || n > 3 || port.size() >= sizeof(MidiOut::port)) return;
+    const uint32_t w = midiW_.load(std::memory_order_relaxed);
+    if (w - midiR_.load(std::memory_order_acquire) >= kMidiRing) return;  // far behind: drop, don't wait
+    MidiOut& e = midiRing_[w % kMidiRing];
+    std::memcpy(e.port, port.c_str(), port.size() + 1);
+    std::memcpy(e.data, data, n);
+    e.n = uint8_t(n);
+    e.when = when;
+    midiW_.store(w + 1, std::memory_order_release);
+    midiWake_.notify_one();
+}
+
+// Sends what the I/O thread queued, with the platform's own (blocking) calls.
+void HardwareHub::midiWorker() {
+    std::unique_lock<std::mutex> l(midiMutex_);
+    while (!midiQuit_) {
+        midiWake_.wait_for(l, std::chrono::milliseconds(2),
+                           [this] { return midiQuit_.load() || midiR_.load() != midiW_.load(std::memory_order_acquire); });
+        while (midiR_.load(std::memory_order_relaxed) != midiW_.load(std::memory_order_acquire)) {
+            const uint32_t r = midiR_.load(std::memory_order_relaxed);
+            const MidiOut e = midiRing_[r % kMidiRing];
+            midiR_.store(r + 1, std::memory_order_release);
+            l.unlock();
+            if (midi_) midi_->send(e.port, e.data, e.n, e.when);
+            l.lock();
+        }
+    }
 }
 
 std::vector<std::string> HardwareHub::midiOutputs() { return midi_ ? midi_->outputs() : std::vector<std::string>{}; }
@@ -457,6 +497,8 @@ bool HardwareHub::ping(int outPair, const std::string& port, int channel, int in
         error = error_.empty() ? "The audio interface isn't open." : error_;
         return false;
     }
+    // The interface this measurement is for: another one opened meanwhile (a restart) measures nothing of ours.
+    const int gen = generation();
     const AudioDuplex::Info info = duplex_->info();
     const bool note = !port.empty();
     if (!note && (outPair < 0 || outPair * 2 + 2 > std::min(info.outs, int(kChannels)))) {
@@ -488,12 +530,16 @@ bool HardwareHub::ping(int outPair, const std::string& port, int channel, int in
         L[kRing + (x & kMask)].store(0.5f, std::memory_order_relaxed);
     }
     const int span = kMaxDelay * 2;
-    if (!waitUntil(x + span, 3000)) {
+    if (!waitUntil(x + span, 3000, gen) || generation() != gen) {
         error = "The audio interface stopped.";
         return false;
     }
     std::vector<float> l(size_t(span + quiet)), r(size_t(span + quiet));
     read(inPair, x - quiet, l.data(), r.data(), span + quiet);
+    if (generation() != gen || !running()) {  // it changed while the samples were copied
+        error = "The audio interface changed while it measured.";
+        return false;
+    }
     float noise = 0, peak = 0;
     for (int i = 0; i < quiet; ++i) noise = std::max({noise, std::fabs(l[size_t(i)]), std::fabs(r[size_t(i)])});
     for (int i = quiet; i < span + quiet; ++i) peak = std::max({peak, std::fabs(l[size_t(i)]), std::fabs(r[size_t(i)])});
@@ -630,7 +676,7 @@ public:
         }
         epoch_ = epoch, next_ = pos + frames, pos_ = pos;
         // Wait until what this block hands on has come back from the gear.
-        const int64_t need = anchor_ + int64_t(pos) - latency() + frames + delay_.load();
+        const int64_t need = anchor_ + int64_t(pos) - latency() + frames + trip();
         if (need > hub_->now() && !hub_->waitUntil(need, 3000)) anchored_ = false;
     }
 
@@ -640,19 +686,27 @@ public:
         const int32_t pos = pos_;
         const bool paced = paced_;
         paced_ = false;
-        const int d = latency(), r = delay_.load();
+        const int d = latency(), r = trip();  // the same round trip the latency, the wait and this read use
         for (int i = 0; i < frames; ++i) {
             const size_t at = size_t(pos + i) & (kDryRing - 1);
             dry_[0][at] = left[i];
             dry_[1][at] = right[i];
         }
         const bool on = paced && anchored_ && hub_->running() && frames <= int(wetL_.size());
-        if (on && kind_ == kInsert) {
+        // A live stream starts kPreroll before the play position: that part only fills the dry history and
+        // never goes to the gear, not its audio and not its clock (pace() anchored the first audible frame).
+        const int32_t audible = live_ ? start_ + kPreroll : start_;
+        const int skip = int(std::clamp<int64_t>(int64_t(audible) - pos, 0, frames));
+        if (on && kind_ == kInsert && skip < frames) {
             const float g = gain(send_.load());
-            for (int i = 0; i < frames; ++i) sendL_[size_t(i)] = left[i] * g, sendR_[size_t(i)] = right[i] * g;
-            hub_->write(out_.load(), anchor_ + pos, sendL_.data(), sendR_.data(), frames, this, !live_);
+            for (int i = skip; i < frames; ++i) sendL_[size_t(i)] = left[i] * g, sendR_[size_t(i)] = right[i] * g;
+            hub_->write(out_.load(), anchor_ + pos + skip, sendL_.data() + skip, sendR_.data() + skip, frames - skip, this, !live_);
         }
-        if (on && kind_ == kInstrument) clock(pos, frames, time);
+        if (on && kind_ == kInstrument && skip < frames) {
+            BlockTime later = time;
+            later.sample += skip;
+            clock(pos + skip, frames - skip, later);
+        }
         if (on) hub_->read(in_.load(), anchor_ + pos - d + r, wetL_.data(), wetR_.data(), frames);
         const float rg = gain(ret_.load()) * (invert_ ? -1.0f : 1.0f);
         const float mix = kind_ == kInsert ? mix_.load() : 1.0f;
@@ -662,7 +716,8 @@ public:
             const bool ok = q >= start_;
             const size_t at = size_t(q) & (kDryRing - 1);
             const float dl = ok ? dry_[0][at] : 0.0f, dr = ok ? dry_[1][at] : 0.0f;
-            const float wl = ok && on ? wetL_[size_t(i)] * rg : 0.0f, wr = ok && on ? wetR_[size_t(i)] * rg : 0.0f;
+            const bool wet = ok && on && q >= audible;  // what wasn't sent has nothing coming back
+            const float wl = wet ? wetL_[size_t(i)] * rg : 0.0f, wr = wet ? wetR_[size_t(i)] * rg : 0.0f;
             left[i] = dl * dryMix + wl * mix;
             right[i] = dr * dryMix + wr * mix;
         }
@@ -774,23 +829,45 @@ public:
         } catch (...) {
             return false;
         }
-        if (!j.is_object() || j.value("v", 0) != 1) return false;
-        out_ = std::clamp(j.value("out", 1), 0, HardwareHub::kPairs - 1);
-        in_ = std::clamp(j.value("in", 1), 0, HardwareHub::kPairs - 1);
-        send_ = std::clamp(j.value("send", 0.0f), -24.0f, 24.0f);
-        ret_ = std::clamp(j.value("return", 0.0f), -24.0f, 24.0f);
-        mix_ = std::clamp(j.value("mix", 1.0f), 0.0f, 1.0f);
-        invert_ = j.value("invert", false);
-        channel_ = std::clamp(j.value("channel", 0), 0, 15);
-        clock_ = j.value("clock", true);
-        delay_ = std::clamp(j.value("delay", 0), 0, kMaxDelay);
-        const std::string mac = j.value("mac", "");
+        // Everything is read and checked first, then applied: a field of the wrong type refuses the whole
+        // state and leaves the settings as they were.
+        int out, in, channel, delay;
+        float send, ret, mix;
+        bool invert, clock;
+        std::string mac, port, macName;
+        try {
+            if (!j.is_object() || j.value("v", 0) != 1) return false;
+            out = std::clamp(j.value("out", 1), 0, HardwareHub::kPairs - 1);
+            in = std::clamp(j.value("in", 1), 0, HardwareHub::kPairs - 1);
+            send = std::clamp(j.value("send", 0.0f), -24.0f, 24.0f);
+            ret = std::clamp(j.value("return", 0.0f), -24.0f, 24.0f);
+            mix = std::clamp(j.value("mix", 1.0f), 0.0f, 1.0f);
+            invert = j.value("invert", false);
+            channel = std::clamp(j.value("channel", 0), 0, 15);
+            clock = j.value("clock", true);
+            delay = std::clamp(j.value("delay", 0), 0, kMaxDelay);
+            mac = j.value("mac", "");
+            port = j.value("port", "");
+            macName = mac.empty() ? std::string() : j.value("macName", "another computer");
+        } catch (...) {
+            return false;
+        }
+        out_ = out;
+        in_ = in;
+        send_ = send;
+        ret_ = ret;
+        mix_ = mix;
+        invert_ = invert;
+        channel_ = channel;
+        clock_ = clock;
+        delay_ = delay;
+        ++delayRev_;
         {
             std::lock_guard<std::mutex> l(textMutex_);
-            port_ = j.value("port", "");
+            port_ = port;
             if (!mac.empty()) {
                 owner_ = mac;
-                ownerName_ = j.value("macName", "another computer");
+                ownerName_ = macName;
             }
         }
         here_ = mac.empty() || mac == hub_->machineId();
@@ -826,14 +903,25 @@ public:
     void ping(std::function<void(bool, int, std::string)> done) override {
         if (!here_) return done(false, 0, "The gear is on " + ownerName() + ". Use it on this Mac first.");
         std::thread([life = life_, hub = hub_, insert = kind_ == kInsert, outPair = out_.load(), inPair = in_.load(),
-                     port = port(), ch = channel_.load(), done = std::move(done)] {
+                     port = port(), ch = channel_.load(), rev = delayRev_.load(), done = std::move(done)] {
             if (!insert && port.empty()) return done(false, 0, "Pick the synth's MIDI port first.");
             int frames = 0;
             std::string error;
             const bool ok = hub->ping(insert ? outPair : -1, insert ? "" : port, ch, inPair, frames, error);
             if (ok) {
-                std::lock_guard<std::mutex> l(life->m);
-                if (life->p) life->p->setDelay(std::min(frames, kMaxDelay), true);
+                // Only for the route and the Delay it was asked for: the person may have picked other
+                // pairs or typed a Delay while it ran, and this measurement is of something else.
+                bool applied = false;
+                {
+                    std::lock_guard<std::mutex> l(life->m);
+                    HardwarePlugin* p = life->p;
+                    if (p && p->out_.load() == outPair && p->in_.load() == inPair && p->channel_.load() == ch &&
+                        p->port() == port && p->delayRev_.load() == rev) {
+                        p->setDelay(std::min(frames, kMaxDelay), true);
+                        applied = true;
+                    }
+                }
+                if (!applied) return done(false, frames, "The route changed while Ping ran, so its result was not used. Ping again.");
             }
             done(ok, frames, error);
         }).detach();
@@ -932,12 +1020,19 @@ private:
         std::lock_guard<std::mutex> l(textMutex_);
         return port_;
     }
+    // The port name on the I/O thread: never waits for the lock (the last name read stands while it's busy).
+    std::string portInCycle() {
+        std::unique_lock<std::mutex> l(textMutex_, std::try_to_lock);
+        if (l) cyclePort_ = port_;
+        return cyclePort_;
+    }
     std::string ownerName() const {
         std::lock_guard<std::mutex> l(textMutex_);
         return ownerName_;
     }
     void setDelay(int frames, bool tell = false) {
         frames = std::clamp(frames, 0, kMaxDelay);
+        ++delayRev_;
         if (delay_.exchange(frames) == frames) return;
         if (onLatencyChanged) onLatencyChanged();
         if (tell && onParamChanged) onParamChanged(indexOf("delay"));
@@ -948,7 +1043,7 @@ private:
     // insert would), so the synth's sound comes back where its beat is. It
     // starts on a sixteenth: Song Position, Continue, then the clock.
     void clock(int32_t pos, int frames, const BlockTime& t) {
-        const std::string p = port();
+        const std::string p = tCycleIo != INT64_MIN ? portInCycle() : port();
         if (!clock_ || p.empty() || !t.playing || t.bpm <= 0) {
             if (clockOn_) hub_->clockRan(p, -1);
             clockOn_ = false;
@@ -999,9 +1094,11 @@ private:
     std::atomic<bool> invert_{false}, clock_{true};
     std::atomic<int> channel_{0};
     std::atomic<int> delay_{0};
+    std::atomic<int> delayRev_{0};  // counts every change of Delay: a Ping result is for the Delay it started with
     std::atomic<bool> here_{true};
     mutable std::mutex textMutex_;
     std::string owner_, ownerName_, port_;
+    std::string cyclePort_;  // the I/O thread's copy of port_
 
     // Chain thread.
     int epoch_ = -1, gen_ = -1;

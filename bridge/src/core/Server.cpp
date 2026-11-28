@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <map>
 
@@ -94,6 +95,8 @@ private:
 };
 
 constexpr size_t kMaxMessage = 32u << 20;
+constexpr size_t kReadBudget = 1u << 20;  // bytes taken from one connection per pass, so writes and shutdown get their turn
+constexpr int kHandshakeMs = 10000;       // the whole opening (TLS and the HTTP head), not each wait
 constexpr size_t kMaxQueued = 64u << 20;  // a tab that stops reading gets dropped
 
 std::string lower(std::string s) {
@@ -154,8 +157,7 @@ int bioRecv(void* ctx, unsigned char* buf, size_t len) {
     return wouldBlock() ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 int rngCb(void* p, unsigned char* out, size_t n) {
-    static_cast<Random*>(p)->fill(out, n);
-    return 0;
+    return static_cast<Random*>(p)->fill(out, n) ? 0 : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
 }
 
 class Conn final : public Connection, public std::enable_shared_from_this<Conn> {
@@ -180,7 +182,11 @@ public:
 
     void run(const ServerHandlers& h, const TlsIdentity* tlsId) {
         setNonBlocking(fd_);
-        if (!handshake(h, tlsId)) return;
+        handshakeEnd_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHandshakeMs);
+        handshaking_ = true;
+        const bool opened = handshake(h, tlsId);
+        handshaking_ = false;
+        if (!opened || dead_) return;  // (dead_: the server is stopping; nothing is published now)
         open_ = true;
         auto self = shared_from_this();
         if (h.onOpen) h.onOpen(self);
@@ -233,9 +239,22 @@ private:
         if (wouldBlock()) return 0;
         return -1;
     }
+    // True when the socket is ready. During the opening a stop wakes it (false), and the wait never
+    // runs past the opening's own deadline, however the peer drips its bytes.
     bool waitFd(short events, int ms) {
-        pollfd_t p{fd_, events, 0};
-        return pollSockets(&p, 1, ms) > 0;
+        if (!handshaking_) {
+            pollfd_t p{fd_, events, 0};
+            return pollSockets(&p, 1, ms) > 0;
+        }
+        const auto end = std::min(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), handshakeEnd_);
+        for (;;) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
+            if (dead_ || left <= 0) return false;
+            pollfd_t p[2] = {{fd_, events, 0}, {waker_.socket(), POLLIN, 0}};
+            const int n = pollSockets(p, waker_.socket() == kNoSocket ? 1 : 2, int(std::min<long long>(left, 200)));
+            if (n > 0 && (p[0].revents & (events | POLLERR | POLLHUP))) return true;
+            if (n > 0 && waker_.socket() != kNoSocket && (p[1].revents & POLLIN)) waker_.drain();
+        }
     }
     bool writeAll(const std::string& s) {
         size_t off = 0;
@@ -343,6 +362,7 @@ private:
         uint8_t buf[65536];
         bool sentClose = false;
         double cpu = threadCpuMs();
+        bool backlog = false;  // the last pass stopped at its read budget: more is waiting
 
         while (!dead_) {
             const double now = threadCpuMs();
@@ -350,16 +370,21 @@ private:
             cpu = now;
             const bool wantWrite = pendingOff < pending.size();
             pollfd_t fds[2] = {{fd_, short(POLLIN | (wantWrite ? POLLOUT : 0)), 0}, {waker_.socket(), POLLIN, 0}};
-            pollSockets(fds, waker_.socket() == kNoSocket ? 1 : 2, waker_.socket() == kNoSocket ? 20 : 500);
+            pollSockets(fds, waker_.socket() == kNoSocket ? 1 : 2, backlog ? 0 : waker_.socket() == kNoSocket ? 20 : 500);
             if (fds[1].revents & POLLIN) waker_.drain();
             if (fds[0].revents & (POLLERR | POLLHUP)) break;
 
-            // Read everything available (TLS may hold decrypted bytes poll can't see).
-            for (;;) {
+            // Read what is available, up to the budget (TLS may hold decrypted bytes poll can't see: a pass
+            // that ran out of budget comes straight back). What is kept is bounded: a frame over
+            // kMaxMessage ends the connection, so `in` holds at most the budget and one partial frame.
+            backlog = false;
+            for (size_t taken = 0;;) {
+                if (taken >= kReadBudget) { backlog = true; break; }
                 const int n = readSome(buf, sizeof buf);
                 if (n < 0) { dead_ = true; break; }
                 if (n == 0) break;
                 in.insert(in.end(), buf, buf + n);
+                taken += size_t(n);
             }
             // Parse complete frames.
             size_t off = 0;
@@ -448,6 +473,8 @@ private:
     std::deque<std::vector<uint8_t>> out_;
     std::atomic<size_t> queuedBytes_{0};
     std::atomic<bool> open_{false}, closing_{false}, dead_{false};
+    std::atomic<bool> handshaking_{false};
+    std::chrono::steady_clock::time_point handshakeEnd_;
 };
 
 }  // namespace
@@ -491,6 +518,7 @@ bool Server::start(int port) {
 
 void Server::acceptLoop() {
     while (running_) {
+        reap();
         pollfd_t p{listenFd_, POLLIN, 0};
         if (pollSockets(&p, 1, 300) <= 0) continue;
         const Sock fd = ::accept(listenFd_, nullptr, nullptr);
@@ -506,8 +534,32 @@ void Server::acceptLoop() {
         conns_.erase(std::remove_if(conns_.begin(), conns_.end(), [](auto& w) { return w.expired(); }),
                      conns_.end());
         conns_.push_back(c);
-        connThreads_.emplace_back([this, c] { c->run(handlers_, tls_); });
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        connThreads_.push_back({std::thread([this, c, done] {
+                                    c->run(handlers_, tls_);
+                                    *done = true;
+                                }),
+                                done});
     }
+}
+
+// Threads of connections that have ended are joined as the server runs (each reconnect is a thread),
+// outside the lock: a join waits for the thread's last steps.
+void Server::reap() {
+    std::vector<ConnThread> finished;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = connThreads_.begin(); it != connThreads_.end();) {
+            if (it->done->load()) {
+                finished.push_back(std::move(*it));
+                it = connThreads_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& t : finished)
+        if (t.thread.joinable()) t.thread.join();
 }
 
 void Server::stop() {
@@ -515,7 +567,7 @@ void Server::stop() {
     if (acceptThread_.joinable()) acceptThread_.join();
     closeSocket(listenFd_);
     listenFd_ = kNoSocket;
-    std::vector<std::thread> threads;
+    std::vector<ConnThread> threads;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto& w : conns_)
@@ -523,7 +575,7 @@ void Server::stop() {
         threads.swap(connThreads_);
     }
     for (auto& t : threads)
-        if (t.joinable()) t.join();
+        if (t.thread.joinable()) t.thread.join();
 }
 
 }  // namespace bridge

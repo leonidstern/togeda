@@ -20,20 +20,23 @@ TlsIdentity::~TlsIdentity() {
 }
 
 Random::Random() {
-    psa_crypto_init();  // TLS 1.3 runs on PSA
+    const bool psa = psa_crypto_init() == PSA_SUCCESS;  // TLS 1.3 runs on PSA
     mbedtls_entropy_init(&entropy_);
     mbedtls_ctr_drbg_init(&drbg_);
     const char* pers = "daw-bridge";
-    mbedtls_ctr_drbg_seed(&drbg_, mbedtls_entropy_func, &entropy_,
-                          reinterpret_cast<const unsigned char*>(pers), strlen(pers));
+    const int seeded = mbedtls_ctr_drbg_seed(&drbg_, mbedtls_entropy_func, &entropy_,
+                                             reinterpret_cast<const unsigned char*>(pers), strlen(pers));
+    ok_ = psa && seeded == 0;
 }
 Random::~Random() {
     mbedtls_ctr_drbg_free(&drbg_);
     mbedtls_entropy_free(&entropy_);
 }
-void Random::fill(void* out, size_t n) {
+bool Random::fill(void* out, size_t n) {
     std::lock_guard<std::mutex> lock(mutex_);
-    mbedtls_ctr_drbg_random(&drbg_, static_cast<unsigned char*>(out), n);
+    if (ok_ && mbedtls_ctr_drbg_random(&drbg_, static_cast<unsigned char*>(out), n) == 0) return true;
+    std::memset(out, 0, n);  // never half-random bytes that look good
+    return false;
 }
 Random& random() {
     static Random r;
@@ -43,8 +46,7 @@ Random& random() {
 namespace {
 
 int rng(void* p, unsigned char* out, size_t n) {
-    static_cast<Random*>(p)->fill(out, n);
-    return 0;
+    return static_cast<Random*>(p)->fill(out, n) ? 0 : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
 }
 
 std::string stamp(std::time_t t) {
@@ -73,13 +75,13 @@ std::string pemOf(mbedtls_x509write_cert& w) {
     return out;
 }
 
-void serial(mbedtls_x509write_cert& w) {
+bool serial(mbedtls_x509write_cert& w) {
     unsigned char s[16];
-    random().fill(s, sizeof s);
+    if (!random().fill(s, sizeof s)) return false;
     // Positive, and no leading zero byte: DER integers must be minimal, and
     // OpenSSL (Node, Chrome on Linux) refuses a certificate whose serial isn't.
     s[0] = (s[0] & 0x7f) | 0x40;
-    mbedtls_x509write_crt_set_serial_raw(&w, s, sizeof s);
+    return mbedtls_x509write_crt_set_serial_raw(&w, s, sizeof s) == 0;
 }
 
 // Makes ca.pem, cert.pem (leaf + authority) and key.pem (leaf key).
@@ -105,7 +107,7 @@ bool create(const fs::path& dir, std::string& error) {
         mbedtls_x509write_crt_set_issuer_key(&ca, &caKey);
         mbedtls_x509write_crt_set_subject_name(&ca, caName.c_str());
         mbedtls_x509write_crt_set_issuer_name(&ca, caName.c_str());
-        serial(ca);
+        if (!serial(ca)) { error = "no random numbers for the authority"; break; }
         mbedtls_x509write_crt_set_validity(&ca, stamp(now - 3600).c_str(),
                                            stamp(now + 3650LL * 86400).c_str());
         mbedtls_x509write_crt_set_basic_constraints(&ca, 1, 0);
@@ -121,7 +123,7 @@ bool create(const fs::path& dir, std::string& error) {
         mbedtls_x509write_crt_set_issuer_key(&leaf, &caKey);
         mbedtls_x509write_crt_set_subject_name(&leaf, "CN=127.0.0.1,O=Togeda Bridge");
         mbedtls_x509write_crt_set_issuer_name(&leaf, caName.c_str());
-        serial(leaf);
+        if (!serial(leaf)) { error = "no random numbers for the certificate"; break; }
         mbedtls_x509write_crt_set_validity(&leaf, stamp(now - 3600).c_str(),
                                            stamp(now + 800LL * 86400).c_str());
         mbedtls_x509write_crt_set_basic_constraints(&leaf, 0, -1);
@@ -143,7 +145,8 @@ bool create(const fs::path& dir, std::string& error) {
         sanIp.node.san.unstructured_name.p = ip;
         sanIp.node.san.unstructured_name.len = 4;
         sanIp.next = &sanDns;
-        mbedtls_x509write_crt_set_subject_alternative_name(&leaf, &sanIp);
+        // Without both names Safari would refuse the certificate, and load() would keep reusing it.
+        if (mbedtls_x509write_crt_set_subject_alternative_name(&leaf, &sanIp) != 0) { error = "certificate names failed"; break; }
         leafPem = pemOf(leaf);
         if (leafPem.empty()) { error = "certificate failed"; break; }
 
@@ -176,10 +179,28 @@ bool expiresSoon(const mbedtls_x509_crt& crt) {
 #endif
 }
 
+// ca.pem is the authority part of cert.pem (the leaf, then the authority). If it is missing or differs
+// (its write failed after the others went through), it is written again from the saved chain, so the
+// trust step has the authority this certificate was signed by.
+bool restoreAuthority(const fs::path& dir) {
+    const std::string chain = readFile(dir / "cert.pem");
+    static const std::string begin = "-----BEGIN CERTIFICATE-----";
+    const size_t first = chain.find(begin);
+    const size_t second = first == std::string::npos ? std::string::npos : chain.find(begin, first + begin.size());
+    if (second == std::string::npos) return false;
+    const std::string authority = chain.substr(second);
+    if (readFile(authorityFile(dir)) == authority) return true;
+    return writeFile(authorityFile(dir), authority);
+}
+
 bool load(const fs::path& dir, TlsIdentity& id) {
     if (mbedtls_x509_crt_parse_file(&id.chain, (dir / "cert.pem").string().c_str()) != 0) return false;
     if (mbedtls_pk_parse_keyfile(&id.key, (dir / "key.pem").string().c_str(), nullptr, rng, &random()) != 0) return false;
-    return !expiresSoon(id.chain);
+    // A certificate with another key (key.pem was made again, the certificate could not be written)
+    // can't serve TLS: make both again.
+    if (mbedtls_pk_check_pair(&id.chain.pk, &id.key, rng, &random()) != 0) return false;
+    if (expiresSoon(id.chain)) return false;
+    return restoreAuthority(dir);
 }
 
 

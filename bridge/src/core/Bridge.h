@@ -11,6 +11,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <thread>
 #include <vector>
 
@@ -93,7 +94,6 @@ struct BridgeStatus {
         bool authed = false;
         double ageMs = 0;      // since the page connected
         int tracks = 0, instances = 0;
-        double load = 0;       // summed chain load, share of real time
     };
     std::vector<Client> clients;
     int pairings = 0;
@@ -192,6 +192,7 @@ private:
     bool scanning_ = false;
     std::thread scanner_;
     std::atomic<bool> scanCancel_{false};
+    uint64_t scanGen_ = 0;  // main thread: a scan's results count only while its number is current
     std::unique_ptr<TlsIdentity> identity_;
     std::unique_ptr<Server> server_;
     std::string error_, certError_;
@@ -284,7 +285,10 @@ private:
     std::shared_ptr<HardwareHub> hardware_;
     bool handleHardware(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     nlohmann::json hardwareStatus();
-    std::function<void(std::function<void()>)> onMain_;  // postMain, skipped once the bridge is gone
+    // postMain, skipped once the bridge is gone. Holds its own copy of postMain, so a thread that still
+    // holds it after the bridge is destroyed never reaches into the bridge.
+    std::function<void(std::function<void()>)> onMain_;
+    uint64_t nextRequest_ = 0, nextSlotSerial_ = 0;  // main thread: plug-in requests and slots made
 
     std::map<int, SessionPtr> sessions_;  // main thread
     // I/O threads look streams up here.
@@ -295,7 +299,7 @@ private:
     std::atomic<bool> quit_{false};
     double lastCpuMs_ = 0, lastCpuWall_ = 0, cpu_ = 0;
     double lastNetMs_ = 0, net_ = 0;  // streaming share of cpu_
-    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
 }  // namespace bridge

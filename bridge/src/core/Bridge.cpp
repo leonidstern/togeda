@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <fstream>
 #include <future>
+#include <stdexcept>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +32,8 @@ const char* kVersion = DAW_BRIDGE_VERSION;
 // What the app is called in its messages (Leo 2026-11-09, "rename app to just
 // Togeda, without bridge"): the Togeda app on a Mac and on Windows.
 const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
+
+constexpr int64_t kMaxFrames53 = int64_t(1) << 50;  // far past any project, well inside a double's whole numbers
 
 // Pages origins of the DAW. Anything else is refused at the upgrade. Not
 // Pages preview addresses: every old deployment stays online at its own one.
@@ -65,7 +68,7 @@ constexpr double kLastCodeGraceMs = 30 * 1000, kLastCodeKnownMs = 5 * 60 * 1000;
 
 std::string randomHex(size_t bytes) {
     std::vector<uint8_t> b(bytes);
-    random().fill(b.data(), b.size());
+    if (!random().fill(b.data(), b.size())) throw std::runtime_error("no random numbers");  // never a token of zeros
     return hex(b.data(), b.size());
 }
 
@@ -127,13 +130,26 @@ std::string str(const json& j, const char* key, size_t max = 200) {
     auto it = j.find(key);
     if (it == j.end() || !it->is_string()) return {};
     std::string s = it->get<std::string>();
-    if (s.size() > max) s.resize(max);
+    if (s.size() > max) {
+        // Cut between characters: half of one is not valid UTF-8, and dump() refuses it.
+        size_t cut = max;
+        while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;
+        s.resize(cut);
+    }
     return s;
 }
 
 double num(const json& j, const char* key, double def) {
     auto it = j.find(key);
     return it != j.end() && it->is_number() ? it->get<double>() : def;
+}
+
+// A whole number field kept inside [lo, hi] (|lo|, |hi| below 2^53), so the conversion can't overflow:
+// converting a double that doesn't fit is undefined behavior, not an exception. Not a number: `def`.
+int64_t whole(const json& j, const char* key, int64_t def, int64_t lo, int64_t hi) {
+    const double d = num(j, key, double(def));
+    if (!(d == d)) return def;
+    return int64_t(std::clamp(d, double(lo), double(hi)));
 }
 
 bool flag(const json& j, const char* key) {
@@ -153,8 +169,16 @@ struct Bridge::TrackState {
     std::shared_ptr<Chain> chain;
     json spec;
     std::map<std::string, std::shared_ptr<Slot>> ready;  // created, not yet placed
-    std::set<std::string> creating;                      // slot keys
+    // A plug-in being made for a slot key. Only the answer to the request that is still here counts: the page
+    // may have replaced the plug-in, or the chain's rate changed, while it loaded.
+    struct Request {
+        uint64_t id = 0;
+        std::string plugin;
+        double rate = 0;
+    };
+    std::map<std::string, Request> creating;             // slot key -> request
     std::map<std::string, std::string> errors;           // slot key -> error
+    std::map<std::string, std::string> errorPlugin;      // slot key -> the plug-in that failed
     std::set<std::string> stateFailed;                   // slot keys
     std::set<std::string> reload;                        // slot keys: Reload asked, a new one replaces it
 };
@@ -167,7 +191,8 @@ struct Bridge::Session {
     std::map<std::string, TrackState> tracks;
     int nextStream = 1;
     std::mutex paramMutex;         // parameter changes come from any thread
-    std::map<std::pair<std::string, std::string>, std::set<int>> changed;
+    // (track, slot key, slot serial) -> parameter indices: a change belongs to the plug-in that made it
+    std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
 };
@@ -178,6 +203,14 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
     loadState();
     newCode();
+    auto post = std::make_shared<std::function<void(std::function<void()>)>>(platform_.postMain);
+    std::weak_ptr<std::atomic<bool>> alive = alive_;
+    onMain_ = [post, alive](std::function<void()> fn) {
+        if (!*post) return;
+        (*post)([alive, fn = std::move(fn)] {
+            if (auto a = alive.lock(); a && *a) fn();
+        });
+    };
 }
 
 Bridge::~Bridge() {
@@ -195,13 +228,7 @@ bool Bridge::start() {
     if (!identity_) identity_ = loadOrCreateIdentity(options_.dataDir, err);
     certError_ = identity_ ? "" : err;  // plain ws still works (Chrome)
 
-    std::weak_ptr<bool> alive = alive_;
-    auto onMain = [this, alive](std::function<void()> fn) {
-        platform_.postMain([alive, fn = std::move(fn)] {
-            if (auto a = alive.lock(); a && *a) fn();
-        });
-    };
-    onMain_ = onMain;
+    const auto onMain = onMain_;
     startUploads();
     ServerHandlers h;
     h.originAllowed = [this](const std::string& o) { return originAllowed(o); };
@@ -255,6 +282,7 @@ bool Bridge::start() {
     }
     lastCpuMs_ = cpuMs();
     lastCpuWall_ = nowMs();
+    quit_ = false;  // stop() set it: a bridge started again needs its ticker
     ticker_ = std::thread([this, onMain] {
         int n = 0;
         while (!quit_) {
@@ -278,6 +306,9 @@ void Bridge::stop() {
     quit_ = true;
     scanCancel_ = true;  // helpers are killed; the scan thread ends within ~20 ms
     if (scanner_.joinable()) scanner_.join();
+    // A cancelled scan never posted its last result, and results posted before are from it: forget them.
+    scanning_ = false;
+    ++scanGen_;
     if (ticker_.joinable()) ticker_.join();
     if (midi_) {
         for (const auto& [name, err] : midiIn_)
@@ -306,10 +337,12 @@ void Bridge::newCode() {
 
 void Bridge::makeCode() {
     uint32_t r = 0;
-    random().fill(&r, sizeof r);
+    const bool random_ok = random().fill(&r, sizeof r);
     char buf[8];
     std::snprintf(buf, sizeof buf, "%06u", r % 1000000u);
-    code_ = options_.fixedCode.empty() ? buf : options_.fixedCode;  // tests pair again with the same code
+    // Without random numbers there is no code (nothing pairs) rather than a guessable one.
+    code_ = !options_.fixedCode.empty() ? options_.fixedCode  // tests pair again with the same code
+            : random_ok ? std::string(buf) : std::string();
     wrongCodes_ = 0;
     pairingPaused_ = false;
     codeMadeMs_ = nowMs();
@@ -453,15 +486,16 @@ void Bridge::startScan() {
     if (scanner_.joinable()) scanner_.join();  // the last scan has finished
     scanning_ = true;
     scanCancel_ = false;
-    std::weak_ptr<bool> alive = alive_;
-    scanner_ = std::thread([this, alive] {
+    const uint64_t gen = ++scanGen_;
+    std::weak_ptr<std::atomic<bool>> alive = alive_;
+    scanner_ = std::thread([this, alive, gen] {
         audio_priority::background();  // plug-in scans never take time from sound (AudioPriority.h)
         for (size_t i = 0; i < hosts_.size() && !scanCancel_; ++i) {
             auto list = hosts_[i]->list(scanCancel_);
             if (scanCancel_) return;
-            platform_.postMain([this, alive, format = hosts_[i]->format(), list = std::move(list),
+            platform_.postMain([this, alive, gen, format = hosts_[i]->format(), list = std::move(list),
                                 skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung(), last = i + 1 == hosts_.size()] {
-                if (auto a = alive.lock(); !a || !*a) return;
+                if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
                 skipped_[format] = skipped;
                 hung_[format] = hung;
                 catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
@@ -600,7 +634,12 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
                   double(std::chrono::duration_cast<std::chrono::seconds>(
                              std::chrono::system_clock::now().time_since_epoch()).count())};
         pairings_.push_back(p);
-        saveState();
+        try {
+            saveState();
+        } catch (...) {
+            pairings_.pop_back();  // not kept: a record that can't be saved would break every later save
+            throw;
+        }
         s.authed = true;
         s.pairingId = p.id;
         s.name = p.name;
@@ -833,12 +872,10 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         }
         if (op == "ping") {
             std::weak_ptr<Session> weak = sp;
-            std::weak_ptr<bool> alive = alive_;
-            hw->ping([this, weak, alive, track, key](bool ok, int frames, std::string error) {
-                platform_.postMain([this, weak, alive, track, key, ok, frames, error] {
-                    auto a = alive.lock();
+            hw->ping([this, weak, onMain = onMain_, track, key](bool ok, int frames, std::string error) {
+                onMain([this, weak, track, key, ok, frames, error] {
                     auto s2 = weak.lock();
-                    if (!a || !*a || !s2) return;
+                    if (!s2) return;
                     json m = {{"t", "hwPing"}, {"track", track}, {"key", key}, {"ok", ok}, {"frames", frames}};
                     if (!ok) m["error"] = error;
                     send(*s2, m);
@@ -858,11 +895,8 @@ void Bridge::setHardware(std::shared_ptr<HardwareHub> hub) {
     hardware_ = std::move(hub);
     if (!hardware_) return;
     addHost(makeHardwareHost(hardware_));
-    std::weak_ptr<bool> alive = alive_;
-    hardware_->onChanged([this, alive] {
-        platform_.postMain([this, alive] {
-            auto a = alive.lock();
-            if (!a || !*a) return;
+    hardware_->onChanged([this, onMain = onMain_] {
+        onMain([this] {
             const json m = hardwareStatus();
             for (const auto& [id, s] : sessions_)
                 if (s->authed && s->hardware) send(*s, m);
@@ -896,21 +930,20 @@ bool Bridge::handleHardware(const SessionPtr& sp, const std::string& t, const js
     if (t == "hwCalibrate") {
         // Recording in Native (rec 4 there): the interface's round trip, a click
         // out of `out` into `in` through a cable, kept for this interface and buffer.
-        const int out = int(num(msg, "out", 0)), in = int(num(msg, "in", 0));
+        const int out = int(whole(msg, "out", 0, 0, 4096)), in = int(whole(msg, "in", 0, 0, 4096));
         std::weak_ptr<Session> weak = sp;
-        std::weak_ptr<bool> alive = alive_;
         auto hub = hardware_;
         hub->retain();
-        std::thread([this, weak, alive, hub, out, in] {
+        // The thread holds the hub and the dispatcher, never the bridge: it can outlive it.
+        std::thread([weak, onMain = onMain_, hub, out, in, this] {
             int frames = 0;
             std::string error;
             const bool ok = hub->ping(out, "", 0, in, frames, error);
             if (ok) hub->setRoundTrip(frames);
             hub->release();
-            platform_.postMain([this, weak, alive, ok, frames, error] {
-                auto a = alive.lock();
+            onMain([this, weak, ok, frames, error] {
                 auto s2 = weak.lock();
-                if (!a || !*a || !s2) return;
+                if (!s2) return;
                 json m = {{"t", "hwCalibrated"}, {"ok", ok}, {"frames", frames}};
                 if (!ok) m["error"] = error;
                 send(*s2, m);
@@ -974,7 +1007,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     if (t == "addPlace") {
         if (!platform_.pickFolder) return fail("unsupported", "This version of " + kApp + " can't show a folder dialog.");
         std::weak_ptr<Session> weak = sp;
-        std::weak_ptr<bool> alive = alive_;
+        std::weak_ptr<std::atomic<bool>> alive = alive_;
         platform_.pickFolder([this, weak, alive](std::string path) {
             if (auto a = alive.lock(); !a || !*a) return;
             json m = placesMessage();
@@ -1138,7 +1171,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                     if (good) spec.map.push_back({m[i].get<double>(), m[i + 1].get<double>()});
                 }
                 if (!good) continue;
-                const int mode = int(num(r, "mode", 0));
+                const int mode = int(whole(r, "mode", 0, 0, 2));
                 spec.settings.mode = mode == 1 ? daw::media::WarpMode::Repitch : mode == 2 ? daw::media::WarpMode::Beats : daw::media::WarpMode::Complex;
                 spec.settings.transpose = std::clamp(num(r, "transpose", 0), -48.0, 48.0);
                 spec.settings.formants = flag(r, "formants");
@@ -1148,40 +1181,41 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         if (msg.contains("sources") && msg["sources"].is_array())
             for (const auto& e : msg["sources"]) {
                 if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) continue;
-                const int id = e[0].get<int>();
+                const int64_t id = e[0].get<int64_t>();  // (not int: a wide number would wrap into range)
                 const std::string key = e[1].get<std::string>();
                 if (id < 0 || id >= 4096 || (key.size() != 64 && !renders.count(key))) continue;
-                sources.emplace_back(id, key);
+                sources.emplace_back(int(id), key);
             }
         if (!native_->setSong(bytes, sources, renders)) return fail("native", "The project didn't arrive whole.");
         // Which chain each engine link plays through: {track id: link}, the tracks this window runs plug-ins for.
         nativeLinks_.clear();
         if (msg.contains("links") && msg["links"].is_object())
             for (const auto& [track, k] : msg["links"].items())
-                if (k.is_number_integer() && k.get<int>() >= 0 && k.get<int>() < daw::kBridgeLinks && track.size() <= 100)
-                    nativeLinks_[track] = k.get<int>();
+                if (k.is_number_integer() && k.get<int64_t>() >= 0 && k.get<int64_t>() < daw::kBridgeLinks && track.size() <= 100)
+                    nativeLinks_[track] = int(k.get<int64_t>());
         wireNative(s);
         return true;
     }
     if (t == "nativePlay") {
-        native_->setTempo(num(msg, "bpm", 120), int(num(msg, "num", 4)), int(num(msg, "den", 4)));
-        return native_->play(int64_t(std::max(0.0, num(msg, "from", 0)))), true;
+        native_->setTempo(num(msg, "bpm", 120), int(whole(msg, "num", 4, 1, 64)), int(whole(msg, "den", 4, 1, 64)));
+        return native_->play(whole(msg, "from", 0, 0, kMaxFrames53)), true;
     }
     if (t == "nativeStop") return native_->stop(), true;
     if (t == "nativeLoop") {
         const bool on = msg.contains("on") && msg["on"].is_boolean() && msg["on"].get<bool>();
-        native_->setLoop(on, int64_t(num(msg, "start", 0)), int64_t(num(msg, "end", 0)));
+        native_->setLoop(on, whole(msg, "start", 0, -kMaxFrames53, kMaxFrames53), whole(msg, "end", 0, -kMaxFrames53, kMaxFrames53));
         return true;
     }
     if (t == "nativeLive") {
-        native_->live(int(num(msg, "i", -1)), int(num(msg, "what", 0)), float(num(msg, "v", 0)));
+        native_->live(int(whole(msg, "i", -1, -1, 1 << 20)), int(whole(msg, "what", 0, 0, 1 << 20)),
+                      float(std::clamp(num(msg, "v", 0), -1e9, 1e9)));
         return true;
     }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
     // Recording (recs 1 and 2): from a track's output (its engine index) or an interface input pair.
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     if (t == "nativeRec") {
-        const int track = int(num(msg, "track", -1)), pair = int(num(msg, "pair", -1));
+        const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
         std::string error;
         if (track < 0 && !hardware_) return fail("native", "Recording from the interface needs its Hardware Interface (Audio menu)."), true;
         if (!native_->recordStart(track, pair, track < 0 ? hardware_ : nullptr, hardware_ ? hardware_->roundTrip() : 0, error))
@@ -1196,15 +1230,18 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     }
     if (t == "nativeTakeRead") {
         // The take as float32 little-endian stereo, interleaved, a piece at a time.
-        const size_t size = nativeTake_.pcm.size() * sizeof(float), offset = size_t(std::max(0.0, num(msg, "offset", 0)));
-        const size_t n = offset < size ? std::min<size_t>(1u << 20, size - offset) : 0;
+        const size_t size = nativeTake_.pcm.size() * sizeof(float);
+        const double want = num(msg, "offset", 0);
+        if (!(want >= 0) || want > double(size)) return fail("native", "That is past the end of the take.");
+        const size_t offset = size_t(want);  // the end itself reads as an empty piece
+        const size_t n = std::min<size_t>(1u << 20, size - offset);
         const auto* bytes = reinterpret_cast<const uint8_t*>(nativeTake_.pcm.data());
         return send(s, {{"t", "nativeTakeData"}, {"offset", double(offset)}, {"size", double(size)},
                         {"data", base64Encode(bytes + offset, n)}, {"req", req}}), true;
     }
     if (t == "nativeTakeDone") return nativeTake_ = NativeEngine::Take{}, true;
     if (t == "nativeMonitor") {  // input monitoring (rec 8): pair into Main at track's fader; track -1: off
-        const int track = int(num(msg, "track", -1)), pair = int(num(msg, "pair", -1));
+        const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
         native_->monitor(track, pair, track >= 0 ? hardware_ : nullptr);
         return true;
     }
@@ -1544,9 +1581,14 @@ std::string makeQuick(const fs::path& file, const fs::path& out) {
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-        if (!o) return "The quick copy couldn't be saved.";
+        o.close();  // buffered bytes reach the disk here: a failure shows only now
+        if (!o) {
+            fs::remove(tmp, ec);
+            return "The quick copy couldn't be saved.";
+        }
     }
     fs::rename(tmp, out, ec);
+    if (ec) fs::remove(tmp, ec);
     return ec ? "The quick copy couldn't be saved." : "";
 }
 #endif
@@ -1589,11 +1631,10 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
     auto& waiting = quickWaiting_[hash];
     waiting.push_back({s.conn->id, req});
     if (waiting.size() > 1) return true;  // being made: it answers them all
+    // The thread holds the dispatcher, never the bridge: onMain checks on the main thread that it still exists.
     auto onMain = onMain_;
-    std::weak_ptr<bool> alive = alive_;
-    std::thread([this, onMain, alive, file, out, hash] {
+    std::thread([this, onMain, file, out, hash] {
         const std::string error = makeQuick(file, out);
-        if (auto a = alive.lock(); !a || !*a) return;  // the app is quitting
         onMain([this, out, hash, error] {
             const auto them = std::move(quickWaiting_[hash]);
             quickWaiting_.erase(hash);
@@ -1685,7 +1726,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     agentRuns_[thread] = cancel;
     send(s, {{"t", "agentStarted"}, {"req", req}, {"thread", thread}});
     auto onMain = onMain_;
-    std::weak_ptr<bool> alive = alive_;
+    std::weak_ptr<std::atomic<bool>> alive = alive_;
     const int conn = s.conn->id;
     std::thread([this, onMain, alive, conn, project, thread, dir, script, prompt, resume, out, err, cancel] {
         ProcessOptions po;
@@ -1809,8 +1850,8 @@ bool Bridge::handleUploads(const SessionPtr& sp, const std::string& t, const jso
     j.edge = str(msg, "edge", 300);
     j.api = str(msg, "api", 300);
     const double size = num(msg, "size", 0), part = num(msg, "partSize", 0);
-    j.size = uint64_t(std::max(0.0, size));
-    j.partSize = uint64_t(std::max(0.0, part));
+    j.size = uint64_t(std::clamp(size, 0.0, double(kMaxSongFile)));  // (checked below; the cast must fit first)
+    j.partSize = uint64_t(std::clamp(part, 0.0, double(kMaxSongFile)));
     j.multipart = msg.contains("multipart") && msg["multipart"].is_boolean() && msg["multipart"].get<bool>();
     const bool idOk = !j.upload.empty() && std::all_of(j.upload.begin(), j.upload.end(), [](char c) { return std::isxdigit((unsigned char)c) || c == '-'; });
     if (!isHash(j.hash) || !idOk || j.token.empty() || size <= 0 || size > double(kMaxSongFile) || (j.multipart && part < (5 << 20)))
@@ -1963,9 +2004,10 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     const json& spec = ts.spec;
     const double rate = num(spec, "rate", 48000);
     std::weak_ptr<Session> weak = sp;
-    std::weak_ptr<bool> alive = alive_;
+    const auto onMain = onMain_;
 
     if (!ts.chain || ts.chain->rate() != rate) {
+        ts.ready.clear();  // made for the old rate
         if (ts.chain) {
             std::lock_guard<std::mutex> lock(ioMutex_);
             streams_[s.conn->id].erase(ts.chain->stream());
@@ -2011,6 +2053,14 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             ts.ready.erase(r);
             ts.reload.erase(key);
         }
+        // What an earlier plug-in under this key left behind says nothing about this one.
+        if (auto r = ts.ready.find(key); r != ts.ready.end() && r->second->pluginId != plugin) ts.ready.erase(r);
+        if (auto e = ts.errorPlugin.find(key); e != ts.errorPlugin.end() && e->second != plugin) {
+            ts.errors.erase(key);
+            ts.errorPlugin.erase(e);
+        }
+        if (auto q = ts.creating.find(key); q != ts.creating.end() && (q->second.plugin != plugin || q->second.rate != rate))
+            ts.creating.erase(q);  // another plug-in or rate is wanted now: its answer will be dropped
         const PluginDesc* desc = findPlugin(plugin);
         if (desc) st["name"] = desc->name;
         if (slot) {
@@ -2045,7 +2095,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             st["status"] = "limit";
         } else if (Host* host = hostFor(plugin)) {
             st["status"] = "loading";
-            ts.creating.insert(key);
+            const uint64_t request = ++nextRequest_;
+            ts.creating[key] = {request, plugin, rate};
             std::vector<uint8_t> state;
             if (sl.contains("state") && sl["state"].is_string()) {
                 const auto& b64 = sl["state"].get_ref<const std::string&>();
@@ -2056,20 +2107,24 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             json values = sl.contains("params") && sl["params"].is_object() ? sl["params"] : json::object();
             const std::string name = desc->name;
             host->create(plugin, rate, kMaxFrames,
-                         [this, weak, alive, track, key, plugin, name, state, values](std::unique_ptr<Plugin> p,
-                                                                                     std::string err) {
+                         [this, weak, onMain, track, key, plugin, name, state, values, request](std::unique_ptr<Plugin> p,
+                                                                                                  std::string err) {
                 // Always continue on a fresh main-thread turn: some hosts call back inline.
                 std::shared_ptr<Plugin> holder(std::move(p));
-                platform_.postMain([this, weak, alive, track, key, plugin, name, state, values, holder, err] {
-                    auto a = alive.lock();
+                onMain([this, weak, onMain, track, key, plugin, name, state, values, request, holder, err] {
                     auto sess = weak.lock();
-                    if (!a || !*a || !sess) return;
+                    if (!sess) return;
                     auto it = sess->tracks.find(track);
                     if (it == sess->tracks.end()) return;
                     TrackState& t = it->second;
-                    t.creating.erase(key);
+                    // Only the request still wanted counts; the page has asked for something else since
+                    // (applyChain started that one, or will), and this plug-in is let go.
+                    const auto q = t.creating.find(key);
+                    if (q == t.creating.end() || q->second.id != request) return;
+                    t.creating.erase(q);
                     if (!holder) {
                         t.errors[key] = err.empty() ? "could not load" : err;
+                        t.errorPlugin[key] = plugin;
                     } else {
                         // Default settings when the saved ones don't load; the page is told.
                         if (!state.empty() && !holder->setState(state)) t.stateFailed.insert(key);
@@ -2078,6 +2133,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         slot->pluginId = plugin;
                         slot->name = name;
                         slot->plugin = holder;
+                        slot->serial = ++nextSlotSerial_;
                         for (const auto& pi : holder->params()) {
                             if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
                             slot->paramIds[size_t(pi.index)] = pi.id;
@@ -2087,17 +2143,17 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                             int i = paramIndex(*slot, id);
                             if (i >= 0) holder->setParam(i, std::clamp(v.get<float>(), 0.0f, 1.0f));
                         }
-                        Session* raw = sess.get();
-                        slot->plugin->onParamChanged = [weak, raw, track, key](int index) {
-                            if (weak.expired()) return;
-                            std::lock_guard<std::mutex> lock(raw->paramMutex);
-                            raw->changed[{track, key}].insert(index);
+                        // Any thread: hold the session (not just look at it) while its list is changed.
+                        slot->plugin->onParamChanged = [weak, track, key, serial = slot->serial](int index) {
+                            const auto live = weak.lock();
+                            if (!live) return;
+                            std::lock_guard<std::mutex> lock(live->paramMutex);
+                            live->changed[{track, key, serial}].insert(index);
                         };
-                        slot->plugin->onLatencyChanged = [this, weak, alive, track] {
-                            platform_.postMain([this, weak, alive, track] {
-                                auto a2 = alive.lock();
+                        slot->plugin->onLatencyChanged = [this, weak, onMain, track] {
+                            onMain([this, weak, track] {
                                 auto s2 = weak.lock();
-                                if (!a2 || !*a2 || !s2) return;
+                                if (!s2) return;
                                 auto it2 = s2->tracks.find(track);
                                 if (it2 == s2->tracks.end() || !it2->second.chain) return;
                                 send(*s2, {{"t", "latency"}, {"track", track},
@@ -2105,11 +2161,10 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                                            {"lead", it2->second.chain->lead()}});
                             });
                         };
-                        slot->plugin->onEditorClosed = [this, weak, alive, track, key] {
-                            platform_.postMain([this, weak, alive, track, key] {
-                                auto a2 = alive.lock();
+                        slot->plugin->onEditorClosed = [this, weak, onMain, track, key] {
+                            onMain([this, weak, track, key] {
                                 auto s2 = weak.lock();
-                                if (!a2 || !*a2 || !s2) return;
+                                if (!s2) return;
                                 send(*s2, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", false}});
                                 send(*s2, {{"t", "dirty"}, {"track", track}, {"key", key}});
                             });
@@ -2144,26 +2199,27 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
 
 void Bridge::flushParams() {
     for (auto& [id, sp] : sessions_) {
-        std::map<std::pair<std::string, std::string>, std::set<int>> changed;
+        decltype(sp->changed) changed;
         {
             std::lock_guard<std::mutex> lock(sp->paramMutex);
             changed.swap(sp->changed);
         }
         for (auto& [tk, indices] : changed) {
-            auto ts = sp->tracks.find(tk.first);
+            auto ts = sp->tracks.find(std::get<0>(tk));
             if (ts == sp->tracks.end() || !ts->second.chain) continue;
             for (auto& slot : ts->second.chain->slots()) {
-                if (slot->key != tk.second) continue;
+                // A change of a plug-in that has been replaced under the same key is not the new one's.
+                if (slot->key != std::get<1>(tk) || slot->serial != std::get<2>(tk)) continue;
                 int n = 0;
                 for (int i : indices) {
                     float v;
                     std::string text;
                     if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
                     const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
-                    send(*sp, {{"t", "param"}, {"track", tk.first}, {"key", tk.second}, {"i", i}, {"id", pid},
+                    send(*sp, {{"t", "param"}, {"track", std::get<0>(tk)}, {"key", std::get<1>(tk)}, {"i", i}, {"id", pid},
                                {"v", v}, {"text", text}});
                 }
-                send(*sp, {{"t", "dirty"}, {"track", tk.first}, {"key", tk.second}});
+                send(*sp, {{"t", "dirty"}, {"track", std::get<0>(tk)}, {"key", std::get<1>(tk)}});
             }
         }
     }

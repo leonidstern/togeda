@@ -75,11 +75,22 @@ void MidiParser::feed(const uint8_t* data, size_t n, const std::function<void(co
 
 std::vector<std::string> uniqueNames(const std::vector<std::string>& names) {
     std::vector<std::string> out;
+    // Every name that exists is reserved first, so a generated "Keys 2" never lands on a port that is
+    // really called that, nor on another generated one.
+    std::set<std::string> taken;
+    for (const auto& n : names) taken.insert(n.empty() ? "MIDI Port" : n);
     std::map<std::string, int> seen;
     for (const auto& n : names) {
         const std::string base = n.empty() ? "MIDI Port" : n;
-        const int k = ++seen[base];
-        out.push_back(k == 1 ? base : base + " " + std::to_string(k));
+        int& k = seen[base];
+        if (++k == 1) {
+            out.push_back(base);
+            continue;
+        }
+        std::string name = base + " " + std::to_string(k);
+        while (taken.count(name)) name = base + " " + std::to_string(++k);
+        taken.insert(name);
+        out.push_back(name);
     }
     return out;
 }

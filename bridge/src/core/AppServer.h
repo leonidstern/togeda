@@ -43,6 +43,7 @@ public:
     fs::path resolve(const std::string& path) const;
 
 private:
+    static fs::path resolveIn(const fs::path& base, const std::string& target);
     void acceptLoop();
     void serve(Sock fd);
     mutable std::mutex rootMutex_;
