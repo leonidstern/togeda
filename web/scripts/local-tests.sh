@@ -396,6 +396,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e headless-e2e ${APP_BUNDLE:+"TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"}
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
+    run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the headless test (togeda-render didn't build)"
   fi

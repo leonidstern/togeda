@@ -219,6 +219,14 @@ if(APPLE)
   target_link_libraries(togeda-picture PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
     "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
 endif()
+# togeda-listen: a song at a link (YouTube, SoundCloud, Bandcamp) heard in a hidden web view, this app's own sound
+# taken with ScreenCaptureKit, for taste profiles (Mac, macOS 13+; togeda.ts taste add <link>). Nothing is downloaded.
+if(APPLE)
+  add_executable(togeda-listen src/tools/togeda-listen.mm)
+  target_compile_options(togeda-listen PRIVATE -fobjc-arc)
+  target_link_libraries(togeda-listen PRIVATE "-framework Foundation" "-framework AppKit" "-framework WebKit" "-framework CoreMedia"
+    "-framework AVFoundation" "-framework CoreAudio" "-weak_framework ScreenCaptureKit")
+endif()
 add_executable(native-out-test tests/native-out-test.cpp)  # the real sound output; passes with none (CI)
 target_link_libraries(native-out-test PRIVATE daw_bridge_core)
 if(NOT WIN32)

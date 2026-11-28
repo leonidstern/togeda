@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxSlot, type Track, type TrackRole } from "../../src/arrange/model";
+import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
@@ -23,11 +23,14 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
 import { LIBRARY_READERS, type LibEntry } from "./libraries";
+import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
+import { block, entriesAll, loadLinks, renderBatch, saveLinks, siteGate, ytdlp } from "./links";
+import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music } from "./taste";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
@@ -516,7 +519,10 @@ function streaming(l: Look) {
  * services would play it, and suggested commands (not run: try them with
  * --dry-run).
  */
-async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string; deep?: boolean }) {
+async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string; deep?: boolean; taste?: string }) {
+  // --taste <profile> (taste ear 1): where the project falls outside a taste profile's ranges, alone or with references.
+  const tasted = b.taste ? (await tasteCheck(o.dir, b.taste))[0] as ReturnType<typeof check> : null;
+  if (tasted && !refs.length && !b.before && !b.runs && !b.since && !b.with) return { comparedWith: `taste ${tasted.profile}`, summary: tasted.outside, taste: tasted, suggested: tasted.suggested };
   const mine = await analyze(o, b);
   const deep = b.deep && refs.length ? await compareDeep(o, home(refs[0])) : null;
   let theirs: Look[] = [], label: string;
@@ -574,8 +580,8 @@ async function compare(o: Open, refs: string[], b: { from?: string; to?: string;
   return {
     comparedWith: label, columns: ["mix", "reference", "difference"], ...rows, bands,
     tempo: { project: mine.project.bpm, mix: mine.tempo, reference: theirs.map((l) => l.tempo) }, key: { mix: mine.key, reference: theirs.map((l) => l.key) },
-    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: [...moves, ...(deep?.suggested ?? [])], plugins: mine.plugins,
-    ...(deep ? { deep: deep.report } : {}),
+    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: [...moves, ...(deep?.suggested ?? []), ...(tasted?.suggested ?? [])], plugins: mine.plugins,
+    ...(deep ? { deep: deep.report } : {}), ...(tasted ? { taste: tasted } : {}),
   };
 }
 
@@ -647,7 +653,28 @@ async function compareDeep(o: Open, ref: string) {
     if (Math.abs(a.outsideKeyPercent - c.outsideKeyPercent) >= 20) say.push(`${a.outsideKeyPercent}% of your bars have a chord outside the key, ${c.outsideKeyPercent}% of theirs`);
     return { mix: a, reference: c };
   })() : null;
-  return { report: { sections, arrangement, groove, swing, lowEnd: low, harmony: harmony ?? (pitched ? "no chords found" : "left out: one of them has no notes (drums or noise)"), summary: say }, suggested };
+  // 6. The ear (taste ear 2-4): how yours goes as heard, its monotony and its transitions, next to theirs.
+  const mine = await hearProject(o, true, mm as unknown as Music), theirsH = heardFile(basename(ref), rm as unknown as Music);
+  const mt = transitionSummary(transitions(mine)), rt = transitionSummary(transitions(theirsH));
+  const mMono = monotony(mine), rMono = monotony(theirsH);
+  const kinds = (t: typeof rt) => (["fill", "gap", "riser", "impact", "reverse"] as const).filter((k) => t.share[k] >= 0.3).map((k) => (k === "gap" ? "a gap" : k === "impact" ? "an impact" : `a ${k}`));
+  if (mt.changes && mt.nothing / mt.changes > rt.nothing / Math.max(1, rt.changes) + 0.2)
+    say.push(`${mt.nothing} of ${mt.changes} changes have nothing${kinds(rt).length ? `, theirs have ${kinds(rt).join(" or ")}` : `; ${rt.nothing} of ${rt.changes} of theirs`}`);
+  if (mMono.longestStill >= 16 && mMono.longestStill > rMono.longestStill + 4) {
+    say.push(`nothing changes for ${mMono.longestStill} bars at a stretch in yours (${mMono.stillRuns.map((x) => `bars ${x.fromBar}-${x.toBar}`).join(", ")}), at most ${rMono.longestStill} in theirs`);
+    for (const st of mMono.stillRuns.slice(0, 2)) {
+      const clipId = mine.drumTrack ? mine.clipAt?.(mine.drumTrack, st.fromBar + 7) : null;
+      suggested.push(clipId ? `togeda vary ${P} '#${clipId}' --busier 0.4 --bar ${st.fromBar + 7 - (o.model.clipById(clipId) ? Math.floor(o.model.tempoMap().barAt(o.model.clipById(clipId)!.span.s) + 1e-9) : 0)} --dry-run   # something new in bars ${st.fromBar}-${st.toBar}`
+        : `togeda pattern ${P} techno-fill --at ${st.fromBar + 7} --bars 1 --track ${JSON.stringify(mine.drumTrack ?? "Drums")} --dry-run   # a fill to break bars ${st.fromBar}-${st.toBar}`);
+    }
+  }
+  // A fill into each change of yours that has nothing, where theirs mostly have one (pattern <style>-fill, Togeda's rules).
+  if (rt.share.fill >= 0.3) for (const c of transitions(mine).filter((x) => changeText(x) === "nothing").slice(0, 3))
+    suggested.push(`togeda pattern ${P} techno-fill --at ${c.bar - 1} --bars 1 --track ${JSON.stringify(mine.drumTrack ?? "Drums")} --dry-run   # a fill into ${c.name} (bar ${c.bar})`);
+  if (rt.share.gap >= 0.3) for (const c of transitions(mine).filter((x) => changeText(x) === "nothing").slice(0, 2))
+    suggested.push(`togeda auto ${P} main vol ${c.bar - 1}.4.1=0 ${c.bar - 1}.4.2=-60 ${c.bar - 1}.4.4=-60 ${c.bar}=0 --dry-run   # a gap on the last beat before ${c.name}`);
+  const ear = { listen: listen(mine, 8), monotony: { mix: mMono.lines, reference: rMono.lines }, transitions: { mix: mt.lines, reference: rt.lines } };
+  return { report: { sections, arrangement, groove, swing, lowEnd: low, harmony: harmony ?? (pitched ? "no chords found" : "left out: one of them has no notes (drums or noise)"), ear, summary: say }, suggested };
 }
 
 const PCS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
@@ -682,6 +709,544 @@ function harmonyOf(m: { chords: string[]; key: { key: string }[] }) {
     asMajor: loopNums.map((n) => { const c2 = named(n), r = PCS.indexOf(c2.replace(/m$/, "")), t = (tonic + (minor ? 3 : 0)) % 12; const x = NUMERALS[(r - t + 12) % 12]; return c2.endsWith("m") ? x.replace(/[IV]+/, (r2) => r2.toLowerCase()) : x; }),
     outsideKeyPercent: Math.round((100 * seq.filter((x) => x !== "-" && !inKey.includes(x)).length) / bars.length),
   };
+}
+
+// ---------- The taste ear (Leo 2026-11-28, "do recs as well"; taste.ts) ----------
+
+/** Bar lines of the project (frames at 48 kHz), from bar 1 to the bar after the last clip ends. */
+function barLines(o: Open, end: number): number[] {
+  const map = o.model.tempoMap(), out: number[] = [];
+  for (let b = 0; b < 2000; b++) {
+    const f = o.model.ticksToFrames(map.tickOfBar(b));
+    out.push(Math.round(f));
+    if (f >= end) break;
+  }
+  return out;
+}
+/**
+ * A project as heard (taste ear 2-4): its mix bounced dry, the ear on the project's own bars (togeda-render
+ * ear --bars), music for chords and swing; sections from its markers (else the ones music finds, at their
+ * time); which tracks sound in each bar; parts that repeat bar for bar with no change.
+ */
+async function hearProject(o: Open, full = true, given?: Music): Promise<Heard & { lufs: number | null; music: Music | null }> {
+  const m = o.model, end = songEnd(o);
+  if (end <= 0) throw new Error("nothing to hear: the project has no clips");
+  const dir = mkdtempSync(join(tmpdir(), "togeda-ear-")), mix = join(dir, "mix.wav");
+  try {
+    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: true, app: false })) as { lufs?: number | null };
+    const lines = barLines(o, end);
+    const ear = JSON.parse(execFileSync(renderBin(), ["ear", mix, "--bars", lines.join(",")], { encoding: "utf8", maxBuffer: 64 << 20 })) as Ear;
+    // music (about 8 s for a song) for chords, swing and, without markers, sections; left out when only the ear counts (taste learn).
+    const mu = given ?? (full ? JSON.parse(execFileSync(renderBin(), ["music", mix], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music
+      : { chords: [], sections: [], swingPercent: null, firstBarAt: 0, bpm: m.bpm() } as unknown as Music);
+    const map = m.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1, n = ear.bars.length;
+    let marks = m.markers().map((k) => ({ name: k.name, bar: barOf(k.tick) })).filter((k) => k.bar <= n).sort((x, y) => x.bar - y.bar);
+    marks = marks.filter((k, i) => i === 0 || k.bar !== marks[i - 1].bar);
+    let sections: Heard["sections"];
+    if (marks.length >= 2) {
+      if (marks[0].bar > 1) marks.unshift({ name: "Start", bar: 1 });
+      sections = marks.map((k, i) => ({ name: k.name, fromBar: k.bar, toBar: i + 1 < marks.length ? marks[i + 1].bar - 1 : n }));
+    } else {
+      // The ear is on the project's own bars, so its cuts are project bars (music's own sections aren't: left out).
+      sections = heardFile(o.name, { ...mu, ear, sections: [] }).sections;
+      sections = sections.filter((s) => s.toBar >= s.fromBar);
+    }
+    // What plays in each bar, and each track's bars as fingerprints (notes, or the audio and where in it).
+    const playing: string[][] = Array.from({ length: n }, () => []);
+    const prints = new Map<string, string[]>();
+    const clipAt = new Map<string, string>();
+    for (const t of m.tracks()) {
+      if (t.mute || t.group) continue;
+      const fp: string[] = Array(n).fill("");
+      for (const c of m.clips().filter((c) => c.span.t === t.id && !c.mute && !c.lane)) {
+        const a = barOf(c.span.s), z = barOf(Math.max(c.span.s, m.clipEnd(c) - 1));
+        for (let bi = a; bi <= Math.min(n, z); bi++) {
+          const s0 = map.tickOfBar(bi - 1), s1 = map.tickOfBar(bi);
+          let sound = !c.notes;
+          let key = c.notes ? "" : `${c.blob}@${Math.round(m.ticksToFrames(s0) - m.ticksToFrames(c.span.s) + c.span.o)}`;
+          if (c.notes) {
+            const inBar = c.notes.filter((x) => !x.off).map((x) => ({ x, at: m.midiTickOnTimeline(c, x.t) })).filter(({ at }) => at >= s0 && at < s1);
+            sound = inBar.length > 0;
+            key = inBar.map(({ x, at }) => `${x.p}:${Math.round(at - s0)}:${x.d}:${x.v}`).sort().join(",");
+          }
+          if (!sound) continue;
+          if (!playing[bi - 1].includes(t.name)) playing[bi - 1].push(t.name);
+          fp[bi - 1] += key;
+          clipAt.set(`${t.name}|${bi}`, c.id);
+        }
+      }
+      prints.set(t.name, fp);
+    }
+    // Repeats: a track playing the same bar (or the same 2 or 4 bars) 8 bars or more in a row, note for note.
+    const repeats: Heard["repeats"] = [];
+    for (const [name, fp] of prints) {
+      let i = 0;
+      while (i < n) {
+        let found: { period: number; to: number } | null = null;
+        for (const p of [1, 2, 4]) {
+          if (!fp[i] || i + p >= n) continue;
+          let j = i + p;
+          while (j < n && fp[j] && fp[j] === fp[j - p]) j++;
+          if (j - i >= Math.max(8, 2 * p) && (!found || j > found.to)) found = { period: p, to: j };
+        }
+        if (found) {
+          repeats.push({ track: name, fromBar: i + 1, toBar: found.to, what: `the same ${found.period === 1 ? "bar" : `${found.period} bars`} ${Math.round((found.to - i) / found.period)} times with no change` });
+          i = found.to;
+        } else i++;
+      }
+    }
+    const drumTrack = m.tracks().find((t) => /drum|beat|kit|perc/i.test(t.name))?.name ?? null;
+    const hp: Heard = {
+      name: o.name, kind: "project", bpm: m.bpm(), ear, sections, chords: Array.from({ length: n }, (_, i) => mu.chords[Math.max(0, Math.min(mu.chords.length - 1, Math.round(((lines[i] / RATE - mu.firstBarAt) * mu.bpm) / 240)))] ?? "N"),
+      swing: mu.swingPercent, pitched: mean0(ear.bars.map((x) => x.flat)) < 0.25, playing, repeats, project: o.dir, drumTrack,
+      clipAt: (tr, bi) => clipAt.get(`${tr}|${bi}`) ?? null,
+    };
+    return { ...hp, lufs: b.lufs ?? null, music: full ? mu : null };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const mean0 = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0);
+/** A file or a project as heard, with its harmony's bars per chord (for taste measures). */
+async function hearAny(path: string): Promise<{ heard: Heard; barsPerChord: number | null; lufs: number | null; open?: Open }> {
+  const p = resolve(path.replace(/^~(?=\/|$)/, homedir()));
+  if (existsSync(p) && (p.endsWith(".togeda") || (statSync(p).isDirectory() && readdirSync(p).some((n) => n.endsWith(".togeda"))))) {
+    const o = await openKept(p);
+    const h = await hearProject(o);
+    return { heard: h, barsPerChord: h.pitched ? harmonyOf({ chords: h.chords, key: [{ key: guessKey(h.chords) }] })?.barsPerChord ?? null : null, lufs: h.lufs, open: o };
+  }
+  if (!existsSync(p)) throw new Error(`no file or project at ${path}`);
+  const mu = await musicOf(p, renderBin());
+  const h = heardFile(basename(p).replace(/\.[^.]+$/, ""), mu);
+  return { heard: h, barsPerChord: h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null, lufs: null };
+}
+/** The commonest chord's root, as a key for numerals (a project's bars have no key reading of their own). */
+function guessKey(chords: string[]): string {
+  const c = new Map<string, number>();
+  for (const x of chords) if (x !== "N") c.set(x, (c.get(x) ?? 0) + 1);
+  return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "C";
+}
+/** Listening notes, monotony and transitions for a file or a project, as text or JSON. */
+async function listenText(path: string, every: number, asJson: boolean): Promise<string> {
+  const { heard } = await hearAny(path);
+  const notes = listen(heard, every), mono = monotony(heard), tr = transitionSummary(transitions(heard));
+  if (asJson) return JSON.stringify({ ok: true, command: "listen", result: { name: heard.name, every, bars: heard.ear.bars.length, sections: heard.sections, notes, monotony: { ...mono, lines: undefined, said: mono.lines }, transitions: tr } });
+  return [`${heard.name}: ${heard.ear.bars.length} bars, ${heard.sections.length} sections (${heard.kind === "project" ? "the project's bars and sections" : "bars and sections as heard"}), one line per ${every} bars`, "",
+    ...notes, "", "monotony and surprise:", ...(mono.lines.length ? mono.lines.map((l) => `  ${l}`) : ["  no run of 16 bars without change, no exact copies"]),
+    ...(mono.surprises.length ? [`  biggest changes at bars ${mono.surprises.join(", ")}`] : []),
+    "", `transitions (${tr.changes} change${tr.changes === 1 ? "" : "s"}, ${tr.nothing} with nothing):`, ...tr.lines.map((l) => `  ${l}`)].join("\n");
+}
+
+// ---------- Taste profiles, decisions, ranking (taste.ts) ----------
+
+const LINK = /^https?:\/\//i;
+/**
+ * A link played silently (taste 1b, the fallback without yt-dlp): togeda-listen (bridge/src/tools/togeda-listen.mm,
+ * Mac) opens it in a hidden WKWebView and takes only that web view's sound through a muted Core Audio process tap
+ * (macOS 14.2+; nothing reaches the speakers), at 1x, into a temp file read here
+ * and deleted at once. TOGEDA_LISTEN_OFF=1 turns it off (tests).
+ */
+const listenBin = () => process.env.TOGEDA_LISTEN_BIN ?? [join(ROOT, "build-bridge", "togeda-listen"), join(ROOT, "build", "togeda-listen")].find((p) => existsSync(p));
+const STOPPED = "stopped";
+/**
+ * One track played by a player (slot of of): the whole track, muted, at 1x; `early` gets the growing file after 30 s
+ * of it (a first reading), `live` the process (to stop it). Rejects with "closed" when the person closed the player.
+ */
+async function listenToLink(url: string, maxSeconds: number, say: (w: string) => void, o: { slot?: number; of?: number; early?: (file: string) => void; live?: (p: import("node:child_process").ChildProcess) => void } = {}):
+  Promise<{ title: string; music: Music; speed: number }> {
+  if (process.env.TOGEDA_LISTEN_OFF) throw new Error("silent playback is off (TOGEDA_LISTEN_OFF)");
+  const exe = listenBin();
+  if (!exe) throw new Error("listening to links needs togeda-listen (Mac): cmake --build build-bridge --target togeda-listen");
+  const dir = mkdtempSync(join(tmpdir(), "togeda-listen-")), out = join(dir, "heard.wav");
+  try {
+    const r = await new Promise<{ code: number; json: string }>((ok) => {
+      const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds), "--slot", String(o.slot ?? 0), "--of", String(o.of ?? 1)], { stdio: ["ignore", "pipe", "pipe"] });
+      o.live?.(p);
+      let so = "";
+      p.stdout.on("data", (d) => (so += d));
+      p.stderr.on("data", (d) => String(d).split("\n").filter(Boolean).forEach((l) => { if (/togeda-listen: early/.test(l)) o.early?.(out); else if (process.env.TOGEDA_LISTEN_VERBOSE) say(l); }));
+      p.on("close", (code) => ok({ code: code ?? 1, json: so }));
+    });
+    const j = (() => { try { return JSON.parse(r.json.trim().split("\n").pop() ?? "{}"); } catch { return {}; } })() as { title?: string; seconds?: number; error?: string; speed?: number };
+    if (j.error === "closed") throw new Error("closed");
+    if (r.code === 4 || r.code === 143) throw new Error(STOPPED);
+    if (r.code !== 0 || j.error || !existsSync(out)) throw new Error(`${url}: ${j.error ?? "nothing heard"}`);
+    const music = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
+    // A page's title as the song's: Bandcamp's "▶︎ " while playing and " | Album | Artist" after it, YouTube's " - YouTube".
+    const title = (j.title || url).replace(/^[\s▶︎►]+/u, "").replace(/ - YouTube$/, "").replace(/^(.+?) \| (.+?) \| (.+)$/, "$3 - $1");
+    return { title, music, speed: j.speed ?? 1 };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+/** An album's, set's or playlist's own track list, read from its page by a player that plays nothing. */
+async function listTracks(url: string): Promise<{ url: string; title: string }[]> {
+  if (!/bandcamp\.com\/album\/|soundcloud\.com\/[^/]+\/sets\/|[?&]list=|youtube\.com\/playlist/.test(url)) return [{ url, title: "" }];
+  const exe = listenBin();
+  if (!exe) return [{ url, title: "" }];
+  const r = await new Promise<string>((ok) => execFile(exe, [url, "--list"], { encoding: "utf8", timeout: 60_000 }, (_e, so) => ok(so)));
+  try { const t = (JSON.parse(r.trim().split("\n").pop() ?? "{}") as { tracks?: { url: string; title: string }[] }).tracks ?? []; return t.length ? t : [{ url, title: "" }]; } catch { return [{ url, title: "" }]; }
+}
+/** A provisional reading of a track still playing: the growing file's sound (tempo, brightness, busyness). */
+function earlyReading(file: string): string {
+  try {
+    const f = JSON.parse(execFileSync(renderBin(), ["features", file], { encoding: "utf8", timeout: 30_000 })) as { bpm: number; onsetsPerSecond: number; bands: number[] };
+    return `about ${Math.round(f.bpm)} BPM, ${f.onsetsPerSecond.toFixed(1)} hits a second`;
+  } catch { return "too little yet"; }
+}
+
+/**
+ * Links played silently, whole tracks, by up to 5 muted players at once (5 per site at most; Leo 2026-11-28, "muted
+ * players, 5 at once at 2x"): an album's, set's or playlist's tracks from its page, each track once ever and 50 a day
+ * per site; a first reading after 30 s of each, the final one when it has played to its end (only finished tracks
+ * count). Closing a player's window stops the run; what finished is kept.
+ */
+async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
+  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures }) => void, how: string[], failed: string[]) {
+  const tracks: { url: string; title: string; site: string; key: string }[] = [];
+  for (const l of links) {
+    if (l.why) say(`${l.url}: played silently (${l.why})`);
+    for (const t of await listTracks(l.url)) {
+      const site = (() => { try { return new URL(t.url).hostname.replace(/^(www|m)\./, "").replace(/^.*\.bandcamp\.com$/, "bandcamp.com"); } catch { return "other"; } })();
+      const key = `played:${t.url.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`;
+      if (tracks.some((x) => x.key === key)) continue;
+      const kept = store.songs[key];
+      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
+      tracks.push({ url: t.url, title: t.title || t.url, site, key });
+    }
+  }
+  if (!tracks.length) return;
+  const players = Math.max(1, Math.min(5, Math.round(o.players)));
+  say(`playing ${tracks.length} track${tracks.length === 1 ? "" : "s"} silently, whole, ${Math.min(players, tracks.length)} at a time (muted players at 1x; Ctrl+C stops)`);
+  const running = new Set<import("node:child_process").ChildProcess>(), perSite = new Map<string, number>();
+  let next = 0, stopped = false;
+  const onInt = () => { stopped = true; for (const p of running) p.kill("SIGTERM"); };
+  process.once("SIGINT", onInt);
+  const worker = async (slot: number) => {
+    while (!stopped) {
+      const i = tracks.findIndex((t, k) => k >= next && (perSite.get(t.site) ?? 0) < 5);
+      if (i < 0 || next >= tracks.length) return;
+      const [t] = tracks.splice(i, 1);
+      const gate = siteGate(store, t.site, o.cap);
+      if (gate) { failed.push(`${t.title}: ${gate}`); continue; }
+      store.sites[t.site].count++;
+      perSite.set(t.site, (perSite.get(t.site) ?? 0) + 1);
+      let child: import("node:child_process").ChildProcess | null = null;
+      try {
+        const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
+        const h = heardFile(r.title, r.music), measures = measure(h, h.pitched ? harmonyOf(r.music)?.barsPerChord ?? null : null);
+        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: "played" };
+        saveLinks(store);
+        put({ url: t.url, title: r.title, measures });
+        how.push(`${r.title}: played silently, whole`);
+        say(`${r.title}: sound ✓ form ✓`);
+      } catch (e) {
+        store.sites[t.site].count--;
+        const m = (e as Error).message;
+        if (m === "closed") { if (!stopped) say("a player was closed: stopping; finished tracks are kept"); onInt(); }
+        else if (m !== STOPPED) failed.push(`${t.title}: ${m}`);
+      } finally {
+        if (child) running.delete(child);
+        perSite.set(t.site, (perSite.get(t.site) ?? 1) - 1);
+        saveLinks(store);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(players, tracks.length) }, (_, k) => worker(k)));
+  process.removeListener("SIGINT", onInt);
+  if (stopped && tracks.length) failed.push(`${tracks.length} track${tracks.length === 1 ? "" : "s"} not played (stopped)`);
+}
+
+/** `togeda taste …`: profiles (add, list, show, remove, check), decisions (decide, learn) and rank. */
+async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
+  const [sub, ...pos] = a.pos;
+  const say = (w: string) => process.stderr.write(`${w}\n`);
+  const out = (v: unknown, text: string) => (asJson ? JSON.stringify({ ok: true, command: `taste ${sub}`, result: v }) : text);
+  if (!sub || sub === "list") {
+    const list = profiles();
+    return out(list, list.length ? list.map((p) => `${p.name}  ${p.songs} song${p.songs === 1 ? "" : "s"}  (made ${p.made.slice(0, 10)})`).join("\n") : "no taste profiles yet: togeda taste add <name> <files, folders or links>");
+  }
+  if (sub === "add") {
+    const [name, ...inputs] = pos;
+    if (!name || !inputs.length) throw new Error("taste add <name> <files | folders | links…>");
+    const p = loadProfile(name) ?? { name, made: new Date().toISOString(), songs: [] };
+    const files: string[] = [], links: string[] = [];
+    for (const x of inputs) {
+      if (LINK.test(x)) { links.push(x); continue; }
+      const f = resolve(x.replace(/^~(?=\/|$)/, homedir()));
+      if (!existsSync(f)) throw new Error(`no file or folder ${x}`);
+      if (statSync(f).isDirectory()) files.push(...audioUnder([f], /\.(wav|wave|aif|aiff|flac|mp3|m4a)$/i, 5000).sort());
+      else files.push(f);
+    }
+    const added: string[] = [], failed: string[] = [], how: string[] = [];
+    const put = (s: (typeof p.songs)[number]) => { p.songs = [...p.songs.filter((x) => x.file !== s.file), s]; added.push(s.title); };
+    let done = 0;
+    for (const f of files) {
+      try {
+        const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
+        if (mu.ear.bars.length < 8) { failed.push(`${basename(f)}: under 8 bars, not a song`); continue; }
+        put({ file: f, title: h.name, measures: measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null), added: new Date().toISOString(), via: "file" });
+      } catch (e) { failed.push(`${basename(f)}: ${(e as Error).message}`); }
+      say(`taste add: ${++done} of ${files.length} files read`);
+    }
+    // Links (pick 2): rendered with the person's own yt-dlp when it's here (links.ts: polite limits), else played
+    // silently through the process tap. Each song's measures are kept by its site's id: fetched once ever.
+    // Links only on request (Leo 2026-11-28, "need on request for yt, bandcamp soundcloud etc"): an agent fetches
+    // or plays a link only when the person asked for that link; --on-request says they did.
+    if (links.length && !a.flags["on-request"]) throw new Error(`links are fetched only when the person asks for them: add --on-request once they have (${links.length} link${links.length === 1 ? "" : "s"}; files and folders work without it)`);
+    if (links.length) {
+      const y = ytdlp(), store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
+      if (!y && !a.flags.play) say("no yt-dlp here: links are played silently instead, by muted players");
+      else if (y && !a.flags.play) {
+        if (y.old) say(`yt-dlp ${y.version} is over 60 days old: brew upgrade yt-dlp (sites change, old versions fail)`);
+        if (!y.deno && links.some((u) => /youtu/.test(u))) say("YouTube needs Deno for yt-dlp (its EJS page): brew install deno; YouTube links are played silently until then");
+      }
+      // Links played silently go into a queue, played by up to 5 muted players at once after the rendered ones.
+      const queue: { url: string; why: string }[] = [];
+      const silent = async (url: string, why: string) => { queue.push({ url, why }); };
+      // First what each link holds (metadata only: a playlist's or album's ids), then only songs not measured before,
+      // within the day's cap, one yt-dlp run per site.
+      const todo = new Map<string, { key: string; url: string; title: string }[]>();
+      // --play: through the sites' own players (muted, whole tracks) even when yt-dlp is here.
+      const yt = (u: string) => !a.flags.play && !!y && !(/youtu/.test(u) && !y.deno);
+      const held = y ? await entriesAll(y, links.filter(yt)) : new Map();
+      for (const url of links) {
+        try {
+          if (!yt(url)) { await silent(url, ""); continue; }
+          const got = held.get(url)!;
+          if (got.error) {
+            if (got.block) { block(store, got.site, got.error); saveLinks(store); await silent(url, `${got.site} blocked yt-dlp: ${got.error}`); continue; }
+            failed.push(`${url}: ${got.error}`); continue;
+          }
+          for (const e of got.list) {
+            const kept = store.songs[e.key];
+            if (kept && !a.flags.refresh) { put({ file: e.url, title: kept.title, measures: kept.measures, added: new Date().toISOString(), via: "link" }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not fetched again`); continue; }
+            const gate = siteGate(store, got.site, cap);
+            if (gate) {
+              if (store.sites[got.site]?.blockedUntil) { await silent(e.url, gate); continue; }
+              failed.push(`${e.title}: ${gate}`); continue;
+            }
+            store.sites[got.site].count++;  // counted when queued, so a batch keeps to the cap
+            todo.set(got.site, [...(todo.get(got.site) ?? []), e]);
+          }
+        } catch (err) { failed.push(`${url}: ${(err as Error).message}`); }
+      }
+      for (const [site, songs] of todo) {
+        say(`rendering ${songs.length} song${songs.length === 1 ? "" : "s"} from ${site} (audio only, the smallest stream; 8-12 s between songs)`);
+        const r = await renderBatch(y!, songs, async (song, file) => {
+          const mu = JSON.parse(execFileSync(renderBin(), ["music", file], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
+          const h = heardFile(song.title, mu), ms = measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null);
+          store.songs[song.key] = { title: song.title, url: song.url, measures: ms, at: new Date().toISOString(), via: "rendered" };
+          saveLinks(store);
+          put({ file: song.url, title: song.title, measures: ms, added: new Date().toISOString(), via: "link" });
+          how.push(`${song.title}: rendered (yt-dlp, audio deleted)`);
+        }, say);
+        const left = songs.filter((x) => !r.done.includes(x.key));
+        store.sites[site].count -= left.length;
+        if (r.block) {
+          block(store, site, r.block);
+          for (const x of left) { try { await silent(x.url, `${site} blocked yt-dlp: ${r.block}`); } catch (err) { failed.push(`${x.title}: ${(err as Error).message}`); } }
+        } else for (const f of r.failed) failed.push(`${songs.find((x) => x.key === f.key)?.title ?? f.key}: ${f.error}`);
+        saveLinks(store);
+      }
+      if (queue.length) await playQueue(queue, store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
+        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, added: new Date().toISOString(), via: "link" }); }, how, failed);
+    }
+    saveProfile(p);
+    return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
+      ...how.map((h) => `  ${h}`), ...failed.map((f) => `  not added: ${f}`)].join("\n"));
+  }
+  if (sub === "show") {
+    const p = loadProfile(pos[0] ?? "");
+    if (!p) throw new Error(`no taste profile "${pos[0] ?? ""}" (taste list)`);
+    return asJson ? JSON.stringify({ ok: true, command: "taste show", result: p }) : showProfile(p);
+  }
+  if (sub === "remove") {
+    const [name, ...which] = pos;
+    if (!which.length) { if (!removeProfile(name ?? "")) throw new Error(`no taste profile "${name}"`); return out({ removed: name }, `${name} removed`); }
+    const p = loadProfile(name);
+    if (!p) throw new Error(`no taste profile "${name}"`);
+    const before = p.songs.length;
+    p.songs = p.songs.filter((s) => !which.some((w) => s.file === resolve(w) || s.file === w || s.title === w));
+    saveProfile(p);
+    return out({ profile: name, removed: before - p.songs.length }, `${before - p.songs.length} removed from ${name}, ${p.songs.length} left`);
+  }
+  if (sub === "check") {
+    const [target, name] = pos;
+    if (!target || !name) throw new Error("taste check <project | file> <profile>");
+    return out(...(await tasteCheck(target, name)));
+  }
+  if (sub === "decide") return tasteDecide(pos, asJson, agent);
+  if (sub === "learn") {
+    const got = await learnDecisions(pos, say);
+    const rows = decisions();
+    return out({ measuredNow: got, decisions: rows.length, enough: rows.length >= ENOUGH, words: learnedText(rows) }, [...(got ? [`${got} new decision${got === 1 ? "" : "s"} measured`] : []), ...learnedText(rows)].join("\n"));
+  }
+  if (sub === "rank") return tasteRank(pos, a, asJson);
+  throw new Error("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>");
+}
+
+/** taste check, and compare --taste: the project's measures against a profile. */
+async function tasteCheck(target: string, name: string): Promise<[unknown, string]> {
+  const p = loadProfile(name);
+  if (!p) throw new Error(`no taste profile "${name}" (taste list; taste add ${name} <files>)`);
+  if (!p.songs.length) throw new Error(`${name} has no songs yet`);
+  const { heard, barsPerChord } = await hearAny(target);
+  const ms = measure(heard, barsPerChord), tr = transitions(heard), mono = monotony(heard);
+  const r = check(ms, p, { project: heard.project, transitionsOf: tr, monotonyOf: mono, drumTrack: heard.drumTrack });
+  return [r, [`${heard.name} against ${p.name} (${p.songs.length} song${p.songs.length === 1 ? "" : "s"}):`, ...(r.note ? [`  (${r.note})`] : []), ...r.outside.map((l) => `  ${l}`),
+    ...(r.suggested.length ? ["", "to try (not run):", ...r.suggested.map((l) => `  ${l}`)] : [])].join("\n")];
+}
+
+/** Decisions kept in a project (the window's Keep, Revert and Keep Take; `taste decide`), agentEdits.ts. */
+type Kept = AgentDecision;
+async function tasteDecide(pos: string[], asJson: boolean, agent: string): Promise<string> {
+  const [path, kind, ref] = pos;
+  if (!path || (kind !== "keep" && kind !== "revert")) throw new Error("taste decide <project> keep|revert [<edit id> | last]");
+  const o = await openKept(path);
+  const done = new Set(decisionsOf(o.doc).map((d) => d.edit));
+  const edits = agentEdits(o.doc);
+  const e = !ref || ref === "last" ? edits.find((x) => !done.has(x.id)) : edits.find((x) => x.id === ref);
+  if (!e) throw new Error(ref && ref !== "last" ? `no agent edit ${ref} (togeda history)` : "no agent edit left to decide on");
+  let said = "";
+  if (kind === "revert") { const r = revertEdit(o.doc, e); said = ` (${r.put} put back${r.kept ? `, ${r.kept} newer kept` : ""})`; }
+  noteDecision(o.doc, { kind, edit: e.id, by: e.by, what: e.what, at: Date.now() });
+  o.doc.commit();
+  await saveKept(o);
+  void agent;
+  return asJson ? JSON.stringify({ ok: true, command: "taste decide", result: { kind, edit: e.id, by: e.by, what: e.what } }) : `${kind === "keep" ? "kept" : "reverted"} ${e.by}: ${e.what}${said}`;
+}
+
+/** A state of the project in the learned features over bars a..z (dry bounce, the ear on its bars). */
+async function featuresAt(o: Open, a: number, z: number, notes: number) {
+  // Nothing in the project yet (before an agent's first edit): silence.
+  if (songEnd(o) <= 0) return regionFeatures({ bars: [], novelty: [], prev: [], still: [], copies: [] }, a, z, -70, notes, []);
+  const h = await hearProject(o, false);
+  return regionFeatures(h.ear, a, z, h.lufs ?? -70, notes, transitions(h));
+}
+const sub = (x: Record<Feature, number>, y: Record<Feature, number>) => Object.fromEntries(FEATURES.map((k) => [k, Math.round((x[k] - y[k]) * 1000) / 1000])) as Record<Feature, number>;
+const forkOpen = (o: Open, doc: LoroDoc): Open => ({ ...o, doc, model: new Model(doc as never, "agent") });
+/** How many notes differ between two states, over all MIDI clips. */
+function notesChanged(x: Model, y: Model): number {
+  const set = (m: Model) => new Set(m.clips().flatMap((c) => (c.notes ?? []).map((n) => `${c.id}:${n.p}:${n.t}:${n.d}:${n.v}`)));
+  const a = set(x), b = set(y);
+  let d = 0;
+  for (const k of a) if (!b.has(k)) d++;
+  for (const k of b) if (!a.has(k)) d++;
+  return d;
+}
+
+/**
+ * taste learn: every decision kept in the projects (the window's folder, or those named) not measured yet is
+ * measured: the edit's bars before and after (for a take: the kept take and each other one), bounced dry and
+ * heard, and logged in ~/.togeda/taste/decisions.jsonl with the feature change. Returns how many were new.
+ */
+async function learnDecisions(paths: string[], say: (w: string) => void): Promise<number> {
+  const dirs = paths.length ? paths : (() => { const root = join(homedir(), "Music", "Togeda"); try { return readdirSync(root).map((n) => join(root, n)).filter((d) => statSync(d).isDirectory()); } catch { return []; } })();
+  const seen = new Set(decisions().map((d) => d.key));
+  let n = 0;
+  for (const d of dirs) {
+    let o: Open;
+    try { o = await openKept(d); } catch { continue; }
+    const list = decisionsOf(o.doc);
+    if (!list.length) continue;
+    const map = o.model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+    for (const k of list) {
+      const key = `${o.project}|${k.kind}|${k.edit ?? k.reply}`;
+      if (seen.has(key)) continue;
+      try {
+        if (k.kind !== "take") {
+          const e = agentEdits(o.doc).find((x) => x.id === k.edit);
+          if (!e) continue;
+          const first = [...e.changes].sort((x, y) => x.counter - y.counter)[0], last = [...e.changes].sort((x, y) => y.counter - x.counter)[0];
+          const before = forkOpen(o, o.doc.forkAt(first.deps)), after = forkOpen(o, o.doc.forkAt([{ peer: last.peer, counter: last.counter + last.length - 1 }]));
+          const places = editPlaces(o.doc, o.model, e);
+          const za = places.length ? barOf(Math.min(...places.map((x) => x.s))) : 1, zz = places.length ? barOf(Math.max(...places.map((x) => x.e)) - 1) : 8;
+          say(`taste learn: ${basename(d)}: ${k.kind} ${e.by}: ${e.what} (bars ${za}-${zz})`);
+          const x = sub(await featuresAt(after, Math.max(1, za - 1), zz + 1, notesChanged(before.model, after.model)), await featuresAt(before, Math.max(1, za - 1), zz + 1, 0));
+          logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0 }), n++;
+        } else {
+          const tk = takesOf(o, k.comment!, k.reply!);
+          if (!tk || !k.before) continue;
+          const kept = tk.list.findIndex((t) => t.label === k.kept);
+          if (kept < 0) continue;
+          const base = o.doc.forkAt(k.before);
+          const at = (i: number) => { const f = base.fork(); const mm = new Model(f as never, "agent"); mm.keepTake(tk, i); f.commit(); return forkOpen(o, f); };
+          const c = o.model.clipById(tk.clip);
+          const za = c ? barOf(o.model.midiTickOnTimeline(c, tk.s)) : 1, zz = c ? barOf(o.model.midiTickOnTimeline(c, tk.e) - 1) : 4;
+          const baseModel = new Model(base as never, "agent");
+          const feats = [];
+          for (let i = 0; i < tk.list.length; i++) { const s = at(i); feats.push(await featuresAt(s, Math.max(1, za - 1), zz + 1, notesChanged(baseModel, s.model))); }
+          for (let i = 0; i < tk.list.length; i++) if (i !== kept) logDecision({ key: `${key}|${i}`, project: o.project, kind: "take", at: k.at, by: k.by, what: `${k.kept} over ${tk.list[i].label}: ${k.what}`, x: sub(feats[kept], feats[i]), y: 1 }), n++;
+          logDecision({ key, project: o.project, kind: "take", at: k.at, by: k.by, what: `marker`, x: sub(feats[kept], feats[kept]), y: 1 });
+        }
+      } catch (e) { say(`taste learn: ${basename(d)}: ${(e as Error).message}`); }
+      seen.add(key);
+    }
+  }
+  return n;
+}
+/** A reply's takes, from the project's comments. */
+function takesOf(o: Open, comment: string, reply: string): Takes | null {
+  const doc = new LoroDoc();
+  if (o.parts.comments) doc.import(o.parts.comments);
+  const t = doc.getMap("comments").get(comment) as { toJSON?: () => { replies?: Record<string, { takes?: Takes }> } } | undefined;
+  return t?.toJSON?.().replies?.[reply]?.takes ?? null;
+}
+
+/**
+ * taste rank: agent ideas ranked by what the person kept and reverted before (taste learn's fit), before they
+ * hear them: a comment's takes (the newest reply with takes), takes not sent yet (#clip --a … --b …), or other
+ * versions of the project (.togeda files). Below 10 decisions they stay in the order given, with what each changes.
+ */
+async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<string> {
+  const [path, ...refs] = pos;
+  if (!path || (!refs.length && a.flags.a === undefined)) throw new Error("taste rank <project> <comment id> | <#clip> --a <notes> --b <notes> … | <other .togeda…>");
+  const o = await openKept(path);
+  const map = o.model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+  const rows = decisions();
+  type Cand = { label: string; open: Open; a: number; z: number };
+  const cands: Cand[] = [];
+  let region: [number, number] = [1, 8];
+  const fromTakes = (tk: Takes, base: LoroDoc) => {
+    const c = o.model.clipById(tk.clip);
+    region = c ? [barOf(o.model.midiTickOnTimeline(c, tk.s)), barOf(o.model.midiTickOnTimeline(c, tk.e) - 1)] : region;
+    tk.list.forEach((t, i) => { const f = base.fork(); new Model(f as never, "agent").keepTake(tk, i); f.commit(); cands.push({ label: t.label, open: forkOpen(o, f), a: region[0], z: region[1] }); });
+  };
+  if (refs[0]?.startsWith("#")) {
+    const c = clip(o, refs[0].slice(1));
+    const list: NoteIn[][] = [];
+    for (const k of "abcdef") { if (a.flags[k] === undefined) break; list.push(notesArg(a, k)); }
+    const tk = takesFromNotes(o, c.id, list);
+    fromTakes(tk, o.doc);
+  } else if (refs[0] && !refs[0].endsWith(".togeda") && !existsSync(refs[0])) {
+    const doc = new LoroDoc();
+    if (o.parts.comments) doc.import(o.parts.comments);
+    const t = doc.getMap("comments").get(refs[0]) as { toJSON?: () => { replies?: Record<string, { at: number; takes?: Takes }> } } | undefined;
+    const reply = Object.values(t?.toJSON?.().replies ?? {}).filter((r) => r.takes).sort((x, y) => y.at - x.at)[0];
+    if (!reply?.takes) throw new Error(`no takes on comment ${refs[0]} (togeda comments)`);
+    fromTakes(reply.takes, o.doc);
+  } else {
+    const end = songEnd(o);
+    region = [1, barLines(o, end).length - 1];
+    for (const r of refs) cands.push({ label: basename(r), open: await open(r), a: region[0], z: region[1] });
+  }
+  const now = await featuresAt(o, Math.max(1, region[0] - 1), region[1] + 1, 0);
+  const scored = [];
+  for (const c of cands) {
+    const x = sub(await featuresAt(c.open, Math.max(1, c.a - 1), c.z + 1, notesChanged(o.model, c.open.model)), now);
+    scored.push({ label: c.label, score: score(rows, x), change: deltaText(x), x });
+  }
+  const ranked = rows.length >= ENOUGH ? [...scored].sort((x, y) => (y.score ?? 0) - (x.score ?? 0)) : scored;
+  const head = rows.length >= ENOUGH ? `ranked by ${rows.length} decisions (taste learn): most likely kept first` : `${rows.length} decision${rows.length === 1 ? "" : "s"} learned: too few to rank (${ENOUGH} first); in the order given, with what each changes`;
+  return asJson ? JSON.stringify({ ok: true, command: "taste rank", result: { decisions: rows.length, ranked: rows.length >= ENOUGH, list: ranked } })
+    : [head, ...ranked.map((c, i) => `${i + 1}. ${c.label}${c.score !== null ? `  ${c.score > 0 ? "+" : ""}${c.score}` : ""}  ${c.change}`)].join("\n");
+}
+/** Takes as `togeda takes` makes them (comments.ts replyTakes), without replying: taste rank before sending. */
+function takesFromNotes(o: Open, clipId: string, list: NoteIn[][]): Takes {
+  const m = o.model, c = m.clipById(clipId);
+  if (!c?.notes) throw new Error("rank: takes go on a MIDI clip");
+  if (list.length < 2) throw new Error("rank: 2 takes or more (--a, --b …)");
+  const o0 = c.span.o / m.midiFramesPerTick(), bar = m.ticksPerBar();
+  const takes = list.map((ns, i) => ({ label: String.fromCharCode(65 + i), notes: ns.map((n) => [pitchOf(n.pitch) ?? 60, Math.round(o0 + n.at * PPQ), Math.max(1, Math.round(n.length * PPQ)), Math.max(1, Math.min(127, Math.round(n.velocity ?? 100)))] as [number, number, number, number]) }));
+  const all = takes.flatMap((x) => x.notes);
+  return { clip: clipId, s: Math.floor((Math.min(...all.map((n) => n[1])) - o0) / bar) * bar + o0, e: Math.ceil((Math.max(...all.map((n) => n[1] + n[2])) - o0) / bar) * bar + o0, list: takes };
 }
 
 /**
@@ -2087,11 +2652,11 @@ export const OPS: Record<string, Op> = {
     },
   },
   compare: {
-    usage: "compare <project> <reference.wav…> [--deep] | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
-    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands; --deep: section by section, the arrangement, the groove and the low end against the first reference",
+    usage: "compare <project> <reference.wav…> [--deep] [--taste <profile>] | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
+    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands; --deep: section by section, the arrangement, the groove and the low end against the first reference, how yours goes as heard (listen), its monotony and its transitions next to theirs; --taste: where it falls outside a taste profile's ranges",
     run: (o, a) => compare(o, a.pos, { ...rangeOf(a),
       before: !!a.flags.before, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined, since: a.flags.since ? String(a.flags.since) : undefined,
-      with: a.flags.with ? String(a.flags.with) : undefined, deep: !!a.flags.deep }),
+      with: a.flags.with ? String(a.flags.with) : undefined, deep: !!a.flags.deep, taste: a.flags.taste ? String(a.flags.taste) : undefined }),
   },
   match: {
     usage: "match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>]", write: true,
@@ -2433,6 +2998,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
+      "togeda listen <project | audio file> [--every 4|8]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new), then monotony and what happens at each section change",
+      "togeda taste add <name> <files|folders|links… --on-request> [--play] [--players 5] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links: rendered with your own yt-dlp when installed (audio only, deleted after measuring; each song once ever, 8-12 s apart, 2 MB/s, 50 a day per site, a site that answers 429 or a bot check left alone 24 h; no cookies or sign-in), else played through the sites' own players, muted, whole tracks, 5 at once, at 1x",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
@@ -2715,6 +3282,13 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       `bass: ${(r.bass as { pitch: number }[]).length} notes, top line: ${(r.top as { pitch: number }[]).length} notes${built ? `\nbuilt: ${built.join(", ")}` : ""}`].join("\n");
   }
   if (cmd === "library") return library(parse(rest), asJson, agent);
+  // togeda listen <project | file> [--every 4|8] (taste ear 2): the song as a listener hears it, then monotony and transitions.
+  if (cmd === "listen") {
+    const a = parse(rest);
+    if (!a.pos[0]) throw new Error("listen <project | audio file> [--every 4|8]");
+    return listenText(a.pos[0], a.flags.every ? Math.max(1, num(a.flags.every, "every")) : 8, asJson);
+  }
+  if (cmd === "taste") return taste(parse(rest), asJson, agent);
   if (cmd === "patterns") {
     // The generative side (src/generative): togeda patterns [words] | sources | fill <source> | clean <source> | repeats
     const a = parse(rest), [op, id] = a.pos;

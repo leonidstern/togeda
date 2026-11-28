@@ -464,6 +464,225 @@ std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r
 // minor triads, a bass chroma for the root), its sections (where the bars'
 // loudness, tone and harmony change, lettered by likeness), and tempo and key
 // over time (every 8 bars). One JSON object.
+// The ear (Leo 2026-11-28, "taste ear" 2-4): what a listener hears bar by bar. Per bar, in 16 steps: loudness
+// (dB RMS), brightness (share over 4 kHz) and hits (spectral flux of all bands against the song's median);
+// onsets a second in three bands (under 150 Hz, to 4 kHz, over), each band's level, and how noisy it is
+// (spectral flatness 100 Hz-10 kHz). Then a bar-by-bar self-similarity (chroma, hit pattern, loudness,
+// brightness, band balance) for Foote's novelty (a 4-bar checkerboard), runs of bars that barely change
+// ("still") and stretches that copy earlier bars ("copies"). A JSON object; togeda.ts reads it as music.
+constexpr double kCopy = 0.035, kStill = 0.09;  // bar distances (0 same, 1 nothing alike): measured on loops and songs
+std::string earOf(const std::vector<float>& mono, const float* chL, const float* chR, long long frames, const std::vector<std::array<long long, 2>>& spans, const std::vector<std::array<double, 12>>& chromaOf) {
+    constexpr size_t M = 1024, HM = 256;
+    const size_t nF = frames >= (long long)M ? size_t((frames - (long long)M) / (long long)HM + 1) : 0;
+    std::vector<std::array<float, 3>> pw(nF), fx(nF);
+    std::vector<float> flat(nF), total(nF);
+    {
+        std::vector<double> w(M), re(M), im(M), prev(M / 2, -10.0);
+        for (size_t i = 0; i < M; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
+        // A floor 50 dB under the song's average bin (Parseval: about 0.75 M times the mean square): the log rises of
+        // near-silent bins aren't hits, or a quiet break would be as busy as a drop.
+        double ms = 0;
+        for (long long i = 0; i < frames; ++i) ms += double(mono[size_t(i)]) * mono[size_t(i)] / double(frames);
+        const double floor = std::max(1e-10, 1e-5 * 0.75 * double(M) * ms);
+        std::fill(prev.begin(), prev.end(), std::log10(floor));
+        for (size_t f = 0; f < nF; ++f) {
+            for (size_t i = 0; i < M; ++i) re[i] = mono[f * HM + i] * w[i], im[i] = 0;
+            fft(re, im);
+            std::array<double, 3> p{}, d{};
+            double lsum = 0, asum = 0, n = 0;
+            for (size_t k = 1; k < M / 2; ++k) {
+                const double hz = double(k) * kRate / double(M), q = re[k] * re[k] + im[k] * im[k], lg = std::log10(q + floor);
+                if (hz >= 30 && hz < 16000) {
+                    const int b = hz < 150 ? 0 : hz < 4000 ? 1 : 2;
+                    p[size_t(b)] += q;
+                    if (lg - prev[k] > 0) d[size_t(b)] += lg - prev[k];
+                }
+                if (hz >= 100 && hz < 10000) lsum += std::log(q + 1e-12), asum += q, n += 1;
+                prev[k] = lg;
+            }
+            for (int b = 0; b < 3; ++b) pw[f][size_t(b)] = float(p[size_t(b)]), fx[f][size_t(b)] = float(d[size_t(b)]);
+            total[f] = float(d[0] + d[1] + d[2]);
+            flat[f] = asum > 1e-9 && n ? float(std::exp(lsum / n) / (asum / n)) : 0.f;
+        }
+    }
+    // Onsets per band: its flux a bin, smoothed over 6 frames (32 ms: a saw bass's period ripple isn't a hit), a peak
+    // over its neighbours (±8 frames) and 0.6 of its spread over the local mean (±40 frames), 80 ms apart.
+    std::vector<std::vector<size_t>> onsets(3);
+    {
+        std::array<double, 3> bins{};
+        for (size_t k = 1; k < M / 2; ++k) { const double hz = double(k) * kRate / double(M); if (hz >= 30 && hz < 16000) bins[hz < 150 ? 0 : hz < 4000 ? 1 : 2] += 1; }
+        for (int b = 0; b < 3; ++b) {
+            std::vector<double> sm(nF, 0);
+            double run = 0;
+            for (size_t f = 0; f < nF; ++f) {
+                run += fx[f][size_t(b)] / bins[size_t(b)];
+                if (f >= 6) run -= fx[f - 6][size_t(b)] / bins[size_t(b)];
+                if (f >= 3) sm[f - 3] = run / 6;  // centred: frames f-3 .. f+2
+            }
+            double mu = 0, sd = 0;
+            for (double v : sm) mu += v / double(std::max<size_t>(1, nF));
+            for (double v : sm) sd += (v - mu) * (v - mu) / double(std::max<size_t>(1, nF));
+            sd = std::sqrt(sd);
+            size_t last = 0;
+            const size_t gap = size_t(0.08 * kRate / double(HM));
+            for (size_t f = 8; f + 8 < nF; ++f) {
+                const double v = sm[f];
+                bool peak = v > 0;
+                for (size_t k = f - 8; k <= f + 8 && peak; ++k) if (sm[k] > v) peak = false;
+                if (!peak) continue;
+                double m = 0;
+                const size_t a = f >= 40 ? f - 40 : 0, z = std::min(nF, f + 41);
+                for (size_t k = a; k < z; ++k) m += sm[k];
+                m /= double(z - a);
+                if (v < m + 0.6 * sd || (!onsets[size_t(b)].empty() && f - last < gap)) continue;
+                // The hit itself: the frame of the most raw flux under the smoothing's window (a plateau's first frame is early).
+                size_t at = f;
+                for (size_t k = f >= 2 ? f - 2 : 0; k <= std::min(nF - 1, f + 3); ++k) if (fx[k][size_t(b)] > fx[at][size_t(b)]) at = k;
+                onsets[size_t(b)].push_back(at), last = f;
+            }
+        }
+    }
+    std::vector<float> tot(total);
+    std::nth_element(tot.begin(), tot.begin() + long(tot.size() / 2), tot.end());
+    const double medHit = tot.empty() ? 1 : std::max(1e-6, double(tot[tot.size() / 2]));
+    const size_t N = spans.size();
+    struct EB { std::array<double, 16> db, bright, hit; std::array<std::string, 3> steps{std::string(16, '.'), std::string(16, '.'), std::string(16, '.')}; std::array<double, 3> on, band; double flat, level, width; };
+    std::vector<EB> eb(N);
+    // A frame's rise is heard where its window ends (a hit shows in the first frame that holds it), so a frame counts at its end.
+    const auto frameAt = [&](long long s) { return s <= (long long)M ? size_t(0) : size_t((s - (long long)M + (long long)HM - 1) / (long long)HM); };
+    for (size_t i = 0; i < N; ++i) {
+        const long long a = spans[i][0], z = std::min(frames, spans[i][1]);
+        EB& e = eb[i];
+        double eAll = 0, mid = 0, side = 0;
+        for (long long k = std::max(0LL, a); k < z; ++k) { const double l = chL[k], r = chR[k]; mid += (l + r) * (l + r), side += (l - r) * (l - r); }
+        e.width = mid > 0 ? 100 * std::sqrt(side / mid) : 0;
+        for (int s = 0; s < 16; ++s) {
+            const long long s0 = a + (z - a) * s / 16, s1 = a + (z - a) * (s + 1) / 16;
+            double sq = 0;
+            for (long long k = std::max(0LL, s0); k < s1; ++k) sq += double(mono[size_t(k)]) * mono[size_t(k)];
+            eAll += sq;
+            e.db[size_t(s)] = 10 * std::log10(sq / double(std::max(1LL, s1 - s0)) + 1e-12);
+            double hi = 0, all = 0, hit = 0, nf = 0;
+            for (size_t f = frameAt(s0); f < std::min(nF, frameAt(s1)); ++f) hi += pw[f][2], all += pw[f][0] + pw[f][1] + pw[f][2], hit += total[f], nf += 1;
+            e.bright[size_t(s)] = all > 0 ? 100 * hi / all : 0;
+            // The step's mean flux (a peak frame's height moves with where the frames fall; the mean doesn't).
+            e.hit[size_t(s)] = nf ? hit / nf / medHit : 0;
+            for (int b = 0; b < 3; ++b)
+                if (std::any_of(onsets[size_t(b)].begin(), onsets[size_t(b)].end(), [&](size_t f) { return f >= frameAt(s0) && f < frameAt(s1); })) e.steps[size_t(b)][size_t(s)] = 'x';
+        }
+        e.level = 10 * std::log10(eAll / double(std::max(1LL, z - a)) + 1e-12);
+        const size_t f0 = frameAt(a), f1 = std::min(nF, frameAt(z));
+        const double secs = double(std::max(1LL, z - a)) / kRate;
+        for (int b = 0; b < 3; ++b) {
+            e.on[size_t(b)] = double(std::count_if(onsets[size_t(b)].begin(), onsets[size_t(b)].end(), [&](size_t f) { return f >= f0 && f < f1; })) / secs;
+            double p = 0;
+            for (size_t f = f0; f < f1; ++f) p += pw[f][size_t(b)];
+            e.band[size_t(b)] = 10 * std::log10(p / double(std::max<size_t>(1, f1 - f0)) / double(M) + 1e-12);
+        }
+        double fl = 0;
+        for (size_t f = f0; f < f1; ++f) fl += flat[f];
+        e.flat = f1 > f0 ? fl / double(f1 - f0) : 0;
+    }
+    // Bar distance: 0 for the same bar, about 1 for nothing alike.
+    const auto cosd = [](const double* x, const double* y, size_t n) {
+        double xy = 0, xx = 0, yy = 0;
+        for (size_t k = 0; k < n; ++k) xy += x[k] * y[k], xx += x[k] * x[k], yy += y[k] * y[k];
+        if (xx < 1e-12 && yy < 1e-12) return 0.0;
+        if (xx < 1e-12 || yy < 1e-12) return 1.0;
+        return std::clamp(1 - xy / std::sqrt(xx * yy), 0.0, 1.0);
+    };
+    const auto brightOf = [](const EB& e) { double s = 0; for (double v : e.bright) s += v; return s / 16; };
+    std::vector<double> D(N * N, 0);
+    for (size_t i = 0; i < N; ++i)
+        for (size_t j = i + 1; j < N; ++j) {
+            const EB &x = eb[i], &y = eb[j];
+            const bool sx = x.level < -70, sy = y.level < -70;
+            double d;
+            if (sx || sy) d = sx && sy ? 0 : 1;
+            else {
+                double bd = 0;
+                for (int b = 0; b < 3; ++b) bd += std::fabs(x.band[size_t(b)] - y.band[size_t(b)]);
+                // The loudness shape within the bar too (a gated pad, a pump, a cut): 16 steps against the bar's own level.
+                double sh = 0;
+                for (int s = 0; s < 16; ++s) sh += std::fabs((x.db[size_t(s)] - x.level) - (y.db[size_t(s)] - y.level)) / 16;
+                d = 0.25 * cosd(chromaOf[i].data(), chromaOf[j].data(), 12) + 0.3 * cosd(x.hit.data(), y.hit.data(), 16) + 0.15 * std::min(1.0, std::fabs(x.level - y.level) / 6) +
+                    0.1 * std::min(1.0, std::fabs(brightOf(x) - brightOf(y)) / 15) + 0.1 * std::min(1.0, bd / 9) + 0.1 * std::min(1.0, sh / 6);
+            }
+            D[i * N + j] = D[j * N + i] = d;
+        }
+    const auto at = [&](size_t i, size_t j) { return D[i * N + j]; };
+    // Foote's novelty, a 4-bar checkerboard: how much the 4 bars after a bar line differ from the 4 before, less how much each 4 differ within.
+    constexpr size_t L = 4;
+    std::vector<double> nov(N, 0);
+    for (size_t i = L; i + L <= N; ++i) {
+        double cross = 0, within = 0;
+        for (size_t a = i - L; a < i; ++a) for (size_t b = i; b < i + L; ++b) cross += at(a, b);
+        for (size_t a = i - L; a < i; ++a) for (size_t b = a + 1; b < i; ++b) within += at(a, b);
+        for (size_t a = i; a < i + L; ++a) for (size_t b = a + 1; b < i + L; ++b) within += at(a, b);
+        nov[i] = std::max(0.0, cross / double(L * L) - within / double(L * (L - 1)));
+    }
+    // Still: the longest runs where every bar is within kStill of every other (8 bars or more).
+    std::string still;
+    for (size_t i = 0; i < N;) {
+        size_t j = i + 1;
+        for (; j < N; ++j) {
+            bool ok = eb[j].level > -70;
+            for (size_t k = i; k < j && ok; ++k) if (at(k, j) >= kStill) ok = false;
+            if (!ok) break;
+        }
+        if (j - i >= 8 && eb[i].level > -70) {
+            double mx = 0;
+            for (size_t a = i; a < j; ++a) for (size_t b = a + 1; b < j; ++b) mx = std::max(mx, at(a, b));
+            char row[120];
+            std::snprintf(row, sizeof row, "%s{\"fromBar\":%zu,\"toBar\":%zu,\"most\":%.3f}", still.empty() ? "" : ",", i + 1, j, mx);
+            still += row;
+            i = j;
+        } else ++i;
+    }
+    // Copies: runs of 4 bars or more that each match the bar `lag` bars earlier within kCopy; longest first, then nearest.
+    struct Run { size_t from, to, lag; };
+    std::vector<Run> runs;
+    for (size_t lag = 1; lag < N; ++lag)
+        for (size_t i = lag; i < N;) {
+            size_t j = i;
+            while (j < N && eb[j].level > -70 && at(j, j - lag) < kCopy) ++j;
+            if (j - i >= 4) runs.push_back({i, j, lag});
+            i = j > i ? j : i + 1;
+        }
+    std::sort(runs.begin(), runs.end(), [](const Run& x, const Run& y) { return x.to - x.from != y.to - y.from ? x.to - x.from > y.to - y.from : x.lag < y.lag; });
+    std::vector<char> taken(N, 0);
+    std::vector<Run> keep;
+    for (const auto& r : runs) {
+        bool free = true;
+        for (size_t k = r.from; k < r.to && free; ++k) if (taken[k]) free = false;
+        if (!free) continue;
+        for (size_t k = r.from; k < r.to; ++k) taken[k] = 1;
+        keep.push_back(r);
+    }
+    std::sort(keep.begin(), keep.end(), [](const Run& x, const Run& y) { return x.from < y.from; });
+    std::string copies;
+    for (const auto& r : keep) {
+        char row[120];
+        std::snprintf(row, sizeof row, "%s{\"fromBar\":%zu,\"toBar\":%zu,\"sameAsBar\":%zu,\"lag\":%zu}", copies.empty() ? "" : ",", r.from + 1, r.to, r.from + 1 - r.lag, r.lag);
+        copies += row;
+    }
+    std::string out = "{\"bars\":[";
+    const auto list = [](const double* v, size_t n, const char* fmt) {
+        std::string s;
+        char b[32];
+        for (size_t k = 0; k < n; ++k) std::snprintf(b, sizeof b, fmt, std::isfinite(v[k]) ? v[k] : -120.0), s += (k ? "," : "") + std::string(b);
+        return s;
+    };
+    for (size_t i = 0; i < N; ++i) {
+        const EB& e = eb[i];
+        out += (i ? ",{" : "{") + std::string("\"db\":[") + list(e.db.data(), 16, "%.1f") + "],\"bright\":[" + list(e.bright.data(), 16, "%.1f") + "],\"hit\":[" + list(e.hit.data(), 16, "%.1f") +
+               "],\"steps\":[\"" + e.steps[0] + "\",\"" + e.steps[1] + "\",\"" + e.steps[2] + "\"],\"on\":[" + list(e.on.data(), 3, "%.1f") + "],\"band\":[" + list(e.band.data(), 3, "%.1f") + "],\"flat\":" + list(&e.flat, 1, "%.3f") + ",\"level\":" + list(&e.level, 1, "%.1f") + ",\"width\":" + list(&e.width, 1, "%.0f") + "}";
+    }
+    out += "],\"novelty\":[" + list(nov.data(), N, "%.3f") + "],\"prev\":[";
+    for (size_t i = 0; i < N; ++i) { char b[16]; std::snprintf(b, sizeof b, "%s%.3f", i ? "," : "", i ? at(i, i - 1) : 0.0); out += b; }
+    return out + "],\"still\":[" + still + "],\"copies\":[" + copies + "]}";
+}
+
 std::string musicOf(const Decoded& d) {
     const long long frames = d.frames;
     std::vector<float> mono(static_cast<size_t>(frames));
@@ -1194,11 +1413,18 @@ std::string musicOf(const Decoded& d) {
             flush();
         }
     }
+    std::string ear;
+    {
+        std::vector<std::array<long long, 2>> spans;
+        std::vector<std::array<double, 12>> cs;
+        for (const auto& b : bars) spans.push_back({b.start, b.end}), cs.push_back(b.c);
+        ear = earOf(mono, chL, chR, frames, spans, cs);
+    }
     char head[300];
     std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
     return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
-           "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "]}";
+           "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"ear\":" + ear + "}";
 }
 
 std::string featuresOf(const Decoded& d) {
@@ -1475,6 +1701,42 @@ int main(int argc, char** argv) {
         Decoded d;
         if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
         std::printf("%s\n", musicOf(d).c_str());
+        return 0;
+    }
+    // ear <file> --bars s0,s1,…,end: the ear (earOf) on given bars (sample positions at 48 kHz), a project's own bar
+    // lines for its bounce, so its listening notes and transitions fall on the project's bars and sections.
+    if (argc == 5 && std::string(argv[1]) == "ear" && std::string(argv[3]) == "--bars") {
+        Decoded d;
+        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        const long long frames = d.frames;
+        std::vector<float> mono(static_cast<size_t>(frames));
+        for (long long i = 0; i < frames; ++i) {
+            const float a = d.planar[size_t(i)], b = d.channels > 1 ? d.planar[size_t(frames + i)] : a;
+            mono[size_t(i)] = 0.5f * (a + b);
+        }
+        std::vector<long long> at;
+        for (const char* q = argv[4]; *q;) { char* e = nullptr; at.push_back(std::strtoll(q, &e, 10)); q = *e ? e + 1 : e; }
+        std::vector<std::array<long long, 2>> spans;
+        for (size_t i = 0; i + 1 < at.size(); ++i) if (at[i] < frames && at[i + 1] > at[i]) spans.push_back({at[i], std::min(frames, at[i + 1])});
+        // Chroma per bar as music finds it (110 Hz to 2 kHz), frames of 8192 every 2048.
+        constexpr size_t N = 8192, H = 2048;
+        std::vector<std::array<double, 12>> cs(spans.size());
+        std::vector<double> re(N), im(N), w(N);
+        for (size_t i = 0; i < N; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
+        size_t bi = 0;
+        for (long long a = 0; a + (long long)N <= frames && bi < spans.size(); a += H) {
+            const long long c = a + (long long)N / 2;
+            while (bi < spans.size() && c >= spans[bi][1]) ++bi;
+            if (bi >= spans.size() || c < spans[bi][0]) continue;
+            for (size_t i = 0; i < N; ++i) re[i] = mono[size_t(a) + i] * w[i], im[i] = 0;
+            fft(re, im);
+            for (size_t k = 1; k < N / 2; ++k) {
+                const double f = double(k) * kRate / double(N);
+                if (f < 110 || f > 2000) continue;
+                cs[bi][size_t(((int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12) + 12) % 12)] += std::sqrt(re[k] * re[k] + im[k] * im[k]);
+            }
+        }
+        std::printf("%s\n", earOf(mono, d.planar.data(), d.channels > 1 ? d.planar.data() + frames : d.planar.data(), frames, spans, cs).c_str());
         return 0;
     }
     if (argc == 3 && std::string(argv[1]) == "beats") {

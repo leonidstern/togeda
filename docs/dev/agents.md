@@ -517,6 +517,159 @@ shortest loop of 1-8 bars that 80% of bars repeat, the share of bars with a
 chord outside the key. Loops compare from the relative major, so one
 progression read in A minor and in C major still matches.
 
+**The taste ear** (Leo 2026-11-28, "do recs as well": recs 1-5): what an agent
+should hear before it judges. `togeda-render music` gives each bar an `ear`
+(earOf): in 16 steps its loudness, brightness (share over 4 kHz) and hits (mean
+spectral flux against the song's median), onsets a second in three bands
+(30-150 Hz, to 4 kHz, over; flux a bin over a floor 50 dB under the song's
+average, smoothed over 6 frames so a saw bass's ripple isn't a hit, a peak 0.6
+of its spread over the local mean, 80 ms apart) and each band's onsets by step,
+band levels, noise (flatness), width. A bar-by-bar distance (chroma, hit
+pattern, loudness, brightness, band balance, loudness shape) gives Foote's
+novelty (a 4-bar checkerboard), `still` runs (every bar within 0.09 of every
+other, 8 bars or more) and `copies` (runs of 4 bars or more within 0.035 of the
+bar `lag` earlier, longest first). `togeda-render ear <file> --bars s0,…,end`
+does it on a project's own bars. `web/scripts/headless/taste.ts` reads it:
+`listen` (a line per 4 or 8 bars: a project's tracks in and out, a file's bands,
+lifts, drops, brighter, wider, the harmony's main chord moving, something new,
+nothing new for 16 bars); monotony (still runs of 16 bars or more, exact copies,
+a project's tracks playing one bar or 2 or 4 note for note 8 bars or more);
+transitions at each section change against the section before (a fill: 3 more
+mid onsets or 5 more in all in the last half bar; a riser: brightness in dB, or
+level with noise, or drum onsets, climbing quarter by quarter over the last 2
+or 4 bars; a gap: the last beat 10 dB under the usual, a quiet bar before a
+louder one, or the low end out; an impact: a downbeat over its bar by 4 dB, 3
+more than usual and than the next bars'; a reverse: a bright swell over the
+last beat that cuts at the line). A file's sections are the ear's novelty
+peaks (8 bars apart); a project's are its markers. `compare --deep` adds
+`ear` (listen, monotony and transitions next to the reference's) with fills
+and gaps to try. `web/scripts/ear-bench.mjs` (local-tests) builds a 72-bar
+song with a known form: transitions 6 of 6 (busy: 5), still and copies right.
+Measured on Leo's mixes in ~/Downloads (9 songs): changes there mostly have
+nothing the rules hear; dense mixes keep their changes subtle.
+
+Taste profiles: `taste add <name> <files | folders | links…>` keeps each song's
+measures (taste.ts `measure`: sections, intro, bars, full energy's bar, bars per
+chord, onsets a second per band, swing, break and drop-out shares, longest still
+run, copied share, transition shares, loudness, brightness and width over 8
+parts of the song) in ~/.togeda/taste/<name>.json (no audio), and `ranges`
+gives each one's median and 10-90%. `taste check` and `compare --taste` say
+where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
+songs…") with commands to try, never run. Files are read through `music`
+(cached in ~/.togeda/taste/music-1 by path, size, time).
+
+Links (Leo 2026-11-28, pick 2: "rendered, not played"; "need measures so wont
+be banned"; web/scripts/headless/links.ts):
+
+- **Only on request** (Leo 2026-11-28, "need on request for yt, bandcamp
+  soundcloud etc"): an agent fetches or plays a link only when the person asked
+  for it; `taste add` refuses links without `--on-request`. Files and folders
+  need nothing.
+
+- **Rendered** with the person's own yt-dlp when it's on the PATH (Unlicense; they
+  install it, `brew install yt-dlp`; Togeda never bundles, fetches or installs it,
+  and it isn't part of Togeda). `yt-dlp -J --flat-playlist` says what a link holds
+  (a playlist's or album's entries, else the one song) and each song's id, before
+  any audio is asked for; songs measured before are skipped (their `extractor:id`).
+  The new ones of a site go in one yt-dlp run (`-a` a list, `--print
+  after_move:…`: its start-up and cache once, its own sleeps between songs), each
+  the smallest audio-only stream (`worstaudio[ext=m4a]`, then MP3; never video:
+  YouTube's 48 kbps HE-AAC, Bandcamp's 128 kbps MP3) into a private temp folder;
+  each file is read (AAC through the Mac's afconvert, else ffmpeg) by `music` as
+  it lands and deleted, and the folder goes at the end (also on an error or
+  Ctrl+C). Only the measurements stay. Checked on two songs, 48 kbps HE-AAC
+  against the original (FUKAQ-2 MP3, LeonidMx tchn WAV; 1.5 and 1.7 MB against
+  3.9 and 4.5 MB at 128 kbps AAC): tempo and key the same, the energy curve
+  within 0.5 dB (a quiet intro 4 dB), chords nearly bar for bar, swing within
+  2.5 points, bands within 1 dB to 8 kHz; 16 kHz, brightness (+8%) and a dense
+  song's section cuts and drum rows are rough. Not piped (`-o -`): an M4A's index
+  can sit at its end, so it's read from the file, which lives only until it's
+  measured.
+  Measured with yt-dlp 2026.11.23 and Deno 2.9.8 (2026-11-28, 5 YouTube songs, 8.3 MB):
+  one yt-dlp run per song 188 s; one run for all 133 s; with single videos read
+  from their links (no metadata call) 100 s, about 18 s a song: the 8-12 s wait
+  and about 7 s of YouTube's own page and player work, while each song's analysis
+  (8-9 s) and AAC conversion (0.2 s) run during the next wait. The smallest stream
+  against the best (real, two songs; 1.3 against 3.4 MB, 2.2 against 5.8 MB): Rick
+  Astley's the same in tempo, key, bars, section cuts, energy, chords and swing,
+  bands within 1 dB to 8 kHz; Bohemian Rhapsody (free tempo) the same tempo and
+  key, 207 bars against 203 so cuts 1-4 bars apart, brightness 11% under.
+  A SoundCloud set (11 songs, 39.5 MB: its smallest stream is 128 kbps) in 315 s,
+  a Bandcamp album (24 songs, 58.9 MB of 128 kbps MP3) in 328 s; a removed video
+  and a 404 link each said why ("This video is unavailable", "HTTP Error 404").
+- **Polite**, as yt-dlp's own wiki asks (Extractors, YouTube: guests are limited to
+  "~300 videos/hour", and it advises "a delay of around 5-10 seconds between
+  downloads"; its `-t sleep` preset sleeps 10-20 s): one song at a time,
+  `--sleep-interval 8 --max-sleep-interval 12 --sleep-requests 1 --limit-rate 2M`;
+  each song fetched once ever (its site's `extractor:id` in
+  ~/.togeda/taste/links/links.json; `--refresh` fetches again); 50 songs a day per site
+  (`--limit n`), then it says when it continues; a site that answers HTTP 429 or a
+  bot check is left alone for 24 hours, recorded, and its links are played
+  silently meanwhile. Never cookies, a sign-in, `--impersonate`, proxies, user
+  agents or PO-token providers: the wiki warns an account used with yt-dlp may be
+  banned, and its 429 advice (cookies, proxies) is not followed.
+- YouTube needs a JavaScript runtime for yt-dlp (its EJS page: Deno, recommended
+  and on by default): without `deno` YouTube links are played silently and it says
+  `brew install deno`. A yt-dlp over 60 days old (its version is a date) gets
+  `brew upgrade yt-dlp`.
+- **Muted players** (Leo 2026-11-28, "muted players, 5 at once at 2x", "listen full
+  tracks", then "1x, exact form"): `--play` (or no yt-dlp) plays each track through
+  the site's own page player, whole, always at 1x (Leo "dont keep 2": 2x lost the
+  top end and half the section cuts, as measured below), in up to 5 players at once (`--players`, 5 per site at most),
+  each its own app with its own muted tap on exactly its web view's WebKit
+  processes (by pid: WKWebView's `_gpuProcessIdentifier` and
+  `_webProcessIdentifier`, not in its public header; without them one player at a
+  time). Bandcamp and SoundCloud players are out of sight (Leo "forget youtube
+  its bandcamp", "why opening browser windows": transparent, behind every window,
+  never focused, no Dock icon); YouTube's stay in sight, small windows tiled at the
+  top right ("Togeda listening 2/5 (muted)"). An album, set or playlist is read from its page's own track list
+  (`togeda-listen <url> --list`: Bandcamp's track table or its tralbum data,
+  SoundCloud's set list, YouTube's playlist; nothing plays) and shared out across
+  the players; each track once ever (links.json) and within the 50 a day per site.
+  After 30 s of a track a provisional "sound (early)" (togeda-render features on
+  the growing file); the final sound, groove and form only when it has played to
+  its end ("sound ✓ form ✓"), and only finished tracks count. Closing a player's
+  window stops the run (the others are stopped too) and keeps what finished;
+  Ctrl+C the same.
+  Checked 2026-11-28 on Viatrium's The Fallen (Bandcamp, 17 tracks), 5 players out
+  of sight: all 17 finished in 449 s (7.5 min), each played whole at 2x; nothing
+  heard (Leo listened to the first check) and nothing on screen. At 1x (always,
+  since) it takes about twice that, about 15 min.
+- **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
+  Mac) opens the page in a WKWebView in a transparent window (a page plays only
+  while visible), presses play (SoundCloud through its embed player and Widget API,
+  which play without a sign-in and say the track's length and end; YouTube's ads
+  aren't kept and Skip is pressed), declines cookie banners. Silent from the first
+  sample (macOS 14.2+): the web view first plays a silent page (an AudioContext of
+  zeros), so WebKit's audio process for it starts with nothing to hear; that
+  process alone goes into a muted Core Audio process tap that never changes; only
+  then does the link load, and if WebKit starts another audio process it stops at
+  once. Other apps are never in the tap: not muted, not taken. (2026-11-28 Leo
+  heard ticking from a first version that tapped "every new process" and changed
+  its list as other apps made sound.) On 13-14.1 it's ScreenCaptureKit, and it
+  says you will hear it. It plays at 1x. Checked on one song, the file against the
+  same song played by the web view (FUKAQ-2, 247 s): tempo 140.6, key G, 143 of 144
+  bars, 12 of 13 section cuts, ten bands within 0.1 dB, onsets within 0.1 a second.
+  2x was tried and dropped: the mix is at the output's 48 kHz before the tap, so it
+  kept only 12 kHz, brightness 11% low and 6 of 13 cuts; 3x lost all over 8 kHz.
+  The tap comes in about 17 dB under the file (measures are relative).
+
+Learning from Keep and Revert: the window keeps each Keep, Revert (Comments
+panel, Edit › Revert Last Agent Edit) and Keep Take in the song
+(`agentDecisions`, agentEdits.ts `noteDecision`; a revert's record is in its
+Undo step); `taste decide <p> keep|revert` does the same from a terminal. `taste
+learn [<project>…]` (default: every folder in ~/Music/Togeda) measures each new
+one: the edit's bars (one either side) before and after (Loro forks at the
+edit's first and last change), or the kept take against each other take,
+bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
+width, novelty, copies, transition events, the mix's LUFS, notes changed), into
+~/.togeda/taste/decisions.jsonl. A logistic fit in plain TypeScript (features
+scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
+round, no bias) says the weights in words; `taste rank` scores candidates by
+it. Below 10 decisions it says how many it has and ranks nothing. Checked: 13
+decisions on an arranged house project (busier kept, sparser reverted) learned
+"clearly keeps edits that make it busier".
+
 **match and ab** (Leo 2026-11-28, "more on 5", "and 6"): `togeda match`
 puts Apple's AUNBandEQ (every Mac) on Main or a track from compare's
 octave-band differences: bands from 62 Hz to 8 kHz off by 2 dB or more, at

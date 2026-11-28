@@ -10,6 +10,7 @@ import { cx, Push } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import type { Reply, Thread } from "../collab";
 import { takeNotes } from "../model";
+import { noteDecision } from "../agentEdits";
 import { useApp } from "./ctx";
 
 const chip = "h-ctl-sm min-w-[28px] px-2 border-0 rounded-2 text-sm font-medium";
@@ -38,7 +39,13 @@ export function TakesRow({ t, r }: { t: Thread; r: Reply }) {
   };
   const keep = (i: number) => {
     const label = tk.list[i].label;
-    undo.step(`Keep Take ${label}`, () => { model.keepTake(tk, i, r.author.replace(/^agent:/, "")); model.doc.commit(); });
+    const before = model.doc.oplogFrontiers(), by = r.author.replace(/^agent:/, "");
+    undo.step(`Keep Take ${label}`, () => {
+      model.keepTake(tk, i, by);
+      // Which take was kept, for togeda taste learn (taste ear 5).
+      noteDecision(model.doc, { kind: "take", by, what: t.body.slice(0, 200), at: Date.now(), before, comment: t.id, reply: r.id, kept: label });
+      model.doc.commit();
+    });
     set(null);
     void collab()?.reply(t.id, `Kept ${label}.`);
   };
