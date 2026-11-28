@@ -145,6 +145,7 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
 export async function takeOutside(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept"> {
   if (!h.local) return bringIn(h, parts, name);
   const add = bothNew(h.song, h.comments, parts);
+  if (add.total) noteAgents(add.song.messages);
   if (add.total) {
     await h.saveVersion(versionName(add.song.messages));
     h.song.doc.import(parts.song);
@@ -166,3 +167,34 @@ export function versionName(messages: string[]): string {
   const first = messages[0].length > 80 ? `${messages[0].slice(0, 79)}…` : messages[0];
   return `Before ${first}${messages.length > 1 ? ` and ${messages.length - 1} more` : ""}`;
 }
+
+// ---------- Agents at work (Leo 2026-11-28, idea 9: presence) ----------
+// Who edited the open project from outside the window lately, by the name
+// their runs carry ("Claude: tempo 98"): the toolbar shows each like a
+// collaborator (ui/Toolbar.tsx) until they've been quiet for 2 minutes.
+
+export type AgentAtWork = { name: string; what: string; at: number };
+const QUIET_MS = 2 * 60_000;
+const working = new Map<string, AgentAtWork>();
+const listeners = new Set<() => void>();
+let shown: AgentAtWork[] = [];
+const publish = () => {
+  const now = Date.now();
+  for (const [k, a] of working) if (now - a.at > QUIET_MS) working.delete(k);
+  shown = [...working.values()].sort((x, y) => y.at - x.at);
+  for (const f of listeners) f();
+};
+setInterval(() => { if (working.size) publish(); }, 15_000);
+
+/** Runs just brought in ("<agent>: <what>"): their agents count as at work now. */
+export function noteAgents(messages: string[]) {
+  const now = Date.now();
+  for (const m of messages) {
+    const i = m.indexOf(": ");
+    if (i <= 0) continue;
+    working.set(m.slice(0, i), { name: m.slice(0, i), what: m.slice(i + 2), at: now });
+  }
+  if (messages.length) publish();
+}
+/** For useSyncExternalStore: the agents at work, newest first. */
+export const agentsAtWork = { subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; }, get: () => shown };

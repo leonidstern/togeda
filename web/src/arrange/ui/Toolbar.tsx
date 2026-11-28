@@ -7,7 +7,8 @@
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
 import { fmtBpm } from "../tempo";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { agentsAtWork } from "../songMerge";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
@@ -157,6 +158,7 @@ export function Toolbar() {
           ? <Avatar key={k} name={p.user} title={`${p.user} (you)`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-panel)" className={i ? "-ml-1.5" : ""} />
           : <PersonMenu key={k} id={k} user={p.user} color={PEOPLE[p.colorIdx % 12]} className={i ? "-ml-1.5" : ""} />)}
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-xs font-medium bg-ctl text-white border-2 border-panel">+{people.length - shown}</span>}
+        <AgentsAtWork first={!people.length} />
       </span>
       {collab && !collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
       {/* Comments, History, Share, Export and Import: one strip of icons, as the transport; the info bar names them.
@@ -188,6 +190,24 @@ export function Toolbar() {
       </div>
     </header>
   );
+}
+
+/**
+ * Agents editing this project from outside the window (headless `togeda`,
+ * ../songMerge.ts agentsAtWork): an avatar each, like a collaborator's, while
+ * their runs keep arriving (2 minutes after the last). The info bar says who
+ * and what they did last.
+ */
+function AgentsAtWork({ first }: { first: boolean }) {
+  const agents = useSyncExternalStore(agentsAtWork.subscribe, agentsAtWork.get);
+  return agents.slice(0, 3).map((a, i) => {
+    let h = 0;
+    for (const ch of a.name) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    return <span key={a.name} id={`agent-${a.name}`} className="contents">
+      <Avatar name={a.name} title={`${a.name} (agent) is editing this project. Last: ${a.what}`} color={PEOPLE[Math.abs(h) % 12]} ring="var(--color-panel)"
+        className={first && i === 0 ? "" : "-ml-1.5"} />
+    </span>;
+  });
 }
 
 /**
