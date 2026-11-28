@@ -140,10 +140,15 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     let sline = "";
     for (let i = 0; i < cellW; i++) {
       const b = bar0 + i;
-      if (marks.has(b) && sline.length <= i) sline += `│${marks.get(b)}`.slice(0, cellW - i);
-      else if (sline.length <= i) sline += " ";
+      // Each section's name stops before the next one, so a short section keeps its place (Verse at bar 5 after Intro).
+      if (marks.has(b)) {
+        let next = i + 1;
+        while (next < cellW && !marks.has(bar0 + next)) next++;
+        sline = sline.slice(0, i).padEnd(i) + `│${marks.get(b)}`.slice(0, next - i);
+      } else if (sline.length <= i) sline += " ";
       // One character per bar, so the numbers stay over their bars when the view starts between them.
       const r = ruler.length - (nameW + 1);
+      if (b >= bars) continue;
       if (b % 4 === 0 && r <= i) ruler += " ".repeat(i - r) + String(b + 1).slice(0, cellW - i);
       else if (r <= i) ruler += " ".repeat(i - r + 1);
     }
@@ -163,12 +168,16 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       let cells = "";
       for (let x = 0; x < cellW; x++) {
         const b = bar0 + x;
-        if (play && b === barOf(playTick)) cells += `${rgb("#ffffff")}│${reset}`;
-        else if (ch.has(b)) cells += `${rgb("#c9c3ff")}${rgb("#3a2f6b", true)}▓${reset}`;
-        else if (!on.has(b)) cells += dim("░");
-        else if (t.mute) cells += `${rgb(col)}▒${reset}`;
-        else if (dens) { const n = dens.per[b] ?? 0, f = n / Math.max(1, dens.max); cells += n === 0 ? dim("·") : `${rgb(col)}${f > 0.75 ? "█" : f > 0.45 ? "▅" : f > 0.2 ? "▃" : "▁"}${reset}`; }
-        else cells += `${rgb(col)}█${reset}`;
+        if (b >= bars) cells += " ";
+        else if (play && b === barOf(playTick)) cells += `${rgb("#ffffff")}│${reset}`;
+        else if (!on.has(b)) cells += ch.has(b) ? `${rgb("#3a2f6b", true)} ${reset}` : dim("░");
+        else {
+          // Bars an open agent edit changed keep their notes-per-bar mark on a purple ground (was a flat ▓, which
+          // hid the music under a whole-song draft).
+          const n = dens ? dens.per[b] ?? 0 : 1, f = dens ? n / Math.max(1, dens.max) : 1;
+          const mark = t.mute ? "▒" : n === 0 ? "·" : f > 0.75 ? "█" : f > 0.45 ? "▅" : f > 0.2 ? "▃" : "▁";
+          cells += ch.has(b) ? `${rgb(n === 0 ? "#8a84b8" : col)}${rgb("#3a2f6b", true)}${mark}${reset}` : n === 0 ? dim(mark) : `${rgb(col)}${mark}${reset}`;
+        }
       }
       const meta = ` ${t.volumeDb.toFixed(1).padStart(5)} ${t.mute ? inv("M") : dim("M")}${t.fx.length ? ` ${dim(cut(`[${t.fx.map((f: any) => f.name).join(", ")}]`, metaW - 9))}` : ""}`;
       // The selected track: its name inverted and a ◀, readable on dark and light themes alike (rec 3).
