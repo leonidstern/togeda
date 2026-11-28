@@ -62,11 +62,13 @@ int main(int argc, const char* argv[]) {
         hooks.runMain = [](const std::function<void(std::function<void()>)>& setQuit) {
             NSApplication* app = [NSApplication sharedApplication];
             app.activationPolicy = NSApplicationActivationPolicyAccessory;
+            closePluginWindowsOnCmdW();
             // Every instance is gone by now (RemoteHost's reader stops them first).
             setQuit([] { std::exit(0); });
             [app run];
         };
-        hooks.setting = [](const std::string& name, bool on) {
+        hooks.setting = [](const std::string& name, bool on) {  // main thread (handle runs there)
+            if (name == "shown") return showPluginWindows(on);  // Togeda in front or not
             if (name != "front") return;
             gPluginWindowsInFront = on;
             for (NSWindow* w in NSApp.windows)

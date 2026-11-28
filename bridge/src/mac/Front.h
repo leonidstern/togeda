@@ -20,6 +20,54 @@ inline void levelPluginWindow(NSWindow* window) {
     window.level = gPluginWindowsInFront ? NSFloatingWindowLevel : NSNormalWindowLevel;
 }
 
+// Plug-in windows show only while Togeda is the app in front (or the browser
+// whose page uses them), as in Logic and Live: switching to another app hides
+// them and coming back brings them back where they were. The app decides
+// (App.mm showPluginWindowsForFront) and tells its plug-in helpers
+// ("shown"); each process hides and shows its own windows. Main thread.
+inline NSHashTable<NSWindow*>* pluginWindowsHidden() {
+    static NSHashTable<NSWindow*>* hidden = [NSHashTable weakObjectsHashTable];
+    return hidden;
+}
+inline bool gPluginWindowsShown = true;
+
+inline void showPluginWindows(bool on) {
+    if (gPluginWindowsShown == on) return;
+    gPluginWindowsShown = on;
+    NSHashTable<NSWindow*>* hidden = pluginWindowsHidden();
+    if (!on) {
+        for (NSWindow* w in NSApp.windows)
+            if (w.visible && !w.miniaturized && [w.identifier isEqualToString:kPluginWindowId]) {
+                [hidden addObject:w];
+                [w orderOut:nil];
+            }
+        return;
+    }
+    // Back in the order they had, without taking the keyboard from Togeda.
+    for (NSWindow* w in hidden.allObjects) [w orderFrontRegardless];
+    [hidden removeAllObjects];
+}
+
+// Cmd+W closes the plug-in window that has the keyboard. The app's own
+// windows get it from File › Close Window; a plug-in helper has no menu bar,
+// so it watches for the key itself. Esc stays the plug-in's (its own menus
+// and fields use it).
+inline void closePluginWindowsOnCmdW() {
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                          handler:^NSEvent*(NSEvent* e) {
+                                            const NSEventModifierFlags mods = e.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask &
+                                                                              (NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                                                                               NSEventModifierFlagControl | NSEventModifierFlagShift);
+                                            NSWindow* w = e.window ?: NSApp.keyWindow;
+                                            if (mods == NSEventModifierFlagCommand && [e.charactersIgnoringModifiers isEqualToString:@"w"] &&
+                                                [w.identifier isEqualToString:kPluginWindowId]) {
+                                                [w performClose:nil];
+                                                return nil;
+                                            }
+                                            return e;
+                                          }];
+}
+
 // Before a plug-in window is first shown: it opens where it was last time
 // (by title, "Bass · Pro-Q 3"), otherwise on the screen with the pointer,
 // a little below and right of the plug-in windows already open.
@@ -69,6 +117,7 @@ inline void placePluginWindow(NSWindow* window, const std::string& title) {
 }
 
 inline void bringToFront(NSWindow* window) {
+    [pluginWindowsHidden() removeObject:window];
     if (window.miniaturized) [window deminiaturize:nil];
     [window orderFrontRegardless];
     [window makeKeyWindow];
