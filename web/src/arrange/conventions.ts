@@ -40,9 +40,11 @@ export type Conventions = {
   truePeak: number | null;
   /** Save Version before each export. */
   saveVersion: boolean;
+  /** Stems are only the stem tracks (the Outputs the track rules name, such as DX Stem), as heard: Export and `togeda bounce --stems`. */
+  stemsOnly: boolean;
 };
 
-const NO_CONVENTIONS: Conventions = { tracks: [], stemNames: "", version: 1, lufs: null, truePeak: null, saveVersion: false };
+const NO_CONVENTIONS: Conventions = { tracks: [], stemNames: "", version: 1, lufs: null, truePeak: null, saveVersion: false, stemsOnly: false };
 
 const num = (v: unknown, lo: number, hi: number): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : null);
 
@@ -71,10 +73,11 @@ export function readConventions(model: Pick<Model, "meta">): Conventions {
     lufs: num(v.lufs, -70, 0),
     truePeak: num(v.truePeak, -20, 3),
     saveVersion: v.saveVersion === true,
+    stemsOnly: v.stemsOnly === true,
   };
 }
 
-const hasConventions = (c: Conventions) => c.tracks.length > 0 || !!c.stemNames || c.lufs !== null || c.truePeak !== null || c.saveVersion;
+const hasConventions = (c: Conventions) => c.tracks.length > 0 || !!c.stemNames || c.lufs !== null || c.truePeak !== null || c.saveVersion || c.stemsOnly;
 
 /** Writes them (one commit); none left removes the key. The caller makes it an Undo step. */
 export function writeConventions(model: Model, c: Conventions) {
@@ -221,6 +224,12 @@ export function ruleFromTrack(model: Model, id: string, by: string): TrackRule |
 }
 
 // ---------- Delivery ----------
+
+/** The stem tracks: the tracks and returns the track rules name as their Output (DX Stem, MX Stem…), in project order. */
+export function stemTracks(model: Model, c: Conventions): Track[] {
+  const names = new Set(c.tracks.map((r) => r.set.out?.trim().toLowerCase()).filter(Boolean));
+  return [...model.tracks(), ...model.returns()].filter((t) => !t.vca && names.has(t.name.trim().toLowerCase()));
+}
 
 /** A stem's file name from the pattern ("EP104_<stem>_v<version>.wav"); "" uses Togeda's own. */
 export function stemFileName(pattern: string, v: { stem: string; project: string; version: number; n: number; width: number }): string {

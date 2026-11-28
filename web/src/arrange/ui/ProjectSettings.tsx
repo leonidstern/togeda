@@ -86,6 +86,8 @@ function SettingsBody() {
 }
 
 const KEEP = "";
+/** The Outputs the rules name ("DX Stem, MX Stem"). */
+const stemNamesOf = (c: Conventions) => [...new Set(c.tracks.map((r) => r.set.out).filter(Boolean))].join(", ");
 const cell = "text-text2 text-xs";
 
 function ConventionsBody() {
@@ -172,6 +174,10 @@ function ConventionsBody() {
               data-info="The highest true peak the mix may have: Export warns above it"
               onChange={(e) => { setPeak(e.target.value); setError(""); }} className={cx(fieldClass, "w-20 tabular-nums ml-2")} />dBTP true peak
           </span>
+          <span />
+          <Checkbox id="conv-stems-only" className="text-sm" isSelected={c.stemsOnly} isDisabled={ro}
+            data-info="Stems: only the stem tracks. Export and agents' bounces make one file per track the rules route to (DX Stem, MX Stem…), as heard"
+            onChange={(v) => setC((x) => ({ ...x, stemsOnly: v }))}>Stems: only the stem tracks{stemNamesOf(c) ? ` (${stemNamesOf(c)})` : ""}</Checkbox>
           <span />
           <Checkbox id="conv-save-version" className="text-sm" isSelected={c.saveVersion} isDisabled={ro} data-info="Save Version before export: each export saves a version named after its file first"
             onChange={(v) => setC((x) => ({ ...x, saveVersion: v }))}>Save Version before export</Checkbox>

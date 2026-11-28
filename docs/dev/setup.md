@@ -219,7 +219,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 # Project Conventions: the tab, the toast, the 12 annoyance scenarios and togeda conventions,
 # on a project only on this computer (no api or relay needed; the bounce checks need
 # build-bridge/togeda-render). Optional screenshot folder (project-conventions.png,
-# convention-toast.png, project-settings.png).
+# convention-toast.png, project-settings.png, export-stem-tracks.png).
 node web/scripts/conventions-e2e.mjs http://localhost:4173/ docs/guide/images
 ```
 

@@ -6,7 +6,7 @@
 // in it (../movwrite.ts); To Share, a smaller .mp4 made here (../mp4share.ts);
 // both checked against a loudness target.
 
-import { loudnessMiss, readConventions } from "../conventions";
+import { loudnessMiss, readConventions, stemTracks } from "../conventions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push, segItem, segOn, Sheet } from "../../ui/kit";
@@ -83,6 +83,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [tracks] = useState(() => model.allTracks());
   const [conv] = useState(() => readConventions(model));
   const [names] = useState(() => stemNames(tracks, conv, ctx.project));
+  // The stem tracks (DX Stem, MX Stem…: the Outputs the convention rules name). With "Stems: only the stem tracks", stems start as them, as heard.
+  const [stemIds] = useState(() => stemTracks(model, conv).map((t) => t.id));
+  const stemsOnly = conv.stemsOnly && stemIds.length > 0;
   const [{ channels, songFrames }] = useState(() => {
     // A Commit Track holds the export snapshot: estimate from the model until it's done.
     const eng = exportJob() ? null : ctx.engine.prepareExport(model, media);
@@ -101,11 +104,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const map = model.tempoMap();
     const songBars = Math.max(1, Math.ceil(map.barAt(model.songEndTick()) - 1e-9));
     return {
-      kind: s.kind === "video" && !ctx.picture ? "mix" : s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
+      kind: s.kind === "video" && !ctx.picture ? "mix" : s.kind ?? "stems", mode: stemsOnly ? "heard" : s.mode ?? "mixing", format: s.format ?? "int24", range,
       rate: s.rate === 44100 ? 44100 : 48000, m4a: !!s.m4a,
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
       bars: ctx.loop ?? [0, map.tickOfBar(songBars)], name: "",
-      tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: "", gainDb: new Map(),
+      tracks: stemsOnly ? stemIds : tracks.filter((t) => !t.mute).map((t) => t.id), notes: "", gainDb: new Map(),
       videoFor: s.videoFor === "share" ? "share" : "editor", lines: s.lines === 720 ? 720 : 1080, burnIn: s.burnIn !== false,
     };
   });
@@ -541,6 +544,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           <span>{picked.length} of {selectable.length} tracks</span>
           <span className="flex gap-1">
             <Button data-act="all" className={textBtn} isDisabled={busy} onPress={() => set({ tracks: selectable.map((t) => t.id) })}>All</Button>
+            {stemIds.length > 0 && <Button data-act="stem-tracks" className={textBtn} isDisabled={busy}
+              data-info="Stem Tracks: only the tracks the project's conventions route to (DX Stem, MX Stem…), as heard"
+              onPress={() => set({ mode: "heard", tracks: stemIds })}>Stem Tracks</Button>}
             <Button data-act="none" className={textBtn} isDisabled={busy} onPress={() => set({ tracks: [] })}>None</Button>
             <Button data-act="selected" className={textBtn} isDisabled={busy || !ctx.selectedTracks?.length}
               onPress={() => set({ tracks: selectable.filter((t) => ctx.selectedTracks!.includes(t.id)).map((t) => t.id) })}>Selected Tracks</Button>
@@ -597,6 +603,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const convLine = [
     conv.stemNames && stems ? `stems named ${conv.stemNames.replace(/<version>/gi, String(conv.version))}` : "",
     conv.lufs !== null || conv.truePeak !== null ? [conv.lufs !== null ? `${minus(conv.lufs)} LUFS` : "", conv.truePeak !== null ? `true peak ${minus(conv.truePeak)} dBTP` : ""].filter(Boolean).join(", ") : "",
+    stemsOnly && stems ? `only the stem tracks (${stemIds.map((id) => tracks.find((t) => t.id === id)?.name).join(", ")}), as heard` : "",
     conv.saveVersion && ctx.saveVersion ? "saves a version first" : "",
   ].filter(Boolean).join(" · ");
   return (

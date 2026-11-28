@@ -719,6 +719,12 @@ follow, add one line here in the same PR.
   step and one toast per batch with Undo and Show Conventions; editing a rule
   changes no track (Apply to Existing Tracks does). Agents: `togeda
   conventions` (`--check`), and the skill says read first, check after.
+- Stem tracks (Leo 2026-11-28, "do it" to the bench's gap 1): Delivery's
+  "Stems: only the stem tracks" (`stemsOnly`) makes stems the tracks the
+  rules name as Outputs, As Heard; the Export window starts there and has a
+  Stem Tracks button beside All/None/Selected Tracks; `togeda bounce --stems`
+  follows it (`--tracks A,B`, `--all-tracks`), `conventions --check` flags
+  extra or missing stem files.
 - Conventions bench (Leo 2026-11-28, "build it after #305"): five delivery
   specs an agent turns into conventions with the togeda CLI only, scored on
   what the project ends up as (`web/scripts/conventions-bench.mjs`); reference

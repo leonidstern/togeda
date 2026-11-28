@@ -554,6 +554,9 @@ have in line:
 - **Loudness**: the mix's integrated LUFS and highest true peak. Export says
   when the mix misses it by more than 1 LU or peaks over it. It never stops
   the export and never touches the audio: no limiter, no normalizing.
+- **Stems: only the stem tracks**: stems are the tracks your rules send
+  to (DX Stem, MX Stem, FX Stem), as heard, one file each, and nothing
+  else. Everyone in the project, and every agent, exports the same set.
 - **Save Version before export**: each export saves a version named after
   its file first, so you can always go back to what you delivered.
 

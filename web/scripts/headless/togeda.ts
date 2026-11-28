@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { applyConventions, conventionStemNames, conventionsOp } from "./conventions";
+import { applyConventions, conventionStemNames, conventionStemTracks, conventionsOp } from "./conventions";
 import { loudnessMiss, readConventions } from "../../src/arrange/conventions";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
@@ -229,7 +229,9 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
+type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean;
+  /** --stems of these tracks only (--tracks A,B); --all-tracks: every track even with "Stems: only the stem tracks". */
+  tracks?: string[]; allTracks?: boolean };
 
 /**
  * The mix (or stems) to WAVs through the engine (bridge tools/togeda-render): the
@@ -766,7 +768,10 @@ async function bounce(o: Open, b: BounceOpts) {
   if (to <= from) throw new Error(`nothing to bounce: ${b.to ?? "the end"} isn't after ${b.from ?? "bar 1"}`);
   const range = b.from || b.to ? ` ${bar(o, m.framesToTicks(from))}-${bar(o, m.framesToTicks(to))}` : "";
   const all = [...m.tracks(), ...m.returns()]; // the snapshot's track order (arrange/engine.ts fill)
-  const picked = b.stems ? all : b.track ? [track(o, b.track)] : [];
+  // Project Conventions' "Stems: only the stem tracks": the tracks the rules route to (DX Stem…), as heard; --tracks picks others.
+  const only = !b.stems ? null : b.tracks?.length ? b.tracks.map((r) => track(o, r)) : b.allTracks ? null : conventionStemTracks(m);
+  if (only && !b.tracks?.length) b.heard = true;
+  const picked = b.stems ? only ?? all : b.track ? [track(o, b.track)] : [];
   const stemDir = b.out && picked.length > 1 ? resolve(b.out) : join(o.dir, "Bounced Files", `${o.name}${range} stems`);
   const safe = (n: string) => n.replace(/[\/\\:*?"<>|]/g, " ").trim() || "Track";
   const convNames = conventionStemNames(m, all, o.name); // Project Conventions' stem names, by the track's place in the project
@@ -1977,12 +1982,13 @@ export const OPS: Record<string, Op> = {
     },
   },
   bounce: {
-    usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
+    usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems [--tracks A,B | --all-tracks]] [--heard] [--tail s] [--dry]",
     help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to",
     run: (o, a) => bounce(o, {
       out: a.pos[0], tail: a.flags.tail ? num(a.flags.tail, "tail") : 0, tailGiven: a.flags.tail !== undefined || !!a.flags.to,
       from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
       track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry, app: !!a.flags.app,
+      tracks: typeof a.flags.tracks === "string" ? a.flags.tracks.split(",").map((x) => x.trim()).filter(Boolean) : undefined, allTracks: !!a.flags["all-tracks"],
     }),
   },
   fx: {

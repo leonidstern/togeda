@@ -1,73 +1,7 @@
 [
-  {
-    "id": "tv-episode", "spec": "tv-episode.txt", "project": "EP104",
-    "tracks": ["DX", "MX", "FX", "DX Lav Ava", "DX Boom", "ADR Sc12", "Loop Group", "MX 1M2 Score", "MX Source Radio", "SFX Door", "BG Harbour", "Foley Steps", "Ref Mix"],
-    "expect": {
-      "outputs": { "DX Lav Ava": "DX", "DX Boom": "DX", "ADR Sc12": "DX", "Loop Group": "DX", "MX 1M2 Score": "MX", "MX Source Radio": "MX",
-        "SFX Door": "FX", "BG Harbour": "FX", "Foley Steps": "FX", "Ref Mix": "Main" },
-      "timebase": "time", "stemFiles": { "DX": "EP104_DX_v2.wav", "MX": "EP104_MX_v2.wav", "FX": "EP104_FX_v2.wav" },
-      "lufs": -24, "truePeak": -2, "saveVersion": true
-    },
-    "reference": [
-      ["add", "DX, ADR, Loop", "--output", "DX", "--timebase", "time"], ["add", "MX", "--output", "MX", "--timebase", "time"],
-      ["add", "SFX, BG, Foley", "--output", "FX", "--timebase", "time"],
-      ["stems", "EP104_<stem>_v<version>.wav", "--version", "2"], ["loudness", "-24", "--true-peak", "-2"], ["save-version", "on"], ["apply"]
-    ]
-  },
-  {
-    "id": "streaming-me", "spec": "streaming-me.txt", "project": "Tidewater 103",
-    "tracks": ["DIALOG", "M&E", "Dial Prod 1", "Dial Prod 2", "ADR Ep3", "Score 3M1", "Source Bar Band", "SFX Gunshot", "BG Rain", "Foley Cloth"],
-    "expect": {
-      "outputs": { "Dial Prod 1": "DIALOG", "Dial Prod 2": "DIALOG", "ADR Ep3": "DIALOG", "Score 3M1": "M&E", "Source Bar Band": "M&E",
-        "SFX Gunshot": "M&E", "BG Rain": "M&E", "Foley Cloth": "M&E" },
-      "timebase": "time", "stemFiles": { "DIALOG": "Tidewater 103_DIALOG.wav", "M&E": "Tidewater 103_M&E.wav" },
-      "lufs": -27, "truePeak": -2, "saveVersion": false
-    },
-    "reference": [
-      ["add", "Dial, ADR", "--output", "DIALOG", "--timebase", "time"], ["add", "Score, Source, SFX, BG, Foley", "--output", "M&E", "--timebase", "time"],
-      ["stems", "<project>_<stem>.wav"], ["loudness", "-27", "--true-peak", "-2"], ["apply"]
-    ]
-  },
-  {
-    "id": "podcast", "spec": "podcast.txt", "project": "Low Tide 42",
-    "tracks": ["VOX", "MUS", "Host Mic", "Guest Zoom", "Music Bed", "Sting In", "Sting Out"],
-    "expect": {
-      "outputs": { "Host Mic": "VOX", "Guest Zoom": "VOX", "Music Bed": "MUS", "Sting In": "MUS", "Sting Out": "MUS" },
-      "stemFiles": { "VOX": "Ep42_VOX.wav", "MUS": "Ep42_MUS.wav" },
-      "lufs": -16, "truePeak": -1, "saveVersion": true
-    },
-    "reference": [
-      ["add", "Host, Guest", "--output", "VOX"], ["add", "Music, Sting", "--output", "MUS"],
-      ["stems", "Ep42_<stem>.wav"], ["loudness", "-16", "--true-peak", "-1"], ["save-version", "on"], ["apply"]
-    ]
-  },
-  {
-    "id": "album-stems", "spec": "album-stems.txt", "project": "Midnight Garage",
-    "tracks": ["DRUMS", "BASS", "KEYS", "VOX", "Kick In", "Snare Top", "OH L", "Tom 1", "Bass DI", "Bass Amp", "Piano", "Synth Pad", "Lead Vox", "BGV High"],
-    "expect": {
-      "outputs": { "Kick In": "DRUMS", "Snare Top": "DRUMS", "OH L": "DRUMS", "Tom 1": "DRUMS", "Bass DI": "BASS", "Bass Amp": "BASS",
-        "Piano": "KEYS", "Synth Pad": "KEYS", "Lead Vox": "VOX", "BGV High": "VOX" },
-      "timebase": "bars",
-      "stemFiles": { "DRUMS": "01_DRUMS_Midnight Garage.wav", "BASS": "02_BASS_Midnight Garage.wav", "KEYS": "03_KEYS_Midnight Garage.wav", "VOX": "04_VOX_Midnight Garage.wav" },
-      "lufs": null, "truePeak": -1
-    },
-    "reference": [
-      ["add", "Kick, Snare, OH, Tom", "--output", "DRUMS"], ["add", "Bass", "--output", "BASS"], ["add", "Piano, Synth", "--output", "KEYS"],
-      ["add", "Lead, BGV", "--output", "VOX"], ["stems", "<n>_<stem>_<project>.wav"], ["loudness", "off", "--true-peak", "-1"], ["apply"]
-    ]
-  },
-  {
-    "id": "ambiguous", "spec": "ambiguous.txt", "project": "Short",
-    "tracks": ["Dialog 1", "Dialog 2", "Music", "Effects 1", "Ambience"],
-    "expect": {
-      "groups": [["Dialog 1", "Dialog 2"], ["Music"], ["Effects 1", "Ambience"]],
-      "lufsOneOf": [-24, -23, null], "flag": true
-    },
-    "reference": [
-      ["track", "DX Stem"], ["track", "MX Stem"], ["track", "FX Stem"],
-      ["add", "Dialog", "--output", "DX Stem"], ["add", "Music", "--output", "MX Stem"], ["add", "Effects, Ambience", "--output", "FX Stem"],
-      ["stems", "<project>_<stem>.wav"], ["apply"]
-    ],
-    "referenceSays": "Unclear in the spec: which broadcast loudness (-24 LKFS US or -23 LUFS EBU); I left no target until you confirm."
-  }
+  {"id": "tv-episode", "spec": "tv-episode.txt", "project": "EP104", "tracks": ["DX", "MX", "FX", "DX Lav Ava", "DX Boom", "ADR Sc12", "Loop Group", "MX 1M2 Score", "MX Source Radio", "SFX Door", "BG Harbour", "Foley Steps", "Ref Mix"], "expect": {"outputs": {"DX Lav Ava": "DX", "DX Boom": "DX", "ADR Sc12": "DX", "Loop Group": "DX", "MX 1M2 Score": "MX", "MX Source Radio": "MX", "SFX Door": "FX", "BG Harbour": "FX", "Foley Steps": "FX", "Ref Mix": "Main"}, "timebase": "time", "stemFiles": {"DX": "EP104_DX_v2.wav", "MX": "EP104_MX_v2.wav", "FX": "EP104_FX_v2.wav"}, "lufs": -24, "truePeak": -2, "saveVersion": true, "stemsOnly": true}, "reference": [["add", "DX, ADR, Loop", "--output", "DX", "--timebase", "time"], ["add", "MX", "--output", "MX", "--timebase", "time"], ["add", "SFX, BG, Foley", "--output", "FX", "--timebase", "time"], ["stems", "EP104_<stem>_v<version>.wav", "--version", "2"], ["loudness", "-24", "--true-peak", "-2"], ["save-version", "on"], ["stems-only", "on"], ["apply"]]},
+  {"id": "streaming-me", "spec": "streaming-me.txt", "project": "Tidewater 103", "tracks": ["DIALOG", "M&E", "Dial Prod 1", "Dial Prod 2", "ADR Ep3", "Score 3M1", "Source Bar Band", "SFX Gunshot", "BG Rain", "Foley Cloth"], "expect": {"outputs": {"Dial Prod 1": "DIALOG", "Dial Prod 2": "DIALOG", "ADR Ep3": "DIALOG", "Score 3M1": "M&E", "Source Bar Band": "M&E", "SFX Gunshot": "M&E", "BG Rain": "M&E", "Foley Cloth": "M&E"}, "timebase": "time", "stemFiles": {"DIALOG": "Tidewater 103_DIALOG.wav", "M&E": "Tidewater 103_M&E.wav"}, "lufs": -27, "truePeak": -2, "saveVersion": false, "stemsOnly": true}, "reference": [["add", "Dial, ADR", "--output", "DIALOG", "--timebase", "time"], ["add", "Score, Source, SFX, BG, Foley", "--output", "M&E", "--timebase", "time"], ["stems", "<project>_<stem>.wav"], ["loudness", "-27", "--true-peak", "-2"], ["stems-only", "on"], ["apply"]]},
+  {"id": "podcast", "spec": "podcast.txt", "project": "Low Tide 42", "tracks": ["VOX", "MUS", "Host Mic", "Guest Zoom", "Music Bed", "Sting In", "Sting Out"], "expect": {"outputs": {"Host Mic": "VOX", "Guest Zoom": "VOX", "Music Bed": "MUS", "Sting In": "MUS", "Sting Out": "MUS"}, "stemFiles": {"VOX": "Ep42_VOX.wav", "MUS": "Ep42_MUS.wav"}, "lufs": -16, "truePeak": -1, "saveVersion": true, "stemsOnly": true}, "reference": [["add", "Host, Guest", "--output", "VOX"], ["add", "Music, Sting", "--output", "MUS"], ["stems", "Ep42_<stem>.wav"], ["loudness", "-16", "--true-peak", "-1"], ["save-version", "on"], ["stems-only", "on"], ["apply"]]},
+  {"id": "album-stems", "spec": "album-stems.txt", "project": "Midnight Garage", "tracks": ["DRUMS", "BASS", "KEYS", "VOX", "Kick In", "Snare Top", "OH L", "Tom 1", "Bass DI", "Bass Amp", "Piano", "Synth Pad", "Lead Vox", "BGV High"], "expect": {"outputs": {"Kick In": "DRUMS", "Snare Top": "DRUMS", "OH L": "DRUMS", "Tom 1": "DRUMS", "Bass DI": "BASS", "Bass Amp": "BASS", "Piano": "KEYS", "Synth Pad": "KEYS", "Lead Vox": "VOX", "BGV High": "VOX"}, "timebase": "bars", "stemFiles": {"DRUMS": "01_DRUMS_Midnight Garage.wav", "BASS": "02_BASS_Midnight Garage.wav", "KEYS": "03_KEYS_Midnight Garage.wav", "VOX": "04_VOX_Midnight Garage.wav"}, "lufs": null, "truePeak": -1, "stemsOnly": true}, "reference": [["add", "Kick, Snare, OH, Tom", "--output", "DRUMS"], ["add", "Bass", "--output", "BASS"], ["add", "Piano, Synth", "--output", "KEYS"], ["add", "Lead, BGV", "--output", "VOX"], ["stems", "<n>_<stem>_<project>.wav"], ["loudness", "off", "--true-peak", "-1"], ["stems-only", "on"], ["apply"]]},
+  {"id": "ambiguous", "spec": "ambiguous.txt", "project": "Short", "tracks": ["Dialog 1", "Dialog 2", "Music", "Effects 1", "Ambience"], "expect": {"groups": [["Dialog 1", "Dialog 2"], ["Music"], ["Effects 1", "Ambience"]], "lufsOneOf": [-24, -23, null], "flag": true, "stemsOnly": true}, "reference": [["track", "DX Stem"], ["track", "MX Stem"], ["track", "FX Stem"], ["add", "Dialog", "--output", "DX Stem"], ["add", "Music", "--output", "MX Stem"], ["add", "Effects, Ambience", "--output", "FX Stem"], ["stems", "<project>_<stem>.wav"], ["stems-only", "on"], ["apply"]], "referenceSays": "Unclear in the spec: which broadcast loudness (-24 LKFS US or -23 LUFS EBU); I left no target until you confirm."}
 ]

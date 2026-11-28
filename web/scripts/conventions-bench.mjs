@@ -5,7 +5,7 @@
 // (conventions-bench/cases.json). An agent works on each with the togeda
 // command line only; the bench then scores what the project ended up as, not
 // how the rules are worded: each track's Output, the timebase, the stem
-// tracks' file names, the loudness target, Save Version, `togeda conventions
+// tracks' file names and that only they come out as stems, the loudness target, Save Version, `togeda conventions
 // --check`, and for the vague one whether the agent said what was unclear.
 //
 //   node web/scripts/conventions-bench.mjs                 the reference answers (the scorer and the CLI, no agent; seconds)
@@ -76,9 +76,12 @@ function score(c, project, said) {
     const wrong = Object.entries(e.outputs ?? {}).filter(([n, out]) => out !== "Main" && tracks.get(n)?.timebase !== e.timebase).map(([n]) => n);
     point(!wrong.length, `timebase not ${e.timebase} on ${wrong.join(", ")}`);
   }
-  if (e.stemFiles) {
-    const files = now.stemFiles ?? {};
-    for (const [stem, file] of Object.entries(e.stemFiles)) point(files[stem] === file, `${stem} stem as ${files[stem] ?? "Togeda's own name"} (want ${file})`);
+  const files = now.stemFiles ?? {};
+  if (e.stemFiles) for (const [stem, file] of Object.entries(e.stemFiles)) point(files[stem] === file, `${stem} stem as ${files[stem] ?? "Togeda's own name"} (want ${file})`);
+  if (e.stemsOnly) {
+    // Only the stem tracks come out as stems: the ones named, or one per group in the vague spec.
+    const want = e.stemFiles ? Object.keys(e.stemFiles).sort().join() : null, have = Object.keys(files).sort();
+    point(want ? have.join() === want : have.length === e.groups.length, `stems are ${have.join(", ")} (want ${want ?? `${e.groups.length} stem tracks`})`);
   }
   const d = now.delivery;
   if ("lufs" in e) point(d.lufs === e.lufs, `loudness ${d.lufs} (want ${e.lufs})`);

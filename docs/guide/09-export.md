@@ -52,6 +52,25 @@ on the right shows the names), the loudness target, and a version saved
 first. After the export, the loudness box turns amber when the mix misses the
 target, with how far. Nothing is changed in the audio, and nothing waits on it.
 
+**Only the stems they asked for.** A delivery wants DX, MX and FX, not a
+file for every microphone. When the project's conventions say **Stems: only
+the stem tracks**, Stems starts with just the tracks your rules send to,
+**As Heard**, so each file is everything that plays into that stem. The rest
+stay in the list, unticked.
+
+![Export with only the stem tracks](images/export-stem-tracks.png)
+
+To export only the stem tracks:
+
+1. Open **Export** and choose **Stems**.
+2. Click **Stem Tracks** above the list (it's there when your conventions
+   route tracks to stem tracks). It ticks them and turns on **As Heard**.
+3. Click **Export**.
+
+**All** ticks every track again, and **Selected Tracks** the selected ones.
+To make Stem Tracks the start for everyone, tick **Stems: only the stem
+tracks** in [Project Conventions](02-working-together.md#project-conventions).
+
 **Range** (stems and mix): **Whole Project** from bar 1 to the end of the last
 clip, the **Loop**, the **Selection** (a range, or from the first selected
 clip to the end of the last), or **Bars** you type in. The line under it says

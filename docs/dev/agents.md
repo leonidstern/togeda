@@ -95,7 +95,8 @@ lists tracks, stems and the mix that don't follow them. `track`, `import`
 and `rename` fill new or renamed tracks with the same function the window
 uses (`src/arrange/conventions.ts`, called from `scripts/headless/conventions.ts`),
 in the agent's own commit, so the window brings them in as an import: no
-second fill, no toast. `bounce --stems` names stems by the pattern and
+second fill, no toast. `bounce --stems` names stems by the pattern (with
+`stems-only on`, only the stem tracks, as heard; `--tracks`, `--all-tracks`) and
 `bounce` notes a missed loudness target. The skill tells agents to read them
 first, check after, and how to turn a delivery spec into conventions. Test:
 `web/scripts/conventions-e2e.mjs` (local-tests).

@@ -12,7 +12,7 @@ import { basename, join, resolve } from "node:path";
 import { COLOR_NAMES } from "../../src/palette";
 import type { Model, Timebase } from "../../src/arrange/model";
 import {
-  applyFills, checkTracks, fillsForAll, fillsForNew, fillsText, newRuleId, readConventions, ruleLabel, ruleWords, stemNamesFor, writeConventions,
+  applyFills, checkTracks, fillsForAll, fillsForNew, fillsText, newRuleId, readConventions, ruleLabel, ruleWords, stemNamesFor, stemTracks, writeConventions,
   type Conventions, type TrackRule,
 } from "../../src/arrange/conventions";
 
@@ -25,6 +25,13 @@ export function applyConventions(model: Model, ids: { id: string; added: boolean
   if (!fills.length) return "";
   applyFills(model, fills);
   return fillsText(model, fills);
+}
+
+/** "Stems: only the stem tracks": those tracks (null when it's off or no track is a rule's Output). */
+export function conventionStemTracks(model: Model) {
+  const c = readConventions(model);
+  const t = c.stemsOnly ? stemTracks(model, c) : [];
+  return t.length ? t : null;
 }
 
 /** Stem file names by the project's convention (null: none, Togeda's own names). */
@@ -48,10 +55,15 @@ function listing(c: Conventions, o: Host) {
     // What the project is now, for an agent (and the conventions bench) to compare with the rules.
     trackState: m.tracks().filter((t) => !t.vca).map((t) => ({ name: t.name, color: COLOR_NAMES[t.color], output: nameOf(t.out), timebase: t.timebase,
       convention: c.tracks.find((r) => r.id === m.conventionOf(t.id)) ? ruleLabel(c.tracks.find((r) => r.id === m.conventionOf(t.id))!) : null })),
-    stemFiles: c.stemNames ? Object.fromEntries([...stemNamesFor(all, c, o.name)].map(([id, f]) => [nameOf(id), f])) : null,
+    // The stems an export makes: every track's, or only the stem tracks' ("Stems: only the stem tracks").
+    stemFiles: (() => {
+      const stems = c.stemsOnly && stemTracks(m, c).length ? new Set(stemTracks(m, c).map((t) => t.id)) : null;
+      const names = c.stemNames ? stemNamesFor(all, c, o.name) : null;
+      return Object.fromEntries(all.filter((t) => !stems || stems.has(t.id)).map((t) => [t.name, names?.get(t.id) ?? null]));
+    })(),
     tracks: c.tracks.map((r, i) => ({ n: i + 1, id: r.id, by: r.by, match: r.all ? "new tracks" : r.match, color: r.set.color !== undefined ? COLOR_NAMES[r.set.color] : null,
       output: r.set.out ?? null, timebase: r.set.tb ?? null })),
-    delivery: { stemNames: c.stemNames || null, version: c.version, lufs: c.lufs, truePeak: c.truePeak, saveVersionBeforeExport: c.saveVersion },
+    delivery: { stemNames: c.stemNames || null, version: c.version, lufs: c.lufs, truePeak: c.truePeak, saveVersionBeforeExport: c.saveVersion, stemsOnly: c.stemsOnly },
   };
 }
 
@@ -60,6 +72,7 @@ function lines(c: Conventions): string {
   if (!out.length) out.push("no track conventions");
   out.push(`stems: ${c.stemNames || "Togeda's own names (01 Kick.wav)"}${c.stemNames ? `  version ${c.version}` : ""}`);
   out.push(`loudness: ${c.lufs !== null ? `${minus(c.lufs)} LUFS` : "no target"}${c.truePeak !== null ? `, true peak at most ${minus(c.truePeak)} dBTP` : ""}`);
+  out.push(`stems: ${c.stemsOnly ? "only the stem tracks, as heard" : "every track"}`);
   out.push(`save version before export: ${c.saveVersion ? "on" : "off"}`);
   return out.join("\n");
 }
@@ -77,13 +90,25 @@ function check(o: Host, a: Args, measure: (file: string) => { lufs: number | nul
   const c = readConventions(o.model);
   const problems = checkTracks(o.model, c);
   const looked: string[] = [];
-  if (c.stemNames) {
+  const stems = c.stemsOnly ? stemTracks(o.model, c) : [];
+  if (c.stemNames || stems.length) {
     const dir = a.flags.stems ? resolve(String(a.flags.stems)) : newest(o.dir, (n, d) => d && / stems$/.test(n));
     if (dir && existsSync(dir)) {
-      const want = new Set(stemNamesFor([...o.model.tracks(), ...o.model.returns()], c, o.name).values());
+      const all = [...o.model.tracks(), ...o.model.returns()];
+      const names = c.stemNames ? stemNamesFor(all, c, o.name) : null;
       const have = readdirSync(dir).filter((n) => /\.wav$/i.test(n) && !/reference mix/i.test(n));
       looked.push(`stems in ${basename(dir)}`);
-      for (const n of have) if (!want.has(n)) problems.push(`stem ${n}: not named by ${c.stemNames}`);
+      if (names) {
+        const want = new Set(names.values());
+        for (const n of have) if (!want.has(n)) problems.push(`stem ${n}: not named by ${c.stemNames}`);
+      }
+      // "Stems: only the stem tracks": one file per stem track, nothing else.
+      if (stems.length) {
+        const ofStem = (t: { id: string; name: string }) => names?.get(t.id) ?? have.find((n) => n.replace(/\.wav$/i, "").endsWith(t.name));
+        for (const t of stems) { const f = ofStem(t); if (!f || !have.includes(f)) problems.push(`stem for ${t.name}: missing`); }
+        const wanted = new Set(stems.map(ofStem).filter(Boolean));
+        for (const n of have) if (!wanted.has(n)) problems.push(`stem ${n}: not a stem track (only ${stems.map((t) => t.name).join(", ")})`);
+      }
     }
   }
   if (c.lufs !== null || c.truePeak !== null) {
@@ -101,7 +126,7 @@ function check(o: Host, a: Args, measure: (file: string) => { lufs: number | nul
 }
 
 export const conventionsOp = (measure: (file: string) => { lufs: number | null; truePeak: number | null }) => ({
-  usage: "conventions <project> [add <prefixes,…> [--color c] [--output <track>] [--timebase bars|time] | new-tracks … | remove <n|id> | stems <pattern> [--version n] | loudness <lufs> [--true-peak dBTP] | save-version on|off | apply | --check [--stems dir] [--mix wav]]",
+  usage: "conventions <project> [add <prefixes,…> [--color c] [--output <track>] [--timebase bars|time] | new-tracks … | remove <n|id> | stems <pattern> [--version n] | stems-only on|off | loudness <lufs> [--true-peak dBTP] | save-version on|off | apply | --check [--stems dir] [--mix wav]]",
   write: true,
   help: "the project's conventions (Project Settings › Conventions): list, add, remove; --check lists what doesn't follow them",
   run: (o: Host, a: Args) => {
@@ -150,6 +175,11 @@ export const conventionsOp = (measure: (file: string) => { lufs: number | null; 
       writeConventions(m, { ...c, lufs: l, truePeak: p });
       return l === null && p === null ? "no loudness target" : `loudness target ${l !== null ? `${minus(l)} LUFS` : ""}${p !== null ? `, true peak ${minus(p)} dBTP` : ""}`;
     }
+    if (sub === "stems-only") {
+      writeConventions(m, { ...c, stemsOnly: rest[0] !== "off" });
+      const st = stemTracks(m, { ...c, stemsOnly: true });
+      return rest[0] !== "off" ? `stems: only the stem tracks (${st.map((t) => t.name).join(", ") || "none yet: name a track as a rule's --output"})` : "stems: every track";
+    }
     if (sub === "save-version") {
       writeConventions(m, { ...c, saveVersion: rest[0] !== "off" });
       return `save version before export: ${rest[0] !== "off" ? "on" : "off"}`;
@@ -160,6 +190,6 @@ export const conventionsOp = (measure: (file: string) => { lufs: number | null; 
       applyFills(m, fills);
       return fillsText(m, fills);
     }
-    throw new Error(`conventions: list, add, new-tracks, remove, stems, loudness, save-version, apply or --check, not "${sub}"`);
+    throw new Error(`conventions: list, add, new-tracks, remove, stems, stems-only, loudness, save-version, apply or --check, not "${sub}"`);
   },
 });

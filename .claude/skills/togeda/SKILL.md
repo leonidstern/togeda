@@ -135,18 +135,20 @@ Conventions in the window): tracks named `DX…` get a color, an Output and a
 timebase; stems are named by a pattern; the mix has a loudness target.
 `togeda track`, `import` and `rename` fill new and renamed tracks by them, as
 the window does (only values not set by hand; a filled track isn't filled
-again), and say so. `togeda bounce --stems` names stems by them, and
-`bounce` notes when the mix misses the target. Nothing changes the audio.
+again), and say so. `togeda bounce --stems` names stems by them (with
+`stems-only on`, only the stem tracks the rules route to, as heard;
+`--tracks A,B` or `--all-tracks` to choose otherwise), and `bounce` notes when
+the mix misses the target. Nothing changes the audio.
 
 - **Before:** `togeda conventions <p> --json`.
 - **After:** `togeda conventions <p> --check` lists what doesn't follow them:
   tracks with another color, Output or timebase than their rule; stems in the
-  newest `Bounced Files/… stems` folder not named by the pattern
-  (`--stems <dir>`); the newest mix's loudness (`--mix <wav>`). `ok: true`
+  newest `Bounced Files/… stems` folder not named by the pattern, missing,
+  or not a stem track with `stems-only on` (`--stems <dir>`); the newest mix's loudness (`--mix <wav>`). `ok: true`
   when all follow. Fix what it lists, or tell the person why not.
 - **Write them** only when the person asks: `conventions <p> add "DX, Dialog"
   --color Sky --output "DX Stem" --timebase time`, `new-tracks --color Gray`,
-  `remove <n|prefix>`, `stems "EP104_<stem>_v<version>.wav" --version 3`,
+  `remove <n|prefix>`, `stems "EP104_<stem>_v<version>.wav" --version 3`, `stems-only on`,
   `loudness -24 --true-peak -2` (or `off`), `save-version on`, and `apply`
   (fills existing tracks, the window's Apply to Existing Tracks).
 
@@ -161,7 +163,8 @@ stems and their routing (DX, MX, FX, BG…), the file naming, the loudness
    and, for picture work, `--timebase time`. Colors as the person likes, or
    leave them out.
 3. `conventions stems` with the spec's file naming (`<stem>` is the track's
-   name, `<project>`, `<version>`, `<n>`), `conventions loudness`, and
+   name, `<project>`, `<version>`, `<n>`), `conventions stems-only on` so
+   only the stem tracks are delivered, `conventions loudness`, and
    `save-version on` when the spec wants versions kept.
 4. `conventions apply`, then `--check`, and tell the person what you set and
    what the spec asks that Togeda can't (a limiter, a specific dither).

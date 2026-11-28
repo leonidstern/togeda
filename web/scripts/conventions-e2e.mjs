@@ -14,7 +14,7 @@
 //   (10) Export shows the target and doesn't block; the miss line's words
 //   (12) Session View, Protect Track
 // With a shots folder, the guide's project-conventions.png, convention-toast.png
-// and project-settings.png (the tabs). And the headless `togeda conventions` command line (list, add, --check, track and rename filling).
+// project-settings.png (the tabs) and export-stem-tracks.png. And the headless `togeda conventions` command line (list, add, --check, track and rename filling).
 //
 // Usage: node scripts/conventions-e2e.mjs http://localhost:4173/ [shots dir]
 import { randomUUID } from "node:crypto";
@@ -258,13 +258,32 @@ try {
   ok(t.color === 10 && t.out === null && t.tb !== "time", "(12) a protected track gets only its color", JSON.stringify(t));
   ok(!(await ev(() => window.__toasts.some((x) => /protected/i.test(x)))), "(12) no 'protected' message for it");
 
-  // (10) Export: the target and the version save are named; nothing blocks.
+  // Stems: only the stem tracks (Leo 2026-11-28, "do it"): MX back, the box ticked in the tab.
+  await ev(() => window.__arrange.act.projectSettings(true, "conventions"));
+  await A.waitForSelector("#conventions");
+  await A.click("#conv-add");
+  await A.locator("[data-rule]").last().locator("input").fill("MX");
+  await pick(await A.locator("[data-rule]").count() - 1, "Output", "MX Stem");
+  await A.locator("#conventions").getByText(/^Stems: only the stem tracks/).click();
+  ok(/\(DX Stem, MX Stem\)/.test(await A.locator("#conventions").getByText(/^Stems: only the stem tracks/).textContent()), "the box names the stem tracks");
+  await A.click("#conventions-ok");
+  ok(await ev(() => window.__arrange.model.meta.get("conventions").stemsOnly === true), "Stems: only the stem tracks is kept in the project");
+
+  // (10) Export: the target, the stem tracks and the version save are named; nothing blocks.
   await ev(() => window.__arrange.act.exportDialog());
   await A.waitForSelector("#export-dialog [data-conventions]");
   const line = await A.locator("[data-conventions]").textContent();
   ok(/EP104_<stem>_v3\.wav/.test(line) && /−24 LUFS, true peak −2 dBTP/.test(line), "(10) the Export window names the conventions", line);
+  ok(/only the stem tracks \(DX Stem, MX Stem\), as heard/.test(line), "the Export window says only the stem tracks", line);
+  const shown = await ev(() => document.querySelector("#export-dialog .files")?.textContent ?? "");
+  ok(/^2 of \d+ tracks/.test(shown.trim()) && /EP104_DX Stem_v3\.wav/.test(shown) && /EP104_MX Stem_v3\.wav/.test(shown), "stems start as the 2 stem tracks", shown.slice(0, 80));
+  ok(/!bg-sel/.test(await A.locator("#export-dialog button", { hasText: "As Heard" }).first().getAttribute("class") ?? ""), "stems start As Heard (a stem track's file is what plays into it)");
+  await A.locator("#export-dialog [data-act='all']").click();
+  ok(!/^2 of/.test((await ev(() => document.querySelector("#export-dialog .files")?.textContent ?? "")).trim()), "All still ticks every track");
+  await A.locator("#export-dialog [data-act='stem-tracks']").click();
+  ok(/^2 of/.test((await ev(() => document.querySelector("#export-dialog .files")?.textContent ?? "")).trim()), "Stem Tracks ticks the stem tracks again");
   ok(await A.locator("#export-dialog [data-act='go']").isEnabled(), "(10) the target never blocks the export");
-  if (SHOTS) await A.locator("#export-dialog").screenshot({ path: join(SHOTS, "export-conventions.png") });
+  if (SHOTS) await A.locator("#export-dialog").screenshot({ path: join(SHOTS, "export-stem-tracks.png") });
 } finally {
   await browser.close();
 }
@@ -305,6 +324,13 @@ try {
     ok(mix.notes?.some((x) => /^Project Conventions: [\d.]+ LU louder than the project's −24 LUFS/.test(x)), "(10) bounce: a mix that misses the target says so", JSON.stringify(mix.notes));
     const stems = JSON.parse(T("bounce", p, "--stems", "--json")).result;
     ok(stems.files.some((f) => /EP104_DX 2_v3\.wav$/.test(f.file)), "togeda bounce --stems: stems named by the convention", stems.files.map((f) => f.file.split("/").pop()).join(", "));
+    // Stems: only the stem tracks: one file per stem track, as heard (with what plays into it); --check flags the others.
+    T("conventions", p, "stems-only", "on");
+    const only = JSON.parse(T("bounce", p, "--stems", "--json")).result;
+    const onlyFiles = (only.files ?? [only]).map((f) => f.file.split("/").pop());
+    ok(onlyFiles.join() === "EP104_DX Stem_v3.wav" && (only.files?.[0] ?? only).lufs !== null, "togeda bounce --stems: only the stem track, with its tracks in it", JSON.stringify(only).slice(0, 200));
+    ok(JSON.parse(T("conventions", p, "--check", "--json")).result.problems.some((x) => /not a stem track/.test(x)), "--check: the earlier every-track stems aren't stem tracks");
+    T("conventions", p, "stems-only", "off");
     const check2 = JSON.parse(T("conventions", p, "--check", "--json")).result;
     ok(check2.problems.some((x) => /LUFS, the target is −24/.test(x)) && check2.checked.some((x) => /^stems in/.test(x)), "togeda conventions --check: the mix's loudness and the stems' names", JSON.stringify(check2));
   } else console.log("skip (10) bounce checks: no build-bridge/togeda-render");
