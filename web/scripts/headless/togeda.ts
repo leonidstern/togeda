@@ -21,7 +21,7 @@ import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { copyBars, editBars, exportMid, gridOf, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 
@@ -1005,6 +1005,10 @@ export const OPS: Record<string, Op> = {
       if (!add.length && !a.flags.clear && a.flags.replace === undefined) { (o as { readOnly?: boolean }).readOnly = true; return readBars(o.model, t.id, range ?? ""); }
       return editBars(o.model, t.id, range ?? "", { clear: !!a.flags.clear || a.flags.replace !== undefined, add }, { by: by(a, o) });
     },
+  },
+  grid: {
+    usage: "grid <project> <5-8> [--tracks Bass,Keys] [--step 1/16]", help: "MIDI tracks' notes in some bars as a step grid (X loud, x, o soft, - holds), to read like a drum machine",
+    run: (o, a) => gridText(o.model, a.pos[0] ?? "1-4", { tracks: a.flags.tracks ? String(a.flags.tracks).split(",").map((x) => track(o, x.trim()).id) : undefined, step: a.flags.step ? gridOf(String(a.flags.step)) : undefined }),
   },
   "copy-bars": {
     usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|strum|… with its flags]", write: true,

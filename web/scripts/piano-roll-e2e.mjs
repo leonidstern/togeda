@@ -442,6 +442,25 @@ if (seen) {
   void rid;
 }
 
+// 19. Multi-clip editing (pick 14, Live's): two MIDI clips on two tracks selected → one roll, the focused one edits.
+{
+  const pair = await page.evaluate(() => {
+    const m = __arrange.model, riff = m.tracks().find((t) => t.name === "Riff"), mid = m.tracks().find((t) => t.name !== "Riff" && t.midi);
+    const a = m.clips().find((c) => c.span.t === riff.id), b = m.clips().filter((c) => c.span.t === mid.id && c.notes)[0];
+    __arrange.st.selection = [a.id, b.id]; __arrange.st.rollFocus = null; __arrange.act.invalidate();
+    return [a.id, b.id];
+  });
+  await sleep(500);
+  const chips = await page.locator("[data-roll-clip]").count();
+  ok("two selected MIDI clips show in one roll, named over the ruler", chips === 2, String(chips));
+  const focused0 = await page.locator('[data-roll-clip][aria-pressed="true"]').getAttribute("data-roll-clip");
+  const other = pair.find((x) => x !== focused0);
+  await page.click(`[data-roll-clip="${other}"]`);
+  await sleep(300);
+  ok("clicking the other clip's name focuses it", (await page.locator('[data-roll-clip][aria-pressed="true"]').getAttribute("data-roll-clip")) === other);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "multi-clip.png") });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

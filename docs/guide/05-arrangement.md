@@ -786,6 +786,12 @@ Import, and each of its parts lands on a MIDI track from that bar (onto the
 MIDI track under it, when you drop it on one). **Save as MIDI File…** in the
 clip menu saves the selected MIDI clips as a .mid, a part per track.
 
+**See the parts together.** Select MIDI clips on up to eight tracks (Shift-
+or Cmd-click them) and the piano roll shows all of them, each in its track's
+color, like Live's Multi-Clip Editing. You edit one at a time: its notes are
+bright, the others faint behind it. Click another clip's note, or its name
+over the ruler, to edit that one instead.
+
 In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **X** zooms back.
 

@@ -270,6 +270,7 @@ const freshState = (): LocalState => ({
   rollDraw: false,
   rollLane: "vel",
   noteSel: { clip: "", ids: [] },
+  rollFocus: null,
   stopTick: 0,
   snap: "16",
   nudge: "grid",

@@ -319,3 +319,44 @@ export function harmony(model: Model, bars?: string): { scale: string | null; ba
   const bassHigh = bass ? [...new Set(all.filter((x) => x.track === bass && x.p > 60).map((x) => `${pitchName(x.p)} in bar ${Math.floor(map.barAt(x.s)) + 1}`))].slice(0, 12) : [];
   return { scale: scale ? scaleName(scale) : null, bars: out, bassHigh };
 }
+
+// ---------- Notes as text (pick 49) ----------
+
+/**
+ * MIDI tracks' notes in some bars as a step grid a model can read like a drum machine: a row per pitch
+ * that plays (high to low), a column per step (a 16th unless `step`), `|` at each bar. A cell is `X` where a
+ * loud note (velocity 100+) starts, `x` a medium one, `o` a soft one (under 60), `-` while one holds, `.` rest.
+ */
+export function gridText(model: Model, bars: string, opts: { tracks?: string[]; step?: number } = {}): string {
+  const [a, b] = barsRange(model, bars), step = opts.step ?? BEAT / 4, map = model.tempoMap();
+  const cells = Math.max(1, Math.round((b - a) / step));
+  const out: string[] = [`bars ${bars}, a column every ${step === BEAT / 4 ? "16th" : `${round(step / BEAT)} beat`}: X loud, x medium, o soft, - holds, . rest`];
+  const tracks = model.tracks().filter((t) => t.midi && (!opts.tracks || opts.tracks.includes(t.id)));
+  for (const t of tracks) {
+    const rows = new Map<number, string[]>();
+    for (const c of clipsOver(model, t.id, a, b)) {
+      const fpt = model.midiFramesPerTick(), o = c.span.o / fpt;
+      for (const n of notesIn(c, o, o + c.span.n / fpt)) {
+        if (n.off) continue;
+        const s = model.midiTickOnTimeline(c, Math.max(n.t, o)), e = model.midiTickOnTimeline(c, Math.min(n.t + n.d, o + c.span.n / fpt));
+        if (e <= a || s >= b) continue;
+        const row = rows.get(n.p) ?? rows.set(n.p, Array(cells).fill(".")).get(n.p)!;
+        const i0 = Math.round((s - a) / step), i1 = Math.max(i0 + 1, Math.round((e - a) / step));
+        for (let i = Math.max(0, i0); i < Math.min(cells, i1); i++) {
+          if (i === i0) row[i] = n.v >= 100 ? "X" : n.v < 60 ? "o" : "x";
+          else if (row[i] === ".") row[i] = "-";
+        }
+      }
+    }
+    out.push("", `${t.name}${rows.size ? "" : "  (no notes in these bars)"}`);
+    if (!rows.size) continue;
+    // Bar lines: where each bar starts, in cells.
+    const marks = new Set<number>();
+    for (let bar = Math.round(map.barAt(a)); map.tickOfBar(bar) < b; bar++) marks.add(Math.round((map.tickOfBar(bar) - a) / step));
+    const line = (r: string[]) => r.map((ch, i) => (marks.has(i) ? `|${ch}` : ch)).join("") + "|";
+    const head = Array(cells).fill(" ").map((_, i) => (marks.has(i) ? String(Math.round(map.barAt(a + i * step)) + 1) : " "));
+    out.push(`      ${line(head).replace(/\| /g, "|").replace(/\|(\d+)/g, (_m, d) => `|${d}`)}`);
+    for (const [p, r] of [...rows].sort((x, y) => y[0] - x[0])) out.push(`${pitchName(p).padEnd(5)} ${line(r)}`);
+  }
+  return out.join("\n");
+}
