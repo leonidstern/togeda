@@ -301,7 +301,7 @@ export const scenarios = [
       r.ok("the original is muted with its plug-ins off", c.mute && c.off);
       await sleep(800);
       await exp(page, { kind: "stems", tracks: [c.id], plugins: "off" }, "c");
-      const res = await measure(page, "residual", `p:${t.Guitar}`, `c:${c.id}`);
+      const res = await measure(page, "residual", `p:${t.Guitar}`, `c:${c.id}`, 0, true);
       r.ok("the committed track nulls against the printed original (-60 dB)", res <= -60, `residual ${db2(res)} dB`);
       const len = await page.evaluate(() => ({ a: __sc.seconds(Object.keys(__sc.store).find((k) => k.startsWith("p:") && !k.endsWith(":mix"))), b: __sc.seconds(Object.keys(__sc.store).find((k) => k.startsWith("c:") && !k.endsWith(":mix"))) }));
       r.note(`stems ${len.a.toFixed(2)} s and ${len.b.toFixed(2)} s long (the tail is in the committed clip)`);

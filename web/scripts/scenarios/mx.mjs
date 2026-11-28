@@ -498,7 +498,7 @@ export const scenarios = [
       r.missing("Choose the insert range to commit", "prints the whole chain");
       await sleep(800);
       await exp(page, { kind: "stems", tracks: [s.id], plugins: "off" }, "c");
-      const res = await measure(page, "residual", `p:${t.Guitar}`, `c:${s.id}`);
+      const res = await measure(page, "residual", `p:${t.Guitar}`, `c:${s.id}`, 0, true);
       r.ok("the committed track nulls against the printed original (-60 dB)", res <= -60, `residual ${db2(res)} dB`);
       if (!env.media) r.skip("a second person hears the committed sound without Bridge", "no media service (MEDIA_URL) in this run");
       else {

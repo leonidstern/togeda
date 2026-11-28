@@ -362,12 +362,18 @@ function installAnalysis() {
     truePeak(k) {
       const f = store[k], taps = 12, os = 4, h = [];
       for (let p = 0; p < os; p++) { const row = []; for (let t = -taps; t < taps; t++) { const x = t + p / os; const s = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x); const win = 0.5 + 0.5 * Math.cos((Math.PI * x) / taps); row.push(s * win); } h.push(row); }
-      let m = 0;
-      for (const c of f.ch) for (let i = taps; i < f.frames - taps; i++) {
-        if (Math.abs(c[i]) < 0.25 * m) continue;
-        for (let p = 0; p < os; p++) { let v = 0; const row = h[p]; for (let t = 0; t < 2 * taps; t++) v += row[t] * c[i - taps + t + 1]; m = Math.max(m, Math.abs(v)); }
+      // The native sample peak counts too, and the interpolation runs over the first and last samples as well
+      // (the signal padded with silence), so a full-scale first or last sample is not missed.
+      let m = 0, sp = 0;
+      for (const c of f.ch) {
+        for (let i = 0; i < f.frames; i++) sp = Math.max(sp, Math.abs(c[i]));
+        const at = (j) => (j >= 0 && j < f.frames ? c[j] : 0);
+        for (let i = 0; i < f.frames; i++) {
+          if (Math.abs(c[i]) < 0.25 * m) continue;
+          for (let p = 0; p < os; p++) { let v = 0; const row = h[p]; for (let t = 0; t < 2 * taps; t++) v += row[t] * at(i - taps + t + 1); m = Math.max(m, Math.abs(v)); }
+        }
       }
-      return db(m);
+      return db(Math.max(m, sp));
     },
     /** Hit times (s) in channel 0: where the level rises past `thr` dBFS after at least `gap` s below it. */
     onsets(k, thr = -30, gap = 0.05, ch = 0) {
@@ -385,11 +391,14 @@ function installAnalysis() {
       }
       return edge / (near || 1e-9);
     },
-    /** a minus b (lengths cut to the shorter): the residual's RMS against a's, in dB. */
-    residual(a, b, shift = 0) {
-      const x = store[a], y = store[b], n = Math.min(x.frames, y.frames - shift);
+    /** a minus b: the residual's RMS against a's, in dB. By default over the shorter of the two (lengths cut); `full`: over the longer, the missing end counting as silence (a render that dropped audio fails, a silent tail doesn't). */
+    residual(a, b, shift = 0, full = false) {
+      const x = store[a], y = store[b], n = full ? Math.max(x.frames, y.frames - shift) : Math.min(x.frames, y.frames - shift);
       let r = 0, s = 0;
-      for (let c = 0; c < x.ch.length; c++) { const p = x.ch[c], q = y.ch[Math.min(c, y.ch.length - 1)]; for (let i = 0; i < n; i++) { const d = p[i] - q[i + shift]; r += d * d; s += p[i] * p[i]; } }
+      for (let c = 0; c < x.ch.length; c++) {
+        const p = x.ch[c], q = y.ch[Math.min(c, y.ch.length - 1)];
+        for (let i = 0; i < n; i++) { const pv = i < x.frames ? p[i] : 0, qv = i + shift < y.frames ? q[i + shift] : 0, d = pv - qv; r += d * d; s += pv * pv; }
+      }
       return 10 * Math.log10((r || 1e-24) / (s || 1e-24));
     },
     /** The sum of several files, kept as `key`. */
