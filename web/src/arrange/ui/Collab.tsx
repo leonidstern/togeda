@@ -125,9 +125,10 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
       <MentionBox c={c} above className={cx(textarea, voice ? "min-h-ctl" : "min-h-[4.5em]")} id="new-comment-body" rows={voice ? 1 : 3}
         placeholder={voice ? "Add a line (optional)…" : c.reviewer ? "Your comment…" : "Your comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
-      <div className="flex gap-1.5">
-        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
-        <span className="flex-1" />
+      {/* One row that fits the 300 px panel with Ask Agent (Leo 2026-11-28, "skewed"): the mic alone, as beside a
+          reply, and the row wraps to the right rather than push Comment past the edge. */}
+      <div className="acts flex flex-wrap items-center justify-end gap-1.5">
+        {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
         <AskAgentButton c={c} body={body} ready={ready} take={rec.take} />
         <Push small primary data-post-new isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
@@ -314,9 +315,8 @@ function Draft({ c }: { c: Collab }) {
       {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder={c.reviewer ? "Add a comment…" : "Add a comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.cancelDraft()} />
-      <div className="acts flex gap-1.5">
-        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
-        <span className="flex-1" />
+      <div className="acts flex flex-wrap items-center justify-end gap-1.5">
+        {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
         <AskAgentButton c={c} body={body} ready={ready} take={rec.take} />
         <Push small primary data-post isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
@@ -362,16 +362,12 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   return (
     <div data-open-thread={t.id}
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox]")) c.toggleThread(t.id); }}>
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group], .acts, .agent-run")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
         {/* The card opens with a click; this is the same thing for the keyboard and screen readers. */}
         <Button data-toggle-thread={t.id} aria-expanded={open} aria-label={`Comment ${n}, ${open ? "close" : "open"} the thread`} onPress={() => c.toggleThread(t.id)}
           className="num flex-none min-w-4 h-4 p-0 border-0 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</Button>
-        <span className="min-w-0">{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
-        {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
-        {busy && <span className={cx(tag, "agent-tag bg-ctl text-text")} data-agent-working={t.id}>Agent Working…</span>}
-        {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
-        <span className="flex-1" />
+        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {/* Previous and Next (Leo 2026-10-29), as small arrows in this line (2026-11-28: a row of their own took room); only with more than one. */}
         {open && t.anchor.k !== "song" && (() => {
           const [at, of] = c.threadPlace();
@@ -394,15 +390,22 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
         )}
         {!canResolve && t.resolved && <small>Resolved</small>}
       </div>
+      {/* Tags on a line of their own under the place (Leo 2026-11-28, "cluttered ui"); an agent at work shows
+          only in its line below, with Stop. */}
+      {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-[22px] -mt-0.5">
+        {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
+        {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
+      </div>}
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
       {/* Its choices to tap (labit's --choice): the tap is a reply and the next ask. */}
       {open && pick && (
-        <div className="agent-choices flex flex-col gap-1 pl-7" role="group" aria-label="The agent's choices">
+        <div className="agent-choices flex flex-col gap-1 pl-[26px]" role="group" aria-label="The agent's choices">
           {pick.choices!.map((ch, i) => (
             <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
-              className="justify-start text-left h-auto min-h-ctl-sm py-1 whitespace-normal" onPress={() => void choose(i)}>
-              <span className="flex flex-col items-start">
+              className="w-full !justify-start text-left !h-auto min-h-ctl-sm py-1 !whitespace-normal" onPress={() => void choose(i)}>
+              {/* Under the reply's text and as wide as the card, each line wrapping between words (Leo 2026-11-28, "skewed"). */}
+              <span className="flex flex-col items-start min-w-0">
                 <span>{String.fromCharCode(65 + i)}. {ch.label}{i === pick.recommend ? " (recommended)" : ""}</span>
                 {ch.hint && <span className="text-micro opacity-70">{ch.hint}</span>}
               </span>
@@ -430,18 +433,25 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       /* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */
       open ? (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
-        {/* The field, the mic and Reply in one row (Leo 2026-11-28); Resolve is in the top line. */}
-        {c.canComment() && <div className="acts flex items-end gap-1">
-          <MentionBox c={c} className={cx(textarea, "flex-1 w-0")} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
-            onSend={() => void send()} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />
-          {c.canVoice(t) && <span className="h-ctl flex items-center"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
-          <span className="h-ctl flex items-center"><Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push></span>
-        </div>}
-        {agentOk && c.canComment() && <div className="acts flex items-center gap-1.5">
-          <span className="flex-1" />
-          <Push small data-ask-agent={t.id} isDisabled={!ready || !reply.trim() || busy} onPress={() => void askAgain()}
-            data-info="Ask Agent: sends the reply and asks the agent again in this thread (it remembers what it did here)">Ask Agent</Push>
-        </div>}
+        {/* The field, the mic and Reply in one row (Leo 2026-11-28); Resolve is in the top line. With Ask Agent
+            the field takes the whole width and the buttons one row under it, as in the new comment box
+            (Leo 2026-11-28, "cluttered ui": Ask Agent had a row of its own). */}
+        {c.canComment() && (() => {
+          const field = <MentionBox c={c} className={cx(textarea, agentOk ? "w-full" : "flex-1 w-0")} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
+            onSend={() => void send()} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />;
+          const mic = c.canVoice(t) && <span className={cx("h-ctl flex items-center", agentOk && "mr-auto")}><RecordButton rec={rec} disabled={!!c.sending} icon /></span>;
+          const replyBtn = <span className="h-ctl flex items-center"><Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push></span>;
+          if (!agentOk) return <div className="acts flex items-end gap-1">{field}{mic}{replyBtn}</div>;
+          return <>
+            {field}
+            <div className="acts flex flex-wrap items-center justify-end gap-1.5">
+              {mic}
+              <Push small data-ask-agent={t.id} isDisabled={!ready || !reply.trim() || busy} onPress={() => void askAgain()}
+                data-info="Ask Agent: sends the reply and asks the agent again in this thread (it remembers what it did here)">Ask Agent</Push>
+              {replyBtn}
+            </div>
+          </>;
+        })()}
       </> : (t.replies.length > 0 || canResolve) && (
         <div className="foot flex items-center gap-1.5 pl-7">
           {t.replies.length > 0 && <span className="more text-xs text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}

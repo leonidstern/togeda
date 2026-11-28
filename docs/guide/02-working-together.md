@@ -186,8 +186,8 @@ See [What a reviewer sees](#what-a-reviewer-sees).
 ### Voice notes
 
 **Hum it, don't type it.** Sometimes it's quicker to hum the line or say
-"more like this". **Record**, in the New Comment box and next to **Reply**,
-records a voice note of up to a minute.
+"more like this". The microphone, in the New Comment box and next to
+**Reply**, records a voice note of up to a minute.
 
 The project keeps playing while you record, so you can talk or hum along.
 The browser's echo cancellation keeps the speakers out of the note as well
@@ -196,9 +196,9 @@ asks to use the microphone.
 
 To record a voice note:
 
-1. Choose **Record** and speak.
+1. Choose the microphone beside the comment's buttons and speak.
 2. Choose **Stop**. A minute ends it on its own.
-3. Play it back, choose **Record Again**, or remove it with **✕**.
+3. Play it back, choose the microphone again to record again, or remove it with **✕**.
 
 A line of text is optional.
 

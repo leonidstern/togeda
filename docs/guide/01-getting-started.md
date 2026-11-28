@@ -159,7 +159,7 @@ back.
 
 You can also record a voice note of up to a minute:
 
-1. Choose **Record** under the box and speak.
+1. Choose the microphone under the box and speak.
 2. Choose **Stop**.
 3. Play the note back if you like, or remove it with the ✕.
 
