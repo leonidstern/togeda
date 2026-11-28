@@ -837,7 +837,7 @@ function slot(o: Open, t: Track, ref: string) {
 // the plug-in's own browser). Kept per plug-in in ~/.togeda/libraries/. Nothing leaves the computer.
 type LibEntry = { name: string; folder: string; tags?: Record<string, string[]>; description?: string; source: "host" | "files" };
 type Library = { plugin: string; name: string; vendor: string; mappedAt: string; entries: LibEntry[] };
-const LIB_DIR = join(homedir(), ".togeda", "libraries");
+const LIB_DIR = process.env.TOGEDA_LIBRARIES ?? join(homedir(), ".togeda", "libraries");
 const libFile = (id: string) => join(LIB_DIR, `${id.replace(/[^\w.-]+/g, "_")}.json`);
 
 const unXml = (t: string) => t.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -879,9 +879,41 @@ function spectrasonicsLibrary(product: string): LibEntry[] {
   walk(root);
   return out;
 }
+/**
+ * Arturia (Analog Lab, Pigments, the V Collection, Efx): /Library/Arturia/Presets/db.db3, an SQLite index of every
+ * preset (name, instrument, type and subtype, pack, sound designer, characteristics, comment), read from a copy
+ * with Node's own SQLite. `product` is the plug-in's name; an instrument's presets go to it (Analog Lab: all).
+ */
+function arturiaLibrary(product: string): LibEntry[] {
+  const src = "/Library/Arturia/Presets/db.db3";
+  if (!existsSync(src)) return [];
+  const tmp = join(mkdtempSync(join(tmpdir(), "togeda-arturia-")), "db.db3");
+  copyFileSync(src, tmp);
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (p: string, o?: object) => { prepare(q: string): { all(...a: unknown[]): Record<string, unknown>[] }; close(): void } };
+    const db = new DatabaseSync(tmp, { readOnly: true });
+    const all = /analog lab/i.test(product);
+    const rows = db.prepare(`select p.key_id id, p.name, p.comment, i.name inst, t.name type, st.name sub, pk.name pack, sd.name designer
+      from Preset_Id p join Instruments i on i.key_id = p.instrument_key left join Types_V2 t on t.key_id = p.type_v2
+      left join Subtypes_V2 st on st.key_id = p.subtype_v2 left join Packs pk on pk.key_id = p.pack left join Sound_Designers sd on sd.key_id = p.sound_designer
+      where p.hide_in_browser = 0`).all();
+    const chars = new Map<number, string[]>();
+    for (const r of db.prepare("select pc.preset_key k, c.name n from Preset_Characteristics pc join Characteristics c on c.key_id = pc.characteristic_key").all())
+      chars.set(Number(r.k), [...chars.get(Number(r.k)) ?? [], String(r.n)]);
+    db.close();
+    const want = product.toLowerCase().replace(/\s+(v\d*|\d+)$/i, "");
+    return rows.filter((r) => all || String(r.inst).toLowerCase().includes(want) || want.includes(String(r.inst).toLowerCase())).map((r) => ({
+      name: String(r.name), folder: [r.inst, r.type, r.sub].filter(Boolean).join("/"), source: "files" as const, description: String(r.comment ?? ""),
+      tags: { ...(chars.get(Number(r.id))?.length ? { Character: chars.get(Number(r.id))! } : {}), ...(r.pack ? { Pack: [String(r.pack)] } : {}), ...(r.designer ? { Designer: [String(r.designer)] } : {}) },
+    }));
+  } finally { rmSync(dirname(tmp), { recursive: true, force: true }); }
+}
+
 /** Readers for plug-ins whose library is readable files, by vendor and name. */
 const LIBRARY_READERS: { match: (vendor: string, name: string) => string | null; read: (product: string) => LibEntry[] }[] = [
   { match: (v, n) => (/spectrasonics/i.test(v) || /omnisphere|keyscape|trilian/i.test(n) ? (/keyscape/i.test(n) ? "Keyscape" : /trilian/i.test(n) ? "Trilian" : "Omnisphere") : null), read: spectrasonicsLibrary },
+  { match: (v, n) => (/arturia/i.test(v) || /^(analog lab|pigments|efx |augmented )/i.test(n) ? n : null), read: arturiaLibrary },
 ];
 
 async function library(a: Args, asJson: boolean): Promise<string> {
@@ -918,7 +950,21 @@ async function library(a: Args, asJson: boolean): Promise<string> {
         }
       } finally { await close(); }
     }
-    for (const r of LIBRARY_READERS) { const product = r.match(vendor, name); if (product) entries.push(...r.read(product)); }
+    // A host list that is one name over and over ("ProgramChan", "Default") is a placeholder, not presets.
+    const counts = new Map<string, number>();
+    for (const e of entries) counts.set(e.name, (counts.get(e.name) ?? 0) + 1);
+    for (let i = entries.length - 1; i >= 0; i--) if ((counts.get(entries[i].name) ?? 0) > 3) entries.splice(i, 1);
+    for (const r of LIBRARY_READERS) {
+      const product = r.match(vendor, name);
+      if (!product) continue;
+      const hostNames = new Set(entries.map((e) => e.name.toLowerCase()));
+      // A library sound the plug-in also lists to the host loads by name: kept once, as the host's.
+      for (const e of r.read(product)) {
+        const same = hostNames.has(e.name.toLowerCase()) ? entries.find((x) => x.source === "host" && x.name.toLowerCase() === e.name.toLowerCase()) : undefined;
+        if (same) Object.assign(same, { folder: e.folder || same.folder, tags: e.tags, description: e.description });
+        else entries.push(e);
+      }
+    }
     if (!entries.length) throw new Error(`${name}: nothing to map (it lists no presets to the host, and Togeda can't read its library files)`);
     const lib: Library = { plugin: info?.id ?? name, name, vendor: vendor || (LIBRARY_READERS.some((r) => r.match(vendor, name)) ? "Spectrasonics" : ""), mappedAt: new Date().toISOString(), entries };
     writeFileSync(libFile(lib.plugin), JSON.stringify(lib));
