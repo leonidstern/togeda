@@ -26,9 +26,9 @@ import type { SyncClient } from "../sync/client";
 import type { SongParts } from "./songFile";
 
 /** What a file's history has that a doc doesn't: edits (ops) by peer. */
-export type NewEdits = { total: number; byPeer: Map<string, number> };
+export type NewEdits = { total: number; byPeer: Map<string, number>; messages: string[] };
 
-const none = (): NewEdits => ({ total: 0, byPeer: new Map() });
+const none = (): NewEdits => ({ total: 0, byPeer: new Map(), messages: [] });
 
 /** The changes in `file` (a Loro snapshot) that `have` doesn't include, counted by author peer. */
 export function newEdits(have: VersionVector, file: Uint8Array): NewEdits {
@@ -43,6 +43,9 @@ export function newEdits(have: VersionVector, file: Uint8Array): NewEdits {
     const n = Math.max(1, ch.ops.length);
     out.byPeer.set(peer, (out.byPeer.get(peer) ?? 0) + n);
     out.total += n;
+    // Commit names ("<agent>: <what>", web/scripts/headless/togeda.ts), each once, in order.
+    const msg = (ch as { msg?: string | null }).msg;
+    if (msg && !out.messages.includes(msg)) out.messages.push(msg);
   }
   return out;
 }
@@ -131,22 +134,19 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
 
 /**
  * Edits made to the open song's file outside the window (headless agents,
- * web/scripts/headless/togeda.ts; Leo 2026-11-28, "do 1"): the app saw the
- * file change (./songFolder.ts). A song only on this computer takes them at
- * once, without asking: they're this Mac's own. Togeda saves a version
- * first, at most one every 10 minutes ("Before edits to the project file"),
- * so History › Versions can go back. An online song asks as Open does
- * (bringIn): edits by another writer can't go up as this account's (CD-55).
+ * web/scripts/headless/togeda.ts; Leo 2026-11-28, "do 1", then "versioning"):
+ * the app saw the file change (./songFolder.ts). A song only on this computer
+ * takes them at once, without asking: they're this Mac's own. Togeda saves a
+ * version before each run it brings in, named after it ("Before agent: tempo
+ * 100"), so History › Versions goes back to just before any agent's edit. An
+ * online song asks as Open does (bringIn): edits by another writer can't go up
+ * as this account's (CD-55).
  */
-let outsideVersionAt = 0;
 export async function takeOutside(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept"> {
   if (!h.local) return bringIn(h, parts, name);
   const add = bothNew(h.song, h.comments, parts);
   if (add.total) {
-    if (Date.now() - outsideVersionAt > 10 * 60_000) {
-      await h.saveVersion("Before edits to the project file");
-      outsideVersionAt = Date.now();
-    }
+    await h.saveVersion(versionName(add.song.messages));
     h.song.doc.import(parts.song);
     if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
@@ -155,6 +155,14 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
   }
   const sounds = await h.importSounds().catch(() => 0);
   if (!add.total && !sounds) return "same";
-  h.say(`Brought in ${add.total ? changes(add.total) : ""}${add.total && sounds ? " and " : ""}${sounds ? `${sounds} sound${sounds === 1 ? "" : "s"}` : ""} from the project's folder.`);
+  const what = add.song.messages.length === 1 ? add.song.messages[0] : add.total ? changes(add.total) : "";
+  h.say(`Brought in ${what}${add.total && sounds ? " and " : ""}${sounds ? `${sounds} sound${sounds === 1 ? "" : "s"}` : ""} from the project's folder.`);
   return "merged";
+}
+
+/** "Before agent: tempo 100", "Before agent: tempo 100 and 2 more", or the plain name when the edits have none. */
+export function versionName(messages: string[]): string {
+  if (!messages.length) return "Before edits to the project file";
+  const first = messages[0].length > 80 ? `${messages[0].slice(0, 79)}…` : messages[0];
+  return `Before ${first}${messages.length > 1 ? ` and ${messages.length - 1} more` : ""}`;
 }

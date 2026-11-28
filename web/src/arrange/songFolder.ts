@@ -27,7 +27,7 @@ const POLL_MS = 2000;
 const SETTLE_MS = 4000;      // no edits for this long: write the song
 const MOST_MS = 60_000;      // edits that never stop: write at least this often
 const AUDIO_EVERY_MS = 30_000;
-const CHECK_MS = 4000;       // a look for edits from outside (every other tick: the ticks between write)
+const CHECK_MS = 500;        // a look for edits from outside (agents): its own timer, so they show in under a second
 
 let current: SongFolder | null = null;
 
@@ -104,10 +104,11 @@ class SongFolder {
   private working = false;
   private warned = false;
 
-  private checkedAt = 0;
   private checkOff = false; // an app without songCheck
   constructor(private bridge: BridgeClient, private now: () => OpenSong, private outside?: OutsideEdits) {
     setInterval(() => this.tick(), POLL_MS);
+    // The file another writer changed comes in before anything is written over it (the app also refuses that write).
+    if (outside) setInterval(() => this.look(), CHECK_MS);
     onAppClose(() => this.flush());
   }
 
@@ -179,12 +180,6 @@ class SongFolder {
       });
       return;
     }
-    // The file another writer changed comes in before anything is written over it.
-    if (this.outside && !this.checkOff && t - this.checkedAt >= CHECK_MS) {
-      this.checkedAt = t;
-      void this.run(() => this.check(s.project));
-      return;
-    }
     const key = this.key(s);
     if (key !== this.seen) {
       this.seen = key;
@@ -199,6 +194,13 @@ class SongFolder {
       this.audioAt = t;
       void this.run(() => this.writeAudio(s));
     }
+  }
+
+  private look() {
+    if (this.working || this.stopped || this.checkOff || !this.openFor || this.bridge.state !== "ready") return;
+    const now = this.now();
+    if (now?.project !== this.openFor) return;
+    void this.run(() => this.check(now.project));
   }
 
   private async check(project: string) {
@@ -235,7 +237,7 @@ class SongFolder {
       await this.put(s.project, "song", blob);
     } catch (e) {
       // Changed outside meanwhile: bring that in on the next look, then write.
-      if ((e as { code?: string }).code === "song-changed") { this.checkedAt = 0; return; }
+      if ((e as { code?: string }).code === "song-changed") return; // the next look brings it in, then the next tick writes
       throw e;
     }
     this.written = key;

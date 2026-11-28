@@ -203,7 +203,7 @@ add_executable(native-engine-test tests/native-engine-test.cpp)
 target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
 # togeda-render: a project's mix with no app (headless agents, web/scripts/headless/togeda.ts bounce).
 add_executable(togeda-render src/tools/togeda-render.cpp)
-target_link_libraries(togeda-render PRIVATE daw_bridge_core)
+target_link_libraries(togeda-render PRIVATE daw_core daw_media)
 add_executable(native-out-test tests/native-out-test.cpp)  # the real sound output; passes with none (CI)
 target_link_libraries(native-out-test PRIVATE daw_bridge_core)
 if(NOT WIN32)

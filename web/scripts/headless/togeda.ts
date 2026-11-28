@@ -18,11 +18,13 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { Warps } from "../../src/arrange/warp";
 
 const RATE = 48000;
+const BACKUP_EVERY_MS = 5 * 60_000;
+const AGENT_BACKUPS = 20;
 const ROOT = resolve(dirname(process.argv[1]), "../../..");
 
 // ---------- Projects on disk ----------
 
-type Open = { file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string };
+type Open = { file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
 
 /** The .togeda of a project: the file itself, or the one in a project folder. */
 function songFileOf(path: string): string {
@@ -48,13 +50,23 @@ async function open(path: string): Promise<Open> {
 
 /** Writes the project back: a backup of what was there first (Backups/, the newest 10), then the new file in one move. */
 async function save(o: Open) {
-  const backups = join(o.dir, "Backups");
-  mkdirSync(backups, { recursive: true });
+  // Before each agent run, the file as it was (Backups/Agents, the newest 20; Leo 2026-11-28 "backups with
+  // agent edits too"). Backups/ itself stays the app's: at most one every 5 minutes, the newest 10.
   if (existsSync(o.file)) {
-    const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 19);
-    copyFileSync(o.file, join(backups, `${basename(o.file, ".togeda")} ${stamp}.togeda`));
-    const old = readdirSync(backups).filter((n) => n.endsWith(".togeda")).sort();
-    for (const n of old.slice(0, Math.max(0, old.length - 10))) (await import("node:fs")).rmSync(join(backups, n));
+    const stamp = new Date().toISOString().replace(/[:T]/g, "-").replace(/\..*/, "");
+    const label = `${o.agent ?? "agent"} ${o.what ?? ""}`.replace(/[\/\\:*?"<>|\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+    const agents = join(o.dir, "Backups", "Agents");
+    mkdirSync(agents, { recursive: true });
+    copyFileSync(o.file, join(agents, `${basename(o.file, ".togeda")} ${stamp} before ${label}.togeda`));
+    const old = readdirSync(agents).filter((n) => n.endsWith(".togeda")).map((n) => ({ n, t: statSync(join(agents, n)).mtimeMs })).sort((x, y) => y.t - x.t);
+    for (const { n } of old.slice(AGENT_BACKUPS)) rmSync(join(agents, n));
+    const backups = join(o.dir, "Backups");
+    const newest = Math.max(0, ...readdirSync(backups).filter((n) => n.endsWith(".togeda")).map((n) => statSync(join(backups, n)).mtimeMs));
+    if (Date.now() - newest >= BACKUP_EVERY_MS) {
+      copyFileSync(o.file, join(backups, `${basename(o.file, ".togeda")} ${stamp}.togeda`));
+      const all = readdirSync(backups).filter((n) => n.endsWith(".togeda")).map((n) => ({ n, t: statSync(join(backups, n)).mtimeMs })).sort((x, y) => y.t - x.t);
+      for (const { n } of all.slice(10)) rmSync(join(backups, n));
+    }
   }
   const blob = songFileBlob({ project: o.project, name: o.name, song: o.doc.export({ mode: "snapshot" }), comments: o.parts.comments, plugins: o.parts.plugins });
   const tmp = `${o.file}.part`;
@@ -95,17 +107,20 @@ function wavInfo(b: Uint8Array): { frames: number; channels: number; rate: numbe
   return null;
 }
 
-/** Frames at 48 kHz and channels of an audio file, from daw-media (the media library the servers use). */
+/** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */
+function renderBin(): string {
+  const bin = process.env.TOGEDA_RENDER ?? join(ROOT, "build-bridge/togeda-render");
+  if (!existsSync(bin)) throw new Error(`no togeda-render at ${bin}: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)`);
+  return bin;
+}
+
+/** Frames at 48 kHz and channels of an audio file: a WAV's header here, any other file's through togeda-render. */
 function probe(path: string, bytes?: Uint8Array): { frames: number; channels: number; rate: number } {
   const wav = bytes && wavInfo(bytes);
   if (wav) return { ...wav, frames: Math.round((wav.frames * RATE) / wav.rate) };
-  const bin = process.env.DAW_MEDIA ?? join(ROOT, "build/daw-media");
-  if (!existsSync(bin)) throw new Error(`no daw-media at ${bin}: cmake --build build --target daw-media (docs/dev/agents.md)`);
+  // Other formats: their header, read by togeda-render with the engine's own decoders (no decode).
   let out = "";
-  // Its peaks and proxy go to a throwaway folder (a "-" output was written as a file named "-" in the working folder).
-  const tmp = mkdtempSync(join(tmpdir(), "togeda-probe-"));
-  try { out = execFileSync(bin, ["derive", path, join(tmp, "peaks"), join(tmp, "proxy")], { encoding: "utf8" }); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
-  finally { rmSync(tmp, { recursive: true, force: true }); }
+  try { out = execFileSync(renderBin(), ["probe", path], { encoding: "utf8" }); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
   const j = JSON.parse(out.trim().split("\n").pop() || "{}");
   if (j.error || !(j.frames > 0)) throw new Error(`${basename(path)}: ${j.error ?? "not audio"}`);
   return { frames: Math.round((j.frames * RATE) / j.rate), channels: j.channels, rate: j.rate };
@@ -135,11 +150,22 @@ function addAudio(o: Open, path: string): { hash: string; name: string; frames: 
 function audioFiles(o: Open): Map<string, string> {
   const dir = join(o.dir, "Audio Files"), out = new Map<string, string>();
   if (!existsSync(dir)) return out;
+  // Hashes kept by name, size and time (Bounced Files/.render/hashes.json): a 1 GB folder isn't read again for each bounce.
+  const keep = join(o.dir, "Bounced Files", ".render", "hashes.json");
+  let known: Record<string, { size: number; mtime: number; hash: string }> = {};
+  try { known = JSON.parse(readFileSync(keep, "utf8")); } catch { /* none yet */ }
+  const now: typeof known = {};
   for (const n of readdirSync(dir)) {
     const p = join(dir, n);
-    if (n.startsWith(".") || !statSync(p).isFile()) continue;
-    out.set(createHash("sha256").update(readFileSync(p)).digest("hex"), p);
+    const st = statSync(p);
+    if (n.startsWith(".") || !st.isFile()) continue;
+    const k = known[n];
+    const hash = k && k.size === st.size && k.mtime === st.mtimeMs ? k.hash : createHash("sha256").update(readFileSync(p)).digest("hex");
+    now[n] = { size: st.size, mtime: st.mtimeMs, hash };
+    out.set(hash, p);
   }
+  mkdirSync(dirname(keep), { recursive: true });
+  writeFileSync(keep, JSON.stringify(now));
   return out;
 }
 
@@ -167,8 +193,7 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][] } {
 
 /** The mix to a WAV through the native engine (bridge tools/togeda-render): no plug-ins yet, no warped clips. */
 function bounce(o: Open, out: string | undefined, tail: number) {
-  const bin = process.env.TOGEDA_RENDER ?? join(ROOT, "build-bridge/togeda-render");
-  if (!existsSync(bin)) throw new Error(`no togeda-render at ${bin}: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)`);
+  const bin = renderBin();
   const { bytes, sources } = snapshot(o);
   const files = audioFiles(o);
   const tmp = join(o.dir, "Bounced Files", ".render");
@@ -337,6 +362,17 @@ export const OPS: Record<string, Op> = {
       return `${edits.length} clip(s) faded`;
     },
   },
+  history: {
+    usage: "history <project> [--all]", help: "the named edits, newest first (agents' runs: \"<agent>: <what>\"); --all adds the window's own",
+    run: (o, a) => {
+      const rows: { t: number; msg: string; peer: string }[] = [];
+      for (const [peer, list] of o.doc.getAllChanges()) for (const c of list) if (c.message || a.flags.all) rows.push({ t: c.timestamp, msg: c.message ?? "(edit)", peer: String(peer) });
+      rows.sort((x, y) => y.t - x.t);
+      const seen = new Set<string>();
+      return rows.filter((r) => { const k = `${r.t}|${r.msg}`; if (seen.has(k)) return false; seen.add(k); return true; })
+        .slice(0, 50).map((r) => `${r.t ? new Date(r.t * 1000).toISOString().replace("T", " ").slice(0, 19) : "(no time)          "}  ${r.msg}`).join("\n") || "no named edits";
+    },
+  },
   bounce: {
     usage: "bounce <project> [<out.wav>] [--tail seconds]", help: "the mix as a 24-bit WAV (Bounced Files/), with LUFS and true peak",
     run: (o, a) => bounce(o, a.pos[0], a.flags.tail ? num(a.flags.tail, "tail") : 0),
@@ -350,6 +386,22 @@ export const OPS: Record<string, Op> = {
 
 // ---------- The command line ----------
 
+/** A line's words, as a shell splits them: spaces, "double" and 'single' quotes, backslash escapes. */
+function words(line: string): string[] {
+  const out: string[] = [];
+  let cur = "", q: string | null = null, any = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { if (ch === q) q = null; else if (ch === "\\" && q === '"' && i + 1 < line.length) cur += line[++i]; else cur += ch; continue; }
+    if (ch === '"' || ch === "'") { q = ch; any = true; continue; }
+    if (ch === "\\" && i + 1 < line.length) { cur += line[++i]; any = true; continue; }
+    if (/\s/.test(ch)) { if (cur || any) out.push(cur); cur = ""; any = false; continue; }
+    cur += ch;
+  }
+  if (cur || any) out.push(cur);
+  return out;
+}
+
 function parse(argv: string[]): Args {
   const pos: string[] = [], flags: Record<string, string | true> = {};
   for (let i = 0; i < argv.length; i++) {
@@ -359,11 +411,25 @@ function parse(argv: string[]): Args {
   return { pos, flags };
 }
 
+/**
+ * Names every commit of this run "<agent>: <what>" (Leo 2026-11-28, "versioning, smart undo"):
+ * the window's version before it brings them in and Edit's Revert Agent Edit read it.
+ */
+function nameCommits(o: Open, agent: string, what: string) {
+  const msg = `${agent}: ${what}`.slice(0, 300);
+  o.doc.setRecordTimestamp(true); // when, for history and the window's versions
+  o.doc.subscribePreCommit((e) => { e.modifier.setMessage(msg); });
+}
+
 export async function main(argv: string[]) {
+  // --agent <name> (or TOGEDA_AGENT): who's editing, in every commit's name and backup.
+  const ai = argv.indexOf("--agent");
+  const agent = String((ai >= 0 ? argv.splice(ai, 2)[1] : undefined) ?? process.env.TOGEDA_AGENT ?? "agent").replace(/[:\n]/g, " ").trim() || "agent";
   const [cmd, ...rest] = argv;
   const out = (v: unknown) => process.stdout.write((typeof v === "string" ? v : JSON.stringify(v, null, 2)) + "\n");
   if (!cmd || cmd === "help") {
-    out(["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)", ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
+    out(["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)",
+      "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project", ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda; edits save at once (the old file goes to Backups/)."].join("\n"));
     return;
   }
@@ -380,12 +446,47 @@ export async function main(argv: string[]) {
     out(info(o));
     return;
   }
+  if (cmd === "batch") {
+    // Many commands, one open and one save: lines of "<command> <args…>" without the project, from a file or stdin ("-").
+    const a = parse(rest);
+    const path = a.pos.shift();
+    const from = a.pos.shift() ?? "-";
+    if (!path) throw new Error("usage: togeda batch <project> [<file> | -]");
+    const text = readFileSync(from === "-" ? 0 : resolve(from), "utf8");
+    const o = await open(path);
+    o.agent = agent;
+    const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    // One name for the whole batch: Revert takes it back as one.
+    nameCommits(o, agent, lines.length === 1 ? lines[0] : `batch of ${lines.length}: ${lines.slice(0, 3).join("; ")}${lines.length > 3 ? "; …" : ""}`);
+    o.what = lines.length === 1 ? lines[0] : `batch of ${lines.length}`;
+    const before = o.doc.oplogVersion();
+    const results: string[] = [];
+    let n = 0;
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      n++;
+      const [c, ...args] = words(line);
+      const op2 = OPS[c];
+      if (!op2 || c === "batch") throw new Error(`line ${n}: no command "${c}" (nothing saved)`);
+      try {
+        const r = op2.run(o, parse(args));
+        results.push(typeof r === "string" ? r : JSON.stringify(r));
+      } catch (e) { throw new Error(`line ${n} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
+    }
+    if (o.doc.oplogVersion().compare(before) !== 0) await save(o);
+    out(results.join("\n"));
+    return;
+  }
   const op = OPS[cmd];
   if (!op) throw new Error(`no command "${cmd}": togeda help`);
   const a = parse(rest);
   const path = a.pos.shift();
   if (!path) throw new Error(`usage: togeda ${op.usage}`);
   const o = await open(path);
+  o.agent = agent;
+  o.what = [cmd, ...rest.filter((x) => x !== path)].join(" ");
+  if (op.write) nameCommits(o, agent, o.what);
   const before = o.doc.oplogVersion();
   const r = op.run(o, a);
   if (op.write) {

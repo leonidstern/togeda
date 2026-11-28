@@ -654,7 +654,11 @@ follow, add one line here in the same PR.
   `togeda-agent` (the Mac app hidden, `DAW_HEADLESS`) stays for screen
   checks (Leo "keep 2"). The open window brings in agents' edits to its
   project folder live, without asking for a project only on this Mac
-  (Leo "do 1"). docs/dev/agents.md.
+  (Leo "do 1"). Every CLI commit is named "<agent>: <what>", a backup goes to
+  Backups/Agents before each run and the window saves a version before each
+  run it brings in (Leo "backups with agent edits too, versioning, smart
+  undo"); Revert of an agent's run is built in the MIDI thread on those names.
+  docs/dev/agents.md.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
