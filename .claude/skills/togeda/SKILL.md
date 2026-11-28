@@ -54,9 +54,9 @@ command; `pnpm togeda guide` prints this page.
 | Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
-| A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A) · `music ref.wav --sections-to <p>` (its tempo and sections into the project) |
+| A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A, each section's drum groove on a 16th grid, swing, bass and top line as notes) · `--sections-to <p>` (its tempo and sections into the project) · `--build <p>` (a skeleton: tempo, sections, MIDI tracks Chords, Bass, Drums, Melody, to edit from) |
 | The plan | `brief <p> "Like ref.wav: 124 BPM, Am F C G, 3 min"` · `brief <p> --add "Mood: dark"` · `brief <p>` (read it): the project's Notes, shared with the person |
-| Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` |
+| Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` (loops follow the project's tempo; `--no-warp` keeps them as they are) |
 | Look back | `diff <p>` (what the last run changed) · `--runs 3` · `--since 10m` · `history <p>` |
 | Follow the person | `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |
 
@@ -103,6 +103,14 @@ With plug-ins on, `bounce` prints them through Togeda's plug-in host (your
 AU, VST3 and CLAP), exactly as the app's Export, Tail Until Silent included:
 well under a second for a few chains. `--dry` leaves them out; `--app` has
 the Togeda app print them instead (slower).
+
+## Making something like a reference
+
+1. `togeda music ref.wav` and `togeda compare <p> ref.wav` to read it; `togeda brief <p> "…"` the plan.
+2. `togeda music ref.wav --build <p>`: a starting skeleton. Chords and sections are
+   reliable; the drum groove, bass and top line are rough guesses: edit them.
+3. `togeda sounds … --import <p>` for loops and one-shots that fit (tempo, key).
+4. Edit, `level`, bounce, `compare --before` / `compare <p> ref.wav`, repeat.
 
 ## Many commands, fast
 

@@ -196,6 +196,12 @@ try {
     const mb = json("bounce", Cp, join(tmp, "midi.wav"), "--to", "3").result;
     const heard = json("music", join(tmp, "midi.wav")).result.chords.slice(0, 2).join(" ");
     ok(mb.lufs !== null && heard === "Am F", `MIDI notes in bounce (heard: ${heard})`);
+    // A skeleton from the reference: tempo, sections, MIDI tracks of chords, bass, drums and the top line.
+    const Sk = join(tmp, "Skeleton");
+    togeda("new", Sk);
+    const built = json("music", join(tmp, "prog.wav"), "--build", Sk).result.built ?? [];
+    const sk = json("info", Sk).result;
+    ok(built.some((x) => x.startsWith("Chords")) && sk.tracks.filter((t) => t.midi).length >= 2 && sk.sections.length >= 2 && sk.bpm === 120, `music --build: a skeleton (${built.join(", ")})`);
     togeda("brief", Cp, "Like prog.wav: 120 BPM, Am F C G");
     togeda("brief", Cp, "--add", "Mood: bright");
     ok(/Am F C G[\s\S]*Mood: bright/.test(togeda("brief", Cp)), "brief: the plan in the project's Notes");

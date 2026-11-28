@@ -63,7 +63,14 @@ avatar per agent in the toolbar for 2 minutes after its last run).
 minor triads with a bass chroma for the root, sections where the bars'
 harmony and loudness change, lettered by likeness, tempo and key every 8
 bars); `--sections-to <project>` sets the project's tempo and those sections.
-`togeda brief` writes the plan into the project's Notes. MIDI clips (the
+`togeda brief` writes the plan into the project's Notes. `music` also gives each
+section's drum groove (spectral flux in kick, snare and hat bands on the bars'
+16th grid, a 16th kept where most of the section's bars hit; rough), the swing,
+and the bass and top line as notes (rough); the bar line is where most chord
+changes fall, and beats are extended back to the start. `--build <project>`
+writes a skeleton: tempo, sections, MIDI tracks Chords (block triads), Bass,
+Drums (GM 36/38/42) and Melody. `sounds --import` turns Warp on at a loop's
+own tempo (its name, else measured). MIDI clips (the
 piano roll's notes) bounce through the same snapshot code, so a bounce
 matches the app's Export with them too.
 

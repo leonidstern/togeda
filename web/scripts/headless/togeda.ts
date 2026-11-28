@@ -1303,8 +1303,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
-      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar]]   find audio in your Places, ~/Music, ~/Splice",
-      "togeda music <audio file> [--sections-to <project>]   a reference as music: tempo, key, chords by bar, sections (and those into a project)",
+      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo",
+      "togeda music <audio file> [--sections-to <project>] [--build <project>]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
@@ -1338,6 +1338,61 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       sections: r.sections.map((x: { label: string; fromBar: number; toBar: number; start: number; end: number; levelDb: number }) => `${x.label}  bars ${x.fromBar}-${x.toBar}  ${x.start.toFixed(1)}-${x.end.toFixed(1)} s  ${x.levelDb} dB`),
       chords: r.chords,
     };
+    // The groove each section keeps: a 16th counts where most of its bars hit (one bar's bleed and ghost notes drop out).
+    type G = { bar: number; kick: string; snare: string; hats: string };
+    const grooveOf = (from: number, to: number) => {
+      const bars = (r.groove as G[]).filter((g) => g.bar >= from && g.bar <= to);
+      const keep = (k: "kick" | "snare" | "hats", ch: string) => [...Array(16)].map((_, i) => (bars.filter((g) => g[k][i] === ch).length * 2 > bars.length ? ch : ".")).join("");
+      return { kick: keep("kick", "K"), snare: keep("snare", "S"), hats: keep("hats", "H") };
+    };
+    (out as Record<string, unknown>).groove = (r.sections as { label: string; fromBar: number; toBar: number }[]).map((x) => ({ section: x.label, bars: `${x.fromBar}-${x.toBar}`, ...grooveOf(x.fromBar, x.toBar) }));
+    (out as Record<string, unknown>).swingPercent = r.swingPercent;
+    (out as Record<string, unknown>).bass = r.bass;
+    (out as Record<string, unknown>).top = r.top;
+    // --build <project>: a skeleton to start from (rec 4): the tempo and sections, and MIDI tracks of block chords, the
+    // bassline, each section's drum groove (General MIDI: kick 36, snare 38, closed hat 42) and the top line.
+    if (a.flags.build) {
+      const o = await openKept(String(a.flags.build));
+      o.agent = agent; o.what = `skeleton from ${basename(file)}`;
+      const off = nameCommits(o, agent, o.what);
+      const m = o.model, who = { by: agent };
+      try {
+        if (out.bpm) m.setTempo(Math.round(out.bpm));
+        for (const x of r.sections as { label: string; fromBar: number }[]) m.addMarker(m.parseBarsText(String(x.fromBar)) ?? 0, x.label);
+        const bars = Math.max(1, r.bars as number);
+        const names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+        const chordNotes = (r.chords as string[]).flatMap((c, i) => {
+          if (c === "N") return [];
+          const minor = c.endsWith("m"), root = names.indexOf(minor ? c.slice(0, -1) : c);
+          const base = 57 + ((root - 9 + 12) % 12); // the triad from A2 up (MIDI 57-68)
+          return [0, minor ? 3 : 4, 7].map((d) => ({ pitch: base + d, at: i * 4, length: 4, velocity: 80 }));
+        });
+        const made: string[] = [];
+        const add = (name: string, notes: NoteIn[]) => {
+          if (!notes.length) return;
+          const t = midiTrack(m, name, who);
+          midiClip(m, t, 0, bars, notes, { name, ...who });
+          made.push(`${name} (${notes.length} notes)`);
+        };
+        add("Chords", chordNotes);
+        add("Bass", (r.bass as NoteIn[]).map((n) => ({ ...n, velocity: 100 })));
+        const drums: NoteIn[] = [];
+        for (const x of r.sections as { fromBar: number; toBar: number }[]) {
+          const g = grooveOf(x.fromBar, x.toBar);
+          for (let b = x.fromBar; b <= x.toBar; b++)
+            for (let i = 0; i < 16; i++) {
+              const at = (b - 1) * 4 + i / 4;
+              if (g.kick[i] === "K") drums.push({ pitch: 36, at, length: 0.25, velocity: 110 });
+              if (g.snare[i] === "S") drums.push({ pitch: 38, at, length: 0.25, velocity: 100 });
+              if (g.hats[i] === "H") drums.push({ pitch: 42, at, length: 0.25, velocity: 80 });
+            }
+        }
+        add("Drums", drums);
+        add("Melody", (r.top as NoteIn[]).map((n) => ({ ...n, velocity: 90 })));
+        (out as Record<string, unknown>).built = made;
+      } finally { off(); }
+      if (!dry) await saveKept(o); else kept.delete(o.file);
+    }
     // --sections-to: the reference's tempo and its sections as the project's sections, at the same bars.
     if (a.flags["sections-to"]) {
       const o = await openKept(String(a.flags["sections-to"]));
@@ -1351,7 +1406,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     }
     if (asJson) return text(out);
     return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
-      `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows].join("\n");
+      `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows,
+      ...((out as { groove?: { section: string; bars: string; kick: string; snare: string; hats: string }[] }).groove ?? []).flatMap((g) => [`groove ${g.section} (bars ${g.bars}):`, `  kick  ${g.kick}`, `  snare ${g.snare}`, `  hats  ${g.hats}`]),
+      ...(r.swingPercent ? [`swing ${r.swingPercent}% (50 straight, 67 triplet)`] : []),
+      `bass: ${(r.bass as { pitch: number }[]).length} notes, top line: ${(r.top as { pitch: number }[]).length} notes${(out as { built?: string[] }).built ? `\nbuilt: ${(out as { built: string[] }).built.join(", ")}` : ""}`].join("\n");
   }
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
@@ -1369,7 +1427,21 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const pick = a.flags.pick ? String(a.flags.pick).split(",").map((x) => num(x, "pick") - 1) : [0];
       const files = pick.map((i) => list[i]?.path).filter(Boolean) as string[];
       if (!files.length) throw new Error("no sound to import: nothing matched");
-      return run(["import", String(a.flags.import), ...files, ...(a.flags.track ? ["--track", String(a.flags.track)] : []), ...(a.flags.at ? ["--at", String(a.flags.at)] : []), "--agent", agent, ...(asJson ? ["--json"] : []), ...(dry ? ["--dry-run"] : [])]);
+      const done = await run(["import", String(a.flags.import), ...files, ...(a.flags.track ? ["--track", String(a.flags.track)] : []), ...(a.flags.at ? ["--at", String(a.flags.at)] : []), "--agent", agent, ...(dry ? ["--dry-run"] : [])]);
+      if (dry || a.flags["no-warp"]) return done;
+      // Loops follow the project's tempo (Leo 2026-11-28, rec 5): Warp on at the loop's own tempo (its name, else measured).
+      const proj = (await openKept(String(a.flags.import))).model.bpm();
+      const ids = [...done.matchAll(/#([\w-]+)/g)].map((x) => x[1]);
+      const lines = [done];
+      ids.forEach((id, i) => {
+        const x = list[pick[i]];
+        let bpm = x?.bpm ?? null;
+        if (bpm === null && x) { try { const j = JSON.parse(execFileSync(renderBin(), ["beats", x.path], { encoding: "utf8" })); if (j.bpm > 0 && j.confidence > 2) bpm = Math.round(j.bpm * 10) / 10; } catch { /* none */ } }
+        if (bpm === null || Math.abs(bpm - proj) < 0.5 || (x?.seconds ?? 0) < 1) return;
+        lines.push(run(["warp", String(a.flags.import), `#${id}`, "on", "--bpm", String(bpm), "--agent", agent]) as unknown as string);
+      });
+      const out = (await Promise.all(lines)).join("\n");
+      return asJson ? text(out) : out;
     }
     if (asJson) return text(list);
     return list.map((x, i) => `${i + 1} ${x.name}  ${x.seconds ?? "?"} s${x.bpm ? `  ${x.bpm} BPM` : ""}${x.key ? `  ${x.key}` : ""}  ${x.path}`).join("\n") || `no sounds with ${a.pos.join(" ")} in ${soundRoots(a.flags.in ? String(a.flags.in) : undefined).join(", ")}`;

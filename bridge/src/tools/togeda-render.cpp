@@ -31,6 +31,7 @@
 // {"rate","channels","frames"}, or {"error"} with exit code 2.
 #include <algorithm>
 #include <array>
+#include <map>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -352,11 +353,20 @@ std::string musicOf(const Decoded& d) {
         const float a = d.planar[size_t(i)], b = d.channels > 1 ? d.planar[size_t(frames + i)] : a;
         mono[size_t(i)] = 0.5f * (a + b), inter[size_t(i) * 2] = a, inter[size_t(i) * 2 + 1] = b;
     }
-    const auto grid = daw::media::findBeats(inter.data(), size_t(frames), 2, kRate, 4);
+    auto grid = daw::media::findBeats(inter.data(), size_t(frames), 2, kRate, 4);
+    // Beats before the first one found, at its spacing back to the start: a song's first bar isn't left out.
+    if (grid.beats.size() >= 2) {
+        const double step = double(grid.beats[1]) - grid.beats[0];
+        std::vector<uint32_t> front;
+        for (double t = double(grid.beats[0]) - step; t >= -step * 0.25; t -= step) front.insert(front.begin(), uint32_t(std::max(0.0, t)));
+        grid.beats.insert(grid.beats.begin(), front.begin(), front.end());
+        grid.downbeat += uint32_t(front.size());
+    }
     // Chroma frames (16384, hop 4096): harmony 110 Hz to 2 kHz, bass 40 to 220 Hz.
     constexpr size_t N = 16384, H = 4096;  // 2.9 Hz a bin: bass notes a semitone apart stay apart
     std::vector<std::array<double, 12>> chroma, bass;
-    std::vector<double> energy;
+    std::vector<double> energy, bassNote;
+    std::vector<int> topNote;
     std::vector<double> re(N), im(N), win(N);
     for (size_t i = 0; i < N; ++i) win[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
     for (long long at = 0; at + (long long)N <= frames; at += H) {
@@ -364,14 +374,34 @@ std::string musicOf(const Decoded& d) {
         for (size_t i = 0; i < N; ++i) re[i] = mono[size_t(at) + i] * win[i], im[i] = 0, e += double(mono[size_t(at) + i]) * mono[size_t(at) + i];
         fft(re, im);
         std::array<double, 12> c{}, b{};
+        std::vector<double> mags(N / 2);
+        for (size_t k = 1; k < N / 2; ++k) mags[k] = std::sqrt(re[k] * re[k] + im[k] * im[k]);
         for (size_t k = 1; k < N / 2; ++k) {
             const double f = double(k) * kRate / double(N);
             if (f < 40 || f > 2000) continue;
             const int pc = ((int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12) + 12) % 12;
-            const double mag = std::sqrt(re[k] * re[k] + im[k] * im[k]);
+            const double mag = mags[k];
             if (f >= 110) c[size_t(pc)] += mag;
             if (f <= 220) b[size_t(pc)] += mag;
         }
+        // The bass note: the strongest low partial, 35 to 250 Hz (MIDI number).
+        size_t bk = 0;
+        for (size_t k = size_t(35.0 * N / kRate); k <= size_t(250.0 * N / kRate); ++k) if (mags[k] > mags[bk]) bk = k;
+        bassNote.push_back(bk ? 12 * std::log2(double(bk) * kRate / double(N) / 440.0) + 69 : -1);
+        // The top line: the semitone from MIDI 55 to 88 whose first four harmonics are loudest.
+        double bestS = 0, sumS = 0;
+        int bestP = -1;
+        for (int pm = 55; pm <= 88; ++pm) {
+            const double f0 = 440.0 * std::pow(2.0, (pm - 69) / 12.0);
+            double sc = 0;
+            for (int h = 1; h <= 4; ++h) {
+                const size_t k = size_t(std::lround(f0 * h * N / kRate));
+                if (k + 1 < N / 2) sc += std::max({mags[k - 1], mags[k], mags[k + 1]}) / h;
+            }
+            sumS += sc;
+            if (sc > bestS) bestS = sc, bestP = pm;
+        }
+        topNote.push_back(bestS > 3 * sumS / 34 ? bestP : -1);
         chroma.push_back(c), bass.push_back(b), energy.push_back(e / double(N));
     }
     const auto frameOf = [&](long long sample) { return size_t(std::max(0LL, sample / (long long)H)); };
@@ -400,6 +430,20 @@ std::string musicOf(const Decoded& d) {
     struct Bar { long long start, end; std::string chord; double level; std::array<double, 12> c; };
     std::vector<Bar> bars;
     const bool beat = grid.beats.size() >= 8 && grid.confidence > 2;
+    // The bar line where the harmony changes: of the four places a bar can start, the one most chord changes fall
+    // on (findBeats' downbeat when it's a tie), as a song's chords mostly change on the one.
+    size_t downbeat = grid.downbeat;
+    if (beat) {
+        std::vector<std::string> per;
+        for (size_t i = 0; i + 1 < grid.beats.size(); ++i) { double lv; per.push_back(chordOf(frameOf(grid.beats[i]), frameOf(grid.beats[i + 1]), lv)); }
+        int bestScore = -1;
+        for (size_t off = 0; off < 4; ++off) {
+            int score = 0;
+            for (size_t i = off + 4; i < per.size(); i += 4) score += per[i] != per[i - 1] ? 1 : 0;
+            if (score > bestScore || (score == bestScore && off == grid.downbeat % 4)) bestScore = score, downbeat = off;
+        }
+    }
+    grid.downbeat = uint32_t(downbeat);
     if (beat) {
         for (size_t i = grid.downbeat; i + 4 <= grid.beats.size(); i += 4) bars.push_back({grid.beats[i], i + 4 < grid.beats.size() ? (long long)grid.beats[i + 4] : frames, "", 0, {}});
     } else {
@@ -409,6 +453,119 @@ std::string musicOf(const Decoded& d) {
         b.chord = chordOf(frameOf(b.start), frameOf(b.end), b.level);
         for (size_t f = frameOf(b.start); f < std::min(frameOf(b.end), chroma.size()); ++f)
             for (int i = 0; i < 12; ++i) b.c[size_t(i)] += chroma[f][size_t(i)];
+    }
+    // Groove (rec 1): kick (30-150 Hz), snare (150 Hz-2.5 kHz with its noise to 5 kHz) and hats (over 6 kHz)
+    // hits from a fine spectral flux (1024, hop 256), on each bar's 16th grid, and the swing of the hats' 8th offbeats.
+    std::string groove, swingOut = "null", bassNotes, topNotes;
+    if (beat) {
+        constexpr size_t M = 1024, HM = 256;
+        std::vector<double> w2(M);
+        for (size_t i = 0; i < M; ++i) w2[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
+        std::vector<double> r2(M), i2(M);
+        // Per band, a frame's spectral flux (log rises, bin by bin) and how many of the band's bins rose by
+        // more than 6 dB at once: a drum hit lights up most of its band, a note's onset only a few bins.
+        std::array<std::vector<double>, 4> flux, spread;  // kick, snare's crack, hats; [3] the snare's body (150 Hz-1 kHz)
+        std::vector<double> prev(M / 2, -30.0);
+        const auto bandOf = [](double f) { return f >= 30 && f < 150 ? 0 : f >= 1500 && f < 5000 ? 1 : f >= 6000 ? 2 : f >= 150 && f < 1000 ? 3 : -1; };
+        for (long long at = 0; at + (long long)M <= frames; at += HM) {
+            for (size_t i = 0; i < M; ++i) r2[i] = mono[size_t(at) + i] * w2[i], i2[i] = 0;
+            fft(r2, i2);
+            double fl[4] = {}, up[4] = {}, cnt[4] = {};
+            for (size_t k = 1; k < M / 2; ++k) {
+                const double f = double(k) * kRate / double(M), lg = std::log10(r2[k] * r2[k] + i2[k] * i2[k] + 1e-12);
+                const int bd = bandOf(f);
+                if (bd >= 0) {
+                    const double d = lg - prev[k];
+                    if (d > 0) fl[bd] += d;
+                    if (d > 0.6) up[bd] += 1;
+                    cnt[bd] += 1;
+                }
+                prev[k] = lg;
+            }
+            for (int bd = 0; bd < 4; ++bd) flux[size_t(bd)].push_back(cnt[bd] ? fl[bd] / cnt[bd] : 0), spread[size_t(bd)].push_back(cnt[bd] ? up[bd] / cnt[bd] : 0);
+        }
+        const char sym[3] = {'K', 'S', 'H'};
+        std::array<double, 4> thr{};
+        for (int b2 = 0; b2 < 4; ++b2) {
+            auto v = flux[size_t(b2)];
+            std::sort(v.begin(), v.end());
+            thr[size_t(b2)] = v.empty() ? 1 : 0.35 * v[size_t(double(v.size()) * 0.99)];
+        }
+        std::vector<double> swingPos;
+        // Hits per band, once: a local peak over the threshold, spread wide, one a 16th (its tail not again).
+        std::array<std::vector<std::pair<double, double>>, 3> hits;  // time, strength
+        const double sixteenth = (60.0 * kRate / std::max(40.0, grid.bpm)) / 4;
+        for (int b2 = 0; b2 < 3; ++b2) {
+            const auto& fl = flux[size_t(b2)];
+            double last = -1e12;
+            for (size_t fi = 1; fi + 1 < fl.size(); ++fi) {
+                if (fl[fi] < thr[size_t(b2)] || fl[fi] < fl[fi - 1] || fl[fi] < fl[fi + 1] || spread[size_t(b2)][fi] < (b2 == 0 ? 0.25 : 0.35)) continue;
+                // A snare has a body too: its crack (1.5-5 kHz) with a rise at 150 Hz-1 kHz in the same moment; hats have none.
+                if (b2 == 1) {
+                    bool body = false;
+                    for (size_t g = fi > 2 ? fi - 2 : 0; g <= fi + 2 && g < flux[3].size(); ++g) body = body || (flux[3][g] > thr[3] && spread[3][g] > 0.25);
+                    if (!body) continue;
+                }
+                const double t = double(fi * HM) + 0.85 * M;  // a hit shows once it's well into the window
+                if (t - last < (b2 == 0 ? 1.2 : 0.6) * sixteenth) continue;
+                hits[size_t(b2)].push_back({last = t, fl[fi]});
+            }
+        }
+        for (size_t bi = 0; bi < bars.size(); ++bi) {
+            const size_t q0 = grid.downbeat + bi * 4;
+            if (q0 + 4 > grid.beats.size()) break;
+            const double barEnd = q0 + 4 < grid.beats.size() ? double(grid.beats[q0 + 4]) : double(bars[bi].end);
+            std::array<std::string, 3> row{std::string(16, '.'), std::string(16, '.'), std::string(16, '.')};
+            for (int b2 = 0; b2 < 3; ++b2) {
+                // Only the bar's strong hits of each kind: at least half the strongest (ghost notes and bleed left out).
+                double strongest = 0;
+                for (auto [t, st] : hits[size_t(b2)]) if (t >= double(grid.beats[q0]) - sixteenth / 2 && t < barEnd - sixteenth / 2) strongest = std::max(strongest, st);
+                for (auto [t, st] : hits[size_t(b2)]) {
+                    if (t < double(grid.beats[q0]) - sixteenth / 2 || t >= barEnd - sixteenth / 2 || st < 0.5 * strongest) continue;
+                    size_t q = q0;
+                    while (q + 1 < q0 + 4 && q + 1 < grid.beats.size() && t >= grid.beats[q + 1] - sixteenth / 2) ++q;
+                    const double len = (q + 1 < grid.beats.size() ? double(grid.beats[q + 1]) : double(grid.beats[q]) + 4 * sixteenth) - grid.beats[q];
+                    const double frac = (t - grid.beats[q]) / len;
+                    const int slot = int(q - q0) * 4 + int(std::lround(std::max(0.0, frac) * 4));
+                    if (slot >= 0 && slot < 16) row[size_t(b2)][size_t(slot)] = sym[b2];
+                    if (b2 == 2 && frac > 0.35 && frac < 0.8) swingPos.push_back(frac);
+                }
+            }
+            groove += (groove.empty() ? "" : ",") + std::string("{\"bar\":") + std::to_string(bi + 1) + ",\"kick\":\"" + row[0] + "\",\"snare\":\"" + row[1] + "\",\"hats\":\"" + row[2] + "\"}";
+        }
+        if (swingPos.size() >= 8) {
+            std::sort(swingPos.begin(), swingPos.end());
+            swingOut = num1(100 * swingPos[swingPos.size() / 2]);
+        }
+        // Bassline and top line as notes (rec 2): per 16th, the frames' bass and top pitches, the most common one; repeats join.
+        const auto line = [&](auto pitchAt, double minLen) {
+            std::string out;
+            int cur = -1;
+            double start = 0, len = 0;
+            const auto flush = [&]() {
+                if (cur >= 0 && len >= minLen) {
+                    char n[80];
+                    std::snprintf(n, sizeof n, "{\"pitch\":%d,\"at\":%.2f,\"length\":%.2f}", cur, start, len);
+                    out += (out.empty() ? "" : ",") + std::string(n);
+                }
+            };
+            for (size_t q = grid.downbeat; q + 1 < grid.beats.size(); ++q)
+                for (int sx = 0; sx < 4; ++sx) {
+                    const double a = grid.beats[q] + (double(grid.beats[q + 1]) - grid.beats[q]) * sx / 4, z = a + (double(grid.beats[q + 1]) - grid.beats[q]) / 4;
+                    std::map<int, int> votes;
+                    for (size_t f = frameOf((long long)a); f <= frameOf((long long)z) && f < chroma.size(); ++f) { const int p2 = pitchAt(f); if (p2 >= 0) votes[p2]++; }
+                    int pick = -1, most = 0;
+                    for (auto [p2, nv] : votes) if (nv > most) most = nv, pick = p2;
+                    const double beatPos = double(q - grid.downbeat) + sx / 4.0;
+                    if (pick == cur && cur >= 0) { len += 0.25; continue; }
+                    flush();
+                    cur = pick, start = beatPos, len = 0.25;
+                }
+            flush();
+            return out;
+        };
+        bassNotes = line([&](size_t f) { return bassNote[f] < 0 ? -1 : int(std::lround(bassNote[f])); }, 0.5);
+        topNotes = line([&](size_t f) { return topNote[f]; }, 0.25);
     }
     // Sections: a boundary where the 4 bars after differ most from the 4 before (loudness, harmony), at least 4 bars apart.
     const auto feat = [&](size_t a, size_t z) {
@@ -490,7 +647,8 @@ std::string musicOf(const Decoded& d) {
     char head[300];
     std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
-    return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "]}";
+    return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
+           "],\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "]}";
 }
 
 template <class S>
