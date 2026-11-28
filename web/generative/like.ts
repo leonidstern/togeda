@@ -248,7 +248,10 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
   const energyAt = (sec: Section & { at: number; db: number }) => {
     if (!story) return 1;
     const lvl = Math.max(0, Math.min(1, (sec.db + 20) / 22)), e = along(story.energy, (sec.at + sec.bars / 2) / total2);
-    return 0.15 + 0.65 * lvl + 0.2 * e;
+    // The peak where theirs is: the section holding the reference's peak plays fullest, the others a step under it
+    // (a full plateau from the first quarter put the measured peak far too early).
+    const pk = story.energy.indexOf(Math.max(...story.energy)) / story.energy.length, inPeak = pk >= sec.at / total2 && pk < (sec.at + sec.bars) / total2;
+    return (0.15 + 0.65 * lvl + 0.2 * e) * (inPeak ? 1 : 0.8);
   };
   if (story) said.push(`acts: parts enter along the reference's energy (${sections.map((x) => partsAt(x).size).join("-")} of 4 by section), its energy setting how hard they play`);
   sections.forEach((sec, i) => {
