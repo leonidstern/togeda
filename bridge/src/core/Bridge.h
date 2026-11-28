@@ -222,6 +222,7 @@ private:
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
     int songConn_ = 0;  // the connection whose song is the window's now
+    bool songInbox_ = false;  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
     std::string songProject_;
     fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
     std::string openedName_;  // ... and its file's name (the project it opens has that name)

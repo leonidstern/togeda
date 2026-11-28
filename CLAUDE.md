@@ -836,9 +836,10 @@ follow, add one line here in the same PR.
   checks (Leo "keep 2"). The open window brings in agents' edits to its
   project folder live, without asking for a project only on this Mac
   (Leo "do 1"). Every CLI commit is named "<agent>: <what>", a backup goes to
-  Backups/Agents before each run and the window saves a version before each
-  run it brings in (Leo "backups with agent edits too, versioning, smart
-  undo"); Revert of an agent's run is built in the MIDI thread on those names.
+  Backups/Agents before each run and the window saves a version before an
+  agent's run it brings in, at most one per agent every 10 minutes (Leo
+  "backups with agent edits too, versioning, smart undo"; "30 versions too
+  much"); Revert of an agent's run is built in the MIDI thread on those names.
   Sync with the open window (Leo 2026-11-28, "do recs" 1-3): while the window
   has a project open, the app keeps a heartbeat in its folder
   (`.togeda-window`) and `togeda` asks the window through `.togeda-inbox/`:
@@ -847,7 +848,10 @@ follow, add one line here in the same PR.
   window count (read on close and every 3 s while open); a preset picked there
   is a named edit ("Rhodes: Omnisphere preset → Humble Rhodes") and diff, info
   and fx name the loaded preset. A .togeda opened from a folder no project
-  keeps stays in that folder (no "name 2" copies).
+  keeps stays in that folder (no "name 2" copies); the same project opened
+  from a copy of its folder moves to that folder (Leo 2026-11-28, "it should
+  not open tons of scores projects": one project, one folder), and Projects
+  names a project's folder when it isn't named like the project.
   docs/dev/agents.md.
   An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
   picture --attach` copies the video into the project folder's Picture/ and

@@ -32,9 +32,12 @@ fs.mkdirSync(data, { recursive: true });
 const agentCopy = path.join(songs, "Agent copy (take 2)");
 fs.mkdirSync(agentCopy, { recursive: true });
 fs.writeFileSync(path.join(agentCopy, "Agent copy.togeda"), "an agent's copy");
+const squareCopy = path.join(songs, "Agent copy (X square)");
+fs.mkdirSync(squareCopy, { recursive: true });
+fs.writeFileSync(path.join(squareCopy, "Agent copy.togeda"), "the same project, another folder");
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_OFFER: path.join(agentCopy, "Agent copy.togeda") },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_OFFER: [path.join(squareCopy, "Agent copy.togeda"), path.join(agentCopy, "Agent copy.togeda")].join(",") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -197,18 +200,36 @@ try {
     ok(o.folder === agentCopy && fs.existsSync(path.join(agentCopy, "Agent copy (take 2).togeda")) && !fs.existsSync(path.join(songs, "Agent copy")),
       "a project opened from an agent's folder keeps that folder");
   }
+  // The same project opened from a copy of its folder: that folder becomes the project's (one project, one folder).
+  {
+    const opens = await ask(app, { t: "opens" });
+    const tok = opens.files.map((f) => f.token);
+    const bad = await ask(app, { t: "songRelink", project: "p-copy", token: "0".repeat(24) });
+    ok(bad.t === "error", "a relink needs a file opened from the Finder");
+    let moved = null;
+    const r = await ask(app, { t: "songRelink", project: "p-copy", token: tok[0], name: "Agent copy" }); // the first offered: X square
+    if (r.t === "song" && r.folder === squareCopy) moved = r;
+    ok(moved && fs.existsSync(path.join(squareCopy, "Agent copy (X square).togeda")), "the same project opened from a copy of its folder moves to it");
+    const again = await ask(app, { t: "songOpen", project: "p-copy", name: "Agent copy" });
+    ok(again.folder === squareCopy && !fs.existsSync(path.join(songs, "Agent copy 2")), `…and stays there, no new folder (${again.folder}; ${fs.readdirSync(songs).join(", ")})`);
+  }
   // Agents and the open window (SongFolders.h heartbeat, inbox): a heartbeat while it's open, asks listed, answered.
   {
     const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
+    await ask(app, { t: "songCheck", project: "p8" });
+    await new Promise((r) => setTimeout(r, 1300)); // the app's own heartbeat, once a second
+    const old = JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8"));
+    ok(old.inbox === false, "a page that doesn't say it answers the inbox: the heartbeat says so (agents write as before, and warn)");
+    await ask(app, { t: "songCheck", project: "p8", inbox: true });
     const beat = JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8"));
-    ok(beat.pid > 0 && Math.abs(beat.at - Date.now() / 1000) < 5, "the open window's folder has a heartbeat");
+    ok(beat.pid > 0 && beat.inbox === true && Math.abs(beat.at - Date.now() / 1000) < 5, "the open window's folder has a heartbeat");
     const box = path.join(o.folder, ".togeda-inbox");
     fs.mkdirSync(box, { recursive: true });
     fs.writeFileSync(path.join(box, "a1.flush"), "");
     fs.writeFileSync(path.join(box, "b2.togeda"), "an agent's edit");
     fs.writeFileSync(path.join(box, "../x.flush"), "");
     fs.writeFileSync(path.join(box, "NOTHEX.flush"), "");
-    const c = await ask(app, { t: "songCheck", project: "p8" });
+    const c = await ask(app, { t: "songCheck", project: "p8", inbox: true });
     const items = (c.inbox ?? []).map((x) => `${x.id}:${x.kind}`).sort();
     ok(items.join(",") === "a1:flush,b2:edit", "songCheck lists the agents' asks, nothing else");
     const edit = c.inbox.find((x) => x.id === "b2");
@@ -221,7 +242,7 @@ try {
     const no = await ask(browser, { t: "songInboxDone", project: "p8", id: "a1" });
     ok(no.t === "error", "a browser can't answer for the window");
     app.send({ t: "songClose", project: "p8" });
-    await ask(app, { t: "songCheck", project: "p8" }); // after the close, in order
+    await ask(app, { t: "songCheck", project: "p8", inbox: true }); // after the close, in order
     ok(!fs.existsSync(path.join(o.folder, ".togeda-window")), "closed: the heartbeat goes");
   }
   // The picture an agent attached (togeda picture --attach puts it in Picture/): the window reads it by name, nothing else.

@@ -74,6 +74,13 @@ Everything works as on studio.togeda.app, and more:
   **Share › Put Online and Share**. Until then, its folder in
   ~/Music/Togeda is its copy on disk. Voice notes on its comments stay on
   this Mac too, and go up with the project.
+- **Open a folder, edit that folder.** Double-click a project's .togeda in
+  any folder in ~/Music/Togeda, and your edits go into that folder. When
+  it's a copy of a project you already have (an agent's take, say), the
+  project moves to the folder you opened instead of becoming another
+  project. Projects names the folder under a project when it isn't named
+  like the project (**in “Night Drive (take 2)”**), so copies are easy to
+  tell apart.
 - **Sharing sends a clean copy.** **Put Online and Share** sends the project
   as it is now: tracks, clips, plug-in settings, notes and comments, and
   only the audio it plays. The window says how much goes. Audio nothing

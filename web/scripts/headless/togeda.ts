@@ -95,14 +95,24 @@ function songFileOf(path: string): string {
 // .togeda-inbox/: "<id>.flush" before reading (the window writes the song now, unsaved edits and plug-in settings
 // included) and "<id>.togeda" instead of writing the song file (the window brings the edits in and writes it, so
 // it stays the file's one writer). The window answers "<id>.done". TOGEDA_NO_WINDOW=1 skips it (tests).
-function windowHas(dir: string): boolean {
-  if (process.env.TOGEDA_NO_WINDOW) return false;
+/** The window has the project open: "inbox" (it takes asks), "old" (an older page: it can't), or null. */
+function windowState(dir: string): "inbox" | "old" | null {
   try {
-    const { pid, at } = JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")) as { pid: number; at: number };
-    if (Date.now() / 1000 - at > 4) return false;
-    try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return false; }
-    return true;
-  } catch { return false; }
+    const { pid, at, inbox } = JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")) as { pid: number; at: number; inbox?: boolean };
+    if (Date.now() / 1000 - at > 4) return null;
+    try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return null; }
+    // Togeda 0.1.313 wrote no "inbox": its page may or may not take asks, so the first flush finds out (`probed`).
+    return inbox === false ? "old" : inbox === true ? "inbox" : (probed.get(dir) ?? "inbox");
+  } catch { return null; }
+}
+const probed = new Map<string, "inbox" | "old">();
+const windowHas = (dir: string) => !process.env.TOGEDA_NO_WINDOW && windowState(dir) === "inbox";
+let warnedOld = false;
+/** Said once a run, loudly (Leo 2026-11-28, "wtf its not what in project"): what's read isn't what the window has. */
+function warnOldWindow(dir: string) {
+  if (warnedOld || windowState(dir) !== "old") return;
+  warnedOld = true;
+  process.stderr.write("WARNING: Togeda has this project open but its window runs an older page, so its unsaved edits and plug-in changes aren't in the file this reads. In Togeda, click Restart on the \"New version is ready\" bar (or quit and reopen it), then run this again.\n");
 }
 async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array }, waitMs: number): Promise<string | null> {
   const box = join(dir, ".togeda-inbox");
@@ -123,8 +133,15 @@ async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array 
 }
 /** The window writes the song now when it has it open, so this run reads the person's latest. */
 async function freshen(file: string): Promise<void> {
-  if (windowHas(dirname(file))) await askWindow(dirname(file), { flush: true }, 3000).catch(() => null);
+  const dir = dirname(file);
+  if (windowHas(dir)) {
+    const answer = await askWindow(dir, { flush: true }, 3000).catch(() => null);
+    // No answer from a heartbeat without "inbox" (Togeda 0.1.313 with the window's older page): write as before.
+    if (answer === null && !heartbeatSays(dir)) probed.set(dir, "old");
+  }
+  warnOldWindow(dir);
 }
+const heartbeatSays = (dir: string) => { try { return "inbox" in JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")); } catch { return false; } };
 
 async function open(path: string, fresh = false): Promise<Open> {
   const file = songFileOf(path);

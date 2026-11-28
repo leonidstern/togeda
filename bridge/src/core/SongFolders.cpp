@@ -196,6 +196,22 @@ std::string SongFolders::projectAt(const fs::path& dir) const {
     return "";
 }
 
+bool SongFolders::relink(const std::string& project, const fs::path& dir) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end() || !projectAt(dir).empty()) return false;
+    const Song keep = it->second;
+    songs_.erase(it);
+    if (!adopt(project, dir, keep.name)) {
+        songs_.emplace(project, keep);
+        return false;
+    }
+    Song& s = songs_.at(project);
+    s.locked = keep.locked;
+    s.lastBackup = keep.lastBackup;
+    save();
+    return true;
+}
+
 bool SongFolders::adopt(const std::string& project, const fs::path& dir, const std::string& name) {
     if (project.empty() || songs_.count(project) || !projectAt(dir).empty()) return false;
     std::error_code ec;
@@ -397,13 +413,15 @@ bool inboxId(const std::string& id) {
 }
 }  // namespace
 
-void SongFolders::heartbeat(const std::string& project) {
+void SongFolders::heartbeat(const std::string& project, bool inbox) {
     const fs::path dir = folder(project);
     if (dir.empty()) return;
     const double t = now();
     static std::map<std::string, double> last;
     std::error_code e0;
-    if (t - last[project] < 1.0 && fs::exists(dir / ".togeda-window", e0)) return;
+    static std::map<std::string, bool> said;
+    if (t - last[project] < 1.0 && said[project] == inbox && fs::exists(dir / ".togeda-window", e0)) return;
+    said[project] = inbox;
     last[project] = t;
 #ifdef _WIN32
     const long pid = long(_getpid());
@@ -414,7 +432,7 @@ void SongFolders::heartbeat(const std::string& project) {
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         if (!o) return;
-        o << nlohmann::json{{"pid", pid}, {"at", t}}.dump();
+        o << nlohmann::json{{"pid", pid}, {"at", t}, {"inbox", inbox}}.dump();
     }
     std::error_code ec;
     fs::rename(tmp, f, ec);

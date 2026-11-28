@@ -49,6 +49,11 @@ export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outsi
   current = new SongFolder(bridge, now, outside);
 }
 
+/** The open project's folder changed (songRelink): it is opened again on the next look. */
+export function refreshSongFolder(): void {
+  if (current) current.openFor = null;
+}
+
 /** Writes the open song to its folder now, if it changed (Ask Agent: the agent reads the file). */
 export function flushSongFolder(): Promise<void> {
   return current?.flush() ?? Promise.resolve();
@@ -190,6 +195,9 @@ class SongFolder {
         this.warned = false;
         // The app keeps Lock to This Mac too, and a lock on either side holds (storage cleared, the app unreachable when it was set).
         const p = localProjects().find((x) => x.id === s.project);
+        // Its folder's name, for Projects (copies with one name told apart, Leo 2026-11-28).
+        const folderName = r.folder.split(/[\\/]/).filter(Boolean).pop();
+        if (p && folderName && p.folder !== folderName) setLocalProject(s.project, { folder: folderName });
         if (p && r.locked === true && !p.locked) setLocalProject(s.project, { locked: true });
         if (p?.locked && r.locked === false) await this.bridge.songLock(s.project, true).catch(() => {});
         opened(s.project);
@@ -238,6 +246,8 @@ class SongFolder {
           if (!it.token) throw new Error("no token");
           await this.outside!(project, it.token, true, []);
         }
+        // What's in a plug-in's open window counts too.
+        if (it.kind === "flush") await this.bridge.readOpenEditors().catch(() => {});
         const s = this.now();
         if (s && s.project === project) await this.writeSong(s);
       } catch (e) { error = (e as Error).message || "the window couldn't take it"; }
