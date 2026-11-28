@@ -27,6 +27,7 @@ import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
+import { block, entries, loadLinks, renderBatch, saveLinks, siteGate, ytdlp } from "./links";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Music } from "./taste";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
@@ -716,26 +717,28 @@ async function listenText(path: string, every: number, asJson: boolean): Promise
 
 const LINK = /^https?:\/\//i;
 /**
- * A link listened to (taste 1b): the Mac tool togeda-listen (bridge/src/tools/togeda-listen.mm) opens it in
- * a hidden WKWebView, plays it and takes that audio with ScreenCaptureKit (macOS 13+, this app's own audio
- * only), in real time, into a temp file read here and deleted at once. Nothing is downloaded.
+ * A link played silently (taste 1b, the fallback without yt-dlp): togeda-listen (bridge/src/tools/togeda-listen.mm,
+ * Mac) opens it in a hidden WKWebView and takes only that web view's sound through a muted Core Audio process tap
+ * (macOS 14.2+; nothing reaches the speakers), at 2x with no pitch kept and relabelled, into a temp file read here
+ * and deleted at once. TOGEDA_LISTEN_OFF=1 turns it off (tests).
  */
-async function listenToLink(url: string, maxSeconds: number, say: (w: string) => void): Promise<{ title: string; music: Music }> {
+async function listenToLink(url: string, maxSeconds: number, say: (w: string) => void, speed?: number): Promise<{ title: string; music: Music; speed: number }> {
+  if (process.env.TOGEDA_LISTEN_OFF) throw new Error("silent playback is off (TOGEDA_LISTEN_OFF)");
   const exe = [join(ROOT, "build-bridge", "togeda-listen"), join(ROOT, "build", "togeda-listen")].find((p) => existsSync(p));
   if (!exe) throw new Error("listening to links needs togeda-listen (Mac): cmake --build build-bridge --target togeda-listen");
   const dir = mkdtempSync(join(tmpdir(), "togeda-listen-")), out = join(dir, "heard.wav");
   try {
     const r = await new Promise<{ code: number; json: string }>((ok) => {
-      const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds)], { stdio: ["ignore", "pipe", "pipe"] });
+      const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds), ...(speed ? ["--speed", String(speed)] : [])], { stdio: ["ignore", "pipe", "pipe"] });
       let so = "";
       p.stdout.on("data", (d) => (so += d));
       p.stderr.on("data", (d) => String(d).split("\n").filter(Boolean).forEach((l) => say(l)));
       p.on("close", (code) => ok({ code: code ?? 1, json: so }));
     });
-    const j = (() => { try { return JSON.parse(r.json.trim().split("\n").pop() ?? "{}"); } catch { return {}; } })() as { title?: string; seconds?: number; error?: string };
+    const j = (() => { try { return JSON.parse(r.json.trim().split("\n").pop() ?? "{}"); } catch { return {}; } })() as { title?: string; seconds?: number; error?: string; speed?: number };
     if (r.code !== 0 || j.error || !existsSync(out)) throw new Error(`${url}: ${j.error ?? "nothing heard"}`);
     const music = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
-    return { title: j.title || url, music };
+    return { title: j.title || url, music, speed: j.speed ?? 1 };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -760,7 +763,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
       if (statSync(f).isDirectory()) files.push(...audioUnder([f], /\.(wav|wave|aif|aiff|flac|mp3|m4a)$/i, 5000).sort());
       else files.push(f);
     }
-    const added: string[] = [], failed: string[] = [];
+    const added: string[] = [], failed: string[] = [], how: string[] = [];
     const put = (s: (typeof p.songs)[number]) => { p.songs = [...p.songs.filter((x) => x.file !== s.file), s]; added.push(s.title); };
     let done = 0;
     for (const f of files) {
@@ -771,17 +774,68 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
       } catch (e) { failed.push(`${basename(f)}: ${(e as Error).message}`); }
       say(`taste add: ${++done} of ${files.length} files read`);
     }
-    for (const url of links) {
-      say(`listening to ${url} in real time (the whole song plays; nothing is downloaded or kept)`);
-      try {
-        const { title, music } = await listenToLink(url, a.flags.max ? num(a.flags.max, "max") : 600, say);
+    // Links (pick 2): rendered with the person's own yt-dlp when it's here (links.ts: polite limits), else played
+    // silently through the process tap. Each song's measures are kept by its site's id: fetched once ever.
+    if (links.length) {
+      const y = ytdlp(), store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
+      if (!y) say("no yt-dlp here: links are played silently instead (brew install yt-dlp renders them in seconds)");
+      else {
+        if (y.old) say(`yt-dlp ${y.version} is over 60 days old: brew upgrade yt-dlp (sites change, old versions fail)`);
+        if (!y.deno && links.some((u) => /youtu/.test(u))) say("YouTube needs Deno for yt-dlp (its EJS page): brew install deno; YouTube links are played silently until then");
+      }
+      const silent = async (url: string, why: string) => {
+        say(`${url}: played silently${why ? ` (${why})` : ""}`);
+        const { title, music, speed } = await listenToLink(url, a.flags.max ? num(a.flags.max, "max") : 900, say, a.flags.speed ? num(a.flags.speed, "speed") : undefined);
         const h = heardFile(title, music);
         put({ file: url, title, measures: measure(h, h.pitched ? harmonyOf(music)?.barsPerChord ?? null : null), added: new Date().toISOString(), via: "link" });
-      } catch (e) { failed.push((e as Error).message); }
+        how.push(`${title}: played silently at ${speed}x`);
+      };
+      // First what each link holds (metadata only: a playlist's or album's ids), then only songs not measured before,
+      // within the day's cap, one yt-dlp run per site.
+      const todo = new Map<string, { key: string; url: string; title: string }[]>();
+      for (const url of links) {
+        try {
+          if (!y || (/youtu/.test(url) && !y.deno)) { await silent(url, ""); continue; }
+          const got = await entries(y, url);
+          if (got.error) {
+            if (got.block) { block(store, got.site, got.error); saveLinks(store); await silent(url, `${got.site} blocked yt-dlp: ${got.error}`); continue; }
+            failed.push(`${url}: ${got.error}`); continue;
+          }
+          for (const e of got.list) {
+            const kept = store.songs[e.key];
+            if (kept && !a.flags.refresh) { put({ file: e.url, title: kept.title, measures: kept.measures, added: new Date().toISOString(), via: "link" }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not fetched again`); continue; }
+            const gate = siteGate(store, got.site, cap);
+            if (gate) {
+              if (store.sites[got.site]?.blockedUntil) { await silent(e.url, gate); continue; }
+              failed.push(`${e.title}: ${gate}`); continue;
+            }
+            store.sites[got.site].count++;  // counted when queued, so a batch keeps to the cap
+            todo.set(got.site, [...(todo.get(got.site) ?? []), e]);
+          }
+        } catch (err) { failed.push(`${url}: ${(err as Error).message}`); }
+      }
+      for (const [site, songs] of todo) {
+        say(`rendering ${songs.length} song${songs.length === 1 ? "" : "s"} from ${site} (audio only, the smallest stream; 8-12 s between songs)`);
+        const r = await renderBatch(y!, songs, async (song, file) => {
+          const mu = JSON.parse(execFileSync(renderBin(), ["music", file], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
+          const h = heardFile(song.title, mu), ms = measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null);
+          store.songs[song.key] = { title: song.title, url: song.url, measures: ms, at: new Date().toISOString(), via: "rendered" };
+          saveLinks(store);
+          put({ file: song.url, title: song.title, measures: ms, added: new Date().toISOString(), via: "link" });
+          how.push(`${song.title}: rendered (yt-dlp, audio deleted)`);
+        }, say);
+        const left = songs.filter((x) => !r.done.includes(x.key));
+        store.sites[site].count -= left.length;
+        if (r.block) {
+          block(store, site, r.block);
+          for (const x of left) { try { await silent(x.url, `${site} blocked yt-dlp: ${r.block}`); } catch (err) { failed.push(`${x.title}: ${(err as Error).message}`); } }
+        } else for (const f of r.failed) failed.push(`${songs.find((x) => x.key === f.key)?.title ?? f.key}: ${f.error}`);
+        saveLinks(store);
+      }
     }
     saveProfile(p);
-    return out({ profile: name, added, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
-      ...failed.map((f) => `  not added: ${f}`)].join("\n"));
+    return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
+      ...how.map((h) => `  ${h}`), ...failed.map((f) => `  not added: ${f}`)].join("\n"));
   }
   if (sub === "show") {
     const p = loadProfile(pos[0] ?? "");
@@ -2663,7 +2717,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda listen <project | audio file> [--every 4|8]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new), then monotony and what happens at each section change",
-      "togeda taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges; links listened to on the Mac) and what the person keeps and reverts",
+      "togeda taste add <name> <files|folders|links…> [--refresh] [--limit 50] [--speed 2] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links: rendered with your own yt-dlp when installed (audio only, deleted after measuring; each song once ever, 8-12 s apart, 2 MB/s, 50 a day per site, a site that answers 429 or a bot check left alone 24 h; no cookies or sign-in), else played silently on the Mac at 2x (--speed)",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",

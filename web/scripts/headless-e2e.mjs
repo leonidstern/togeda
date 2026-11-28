@@ -186,6 +186,35 @@ try {
     ok(/2 new decisions measured/.test(ln) && /too few to learn from/.test(ln) && readFileSync(join(TD, "decisions.jsonl"), "utf8").trim().split("\n").length === 2, "taste learn: both measured and logged, nothing learned under 10");
     ok(/too few to rank/.test(togeda("taste", "rank", E, E)), "taste rank: in the order given under 10 decisions");
     ok(fails("taste", "check", E, "Nobody"), "taste check: an unknown profile is an error");
+    // Links rendered by a stand-in yt-dlp (links.ts): fetched once ever, the audio deleted, a 429 stops the site for 24 h.
+    {
+      const fake = join(tmp, "yt-dlp");
+      // A stand-in yt-dlp: --version, -J (one song, its id the URL's last 5 characters), and a batch (-a) that
+      // "downloads" the clicks file per URL and prints "id<tab>path"; a URL with "block" answers 429.
+      writeFileSync(fake, `#!/bin/bash
+url="\${@: -1}"
+[ "$1" = "--version" ] && { echo 2026.11.20; exit 0; }
+if [ "$1" = "-J" ]; then
+  case "$url" in *block*) echo "ERROR: [youtube] block: HTTP Error 429: Too Many Requests" >&2; exit 1;; esac
+  echo "{\\"id\\":\\"\${url: -5}\\",\\"title\\":\\"Fake \${url: -5}\\",\\"extractor_key\\":\\"Youtube\\",\\"webpage_url\\":\\"$url\\"}"; exit 0
+fi
+while [ $# -gt 0 ]; do case "$1" in -a) list="$2";; -o) out="$2";; esac; shift; done
+dir=$(dirname "$out"); echo batch >> ${JSON.stringify(join(tmp, "ytdlp-batches"))}
+while read -r u; do id="\${u: -5}"; cp ${JSON.stringify(join(tmp, "r1.wav"))} "$dir/$id.wav"; printf "%s\\t%s\\n" "$id" "$dir/$id.wav"; done < "$list"
+`, { mode: 0o755 });
+      Object.assign(process.env, { TOGEDA_YTDLP: fake, TOGEDA_DENO: "1", TOGEDA_LISTEN_OFF: "1" });
+      const before = readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length;
+      const one = togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa", "https://www.youtube.com/watch?v=block");
+      const store = JSON.parse(readFileSync(join(TD, "links", "links.json"), "utf8"));
+      ok(/aaaaa: rendered \(yt-dlp, audio deleted\)/.test(one) && store.songs["youtube:aaaaa"] && readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length === before, "links: rendered by yt-dlp, measured, the audio deleted");
+      ok(store.sites["youtube.com"].blockedUntil > Date.now() + 23 * 3600e3 && /429/.test(store.sites["youtube.com"].why), "links: a 429 leaves the site alone for 24 hours");
+      ok(/measured before .*not fetched again/.test(togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa")), "links: a song is fetched once ever");
+      rmSync(join(tmp, "ytdlp-batches"), { force: true });
+      store.sites = {}; writeFileSync(join(TD, "links", "links.json"), JSON.stringify(store));
+      const two = togeda("taste", "add", "Links", "https://youtu.be/bbbbb", "https://youtu.be/ccccc");
+      ok(/bbbbb: rendered/.test(two) && /ccccc: rendered/.test(two) && readFileSync(join(tmp, "ytdlp-batches"), "utf8").trim().split("\n").length === 1, "links: a site's new songs in one yt-dlp run");
+      for (const k of ["TOGEDA_YTDLP", "TOGEDA_DENO", "TOGEDA_LISTEN_OFF"]) delete process.env[k];
+    }
     delete process.env.TOGEDA_TASTE_DIR;
   }
 

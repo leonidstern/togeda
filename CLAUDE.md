@@ -707,6 +707,10 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+  Links for taste profiles (Leo 2026-11-28, pick 2): rendered with the person's
+  own yt-dlp when installed (never bundled), audio deleted after measuring; else
+  played silently through a process tap at up to 4x. Polite limits (no cookies,
+  8-12 s apart, once per song, 50 a day per site, 24 h stop on a 429).
 - togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by
@@ -719,9 +723,7 @@ follow, add one line here in the same PR.
   Genre targets (compare 8) not built: no measured references.
 - Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
   (listening notes, monotony, transitions), taste profiles in
-  ~/.togeda/taste (measurements only; links are listened to in real time in a
-  hidden web view, only its own sound, nothing downloaded, no yt-dlp or page
-  scraping), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
+  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on

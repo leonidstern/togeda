@@ -6,7 +6,11 @@
 // it. Nothing is downloaded: the page plays as it would in a browser. Ads (YouTube's) aren't kept: while one
 // shows, the sound is dropped and Skip is pressed when it appears.
 //
-//   togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds]
+//   togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds] [--speed 1-4]
+//
+// Faster than real time by default (silent tap only): the page's player at up to 4x with its pitch not kept (a plain
+// resample, read at 192 kHz where the device allows), the WAV's header rate divided by the speed, so it reads back
+// exactly as the song. The speed is checked against the page's clock; a site that caps it gets 2x, then 1x.
 //
 // Progress on stderr; one JSON line on stdout: {"title","seconds","site"} or {"error"}.
 // macOS asks once for System Audio Recording (or Screen & System Audio Recording on 13-14.1) for the app this runs from.
@@ -16,6 +20,7 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #include <set>
+#include <unistd.h>
 #import <CoreMedia/CoreMedia.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <WebKit/WebKit.h>
@@ -53,11 +58,17 @@ struct Wav {
         std::fwrite(b.data(), 2, b.size(), f);
         frames += (long long)n;
     }
+    // The rate written in the header: the capture's rate divided by the speed the page played at, so a song
+    // played 4x faster (no pitch kept: a plain resample) reads back at its own tempo and pitch.
+    uint32_t label = 48000;
+    void reset() { if (f) std::fseek(f, 44, SEEK_SET); frames = 0; }
     void close() {
         if (!f) return;
-        const uint32_t data = uint32_t(frames * 4), riff = data + 36, bytes = rate * 4;
+        const uint32_t data = uint32_t(frames * 4), riff = data + 36, bytes = label * 4;
         std::fseek(f, 4, SEEK_SET), std::fwrite(&riff, 4, 1, f);
-        std::fseek(f, 24, SEEK_SET), std::fwrite(&rate, 4, 1, f), std::fwrite(&bytes, 4, 1, f);
+        std::fseek(f, 24, SEEK_SET), std::fwrite(&label, 4, 1, f), std::fwrite(&bytes, 4, 1, f);
+        std::fflush(f);
+        if (ftruncate(fileno(f), 44 + off_t(data)) != 0) {}
         std::fseek(f, 40, SEEK_SET), std::fwrite(&data, 4, 1, f);
         std::fclose(f), f = nullptr;
     }
@@ -91,7 +102,7 @@ std::vector<Proc> audioProcesses() {
 @interface Listener : NSObject <WKNavigationDelegate, SCStreamOutput, SCStreamDelegate>
 @property(nonatomic) NSURL* url;
 @property(nonatomic) NSString* out;
-@property(nonatomic) double maxSeconds, waitSeconds;
+@property(nonatomic) double maxSeconds, waitSeconds, speed;
 @property(nonatomic) NSWindow* window;
 @property(nonatomic) WKWebView* web;
 @property(nonatomic) SCStream* stream;
@@ -106,25 +117,38 @@ std::vector<Proc> audioProcesses() {
     double _started, _lastSound, _songLength;
     int _polls, _stopped;
     bool _played;
-    std::set<pid_t> _before;          // WebKit's processes before ours started: not ours
+    std::set<AudioObjectID> _before;      // Core Audio's processes before the web view existed: never ours
+    std::set<AudioObjectID> _tapped;      // the web view's audio processes, in the muted tap
+    int _primeTries;
+    id _desc;                         // the tap's CATapDescription
     AudioObjectID _tap, _agg;
+    double _t0, _w0;                  // media time and wall time when playing was first seen (to check the speed)
+    bool _speedChecked;
     AudioDeviceIOProcID _io;
     bool _tapping;
 }
 
 - (void)start {
-    _stopped = 0, _played = false;
+    _stopped = 0, _played = false, _t0 = -1, _w0 = 0, _speedChecked = false;
     _keep = false, _done = false, _started = NSDate.timeIntervalSinceReferenceDate, _lastSound = 0, _songLength = 0, _polls = 0;
     NSString* host = self.url.host.lowercaseString ?: @"";
     self.site = [host containsString:@"youtu"] ? @"youtube" : [host containsString:@"soundcloud"] ? @"soundcloud" : [host containsString:@"bandcamp"] ? @"bandcamp" : @"page";
     if (!_wav.open(self.out.UTF8String)) fail(@"can't write the temp file");
     _tap = 0, _agg = 0, _io = nullptr, _tapping = false;
     if (@available(macOS 14.2, *)) {
-        // A process tap: the web view's WebKit processes are found once they open audio (new since now), then tapped.
-        for (const auto& p : audioProcesses()) _before.insert(p.pid);
-        [self openPage];
+        // Silent from the first sample: the web view first plays a silent page (an AudioContext of zeros), so WebKit's
+        // audio process for it starts with nothing to hear; that process (and only it) goes into a muted tap; then the
+        // real page loads. Other apps are never in the tap, never muted, never taken.
+        for (const auto& p : audioProcesses()) _before.insert(p.obj);
+        _primeTries = 0;
+        [self makeWebView];
+        [self.web loadHTMLString:@"<!doctype html><script>const c = new AudioContext(); const o = c.createConstantSource(); o.offset.value = 0; o.connect(c.destination); o.start(); c.resume();</script>"
+                         baseURL:[NSURL URLWithString:@"https://localhost/"]];
+        [NSTimer scheduledTimerWithTimeInterval:0.2 target:self selector:@selector(prime:) userInfo:nil repeats:YES];
         return;
     }
+    self.speed = 1;
+    say(@"togeda-listen: macOS before 14.2: ScreenCaptureKit takes the sound at 1x, and you will hear it play (no silent tap there)");
     // Capture first: only this app's sound (its web views' too), at 48 kHz stereo.
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:NO completionHandler:^(SCShareableContent* content, NSError* err) {
         if (err || !content) {
@@ -160,7 +184,9 @@ std::vector<Proc> audioProcesses() {
     }];
 }
 
-- (void)openPage {
+- (void)openPage { [self makeWebView]; [self loadTarget]; }
+
+- (void)makeWebView {
     WKWebViewConfiguration* c = [WKWebViewConfiguration new];
     c.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;  // plays without a click
     c.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;             // no cookies kept
@@ -178,6 +204,10 @@ std::vector<Proc> audioProcesses() {
     self.web.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
     self.window.contentView = self.web;
     [self.window orderBack:nil];
+}
+
+// The page itself, once the sound is taken care of; polled from here on.
+- (void)loadTarget {
     say([NSString stringWithFormat:@"togeda-listen: opening %@ (%@), hidden", self.url.absoluteString, self.site]);
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(poll) userInfo:nil repeats:YES];
     // SoundCloud's track page asks to sign in when Play is pressed from outside; its embed player (the widget sites put
@@ -197,6 +227,8 @@ std::vector<Proc> audioProcesses() {
         [self.web loadHTMLString:html baseURL:[NSURL URLWithString:@"https://localhost/"]];
         return;
     }
+    // A file on this Mac (a check against the same song read as a file): the web view's own player for it.
+    if (self.url.isFileURL) { [self.web loadFileURL:self.url allowingReadAccessToURL:self.url.URLByDeletingLastPathComponent]; return; }
     [self.web loadRequest:[NSURLRequest requestWithURL:self.url]];
 }
 
@@ -205,21 +237,22 @@ std::vector<Proc> audioProcesses() {
 - (void)poll {
     if (_done) return;
     ++_polls;
-    NSString* js = @"(() => {"
+    NSString* js = [NSString stringWithFormat:@"window.__togedaRate = %g;", self.speed];
+    js = [js stringByAppendingString:@"(() => {"
         "const q = (s) => document.querySelector(s);"
         "const consent = [...document.querySelectorAll('button,a')].find((b) => /^(reject all|decline|decline optional cookies|only necessary|necessary only)$/i.test((b.innerText||'').trim()));"
         "if (consent && !window.__togedaConsent) { window.__togedaConsent = 1; consent.click(); }"
         "const ad = !!q('.ad-showing, .ytp-ad-player-overlay');"
         "const skip = q('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern'); if (skip) skip.click();"
         "const m = [...document.querySelectorAll('video, audio')].find((x) => x.duration > 0) || null;"
-        "if (m) { m.muted = false; m.volume = 1; if (m.paused && !m.ended && !window.__togedaPaused) m.play().catch(() => {}); }"
+        "if (m) { m.muted = false; m.volume = 1; m.preservesPitch = false; m.webkitPreservesPitch = false; if (window.__togedaRate && m.playbackRate !== window.__togedaRate) m.playbackRate = window.__togedaRate; if (m.paused && !m.ended && !window.__togedaPaused) m.play().catch(() => {}); }"
         "if (!m || m.paused) { const b = q('.playButton:not(.playing), .sc-button-play:not(.sc-button-pause), .playbutton:not(.playing), .ytp-large-play-button, .ytp-play-button[data-title-no-tooltip=\"Play\"]'); if (b && !window.__togedaClicked) { window.__togedaClicked = (window.__togedaClicked||0) + 1; b.click(); } }"
         "const sc = q('.playbackTimeline__duration span[aria-hidden]'), scNow = q('.playbackTimeline__timePassed span[aria-hidden]');"
         "const secs = (t) => t ? t.innerText.split(':').reduce((a, x) => a * 60 + Number(x), 0) : 0;"
         "const playing = m ? !m.paused && !m.ended : !!q('.playControl.playing, .sc-button-pause, .playButton.playing');"
         "if (window.__sc) { const x = window.__sc; return JSON.stringify({ ad: false, playing: x.playing, ended: x.ended, t: x.t, d: x.d, title: x.title }); }"
         "return JSON.stringify({ ad, playing, ended: m ? m.ended : false, t: m ? m.currentTime : secs(scNow), d: m && isFinite(m.duration) ? m.duration : secs(sc), title: document.title });"
-        "})()";
+        "})()"];
     [self.web evaluateJavaScript:js completionHandler:^(id r, NSError* jsErr) {
         if (jsErr && std::getenv("TOGEDA_LISTEN_DEBUG")) say([NSString stringWithFormat:@"js: %@", jsErr]);
         if (![r isKindOfClass:NSString.class]) return;
@@ -238,17 +271,35 @@ std::vector<Proc> audioProcesses() {
         const bool ad = [j[@"ad"] boolValue], playing = [j[@"playing"] boolValue], ended = [j[@"ended"] boolValue];
         const double t = [j[@"t"] doubleValue], d = [j[@"d"] doubleValue];
         // Another track's title once ours has played: the player went on to the next one; ours is over.
-        if (self->_played && self.title.length && [j[@"title"] length] && ![j[@"title"] isEqualToString:self.title] && double(self->_wav.frames) / self->_wav.rate >= 10) { [self finish:nil]; return; }
+        // (Titles compared as words only: Bandcamp puts "▶︎ " in front while it plays.)
+        NSString* (^words)(NSString*) = ^NSString*(NSString* x) { return [[x componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet] componentsJoinedByString:@""].lowercaseString; };
+        if (self->_played && self.title.length && [j[@"title"] length] && ![words(j[@"title"]) isEqualToString:words(self.title)] && double(self->_wav.frames) / self->_wav.label >= 10) { [self finish:nil]; return; }
         if ([j[@"title"] length] && !self->_played) self.title = j[@"title"];
         if (!ad && d > 0) self->_songLength = d;
-        if (@available(macOS 14.2, *)) if (!self->_tapping) [self tapOurs];
+        if (@available(macOS 14.2, *)) [self guardSilence];
+        // The speed the page really plays at (media time against the clock, over 3 s): a site that caps it or a
+        // player that resets it would leave the capture mislabelled, so it starts again at 2x, then 1x.
+        if (playing && !ad && t > 0 && !self->_speedChecked) {
+            const double wall = NSDate.timeIntervalSinceReferenceDate;
+            if (self->_t0 < 0) self->_t0 = t, self->_w0 = wall;
+            else if (wall - self->_w0 >= 3) {
+                const double seen = (t - self->_t0) / (wall - self->_w0);
+                self->_speedChecked = true;
+                if (std::fabs(seen - self.speed) > 0.12 * self.speed) {
+                    const double next = seen >= 1.8 && self.speed > 2 ? 2 : 1;
+                    say([NSString stringWithFormat:@"togeda-listen: the page plays at %.1fx, not %gx: starting again at %gx", seen, self.speed, next]);
+                    [self setSpeed:next restart:YES];
+                }
+            }
+        }
         // Kept while no ad shows and the page plays (or its sound comes: embed players keep their state to themselves).
         self->_keep = !ad && (playing || self->_tapping || self.stream);
-        const double now = NSDate.timeIntervalSinceReferenceDate, heard = double(self->_wav.frames) / self->_wav.rate;
+        const double now = NSDate.timeIntervalSinceReferenceDate, heard = double(self->_wav.frames) / self->_wav.label;
         if (self->_polls % 20 == 0)
             say([NSString stringWithFormat:@"togeda-listen: %@ %.0f of %.0f s heard%@", ad ? @"an ad is playing (not kept);" : playing ? @"playing," : @"waiting for the player;", heard, self->_songLength, d > 0 && !ad ? [NSString stringWithFormat:@" (page at %.0f s)", t] : @""]);
         // Done: the song ended, it reached its length or --max, or nothing played for --wait seconds.
-        if ((ended && heard > 5) || (self->_songLength > 0 && heard >= self->_songLength - 0.5 && !ad) || heard >= self.maxSeconds) [self finish:nil];
+        // Done at the song's end by the page's own clock (media time), or its length heard, or --max.
+        if ((ended && heard > 5) || (self->_songLength > 0 && !ad && self->_played && (t >= self->_songLength - 0.3 || heard >= self->_songLength - 0.5)) || heard >= self.maxSeconds) [self finish:nil];
         else if (heard < 1 && now - self->_started > self.waitSeconds) [self finish:@"the page didn't play (sign-in, region, or a player this doesn't know)"];
         else if (heard >= 10 && !ad && now - self->_lastSound > 5) [self finish:nil];  // 5 s of silence: the song is over
         else if (self->_played && !playing && !ad && heard >= 10 && ++self->_stopped >= 3) [self finish:nil];  // the player stopped at the song's end
@@ -256,26 +307,43 @@ std::vector<Proc> audioProcesses() {
     }];
 }
 
-// The new WebKit processes (ours) tapped as one stereo mix, muted while tapped, read through a private aggregate device.
-- (void)tapOurs API_AVAILABLE(macos(14.2)) {
+// Waiting for the web view's audio process (playing silence) to show in Core Audio, then the muted tap on it.
+- (void)prime:(NSTimer*)timer API_AVAILABLE(macos(14.2)) {
+    std::vector<AudioObjectID> ours;
+    for (const auto& p : audioProcesses()) if (!_before.count(p.obj) && p.bundle.rfind("com.apple.WebKit", 0) == 0) ours.push_back(p.obj);
+    if (ours.empty()) {
+        if (++_primeTries > 75) [timer invalidate], fail(@"the web view's sound never started (15 s): nothing played");
+        return;
+    }
+    [timer invalidate];
+    [self startTap:ours];
+    [self loadTarget];
+}
+
+// The silent tap (macOS 14.2+): exactly the web view's own audio processes, muted, so none of it reaches any output.
+// Read through a private aggregate device at the device's own rate.
+- (void)startTap:(const std::vector<AudioObjectID>&)ours API_AVAILABLE(macos(14.2)) {
     NSMutableArray<NSNumber*>* ids = [NSMutableArray array];
-    const pid_t me = NSProcessInfo.processInfo.processIdentifier;
-    for (const auto& p : audioProcesses())
-        if (p.pid == me || (!_before.count(p.pid) && p.bundle.rfind("com.apple.WebKit", 0) == 0)) [ids addObject:@(p.obj)];
-    if (!ids.count) return;
+    for (AudioObjectID o : ours) _tapped.insert(o), [ids addObject:@(o)];
     CATapDescription* d = [[CATapDescription alloc] initStereoMixdownOfProcesses:ids];
     d.name = @"Togeda listen";
     d.privateTap = YES;
-    d.muteBehavior = CATapMutedWhenTapped;
+    d.muteBehavior = CATapMuted;
     if (AudioHardwareCreateProcessTap(d, &_tap) != noErr) fail(@"no process tap (allow System Audio Recording for the app you run togeda from)");
+    NSDictionary* agg = @{ @kAudioAggregateDeviceNameKey: @"Togeda listen", @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString, @kAudioAggregateDeviceIsPrivateKey: @YES,
+                           @kAudioAggregateDeviceTapAutoStartKey: @YES, @kAudioAggregateDeviceTapListKey: @[ @{ @kAudioSubTapUIDKey: d.UUID.UUIDString } ] };
+    if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)agg, &_agg) != noErr) fail(@"no aggregate device for the tap");
+    {
+        AudioObjectPropertyAddress na{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        Float64 now = 0;
+        UInt32 n2 = sizeof(now);
+        AudioObjectGetPropertyData(_agg, &na, 0, nullptr, &n2, &now);
+        _wav.rate = now > 0 ? uint32_t(now) : 48000;
+    }
     AudioStreamBasicDescription f{};
     AudioObjectPropertyAddress fa{kAudioTapPropertyFormat, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     UInt32 sz = sizeof(f);
     AudioObjectGetPropertyData(_tap, &fa, 0, nullptr, &sz, &f);
-    _wav.rate = f.mSampleRate > 0 ? uint32_t(f.mSampleRate) : 48000;
-    NSDictionary* agg = @{ @kAudioAggregateDeviceNameKey: @"Togeda listen", @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString, @kAudioAggregateDeviceIsPrivateKey: @YES,
-                           @kAudioAggregateDeviceTapAutoStartKey: @YES, @kAudioAggregateDeviceTapListKey: @[ @{ @kAudioSubTapUIDKey: d.UUID.UUIDString } ] };
-    if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)agg, &_agg) != noErr) fail(@"no aggregate device for the tap");
     const bool interleaved = !(f.mFormatFlags & kAudioFormatFlagIsNonInterleaved);
     const UInt32 ch = std::max<UInt32>(1, f.mChannelsPerFrame);
     __block Listener* me2 = self;
@@ -297,7 +365,31 @@ std::vector<Proc> audioProcesses() {
     });
     if (AudioDeviceStart(_agg, _io) != noErr) fail(@"the tap didn't start");
     _tapping = true;
-    say([NSString stringWithFormat:@"togeda-listen: taking the web view's own sound (%lu WebKit process%@, muted for everyone else), %u Hz", (unsigned long)ids.count, ids.count == 1 ? @"" : @"es", _wav.rate]);
+    // 2x by default: the mix is at 48 kHz, so a song played N times faster keeps 24/N kHz after the relabel; at 2x
+    // that's 12 kHz (every band compare and similar use up to 8 kHz, brightness over 4 kHz), at 3x only 8 kHz.
+    double sp = std::clamp(self.speed > 0 ? self.speed : 2, 1.0, 4.0);
+    if ([self.site isEqualToString:@"soundcloud"]) sp = 1;  // its embed player has no speed
+    [self setSpeed:sp restart:NO];
+    say([NSString stringWithFormat:@"togeda-listen: silent: only this web view's sound (%zu process%@, muted for every output); %u Hz", ours.size(), ours.size() == 1 ? @"" : @"es", _wav.rate]);
+}
+
+// A web view audio process that isn't in the tap (WebKit started another one) could be heard: stop at once.
+- (void)guardSilence API_AVAILABLE(macos(14.2)) {
+    if (!_tapping) return;
+    for (const auto& p : audioProcesses())
+        if (!_before.count(p.obj) && !_tapped.count(p.obj) && p.bundle.rfind("com.apple.WebKit", 0) == 0) {
+            [self.web stopLoading];
+            [self.web loadHTMLString:@"" baseURL:nil];
+            fail(@"the web view started another audio process, outside the silent tap: stopped at once so nothing is heard");
+        }
+}
+
+// The speed the page plays at (no pitch kept), and the header's rate to undo it.
+- (void)setSpeed:(double)sp restart:(BOOL)restart {
+    self.speed = sp;
+    _wav.label = uint32_t(std::lround(double(_wav.rate) / sp));
+    if (restart) _wav.reset(), _t0 = -1, _speedChecked = false;
+    [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.__togedaRate = %g; (() => { const m = [...document.querySelectorAll('video, audio')].find((x) => x.duration > 0); if (m) { %@ m.preservesPitch = false; m.webkitPreservesPitch = false; m.playbackRate = %g; } })()", sp, restart ? @"m.currentTime = 0;" : @"", sp] completionHandler:nil];
 }
 
 - (void)take:(const float*)l right:(const float*)r frames:(size_t)n {
@@ -335,9 +427,10 @@ std::vector<Proc> audioProcesses() {
     [self.web stopLoading];
     _wav.close();
     if (error) fail(error);
-    if (_wav.frames < (long long)_wav.rate * 5) fail(_tapping ? @"no sound came through: allow System Audio Recording for the app you run togeda from (System Settings › Privacy & Security), then try again" : @"under 5 seconds heard");
+    if (_wav.frames < (long long)_wav.label * 5) fail(_tapping ? @"no sound came through: allow System Audio Recording for the app you run togeda from (System Settings › Privacy & Security), then try again" : @"under 5 seconds heard");
     NSString* t = [self.title stringByReplacingOccurrencesOfString:@" - YouTube" withString:@""] ?: self.url.absoluteString;
-    std::printf("{\"title\":\"%s\",\"seconds\":%.1f,\"site\":\"%s\"}\n", esc(t).c_str(), double(_wav.frames) / _wav.rate, self.site.UTF8String);
+    std::printf("{\"title\":\"%s\",\"seconds\":%.1f,\"site\":\"%s\",\"speed\":%g,\"silent\":%s,\"rate\":%u}\n", esc(t).c_str(), double(_wav.frames) / _wav.label, self.site.UTF8String, self.speed,
+                _tapping ? "true" : "false", _wav.rate);
     std::fflush(stdout);
     std::exit(0);
 }
@@ -355,6 +448,7 @@ int main(int argc, char** argv) {
             if (a == "--out") l.out = @(argv[i + 1]);
             else if (a == "--max") l.maxSeconds = std::atof(argv[i + 1]);
             else if (a == "--wait") l.waitSeconds = std::atof(argv[i + 1]);
+            else if (a == "--speed") l.speed = std::atof(argv[i + 1]);
         }
         if (!l.url.scheme || !l.out) fail(@"a link and --out please");
         NSApplication* app = NSApplication.sharedApplication;

@@ -531,18 +531,69 @@ parts of the song) in ~/.togeda/taste/<name>.json (no audio), and `ranges`
 gives each one's median and 10-90%. `taste check` and `compare --taste` say
 where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
-(cached in ~/.togeda/taste/music-1 by path, size, time). Links: `togeda-listen`
-(bridge/src/tools/togeda-listen.mm, Mac) opens the page in a WKWebView in a
-transparent window (a page plays only while visible), presses play (SoundCloud
-through its embed player and Widget API, which play without a sign-in and
-say the track's length and end; YouTube's ads aren't
-kept and Skip is pressed), declines cookie banners, and takes only its own
-sound in real time: a Core Audio process tap on the web view's new WebKit
-processes, muted while tapped (macOS 14.2+; ScreenCaptureKit with every other
-app left out on 13-14.1). The WAV goes to a temp folder, `music` reads it, and
-it's deleted. macOS asks once for System Audio Recording for the app togeda
-runs from; with none, the tap hears silence and it says so. Taps come in about
-20 dB under the page's level (measures are relative, so it doesn't matter).
+(cached in ~/.togeda/taste/music-1 by path, size, time).
+
+Links (Leo 2026-11-28, pick 2: "rendered, not played"; "need measures so wont
+be banned"; web/scripts/headless/links.ts):
+
+- **Rendered** with the person's own yt-dlp when it's on the PATH (Unlicense; they
+  install it, `brew install yt-dlp`; Togeda never bundles, fetches or installs it,
+  and it isn't part of Togeda). `yt-dlp -J --flat-playlist` says what a link holds
+  (a playlist's or album's entries, else the one song) and each song's id, before
+  any audio is asked for; songs measured before are skipped (their `extractor:id`).
+  The new ones of a site go in one yt-dlp run (`-a` a list, `--print
+  after_move:…`: its start-up and cache once, its own sleeps between songs), each
+  the smallest audio-only stream (`worstaudio[ext=m4a]`, then MP3; never video:
+  YouTube's 48 kbps HE-AAC, Bandcamp's 128 kbps MP3) into a private temp folder;
+  each file is read (AAC through the Mac's afconvert, else ffmpeg) by `music` as
+  it lands and deleted, and the folder goes at the end (also on an error or
+  Ctrl+C). Only the measurements stay. Checked on two songs, 48 kbps HE-AAC
+  against the original (FUKAQ-2 MP3, LeonidMx tchn WAV; 1.5 and 1.7 MB against
+  3.9 and 4.5 MB at 128 kbps AAC): tempo and key the same, the energy curve
+  within 0.5 dB (a quiet intro 4 dB), chords nearly bar for bar, swing within
+  2.5 points, bands within 1 dB to 8 kHz; 16 kHz, brightness (+8%) and a dense
+  song's section cuts and drum rows are rough. Not piped (`-o -`): an M4A's index
+  can sit at its end, so it's read from the file, which lives only until it's
+  measured.
+- **Polite**, as yt-dlp's own wiki asks (Extractors, YouTube: guests are limited to
+  "~300 videos/hour", and it advises "a delay of around 5-10 seconds between
+  downloads"; its `-t sleep` preset sleeps 10-20 s): one song at a time,
+  `--sleep-interval 8 --max-sleep-interval 12 --sleep-requests 1 --limit-rate 2M`;
+  each song fetched once ever (its site's `extractor:id` in
+  ~/.togeda/taste/links/links.json; `--refresh` fetches again); 50 songs a day per site
+  (`--limit n`), then it says when it continues; a site that answers HTTP 429 or a
+  bot check is left alone for 24 hours, recorded, and its links are played
+  silently meanwhile. Never cookies, a sign-in, `--impersonate`, proxies, user
+  agents or PO-token providers: the wiki warns an account used with yt-dlp may be
+  banned, and its 429 advice (cookies, proxies) is not followed.
+- YouTube needs a JavaScript runtime for yt-dlp (its EJS page: Deno, recommended
+  and on by default): without `deno` YouTube links are played silently and it says
+  `brew install deno`. A yt-dlp over 60 days old (its version is a date) gets
+  `brew upgrade yt-dlp`.
+- **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
+  Mac) opens the page in a WKWebView in a transparent window (a page plays only
+  while visible), presses play (SoundCloud through its embed player and Widget API,
+  which play without a sign-in and say the track's length and end; YouTube's ads
+  aren't kept and Skip is pressed), declines cookie banners. Silent from the first
+  sample (macOS 14.2+): the web view first plays a silent page (an AudioContext of
+  zeros), so WebKit's audio process for it starts with nothing to hear; that
+  process alone goes into a muted Core Audio process tap that never changes; only
+  then does the link load, and if WebKit starts another audio process it stops at
+  once. Other apps are never in the tap: not muted, not taken. (2026-11-28 Leo
+  heard ticking from a first version that tapped "every new process" and changed
+  its list as other apps made sound.) On 13-14.1 it's ScreenCaptureKit, and it
+  says you will hear it. It plays at 2x with no pitch kept
+  (`preservesPitch` off: a plain resample) and the WAV's header rate is halved, so
+  it reads back as the song; the speed is checked against the page's clock and it
+  starts again at 1x when a site holds it (SoundCloud's embed: always 1x). The mix
+  is at the output's 48 kHz before the tap, so N times faster keeps 24/N kHz: 2x
+  keeps 12 kHz, 3x only 8 kHz (a 96 kHz aggregate adds nothing; 192 kHz gives
+  silence). `--speed 1-4` on `taste add`. Checked on one song, file against the
+  same song played by the web view (FUKAQ-2, 247 s): 1x: tempo 140.6, key G, 143
+  of 144 bars, 12 of 13 section cuts, ten bands within 0.1 dB, onsets within 0.1 a
+  second; 2x (124 s): the same tempo and key, bands within 0.1 dB to 8 kHz (16 kHz
+  lost), brightness 1.02 against 1.15, 6 of 13 cuts; 3x (83 s): over 8 kHz lost.
+  The tap comes in about 17 dB under the file (measures are relative).
 
 Learning from Keep and Revert: the window keeps each Keep, Revert (Comments
 panel, Edit › Revert Last Agent Edit) and Keep Take in the song
