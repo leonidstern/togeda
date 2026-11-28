@@ -1706,7 +1706,8 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     const std::string R = "togeda reply . " + thread;
     const std::string prompt =
         "You were asked from the Togeda app (a DAW) in a comment thread of the project in this folder. "
-        "Work only through the `togeda` command line on the project `.` (`togeda guide` once per session shows how). "
+        "Work only through the `togeda` command line on the project `.`: your system prompt has its guide and every command (`togeda agent-brief`); "
+        "use them before answering, and never say togeda can't do something before trying `togeda help`. "
         "First read the whole thread: `togeda comments . --all` lists every comment with its place (track, bars) and every reply; "
         "this thread is " + thread + ". Its newest words are below, but the earlier ones are part of the ask. "
         "Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). "
@@ -1724,6 +1725,9 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
         "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude; "
         "command -v claude >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1 || exit 126; "
         "a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); "
+        // The guide and every command, from the togeda this run uses, as the agent's system prompt (Leo 2026-11-28,
+        // "claude dont understand tooling from togeda calls": it was told to read the guide and often didn't).
+        "b=$(togeda agent-brief 2>/dev/null); [ -n \"$b\" ] && a+=(--append-system-prompt \"$b\"); "
         "exec claude -p \"$2\" --output-format json --allowedTools 'Bash(togeda:*)' 'Bash(togeda *)' --disallowedTools WebFetch WebSearch "
         "\"${a[@]}\" > \"$4\" 2> \"$5\"";
     const fs::path out = runs / (thread + ".json"), err = runs / (thread + ".err");
