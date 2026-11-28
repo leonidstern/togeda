@@ -163,6 +163,14 @@ try {
     ok(dp && Array.isArray(dp.sections) && dp.groove.length === 3 && typeof dp.lowEnd.duckAfterBeatDb.mix === "number" && dp.arrangement.bars.length === 2, "compare --deep: sections, arrangement, groove, low end");
   }
 
+  // A/B at equal loudness, and an EQ match (Mac, the plug-in host): both against the clicks reference.
+  {
+    const ab = JSON.parse(togeda("ab", P, join(tmp, "deep-clicks.wav")));
+    ok(existsSync(ab.file) && existsSync(ab.file.replace(/\.wav$/, " - A.wav")) && ab.loudness.both === -16, "ab: A, B, A, B at -16 LUFS, and A and B apart");
+    const hostHere = ["build-bridge", "build"].some((d) => existsSync(join(HERE, "..", "..", d, "daw-bridge-headless")));
+    if (process.platform === "darwin" && hostHere) ok(/EQ match to deep-clicks\.wav on Main|already within 2 dB/.test(togeda("match", P, join(tmp, "deep-clicks.wav"))), "match: an AUNBandEQ on Main from the band differences");
+  }
+
   // Find similar (Leo 2026-11-28): in a folder of a tone, a louder tone, a chord and clicks, the tone's closest is the louder tone.
   {
     const dir = join(tmp, "Similar");

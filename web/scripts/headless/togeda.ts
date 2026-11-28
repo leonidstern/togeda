@@ -1200,6 +1200,95 @@ function sectionSpan(o: Open, key: string) {
 }
 
 /** export --m4a (afconvert, the Mac's AAC encoder) or --dawproject (dawproject/write.ts, the audio decoded by togeda-render). */
+/**
+ * EQ match (Leo 2026-11-28, compare 5): the octave bands where the mix differs from the reference by 2 dB or
+ * more (62 Hz to 8 kHz; the sub and air left to taste), each moved half the way, at most 6 dB, on an
+ * AUNBandEQ (its parameters: Bypass 1000+n, Type 2000+n, Frequency 3000+n 10-23,520 Hz, Gain 4000+n -96 to
+ * 24 dB, Bandwidth 5000+n 0.05-5 octaves, all linear 0-1; types 0 bell, 7 low shelf, 8 high shelf).
+ */
+async function eqMatch(o: Open, a: Args): Promise<string> {
+  if (process.platform !== "darwin") throw new Error("match uses Apple's AUNBandEQ: a Mac only for now");
+  const ref = a.pos[0];
+  if (!ref) throw new Error("match <project> <reference.wav>");
+  const c = await compare(o, [ref], { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined });
+  const moves = c.bands.filter((b) => b.difference !== null && Math.abs(b.difference) >= 2 && b.hz >= 60 && b.hz <= 8500)
+    .sort((x, y) => Math.abs(y.difference!) - Math.abs(x.difference!)).slice(0, 6).sort((x, y) => x.hz - y.hz)
+    .map((b) => ({ hz: b.hz, gain: Math.max(-6, Math.min(6, Math.round((-b.difference! / 2) * 10) / 10)) }));
+  if (!moves.length) return `already within 2 dB of ${basename(ref)} in every band from 62 Hz to 8 kHz: no EQ added`;
+  const m = o.model, target = typeof a.flags.track === "string" && a.flags.track.toLowerCase() !== "main" ? track(o, a.flags.track) : m.masterTrack();
+  if (!target) throw new Error("no Main to put it on");
+  const eq = findPlugin("AU:aufx:nbeq:appl"), key = newKey();
+  m.addFx(target.id, { key, plugin: eq.id, name: eq.name, vendor: eq.vendor, format: eq.format }, true);
+  const lin = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  moves.forEach((mv, i) => {
+    const shelf = mv.hz < 70 ? 7 : mv.hz >= 8000 ? 8 : 0;
+    m.setFxParam(target.id, key, String(1000 + i), 0);
+    m.setFxParam(target.id, key, String(2000 + i), shelf / 10);
+    m.setFxParam(target.id, key, String(3000 + i), lin(mv.hz, 10, 23520));
+    m.setFxParam(target.id, key, String(4000 + i), lin(mv.gain, -96, 24));
+    m.setFxParam(target.id, key, String(5000 + i), lin(1, 0.05, 5));
+  });
+  // The bands not used stay off.
+  for (let i = moves.length; i < 16; i++) m.setFxParam(target.id, key, String(1000 + i), 1);
+  const hz = (x: number) => (x >= 1000 ? `${x / 1000} kHz` : `${x} Hz`);
+  return [`EQ match to ${basename(ref)} on ${target.name} (AUNBandEQ):`, ...moves.map((mv) => `  ${mv.gain > 0 ? "+" : ""}${mv.gain} dB ${mv.hz < 70 ? "low shelf" : mv.hz >= 8000 ? "high shelf" : "bell, 1 octave"} at ${hz(mv.hz)}`),
+    `then: togeda compare ${JSON.stringify(o.dir)} ${JSON.stringify(ref)} (or compare --before) to see it closer; Revert takes it out`].join("\n");
+}
+
+/** A WAV (24-bit stereo, 48 kHz) from planar samples. */
+function wav24(path: string, l: Float32Array, r: Float32Array) {
+  const n = l.length, b = Buffer.alloc(44 + n * 6);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 6, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * 6, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write("data", 36); b.writeUInt32LE(n * 6, 40);
+  for (let i = 0; i < n; i++) for (const [c, x] of [[0, l[i]], [1, r[i]]] as const) b.writeIntLE(Math.round(Math.max(-1, Math.min(1, x)) * 8388607), 44 + i * 6 + c * 3, 3);
+  writeFileSync(path, b);
+}
+/**
+ * Level-matched A/B (Leo 2026-11-28, compare 6): the mix's stretch (the bars given, else its loudest
+ * --seconds) and the reference's loudest stretch of the same length, each brought to -16 LUFS, then
+ * A, B, A, B with half a second between, as one WAV, plus A and B apart.
+ */
+async function abClips(o: Open, a: Args): Promise<string> {
+  const ref = a.pos[0] ? resolve(a.pos[0].replace(/^~(?=\/|$)/, homedir())) : "";
+  if (!ref || !existsSync(ref)) throw new Error("ab <project> <reference.wav>");
+  const dir = mkdtempSync(join(tmpdir(), "togeda-ab-")), mix = join(dir, "mix.wav");
+  const ranged = !!(a.flags.from || a.flags.to);
+  await bounce(o, { out: mix, tail: 0, tailGiven: ranged, from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined, stems: false, heard: false, dry: false, app: false });
+  const read = (f: string) => { const out = join(dir, `${basename(f)}.f32`), info = JSON.parse(execFileSync(renderBin(), ["decode", f, out], { encoding: "utf8" })) as { frames: number; channels: number }; const buf = readFileSync(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4); return { l: all.subarray(0, info.frames), r: info.channels > 1 ? all.subarray(info.frames, 2 * info.frames) : all.subarray(0, info.frames) }; };
+  const A0 = read(mix), B0 = read(ref);
+  const secs = a.flags.seconds ? num(a.flags.seconds, "seconds") : 10, n = ranged ? A0.l.length : Math.min(A0.l.length, Math.round(secs * 48000));
+  // The loudest stretch: the window of n frames with the most energy (in 0.1 s steps).
+  const loudest = (x: { l: Float32Array; r: Float32Array }, len: number) => {
+    const step = 4800, e: number[] = [];
+    for (let i = 0; i + step <= x.l.length; i += step) { let s2 = 0; for (let k = i; k < i + step; k++) s2 += x.l[k] * x.l[k] + x.r[k] * x.r[k]; e.push(s2); }
+    const w = Math.max(1, Math.floor(len / step));
+    let best = 0, bestE = -1, run2 = e.slice(0, w).reduce((p, q) => p + q, 0);
+    for (let i = 0; i + w <= e.length; i++) { if (i) run2 += e[i + w - 1] - e[i - 1]; if (run2 > bestE) bestE = run2, best = i; }
+    const at = best * step;
+    return { l: x.l.slice(at, at + len), r: x.r.slice(at, at + len) };
+  };
+  const A = ranged ? { l: A0.l.slice(0, n), r: A0.r.slice(0, n) } : loudest(A0, n), B = loudest(B0, Math.min(n, B0.l.length));
+  // Each to -16 LUFS (its integrated loudness from togeda-render).
+  const lufsOf = (x: { l: Float32Array; r: Float32Array }, name: string) => { const f = join(dir, name); wav24(f, x.l, x.r); return (JSON.parse(execFileSync(renderBin(), ["analyze-wav", f], { encoding: "utf8" })) as { lufs: number }).lufs; };
+  const la = lufsOf(A, "a.wav"), lb = lufsOf(B, "b.wav"), ga = 10 ** ((-16 - la) / 20), gb = 10 ** ((-16 - lb) / 20);
+  const scale = (x: { l: Float32Array; r: Float32Array }, g: number) => ({ l: x.l.map((v) => v * g), r: x.r.map((v) => v * g) });
+  const As = scale(A, ga), Bs = scale(B, gb), gap = new Float32Array(24000);
+  const seq = [As, Bs, As, Bs], total = seq.reduce((t, x) => t + x.l.length + gap.length, 0), L = new Float32Array(total), R = new Float32Array(total);
+  let at = 0;
+  for (const x of seq) { L.set(x.l, at); R.set(x.r, at); at += x.l.length + gap.length; }
+  const outDir = join(o.dir, "Bounced Files");
+  mkdirSync(outDir, { recursive: true });
+  const out = a.flags.out ? resolve(String(a.flags.out)) : join(outDir, `${o.name} - AB with ${basename(ref).replace(/\.[^.]+$/, "")}.wav`);
+  wav24(out, L, R);
+  wav24(out.replace(/\.wav$/, " - A.wav"), As.l, As.r);
+  wav24(out.replace(/\.wav$/, " - B.wav"), Bs.l, Bs.r);
+  rmSync(dir, { recursive: true, force: true });
+  let clip = 0;
+  for (const x of [As.l, As.r, Bs.l, Bs.r]) for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > clip) clip = Math.abs(x[i]);
+  return JSON.stringify({ file: out, order: "A (yours), B (reference), A, B", seconds: Math.round((A.l.length / 48000) * 10) / 10, loudness: { mixWas: la, referenceWas: lb, both: -16 },
+    ...(clip > 1 ? { note: "a quieter part was raised past full scale and clipped: try --seconds or other bars" } : {}) }, null, 2);
+}
+
 /** togeda similar's answer: the reference against every audio file under the folders (your sound places by default). */
 async function similarText(ref: string, a: Args, asJson: boolean): Promise<string> {
   const ins = a.flags.in ? [String(a.flags.in)] : [];
@@ -1773,6 +1862,16 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => compare(o, a.pos, { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
       before: !!a.flags.before, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined, since: a.flags.since ? String(a.flags.since) : undefined,
       with: a.flags.with ? String(a.flags.with) : undefined, deep: !!a.flags.deep }),
+  },
+  match: {
+    usage: "match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>]", write: true,
+    help: "EQ match: an EQ (Apple's AUNBandEQ, on every Mac) on Main or a track, set from the octave-band differences to the reference: half of each gap of 2 dB or more, ±6 dB at most, shelves at the ends; then compare --before tells if it got closer",
+    run: async (o, a) => eqMatch(o, a),
+  },
+  ab: {
+    usage: "ab <project> <reference.wav> [--from <bar> --to <bar>] [--seconds 10] [--out <file>]",
+    help: "a level-matched A/B: your mix (its loudest stretch, or the bars given) then the reference's loudest stretch, both at -16 LUFS, twice, as one WAV in Bounced Files/ (and A and B apart), to judge by ear without louder-sounds-better",
+    run: async (o, a) => abClips(o, a),
   },
   level: {
     usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,

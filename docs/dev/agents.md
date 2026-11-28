@@ -485,3 +485,14 @@ drum's most common bar and swing, the side share under 120 Hz and how far
 the mids dip 20-80 ms after each beat against just before the next
 (sidechain). Differences become summary lines and suggested commands
 (pattern algo with their rows, vary --swing, auto --shape duck).
+
+**match and ab** (Leo 2026-11-28, "more on 5", "and 6"): `togeda match`
+puts Apple's AUNBandEQ (every Mac) on Main or a track from compare's
+octave-band differences: bands from 62 Hz to 8 kHz off by 2 dB or more, at
+most 6, each moved half the way (shelves at the ends; its parameters are
+linear: Frequency 10-23,520 Hz, Gain -96 to 24 dB, Bandwidth 0.05-5
+octaves, Type n/10, Bypass 1000+n). Checked: the 1 kHz gap went from -4.6
+to -0.5 dB. `togeda ab` bounces the mix (with plug-ins), takes its loudest
+--seconds (or the bars given) and the reference's loudest stretch, brings
+both to -16 LUFS and writes A, B, A, B with half a second between, plus A
+and B apart, to Bounced Files.
