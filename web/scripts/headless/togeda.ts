@@ -910,10 +910,26 @@ function arturiaLibrary(product: string): LibEntry[] {
   } finally { rmSync(dirname(tmp), { recursive: true, force: true }); }
 }
 
+/** FabFilter: ~/Documents/FabFilter/Presets/<plug-in>/**.ffp, its own preset files (names and folders). */
+function fabfilterLibrary(product: string): LibEntry[] {
+  const root = join(homedir(), "Documents/FabFilter/Presets", product);
+  if (!existsSync(root)) return [];
+  const out: LibEntry[] = [];
+  const walk = (dir: string, rel: string[]) => {
+    for (const n of readdirSync(dir, { withFileTypes: true })) {
+      if (n.isDirectory()) walk(join(dir, n.name), [...rel, n.name]);
+      else if (n.name.endsWith(".ffp")) out.push({ name: n.name.slice(0, -4), folder: [product, ...rel].join("/"), source: "files" });
+    }
+  };
+  walk(root, []);
+  return out;
+}
+
 /** Readers for plug-ins whose library is readable files, by vendor and name. */
 const LIBRARY_READERS: { match: (vendor: string, name: string) => string | null; read: (product: string) => LibEntry[] }[] = [
   { match: (v, n) => (/spectrasonics/i.test(v) || /omnisphere|keyscape|trilian/i.test(n) ? (/keyscape/i.test(n) ? "Keyscape" : /trilian/i.test(n) ? "Trilian" : "Omnisphere") : null), read: spectrasonicsLibrary },
   { match: (v, n) => (/arturia/i.test(v) || /^(analog lab|pigments|efx |augmented )/i.test(n) ? n : null), read: arturiaLibrary },
+  { match: (v, n) => (/fabfilter/i.test(v) ? n.replace(/\s*\((Mono|Stereo|Mono\/Stereo)\)$/i, "") : null), read: fabfilterLibrary },
 ];
 
 async function library(a: Args, asJson: boolean): Promise<string> {
@@ -922,7 +938,7 @@ async function library(a: Args, asJson: boolean): Promise<string> {
   const all = (): Library[] => readdirSync(LIB_DIR).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as Library);
   if (!op) {
     const libs = all();
-    return asJson ? text(libs.map((l) => ({ plugin: l.plugin, name: l.name, entries: l.entries.length, mappedAt: l.mappedAt })))
+    return asJson ? JSON.stringify(libs.map((l) => ({ plugin: l.plugin, name: l.name, entries: l.entries.length, mappedAt: l.mappedAt })), null, 2)
       : libs.map((l) => `${l.name} (${l.vendor})  ${l.entries.length} sounds  mapped ${l.mappedAt.slice(0, 10)}`).join("\n") || "no libraries mapped yet: togeda library map <plug-in>";
   }
   if (op === "map") {
@@ -951,9 +967,11 @@ async function library(a: Args, asJson: boolean): Promise<string> {
       } finally { await close(); }
     }
     // A host list that is one name over and over ("ProgramChan", "Default") is a placeholder, not presets.
+    // So is a list of numbers ("0" to "127", "Program 12"): empty program slots.
     const counts = new Map<string, number>();
     for (const e of entries) counts.set(e.name, (counts.get(e.name) ?? 0) + 1);
-    for (let i = entries.length - 1; i >= 0; i--) if ((counts.get(entries[i].name) ?? 0) > 3) entries.splice(i, 1);
+    const numbered = entries.length > 8 && entries.filter((e) => /^(program\s*)?\d+$/i.test(e.name.trim())).length > entries.length / 2;
+    for (let i = entries.length - 1; i >= 0; i--) if ((counts.get(entries[i].name) ?? 0) > 3 || (numbered && /^(program\s*)?\d+$/i.test(entries[i].name.trim()))) entries.splice(i, 1);
     for (const r of LIBRARY_READERS) {
       const product = r.match(vendor, name);
       if (!product) continue;
@@ -971,7 +989,7 @@ async function library(a: Args, asJson: boolean): Promise<string> {
     const byFolder = new Map<string, number>();
     for (const e of entries) { const top = e.folder.split("/")[0] || "(presets)"; byFolder.set(top, (byFolder.get(top) ?? 0) + 1); }
     const host = entries.filter((e) => e.source === "host").length;
-    return asJson ? text({ plugin: lib.plugin, name, entries: entries.length, loadableByName: host, folders: Object.fromEntries(byFolder) })
+    return asJson ? JSON.stringify({ plugin: lib.plugin, name, entries: entries.length, loadableByName: host, folders: Object.fromEntries(byFolder) })
       : [`${name}: ${entries.length} sounds mapped (${host} load by name with fx … preset; ${entries.length - host} from its library files, picked in its own browser)`,
         ...[...byFolder].sort((x, y) => y[1] - x[1]).slice(0, 30).map(([f, n]) => `  ${String(n).padStart(5)}  ${f}`)].join("\n");
   }
@@ -985,7 +1003,7 @@ async function library(a: Args, asJson: boolean): Promise<string> {
         if (w.every((x) => hay.includes(x))) hits.push({ ...e, plugin: l.name });
       }
     }
-    if (asJson) return text({ found: hits.length, sounds: hits.slice(0, limit) });
+    if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, limit) });
     return [...hits.slice(0, limit).map((e) => `${e.plugin}: ${e.name}  [${e.folder}]${e.source === "host" ? "  (loads by name)" : ""}${e.description ? `  ${e.description.slice(0, 100)}` : ""}`), `${hits.length} found`].join("\n");
   }
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
