@@ -652,8 +652,7 @@ pub async fn add_member(
             "insert into invites (token_hash, project, email, role, invited_by, expires_at)
              values ($1, $2::uuid, $3, $4::role, $5::uuid, now() + interval '14 days')
              on conflict (project, lower(email)) do update
-               set role = least(excluded.role, invites.role), invited_by = excluded.invited_by,
-                   expires_at = excluded.expires_at",
+               set role = excluded.role, invited_by = excluded.invited_by, expires_at = excluded.expires_at",
         )
         .bind(link_hash(&hex::encode(token)))
         .bind(&project)

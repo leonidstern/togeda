@@ -798,10 +798,12 @@ impl Room {
                 if let Err(e) = self.durable_write(bytes.clone(), Some(id.clone())).await {
                     // The doc holds ops Postgres lacks: drop the room; the jam is tried
                     // again (its `done` goes in with the write, so a write that
-                    // failed left the jam unapplied).
+                    // failed left the jam unapplied; one that did commit stays done).
                     tracing::error!(project = %self.project, "jam write failed: {e}");
                     let _ =
-                        sqlx::query("update jam_imports set state = 'pending' where id = $1::uuid")
+                        sqlx::query(
+                            "update jam_imports set state = 'pending' where id = $1::uuid and state = 'running'",
+                        )
                             .bind(&id)
                             .execute(&self.db)
                             .await;
