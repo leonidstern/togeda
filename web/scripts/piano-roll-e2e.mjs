@@ -636,6 +636,40 @@ if (seen) {
   void dt;
 }
 
+// 22. A selected track in the Clip View (Leo 2026-11-28, "select track as well as clips to follow playhead"): its
+// clip under the playhead, then the next as the playhead reaches it; an audio track's too.
+{
+  const ft = await page.evaluate(({ bar }) => {
+    const m = __arrange.model, t = m.addMidiTrack("Follow");
+    m.addMidiClip({ track: t, tick: 30 * bar, ticks: bar, name: "First", notes: [{ p: 60, t: 0, d: 960, v: 100 }] });
+    m.addMidiClip({ track: t, tick: 31 * bar, ticks: bar, name: "Second", notes: [{ p: 64, t: 0, d: 960, v: 100 }] });
+    __arrange.st.selection = []; __arrange.act.locate(30 * bar + 10); __arrange.act.invalidate();
+    return t;
+  }, { bar });
+  // Its name opens the Track View (as in Live); Clip shows its clips.
+  await page.click(`.th[data-track="${ft}"] .name`);
+  await page.click("#detail-clip");
+  await sleep(300);
+  const shown = () => page.locator("#piano-roll canvas").getAttribute("aria-label").catch(() => null);
+  const sel = await page.evaluate(() => __arrange.st.selection.length);
+  ok("a selected MIDI track's clip under the playhead shows in the Clip View's piano roll", sel === 0 && (await shown())?.includes("of First"), `${await shown()}`);
+  ok("…and says it follows the playhead", await page.getByText("follows the playhead").isVisible());
+  await page.evaluate(() => __arrange.act.play());
+  const moved = await page.waitForFunction(() => document.querySelector("#piano-roll canvas")?.getAttribute("aria-label")?.includes("of Second"), null, { timeout: 5000 }).then(() => true, () => false);
+  await page.evaluate(() => __arrange.act.stop());
+  ok("playing on, the roll moves to the next clip as the playhead reaches it", moved, `${await shown()}`);
+  // An audio track: its clip in the audio clip editor.
+  const audio = await page.evaluate(() => __arrange.model.tracks().find((t) => !t.midi && t.kind === "audio")?.id);
+  const hasAudio = await page.evaluate((id) => __arrange.model.clips().some((c) => c.span.t === id), audio);
+  if (hasAudio) {
+    await page.click(`.th[data-track="${audio}"] .name`);
+    await page.click("#detail-clip");
+    await sleep(300);
+    ok("an audio track's clip shows in the Clip View too", !(await page.locator("#piano-roll").isVisible()) && await page.getByText("follows the playhead").isVisible());
+  }
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "track-follows.png") });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
