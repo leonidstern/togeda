@@ -17,7 +17,7 @@ import { dbToGain, Engine } from "../../src/arrange/engine";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { Warps } from "../../src/arrange/warp";
 import { midiClip, midiTrack, readNotes, setNotes, type NoteIn } from "../../src/arrange/midiOps";
-import { addComment, listComments, replyTo } from "./comments";
+import { addComment, listComments, replyTakes, replyTo } from "./comments";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -361,6 +361,16 @@ export const OPS: Record<string, Op> = {
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
       return `comment ${addComment(o as never, words, anchor, by(a, o))}`;
+    },
+  },
+  takes: {
+    usage: "takes <project> <comment id> <#clip> --a json --b json [--c json …] [--words text]", write: true,
+    help: "answers a comment with A/B/C versions of its bars (notes as in `notes`): heard in place, kept with one tap",
+    run: (o, a) => {
+      const [id, ref] = a.pos;
+      const list: NoteIn[][] = [];
+      for (const k of "abcdef") { if (a.flags[k] === undefined) break; list.push(notesArg(a, k)); }
+      return replyTakes(o as never, id, clip(o, (ref ?? "").replace(/^#/, "")).id, list, by(a, o), a.flags.words ? String(a.flags.words) : undefined);
     },
   },
   reply: {

@@ -764,6 +764,13 @@ To ask an agent for a change, select bars on a track and add a comment
 ("busier here, stay in A minor"). The agent reads it, makes its edit and
 answers in the comment's thread under its own name.
 
+**Pick the best take.** An agent can answer with a few versions of those
+bars instead of one: **A**, **B**, **C** under its reply. Tap one to hear it
+in place, looped over those bars. The clip and the piano roll show it while it
+plays, and nothing is saved. **Original** goes back to what's in the project.
+**Keep B** writes that version into the clip (Cmd+Z takes it back) and says
+so in the thread.
+
 ## Moving around
 
 **Get anywhere in a keystroke.**

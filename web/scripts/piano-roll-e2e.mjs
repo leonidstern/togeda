@@ -215,6 +215,44 @@ await page.mouse.up();
 await sleep(400);
 ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDragging && (await page.evaluate(() => window.__free)), `${heldWhileDragging} ${await page.evaluate(() => [window.__free, document.activeElement?.tagName])}`);
 
+// 13. A/B/C takes on an agent's reply: tapping B plays it in place (the clip shows its notes, nothing saved); Keep writes it.
+const tk = await page.evaluate(({ id, bar }) => {
+  const m = __arrange.model, c = m.clipById(id), col = __arrange.collab(), doc = col.commentsDoc();
+  const o = c.span.o / m.midiFramesPerTick(), cid = "t" + Date.now();
+  const LoroMap = doc.getMap("comments").constructor;
+  const th = doc.getMap("comments").setContainer(cid, new LoroMap());
+  th.set("author", "agent:Leo"); th.set("at", Date.now()); th.set("body", "Busier here"); th.set("mentions", []);
+  th.set("anchor", { k: "time", s: c.span.s, e: c.span.s + bar, track: c.span.t }); th.set("resolved", null); th.set("editedAt", null); th.set("deleted", null);
+  const reps = th.setContainer("replies", new LoroMap());
+  const take = (p) => [[p, o, 240, 100], [p + 7, o + 480, 240, 100], [p + 12, o + 960, 240, 100]];
+  reps.set("r" + Date.now(), { author: "agent:Claude", at: Date.now(), body: "2 takes", mentions: [], deleted: null,
+    takes: { clip: id, s: o, e: o + bar, list: [{ label: "A", notes: take(45) }, { label: "B", notes: take(50) }] } });
+  doc.commit();
+  if (col.panel !== "comments") col.togglePanel("comments");
+  col.openThread = cid;
+  __arrange.act.invalidate();
+  return cid;
+}, { id: clip, bar });
+await sleep(500);
+const takeB = page.locator('[data-take="B"]').first();
+const seen = await takeB.isVisible().catch(() => false);
+ok("the agent's reply shows its takes A and B", seen);
+if (seen) {
+  const saved = (await notes()).length;
+  await takeB.click();
+  await sleep(400);
+  const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.clipId === id)?.notes?.map((n) => n.p) ?? [], clip);
+  ok("tapping B plays it in place: the clip shows B's notes", drawn.includes(50) && drawn.includes(57) && drawn.includes(62), JSON.stringify(drawn));
+  ok("…and nothing is saved yet", (await notes()).length === saved);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "takes.png") });
+  await page.locator("[data-take-keep]").click();
+  await sleep(500);
+  const kept = await notes();
+  ok("Keep B writes B's notes into those bars", [50, 57, 62].every((p) => kept.some((n) => n.p === p)) && !kept.some((n) => n.t < bar && ![50, 57, 62].includes(n.p)), JSON.stringify(kept.map((n) => [n.p, n.t])));
+  const said = await page.evaluate((cid) => __arrange.collab().threads().find((t) => t.id === cid)?.replies.some((r) => r.body === "Kept B."), tk);
+  ok("…and says so in the thread", !!said);
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

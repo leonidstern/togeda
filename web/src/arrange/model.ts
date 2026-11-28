@@ -310,6 +310,23 @@ export type Clip = {
 };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
 export type Note = { id: string; p: number; t: number; d: number; v: number };
+/**
+ * A/B/C versions of some bars (Leo 2026-11-28, piano roll stage 3): an agent
+ * answers a comment with takes of a MIDI clip's source ticks [s, e); each
+ * take's notes are [pitch, tick, length, velocity] in the clip's source ticks.
+ * They ride on the agent's reply in the comments, so nothing in the song
+ * changes until someone keeps one.
+ */
+export type Takes = { clip: string; s: number; e: number; list: { label: string; notes: [number, number, number, number][] }[] };
+/** A clip's notes with a take tried in place (heard and drawn, not saved): its notes replace those starting in [s, e). */
+export function withTake<T extends Pick<Clip, "id" | "notes">>(c: T, take: { clip: string; s: number; e: number; notes: Note[] } | null | undefined): T {
+  if (!take || take.clip !== c.id || !c.notes) return c;
+  return { ...c, notes: [...c.notes.filter((n) => n.t < take.s || n.t >= take.e), ...take.notes] };
+}
+export const takeNotes = (t: Takes, i: number): Note[] => (t.list[i]?.notes ?? []).flatMap(([p, tk, d, v], k) => {
+  const n = readNote(`take${i}-${k}`, [p, tk, d, v]);
+  return n ? [n] : [];
+});
 /** A MIDI clip's source runs at this tempo: its frames and ticks are one fixed ratio apart. */
 export const MIDI_BPM = 120;
 export const NOTES_PER_CLIP_MAX = 20_000;
@@ -2587,6 +2604,12 @@ export class Model {
     }
     if (commit) this.doc.commit();
     return ids;
+  }
+  /** Keeps take `i` of `t`: the clip's notes that start in [s, e) give way to the take's (no commit). */
+  keepTake(t: Takes, i: number): string[] | null {
+    const c = this.clipById(t.clip);
+    if (!c?.notes || !t.list[i]) return null;
+    return this.editNotes(c.id, { remove: c.notes.filter((n) => n.t >= t.s && n.t < t.e).map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
   }
   /** A MIDI clip's loop (source ticks), or null for none. */
   setMidiLoop(clipId: string, loop: [number, number] | null, commit = true) {

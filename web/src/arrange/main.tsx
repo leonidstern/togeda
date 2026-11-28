@@ -40,6 +40,7 @@ import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { revertAgentEdits } from "./ui/AgentBar";
+import { withTake } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
@@ -263,6 +264,7 @@ const freshState = (): LocalState => ({
   heights: new Map<string, number>(),
   detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
+  tryTake: null,
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -1354,7 +1356,7 @@ let peopleSel = "";
  * waveform as loaded, the tempo map, Waveform Zoom, whether I can edit and
  * whether a launch overrides the track. All the same: the drawing is kept.
  */
-type DrawMemo = { c: Clip; t: Track; row: number; a: unknown; pcm: unknown; wv: unknown; map: unknown; zoom: number; edit: boolean; over: boolean; ld: string; dc: DrawClip };
+type DrawMemo = { tt?: LocalState["tryTake"]; c: Clip; t: Track; row: number; a: unknown; pcm: unknown; wv: unknown; map: unknown; zoom: number; edit: boolean; over: boolean; ld: string; dc: DrawClip };
 let drawMemo = new Map<string, DrawMemo>();
 /** The scene, read with the song held as it is (the tempo map read once, not once per clip). */
 function buildScene(): Scene { return model.reading(sceneNow); }
@@ -1478,7 +1480,7 @@ function sceneNow(): Scene {
     const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id && !a?.disk;
     const handles = editing && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id);
     if (keepIt && old && old.c === c && old.t === t && old.row === row && old.a === a && old.pcm === a?.channels && old.wv === wv
-      && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey) {
+      && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey && old.tt === st.tryTake) {
       const dc = old.dc;
       dc.ring = ring(c.id); dc.sel = mine.has(c.id); dc.tag = tag(c.id);
       if (dc.fade) { dc.fade.handles = handles; dc.fade.xin = xin.has(c.id); dc.fade.xout = xout.has(c.id); }
@@ -1494,11 +1496,11 @@ function sceneNow(): Scene {
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
       pending: missing(c.blob), loading: ld, quick, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && (!!c.blob || !!c.notes),
-      notes: c.notes ? midiDraw(c, span) : undefined,
+      notes: c.notes ? midiDraw(withTake(c, st.tryTake), span) : undefined,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     };
-    if (keepIt) memoNext.set(c.id, { c, t, row, a, pcm: a?.channels, wv, map, zoom: waveZoom, edit: editing, over, ld: ldKey, dc });
+    if (keepIt) memoNext.set(c.id, { c, t, row, a, pcm: a?.channels, wv, map, zoom: waveZoom, edit: editing, over, ld: ldKey, tt: st.tryTake, dc });
     out.push(dc);
   }
   drawMemo = memoNext;
@@ -2218,7 +2220,7 @@ function play() {
     void wait.then(() => { if (cueing === me) { cueing = null; go(); } });
   }
   // Play in a project with no audio yet says why it's quiet (I6).
-  if (!model.clips().some((c) => c.blob) && !sessionData.clips().length) toast("Nothing to play yet: drag audio files onto a track, use Import…, or Load Demo Song.");
+  if (!model.clips().some((c) => c.blob || c.notes?.length) && !sessionData.clips().length) toast("Nothing to play yet: drag audio files onto a track, use Import…, or Load Demo Song.");
 }
 // Scrolling away while playing stops Follow (as in Live): said once, so it isn't a mystery (I6).
 let followTold = false;
@@ -2247,7 +2249,7 @@ function frameLaunches(playing: boolean) {
 }
 /** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
 function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
-  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, tryTake: st.tryTake };
 }
 function stop() {
   ownTransport();

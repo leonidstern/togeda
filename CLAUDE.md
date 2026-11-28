@@ -243,6 +243,12 @@ follow, add one line here in the same PR.
   agent bar (ui/AgentBar.tsx) and Edit › Revert Last Agent Edit revert it
   from `doc.diff(deps → change)`, keeping values changed since, as one Undo
   step; the headless thread owns backups and versions on the file side.
+  Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
+  (`editPlaces`), agents read and answer comments (`togeda comments`,
+  `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
+  or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
+  (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
+  through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.

@@ -50,7 +50,7 @@ function keptInfo(project: string): { name: string; role: z.output<typeof projec
   } catch { return null; }
 }
 import type { Row, View } from "./canvas";
-import { Model } from "./model";
+import { Model, type Takes } from "./model";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
 import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
@@ -60,7 +60,9 @@ import { leaveVoice } from "./ui/VoiceNote";
 export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
 /** Who wrote a clean copy's comment, when it wasn't the sharer (cleanCopy.ts). */
 export type Orig = { id: string; name: string | null };
-export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; orig?: Orig; deleted: unknown };
+export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; orig?: Orig; deleted: unknown;
+  /** An agent's A/B/C versions of some bars (model.ts Takes, ui/Takes.tsx). */
+  takes?: Takes };
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
   editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null; orig?: Orig;

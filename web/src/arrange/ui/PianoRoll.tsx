@@ -24,7 +24,7 @@ import { useEffect, useRef, useState } from "react";
 import { dark } from "../canvas";
 import { C } from "../../palette";
 import { dragEnded, dragStarted } from "../drags";
-import { PPQ, notesIn, type Clip, type Note } from "../model";
+import { PPQ, notesIn, withTake, type Clip, type Note } from "../model";
 import { info } from "../info";
 import { isMac } from "../keys";
 import { rulerMarks } from "../rulerMarks";
@@ -86,7 +86,9 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
   /** Timeline tick of a source tick, and back. */
   const shift = clip.span.s - o;
   const s = clip.span.s, e = s + len;
-  const base = clip.notes ?? [];
+  // A take tried in place (ui/Takes.tsx) shows here as it plays; the roll can't edit it until it's kept.
+  const trying = app.st.tryTake?.clip === clip.id;
+  const base = withTake(clip, app.st.tryTake).notes ?? [];
   const notes: Note[] = draft.notes
     ? [...base.filter((n) => !draft.notes!.has(n.id)), ...draft.notes.values()]
     : base;
@@ -138,7 +140,7 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
   };
 
   // ---------- Writing ----------
-  const editable = canEdit();
+  const editable = canEdit() && !trying;
   const write = (name: string, put: Note[], remove: string[] = []) => {
     if (!editable) return [] as string[];
     let ids: string[] = [];

@@ -66,6 +66,10 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+`togeda takes <project> <comment id> '#<clip>' --a '<notes>' --b '<notes>'
+[--c …] [--words …]` answers with A/B/C versions of the comment's bars on that
+MIDI clip (notes as in `notes`, beats from the clip's start); they ride on
+the reply (`takes`) and change nothing until the person keeps one.
 The window shows an agent's edits in the agent bar with Revert, tints the
 bars it changed, and holds a pickup while the person drags or types.
 
