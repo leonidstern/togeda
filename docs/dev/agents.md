@@ -38,6 +38,18 @@ curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "
 curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+**Plug-ins and automation** (Leo 2026-11-28, "4-5"): `togeda plugins
+[<search>]` lists what's on this Mac as the app does (Audio Units from the
+system through `togeda-render au`; VST3 and CLAP from the app's scan,
+`vst3-cache.json`/`clap-cache.json` in its data folder). `togeda fx <project>
+<track|main> add <name or id>` (AU first, "Pro-Q 3 VST3" for another
+format), `remove`, `bypass <n> on|off`, `move <n> <to>`, `param <n> <id>
+<0-1>`, `show <n>` (names and values once the app has loaded it). `togeda auto
+<project> <track|main> vol|pan 5=-6 9=0` puts points (dB for vol, -1..1 for
+pan), `--clear [--from --to]` takes them out. Checked: a bounce with
+volume and pan automation matches the app's Export (6 of 768,000 samples a
+24-bit step apart).
+
 `pnpm togeda help` lists every command: info, json, history, import, track,
 return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,
 bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or

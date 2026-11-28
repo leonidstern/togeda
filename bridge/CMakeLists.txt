@@ -207,6 +207,7 @@ target_link_libraries(togeda-render PRIVATE daw_core daw_media)
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
   target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)
+  target_link_libraries(togeda-render PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
 elseif(NOT WIN32)
   target_link_options(togeda-render PRIVATE -Wl,--gc-sections -s)
   target_compile_options(togeda-render PRIVATE -ffunction-sections -fdata-sections)

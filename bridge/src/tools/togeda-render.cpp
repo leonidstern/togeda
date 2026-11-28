@@ -7,6 +7,7 @@
 //   togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav | -> [--from <frame>]
 //                 [--stem <track>=<out.wav>]... [--heard]
 //   togeda-render probe <file>
+//   togeda-render au
 //
 // sources.tsv: one line per engine source, "<id>\t<sha256>\t<file>". The
 // snapshot is what the page sends the engine (ESN1). Files are decoded on
@@ -18,6 +19,9 @@
 // or As Heard with --heard), one file each; the files are decoded once for
 // all of them. "-" for the mix: stems only. One JSON line per file, the mix
 // first. TOGEDA_RENDER_TIMES=1 prints where the time went (stderr).
+//
+// au: the Audio Units effects installed (Mac), one JSON line each, as the
+// app lists them: {"id":"AU:aufx:dely:appl","name","vendor","category"}.
 //
 // probe: an audio file's format from its header (no decode), for import:
 // {"rate","channels","frames"}, or {"error"} with exit code 2.
@@ -33,6 +37,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef __APPLE__
+#include <AudioToolbox/AudioToolbox.h>
+#endif
 
 #include "daw/export.h"
 #include "daw/media.h"
@@ -105,6 +113,35 @@ bool decode(const fs::path& path, Decoded& d) {
     return true;
 }
 
+std::string esc(const std::string& s);
+int listAu() {
+#ifdef __APPLE__
+    const auto cc = [](OSType t) { std::string s(4, ' '); for (int i = 0; i < 4; ++i) s[size_t(i)] = char((t >> (24 - 8 * i)) & 0xff); return s; };
+    for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect}) {
+        AudioComponentDescription want = {};
+        want.componentType = type;
+        for (AudioComponent c = AudioComponentFindNext(nullptr, &want); c; c = AudioComponentFindNext(c, &want)) {
+            AudioComponentDescription d = {};
+            if (AudioComponentGetDescription(c, &d) != noErr) continue;
+            CFStringRef cfName = nullptr;
+            std::string full;
+            if (AudioComponentCopyName(c, &cfName) == noErr && cfName) {
+                char buf[512];
+                if (CFStringGetCString(cfName, buf, sizeof buf, kCFStringEncodingUTF8)) full = buf;
+                CFRelease(cfName);
+            }
+            // "Vendor: Name", as Apple writes it.
+            const auto colon = full.find(": ");
+            const std::string vendor = colon == std::string::npos ? "" : full.substr(0, colon), name = colon == std::string::npos ? full : full.substr(colon + 2);
+            std::printf("{\"id\":\"AU:%s:%s:%s\",\"format\":\"AU\",\"name\":\"%s\",\"vendor\":\"%s\",\"category\":\"%s\"}\n", esc(cc(d.componentType)).c_str(),
+                        esc(cc(d.componentSubType)).c_str(), esc(cc(d.componentManufacturer)).c_str(), esc(name).c_str(), esc(vendor).c_str(),
+                        type == kAudioUnitType_Effect ? "Effect" : "Music Effect");
+        }
+    }
+#endif
+    return 0;
+}
+
 int probe(const char* path) {
     std::FILE* f = std::fopen(path, "rb");
     if (!f) return std::printf("{\"error\":\"can't open\"}\n"), 2;
@@ -154,6 +191,7 @@ std::string esc(const std::string& s) {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "probe") return probe(argv[2]);
+    if (argc == 2 && std::string(argv[1]) == "au") return listAu();
     if (argc < 5) {
         std::fprintf(stderr, "usage: togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav|-> [--from <frame>] [--stem <track>=<out.wav>]... [--heard]\n       togeda-render probe <file>\n");
         return 1;

@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { Model, type Track } from "../../src/arrange/model";
@@ -24,7 +24,7 @@ const ROOT = resolve(dirname(process.argv[1]), "../../..");
 
 // ---------- Projects on disk ----------
 
-type Open = { file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
+type Open = { readOnly?: boolean; file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
 
 /** The .togeda of a project: the file itself, or the one in a project folder. */
 function songFileOf(path: string): string {
@@ -238,6 +238,54 @@ function bounce(o: Open, b: BounceOpts) {
   return named.length === 1 ? { ...named[0], ...(notes.length ? { notes } : {}) } : { files: named, ...(notes.length ? { notes } : {}) };
 }
 
+// ---------- Plug-ins ----------
+
+/** A slot key, as the page makes ids (16 url-safe characters). */
+const newKey = () => randomUUID().replace(/-/g, "").slice(0, 16);
+
+type PluginInfo = { id: string; format: string; name: string; vendor: string; category?: string };
+
+/**
+ * The plug-ins on this Mac, as the Togeda app lists them: Audio Units from
+ * the system (togeda-render au), VST3 and CLAP from the app's own scan
+ * (vst3-cache.json, clap-cache.json in its data folder; TOGEDA_APP_DATA).
+ */
+function installedPlugins(): PluginInfo[] {
+  const out: PluginInfo[] = [];
+  try {
+    for (const line of execFileSync(renderBin(), ["au"], { encoding: "utf8" }).split("\n")) if (line.trim()) out.push(JSON.parse(line));
+  } catch { /* not a Mac, or no tool */ }
+  const data = process.env.TOGEDA_APP_DATA ?? join(homedir(), "Library", "Application Support", "DAW Bridge");
+  const read = (f: string) => { try { return JSON.parse(readFileSync(join(data, f), "utf8")); } catch { return null; } };
+  for (const b of Object.values((read("vst3-cache.json")?.bundles ?? {}) as Record<string, { classes?: { uid: string; name: string; vendor: string; sub?: string }[] }>))
+    for (const c of b.classes ?? []) out.push({ id: `VST3:${c.uid}`, format: "VST3", name: c.name, vendor: c.vendor, category: c.sub });
+  for (const f of Object.values((read("clap-cache.json")?.files ?? {}) as Record<string, { plugins?: { id: string; name: string; vendor: string; features?: string }[] }>))
+    for (const c of f.plugins ?? []) out.push({ id: `CLAP:${c.id}`, format: "CLAP", name: c.name, vendor: c.vendor, category: c.features });
+  return out;
+}
+
+/** A plug-in by id, or by name ("Pro-Q 3", "FabFilter Pro-Q 3", "Pro-Q 3 VST3"): AU first, as the app's picker. */
+function findPlugin(q: string): PluginInfo {
+  const all = installedPlugins();
+  const exact = all.find((p) => p.id === q);
+  if (exact) return exact;
+  const want = q.toLowerCase(), fmt = all.find((p) => want.endsWith(` ${p.format.toLowerCase()}`))?.format;
+  const base = fmt ? want.slice(0, -(fmt.length + 1)) : want;
+  const hit = (p: PluginInfo) => p.name.toLowerCase() === base || `${p.vendor} ${p.name}`.toLowerCase() === base;
+  const order = ["AU", "VST3", "CLAP"];
+  const found = all.filter((p) => hit(p) && (!fmt || p.format === fmt)).sort((a, b) => order.indexOf(a.format) - order.indexOf(b.format))[0];
+  if (found) return found;
+  const near = all.filter((p) => `${p.vendor} ${p.name}`.toLowerCase().includes(base)).slice(0, 8).map((p) => `${p.name} (${p.vendor}, ${p.format})`);
+  throw new Error(`no plug-in "${q}"${near.length ? `; close: ${near.join(", ")}` : ": togeda plugins lists them"}`);
+}
+
+/** A slot on a track by its number in the chain (1 = first) or its key. */
+function slot(o: Open, t: Track, ref: string) {
+  const s = /^\d+$/.test(ref) ? t.fx[Number(ref) - 1] : t.fx.find((f) => f.key === ref || f.name.toLowerCase() === ref.toLowerCase());
+  if (!s) throw new Error(`no plug-in ${ref} on ${t.name}; it has: ${t.fx.map((f, i) => `${i + 1} ${f.name}`).join(", ") || "none"}`);
+  return s;
+}
+
 // ---------- Reading ----------
 
 const bar = (o: Open, t: number) => o.model.barsText(t);
@@ -411,6 +459,67 @@ export const OPS: Record<string, Op> = {
       track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard,
     }),
   },
+  fx: {
+    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n>]",
+    write: true,
+    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters",
+    run: (o, a) => {
+      const [tname, action, ...args] = a.pos;
+      const m = o.model;
+      const t = (tname ?? "").toLowerCase() === "main" ? m.masterTrack() : track(o, tname ?? "");
+      if (!t) throw new Error("no track");
+      const list = () => m.track(t.id)?.fx ?? m.masterTrack()?.fx ?? [];
+      const lines = () => list().map((f, i) => `${i + 1} ${f.name}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`).join("\n") || `${t.name} has no plug-ins`;
+      if (!action) { o.readOnly = true; return lines(); }
+      if (action === "add") {
+        const p = findPlugin(args.join(" "));
+        const key = newKey();
+        m.addFx(t.id, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format }, a.flags.at === undefined);
+        if (a.flags.at !== undefined) { m.placeFx(t.id, key, Math.max(0, num(a.flags.at, "at") - 1)); m.doc.commit(); }
+        return lines();
+      }
+      const s = slot(o, m.track(t.id) ?? t, args[0] ?? "");
+      if (action === "remove") m.removeFx(t.id, s.key);
+      else if (action === "bypass") m.setFxBypass(t.id, s.key, args[1] !== "off");
+      else if (action === "move") { m.placeFx(t.id, s.key, Math.max(0, num(args[1], "to") - 1)); m.doc.commit(); }
+      else if (action === "param") {
+        const want = args[1] ?? "", v = Math.max(0, Math.min(1, num(args[2], "value (0-1)")));
+        const info = s.info?.find((p) => p.id === want || p.name.toLowerCase() === want.toLowerCase());
+        m.setFxParam(t.id, s.key, info?.id ?? want, v);
+      } else if (action === "show") {
+        o.readOnly = true;
+        const p = s.params, info = s.info ?? [];
+        return [`${s.name} (${s.vendor} ${s.format})${s.bypass ? " bypassed" : ""}`, ...(info.length
+          ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? "?"}${x.unit ? ` ${x.unit}` : ""}`)
+          : ["  parameters show once the Togeda app has loaded it; set by id meanwhile"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
+      } else throw new Error(`no fx action "${action}"`);
+      return lines();
+    },
+  },
+  auto: {
+    usage: "auto <project> <track|main> vol|pan [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
+    write: true,
+    help: "volume (dB) or pan (-1..1) automation: list, put points (5=-6 9.3=0), clear all or a range",
+    run: (o, a) => {
+      const [tname, target, ...pts] = a.pos;
+      const m = o.model;
+      if (target !== "vol" && target !== "pan") throw new Error("auto: vol or pan");
+      const node = (tname ?? "").toLowerCase() === "main" ? m.masterId() : track(o, tname ?? "").id;
+      if (!node) throw new Error("no track");
+      const lane = () => m.autoLane(node, target);
+      const show = () => (lane()?.pts ?? []).map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 100) / 100}`).join(" ") || "no points";
+      if (!pts.length && !a.flags.clear) { o.readOnly = true; return show(); }
+      const from = a.flags.from ? tick(o, String(a.flags.from)) : -Infinity, to = a.flags.to ? tick(o, String(a.flags.to)) : Infinity;
+      const remove = a.flags.clear ? (lane()?.pts ?? []).filter((p) => p.tick >= from && p.tick <= to).map((p) => p.id) : [];
+      const put = pts.map((x) => {
+        const [at, v] = x.split("=");
+        if (v === undefined) throw new Error(`"${x}": a point is <bar>=<value>, like 5=-6`);
+        return { tick: tick(o, at), v: num(v, "value") };
+      });
+      if (!m.editAuto(node, target, { remove, put })) throw new Error("the track is protected, or too many points");
+      return show();
+    },
+  },
   tempo: { usage: "tempo <project> <bpm>", write: true, help: "the project's tempo", run: (o, a) => { o.model.setTempo(num(a.pos[0], "bpm")); return `${o.model.bpm()} BPM`; } },
   section: {
     usage: "section <project> <bar> <name>", write: true, help: "a section (marker) at a bar",
@@ -489,9 +598,15 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
+      "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits."].join("\n");
+  }
+  if (cmd === "plugins") {
+    const q = rest.filter((x) => !x.startsWith("--")).join(" ").toLowerCase();
+    const list = installedPlugins().filter((p) => !q || `${p.vendor} ${p.name} ${p.format} ${p.category ?? ""}`.toLowerCase().includes(q));
+    return list.map((p) => `${p.name}  ${p.vendor}  ${p.format}${p.category ? `  ${p.category}` : ""}  ${p.id}`).join("\n") || "none";
   }
   if (cmd === "new") {
     const a = parse(rest);
@@ -541,12 +656,13 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (!path) throw new Error(`usage: togeda ${op.usage}`);
   const o = await openKept(path);
   o.agent = agent;
+  o.readOnly = false;
   o.what = [cmd, ...rest.filter((x) => x !== path)].join(" ");
   const off = op.write ? nameCommits(o, agent, o.what) : () => {};
   const before = o.doc.oplogVersion();
   let r: unknown;
   try { r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
-  if (op.write) {
+  if (op.write && !o.readOnly) {
     if (o.doc.oplogVersion().compare(before) === 0) throw new Error("nothing changed (a protected track, or the same value)");
     await saveKept(o);
   }
