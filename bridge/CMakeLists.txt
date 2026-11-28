@@ -255,6 +255,12 @@ set(MAC_FRAMEWORKS "-framework Foundation" "-framework AudioToolbox" "-framework
 
 add_executable(daw-bridge-headless src/headless/main.cpp)
 target_link_libraries(daw-bridge-headless PRIVATE daw_bridge_core)
+# Small, as togeda-render (Leo 2026-11-28, "strip host too"): unused code left out, symbols stripped.
+if(APPLE)
+  target_link_options(daw-bridge-headless PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)
+elseif(NOT WIN32)
+  target_link_options(daw-bridge-headless PRIVATE -Wl,--gc-sections -s)
+endif()
 if(APPLE)
   target_sources(daw-bridge-headless PRIVATE src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
   target_compile_definitions(daw-bridge-headless PRIVATE DAW_BRIDGE_AU=1)

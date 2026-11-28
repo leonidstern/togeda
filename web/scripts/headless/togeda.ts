@@ -6,7 +6,7 @@
 //
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -192,29 +192,43 @@ function renderBin(): string {
  * ~/.togeda/cache/analysis: a reference read twice costs nothing. Files in temp folders and bounces aren't kept.
  */
 const READS = new Set(["music", "features", "analyze-wav", "beats", "probe"]);
+/** Where a read's answer is kept, or null when it isn't kept. */
+function keptRead(args: string[], bin: string): string | null {
+  const file = args[1];
+  if (!READS.has(args[0]) || !file || resolve(file).startsWith(resolve(tmpdir())) || /\/(Bounced Files|\.render)\//.test(resolve(file))) return null;
+  try {
+    const st = statSync(file), bs = statSync(bin);
+    return join(KEEP, "cache", "analysis", `${createHash("sha1").update(JSON.stringify([args, resolve(file), st.size, st.mtimeMs, bs.size, bs.mtimeMs])).digest("hex")}.json`);
+  } catch { return null; }
+}
+function keepRead(keep: string | null, out: string) {
+  if (!keep) return;
+  try {
+    mkdirSync(dirname(keep), { recursive: true });
+    writeFileSync(keep, out);
+    // Now and then, only the newest 2,000 answers stay.
+    if (Math.random() < 0.02) {
+      const d = dirname(keep), all = readdirSync(d).map((f) => ({ f, t: statSync(join(d, f)).mtimeMs })).sort((x, y) => y.t - x.t);
+      for (const x of all.slice(2000)) rmSync(join(d, x.f), { force: true });
+    }
+  } catch { /* a full disk: just not kept */ }
+}
 function renderJson<T = any>(args: string[], maxBuffer?: number): T {
-  const bin = renderBin(), file = args[1];
-  const keep = READS.has(args[0]) && file && !resolve(file).startsWith(resolve(tmpdir())) && !/\/(Bounced Files|\.render)\//.test(resolve(file)) ? (() => {
-    try {
-      const st = statSync(file), bs = statSync(bin);
-      return join(KEEP, "cache", "analysis", `${createHash("sha1").update(JSON.stringify([args, resolve(file), st.size, st.mtimeMs, bs.size, bs.mtimeMs])).digest("hex")}.json`);
-    } catch { return null; }
-  })() : null;
+  const bin = renderBin(), keep = keptRead(args, bin);
   if (keep) { try { return JSON.parse(readFileSync(keep, "utf8")); } catch { /* not kept yet */ } }
   const out = execFileSync(bin, args, { encoding: "utf8", ...(maxBuffer ? { maxBuffer } : {}) });
   const j = JSON.parse(out);
-  if (keep) {
-    try {
-      mkdirSync(dirname(keep), { recursive: true });
-      writeFileSync(keep, out);
-      // Now and then, only the newest 2,000 answers stay.
-      if (Math.random() < 0.02) {
-        const d = dirname(keep), all = readdirSync(d).map((f) => ({ f, t: statSync(join(d, f)).mtimeMs })).sort((x, y) => y.t - x.t);
-        for (const x of all.slice(2000)) rmSync(join(d, x.f), { force: true });
-      }
-    } catch { /* a full disk: just not kept */ }
-  }
+  keepRead(keep, out);
   return j;
+}
+/** renderJson without waiting: several reads run side by side (compare --deep, Fable's audit). */
+function renderJsonAsync<T = any>(args: string[], maxBuffer?: number): Promise<T> {
+  const bin = renderBin(), keep = keptRead(args, bin);
+  if (keep) { try { return Promise.resolve(JSON.parse(readFileSync(keep, "utf8"))); } catch { /* not kept yet */ } }
+  return new Promise((ok, no) => execFile(bin, args, { encoding: "utf8", maxBuffer: maxBuffer ?? 16 << 20 }, (err, out) => {
+    if (err) return no(err);
+    try { const j = JSON.parse(out); keepRead(keep, out); ok(j); } catch (e) { no(e); }
+  }));
 }
 /** A file's samples through togeda-render decode (planar float32 in `out`), a view per channel. */
 function decodeF32(file: string, out: string): { frames: number; channels: Float32Array[] } {
@@ -380,7 +394,23 @@ function bounceInApp(o: Open, b: BounceOpts) {
 }
 
 /** The snapshot and its sources' table for togeda-render, in Bounced Files/.render; that folder. */
+/**
+ * Where togeda-render keeps each file's decoded samples and warp renders between runs (Fable's audit: a printed
+ * bounce decoded every file three or four times). Out of the project's folder (no synced copies of it), the newest
+ * 4 GB, checked now and then.
+ */
+const DECODED = join(KEEP, "cache", "decoded");
+process.env.TOGEDA_DECODED_DIR ??= DECODED;
+function pruneDecoded() {
+  if (Math.random() > 0.05) return;
+  try {
+    const all = readdirSync(DECODED).map((f) => { const st = statSync(join(DECODED, f)); return { f, t: st.mtimeMs, b: st.size }; }).sort((x, y) => y.t - x.t);
+    let sum = 0;
+    for (const x of all) { sum += x.b; if (sum > 4 * 1024 ** 3) rmSync(join(DECODED, x.f), { force: true }); }
+  } catch { /* none yet */ }
+}
 function prepRender(o: Open): string {
+  pruneDecoded();
   const { bytes, sources, renders } = snapshot(o);
   const files = audioFiles(o);
   const recipe = new Map(renders.map((r) => [r.key, r]));
@@ -557,12 +587,16 @@ async function compare(o: Open, refs: string[], b: { from?: string; to?: string;
 async function compareDeep(o: Open, ref: string) {
   if (!existsSync(ref)) throw new Error(`no reference file ${ref}`);
   const dir = mkdtempSync(join(tmpdir(), "togeda-deep-")), mix = join(dir, "mix.wav");
-  await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
   type M = { bpm: number; sections: { label: string; fromBar: number; toBar: number; levelDb: number }[]; energy: { bar: number; db: number; bright: number; width: number; low: number }[];
     groove: { bar: number; kick: string; snare: string; hats: string }[]; swingPercent: number | null; chords: string[]; key: { fromBar: number; key: string }[] };
-  const music = (f: string) => renderJson<M>(["music", f], 64 << 20);
-  const feat = (f: string) => renderJson<{ lowSidePercent: number; duckDb: number; bands: number[]; flatness: number }>(["features", f]);
-  const [mm, rm, mf, rf] = [music(mix), music(ref), feat(mix), feat(ref)];
+  const music = (f: string) => renderJsonAsync<M>(["music", f], 64 << 20);
+  const feat = (f: string) => renderJsonAsync<{ lowSidePercent: number; duckDb: number; bands: number[]; flatness: number }>(["features", f]);
+  // The reference's reads start now and run while the mix bounces; the mix's two side by side after (Fable's audit:
+  // seven calls in a row, 3.2 s).
+  const theirs = Promise.all([music(ref), feat(ref)]);
+  theirs.catch(() => {}); // awaited below
+  await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
+  const [[mm, mf], [rm, rf]] = await Promise.all([Promise.all([music(mix), feat(mix)]), theirs]);
   rmSync(dir, { recursive: true, force: true });
   const P = JSON.stringify(o.dir), suggested: string[] = [], say: string[] = [];
   // 1. Section by section, in order (the last ones paired from the end when the counts differ).
@@ -697,6 +731,16 @@ async function openHost(dbg: (w: string) => void = () => {}) {
     const src = join(appData(), f), to = join(data, f);
     if (existsSync(src) && (!existsSync(to) || statSync(src).mtimeMs > statSync(to).mtimeMs)) copyFileSync(src, to);
   }
+  // Each host start pairs again and the host keeps every pairing: only the newest 8 of ours stay (Fable's audit:
+  // 2,832 entries, 586 KB read at every start).
+  try {
+    const file = join(data, "pairings.json"), list = JSON.parse(readFileSync(file, "utf8")) as { origin?: string; created?: number }[];
+    const ours = list.filter((x) => x.origin === "http://togeda-agent").sort((x, y) => (y.created ?? 0) - (x.created ?? 0));
+    if (Array.isArray(list) && ours.length > 8) {
+      const drop = new Set(ours.slice(8));
+      writeFileSync(file, JSON.stringify(list.filter((x) => !drop.has(x))));
+    }
+  } catch { /* none yet */ }
   // A port nobody has (the system picks it), so two hosts one after the other never meet on one.
   const port = await new Promise<number>((ok, no) => { const sv = createServer(); sv.on("error", no); sv.listen(0, "127.0.0.1", () => { const p = (sv.address() as { port: number }).port; sv.close(() => ok(p)); }); });
   const code = "735193", origin = "http://togeda-agent";
@@ -720,12 +764,16 @@ async function openHost(dbg: (w: string) => void = () => {}) {
     const hostInfo = { port, data, origin, code };
     const ws = await pairedHost(bridgeConnect, hostInfo);
     dbg("paired");
-    // Closing waits for the host to end (its port and plug-in helpers free for the next one).
-    const close = () => new Promise<void>((done) => {
+    // Closing ends the host. It takes about 300 ms to go (its accept loop looks every 300 ms), and nothing here
+    // needs that: the next host gets a port of its own and the host ends its plug-in helpers itself (#312). So a
+    // command doesn't wait (Fable's audit: 130-180 ms a printed bounce), and the process keeps running only until
+    // the host has gone (its exit is still heard). `wait` waits, for `serve` ending.
+    const close = (wait = false) => new Promise<void>((done) => {
       try { ws.close(); } catch { /* gone */ }
       if (host.exitCode !== null) return done();
-      host.once("exit", () => done());
       host.kill();
+      if (!wait) return done();
+      host.once("exit", () => done());
       setTimeout(done, 3000);
     });
     return { ws, close };
@@ -2923,7 +2971,7 @@ async function watch(path: string, o: { json: boolean; once: boolean; timeout: n
 async function serve(port: number) {
   serving = true;
   // The warm plug-in host ends with the server, never left behind.
-  const stop = () => { const h = warmHost; warmHost = null; void h?.close().finally(() => process.exit(0)); if (!h) process.exit(0); };
+  const stop = () => { const h = warmHost; warmHost = null; void h?.close(true).finally(() => process.exit(0)); if (!h) process.exit(0); };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   const { createServer } = await import("node:http");

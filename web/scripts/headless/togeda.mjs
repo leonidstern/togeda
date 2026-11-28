@@ -44,7 +44,13 @@ if (!(await fresh())) {
   const fs = await import("node:fs"), os = await import("node:os");
   const bin = join(os.homedir(), ".togeda", "bin"), shim = join(bin, "togeda");
   const text = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fileURLToPath(import.meta.url))} "$@"\n`;
-  try { if (!existsSync(shim) || fs.readFileSync(shim, "utf8") !== text) { mkdirSync(bin, { recursive: true }); fs.writeFileSync(shim, text, { mode: 0o755 }); } } catch { /* read-only home: Ask Agent says so */ }
+  // Written only when missing or pointing at a checkout that's gone (or with TOGEDA_SHIM=1): every checkout and
+  // scratch copy that ran togeda used to take it over (Fable's audit), so Ask Agent ran whichever ran last.
+  try {
+    const now = existsSync(shim) ? fs.readFileSync(shim, "utf8") : "";
+    const target = /"([^"]+togeda\.mjs)"/.exec(now)?.[1];
+    if (now !== text && (!now || !target || !existsSync(target) || process.env.TOGEDA_SHIM === "1")) { mkdirSync(bin, { recursive: true }); fs.writeFileSync(shim, text, { mode: 0o755 }); }
+  } catch { /* read-only home: Ask Agent says so */ }
 }
 // A running `togeda serve` on this same bundle takes the command: no start, projects already open (client.mjs).
 {

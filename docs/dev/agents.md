@@ -579,3 +579,24 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
    are kept in ~/.togeda/cache/analysis by the file's path, size, time and
    togeda-render's own (newest 2,000; temp files and bounces aren't kept):
    `music` on a 3-minute song again 0.5 → 0.06 s, the same answer.
+
+**Round 2** (Leo 2026-11-28, "do recs" on Fable's audit, measured on Leo's Mac):
+- togeda-render keeps each file's decoded 48 kHz samples and each warp
+  render in `~/.togeda/cache/decoded` (`TOGEDA_DECODED_DIR`, set by
+  togeda.ts; key: path, size, time, and a warp's map and settings; newest
+  4 GB), mapped back next run. 8 long stems, a printed 3-bar bounce: 383 →
+  209 ms; full 743 → 593 ms; WAVs identical.
+- `--order` reads no audio (it decoded every file before).
+- The plug-in host isn't waited for when a command ends (its accept loop
+  takes ~300 ms to stop; it still ends, and ends its helpers); `serve`
+  waits when it stops.
+- `--analyze` renders the mix on its own thread beside the tracks' passes:
+  1.91 → 1.57 s with plug-ins, the same JSON.
+- compare --deep: the reference's music and features start before the mix
+  bounces, the mix's two run side by side, and the reads are cached
+  (`renderJsonAsync`).
+- Host start keeps only the newest 8 of our pairings (pairings.json had
+  2,832); the `togeda` shim is written only when missing or pointing at a
+  checkout that's gone (`TOGEDA_SHIM=1` forces it).
+- daw-bridge-headless is dead-stripped and symbol-stripped like
+  togeda-render: 3.8 → 2.7 MB.

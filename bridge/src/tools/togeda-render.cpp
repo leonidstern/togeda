@@ -47,6 +47,14 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <cstring>
+#include <memory>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
@@ -94,6 +102,10 @@ struct Decoded {
     std::vector<float> planar;
     int64_t frames = 0;
     int channels = 0;
+    // Read back from the decode cache: the samples mapped from its file, not copied (see keptDecode).
+    std::shared_ptr<void> mapped;
+    const float* view = nullptr;
+    const float* data() const { return view ? view : planar.data(); }
 };
 
 bool decode(const fs::path& path, Decoded& d) {
@@ -159,6 +171,75 @@ bool warp(Decoded& d, const std::vector<daw::media::WarpPoint>& map, const daw::
     for (int64_t i = 0; i < d.frames; ++i)
         for (std::size_t c = 0; c < ch; ++c) d.planar[c * std::size_t(d.frames) + std::size_t(i)] = out[std::size_t(i) * ch + c];
     return true;
+}
+
+// The decode cache (Fable's audit, headless speed round 2): a printed bounce ran togeda-render three or four
+// times and each run decoded, resampled and warped every file again (450 of 509 ms on a 14-stem session). With
+// TOGEDA_DECODED_DIR set (togeda.ts: the project's Bounced Files/.render/decoded), each file's planar 48 kHz
+// samples, and each warp render's, are kept there under a key of the file's path, size and time (and the warp's
+// map and settings), "TGD1" + channels + frames + the samples, and mapped back next time: the same samples.
+const char kDecodedMagic[4] = {'T', 'G', 'D', '1'};
+std::string decodedKey(const fs::path& path, const std::string& extra) {
+    std::error_code ec;
+    const auto size = fs::file_size(path, ec);
+    const auto time = fs::last_write_time(path, ec).time_since_epoch().count();
+    std::string k = path.string() + "|" + std::to_string((unsigned long long)size) + "|" + std::to_string((long long)time) + "|dec1|" + extra;
+    uint64_t h1 = 1469598103934665603ull, h2 = 1099511628211ull;  // two FNV-1a passes: a 128-bit name
+    for (unsigned char c : k) h1 = (h1 ^ c) * 1099511628211ull;
+    for (auto it = k.rbegin(); it != k.rend(); ++it) h2 = (h2 ^ uint64_t(*it)) * 1469598103934665603ull;
+    char name[40];
+    std::snprintf(name, sizeof name, "%016llx%016llx", (unsigned long long)h1, (unsigned long long)h2);
+    return name;
+}
+bool keptDecode(const fs::path& file, Decoded& d) {
+#ifdef _WIN32
+    std::ifstream in(file, std::ios::binary);
+    char head[16];
+    if (!in.read(head, 16) || std::memcmp(head, kDecodedMagic, 4) != 0) return false;
+    int32_t ch;
+    int64_t frames;
+    std::memcpy(&ch, head + 4, 4), std::memcpy(&frames, head + 8, 8);
+    d.planar.resize(size_t(ch) * size_t(frames));
+    if (!in.read(reinterpret_cast<char*>(d.planar.data()), std::streamsize(d.planar.size() * sizeof(float)))) return false;
+    d.channels = ch, d.frames = frames, d.view = nullptr;
+    return true;
+#else
+    const int fd = ::open(file.c_str(), O_RDONLY);
+    if (fd < 0) return false;
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || st.st_size < 16) return ::close(fd), false;
+    void* m = ::mmap(nullptr, size_t(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
+    ::close(fd);
+    if (m == MAP_FAILED) return false;
+    const size_t len = size_t(st.st_size);
+    const char* p = static_cast<const char*>(m);
+    int32_t ch;
+    int64_t frames;
+    std::memcpy(&ch, p + 4, 4), std::memcpy(&frames, p + 8, 8);
+    if (std::memcmp(p, kDecodedMagic, 4) != 0 || ch < 1 || frames < 0 || 16 + size_t(ch) * size_t(frames) * sizeof(float) != len)
+        return ::munmap(m, len), false;
+    d.mapped = std::shared_ptr<void>(m, [len](void* q) { ::munmap(q, len); });
+    d.view = reinterpret_cast<const float*>(p + 16);
+    d.channels = ch, d.frames = frames;
+    return true;
+#endif
+}
+void keepDecode(const fs::path& file, const Decoded& d) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    const fs::path tmp = file.string() + ".part" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const int32_t ch = d.channels;
+        const int64_t frames = d.frames;
+        out.write(kDecodedMagic, 4);
+        out.write(reinterpret_cast<const char*>(&ch), 4);
+        out.write(reinterpret_cast<const char*>(&frames), 8);
+        out.write(reinterpret_cast<const char*>(d.data()), std::streamsize(size_t(ch) * size_t(frames) * sizeof(float)));
+        if (!out) return (void)fs::remove(tmp, ec);
+    }
+    fs::rename(tmp, file, ec);
+    if (ec) fs::remove(tmp, ec);
 }
 
 int listAu() {
@@ -1306,12 +1387,12 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
         long long at = 0;
         for (int n; at < frames && (n = ex.render(l.data() + at, r.data() + at, int(std::min<long long>(8192, frames - at)))) > 0;) at += n;
     };
+    // The mix renders on a thread of its own beside the tracks' passes (Fable's audit: it ran first, alone,
+    // 0.3-0.4 s before the track workers started); each track's share is worked out once both are done.
     std::vector<float> l, r;
-    pass(-1, l, r);
-    double eTot = 0;
-    for (long long i = 0; i < frames; ++i) eTot += double(l[size_t(i)]) * l[size_t(i)] + double(r[size_t(i)]) * r[size_t(i)];
-    const double share = eTot > 0 ? 100 / eTot : 0;
-    std::vector<std::string> rows(raw.tracks.size());
+    std::thread mixPass([&] { pass(-1, l, r); });
+    struct Row { std::string head; double e = 0; };
+    std::vector<Row> rows(raw.tracks.size());
     {
         std::atomic<size_t> next{0};
         std::vector<std::thread> pool;
@@ -1329,14 +1410,17 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
                         pk = std::max(pk, std::max(std::fabs(tl[size_t(i)]), std::fabs(tr[size_t(i)])));
                         e += double(tl[size_t(i)]) * tl[size_t(i)] + double(tr[size_t(i)]) * tr[size_t(i)];
                     }
-                    rows[t] = "{\"track\":" + std::to_string(t) + ",\"lufs\":" + num1(tm.integrated()) + ",\"peak\":" + num1(pk > 0 ? 20 * std::log10(pk) : -INFINITY) +
-                              ",\"energyPercent\":" + num1(e * share) + "}";
+                    rows[t] = {"{\"track\":" + std::to_string(t) + ",\"lufs\":" + num1(tm.integrated()) + ",\"peak\":" + num1(pk > 0 ? 20 * std::log10(pk) : -INFINITY), e};
                 }
             });
         for (auto& t : pool) t.join();
     }
+    mixPass.join();
+    double eTot = 0;
+    for (long long i = 0; i < frames; ++i) eTot += double(l[size_t(i)]) * l[size_t(i)] + double(r[size_t(i)]) * r[size_t(i)];
+    const double share = eTot > 0 ? 100 / eTot : 0;
     std::string tracks;
-    for (const auto& row : rows) tracks += (tracks.empty() ? "" : ",") + row;
+    for (const auto& row : rows) tracks += (tracks.empty() ? "" : ",") + row.head + ",\"energyPercent\":" + num1(row.e * share) + "}";
     return analyzeBuffers(l, r, from, frames, sections, miss, tracks);
 }
 
@@ -1457,6 +1541,22 @@ int main(int argc, char** argv) {
         std::printf("{\"error\":\"not a snapshot\"}\n");
         return 2;
     }
+    // The routing order needs no audio (Fable's audit: decoding every file for it cost 0.1-0.5 s a printed bounce).
+    if (order) {
+        const daw::Snapshot raw = snap;
+        const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
+        std::string o;
+        for (int i : view.order) o += (o.empty() ? "" : ",") + std::to_string(i);
+        // Each track's level (0: no other track feeds it; else 1 + its deepest feeder's): a level's chains print side by side.
+        std::vector<int> level(raw.tracks.size(), 0);
+        for (int i : view.order)
+            for (int u = 0; u < int(raw.tracks.size()); ++u)
+                if (view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
+        std::string lv;
+        for (int x : level) lv += (lv.empty() ? "" : ",") + std::to_string(x);
+        std::printf("{\"order\":[%s],\"levels\":[%s],\"tracks\":%zu}\n", o.c_str(), lv.c_str(), raw.tracks.size());
+        return 0;
+    }
     // A line: id, hash, file; a warped clip's render adds "render", mode, transpose, formants and the map's
     // [out, src] pairs, comma separated (web/src/arrange/warp.ts RenderSpec, made as NativeEngine::render does).
     struct Src {
@@ -1493,6 +1593,8 @@ int main(int argc, char** argv) {
     // The files on all cores at once.
     std::vector<Decoded> decoded(list.size());
     std::vector<char> ok(list.size(), 0);
+    const char* keepDir = std::getenv("TOGEDA_DECODED_DIR");
+    if (keepDir && !*keepDir) keepDir = nullptr;
     {
         std::atomic<size_t> next{0};
         const unsigned n = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(), unsigned(list.size())));
@@ -1501,8 +1603,20 @@ int main(int argc, char** argv) {
             pool.emplace_back([&] {
                 for (size_t i; (i = next++) < list.size();) {
                     std::error_code ec;
-                    ok[i] = !list[i].path.empty() && fs::is_regular_file(list[i].path, ec) && decode(list[i].path, decoded[i]);
+                    if (list[i].path.empty() || !fs::is_regular_file(list[i].path, ec)) continue;
+                    // A warp's key adds its map and settings: the cache holds what the engine plays.
+                    std::string extra;
+                    if (list[i].render) {
+                        char num[64];
+                        std::snprintf(num, sizeof num, "w%d,%.17g,%d", int(list[i].settings.mode), list[i].settings.transpose, list[i].settings.formants ? 1 : 0);
+                        extra = num;
+                        for (const auto& pt : list[i].map) { std::snprintf(num, sizeof num, ",%.17g:%.17g", pt.out, pt.src); extra += num; }
+                    }
+                    const fs::path kept = keepDir ? fs::path(keepDir) / (decodedKey(list[i].path, extra) + ".f32") : fs::path();
+                    if (keepDir && keptDecode(kept, decoded[i])) { ok[i] = 1; continue; }
+                    ok[i] = decode(list[i].path, decoded[i]);
                     if (ok[i] && list[i].render) ok[i] = warp(decoded[i], list[i].map, list[i].settings);
+                    if (ok[i] && keepDir) keepDecode(kept, decoded[i]);
                 }
             });
         for (auto& t : pool) t.join();
@@ -1516,7 +1630,7 @@ int main(int argc, char** argv) {
             missing.push_back(list[i].hash);
             continue;
         }
-        if (list[i].id >= 0) snap.sources[size_t(list[i].id)] = daw::Source{decoded[i].planar.data(), decoded[i].frames, decoded[i].channels};
+        if (list[i].id >= 0) snap.sources[size_t(list[i].id)] = daw::Source{decoded[i].data(), decoded[i].frames, decoded[i].channels};
     }
     const daw::Snapshot raw = snap;  // exportView takes an unprepared snapshot
     snap.prepare();
@@ -1651,20 +1765,6 @@ int main(int argc, char** argv) {
     };
     if (std::getenv("TOGEDA_RENDER_TIMES"))
         std::fprintf(stderr, "decode %.0f ms\n", std::chrono::duration<double, std::milli>(tDecoded - tStart).count());
-    if (order) {
-        const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
-        std::string o;
-        for (int i : view.order) o += (o.empty() ? "" : ",") + std::to_string(i);
-        // Each track's level (0: no other track feeds it; else 1 + its deepest feeder's): a level's chains print side by side.
-        std::vector<int> level(raw.tracks.size(), 0);
-        for (int i : view.order)
-            for (int u = 0; u < int(raw.tracks.size()); ++u)
-                if (view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
-        std::string lv;
-        for (int x : level) lv += (lv.empty() ? "" : ",") + std::to_string(x);
-        std::printf("{\"order\":[%s],\"levels\":[%s],\"tracks\":%zu}\n", o.c_str(), lv.c_str(), raw.tracks.size());
-        return 0;
-    }
     if (!printMany.empty()) {
         const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
         std::atomic<size_t> next{0};
