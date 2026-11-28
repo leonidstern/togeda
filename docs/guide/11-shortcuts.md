@@ -157,6 +157,11 @@ Duplicate in every set where the DAW's own key can't be used.
 | Spot Clip… (type where it starts) | Option+P |
 | Rename Clip… | Option+Shift+N |
 | Insert MIDI Clip (on a MIDI track) | Cmd+Shift+M |
+| Draw mode on or off (in the piano roll) | B |
+| Shorter / longer notes (in the piano roll; Option: a fine step) | Shift+← / Shift+→ |
+| Duplicate the selected notes (in the piano roll) | Cmd+D |
+| Deactivate or activate notes (in the piano roll) | 0 |
+| Zoom to the selected notes / back (in the piano roll) | Z / X |
 | Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← (Windows: Tab / Alt+←) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 

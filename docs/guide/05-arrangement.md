@@ -740,6 +740,66 @@ In the piano roll:
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
   **Shift+scroll** to move along the clip.
 
+**Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
+three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
+**Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**:
+
+- **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
+  outside it are darker, **↑ ↓** move notes a step in key, and agents are told
+  the scale.
+- **Fold**: **Notes** shows only the rows that have notes; **Scale** only the
+  scale's rows.
+- **Draw (B)**: drag across the grid to draw a note in every grid step, click
+  a note to delete it, and drag across the velocity lane to paint velocities.
+  **B** in the piano roll turns it on and off.
+- **Tool**: **Quantize** (grid, strength, swing), **Strum** (spread a
+  chord up or down), **Arpeggiate** (a chord's notes one after another),
+  **Ornament** (a flam or a grace note before each note), **Connect** (each
+  note lasts until the next) and **Velocity Shaper** (a ramp from one
+  velocity to another). **Apply** works on the selected notes, or on every
+  note in the clip when none are selected. Each is one Undo step.
+
+**Play with someone else's feel.** Quantize can follow a groove heard in a
+reference track instead of the straight grid: where each 16th really lands
+and how hard it hits. Agents keep a reference's groove in the project
+(`togeda music <file> --groove-to <project>`), then pick it in **Tools ›
+Quantize › Groove**. **Feel** sets how far the velocities follow the
+groove's accents.
+
+**Pitch and Time** buttons under the tools work on the same notes in one
+click: **Fit to Scale**, **Humanize**, **Reverse**, **Invert**, **×2**, **÷2**
+and **Set Length** (every note the length you pick).
+
+**Keep your hands on the keys.** In the piano roll, **Shift+← →** makes the
+selected notes a grid step shorter or longer (with **Option**, a fine step),
+**Cmd+D** puts a copy of them right after themselves, and **0** deactivates
+them: they stay, grey, and don't play until you press **0** again.
+**Cmd**-drag a note up or down to change its velocity without going to the
+lane. **Option+1** and **Option+2** make the grid finer or wider, **Option+3**
+turns triplets on and off and **Option+4** turns snapping off and on, as
+everywhere in Togeda. With two or more notes selected, small markers sit
+over the ends of the selection on the ruler: drag one to stretch or squeeze
+the notes' timing (Live's Note Stretch).
+
+**Bring MIDI in, take it out.** Drop a .mid file on the timeline, or use
+Import, and each of its parts lands on a MIDI track from that bar (onto the
+MIDI track under it, when you drop it on one). **Save as MIDI File…** in the
+clip menu saves the selected MIDI clips as a .mid, a part per track.
+
+**See the parts together.** Select MIDI clips on up to eight tracks (Shift-
+or Cmd-click them) and the piano roll shows all of them, each in its track's
+color, like Live's Multi-Clip Editing. You edit one at a time: its notes are
+bright, the others faint behind it. Click another clip's note, or its name
+over the ruler, to edit that one instead.
+
+In the piano roll, **Z** zooms to the selected notes (or all of them) and
+**X** zooms back.
+
+**Chance and velocity range.** Click **Vel** under the keys to switch the lane
+to **Chance**, then drag a note's stem down so it plays only some of the
+time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
+plays up to that much softer, at random. Each play rolls again.
+
 **Loop** in the clip's settings repeats part of the clip to its end, like a
 clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and

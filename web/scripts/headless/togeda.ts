@@ -21,7 +21,8 @@ import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { midiClip, midiTrack, readNotes, setNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 
 const RATE = 48000;
@@ -940,7 +941,7 @@ function data(o: Open) {
       .map((l) => [autoName(t, l.target), l.pts.map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 1000) / 1000}`)])),
   });
   return {
-    project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(),
+    project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(), scale: m.scale() ? scaleName(m.scale()!) : null,
     end: bar(o, m.songEndTick()), sections: m.markers().map((k) => ({ at: bar(o, k.tick), name: k.name })),
     tracks: m.tracks().map(trk), returns: m.returns().map(trk), main: { volumeDb: m.masterTrack()?.volumeDb ?? 0 },
     files: m.files().filter((f) => !f.deleted).map((f) => ({ hash: f.hash, name: f.name, seconds: +(f.frames / RATE).toFixed(3) })),
@@ -949,7 +950,8 @@ function data(o: Open) {
 
 function info(o: Open): string {
   const d = data(o);
-  const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}  ends ${d.end}  ${o.file}`];
+  const sc = o.model.scale();
+  const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}${sc ? `  ${scaleName(sc)}` : ""}  ends ${d.end}  ${o.file}`];
   if (d.sections.length) lines.push(`sections: ${d.sections.map((s) => `${s.at} ${s.name}`).join(" · ")}`);
   d.tracks.forEach((t, i) => {
     lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
@@ -1019,6 +1021,78 @@ export const OPS: Record<string, Op> = {
       if (!a.flags.add && !a.flags.file && !a.flags.remove && !a.flags.clear) { (o as { readOnly?: boolean }).readOnly = true; return readNotes(o.model, c.id); }
       const ids = setNotes(o.model, c.id, { add: notesArg(a, "add"), remove: a.flags.remove ? String(a.flags.remove).split(",") : [], clear: !!a.flags.clear }, { by: by(a) });
       return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
+    },
+  },
+  scale: {
+    usage: "scale <project> <\"A minor\" | none>", write: true, help: "the project's key and scale: the piano roll shows it, transposing stays in it",
+    run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
+  },
+  transform: {
+    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity> [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
+    run: (o, a) => {
+      const [ref, tool] = a.pos, f = a.flags;
+      const set = {
+        ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}),
+        ...(f.swing !== undefined ? { swing: num(f.swing, "swing") } : {}), ...(f.ends ? { ends: true } : {}),
+        ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}), ...(f.style ? { style: String(f.style) as never } : {}),
+        ...(f.kind ? { kind: String(f.kind) as never } : {}),
+        ...(f.groove ? { groove: (() => { const g = o.model.grooves().find((x) => x.name === String(f.groove)); if (!g) throw new Error(`no groove "${f.groove}": ${o.model.grooves().map((x) => x.name).join(", ") || "none yet (togeda music <file> --groove-to <project>)"}`); return g; })() } : {}),
+        ...(f.feel !== undefined ? { feel: num(f.feel, "feel") } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
+      };
+      const n = transformNotes(o.model, clip(o, (ref ?? "").replace(/^#/, "")).id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
+      return `${tool}: ${n} notes written`;
+    },
+  },
+  bars: {
+    usage: "bars <project> <track> <5-8> [--clear] [--add json | --replace json | --file notes.json]", write: true,
+    help: "a MIDI track's notes in some bars: read (no flags), add, clear or replace (at: beats from the first bar)",
+    run: (o, a) => {
+      const [ref, range] = a.pos, t = track(o, ref ?? "");
+      const add = a.flags.replace !== undefined ? notesArg(a, "replace") : notesArg(a, "add");
+      if (!add.length && !a.flags.clear && a.flags.replace === undefined) { (o as { readOnly?: boolean }).readOnly = true; return readBars(o.model, t.id, range ?? ""); }
+      return editBars(o.model, t.id, range ?? "", { clear: !!a.flags.clear || a.flags.replace !== undefined, add }, { by: by(a, o) });
+    },
+  },
+  grid: {
+    usage: "grid <project> <5-8> [--tracks Bass,Keys] [--step 1/16]", help: "MIDI tracks' notes in some bars as a step grid (X loud, x, o soft, - holds), to read like a drum machine",
+    run: (o, a) => gridText(o.model, a.pos[0] ?? "1-4", { tracks: a.flags.tracks ? String(a.flags.tracks).split(",").map((x) => track(o, x.trim()).id) : undefined, step: a.flags.step ? gridOf(String(a.flags.step)) : undefined }),
+  },
+  "copy-bars": {
+    usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|strum|… with its flags]", write: true,
+    help: "copies a MIDI track's bars to start at another bar (onto another track with --track-to), optionally through a note tool",
+    run: (o, a) => {
+      const [ref, range] = a.pos, t = track(o, ref ?? ""), f = a.flags;
+      const set = { ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}), ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}),
+        ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined && f.tool === "velocity" ? { to: num(f.to, "to") } : {}), ...(f.factor !== undefined ? { factor: num(f.factor, "factor") } : {}) };
+      return copyBars(o.model, t.id, range ?? "", num(f.to, "--to bar"), { to: f["track-to"] ? track(o, String(f["track-to"])).id : undefined, tool: f.tool ? String(f.tool) as Tool : undefined, settings: set, by: by(a, o) });
+    },
+  },
+  harmony: {
+    usage: "harmony <project> [<5-8>]", help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track; a bass above C3",
+    run: (o, a) => {
+      const h = harmony(o.model, a.pos[0]);
+      if (a.flags.json) return h;
+      return [`scale: ${h.scale ?? "none (togeda scale)"}`, ...h.bars.map((b) => `${String(b.bar).padStart(4)}  ${b.chord.padEnd(6)} ${Object.entries(b.notes).map(([k, v]) => `${k} ${v}`).join(", ")}${b.outOfScale.length ? `  · out of scale: ${b.outOfScale.join(", ")}` : ""}${b.clashes.length ? `  · clash: ${b.clashes.join("; ")}` : ""}`),
+        ...(h.bassHigh.length ? [`bass above C3: ${h.bassHigh.join(", ")}`] : [])].join("\n");
+    },
+  },
+  "midi-import": {
+    usage: "midi-import <project> <file.mid> [--at <bar>] [--track <track>]", write: true, help: "a .mid as MIDI tracks (a track per part, or all onto --track)",
+    run: (o, a) => {
+      const file = resolve(String(a.pos[0] ?? "").replace(/^~(?=\/|$)/, homedir()));
+      const r = importMid(o.model, new Uint8Array(readFileSync(file)), { tick: a.flags.at ? tick(o, String(a.flags.at)) : 0, track: a.flags.track ? track(o, String(a.flags.track)).id : null, name: basename(file, extname(file)), by: by(a, o) });
+      return r.map((x) => `${o.model.track(x.track)?.name}: ${x.notes} notes  #${x.clip}`).join("\n");
+    },
+  },
+  "midi-export": {
+    usage: "midi-export <project> <out.mid> [#clip…]", help: "MIDI clips (or all of them) as a .mid, a part per clip",
+    run: (o, a) => {
+      const [out, ...refs] = a.pos;
+      const bytes = exportMid(o.model, refs.length ? refs.map((r) => clip(o, r.replace(/^#/, "")).id) : null);
+      const file = resolve(String(out).replace(/^~(?=\/|$)/, homedir()));
+      writeFileSync(file, bytes);
+      return `${file} (${bytes.length} bytes)`;
     },
   },
   comments: {
@@ -1403,7 +1477,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo",
-      "togeda music <audio file> [--sections-to <project>] [--build <project>]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks",
+      "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
@@ -1496,6 +1570,18 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     };
     (out as Record<string, unknown>).groove = (r.sections as { label: string; fromBar: number; toBar: number }[]).map((x) => ({ section: x.label, bars: `${x.fromBar}-${x.toBar}`, ...grooveOf(x.fromBar, x.toBar) }));
     (out as Record<string, unknown>).swingPercent = r.swingPercent;
+    // The groove as a template (pick 55): --groove-to <project> keeps it there, so Quantize can follow it.
+    const tpl = readGroove({ name: String(a.flags["groove-name"] ?? basename(file).replace(/\.[^.]+$/, "")), ...(r.grooveTemplate ?? {}) });
+    if (tpl) (out as Record<string, unknown>).grooveTemplate = tpl;
+    if (a.flags["groove-to"]) {
+      if (!tpl) throw new Error("no groove heard in it (no drums found)");
+      const o = await openKept(String(a.flags["groove-to"]));
+      o.agent = agent; o.what = `groove ${tpl.name}`;
+      const off = nameCommits(o, agent, o.what);
+      try { o.model.saveGroove(tpl); } finally { off(); }
+      await saveKept(o);
+      (out as Record<string, unknown>).grooveSaved = `${tpl.name} in ${o.name} (Quantize › Groove, or togeda transform … quantize --groove "${tpl.name}")`;
+    }
     (out as Record<string, unknown>).bass = r.bass;
     (out as Record<string, unknown>).top = r.top;
     // --build <project>: a skeleton to start from (rec 4): the tempo and sections, and MIDI tracks of block chords, the
@@ -1507,6 +1593,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const m = o.model, who = { by: agent };
       try {
         if (out.bpm) m.setTempo(Math.round(out.bpm));
+        // The key it heard as the project's scale (piano roll pick 26), so the roll and later agents stay in it.
+        const heard = typeof (out as { key?: { name?: unknown } }).key?.name === "string" ? parseScale((out as { key: { name: string } }).key.name) : null;
+        if (heard) m.setScale(heard);
         for (const x of r.sections as { label: string; fromBar: number }[]) m.addMarker(m.parseBarsText(String(x.fromBar)) ?? 0, x.label);
         const bars = Math.max(1, r.bars as number);
         const names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];

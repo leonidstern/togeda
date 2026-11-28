@@ -460,7 +460,7 @@ std::string musicOf(const Decoded& d) {
     }
     // Groove (rec 1): kick (30-150 Hz), snare (150 Hz-2.5 kHz with its noise to 5 kHz) and hats (over 6 kHz)
     // hits from a fine spectral flux (1024, hop 256), on each bar's 16th grid, and the swing of the hats' 8th offbeats.
-    std::string groove, swingOut = "null", bassNotes, topNotes;
+    std::string groove, swingOut = "null", bassNotes, topNotes, grooveTemplate = "null";
     if (beat) {
         constexpr size_t M = 1024, HM = 256;
         std::vector<double> w2(M);
@@ -520,6 +520,9 @@ std::string musicOf(const Decoded& d) {
             thr[size_t(b2)] = v.empty() ? 1 : 0.35 * v[size_t(double(v.size()) * 0.99)];
         }
         std::vector<double> swingPos;
+        // The groove as a template (piano roll pick 55): per 16th of the bar, where its hits land against the
+        // straight grid (a fraction of a 16th, the median) and how strong they are next to the bar's strongest.
+        std::array<std::vector<double>, 16> slotOffset, slotLevel;
         // Hits per band, once: a local peak over the threshold, spread wide, one a 16th (its tail not again).
         std::array<std::vector<std::pair<double, double>>, 3> hits;  // time, strength
         const double sixteenth = (60.0 * kRate / std::max(40.0, grid.bpm)) / 4;
@@ -657,10 +660,30 @@ std::string musicOf(const Decoded& d) {
                     const double frac = (t - sb[q]) / len;
                     const int slot = int(q - q0) * 4 + int(std::lround(std::max(0.0, frac) * 4));
                     if (slot >= 0 && slot < 16) row[size_t(b2)][size_t(slot)] = sym[b2];
+                    if (slot >= 0 && slot < 16) {
+                        slotOffset[size_t(slot)].push_back(std::max(0.0, frac) * 4 - double(slot - int(q - q0) * 4));
+                        slotLevel[size_t(slot)].push_back(strongest > 0 ? st / strongest : 0);
+                    }
                     if (b2 == 2 && frac > 0.35 && frac < 0.8) swingPos.push_back(frac);
                 }
             }
             groove += (groove.empty() ? "" : ",") + std::string("{\"bar\":") + std::to_string(bi + 1) + ",\"kick\":\"" + row[0] + "\",\"snare\":\"" + row[1] + "\",\"hats\":\"" + row[2] + "\"}";
+        }
+        {
+            std::string offs, levs;
+            for (size_t k = 0; k < 16; ++k) {
+                auto o = slotOffset[k];
+                double med = 0, lev = 0;
+                if (!o.empty()) { std::sort(o.begin(), o.end()); med = o[o.size() / 2]; }
+                for (double l : slotLevel[k]) lev += l;
+                if (!slotLevel[k].empty()) lev /= double(slotLevel[k].size());
+                char b[48];
+                std::snprintf(b, sizeof b, "%s%.3f", k ? "," : "", std::max(-0.5, std::min(0.5, med)));
+                offs += b;
+                std::snprintf(b, sizeof b, "%s%.3f", k ? "," : "", lev);
+                levs += b;
+            }
+            grooveTemplate = std::string("{\"offsets\":[") + offs + "],\"accents\":[" + levs + "]}";
         }
         if (swingPos.size() >= 8) {
             std::sort(swingPos.begin(), swingPos.end());
@@ -777,7 +800,7 @@ std::string musicOf(const Decoded& d) {
     std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
     return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
-           "],\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "]}";
+           "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "]}";
 }
 
 template <class S>

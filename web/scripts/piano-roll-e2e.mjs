@@ -271,6 +271,196 @@ if (seen) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "locked.png") });
 }
 
+// 15. Live ideas: Scale, Fold, Draw mode, Chance lane, the note tools.
+{
+  // A fresh clip on bar 6, out of the way of what came before.
+  const nc = await page.evaluate(({ track, bar }) => { const id = __arrange.model.addMidiClip({ track, tick: 5 * bar, ticks: bar }); __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.act.invalidate(); return id; }, { track, bar });
+  await sleep(400);
+  const nnotes = () => page.evaluate((id) => __arrange.model.clipById(id).notes, nc);
+  // The panel's Notes tab has the tools (Clip has Start, End, Loop, Lock).
+  await page.click('[data-midi-tab="notes"]');
+  // Scale: A minor from the two pop-ups.
+  await page.click("#scale-root");
+  await page.getByRole("option", { name: "A", exact: true }).click();
+  await page.click("#scale-mode");
+  await page.getByRole("option", { name: "Minor", exact: true }).click();
+  await sleep(200);
+  ok("the Scale pop-ups set the project's scale", JSON.stringify(await page.evaluate(() => __arrange.model.scale())) === JSON.stringify({ root: 9, mode: "minor" }));
+  await page.click('[data-fold="scale"]');
+  await sleep(200);
+  ok("Fold › Scale shows only the scale's rows", Number(await page.locator("#piano-roll").getAttribute("data-rows")) === 75, await page.locator("#piano-roll").getAttribute("data-rows"));
+  await page.click('[data-fold="off"]');
+  // Draw mode: B in the roll, then a drag across four 16ths draws four notes on one row.
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("b");
+  ok("B turns on Draw mode in the roll (not Split)", (await page.locator("#piano-roll").getAttribute("data-draw")) === "1");
+  const fpt = await page.evaluate(() => __arrange.model.midiFramesPerTick());
+  const rr = await (async () => {
+    const el = page.locator("#piano-roll"), b = await el.boundingBox();
+    const [v0, v1] = (await el.getAttribute("data-view")).split(":").map(Number), top = Number(await el.getAttribute("data-top"));
+    const sp = await page.evaluate((id) => __arrange.model.clipById(id).span, nc), sh = sp.s - sp.o / fpt;
+    return { b, top, x: (t) => b.x + 44 + ((t + sh - v0) / (v1 - v0)) * (b.width - 44), y: (row) => b.y + 24 + row * 10 + 5, vel: () => b.y + b.height - 26 };
+  })();
+  const o0 = await page.evaluate((id) => __arrange.model.clipById(id).span.o / __arrange.model.midiFramesPerTick(), nc);
+  await page.mouse.move(rr.x(o0 + 20), rr.y(3));
+  await page.mouse.down();
+  await page.mouse.move(rr.x(o0 + PPQ - 20), rr.y(3), { steps: 8 });
+  await page.mouse.up();
+  await sleep(300);
+  let dn = await nnotes();
+  ok("a drag in Draw mode draws a note per 16th on one row", dn.length === 4 && new Set(dn.map((n) => n.p)).size === 1 && dn.every((n) => n.d === PPQ / 4), JSON.stringify(dn.map((n) => [n.p, n.t - o0])));
+  await page.keyboard.press("b");
+  // Chance lane: click its name, then drag the first stem down.
+  await page.mouse.click(rr.b.x + 10, rr.vel());
+  await sleep(100);
+  const first = dn.sort((a, b) => a.t - b.t)[0];
+  await page.mouse.move(rr.x(first.t) + 1, rr.vel() - 10);
+  await page.mouse.down();
+  await page.mouse.move(rr.x(first.t) + 1, rr.vel() + 8, { steps: 4 });
+  await page.mouse.up();
+  await sleep(200);
+  dn = await nnotes();
+  ok("the Chance lane sets a note's chance", (dn.find((n) => n.id === first.id)?.c ?? 1) < 1, JSON.stringify(dn.find((n) => n.id === first.id)));
+  await page.mouse.click(rr.b.x + 10, rr.vel());
+  // Quantize: an off-grid note, selected, then Apply.
+  await page.evaluate(({ id, o0 }) => { const m = __arrange.model; const [nid] = m.editNotes(id, { put: [{ p: 60, t: o0 + 1000, d: 200, v: 90 }] }); __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, o0 });
+  await sleep(300);
+  await page.click('[data-midi-tab="tools"]');
+  await page.click("[data-tool-apply]");
+  await sleep(300);
+  const qn = (await nnotes()).find((n) => n.p === 60);
+  ok("Quantize on the selected note puts it on the 16th grid", qn && (qn.t - o0) % (PPQ / 4) === 0 && qn.t - o0 === 960, JSON.stringify(qn));
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "live-ideas.png") });
+}
+
+// 16. QoL from Live's manual: Shift+→ length, Cmd+D duplicate, 0 deactivate, Cmd-drag velocity, Invert, Note Stretch.
+{
+  const cid = await page.evaluate((track) => __arrange.model.clips().filter((c) => c.span.t === track).sort((a, b) => b.span.s - a.span.s)[0].id, track);
+  const ns = () => page.evaluate((id) => __arrange.model.clipById(id).notes, cid);
+  const sel = (ids) => page.evaluate(({ id, ids }) => { __arrange.st.noteSel = { clip: id, ids }; __arrange.act.invalidate(); __arrange.ui?.bump?.(); }, { id: cid, ids });
+  let n0 = (await ns()).filter((n) => !n.off && n.p !== 60).sort((a, b) => a.t - b.t);
+  await sel([n0[0].id]);
+  await sleep(300);
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await sleep(200);
+  ok("Shift+→ makes the selected note a grid step longer", (await ns()).find((n) => n.id === n0[0].id).d === n0[0].d + PPQ / 4);
+  const before = (await ns()).length;
+  await page.keyboard.press(`${mod}+d`);
+  await sleep(200);
+  ok("Cmd+D duplicates the selected note right after it (not the clip or track)", (await ns()).length === before + 1 && (await page.evaluate(() => __arrange.model.tracks().length)) === 2);
+  await page.keyboard.press("0");
+  await sleep(200);
+  ok("0 deactivates the selected note", (await ns()).some((n) => n.off));
+  await page.keyboard.press("0");
+  await sleep(200);
+  // Cmd-drag on a note: velocity.
+  const el = page.locator("#piano-roll"), b = await el.boundingBox();
+  const [v0, v1] = (await el.getAttribute("data-view")).split(":").map(Number), top = Number(await el.getAttribute("data-top"));
+  const fpt = await page.evaluate(() => __arrange.model.midiFramesPerTick());
+  const sp = await page.evaluate((id) => __arrange.model.clipById(id).span, cid), sh = sp.s - sp.o / fpt;
+  const X = (t) => b.x + 44 + ((t + sh - v0) / (v1 - v0)) * (b.width - 44);
+  const target = (await ns()).find((n) => n.id === n0[1]?.id) ?? n0[0];
+  const ty = b.y + 24 + (top - target.p) * 10 + 5;
+  await page.mouse.move(X(target.t + target.d / 2), ty);
+  await page.keyboard.down(mod === "Meta" ? "Meta" : "Control");
+  await page.mouse.down();
+  await page.mouse.move(X(target.t + target.d / 2), ty + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up(mod === "Meta" ? "Meta" : "Control");
+  await sleep(200);
+  const tv = (await ns()).find((n) => n.id === target.id);
+  ok("Cmd-drag down on a note lowers its velocity, in place", tv.v < target.v && tv.t === target.t && tv.p === target.p, `${target.v} -> ${tv.v}`);
+  // Invert on all four drawn notes (same pitch: unchanged), then a Pitch and Time button on two pitches.
+  const two = (await ns()).filter((n) => !n.off).slice(0, 2);
+  await page.evaluate(({ id, a, b }) => { const m = __arrange.model; m.editNotes(id, { put: [{ ...a, p: 60 }, { ...b, p: 67 }] }); }, { id: cid, a: two[0], b: two[1] });
+  await sel(two.map((n) => n.id));
+  await sleep(200);
+  await page.click('[data-midi-tab="notes"]');
+  await page.click('[data-util="Invert"]');
+  await sleep(200);
+  const inv = (await ns()).filter((n) => two.some((x) => x.id === n.id));
+  ok("Invert swaps the two selected notes' pitches", inv.find((n) => n.id === two[0].id).p === 67 && inv.find((n) => n.id === two[1].id).p === 60);
+  // Note Stretch: drag the end marker of the two-note selection one beat right.
+  const ss = Math.min(...inv.map((n) => n.t)), se = Math.max(...inv.map((n) => n.t + n.d));
+  await page.mouse.move(X(se), b.y + 19);
+  await page.mouse.down();
+  await page.mouse.move(X(se + (se - ss)), b.y + 19, { steps: 6 });
+  await page.mouse.up();
+  await sleep(200);
+  const st2 = (await ns()).filter((n) => two.some((x) => x.id === n.id));
+  ok("dragging the Note Stretch marker stretches the selection", Math.max(...st2.map((n) => n.t + n.d)) - Math.min(...st2.map((n) => n.t)) > (se - ss) * 1.5, JSON.stringify(st2.map((n) => [n.t, n.d])));
+}
+
+// 17. Quantize to a groove (pick 55): a groove kept in the project, picked in Tools › Quantize.
+{
+  const cid = await page.evaluate((track) => __arrange.model.clips().filter((c) => c.span.t === track).sort((a, b) => b.span.s - a.span.s)[0].id, track);
+  const nid = await page.evaluate(({ id }) => {
+    const m = __arrange.model, off = Array(16).fill(0), acc = Array(16).fill(0);
+    off[1] = 0.5; acc[1] = 1;
+    m.saveGroove({ name: "Late 2", offsets: off, accents: acc });
+    const c = m.clipById(id), o = c.span.o / m.midiFramesPerTick();
+    const [n] = m.editNotes(id, { put: [{ p: 48, t: o + 245, d: 100, v: 60 }] });
+    __arrange.st.noteSel = { clip: id, ids: [n] }; __arrange.act.invalidate();
+    return n;
+  }, { id: cid });
+  await sleep(300);
+  await page.click('[data-midi-tab="tools"]');
+  await page.click("#note-tool");
+  await page.getByRole("option", { name: "Quantize", exact: true }).click();
+  await page.click("#tool-groove");
+  await page.getByRole("option", { name: "Late 2", exact: true }).click();
+  await sleep(200);
+  await page.click("[data-tool-apply]");
+  await sleep(300);
+  const gq = await page.evaluate(({ id, nid }) => { const m = __arrange.model, c = m.clipById(id); return { n: c.notes.find((x) => x.id === nid), o: c.span.o / m.midiFramesPerTick() }; }, { id: cid, nid });
+  ok("Quantize › Groove puts the note where the groove plays that 16th (half a 16th late) and leans its velocity to the accent", gq.n.t - gq.o === 240 + 120 && gq.n.v > 60, JSON.stringify(gq));
+}
+
+// 18. A .mid through Import (pick 52), and Z / X in the roll (pick 39).
+{
+  // A tiny .mid by hand: format 0, 96 ticks a beat, C3 then E3, a beat each.
+  const trk = [0x00, 0xff, 0x03, 4, ...Buffer.from("Riff"), 0x00, 0x90, 60, 100, 96, 0x80, 60, 0, 0x00, 0x90, 64, 90, 96, 0x80, 64, 0, 0x00, 0xff, 0x2f, 0x00];
+  const mid = Buffer.from([...Buffer.from("MThd"), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from("MTrk"), 0, 0, 0, trk.length, ...trk]);
+  const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
+  await page.setInputFiles("#file", { name: "riff.mid", mimeType: "audio/midi", buffer: mid });
+  await sleep(800);
+  const riff = await page.evaluate(() => { const m = __arrange.model, t = m.tracks().find((x) => x.name === "Riff"); const c = t && m.clips().find((x) => x.span.t === t.id); return t ? { midi: !!t.midi, notes: c?.notes?.map((n) => [n.p, n.t - c.span.o / m.midiFramesPerTick()]) } : null; });
+  ok("importing a .mid makes a MIDI track with its notes", (await page.evaluate(() => __arrange.model.tracks().length)) === tracksBefore + 1 && riff?.midi && JSON.stringify(riff.notes) === `[[60,0],[64,${PPQ}]]`, JSON.stringify(riff));
+  // Z zooms the roll to the selected notes; X goes back.
+  const rid = await page.evaluate(() => { const m = __arrange.model, t = m.tracks().find((x) => x.name === "Riff"), c = m.clips().find((x) => x.span.t === t.id); __arrange.st.selection = [c.id]; __arrange.st.noteSel = { clip: c.id, ids: [c.notes[0].id] }; __arrange.act.invalidate(); return c.id; });
+  await sleep(400);
+  const span0 = (await page.locator("#piano-roll").getAttribute("data-view")).split(":").map(Number);
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("z");
+  await sleep(200);
+  const span1 = (await page.locator("#piano-roll").getAttribute("data-view")).split(":").map(Number);
+  await page.keyboard.press("x");
+  await sleep(200);
+  const span2 = (await page.locator("#piano-roll").getAttribute("data-view")).split(":").map(Number);
+  ok("Z zooms the roll in to the selected note, X back", span1[1] - span1[0] < (span0[1] - span0[0]) / 2 && span2.join() === span0.join(), `${span0} → ${span1} → ${span2}`);
+  void rid;
+}
+
+// 19. Multi-clip editing (pick 14, Live's): two MIDI clips on two tracks selected → one roll, the focused one edits.
+{
+  const pair = await page.evaluate(() => {
+    const m = __arrange.model, riff = m.tracks().find((t) => t.name === "Riff"), mid = m.tracks().find((t) => t.name !== "Riff" && t.midi);
+    const a = m.clips().find((c) => c.span.t === riff.id), b = m.clips().filter((c) => c.span.t === mid.id && c.notes)[0];
+    __arrange.st.selection = [a.id, b.id]; __arrange.st.rollFocus = null; __arrange.act.invalidate();
+    return [a.id, b.id];
+  });
+  await sleep(500);
+  const chips = await page.locator("[data-roll-clip]").count();
+  ok("two selected MIDI clips show in one roll, named over the ruler", chips === 2, String(chips));
+  const focused0 = await page.locator('[data-roll-clip][aria-pressed="true"]').getAttribute("data-roll-clip");
+  const other = pair.find((x) => x !== focused0);
+  await page.click(`[data-roll-clip="${other}"]`);
+  await sleep(300);
+  ok("clicking the other clip's name focuses it", (await page.locator('[data-roll-clip][aria-pressed="true"]').getAttribute("data-roll-clip")) === other);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "multi-clip.png") });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

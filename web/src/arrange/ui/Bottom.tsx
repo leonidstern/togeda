@@ -16,6 +16,7 @@ import { LAUNCH_Q, type SessionClip } from "../session";
 import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { PianoRoll } from "./PianoRoll";
+import { NoteTools } from "./NoteTools";
 import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
@@ -46,12 +47,16 @@ export function Bottom() {
 }
 
 function Detail() {
-  const { st, act, model, trackColor, commands, bridge, session, canEdit } = useApp();
+  const { st, act, model, trackColor, commands, bridge, session, canEdit, ui } = useApp();
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
-  const clip = ids.length === 1 ? model.clipById(ids[0]) : undefined;
+  // Several MIDI clips selected (on up to 8 tracks, Live's Multi-Clip Editing, pick 14): one piano roll shows them all
+  // and edits the focused one.
+  const picked = ids.map((x) => model.clipById(x)).filter((c): c is NonNullable<typeof c> => !!c);
+  const multi = ids.length > 1 && picked.length === ids.length && picked.every((c) => !!c.notes) && new Set(picked.map((c) => c.span.t)).size <= 8 ? picked : null;
+  const clip = ids.length === 1 ? model.clipById(ids[0]) : multi ? multi.find((c) => c.id === st.rollFocus) ?? multi[0] : undefined;
   const track = view === "track"
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
@@ -127,7 +132,8 @@ function Detail() {
         : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
           : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
         : pts ? <PointProps sel={pts} />
-        : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} /><PianoRoll clip={clip} color={color} /></div>
+        : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} /><PianoRoll clip={clip} color={color}
+            others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} /></div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
     </>
@@ -361,6 +367,7 @@ function PointProps({ sel }: { sel: { node: string; target: "vol" | "pan"; ids: 
  */
 function MidiProps({ c }: { c: Clip }) {
   const { model, canEdit, playhead, undo } = useApp();
+  const [tab, setTab] = useState(midiTab);
   const edit = canEdit();
   const fpt = model.midiFramesPerTick(), o = c.span.o / fpt, len = c.span.n / fpt, shift = c.span.s - o;
   const trimStart = (to: number) => {
@@ -380,8 +387,15 @@ function MidiProps({ c }: { c: Clip }) {
   const setLoop = (l: [number, number] | null, name: string) => { if (edit) undo.step(name, () => model.setMidiLoop(c.id, l)); };
   const notes = c.notes ?? [];
   return (
-    <div className="inspector flex-none flex border-r border-line text-sm">
-      <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+    // One panel, two tabs (Leo 2026-11-28, "combine somehow these three panels"; Live 12's clip panel): the clip, and its notes' tools.
+    <div className="inspector flex-none flex flex-col w-[248px] border-r border-line text-sm">
+      <Seg role="tablist" aria-label="MIDI clip settings" className="mx-2.5 mt-2 w-fit">
+        {(["clip", "notes", "tools"] as const).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} data-midi-tab={k} className={cx(segItemSm, tab === k && segOn)}
+            onClick={() => { midiTab = k; setTab(k); }}>{k === "clip" ? "Settings" : k === "notes" ? "Notes" : "Tools"}</button>
+        ))}
+      </Seg>
+      {tab !== "clip" ? <NoteTools c={c} part={tab} /> : <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>
           <label htmlFor="clip-start" className={rowLabel}>Start</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: trims the clip's start" value={c.span.s} disabled={!edit} onSet={trimStart} />
@@ -391,38 +405,35 @@ function MidiProps({ c }: { c: Clip }) {
             <Button className={setBtn} isDisabled={!edit || playhead() <= c.span.s} onPress={() => trimTo(playhead() - c.span.s)} aria-label="Set End to the playhead">Set</Button></span>
           <label htmlFor="clip-length" className={rowLabel}>Length</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-length" length label="Length, bars.beats.sixteenths: trims the clip" value={len} disabled={!edit} onSet={trimTo} /> bars</span>
+          {loop && <>
+            <label htmlFor="midi-loop-start" className={rowLabel}>Loop</label>
+            <BarsField id="midi-loop-start" label="Loop start, bar.beat.sixteenth" value={loop[0] + shift} disabled={!edit}
+              onSet={(v) => setLoop([Math.max(0, v - shift), loop[1]], "Move Loop")} />
+            <label htmlFor="midi-loop-length" className={rowLabel}>Loop Len.</label>
+            <span className="flex items-center gap-1.5"><BarsField id="midi-loop-length" length label="Loop length, bars.beats.sixteenths" value={loop[1]} disabled={!edit}
+              onSet={(v) => setLoop([loop[0], Math.max(PPQ / 4, v)], "Change Loop Length")} /> bars</span>
+          </>}
         </div>
-        <span id="midi-count" className="text-text2 text-xs leading-[1.35]">{notes.length === 0 ? "No notes yet: double-click the grid to add one." : `${notes.length} note${notes.length === 1 ? "" : "s"}${notes.some((n) => n.lk) ? `, ${notes.filter((n) => n.lk).length} locked for agents` : ""}`} · plays a test tone</span>
-      </div>
-      <div className="w-px my-2.5 bg-seg flex-none" />
-      <div className="w-[212px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <span className="flex items-center gap-1.5">
           <ToggleButton id="midi-loop" isSelected={!!loop} isDisabled={!edit}
             onChange={(on) => setLoop(on ? [o, Math.min(len, model.ticksPerBar())] : null, on ? "Loop Clip" : "Unloop Clip")}
             className={cx("h-ctl-sm px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", loop ? "bg-accent text-white" : "bg-ctl text-text")}>
             Loop
           </ToggleButton>
+          {/* Pick 15: agents leave the notes alone; you can still edit them. Single notes lock from the piano roll's right-click menu. */}
+          <ToggleButton id="midi-agent-lock" isSelected={!!c.nl} isDisabled={!edit}
+            onChange={(on) => undo.step(on ? "Lock Clip for Agents" : "Unlock Clip for Agents", () => { model.lockClipNotes(c.id, on); model.doc.commit(); })}
+            className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", c.nl ? "bg-accent text-white" : "bg-ctl text-text")}>
+            {c.nl ? "Locked for Agents" : "Lock for Agents"}
+          </ToggleButton>
         </span>
-        {loop && <div className={grid}>
-          <label htmlFor="midi-loop-start" className={rowLabel}>Position</label>
-          <BarsField id="midi-loop-start" label="Loop start, bar.beat.sixteenth" value={loop[0] + shift} disabled={!edit}
-            onSet={(v) => setLoop([Math.max(0, v - shift), loop[1]], "Move Loop")} />
-          <label htmlFor="midi-loop-length" className={rowLabel}>Length</label>
-          <span className="flex items-center gap-1.5"><BarsField id="midi-loop-length" length label="Loop length, bars.beats.sixteenths" value={loop[1]} disabled={!edit}
-            onSet={(v) => setLoop([loop[0], Math.max(PPQ / 4, v)], "Change Loop Length")} /> bars</span>
-        </div>}
-        <span className="text-text2 text-xs leading-[1.35]">{loop ? "The notes in the loop repeat to the clip's end. Drag the brace on the ruler to move it." : "Loop repeats part of the clip to its end."}</span>
-        {/* Pick 15 (Leo 2026-11-28): agents leave the notes alone; you can still edit them. Single notes lock from the piano roll's right-click menu. */}
-        <ToggleButton id="midi-agent-lock" isSelected={!!c.nl} isDisabled={!edit}
-          onChange={(on) => undo.step(on ? "Lock Clip for Agents" : "Unlock Clip for Agents", () => { model.lockClipNotes(c.id, on); model.doc.commit(); })}
-          className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40 mt-1", c.nl ? "bg-accent text-white" : "bg-ctl text-text")}>
-          {c.nl ? "Locked for Agents" : "Lock for Agents"}
-        </ToggleButton>
-        <span className="text-text2 text-xs leading-[1.35]">{c.nl ? "Agents can't change these notes. You still can." : "Or lock single notes: right-click them in the piano roll."}</span>
-      </div>
+        <span id="midi-count" className="text-text2 text-xs leading-[1.35]">{notes.length === 0 ? "No notes yet: double-click the grid to add one." : `${notes.length} note${notes.length === 1 ? "" : "s"}${notes.some((n) => n.lk) ? `, ${notes.filter((n) => n.lk).length} locked for agents` : ""}`} · plays a test tone</span>
+      </div>}
     </div>
   );
 }
+/** The MIDI panel's tab, kept while the page is open. */
+let midiTab: "clip" | "notes" | "tools" = "clip";
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {

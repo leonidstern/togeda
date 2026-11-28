@@ -185,7 +185,7 @@ export function Toolbar() {
         const folded: MenuEntry[] = more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t }));
         act.openMenu(r.right - 220, r.bottom + 6, inApp ? folded : [...folded, ...(folded.length ? ["-" as const] : []), ...app.menuTree()], e.pointerType === "keyboard");
       }}>More</Tool>}
-      <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject,.aaf" multiple hidden
+      <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject,.aaf,.mid,.midi" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
       </div>
     </header>
