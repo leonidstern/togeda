@@ -33,9 +33,11 @@ function db(): Promise<IDBDatabase> {
 export async function idb<T>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
   const d = await db();
   return new Promise((ok, err) => {
-    const r = f(d.transaction(store, mode).objectStore(store));
-    r.onsuccess = () => ok(r.result as T);
-    r.onerror = () => err(r.error);
+    // Done when the transaction commits, not when the request succeeds: a commit can still abort (quota).
+    const tx = d.transaction(store, mode);
+    const r = f(tx.objectStore(store));
+    tx.oncomplete = () => ok(r.result as T);
+    tx.onabort = () => err(tx.error ?? r.error ?? new Error("IndexedDB transaction aborted"));
   });
 }
 
@@ -90,19 +92,28 @@ export async function uploadBlob(
   const todo = Array.from({ length: count }, (_, i) => i + 1).filter((n) => !s.parts[n]);
   let done = count - todo.length;
   onProgress(done / count);
+  let stopped = false;
   const worker = async () => {
-    for (let n = todo.shift(); n !== undefined; n = todo.shift()) {
-      const part = n;
-      const body = blob.slice((part - 1) * a.partSize, part * a.partSize);
-      const r = await retry(() =>
-        send(`${base}/mpu/${encodeURIComponent(s.mpu)}/${part}`, { method: "PUT", headers, body }),
-      );
-      s.parts[part] = ((await r.json()) as { etag: string }).etag;
-      await idb("mpu", "readwrite", (st) => st.put(s, a.upload));
-      onProgress(++done / count);
+    try {
+      for (let n = todo.shift(); n !== undefined && !stopped; n = todo.shift()) {
+        const part = n;
+        const body = blob.slice((part - 1) * a.partSize, part * a.partSize);
+        const r = await retry(() =>
+          send(`${base}/mpu/${encodeURIComponent(s.mpu)}/${part}`, { method: "PUT", headers, body }),
+        );
+        s.parts[part] = ((await r.json()) as { etag: string }).etag;
+        await idb("mpu", "readwrite", (st) => st.put(s, a.upload));
+        onProgress(++done / count);
+      }
+    } catch (e) {
+      stopped = true; // no worker takes another part after the first terminal error
+      throw e;
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  // Every worker has finished (or stopped) before a failed attempt returns, so none is left saving resume state.
+  const ended = await Promise.allSettled([worker(), worker(), worker(), worker()]);
+  const failed = ended.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
   const parts = Object.entries(s.parts).map(([part, etag]) => ({ part: Number(part), etag }));
   await retry(() =>
     send(`${base}/mpu/${encodeURIComponent(s.mpu)}/complete`, {
