@@ -661,6 +661,15 @@ export class BridgeClient {
     const m = await this.request({ t: "songRelink", project, token, name }, 10_000).catch(() => null);
     return m?.t === "song";
   }
+  /**
+   * Settings of every plug-in whose own window is open, read now and saved (an agent asked for the project as it
+   * is: songFolder.ts flush). Resolves once they're in, at most 3 s.
+   */
+  async readOpenEditors(): Promise<void> {
+    const asks = [...this.editors].map((e) => { const [track, key] = e.split("|"); return this.request({ t: "state", track, key }, 3000).catch(() => null); });
+    await Promise.all(asks);
+    await new Promise((r) => setTimeout(r, 150)); // saveState's store, then the project
+  }
   /** Lock to This Mac (cloud upload pick 8): the app then never uploads the project's audio. */
   async songLock(project: string, on: boolean): Promise<boolean> {
     const m = await this.request({ t: "songLock", project, on }, 10_000);

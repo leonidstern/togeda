@@ -246,6 +246,8 @@ class SongFolder {
           if (!it.token) throw new Error("no token");
           await this.outside!(project, it.token, true, []);
         }
+        // What's in a plug-in's open window counts too.
+        if (it.kind === "flush") await this.bridge.readOpenEditors().catch(() => {});
         const s = this.now();
         if (s && s.project === project) await this.writeSong(s);
       } catch (e) { error = (e as Error).message || "the window couldn't take it"; }

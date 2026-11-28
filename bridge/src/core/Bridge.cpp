@@ -2570,7 +2570,9 @@ void Bridge::flushLevels() {
 void Bridge::tick() {
     // The window's project: its heartbeat once a second, kept by the app itself so a busy or hidden page
     // (its timers slowed) never looks closed to an agent.
-    if (songs_ && songConn_ && songInbox_ && !songProject_.empty()) songs_->heartbeat(songProject_);
+    // An older page (the app updated, the window not restarted) says so ("inbox": false): agents write the file
+    // as before and warn that the window's unsaved edits aren't in it.
+    if (songs_ && songConn_ && !songProject_.empty()) songs_->heartbeat(songProject_, songInbox_);
     // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
     if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
         lastCode_ = code_;

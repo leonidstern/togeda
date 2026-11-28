@@ -104,7 +104,7 @@ public:
     // writing the song file: "<id>.flush" (write the song now, so I read your latest) or "<id>.togeda" (my edits:
     // bring them in and write). The window answers each with "<id>.done" ("ok" or why not).
     struct InboxItem { std::string id, kind; fs::path file; };  // kind "flush" or "edit"
-    void heartbeat(const std::string& project);
+    void heartbeat(const std::string& project, bool inbox = true);  // inbox: the page answers the inbox
     void heartbeatEnd(const std::string& project);  // the window closed it
     std::vector<InboxItem> inbox(const std::string& project) const;
     // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.

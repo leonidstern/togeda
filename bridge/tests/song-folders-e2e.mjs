@@ -217,10 +217,12 @@ try {
   {
     const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
     await ask(app, { t: "songCheck", project: "p8" });
-    ok(!fs.existsSync(path.join(o.folder, ".togeda-window")), "a page that doesn't say it answers the inbox gets no heartbeat (agents write as before)");
+    await new Promise((r) => setTimeout(r, 1300)); // the app's own heartbeat, once a second
+    const old = JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8"));
+    ok(old.inbox === false, "a page that doesn't say it answers the inbox: the heartbeat says so (agents write as before, and warn)");
     await ask(app, { t: "songCheck", project: "p8", inbox: true });
     const beat = JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8"));
-    ok(beat.pid > 0 && Math.abs(beat.at - Date.now() / 1000) < 5, "the open window's folder has a heartbeat");
+    ok(beat.pid > 0 && beat.inbox === true && Math.abs(beat.at - Date.now() / 1000) < 5, "the open window's folder has a heartbeat");
     const box = path.join(o.folder, ".togeda-inbox");
     fs.mkdirSync(box, { recursive: true });
     fs.writeFileSync(path.join(box, "a1.flush"), "");
