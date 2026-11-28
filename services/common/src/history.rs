@@ -150,13 +150,13 @@ async fn import(
         let doc = LoroDoc::new();
         if let Some(p) = packed {
             let st = doc.import(&p).map_err(|e| e.to_string())?;
-            unresolved(&st)?;
+            warn_unresolved(&st);
         }
         let blobs: Vec<Vec<u8>> = rows.into_iter().map(|(_, b)| b).collect();
         if !blobs.is_empty() {
             // One batch: a row may wait for one that comes later in it.
             let st = doc.import_batch(&blobs).map_err(|e| e.to_string())?;
-            unresolved(&st)?;
+            warn_unresolved(&st);
         }
         Ok(doc)
     })
@@ -169,10 +169,16 @@ async fn import(
 /// it waiting isn't the whole history.
 fn unresolved(st: &loro::ImportStatus) -> Result<(), String> {
     match &st.pending {
-        Some(p) if !p.is_empty() => Err(format!(
-            "some updates wait for edits that aren't in the history ({p:?})"
-        )),
+        Some(p) if !p.is_empty() => Err(format!("some updates wait for edits that aren't in the history ({p:?})")),
         _ => Ok(()),
+    }
+}
+
+/// The project still opens without the waiting edits (Leo 2026-11-28, "do
+/// recs": one lost edit beats a project nobody can open); the gap is logged.
+fn warn_unresolved(st: &loro::ImportStatus) {
+    if let Err(e) = unresolved(st) {
+        tracing::warn!("history opened without some edits: {e}");
     }
 }
 
@@ -194,7 +200,7 @@ mod tests {
     use loro::ExportMode;
 
     #[test]
-    fn rows_that_wait_for_missing_edits_are_refused() {
+    fn rows_that_wait_for_missing_edits_are_found() {
         let a = LoroDoc::new();
         a.set_peer_id(1).unwrap();
         a.get_map("m").insert("x", 1).unwrap();
