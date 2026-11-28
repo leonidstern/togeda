@@ -42,7 +42,12 @@ if (inApp) {
     /** A menu in the Mac's menu bar was chosen (setMenus), or the Jump List's New Project: kept until the menus exist. */
     command(id: string) { if (menuRunner) menuRunner(id); else pendingCommands.push(id); },
     /** Before the window closes or Bridge quits: every edit on disk. */
-    async flush() { await Promise.all(flushes.map((f) => f().catch(() => {}))); },
+    async flush() {
+      // Every save runs to its end; a failed one makes the whole flush fail, so the caller can't take it for a saved page.
+      const done = await Promise.allSettled(flushes.map((f) => f()));
+      const bad = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (bad) throw bad.reason;
+    },
   };
 }
 
