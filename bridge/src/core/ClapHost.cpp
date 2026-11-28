@@ -478,7 +478,7 @@ public:
                 if (onEditorClosed) onEditorClosed();
             },
             [this](int& width, int& height) {  // the user resized the frame: the plug-in has its say
-                if (!gui_ || width <= 0 || height <= 0) return;
+                if (!window_ || !gui_ || !gui_->set_size || width <= 0 || height <= 0) return;  // not open yet, or not sizable
                 uint32_t uw = uint32_t(width), uh = uint32_t(height);
                 if (gui_->adjust_size) gui_->adjust_size(plugin_, &uw, &uh);
                 if (gui_->set_size(plugin_, uw, uh)) width = int(uw), height = int(uh);

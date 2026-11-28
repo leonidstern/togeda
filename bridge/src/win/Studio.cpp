@@ -600,11 +600,8 @@ void Studio::Impl::configure() {
                                                 LPWSTR u = nullptr;
                                                 a->get_Uri(&u);
                                                 const std::string to = take(u);
-                                                if (to == origin || to.rfind(origin + "/", 0) == 0) {
-                                                    loaded = false;  // commands wait for this load's page
-                                                    return S_OK;
-                                                }
-                                                if (to.rfind("about:", 0) == 0 || to.rfind("data:", 0) == 0 || to.rfind("blob:", 0) == 0)
+                                                if (to == origin || to.rfind(origin + "/", 0) == 0 || to.rfind("about:", 0) == 0 ||
+                                                    to.rfind("data:", 0) == 0 || to.rfind("blob:", 0) == 0)
                                                     return S_OK;
                                                 a->put_Cancel(TRUE);
                                                 openOutside(to);
@@ -628,13 +625,11 @@ void Studio::Impl::configure() {
                                                  }
                                                  windowState();
                                                  // A failed load shows an error document, not the page: no window.togedaApp
-                                                 // there to take the commands, so they wait for a load that worked.
+                                                 // there to take the commands, so they wait for a load that worked. (A failed
+                                                 // one doesn't unset `loaded`: a download also ends a navigation as failed.)
                                                  BOOL succeeded = TRUE;
                                                  if (done) done->get_IsSuccess(&succeeded);
-                                                 if (!succeeded || (lastUrl != origin && lastUrl.rfind(origin + "/", 0) != 0)) {
-                                                     loaded = false;
-                                                     return S_OK;
-                                                 }
+                                                 if (!succeeded) return S_OK;
                                                  loaded = true;
                                                  auto queued = std::move(commands);
                                                  commands.clear();
