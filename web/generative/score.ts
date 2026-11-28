@@ -3,7 +3,7 @@
 // Chords per bar (with their 7ths, 9ths and sus), an energy level from 0 to 10 per stretch of bars (or a build
 // between two levels), and cue hits in seconds from the picture. Pure: the command line reads and writes the
 // plan (togeda score) and checks a project against it (togeda check).
-import { CH, CLAP, CRASH, K, OH, PH, RIDE, RIM, seeded, type NoteIn } from "./common";
+import { CH, CLAP, OH, PH, RIM, type NoteIn } from "./common";
 
 // ---------- Chords ----------
 
@@ -176,101 +176,7 @@ export function voicing(h: Harm, opts: { center?: number; max?: number; prev?: n
 }
 /** The chord's bass note low (E1 to D#2, C3 being middle C). */
 export const bassPitch = (h: Harm) => 40 + pc(h.bass - 4);
-/** An interval over the chord's root moved to the chord's nearest tone (keeping its octave): an acid line's 3rd becomes this chord's 3rd. */
-export function snapToChord(interval: number, h: Harm): number {
-  const oct = Math.floor(interval / 12) * 12, x = pc(interval), tones = [...new Set(h.tones.map(pc))];
-  let best = tones[0] ?? 0;
-  for (const t of tones) if (Math.abs(t - x) < Math.abs(best - x)) best = t;
-  return oct + best;
-}
-
-// ---------- Shaping notes by the plan ----------
-
-const DRUM_HATS = new Set([CH, PH, OH, RIDE, 53, 70, 82]);
-/**
- * Notes shaped by the energy of each bar (0-10): softer when low; under 6 the hats and comping thin to 8ths, under
- * 5 the ghosts go, under 1 nothing plays; at 8 and over the hats fill to 16ths. `drums` says it's a drum part;
- * `thin` false (a drummer's take, a saved part) only changes loudness, never the notes played.
- */
-export function shapeEnergy(notes: NoteIn[], level: (bar: number) => number, beats: number, drums: boolean, thin = true): NoteIn[] {
-  const out: NoteIn[] = [];
-  const bars = new Map<number, NoteIn[]>();
-  for (const n of notes) { const b = Math.floor(n.at / beats + 1e-9); (bars.get(b) ?? bars.set(b, []).get(b)!).push(n); }
-  for (const [b, list] of bars) {
-    const e = level(b);
-    if (!Number.isFinite(e)) { out.push(...list); continue; }
-    if (e < 1 && thin) continue;
-    const scale = 0.45 + 0.055 * e;
-    for (const n of list) {
-      const p = Number(n.pitch), pos = n.at - b * beats, v = n.velocity ?? 100;
-      const on8th = Math.abs(pos * 2 - Math.round(pos * 2)) < 0.01;
-      if (!thin) { out.push({ ...n, velocity: clampV(v * Math.max(0.7, scale)) }); continue; }
-      if (drums && e < 6 && DRUM_HATS.has(p) && !on8th) continue;
-      if (e < 5 && v < 70 && p !== CRASH) continue;
-      // Under 6 the comping thins: no 16ths, and the stabs off beats 2 and 4 drop out.
-      if (!drums && e < 6 && n.length < 1 && (!on8th || (Math.abs(pos - Math.round(pos)) > 0.01 && Math.floor(pos) % 2 === 1))) continue;
-      out.push({ ...n, velocity: clampV(v * scale) });
-    }
-    if (drums && thin && e >= 8) {
-      const hats = list.filter((n) => Number(n.pitch) === CH);
-      if (hats.length && hats.length < beats * 4)
-        for (let s = 0; s < beats * 4; s++) { const at = b * beats + s / 4; if (!hats.some((h) => Math.abs(h.at - at) < 0.06)) out.push({ pitch: CH, at, length: 0.12, velocity: clampV(52 * scale) }); }
-    }
-  }
-  return out.sort((a, b) => a.at - b.at);
-}
 export const clampV = (v: number) => Math.max(1, Math.min(127, Math.round(v)));
-export type Part = "drums" | "bass" | "chords" | "arp" | "melody";
-/**
- * The cue hits (beats from the part's start): drums put a kick and a crash on each and leave the 8th before
- * it open; chords and arps a full stab of the chord there; the bass its chord's root; a melody moves its
- * nearest note onto it (else adds a chord tone), accented. "open" leaves the cue itself empty instead.
- */
-export function hitCues(notes: NoteIn[], part: Part, cues: number[], harmAt: ((beat: number) => Harm | null) | null, mode: "hit" | "open" = "hit", levelAt?: (beat: number) => number): NoteIn[] {
-  let out = [...notes];
-  for (const c of cues) {
-    if (mode === "open") { out = out.filter((n) => n.at < c - 0.5 || n.at > c + 0.25); continue; }
-    if (part === "drums") {
-      out = out.filter((n) => !(n.at >= c - 0.5 && n.at < c - 0.02) && !(Math.abs(n.at - c) < 0.02 && Number(n.pitch) !== K && Number(n.pitch) !== CRASH));
-      out = out.filter((n) => !(Math.abs(n.at - c) < 0.02));
-      // A crash only where the music is up (6 and over, or no plan); in the quiet a kick alone marks it.
-      const e = levelAt?.(c) ?? NaN;
-      if (e < 1 && thin) continue;
-      out.push({ pitch: K, at: c, length: 0.25, velocity: e < 6 ? 118 : 124 });
-      if (!(e < 6)) out.push({ pitch: CRASH, at: c, length: 2, velocity: 118 });
-    } else {
-      const h = harmAt?.(c) ?? null;
-      if (part === "melody") {
-        const near = out.filter((n) => Math.abs(n.at - c) <= 0.5).sort((a, b) => Math.abs(a.at - c) - Math.abs(b.at - c))[0];
-        if (near) { near.at = c; near.velocity = 122; continue; }
-        if (h) out.push({ pitch: voicing(h, { center: 74, max: 3 })[2] ?? 74, at: c, length: 0.5, velocity: 122 });
-        continue;
-      }
-      out = out.filter((n) => Math.abs(n.at - c) >= 0.12);
-      if (!h) continue;
-      if (part === "bass") out.push({ pitch: bassPitch(h), at: c, length: 0.5, velocity: 124 });
-      else for (const p of voicing(h, { max: part === "arp" ? 3 : 5 })) out.push({ pitch: p, at: c, length: 0.45, velocity: 120 });
-    }
-  }
-  return out.sort((a, b) => a.at - b.at);
-}
-/**
- * Velocity as a player varies it (on by default; --straight leaves it): the downbeat and beat 3 a little
- * over, the 8th off the beat a little under, the 16ths in between further under, and a small scatter that is
- * the same at the same place in every bar (a loop played the same stays a loop; `vary` and takes change it).
- * Cue hits and crashes (118 and over) stay as they are. A tune takes less of it (`amount`): its quieter notes
- * still have to be heard as the line.
- */
-export function humanize(notes: NoteIn[], seed = 1, beats = 4, amount = 1): NoteIn[] {
-  return notes.map((n) => {
-    const v = n.velocity ?? 100;
-    if (v >= 118) return n;
-    const pos = ((n.at % beats) + beats) % beats, inBeat = pos - Math.floor(pos + 1e-9);
-    const shape = inBeat < 0.02 ? (Math.floor(pos + 1e-9) % 2 === 0 ? 0.08 : 0.03) : Math.abs(inBeat - 0.5) < 0.02 ? -0.05 : -0.13;
-    const scatter = seeded(seed * 7919 + Math.round(pos * 48) * 131 + Number(n.pitch) * 17)() - 0.5;
-    return { ...n, velocity: clampV(v * (1 + shape * amount) + scatter * 14 * amount) };
-  });
-}
 
 // ---------- The project's own drums ----------
 

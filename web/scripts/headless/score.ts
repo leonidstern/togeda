@@ -2,11 +2,11 @@
 // the project's meta `scorePlan`, read by every pattern and arrange, and checked by `togeda check`: each
 // section's energy and its direction at the changes, a hit on each cue within 30 ms, the chords bar by bar.
 import type { Model } from "../../src/arrange/model";
-import { harmony, readBars } from "../../src/arrange/midiOps";
+import { readBars } from "../../src/arrange/midiOps";
 import { score as S, type Key } from "../../generative";
 
 const RATE = 48000;
-export type Plan = S.ScorePlan;
+type Plan = S.ScorePlan;
 export const getPlan = (m: Model): Plan | null => S.readPlan(m.meta.get("scorePlan"));
 export function setPlan(m: Model, p: Plan | null) {
   if (!p || (!p.chords.length && !p.energy.length && !p.cues.length)) m.meta.delete("scorePlan");
@@ -15,8 +15,8 @@ export function setPlan(m: Model, p: Plan | null) {
 }
 const beatTicks = (m: Model) => m.ticksPerBar() / ((m.sig()[0] * 4) / m.sig()[1]);
 /** The project's bar (1-based) a tick is in. */
-export const barOfTick = (m: Model, t: number) => Math.floor(m.tempoMap().barAt(t) + 1e-9) + 1;
-export const secondsOfTick = (m: Model, t: number) => m.ticksToFrames(t) / RATE;
+const barOfTick = (m: Model, t: number) => Math.floor(m.tempoMap().barAt(t) + 1e-9) + 1;
+const secondsOfTick = (m: Model, t: number) => m.ticksToFrames(t) / RATE;
 export const tickOfSecond = (m: Model, s: number) => m.framesToTicks(s * RATE);
 /** Where a cue falls as bar.beat (the beat with its fraction). */
 export function cueBar(m: Model, s: number): string {
@@ -24,23 +24,13 @@ export function cueBar(m: Model, s: number): string {
   return `${b}.${Math.round(beat * 100) / 100}`;
 }
 
-/**
- * What a part placed at `at` for `bars` bars reads from the plan (or from --chords, --energy, --cues given to the
- * command, which win): the chord at each of its bars, its bars' energy, its cues in beats from its start.
- */
-export function planFor(m: Model, at: number, bars: number, given: { chords?: string; energy?: string; cues?: string } = {}) {
+/** What a part placed at `at` reads from the plan (or --chords, which wins): the chord at each of its bars. */
+export function planFor(m: Model, at: number, _bars: number, given: { chords?: string } = {}) {
   const plan = getPlan(m) ?? S.emptyPlan(), first = barOfTick(m, at);
   const chords = given.chords ? S.parseChords(given.chords, first) : plan.chords;
-  const energy = given.energy ? S.parseEnergy(given.energy) : plan.energy;
-  const cues = given.cues ? S.parseCues(given.cues) : plan.cues;
-  const used: string[] = [];
   let chordAt: Key["chordAt"];
-  if (chords.length) { const p = { ...plan, chords }; chordAt = (b) => S.chordAtBar(p, first + b); used.push("chords"); }
-  let level: ((b: number) => number) | undefined;
-  if (energy.length) { const e = S.energyBars(energy, first + bars + 1).level; level = (b) => e[first + b - 1] ?? NaN; used.push("energy"); }
-  const bt = beatTicks(m), cueBeats = cues.map((c) => (tickOfSecond(m, c.at) - at) / bt).filter((x) => x >= 0 && x < bars * (bt ? m.ticksPerBar() / bt : 4));
-  if (cueBeats.length) used.push(`${cueBeats.length} cue${cueBeats.length === 1 ? "" : "s"}`);
-  return { chordAt, energy: level, cues: cueBeats, used };
+  if (chords.length) { const p = { ...plan, chords }; chordAt = (b) => S.chordAtBar(p, first + b); }
+  return { chordAt };
 }
 
 /** The project's own drum tracks (one sound each: Kick, Snare, Hat…) and the note each plays; null with a "Drums" track or fewer than two. */
@@ -59,13 +49,6 @@ export function kitOf(m: Model): S.Kit | null {
     kit[piece] = { track: t.name, pitch };
   }
   return Object.keys(kit).length >= 2 ? kit : null;
-}
-/** The kick's hits from the project's drums (a Drums track, else the kit's Kick), as General MIDI kicks. */
-export function kickTrack(m: Model): { id: string; asKick: boolean } | null {
-  const dt = m.tracks().find((x) => x.midi && x.name.toLowerCase() === "drums");
-  if (dt) return { id: dt.id, asKick: false };
-  const k = kitOf(m)?.kick, t = k ? m.tracks().find((x) => x.name === k.track) : null;
-  return t ? { id: t.id, asKick: true } : null;
 }
 
 // ---------- Checking against the plan ----------
@@ -94,16 +77,18 @@ export function checkPlan(m: Model, plan: Plan, heard?: Heard): { lines: string[
       notes.push({ track: t.name, drums, p: x.note, v: x.velocity, len: x.length, bar: barOfTick(m, tick), sec: secondsOfTick(m, tick) });
     }
   }
-  // 1. Chords.
+  // 1. Chords: the bar's pitched notes on the plan's chord tones (three in four, by count), not a guessed chord name.
   if (plan.chords.length) {
-    const got = harmony(m).bars, off: string[] = [];
-    for (const b of got) {
-      const want = S.chordAtBar(plan, b.bar), have = S.parseChord(b.chord);
-      if (!want || !have) continue;
-      const w = S.chordClasses(want), h = S.chordClasses(have);
-      if (!(h.every((x) => w.includes(x)) || have.root === want.root)) off.push(`bar ${b.bar}: ${b.chord}, the plan has ${want.name}`);
+    const off: string[] = [];
+    let n = 0;
+    for (let b = 1; b <= Math.max(0, ...notes.map((x) => x.bar)); b++) {
+      const want = S.chordAtBar(plan, b), here = notes.filter((x) => x.bar === b && !x.drums);
+      if (!want || !here.length) continue;
+      n++;
+      const cls = S.chordClasses(want), outside = here.filter((x) => !cls.includes(x.p % 12));
+      if (outside.length > here.length / 4) off.push(`bar ${b}: ${outside.length} of ${here.length} notes off ${want.name} (${[...new Set(outside.map((x) => `${["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][x.p % 12]} on ${x.track}`))].slice(0, 4).join(", ")})`);
     }
-    lines.push(`chords: ${got.length - off.length} of ${got.length} bars follow the plan`);
+    lines.push(`chords: ${n - off.length} of ${n} bars follow the plan`);
     broken.push(...off);
   }
   // 2. Cues.
@@ -191,7 +176,7 @@ function partOfTrack(name: string, role: string | null | undefined): string | nu
   return "chords";
 }
 /** Every note of the project's unmuted MIDI tracks with its part, bar (1-based) and place in the bar (beats). */
-export function partNotes(m: Model): PartNote[] {
+function partNotes(m: Model): PartNote[] {
   const map = m.tempoMap(), bt = beatTicks(m), out: PartNote[] = [];
   const last = Math.max(1, ...m.clips().map((c) => barOfTick(m, m.clipEnd(c) - 1)));
   for (const t of m.tracks().filter((x) => x.midi && !x.mute)) {
@@ -215,7 +200,7 @@ function density(ns: PartNote[], a: number, b: number): Record<string, number> {
   return out;
 }
 /** Swing as a percent (50 straight): how late the 8th off each beat comes, from the parts' notes there. */
-export function swingOf(ns: PartNote[]): number | null {
+function swingOf(ns: PartNote[]): number | null {
   const d = ns.map((x) => x.pos - Math.floor(x.pos)).filter((f) => f > 0.4 && f < 0.75).map((f) => f - 0.5);
   if (d.length < 8) return null;
   const s = [...d].sort((a, b) => a - b)[Math.floor(d.length / 2)];
@@ -254,7 +239,7 @@ function changeAt(ns: PartNote[], b: number, energy: number[]) {
   const step = (energy[b - 1] ?? 0) - (energy[b - 2] ?? 0);
   return { inn, out, crash, step, size: inn.length + out.length + (crash ? 1 : 0) + Math.abs(step) / Math.max(1e-9, Math.max(...energy)) * 4 };
 }
-export function energyPerBar(ns: PartNote[], n: number): number[] {
+function energyPerBar(ns: PartNote[], n: number): number[] {
   const bars = Array(n).fill(0);
   for (const x of ns) if (x.bar >= 1 && x.bar <= n) bars[x.bar - 1] += S.noteEnergy(x.p, x.v, x.len, PIECES.has(x.part));
   return bars;

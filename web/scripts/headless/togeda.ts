@@ -33,13 +33,12 @@ import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type Age
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
 import { folderOfLink, parseAgentLink } from "./projectLink";
-import { overall, tonicOf, contrast, hook, tension, shapeOf, type Shape } from "./taste";
+import { overall, tonicOf, contrast, hook, tension } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
-import { arrangeLike, type LikeSong } from "../../generative/like";
 import { Session } from "../../src/arrange/session";
 import { renderScore, type ScoreFile } from "./scoreFile";
-import { planFor, kitOf, kickTrack, getPlan, setPlan, checkPlan, checkParts, cueBar, tickOfSecond } from "./score";
-import { allPatterns, arrangeSong, formFromPlan, score as SC, savePart, savedPatterns, removeSaved, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
+import { planFor, kitOf, getPlan, setPlan, checkPlan, checkParts, cueBar, tickOfSecond } from "./score";
+import { allPatterns, score as SC, savePart, savedPatterns, removeSaved, indexRepeats, makeNotes, nearestLoop, source as genSource, SOURCES, timeOf, vary, withFeel, type FeelPiece } from "../../generative";
 
 const RATE = 48000;
 /** --json was given (score and check answer with objects then). */
@@ -673,7 +672,9 @@ async function compareDeep(o: Open, ref: string) {
   const off = groove.filter((g) => g.differentSteps >= 3);
   if (off.length) {
     say.push(`the groove differs on ${off.map((g) => `${g.drum} (${g.differentSteps} steps)`).join(", ")}`);
-    suggested.push(`togeda pattern ${P} algo --kick ${groove[0].reference.replace(/[KSH]/g, "x")} --snare ${groove[1].reference.replace(/[KSH]/g, "x")} --hats ${groove[2].reference.replace(/[KSH]/g, "x")} --bars 4 --track "Ref drums" --dry-run   # their drum pattern, to try next to yours`);
+    // Their groove as beats in the bar, to write into the score file's drum parts.
+    const beats = (row: string) => JSON.stringify([...row].flatMap((x, i) => (x === "." ? [] : [i / 4])));
+    suggested.push(`togeda score ${P} --file score.json   # their groove in your drum parts: Kick at ${beats(groove[0].reference)}, Snare at ${beats(groove[1].reference)}, Hat at ${beats(groove[2].reference)}`);
   }
   if (swing.mix !== null && swing.reference !== null && Math.abs(swing.mix - swing.reference) >= 4)
     say.push(`swing: yours ${swing.mix}%, theirs ${swing.reference}%`), suggested.push(`togeda vary ${P} '#<drums clip>' --swing ${r1(swing.reference / 100)} --dry-run   # their swing`);
@@ -709,12 +710,12 @@ async function compareDeep(o: Open, ref: string) {
     for (const st of mMono.stillRuns.slice(0, 2)) {
       const clipId = mine.drumTrack ? mine.clipAt?.(mine.drumTrack, st.fromBar + 7) : null;
       suggested.push(clipId ? `togeda vary ${P} '#${clipId}' --busier 0.4 --bar ${st.fromBar + 7 - (o.model.clipById(clipId) ? Math.floor(o.model.tempoMap().barAt(o.model.clipById(clipId)!.span.s) + 1e-9) : 0)} --dry-run   # something new in bars ${st.fromBar}-${st.toBar}`
-        : `togeda pattern ${P} techno-fill --at ${st.fromBar + 7} --bars 1 --track ${JSON.stringify(mine.drumTrack ?? "Drums")} --dry-run   # a fill to break bars ${st.fromBar}-${st.toBar}`);
+        : `togeda score ${P} --file score.json   # a fill in bar ${st.fromBar + 7} to break bars ${st.fromBar}-${st.toBar} (write it, or a drummer's: togeda patterns --fill)`);
     }
   }
-  // A fill into each change of yours that has nothing, where theirs mostly have one (pattern <style>-fill, Togeda's rules).
+  // A fill into each change of yours that has nothing, where theirs mostly have one (written, or a drummer's).
   if (rt.share.fill >= 0.3) for (const c of transitions(mine).filter((x) => changeText(x) === "nothing").slice(0, 3))
-    suggested.push(`togeda pattern ${P} techno-fill --at ${c.bar - 1} --bars 1 --track ${JSON.stringify(mine.drumTrack ?? "Drums")} --dry-run   # a fill into ${c.name} (bar ${c.bar})`);
+    suggested.push(`togeda patterns --fill   # then: togeda pattern ${P} <a drummer's fill> --at ${c.bar - 1} --bars 1 --track ${JSON.stringify(mine.drumTrack ?? "Drums")} --dry-run, or write a fill into bar ${c.bar - 1} in your score file (into ${c.name})`);
   if (rt.share.gap >= 0.3) for (const c of transitions(mine).filter((x) => changeText(x) === "nothing").slice(0, 2))
     suggested.push(`togeda auto ${P} main vol ${c.bar - 1}.4.1=0 ${c.bar - 1}.4.2=-60 ${c.bar - 1}.4.4=-60 ${c.bar}=0 --dry-run   # a gap on the last beat before ${c.name}`);
   // Contrast, hook and tension next to theirs (second round rec 6).
@@ -1007,7 +1008,7 @@ function earlyReading(file: string): string {
  * count). Closing a player's window stops the run; what finished is kept.
  */
 async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
-  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures; shape?: Shape }) => void, how: string[], failed: string[]) {
+  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures }) => void, how: string[], failed: string[]) {
   const tracks: { url: string; title: string; site: string; key: string }[] = [];
   for (const l of links) {
     if (l.why) say(`${l.url}: played silently (${l.why})`);
@@ -1016,7 +1017,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       const key = `played:${t.url.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`;
       if (tracks.some((x) => x.key === key)) continue;
       const kept = store.songs[key];
-      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures, shape: kept.shape }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
+      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
       tracks.push({ url: t.url, title: t.title || t.url, site, key });
     }
   }
@@ -1039,10 +1040,10 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       let child: import("node:child_process").ChildProcess | null = null;
       try {
         const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
-        const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null), shape = shapeOf(h, r.music, harm);
-        store.songs[t.key] = { title: r.title, url: t.url, measures, shape, at: new Date().toISOString(), via: "played" };
+        const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null);
+        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: "played" };
         saveLinks(store);
-        put({ url: t.url, title: r.title, measures, shape });
+        put({ url: t.url, title: r.title, measures });
         how.push(`${r.title}: played silently, whole`);
         say(`${r.title}: sound ✓ form ✓`);
       } catch (e) {
@@ -1062,36 +1063,6 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
   if (stopped && tracks.length) failed.push(`${tracks.length} track${tracks.length === 1 ? "" : "s"} not played (stopped)`);
 }
 
-/**
- * arrange --like <profile> (Leo 2026-11-28, "ok" to a whole draft from a profile, "why not drums/melody?", named
- * --like): generative/like.ts draws the form, energy, builds, transitions, chords, drums and a top line from the
- * profile's song shapes; the tempo is the profile's (--bpm overrides), the key the project's scale, --key, or A in
- * the profile's mode. Writes sections and MIDI tracks Drums, Bass, Chords and Melody as arrange does.
- */
-function arrangeFromProfile(o: Open, a: Args, name: string): string {
-  const p = loadProfile(name);
-  if (!p) throw new Error(`no taste profile "${name}" (togeda taste list)`);
-  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => ({ ...x.shape!, fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: x.measures.introBars, contrastDb: x.measures.contrastDb, longestStill: x.measures.longestStill, fullEnergyBar: x.measures.fullEnergyBar,
-    busyLow: x.measures.busyLow, busyMid: x.measures.busyMid, busyHigh: x.measures.busyHigh, breakShare: x.measures.breakShare }));
-  if (!songs.length) throw new Error(`${name} has no song shapes yet: taste add its songs again (they're measured from the cache)`);
-  const m = o.model;
-  if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
-  if (typeof a.flags.sig === "string") { const [n, d] = a.flags.sig.split("/").map(Number); if (!(n > 0) || ![2, 4, 8, 16].includes(d)) throw new Error("--sig like 4/4, 3/4, 6/8, 7/8"); m.setSig(n, d); }
-  const minorMost = songs.filter((x) => x.minor).length > songs.length / 2;
-  if (!m.scale()) { const sc = parseScale(minorMost ? "A minor" : "C major"); if (sc) m.setScale(sc); }
-  const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : minorMost };
-  const plan = arrangeLike(songs, key, { bars: a.flags.bars ? num(a.flags.bars, "bars") : undefined, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1, time: timeOf(m.sig()) });
-  m.setTempo(a.flags.bpm !== undefined && a.flags.bpm !== true ? num(a.flags.bpm, "bpm") : plan.bpm);
-  const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();
-  for (const sec of plan.sections) m.addMarker(start + sec.at * tpb, sec.name);
-  const trackFor = (part: string) => m.tracks().find((x) => x.midi && x.name === part)?.id ?? midiTrack(m, part, { by: by(a, o) });
-  // A player's velocities, as every generator's (Leo 2026-11-28, "fix"; --straight leaves them).
-  for (const c of plan.clips) midiClip(m, trackFor(c.part), start + c.at * tpb, c.bars, a.flags.straight ? c.notes : SC.humanize(c.notes, (a.flags.seed ? num(a.flags.seed, "seed") : 1) + c.at, timeOf(m.sig()).beats, c.part === "Melody" ? 0.3 : 1), { name: c.name, by: by(a, o) });
-  const total = plan.sections.reduce((x, y) => x + y.bars, 0);
-  return [`like ${p.name} (${songs.length} song${songs.length === 1 ? "" : "s"}): ${m.bpm()} BPM, ${sc ? scaleName(sc) : ""}, ${total} bars:`,
-    ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy}, ${x.db} dB against the loudest)`), ...plan.notes.map((x) => `  ${x}`),
-    `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
-}
 
 /** `togeda taste …`: profiles (add, list, show, remove, check), decisions (decide, learn) and rank. */
 async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
@@ -1126,7 +1097,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
         try {
           const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
           measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
-            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), added: new Date().toISOString(), via: "file" as const }; })());
+            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), added: new Date().toISOString(), via: "file" as const }; })());
         } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
         say(`taste add: ${++done} of ${files.length} files read`);
       }
@@ -1139,7 +1110,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     if (links.length) {
       const store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
       await playQueue(links.map((url) => ({ url, why: "" })), store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
-        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, shape: song.shape, added: new Date().toISOString(), via: "link" }); }, how, failed);
+        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
     saveProfile(p);
     return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
@@ -2584,118 +2555,42 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => { const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null); return `track ${o.model.track(id)?.name}  ${id}`; },
   },
   pattern: {
-    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--chords \"F Bb Am7 Gsus4\" | \"1=Fmaj9 3=Bbmaj9\"] [--energy \"1=2 5-8=build 9=9\"] [--cues 1.75s,4.25s] [--cue-mode hit|open|off] [--straight] [--takes n] [--feel <take, style or saved part>] [--amount 0-1] [--from <bar of the take> | --loop] [--steps n] [algo: --style rock | rock+funk | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
-    help: "a pattern from the generative side into a MIDI clip: rules (house, techno-fill, bass-acid, arp-up…), rhythm algorithms (algo), a drummer's take (gmd-…, egmd-…) or a saved part; pitched ones follow the score plan's chords (or --chords) with 7ths, 9ths and sus, every part its energy and cue hits; velocities vary like a player's unless --straight; drums go onto the project's own drum tracks (Kick, Snare, Hat…) when it has them; --takes n keeps n-1 more versions on the clip to pick from (alternatives)",
+    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--chords \"F Bb Am7\"] [--feel <take, style or saved part>] [--amount 0-1] [--from <bar of the take> | --loop] [--steps n]", write: true,
+    help: "a drummer's take (gmd-…, egmd-…, lean-…) or a part saved by hand (groove save) into a MIDI clip; a saved pitched part follows the score plan's chords (or --chords); drums go onto the project's own drum tracks (Kick, Snare, Hat…) when it has them; --feel lays a drummer's timing and accents on it. Togeda's own generators are gone: write the parts (score --file)",
     run: (o, a) => {
       const m = o.model, [name] = a.pos;
       if (!name) throw new Error("pattern <project> <name>: togeda patterns lists them");
       const all = allPatterns();
       const p = all.find((x) => x.name === name) ?? all.find((x) => x.name.toLowerCase() === name.toLowerCase());
-      if (!p) throw new Error(`no pattern ${name}${/^e?gmd-/.test(name) ? ` (togeda patterns fill ${name.startsWith("egmd-") ? "e-gmd" : "groove-midi"} first)` : ""}; togeda patterns lists them`);
+      if (!p) throw new Error(`no pattern ${name}${/^e?gmd-|^lean-/.test(name) ? ` (togeda patterns fill ${name.startsWith("egmd-") ? "e-gmd" : name.startsWith("lean-") ? "lean" : "groove-midi"} first)` : ""}; togeda patterns lists them (Togeda's own generators were removed: write the part with score --file)`);
       const at = a.flags.at ? tick(o, String(a.flags.at)) : 0;
       const bars = a.flags.bars ? num(a.flags.bars, "bars") : p.bars;
-      const sc = typeof a.flags.key === "string" ? parseScale(a.flags.key) : m.scale();
-      const sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
-      // The score plan (Leo 2026-11-28, "do recs" 1): its chords, energy and cues over these bars; --chords, --energy, --cues win.
-      const plan = planFor(m, at, bars, { chords: sp("chords"), energy: sp("energy"), cues: sp("cues") });
+      const sc = m.scale(), sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
+      const plan = planFor(m, at, bars, { chords: sp("chords") });
       const key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : true, chordAt: plan.chordAt };
-      // A bass that follows a kick: the Drums track's notes over these bars (or the kit's Kick), or a genre's drums (--with).
-      let drums: { pitch: string | number; at: number; length: number; velocity?: number }[] | undefined;
-      if (p.name.startsWith("bass-on") || p.name.startsWith("bass-in")) {
-        if (typeof a.flags.with === "string") drums = makeNotes(all.find((x) => x.name === a.flags.with) ?? (() => { throw new Error(`--with: a drum pattern (techno, house…)`); })(), { bars, key }).notes;
-        else {
-          const dt = kickTrack(m);
-          drums = dt ? m.clips().filter((c) => c.span.t === dt.id && c.notes).flatMap((c) => { const off = (c.span.s - at) / (m.ticksPerBar() / 4); return readNotes(m, c.id).map((n) => ({ pitch: dt.asKick ? 36 : n.note, at: n.at + off, length: n.length })); }).filter((n) => n.at >= 0 && n.at < bars * 4) : [];
-        }
-      }
       const time = timeOf(m.sig(), a.flags.steps ? num(a.flags.steps, "steps") : undefined);
-      const cueMode = (sp("cue-mode") ?? "hit") as "hit" | "open" | "off";
-      if (!["hit", "open", "off"].includes(cueMode)) throw new Error("--cue-mode hit, open or off");
-      const seed0 = a.flags.seed ? num(a.flags.seed, "seed") : 1;
-      const takes = a.flags.takes ? Math.max(1, Math.min(6, num(a.flags.takes, "takes"))) : 1;
-      const make = (seed: number) => makeNotes(p, { bars, key, drums, time, hits: a.flags.hits ? num(a.flags.hits, "hits") : undefined, rotate: a.flags.rotate ? num(a.flags.rotate, "rotate") : undefined, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed,
-        algo: { kick: sp("kick"), snare: sp("snare"), hats: sp("hats"), style: sp("style") }, feel: sp("feel"), amount: a.flags.amount !== undefined ? num(a.flags.amount, "amount") : undefined,
-        plan: { energy: plan.energy, cues: plan.cues, cueMode }, straight: !!a.flags.straight });
-      const first = make(seed0), credits = first.credits;
-      // More takes (rec 2): other seeds, each a little different (busier, sparser, accents moved), to pick from.
-      const VARS = [{ busier: 0.2, ghosts: 0.3 }, { sparser: 0.25, accents: "offbeats" as const }, { ghosts: 0.5, swing: 0.58 }, { busier: 0.35, rotate: 2 }, { sparser: 0.15, accents: "shift" as const }];
-      const others = Array.from({ length: takes - 1 }, (_, k) => {
-        const seed = seed0 + k + 1, base = make(seed).notes;
-        return p.source === "rules" && p.name !== "melody" ? vary(base, { ...VARS[k % VARS.length], seed }, bars) : base;
-      });
-      // Onto the project's own drum tracks (Leo 2026-11-28, "fix": the fills played toms the kit had no track for).
+      const { notes, credits } = makeNotes(p, { bars, key, time, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, feel: sp("feel"), amount: a.flags.amount !== undefined ? num(a.flags.amount, "amount") : undefined });
+      // Onto the project's own drum tracks (Leo 2026-11-28, "fix": fills played toms the kit had no track for).
       const kit = p.kind === "drums" && !a.flags.track ? kitOf(m) : null;
-      const placed: { track: string; notes: NoteIn[]; alts: NoteIn[][] }[] = [];
-      const notes: string[] = [];
+      const placed: { track: string; notes: NoteIn[] }[] = [], said: string[] = [];
       if (kit) {
-        const r = SC.routeDrums(first.notes, kit), rs = others.map((x) => SC.routeDrums(x, kit));
-        for (const [tn, ns] of r.byTrack) placed.push({ track: tn, notes: ns, alts: rs.map((x) => x.byTrack.get(tn) ?? []) });
-        if (r.moved.length) notes.push(`played on the kit's own tracks: ${r.moved.join(", ")} (no track of their own)`);
-        if (r.dropped.length) notes.push(`left out: ${r.dropped.join(", ")} (no track for them in the kit)`);
-      } else {
-        const trackName = String(a.flags.track ?? ({ drums: "Drums", bass: "Bass", chords: "Chords", arp: "Arp" } as const)[p.kind]);
-        placed.push({ track: trackName, notes: first.notes, alts: others });
-      }
+        const r = SC.routeDrums(notes, kit);
+        for (const [tn, ns] of r.byTrack) placed.push({ track: tn, notes: ns });
+        if (r.moved.length) said.push(`played on the kit's own tracks: ${r.moved.join(", ")} (no track of their own)`);
+        if (r.dropped.length) said.push(`left out: ${r.dropped.join(", ")} (no track for them in the kit)`);
+      } else placed.push({ track: String(a.flags.track ?? ({ drums: "Drums", bass: "Bass", chords: "Chords", arp: "Arp" } as const)[p.kind]), notes });
       const out: string[] = [];
       for (const pl of placed) {
         const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === pl.track.toLowerCase())?.id ?? midiTrack(m, pl.track, { by: by(a, o) });
         const id = midiClip(m, t, at, bars, pl.notes, { name: kit ? `${p.name} (${pl.track})` : p.name, by: by(a, o) });
-        pl.alts.forEach((ns, k) => addAlt(m, id, `${bar(o, at).split(".")[0]}-${Number(bar(o, at).split(".")[0]) + bars - 1}`, `Take ${String.fromCharCode(66 + k)}`, ns, { by: by(a, o) }));
-        out.push(`${p.name} on ${m.track(t)?.name} at ${bar(o, at)}, ${bars} bar${bars === 1 ? "" : "s"}, ${pl.notes.length} notes  #${id}${pl.alts.length ? `  (+${pl.alts.length} take${pl.alts.length === 1 ? "" : "s"}: alternatives ${id} --use "Take B")` : ""}`);
+        out.push(`${p.name} on ${m.track(t)?.name} at ${bar(o, at)}, ${bars} bar${bars === 1 ? "" : "s"}, ${pl.notes.length} notes  #${id}`);
       }
       for (const c of credits) {
         if (!m.notes().includes(c)) m.setNotes(`${m.notes()}${m.notes() && !m.notes().endsWith("\n") ? "\n" : ""}${c}`);
         const cf = join(o.dir, "Credits.txt");
         if (!existsSync(cf) || !readFileSync(cf, "utf8").includes(c)) appendFileSync(cf, `${c}\n`);
       }
-      return [...out, ...(plan.used.length ? [`follows the plan: ${plan.used.join(", ")}`] : []), ...notes, ...(credits.length ? ["credit kept in the Notes and Credits.txt"] : [])].join("\n");
-    },
-  },
-  arrange: {
-    usage: "arrange <project> <genre> [--key Am] [--bars n | --form \"intro 8, drop 16, break 4…\"] [--bpm [n]] [--sig 7/8] [--steps n] [--melody] [--straight] [--parts Chords=Rhodes,Arp=none] [--seed n] [--at <bar>] | arrange <project> --like <profile> [--key Am] [--bars n] [--bpm n] [--seed n]", write: true,
-    help: "a whole song from the generative side: the genre's form as sections, drums with fills, builds, drops and breaks, a bass locked to the kick, chords, arps (and a melody): house, techno, trance, garage, breakbeat, dnb, dubstep, trap, electro",
-    run: (o, a) => {
-      const m = o.model, genre = String(a.pos[0] ?? "").toLowerCase();
-      if (typeof a.flags.like === "string") return arrangeFromProfile(o, a, String(a.flags.like));
-      if (!FORMS[genre]) throw new Error(`arrange <project> <genre>: ${Object.keys(FORMS).join(", ")}`);
-      if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
-      const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : true };
-      // The project's time (Leo 2026-11-28, "make it time independent"): its tempo and signature stay unless
-      // --bpm or --sig say otherwise; the form is the genre's, or --form's, fitted to --bars.
-      if (typeof a.flags.sig === "string") { const [n, d] = a.flags.sig.split("/").map(Number); if (!(n > 0) || ![2, 4, 8, 16].includes(d)) throw new Error("--sig like 4/4, 3/4, 6/8, 7/8"); m.setSig(n, d); }
-      if (a.flags.bpm !== undefined) m.setTempo(a.flags.bpm === true ? FORMS[genre].bpm : num(a.flags.bpm, "bpm"));
-      const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();
-      // The score plan (Leo 2026-11-28, "do recs" 1): its energy is the form (unless --form or --bars), its chords
-      // the harmony, its cues hit; the project's section markers name the parts and stay.
-      const sp = getPlan(m), first = Math.round(m.tempoMap().barAt(start)) + 1;
-      const planBars = sp?.energy.length ? Math.max(...sp.energy.map((e) => e.to ?? e.from), Math.ceil(m.tempoMap().barAt(songEnd(o) > 0 ? m.framesToTicks(songEnd(o)) : 0) - 1e-6)) - first + 1 : 0;
-      const usePlan = !!sp?.energy.length && typeof a.flags.form !== "string" && !a.flags.bars && planBars > 0;
-      const marks = m.markers();
-      const nameAt = (b: number) => marks.filter((k) => Math.round(m.tempoMap().barAt(k.tick)) + 1 === first + b - 1).map((k) => k.name)[0] ?? null;
-      const ctx = sp ? planFor(m, start, planBars || 64) : null;
-      const keyed = { ...key, ...(ctx?.chordAt ? { chordAt: ctx.chordAt } : {}) };
-      const plan = arrangeSong(genre, keyed, { melody: !!a.flags.melody, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1,
-        form: usePlan ? formFromPlan(sp!.energy.map((e) => ({ ...e, from: e.from - first + 1, ...(e.to ? { to: e.to - first + 1 } : {}) })).filter((e) => (e.to ?? e.from) >= 1).map((e) => ({ ...e, from: Math.max(1, e.from) })), planBars, nameAt) : typeof a.flags.form === "string" ? parseForm(a.flags.form) : undefined,
-        bars: a.flags.bars ? num(a.flags.bars, "bars") : undefined,
-        time: timeOf(m.sig(), a.flags.steps ? num(a.flags.steps, "steps") : undefined),
-        energy: usePlan ? ctx?.energy : undefined, cues: ctx?.cues, straight: !!a.flags.straight });
-      if (!usePlan) for (const sec of plan.sections) m.addMarker(start + sec.at * tpb, sec.name);
-      // --parts Chords=Rhodes,Melody=Lead,Arp=none: each part onto a track of the project's (or left out).
-      const parts = new Map(String(a.flags.parts ?? "").split(",").filter((x) => x.includes("=")).map((x) => x.split("=").map((y) => y.trim()) as [string, string]).map(([k, v]) => [k.toLowerCase(), v]));
-      const trackFor = (name: string) => { const to = parts.get(name.toLowerCase()) ?? name; return m.tracks().find((x) => x.midi && x.name.toLowerCase() === to.toLowerCase())?.id ?? midiTrack(m, to, { by: by(a, o) }); };
-      const kit = parts.has("drums") ? null : kitOf(m), said = new Set<string>();
-      plan.clips = plan.clips.filter((c) => parts.get(c.part.toLowerCase())?.toLowerCase() !== "none");
-      for (const c of plan.clips) {
-        if (c.part === "Drums" && kit) {
-          const r = SC.routeDrums(c.notes, kit);
-          for (const [tn, ns] of r.byTrack) midiClip(m, trackFor(tn), start + c.at * tpb, c.bars, ns, { name: `${c.name} (${tn})`, by: by(a, o) });
-          for (const x of [...r.moved.map((y) => `played on the kit's own tracks: ${y}`), ...r.dropped.map((y) => `left out: ${y} (no track for them in the kit)`)]) said.add(x);
-          continue;
-        }
-        midiClip(m, trackFor(c.part), start + c.at * tpb, c.bars, c.notes, { name: c.name, by: by(a, o) });
-      }
-      const total = plan.sections.reduce((x, y) => x + y.bars, 0);
-      return [`${genre} at ${m.bpm()} BPM${a.flags.bpm === undefined ? ` (the project's; ${genre} is usually ${plan.bpm}: --bpm sets it)` : ""}, ${m.sig().join("/")}, ${total} bars${usePlan ? " (the score plan's form)" : ""}:`, ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy}${x.level !== undefined ? ` ${x.level}` : ""})`), `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part === "Drums" && kit ? Object.values(kit).map((k) => k.track).join(", ") : c.part))].join(", ")}`, ...(ctx?.used.length ? [`follows the plan: ${ctx.used.join(", ")}`] : []), ...said].join("\n");
+      return [...out, ...(plan.chordAt && p.source === "saved" ? ["follows the plan's chords"] : []), ...said, ...(credits.length ? ["credit kept in the Notes and Credits.txt"] : [])].join("\n");
     },
   },
   vary: {
@@ -2767,10 +2662,23 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity|spread> [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
-    write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
+    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|feel> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's; feel: a real drummer's (or a saved part's) timing and accents per 16th on what you wrote, re-centred on the grid (--take, --amount, --as for a one-sound track)",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
+      // feel (Leo 2026-11-28, "take 8 i like more"): a drummer's (or a saved part's) feel on notes someone wrote,
+      // per piece and per 16th, re-centred on the grid.
+      if (tool === "feel") {
+        if (typeof f.take !== "string") throw new Error("transform <project> <#clip> feel --take <gmd-…|egmd-…|lean-…|saved part|style> [--amount 0-1] [--as kick|snare|hat|all]");
+        const c = clip(o, (ref ?? "").replace(/^#/, "")), t = o.model.track(c.span.t);
+        const piece = SC.pieceOfTrack(t?.name ?? ""), as = (typeof f.as === "string" ? f.as : piece === "kick" ? "kick" : piece && ["snare", "clap", "rim"].includes(piece) ? "snare" : piece && ["hat", "openhat", "ride", "shaker"].includes(piece) ? "hat" : undefined) as FeelPiece | undefined;
+        if (as && !["kick", "snare", "hat", "all"].includes(as)) throw new Error("--as kick, snare, hat or all");
+        const before = readNotes(o.model, c.id);
+        const r = withFeel(before.map((n) => ({ pitch: n.note, at: n.at, length: n.length, velocity: n.velocity })), String(f.take), { amount: f.amount !== undefined ? num(f.amount, "amount") : 1, as });
+        setNotes(o.model, c.id, { clear: true, add: r.notes }, { by: by(a, o) });
+        for (const cr of r.credits) if (!o.model.notes().includes(cr)) o.model.setNotes(`${o.model.notes()}${o.model.notes() && !o.model.notes().endsWith("\n") ? "\n" : ""}${cr}`);
+        return `feel of ${r.from}${as ? ` (its ${as})` : ""} at ${f.amount ?? 1} on ${c.name}: ${r.notes.length} notes`;
+      }
       const set = {
         ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}),
         ...(f.swing !== undefined ? { swing: num(f.swing, "swing") } : {}), ...(f.ends ? { ends: true } : {}),
@@ -3608,7 +3516,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
-      "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   the generative side: patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
+      "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
@@ -3890,10 +3798,19 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       if (!main) throw new Error("no drum groove heard in it");
       const project = String(a.flags["drums-to"]), bars = a.flags.bars ? num(a.flags.bars, "bars") : 4;
       const near = nearestLoop([main.kick, main.snare, main.hats]);
-      const args = near && near.distance <= 12
-        ? ["pattern", project, near.pattern.name, ...(near.pattern.source === "lean" ? [] : ["--loop"]), "--bars", String(bars)]
-        : ["pattern", project, "algo", "--kick", main.kick.replace(/K/g, "x"), "--snare", main.snare.replace(/S/g, "x"), "--hats", main.hats.replace(/H/g, "x"), "--bars", String(bars)];
-      if (a.flags.at) args.push("--at", String(a.flags.at));
+      let args: string[];
+      if (near && near.distance <= 12) {
+        args = ["pattern", project, near.pattern.name, ...(near.pattern.source === "lean" ? [] : ["--loop"]), "--bars", String(bars)];
+        if (a.flags.at) args.push("--at", String(a.flags.at));
+      } else {
+        // Its own rows, as a score file's drum parts (onto the kit's tracks, or a General MIDI Drums track), kept beside what's there.
+        const k = (await openKept(project)).model, kit = kitOf(k), from = Number(String(a.flags.at ?? "1").split(".")[0]) || 1;
+        const beats = (row: string) => [...row].flatMap((x, i) => (x === "." ? [] : [i / 4]));
+        const part = (piece: string, gm: number, row: string) => ({ track: kit?.[piece]?.track ?? "Drums", bars: `${from}-${from + bars - 1}`, pattern: { at: beats(row), pitch: kit?.[piece]?.pitch ?? gm, length: 0.25, velocity: 100 } });
+        const f = join(mkdtempSync(join(tmpdir(), "togeda-drums-")), "score.json");
+        writeFileSync(f, JSON.stringify({ parts: { Kick: part("kick", 36, main.kick), Snare: part("snare", 38, main.snare), Hat: part("hat", 42, main.hats) } }));
+        args = ["score", project, "--file", f, "--keep"];
+      }
       const placed = await run([...args, "--agent", agent, ...(dry ? ["--dry-run"] : [])]);
       more.drums = { heard: main, matched: near && near.distance <= 12 ? { pattern: near.pattern.name, differentSteps: near.distance } : "its own rows (no close drummer loop)", placed };
     }

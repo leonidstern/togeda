@@ -23,8 +23,11 @@ const ok = (c, w) => { console.log(`${c ? "ok  " : "FAIL"} ${w}`); if (!c) failu
 const P = join(tmp, "Decide");
 try {
   togeda("new", P, "--name", "Decide");
-  togeda("pattern", P, "techno", "--bars", "4", "--agent", "Claude");
-  togeda("pattern", P, "house", "--bars", "4", "--at", "5", "--track", "Drums 2", "--agent", "Claude");
+  const four = JSON.stringify([0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].map((q) => ({ pitch: 36, at: b * 4 + q, length: 0.25 }))));
+  togeda("midi-track", P, "Drums", "--role", "drums", "--agent", "Claude");
+  togeda("midi", P, "Drums", "--at", "1", "--bars", "4", "--name", "techno", "--notes", four, "--agent", "Claude");
+  togeda("midi-track", P, "Drums 2", "--role", "drums", "--agent", "Claude");
+  togeda("midi", P, "Drums 2", "--at", "5", "--bars", "4", "--name", "house", "--notes", four, "--agent", "Claude");
   togeda("midi-track", P, "Keys", "--agent", "Claude");
   togeda("midi", P, "Keys", "--at", "1", "--bars", "2", "--agent", "Claude", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]');
   togeda("comment", P, "busier keys in bars 1-2", "--track", "Keys", "--at", "1", "--to", "3", "--agent", "Leo");
@@ -48,7 +51,7 @@ try {
   agent("click", '[data-take="B"]');
   agent("stop");
   agent("click", "[data-take-keep]");
-  agent("click", `[data-agent-revert="${id("pattern techno")}"]`);
+  agent("click", `[data-agent-revert="${id("midi Drums --at 1")}"]`);
   if (process.env.SHOW) console.log(agent("text").split("\n").filter((l) => /Revert|Kept/.test(l)).join("\n"));
   execFileSync("/bin/sleep", ["15"]);  // the window saves the song a few seconds after the last edit
   const saved = join(homedir(), ".togeda-agents", "taste-e2e", "Music", "Togeda", "Decide");
@@ -56,7 +59,7 @@ try {
   if (process.env.SHOW) console.log(learn);
   const rows = readFileSync(join(tmp, "taste", "decisions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((d) => d.what !== "marker");
   ok(rows.some((d) => d.kind === "keep" && /midi-track Keys/.test(d.what)), "Keep in the window is saved and measured");
-  ok(rows.some((d) => d.kind === "revert" && /pattern techno/.test(d.what)) && !rows.some((d) => d.kind === "revert" && /midi Keys/.test(d.what)), "Revert is saved; a Revert taken back with Cmd+Z isn't");
+  ok(rows.some((d) => d.kind === "revert" && /midi Drums --at 1/.test(d.what)) && !rows.some((d) => d.kind === "revert" && /midi Keys/.test(d.what)), "Revert is saved; a Revert taken back with Cmd+Z isn't");
   ok(rows.some((d) => d.kind === "take" && /^B over A/.test(d.what)), "Keep Take B is saved as B over A");
   ok(/learned from 3 decisions/.test(learn), `taste learn counts them (${(/learned from [^\n]*/.exec(learn) ?? [""])[0]})`);
 } catch (e) { ok(false, `threw: ${e.message}`); } finally {

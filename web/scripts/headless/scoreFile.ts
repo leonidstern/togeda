@@ -2,19 +2,19 @@
 // writes as a composer (take 4's hand-written Python, in a form Togeda reads), rendered into MIDI clips by
 // `togeda score <project> --file score.json`. Parts per track, each a bar's pattern (or several taking turns, or
 // others for some bars), notes at beats, seconds or the film's named cues, chords voiced by name, swing and
-// velocity per part, rests (a breath before a drop); generators only where asked (a fill, ghosts, a drummer's
-// feel, variation so no bars repeat exactly, takes to pick from). The chords, sections and cues go into the
+// velocity per part, rests (a breath before a drop); helpers only where asked (a drummer's take or fill, a part
+// saved by hand, ghosts and variation so no bars repeat exactly, a drummer's feel). The chords, sections and cues go into the
 // project's plan too, so `togeda check` tests against what was meant.
 import type { Model } from "../../src/arrange/model";
-import { midiClip, midiTrack, pitchOf, addAlt, type NoteIn } from "../../src/arrange/midiOps";
-import { allPatterns, makeNotes, score as S, vary, type Vary } from "../../generative";
+import { midiClip, midiTrack, pitchOf, type NoteIn } from "../../src/arrange/midiOps";
+import { allPatterns, makeNotes, score as S, vary, withFeel, type FeelPiece, type Vary } from "../../generative";
 import { getPlan, kitOf, setPlan, tickOfSecond } from "./score";
 
 type Pitch = string | number;
 type Pattern = { at: number[]; pitch?: Pitch | Pitch[]; length?: number | number[]; velocity?: number | number[] };
 type Note = { at: Pitch | Pitch[]; pitch?: Pitch; length?: number; velocity?: number };
-type Generate = { pattern: string; at: Pitch; bars?: number; takes?: number; seed?: number; feel?: string; amount?: number; straight?: boolean };
-export type ScorePart = {
+type Generate = { pattern: string; at: Pitch; bars?: number; from?: number; loop?: boolean; feel?: string; amount?: number };
+type ScorePart = {
   track?: string; role?: string; swing?: number; velocity?: number;
   bars?: string; rest?: string[];
   pattern?: Pattern | Pattern[];
@@ -22,7 +22,7 @@ export type ScorePart = {
   notes?: Note[];
   generate?: Generate[];
   vary?: (Vary & { bars?: string })[];
-  feel?: string; amount?: number;
+  feel?: string; amount?: number; feelAs?: FeelPiece;
   voicing?: string;
 };
 export type ScoreFile = {
@@ -93,7 +93,7 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
   const songBars = Math.ceil(endBeat / barBeats - 1e-6);
   const said: string[] = [];
   const kit = kitOf(m);
-  const extra = new Map<string, NoteIn[]>(), alts = new Map<string, NoteIn[][]>();
+  const extra = new Map<string, NoteIn[]>();
   for (const [name, p] of Object.entries(f.parts)) {
     const swing = (p.swing ?? f.swing ?? 50) / 100, late = (swing - 0.5) * 0.5;
     const sw = (beat: number) => { const q = Math.round((beat % 1) * 4); return Math.abs(beat * 4 - Math.round(beat * 4)) < 1e-6 && (q === 1 || q === 3) ? beat + late : beat; };
@@ -131,28 +131,26 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
       notes.sort((a, b) => a.at - b.at);
     }
     if (p.feel) {
-      const ghost = { name: "feel", source: "rules", kind: "drums" as const, style: "", bpm: 0, bars: songBars, tags: [], notes: notes.map((n) => [Number(n.pitch), n.at, n.length, n.velocity ?? 100] as [number, number, number, number]) };
-      notes = makeNotes(ghost, { bars: songBars, key: { root: 0, minor: false }, feel: p.feel, amount: p.amount, straight: true }).notes;
+      // A drummer's (or saved part's) feel, per piece: a one-sound track takes its own piece's unless feelAs says.
+      const piece = S.pieceOfTrack(p.track ?? name), as = p.feelAs ?? (piece === "kick" ? "kick" : piece && ["snare", "clap", "rim"].includes(piece) ? "snare" : piece && ["hat", "openhat", "ride", "shaker"].includes(piece) ? "hat" : undefined);
+      const r = withFeel(notes, p.feel, { amount: p.amount, as });
+      notes = r.notes;
+      said.push(`${name}: feel of ${r.from}${as ? ` (its ${as})` : ""} at ${p.amount ?? 1}`);
     }
     const track = p.track ?? name;
     for (const g of p.generate ?? []) {
       const pat = allPatterns().find((x) => x.name.toLowerCase() === g.pattern.toLowerCase());
-      if (!pat) throw new Error(`parts.${name}.generate: no pattern ${g.pattern} (togeda patterns)`);
+      if (!pat) throw new Error(`parts.${name}.generate: no pattern ${g.pattern} (togeda patterns: a drummer's take or fill, lean, or a saved part)`);
       const start = at(g.at)[0], bars = g.bars ?? pat.bars, startBar = Math.floor(start / barBeats);
       const key = { root: m.scale()?.root ?? 0, minor: false, chordAt: (b: number) => S.chordAtBar(plan, startBar + b + 1) };
-      const make = (seed: number) => makeNotes(pat, { bars, key, seed, feel: g.feel, amount: g.amount, straight: g.straight }).notes.map((n) => ({ ...n, at: n.at + start }));
-      const first = make(g.seed ?? 1), more = Array.from({ length: Math.max(0, (g.takes ?? 1) - 1) }, (_, k) => make((g.seed ?? 1) + k + 1));
+      const first = makeNotes(pat, { bars, key, from: g.from, loop: g.loop, feel: g.feel, amount: g.amount }).notes.map((n) => ({ ...n, at: n.at + start }));
       if (pat.kind === "drums" && kit) {
         // Onto the kit's tracks: this part's track gets its own piece, the others go beside their parts.
         const r = S.routeDrums(first, kit);
         for (const [t, ns] of r.byTrack) { if (t === track) notes.push(...ns); else (extra.get(t) ?? extra.set(t, []).get(t)!).push(...ns); }
         if (r.moved.length) said.push(`${name}: ${g.pattern} played ${r.moved.join(", ")}`);
         if (r.dropped.length) said.push(`${name}: ${g.pattern} left out ${r.dropped.join(", ")} (no track in the kit)`);
-      } else {
-        // Takes replace the generated bars only, so they're whole notes of this part with the bars swapped.
-        notes.push(...first);
-        if (more.length) alts.set(track, more.map((x) => [...notes.filter((n) => n.at < start || n.at >= start + bars * barBeats), ...x]));
-      }
+      } else notes.push(...first);
     }
     (extra.get(track) ?? extra.set(track, []).get(track)!).push(...notes);
     if (!m.tracks().some((t) => t.midi && t.name.toLowerCase() === track.toLowerCase())) said.push(`new MIDI track ${track}`);
@@ -164,8 +162,7 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
     const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === track.toLowerCase())?.id ?? midiTrack(m, track, { by: opts.by, ...(part?.role ? { role: part.role as never } : {}) });
     if (opts.replace !== false) { const old = m.clips().filter((c) => c.span.t === t && !c.lane).map((c) => c.id); if (old.length) m.softDelete(old); }
     const id = midiClip(m, t, 0, songBars, notes.sort((a, b) => a.at - b.at), { name: `score: ${track}`, by: opts.by });
-    for (const [k, ns] of (alts.get(track) ?? []).entries()) addAlt(m, id, `1-${songBars}`, `Take ${String.fromCharCode(66 + k)}`, ns, { by: opts.by });
-    out.push(`${track}: ${notes.length} notes  #${id}${alts.get(track)?.length ? `  (+${alts.get(track)!.length} takes)` : ""}`);
+    out.push(`${track}: ${notes.length} notes  #${id}`);
   }
   // The plan: chords, sections' energy and markers, cues.
   const energy = (f.sections ?? []).filter((s) => s.energy !== undefined).map((s) => { const b = barList(s.bars); return { from: b[0], ...(s.energy === "build" ? { to: b[b.length - 1] } : {}), level: s.energy! } as S.EnergyMark; });
