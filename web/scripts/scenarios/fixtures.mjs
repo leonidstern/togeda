@@ -51,13 +51,55 @@ function hit(kind, t, noise) {
   return (noise() * 2 - 1) * Math.exp(-t * 90) * 0.4;
 }
 
+const PICTURES = ["F6_Picture_v1.mp4", "F6_Picture_v2.mp4"];
+
+/** F6 (needs ffmpeg): sets truth.F6, to its facts or to { error }; adds the files it made to `files`. */
+function pictures(dir, files, truth) {
+  delete truth.F6;
+  // F6: the picture at 23.976 fps from 00:59:58:00: a white 2-pop frame (and a 1 kHz 1-frame beep) at 00:59:58:00,
+  // first frame of action at 01:00:00:00, hard color cuts at known frames; guide audio beeps on each cut. 40 s.
+  // v2: 48 frames out at 01:00:20:00 and 24 frames in (black) at 01:00:30:00.
+  try {
+    const fps = 24000 / 1001;
+    const cutsV1 = [0, 1, 48, 168, 360, 528, 720, 912]; // frames from the start (00:59:58:00): 2-pop, black, then scenes
+    const total = 960;
+    const segs = (cuts, total) => cuts.map((f, k) => [f, (cuts[k + 1] ?? total) - f]);
+    const colors = ["white", "black", "0x3d348b", "0xf18701", "0x7678ed", "0xf7b801", "0xf35b04", "0x2a9d8f", "0x264653", "0x9b2226"];
+    const make = (name, cuts, total) => {
+      const s = segs(cuts, total);
+      const v = s.map(([, n], k) => `color=c=${colors[k % colors.length]}:s=320x180:r=24000/1001,trim=end_frame=${n},setpts=PTS-STARTPTS[v${k}]`).join(";");
+      const beeps = cuts.filter((f) => f !== 1).map((f) => `between(t,${(f / fps).toFixed(4)},${((f + 1) / fps).toFixed(4)})`).join("+");
+      const graph = `${v};${s.map((_, k) => `[v${k}]`).join("")}concat=n=${s.length}:v=1:a=0[v];sine=frequency=1000:sample_rate=48000:duration=${(total / fps).toFixed(4)},volume='if(${beeps},0.7,0)':eval=frame,aformat=channel_layouts=stereo[a]`;
+      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+        "-c:v", "libvpx-vp9", "-b:v", "200k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", "-b:a", "96k", "-shortest", "-timecode", "00:59:58:00", join(dir, name)]);
+      files.push(name);
+    };
+    make("F6_Picture_v1.mp4", cutsV1, total);
+    // v2: 48 frames out at frame 528 (01:00:20:00 is frame 528 = 22 s after 00:59:58:00), 24 in at 720 (01:00:30:00) of v1 = 672 of v2.
+    const cutsV2 = [0, 1, 48, 168, 360, 528, 672, 696, 888];
+    make("F6_Picture_v2.mp4", cutsV2, total - 48 + 24);
+    truth.F6 = { fps: "23.976", start: "00:59:58:00", cuts: cutsV1, frames: total, v2: { cuts: cutsV2, frames: total - 24, out: { at: 528, n: 48 }, in: { at: 672, n: 24 } } };
+  } catch (e) {
+    truth.F6 = { error: `ffmpeg: ${String(e.message ?? e).split("\n")[0]}` };
+  }
+}
+
 /** Makes every fixture into `dir` (skipped when they're already there). Returns paths and truth. */
 export function fixtures(dir) {
   mkdirSync(dir, { recursive: true });
   const truthFile = join(dir, "truth.json");
   if (existsSync(truthFile)) {
     const t = JSON.parse(readFileSync(truthFile, "utf8"));
-    if (t.version === VERSION && t.files.every((f) => existsSync(join(dir, f)))) return { dir, ...t, path: (f) => join(dir, f) };
+    if (t.version === VERSION && t.files.every((f) => existsSync(join(dir, f)))) {
+      // The audio is kept; the picture is tried again until both files were made (no ffmpeg last time, or v2 failed).
+      if (!t.F6 || t.F6.error || !PICTURES.every((f) => existsSync(join(dir, f)))) {
+        const files = t.files.filter((f) => !PICTURES.includes(f));
+        pictures(dir, files, t);
+        t.files = files;
+        writeFileSync(truthFile, JSON.stringify(t, null, 1));
+      }
+      return { dir, ...t, path: (f) => join(dir, f) };
+    }
   }
   const files = [], truth = { version: VERSION };
   const put = (name, buf) => { writeFileSync(join(dir, name), buf); files.push(name); };
@@ -158,32 +200,7 @@ export function fixtures(dir) {
     truth.cue = { at: 48, hit: hitAt };
   }
 
-  // F6: the picture at 23.976 fps from 00:59:58:00: a white 2-pop frame (and a 1 kHz 1-frame beep) at 00:59:58:00,
-  // first frame of action at 01:00:00:00, hard color cuts at known frames; guide audio beeps on each cut. 40 s.
-  // v2: 48 frames out at 01:00:20:00 and 24 frames in (black) at 01:00:30:00.
-  try {
-    const fps = 24000 / 1001;
-    const cutsV1 = [0, 1, 48, 168, 360, 528, 720, 912]; // frames from the start (00:59:58:00): 2-pop, black, then scenes
-    const total = 960;
-    const segs = (cuts, total) => cuts.map((f, k) => [f, (cuts[k + 1] ?? total) - f]);
-    const colors = ["white", "black", "0x3d348b", "0xf18701", "0x7678ed", "0xf7b801", "0xf35b04", "0x2a9d8f", "0x264653", "0x9b2226"];
-    const make = (name, cuts, total) => {
-      const s = segs(cuts, total);
-      const v = s.map(([, n], k) => `color=c=${colors[k % colors.length]}:s=320x180:r=24000/1001,trim=end_frame=${n},setpts=PTS-STARTPTS[v${k}]`).join(";");
-      const beeps = cuts.filter((f) => f !== 1).map((f) => `between(t,${(f / fps).toFixed(4)},${((f + 1) / fps).toFixed(4)})`).join("+");
-      const graph = `${v};${s.map((_, k) => `[v${k}]`).join("")}concat=n=${s.length}:v=1:a=0[v];sine=frequency=1000:sample_rate=48000:duration=${(total / fps).toFixed(4)},volume='if(${beeps},0.7,0)':eval=frame,aformat=channel_layouts=stereo[a]`;
-      execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-        "-c:v", "libvpx-vp9", "-b:v", "200k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", "-b:a", "96k", "-shortest", "-timecode", "00:59:58:00", join(dir, name)]);
-      files.push(name);
-    };
-    make("F6_Picture_v1.mp4", cutsV1, total);
-    // v2: 48 frames out at frame 528 (01:00:20:00 is frame 528 = 22 s after 00:59:58:00), 24 in at 720 (01:00:30:00) of v1 = 672 of v2.
-    const cutsV2 = [0, 1, 48, 168, 360, 528, 672, 696, 888];
-    make("F6_Picture_v2.mp4", cutsV2, total - 48 + 24);
-    truth.F6 = { fps: "23.976", start: "00:59:58:00", cuts: cutsV1, frames: total, v2: { cuts: cutsV2, frames: total - 24, out: { at: 528, n: 48 }, in: { at: 672, n: 24 } } };
-  } catch (e) {
-    truth.F6 = { error: `ffmpeg: ${String(e.message ?? e).split("\n")[0]}` };
-  }
+  pictures(dir, files, truth);
 
   truth.files = files;
   writeFileSync(truthFile, JSON.stringify(truth, null, 1));
