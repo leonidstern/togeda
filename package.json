@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "pnpm --filter daw-web dev",
     "dev:staging": "pnpm --filter daw-web dev:staging",
-    "agent": "node web/scripts/agent/togeda-agent.mjs"
+    "agent": "node web/scripts/agent/togeda-agent.mjs",
+    "togeda": "node web/scripts/headless/togeda.mjs"
   },
   "packageManager": "pnpm@9.15.0"
 }

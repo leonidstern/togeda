@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+// togeda: the headless command line (./togeda.ts). Bundles it with the
+// project code once (esbuild, about 25 ms), kept until a source changes.
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = join(HERE, "../..");
+const out = join(HERE, ".build", "togeda.mjs");
+const meta = join(HERE, ".build", "inputs.json");
+
+async function fresh() {
+  if (!existsSync(out) || !existsSync(meta)) return false;
+  const { inputs } = JSON.parse((await import("node:fs")).readFileSync(meta, "utf8"));
+  const built = statSync(out).mtimeMs;
+  return Object.keys(inputs).every((f) => existsSync(join(WEB, f)) && statSync(join(WEB, f)).mtimeMs <= built);
+}
+
+if (!(await fresh())) {
+  const esbuild = createRequire(createRequire(join(WEB, "package.json")).resolve("vite"))("esbuild");
+  mkdirSync(dirname(out), { recursive: true });
+  const r = await esbuild.build({
+    entryPoints: [join(HERE, "togeda.ts")], bundle: true, platform: "node", format: "esm", outfile: out, absWorkingDir: WEB,
+    alias: { "loro-crdt/web": "loro-crdt" }, external: ["loro-crdt"], metafile: true, logLevel: "warning",
+    banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  });
+  (await import("node:fs")).writeFileSync(meta, JSON.stringify({ inputs: r.metafile.inputs }));
+}
+// loro-crdt resolves from web/node_modules: the bundle sits under web/.
+const { main } = await import(pathToFileURL(out).href);
+try { await main(process.argv.slice(2)); } catch (e) { process.stderr.write(`${e?.message ?? e}\n`); process.exit(1); }
