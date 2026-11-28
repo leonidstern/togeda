@@ -2322,6 +2322,8 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
   // A part sits under or over the mix's tone: bass about 1.5 octaves under, a lead about 1 over, chords at it.
   const toneAt: Record<string, number> = { bass: -1.5, sub: -2.5, drone: -1, lead: 1, motif: 1, top: 2.5, rim: 1, kick: -1.5 };
   const holds = ["pad", "drone", "texture", "chords", "sub"].includes(gate), drum = ["kick", "rim", "top", "drums", "impact"].includes(gate);
+  // (Roughness isn't read under 100 Hz: a low note's own period ripples the 21 ms frames.)
+  const roughOk = holds && gate !== "sub";
   const cacheDir = join(LIB_DIR, "sounds");
   mkdirSync(cacheDir, { recursive: true });
   const state = await currentState(o, t, s);
@@ -2339,7 +2341,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       if (!patch) continue;
       // --dry (Leo 2026-11-28, "map patches by primitives"): the patch's own effects off, only its source heard.
       const engine = dry ? patch.engine.replace(/(<EFFMODULE\b[^>]*?)Active="[^"]*"/g, '$1Active="0"') : patch.engine;
-      const key = createHash("sha1").update(`${product}|${patch.name}|${patch.folder}|${lo}-${hi}|${role}${dry ? "|dry" : ""}|v3`).digest("hex").slice(0, 20), cf = join(cacheDir, `${key}.json`);
+      const key = createHash("sha1").update(`${product}|${patch.name}|${patch.folder}|${lo}-${hi}|${role}${dry ? "|dry" : ""}|${gate}|v4`).digest("hex").slice(0, 20), cf = join(cacheDir, `${key}.json`);
       const f = fork(), ft = f.model.track(t.id)!, fs = ft.fx.find((x) => x.key === s.key)!;
       editSpectrasonicsState(f, ft, fs, state, (xml) => withPatch(xml, part, engine));
       let read: Record<string, number | string | null>;
@@ -2352,7 +2354,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         const v = (x: { v: number; sure: number } | null) => (x ? x.v : null);
         // Its own bars' worst second (spikes, harshness, roughness of a held part): the probe below can't say, its
         // soft and loud notes are a spike by design.
-        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate), { pure, held: holds, hit: drum, spike: gate !== "impact" });
+        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate), { pure, held: roughOk, hit: drum, spike: gate !== "impact" });
         read = { soloVetoes: solo.why.join("; "), soloLevel: solo.worst.level, patch: patch.name, folder: patch.folder, pitches: `${lo}-${hi}`, role, cen: v(vb.character.centroid), wet: v(vb.space.wet), wl: vb.space.width?.v[0] ?? null, wm: vb.space.width?.v[1] ?? null, wh: vb.space.width?.v[2] ?? null,
           noisy: v(vb.character.noisy), attack: v(vb.character.attackMs), sustain: v(vb.character.sustainMs), harsh: v(vb.character.harsh), rich: v(vb.character.saturation),
           rough: (mu.ear as unknown as { dirt?: { rough: number[] } }).dirt?.rough.join("/") ?? null, mud: (mu.ear as unknown as { dirt?: { mud: number } }).dirt?.mud ?? null,
@@ -2360,7 +2362,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         writeFileSync(cf, JSON.stringify(read));
       }
       // The probe: three registers and three velocities (a bar each), then a held note for parts that hold.
-      const pk = createHash("sha1").update(`${key}|probe|${gate}|v1`).digest("hex").slice(0, 20), pf = join(cacheDir, `${pk}.json`);
+      const pk = createHash("sha1").update(`${key}|probe|${gate}|v3`).digest("hex").slice(0, 20), pf = join(cacheDir, `${pk}.json`);
       let probe: Record<string, number | string | null>;
       if (existsSync(pf)) probe = JSON.parse(readFileSync(pf, "utf8"));
       else {
@@ -2377,9 +2379,20 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         const secs = seconds(x, w.rate), th = average(thirdsPerSecond(x, w.rate)), rel = relative(th);
         const peak = Math.max(...w.ch.map((ch) => ch.reduce((a, v) => Math.max(a, Math.abs(v)), 0)));
         const wob = holds ? pitchWobble(x, w.rate, Math.floor((9 * barS + 1) * w.rate), Math.floor(15 * barS * w.rate)) : null;
-        const v = vetoes(secs, { pure, peak, wobble: wob, pitched: holds && gate !== "texture", held: false, hit: true, spike: false });
+        // (Clipping in a probe is its level, which the fader sets: reported, not a veto.)
+        const v = vetoes(secs, { pure, wobble: wob, pitched: holds && gate !== "texture", held: false, hit: true, spike: false });
+        // A hit's attack and tail from the probe's middle register at velocity 120 (its own bar): 5 ms frames from the
+        // note's start to its loudest, then until 20 dB under it.
+        const hitShape = (() => {
+          const a0 = Math.floor(5 * barS * w.rate), z0 = Math.min(x.length, Math.floor(6 * barS * w.rate)), f = Math.round(w.rate * 0.005), lvl: number[] = [];
+          for (let i = a0; i + f <= z0; i += f) { let e = 0; for (let k = i; k < i + f; k++) e += x[k] * x[k]; lvl.push(10 * Math.log10(e / f + 1e-14)); }
+          const top = Math.max(...lvl), at = lvl.indexOf(top), end = lvl.findIndex((v2, i) => i > at && v2 < top - 20);
+          return { attackMs: at * 5, tailMs: (end < 0 ? lvl.length : end) * 5 - at * 5 };
+        })();
         const lowShare = THIRD_HZ.reduce((a, hz, b) => a + (hz < 160 ? 10 ** (rel[b] / 10) : 0), 0);
-        probe = { velDb: Math.round((lv[1][2] - lv[1][0]) * 10) / 10, regSpreadDb: Math.round((Math.max(...lv.map((r) => r[1])) - Math.min(...lv.map((r) => r[1]))) * 10) / 10,
+        // How a held note holds: its last second against its first (a drone or a pad stays; a pluck dies).
+        const holdDb = holds ? Math.round((seg(14.6, 15) - seg(9.1, 9.5)) * 10) / 10 : null;
+        probe = { holdDb, hitAttackMs: hitShape.attackMs, hitTailMs: hitShape.tailMs, velDb: Math.round((lv[1][2] - lv[1][0]) * 10) / 10, regSpreadDb: Math.round((Math.max(...lv.map((r) => r[1])) - Math.min(...lv.map((r) => r[1]))) * 10) / 10,
           worstLevel: v.worst.level, worstMud: v.worst.mud, worstHarsh: v.worst.harsh, worstRough: v.worst.rough, wobble: wob?.cents ?? null, peak: Math.round(peak * 1000) / 1000, lowShare: Math.round(lowShare * 100) / 100,
           vetoes: v.why.join("; "), third: rel.join(",") };
         writeFileSync(pf, JSON.stringify(probe));
@@ -2393,7 +2406,8 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       if (w[1] !== null && n(read[w[0] as string]) !== null) parts.push(["width", Math.abs(n(read[w[0] as string])! - (w[1] as number)) / 60]);
       // Dirt (Leo 2026-11-28, "chords are dirty with fx?"): for a pure profile, roughness over a clean bowed
       // section's (mids 1.0, top 1.2 dB of 20-90 Hz flutter) and mud over 45% of the energy at 200-500 Hz count against.
-      if (pure && typeof read.rough === "string") {
+      // (Not for hits: a hit's attack is its flutter.)
+      if (pure && !drum && typeof read.rough === "string") {
         const [, rm, rt] = read.rough.split("/").map(Number), mud = typeof read.mud === "number" ? read.mud : 0;
         parts.push(["dirt", Math.max(0, rm - 1.0) + Math.max(0, rt - 1.2) + Math.max(0, mud - 0.45) * 4]);
       }
@@ -2403,9 +2417,12 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       if (gate === "drums" || gate === "kick") g(/kick|percussion/.test(layers) && att <= 35 && sus <= 400 && (gate !== "kick" || (n(probe.lowShare) ?? 0) >= 0.3), `heard ${layers || "nothing"}, attack ${att} ms, ring ${sus} ms, low ${probe.lowShare}`);
       if (gate === "rim") g(att <= 30 && sus <= 300 && cen >= 700, `attack ${att} ms, ring ${sus} ms, tone ${cen} Hz`);
       if (gate === "top") g(att <= 30 && sus <= 250 && cen >= 2500, `attack ${att} ms, ring ${sus} ms, tone ${cen} Hz`);
-      if (gate === "impact") g(att <= 30 && sus >= 600, `attack ${att} ms, tail ${sus} ms`);
-      if (gate === "drone") g(sus >= 1000 && (n(read.motion) ?? 0) <= 0.5 && att >= 20, `sustain ${sus} ms, motion ${read.motion}, attack ${att} ms`);
-      if (gate === "texture") g((n(read.noisy) ?? 0) >= 0.004 || /drone/.test(layers), `noisy ${read.noisy}`);
+      // (An impact is one long hit: its shape from the probe's loud middle note, not the ear's per-hit ring.)
+      if (gate === "impact") g((n(probe.hitAttackMs) ?? 99) <= 40 && (n(probe.hitTailMs) ?? 0) >= 600, `attack ${probe.hitAttackMs} ms, tail ${probe.hitTailMs} ms`);
+      // (A drone's notes are held for phrases: how the probe's held note holds says it, not the hits' ring.)
+      if (gate === "drone") g((n(probe.holdDb) ?? -99) >= -6 && (n(read.motion) ?? 0) <= 0.6, `held note ${probe.holdDb} dB after 5 bars, motion ${read.motion}`);
+      // A texture: noisy, or a held sound that keeps moving (an evolving bed).
+      if (gate === "texture") g((n(read.noisy) ?? 0) >= 0.003 || ((n(read.motion) ?? 0) >= 0.4 && (n(probe.holdDb) ?? -99) >= -12), `noisy ${read.noisy}, motion ${read.motion}, held note ${probe.holdDb} dB`);
       if (gate === "sub") g((n(probe.lowShare) ?? 0) >= 0.6, `${Math.round((n(probe.lowShare) ?? 0) * 100)}% under 160 Hz`);
       const isKind = layers.split(",").some((k) => (kind[gate] ?? kind[role] ?? []).includes(k));
       parts.push(["kind", isKind ? 0 : 1]);
@@ -2447,7 +2464,8 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
   // Every one vetoed: the slot stays as it was (the report says why each is out).
   const none = !ranked.length || !!ranked[0].veto.length;
   if (!none) { const win = spectrasonicsPatch(product, ranked[0].name)!; editSpectrasonicsState(o, t, s, state, (xml) => withPatch(xml, part, win.engine)); }
-  const fmt = (r: Row) => `${r.name}: ${Math.round(r.d * 100) / 100} (${r.why}; heard ${r.read.layers || "nothing sure"}, tone ${r.read.cen ?? "?"} Hz, wet ${r.read.wet ?? "?"}, width ${[r.read.wl, r.read.wm, r.read.wh].join("/")}, worst second mud ${r.probe.worstMud} harsh ${r.probe.worstHarsh} rough ${r.probe.worstRough}${r.probe.wobble !== null ? `, wobble ${r.probe.wobble} cents` : ""}, velocity +${r.probe.velDb} dB${r.ctx?.clash ? `, clashes ${r.ctx.clash}` : ""})`;
+  const n0 = (x: unknown) => (typeof x === "number" ? x : null);
+  const fmt = (r: Row) => `${r.name}: ${Math.round(r.d * 100) / 100} (${r.why}; heard ${r.read.layers || "nothing sure"}, tone ${r.read.cen ?? "?"} Hz, wet ${r.read.wet ?? "?"}, width ${[r.read.wl, r.read.wm, r.read.wh].join("/")}, worst second mud ${r.probe.worstMud} harsh ${r.probe.worstHarsh} rough ${r.probe.worstRough}${r.probe.wobble !== null ? `, wobble ${r.probe.wobble} cents` : ""}, velocity ${(n0(r.probe.velDb) ?? 0) >= 0 ? "+" : ""}${r.probe.velDb} dB${r.probe.holdDb !== null && r.probe.holdDb !== undefined ? `, held ${r.probe.holdDb} dB` : ""}${r.ctx?.clash ? `, clashes ${r.ctx.clash}` : ""})`;
   const lines = [`${s.name} on ${t.name} (${gate}), ${rows.length} auditioned on bars ${fromBar}-${toBar - 1} against ${p.name} (tone ${want.cen} Hz, wet ${want.wet}, width ${[want.wl, want.wm, want.wh].join("/")}):`,
     ...ranked.map((r, i) => `  ${r.veto.length ? "✗ " : i ? "  " : "✓ "}${fmt(r)}${r.veto.length ? `  VETO: ${r.veto.join("; ")}` : ""}`), none ? `kept: none (every one vetoed); ${t.name} stays as it was` : `kept: ${ranked[0].name}, nearest to ${p.name}'s numbers for a ${gate} part`];
   // A/B/C takes: the top three that passed, on an agent comment over the busiest clip's bars, each with its sound.
@@ -2715,7 +2733,12 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
     if (!lib) throw new Error(`togeda library map ${product} first`);
     const role = String(a.flags.role ?? t.role ?? guessRole(t.name) ?? "chords");
     const cats = PART_CATEGORIES[gateOf(t, role)] ?? PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
-    const ranked = libRank(lib.entries.filter((e) => e.kind !== "multi"), cats, words);
+    // A role's own words in a patch's name come first (a shaker for the top, a rim or clack for the rim…), then the vibe.
+    const HINT: Record<string, RegExp> = { top: /shak|hat|tick|maraca|cabasa|tamb|seed|rattle/i, rim: /\brim|clack|stick|click|snap|knock|wood/i, kick: /kick|taiko|strike|boom|thud|low drum|bass drum/i,
+      impact: /\bhit|impact|boom|slam|stab|thump/i, sub: /\bsub|808|sine|low end/i, drone: /drone|hum|organ|bowed/i, texture: /texture|noise|air|wind|grain|dust|scape/i };
+    const hint = HINT[gateOf(t, role)];
+    const ranked0 = libRank(lib.entries.filter((e) => e.kind !== "multi"), cats, words);
+    const ranked = hint ? [...ranked0.filter((x) => hint.test(x.e.name)), ...ranked0.filter((x) => !hint.test(x.e.name))] : ranked0;
     if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [`${p.name}'s vibe: ${vibeLine(words)}; ${role}: ${cats.join(", ")}`, ...ranked.slice(0, n).map((x, i) => `${i + 1} ${entryLine(x.e)}  (${x.matched.join(", ")})`), `${ranked.length} found`].join("\n"); }
     // --audition n (Leo 2026-11-28, "u dont measure patches after?"): the top n by the words, each played through
     // this track's own notes (8 bars, silently) and measured, the one nearest the profile's numbers for this part kept.
