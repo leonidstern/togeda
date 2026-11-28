@@ -606,21 +606,27 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
                 double sh = 0;
                 for (int s = 0; s < 16; ++s) sh += std::fabs((x.db[size_t(s)] - x.level) - (y.db[size_t(s)] - y.level)) / 16;
                 d = 0.25 * cosd(chromaOf[i].data(), chromaOf[j].data(), 12) + 0.3 * cosd(x.hit.data(), y.hit.data(), 16) + 0.15 * std::min(1.0, std::fabs(x.level - y.level) / 6) +
-                    0.1 * std::min(1.0, std::fabs(brightOf(x) - brightOf(y)) / 15) + 0.1 * std::min(1.0, bd / 9) + 0.1 * std::min(1.0, sh / 6);
+                    0.1 * std::min(1.0, std::fabs(brightOf(x) - brightOf(y)) / 15) + 0.1 * std::min(1.0, bd / 9) + 0.1 * std::min(1.0, sh / 6) +
+                    0.05 * std::min(1.0, std::fabs(x.width - y.width) / 30);
             }
             D[i * N + j] = D[j * N + i] = d;
         }
     const auto at = [&](size_t i, size_t j) { return D[i * N + j]; };
     // Foote's novelty, a 4-bar checkerboard: how much the 4 bars after a bar line differ from the 4 before, less how much each 4 differ within.
-    constexpr size_t L = 4;
-    std::vector<double> nov(N, 0);
-    for (size_t i = L; i + L <= N; ++i) {
-        double cross = 0, within = 0;
-        for (size_t a = i - L; a < i; ++a) for (size_t b = i; b < i + L; ++b) cross += at(a, b);
-        for (size_t a = i - L; a < i; ++a) for (size_t b = a + 1; b < i; ++b) within += at(a, b);
-        for (size_t a = i; a < i + L; ++a) for (size_t b = a + 1; b < i + L; ++b) within += at(a, b);
-        nov[i] = std::max(0.0, cross / double(L * L) - within / double(L * (L - 1)));
-    }
+    // At three scales too (2, 4 and 8 bars a side): a short change (a 4-bar break) and a long one (a drop after 16
+    // bars of build) each show at their own scale; togeda.ts finds section cuts from all three.
+    const auto foote = [&](size_t L) {
+        std::vector<double> v(N, 0);
+        for (size_t i = L; i + L <= N; ++i) {
+            double cross = 0, within = 0;
+            for (size_t a = i - L; a < i; ++a) for (size_t b = i; b < i + L; ++b) cross += at(a, b);
+            for (size_t a = i - L; a < i; ++a) for (size_t b = a + 1; b < i; ++b) within += at(a, b);
+            for (size_t a = i; a < i + L; ++a) for (size_t b = a + 1; b < i + L; ++b) within += at(a, b);
+            v[i] = std::max(0.0, cross / double(L * L) - within / double(L * (L - 1)));
+        }
+        return v;
+    };
+    const std::vector<double> nov = foote(4), nov2 = foote(2), nov8 = foote(8);
     // Still: the longest runs where every bar is within kStill of every other (8 bars or more).
     std::string still;
     for (size_t i = 0; i < N;) {
@@ -678,7 +684,7 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
         out += (i ? ",{" : "{") + std::string("\"db\":[") + list(e.db.data(), 16, "%.1f") + "],\"bright\":[" + list(e.bright.data(), 16, "%.1f") + "],\"hit\":[" + list(e.hit.data(), 16, "%.1f") +
                "],\"steps\":[\"" + e.steps[0] + "\",\"" + e.steps[1] + "\",\"" + e.steps[2] + "\"],\"on\":[" + list(e.on.data(), 3, "%.1f") + "],\"band\":[" + list(e.band.data(), 3, "%.1f") + "],\"flat\":" + list(&e.flat, 1, "%.3f") + ",\"level\":" + list(&e.level, 1, "%.1f") + ",\"width\":" + list(&e.width, 1, "%.0f") + "}";
     }
-    out += "],\"novelty\":[" + list(nov.data(), N, "%.3f") + "],\"prev\":[";
+    out += "],\"novelty\":[" + list(nov.data(), N, "%.3f") + "],\"novelty2\":[" + list(nov2.data(), N, "%.3f") + "],\"novelty8\":[" + list(nov8.data(), N, "%.3f") + "],\"prev\":[";
     for (size_t i = 0; i < N; ++i) { char b[16]; std::snprintf(b, sizeof b, "%s%.3f", i ? "," : "", i ? at(i, i - 1) : 0.0); out += b; }
     return out + "],\"still\":[" + still + "],\"copies\":[" + copies + "]}";
 }
@@ -880,7 +886,17 @@ std::string musicOf(const Decoded& d) {
             if (score > bestScore || (score == bestScore && off == prefer)) bestScore = score, downbeat = off;
         }
     }
-    grid.downbeat = uint32_t(downbeat);
+    // Most of a bar before the first bar line (2 or 3 beats: a quiet intro whose one the beat finder missed) is a bar
+    // of the song too, so bars are numbered as the song's: its missing beats laid back at the beats' spacing (from 0).
+    if (beat && downbeat % 4 >= 2 && grid.beats.size() >= 2) {
+        const double step = double(grid.beats[1]) - grid.beats[0];
+        const size_t add = 4 - downbeat % 4;
+        std::vector<uint32_t> front;
+        for (size_t k = add; k >= 1; --k) front.push_back(uint32_t(std::max(0.0, double(grid.beats[0]) - double(k) * step)));
+        grid.beats.insert(grid.beats.begin(), front.begin(), front.end());
+        downbeat += add;
+    }
+    grid.downbeat = uint32_t(downbeat % 4);
     if (beat) {
         for (size_t i = grid.downbeat; i + 4 <= grid.beats.size(); i += 4) bars.push_back({grid.beats[i], i + 4 < grid.beats.size() ? (long long)grid.beats[i + 4] : frames, "", 0, {}});
     } else {

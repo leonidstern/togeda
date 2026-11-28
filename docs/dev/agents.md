@@ -541,7 +541,15 @@ or 4 bars; a gap: the last beat 10 dB under the usual, a quiet bar before a
 louder one, or the low end out; an impact: a downbeat over its bar by 4 dB, 3
 more than usual and than the next bars'; a reverse: a bright swell over the
 last beat that cuts at the line). A file's sections are the ear's novelty
-peaks (8 bars apart); a project's are its markers. `compare --deep` adds
+peaks; a project's are its markers. Since rec 1 of the second round (Leo "do recs"):
+Foote novelty at 2, 4 and 8 bars a side (width in the bar distance too), each scale
+against its own mean and averaged, cuts at peaks over the mean plus half the spread,
+moved a bar onto the 4-bar phrase grid when that bar is nearly as strong, 4 bars
+apart; and `music` numbers bars from the song's start (2 or 3 beats before the first
+bar line it found are a bar of their own). `web/scripts/section-bench.mjs`
+(local-tests): ear-bench's song and Togeda's own house, techno, trance, garage, dnb
+and dubstep arrangements, bounced, their markers the truth: cuts within a bar
+recall 0.47 → 0.80, precision 0.90 → 0.78, exact 0.23 → 0.70. `compare --deep` adds
 `ear` (listen, monotony and transitions next to the reference's) with fills
 and gaps to try. `web/scripts/ear-bench.mjs` (local-tests) builds a 72-bar
 song with a known form: transitions 6 of 6 (busy: 5), still and copies right.

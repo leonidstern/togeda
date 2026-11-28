@@ -14,7 +14,7 @@ import { basename, join } from "node:path";
 
 export type EarBar = { db: number[]; bright: number[]; hit: number[]; steps: string[]; on: number[]; band: number[]; flat: number; level: number; width: number };
 export type Ear = {
-  bars: EarBar[]; novelty: number[]; prev: number[];
+  bars: EarBar[]; novelty: number[]; novelty2?: number[]; novelty8?: number[]; prev: number[];
   still: { fromBar: number; toBar: number; most: number }[]; copies: { fromBar: number; toBar: number; sameAsBar: number; lag: number }[];
 };
 export type Music = {
@@ -48,7 +48,7 @@ export const tasteDir = () => TASTE().replace(homedir(), "~");
 // ---------- Reading files ----------
 
 /** A new measure (another field, another threshold) is a new folder: everything is read again. */
-const MUSIC_V = 1;
+const MUSIC_V = 2;
 /** togeda-render music for a file, cached by path, size and time (~/.togeda/taste/music-<v>/). About 8 s for a song the first time. */
 export async function musicOf(file: string, bin: string): Promise<Music> {
   const st = statSync(file);
@@ -70,11 +70,19 @@ export async function musicOf(file: string, bin: string): Promise<Music> {
  * only when the ear finds fewer.
  */
 function sectionsOf(m: Music): Heard["sections"] {
-  const nov = m.ear.novelty, n = nov.length;
+  const n = m.ear.novelty.length;
+  // Novelty at 2, 4 and 8 bars a side, each against its own mean, averaged: short and long changes both count.
+  const scales = [m.ear.novelty2, m.ear.novelty, m.ear.novelty8].filter((v): v is number[] => !!v && v.length === n);
+  const norm = scales.map((v) => { const mu = mean(v.filter((x) => x > 0)) || 1; return v.map((x) => x / mu); });
+  const nov = Array.from({ length: n }, (_, i) => mean(norm.map((v) => v[i])));
   const v = nov.filter((x) => x > 0), mu = mean(v), sd = Math.sqrt(mean(v.map((x) => (x - mu) ** 2)));
-  const peaks = nov.map((x, i) => ({ i, x })).filter(({ i, x }) => x >= Math.max(0.03, mu + sd) && nov.slice(Math.max(0, i - 3), i + 4).every((y) => y <= x)).sort((a, b) => b.x - a.x);
+  // A cut: a peak (the most within 2 bars) over the mean plus half the spread; moved a bar onto the 4-bar phrase grid
+  // when the grid bar is nearly as strong (songs change on phrases); the strongest first, 4 bars apart at least.
+  const peaks = nov.map((x, i) => ({ i, x })).filter(({ i, x }) => x >= mu + 0.5 * sd && nov.slice(Math.max(0, i - 2), i + 3).every((y) => y <= x))
+    .map(({ i, x }) => { const g = [i - 1, i + 1].find((k) => k >= 0 && k < n && k % 4 === 0 && nov[k] >= 0.75 * x); return { i: i % 4 === 0 || g === undefined ? i : g, x }; })
+    .sort((a, b) => b.x - a.x);
   const cuts: number[] = [];
-  for (const p of peaks) if (p.i >= 4 && p.i <= n - 4 && cuts.every((c) => Math.abs(c - p.i) >= 8)) cuts.push(p.i);
+  for (const p of peaks) if (p.i >= 2 && p.i <= n - 2 && cuts.every((c) => Math.abs(c - p.i) >= 4)) cuts.push(p.i);
   cuts.sort((a, b) => a - b);
   if (cuts.length < 2 && m.sections.length > cuts.length + 1) return m.sections.map((s, i) => ({ name: `${s.label}${m.sections.slice(0, i).filter((x) => x.label === s.label).length ? `${m.sections.slice(0, i + 1).filter((x) => x.label === s.label).length}` : ""}`, fromBar: s.fromBar, toBar: s.toBar }));
   const at = [0, ...cuts];
