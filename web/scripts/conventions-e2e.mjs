@@ -289,7 +289,8 @@ try {
 }
 
 // The headless command line, on a project folder of its own.
-const T = (...args) => execFileSync("node", [fileURLToPath(new URL("./headless/togeda.mjs", import.meta.url)), ...args], { encoding: "utf8" }).trim();
+// TOGEDA_NO_PLUGINS: its projects have no plug-ins, and nothing here may open or scan a real one.
+const T = (...args) => execFileSync("node", [fileURLToPath(new URL("./headless/togeda.mjs", import.meta.url)), ...args], { encoding: "utf8", env: { ...process.env, TOGEDA_NO_PLUGINS: "1" } }).trim();
 const dir = mkdtempSync(join(tmpdir(), "togeda-conventions-"));
 try {
   const p = join(dir, "Reel");
