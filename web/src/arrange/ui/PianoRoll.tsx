@@ -149,6 +149,24 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   const f0 = Math.max(0, allS - PPQ), f1 = allE + PPQ;
   const zoomed = zoom && zoom.clip === clip.id ? zoom : null;
   const v0 = zoomed?.v0 ?? f0, v1 = zoomed?.v1 ?? f1;
+  // Zoomed in while playing: the view turns the page when the playhead runs off its right edge (or jumps before
+  // it), as the arrangement's Follow Playback does (Leo 2026-11-28, "follow playhead").
+  useEffect(() => {
+    if (!zoomed) return;
+    let raf = 0, last = app.playhead();
+    const loop = () => {
+      const ph = app.playhead(), w = zoomed.v1 - zoomed.v0;
+      if (ph !== last && ph >= s && ph < e && (ph > zoomed.v1 || ph < zoomed.v0)) {
+        const v0n = Math.max(0, ph - w * 0.05);
+        setZoom({ clip: clip.id, v0: v0n, v1: v0n + w });
+        return;
+      }
+      last = ph;
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [zoomed?.v0, zoomed?.v1, clip.id, s, e]);
   const view = (a: number, b: number) => {
     const l = clamp(b - a, PPQ / 4, Math.max(PPQ, (f1 - f0) * 4));
     const st = clamp(a + (b - a - l) / 2, 0, Math.max(0, f1 + (f1 - f0) * 3 - l));

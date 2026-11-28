@@ -275,6 +275,7 @@ const freshState = (): LocalState => ({
   tryTake: null,
   rollFold: "off",
   rollDraw: false,
+  trackClick: null,
   drumView: "steps",
   rollLane: "vel",
   noteSel: { clip: "", ids: [] },
@@ -3975,6 +3976,7 @@ function selectTrack(id: string, how?: "toggle" | "extend") {
   }
   st.selectedTrack = id;
   st.fx = true;
+  st.trackClick = st.selection; // the Clip View follows this track until other clips are selected
   invalidate();
 }
 function forTracks(id: string, fn: (x: string) => void, linked = false) {

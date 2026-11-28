@@ -75,6 +75,8 @@ export type LocalState = {
   /** The piano roll (Live ideas, Leo 2026-11-28): fold to the notes' rows or the scale's, Draw mode (B), the lane under the grid, the selected notes. */
   rollFold: "off" | "notes" | "scale";
   rollDraw: boolean;
+  /** The clip selection when a track's header was last clicked: while it's still the selection, the Clip View follows that track. */
+  trackClick: string[] | null;
   /** A drum track's clip in the Clip View: the step sequencer (pick 4) or the piano roll. */
   drumView: "steps" | "roll";
   /** The roll's bottom lane: velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts). */
