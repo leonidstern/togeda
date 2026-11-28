@@ -808,16 +808,18 @@ repeats like any audio clip, and its notes go with it.
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
-project (through Togeda's command line), a bar under the toolbar names each
-edit and who made it, like "Claude · Add Notes on Bass". **Revert** takes
-that edit back, **Revert All** takes back every edit listed, and **Keep**
-clears the bar. Edit › **Revert Last Agent Edit** does the same for the
-newest one. Anything you changed after the agent stays as you left it, and
-**Cmd+Z** brings the agent's edit back.
+project (through Togeda's command line), the edit shows in the Comments
+panel as a thread under the agent's name: what it did and where ("Add Notes
+on Bass · Bass, bars 5–8"), with a pin on those bars. **Listen** loops those
+bars and plays them. **Before** and **After** switch what you hear (and see)
+between the bars as they were before the agent and with its edit, in place
+and without saving anything. **Revert** takes the edit back and **Keep**
+keeps it; either one clears the thread. Edit ›
+**Revert Last Agent Edit** reverts the newest one. Anything you changed after
+the agent stays as you left it, and **Cmd+Z** brings the agent's edit back.
 
-The bars an agent changed are tinted in its color on the tracks until you
-keep or revert them, and the bar says where ("Bass, bars 5–8"), so you know
-where to listen. An agent's edit never lands in the middle of what you're
+The bars an agent changed are also tinted in its color on the tracks until
+you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
 
 To ask an agent for a change, select bars on a track and add a comment
