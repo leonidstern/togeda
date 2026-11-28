@@ -523,6 +523,29 @@ try {
     b.send({ t: "params", track: "c4", key: "c" });
     const p4 = await b.next((m) => (m.t === "params" && m.track === "c4") || m.t === "error");
     ok(p4.list?.[0]?.text === "0.250 s", `CLAP state loads into a new instance (${p4.list?.[0]?.text})`);
+
+    // A CLAP instrument (Leo 2026-11-28): "Test CLAP Synth" plays a square wave at 0.25 from a note on, sent with
+    // the block it falls in (Protocol.h MidiEvent after the audio), until its note off.
+    b.send({ t: "chain", track: "c5", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "s", plugin: "CLAP:com.dawbridge.test-synth" }] });
+    let c5 = await b.next((m) => (m.t === "chain" && m.track === "c5") || m.t === "error", false, 30000);
+    while (c5.slots?.some((x) => x.status === "loading")) c5 = await b.next((m) => (m.t === "chain" && m.track === "c5") || m.t === "error", false, 30000);
+    ok(c5.slots?.[0]?.status === "ok", `a CLAP instrument loads (${c5.slots?.[0]?.status} ${c5.slots?.[0]?.error ?? ""})`);
+    const quiet = new Float32Array(1024), evs = (list) => { const e = Buffer.alloc(8 * list.length); list.forEach(([f, st, k, v], i) => { e.writeInt32LE(f, i * 8); e[i * 8 + 4] = st; e[i * 8 + 5] = k; e[i * 8 + 6] = v; }); return e; };
+    const notes = { 1: [[100, 0x90, 69, 100]], 3: [[0, 0x80, 69, 0]] };  // on at frame 1124, off at 3072
+    for (let k = 0; k < 6; k++) {
+      let blk = block({ stream: c5.stream, epoch: 5, pos: k * 1024, left: quiet, right: quiet });
+      if (notes[k]) { blk.writeInt32LE(notes[k].length, 28); blk = Buffer.concat([blk, evs(notes[k])]); }
+      b.send(blk, true);
+    }
+    const heard = new Map();
+    for (let total = 0; total < 6 * 1024;) {
+      const out = parseOut(await b.next((m) => m.readInt32LE(4) === 5, true));
+      for (let i = 0; i < out.frames; i++) heard.set(out.pos + i, out.left[i]);
+      total += out.frames;
+    }
+    const at = (a, z) => { let m = 0; for (let k = a; k < z; k++) m = Math.max(m, Math.abs(heard.get(k) ?? 0)); return m; };
+    ok(at(0, 1124) === 0 && Math.abs(at(1124, 3072) - 0.25) < 1e-6 && at(3072, 6144) === 0,
+      `and plays its notes on their frames: silent, the square from frame 1124 to 3072, silent (${at(0, 1124)}, ${at(1124, 3072)}, ${at(3072, 6144)})`);
   }
 
   // Places: a folder picked in the bridge; only its folders and audio files.

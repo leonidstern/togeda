@@ -318,7 +318,7 @@ follow, add one line here in the same PR.
   `instrumentOf`); it gets the notes as note on/off with each audio block
   (Protocol.h BlockHeader `events` + `MidiEvent`s after the audio; Chain gives
   them to the first slot; AU MusicDeviceMIDIEvent, VST3 EventList, through
-  plug-in helpers' shared memory; CLAP not yet), and the engine skips their
+  plug-in helpers' shared memory; CLAP note events, or MIDI for a MIDI-only note port), and the engine skips their
   test tone (NotePlay `out`; snapshot note record + pitch, velocity, out).
   The browser engine (BridgeSendSlot `event`), the Native engine, printed
   exports (`daw_export_events`) and headless bounces (togeda-render

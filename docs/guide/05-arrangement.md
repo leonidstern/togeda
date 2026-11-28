@@ -711,7 +711,7 @@ you refine them here.
 
 **Play it on the instruments you own.** Add a plug-in instrument to a MIDI
 track, the same way you add an effect: in its Track View, **Add Plug-in**
-lists your instruments first (Audio Units and VST3 instruments, through the
+lists your instruments first (Audio Units, VST3 and CLAP instruments, through the
 Togeda app's Plug-ins). The instrument goes first on the track and plays its
 notes, live and in every export; effects after it process its sound. A MIDI
 track without an instrument, or with its instrument switched off, plays a
