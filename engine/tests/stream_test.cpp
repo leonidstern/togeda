@@ -109,6 +109,21 @@ int main() {
         check(onBeat, "after a jump: clicks on the beat");
         check(!ws.done(0), "not handed back while its render is pending");
     }
+    {  // A seek back leaves nothing of the old place readable: only frames the worker wrote for the new one.
+        daw::WarpStreams ws;
+        ws.set(0, plan(false));
+        (void)play(s, ws, 10 * beat120, 4096);
+        float l[256], r[256];
+        int first = 0;
+        int64_t fade = 0;
+        const int64_t oldAt = 10 * beat120 + 3000;
+        check(ws.fetch(0, oldAt, 128, l, r, first, fade) > 0, "the old place is in the ring");
+        ws.transport(2 * beat120, true);
+        while (ws.work(0, 1) == 2 && ws.fetch(0, 2 * beat120, 128, l, r, first, fade) == 0) {}
+        check(ws.fetch(0, oldAt, 128, l, r, first, fade) == 0, "after a seek back the old frames are gone");
+        const int got = ws.fetch(0, 2 * beat120 + daw::WarpStreams::kLead, 128, l, r, first, fade);
+        check(got > 0 && fade >= 2 * beat120, "and the new place plays from the jump");
+    }
     {  // The fallback fades out into the stream over kFade frames.
         std::vector<float> ones(std::size_t(renderLen), 1.0f);
         daw::Snapshot f = s;
