@@ -829,5 +829,24 @@ selected track's chain with each plug-in's main settings by name (space bypass,
 [ ] move, d remove, a add); enter shows its parameters from the project (no
 plug-in loaded to look) and sets one (0-1). Edits made in
 it are named "you: …". The file is watched every 500 ms, so the window's or
-an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
-playback.
+an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Space plays
+the mix from the first bar in view through afplay (bounced with plug-ins,
+kept until the project changes) with a playhead; Space pauses, ←→ jump 4
+bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
+parameters.
+
+**On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
+and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
+package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
+are the package's: bin/ for togeda-render, the plug-in host and
+togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
+loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
+Mac (Apple Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines
+or claude cloud"), each platform's tools in their own package @leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), optionalDependencies with os and cpu so npm installs only this computer's. About 2 MB a
+platform to download, 8.4 MB installed.
+`.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
+"Run workflow" builds and tries without publishing) builds the Mac tools
+universal, signs and notarizes them, builds Linux on x64 and arm64 runners,
+packs, tries the install on the Mac and three Linux runners, pushes the package to the public repo
+leonidstern/togeda-cli with a release vX.Y.Z, and publishes to npm with the
+`NPM_TOKEN` secret. This repo stays private.
