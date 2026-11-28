@@ -1,7 +1,7 @@
 // Rhythm algorithms: one drum part a spec (Euclidean, additive, every n, deep, complement, cellular
 // automata, Turing machine, a style's probability grid, Markov beat cells), and styles learned from
 // loops (styleRules, styleSpecs). Pure: the loops to learn from are passed in.
-import { CH, CLAP, K, OH, RIDE, RIM, S, seeded, type LoopBars, type NoteIn } from "./common";
+import { CH, CLAP, K, OH, RIDE, RIM, S, resample, seeded, TIME_44, type LoopBars, type NoteIn, type Time } from "./common";
 import { DRUMS } from "./rules";
 
 // One drum part a spec, a row of 16 steps per bar (some change bar to bar):
@@ -15,11 +15,12 @@ import { DRUMS } from "./rules";
 //   grid:funk   each step at the chance the style's loops hit it (Groove MIDI's loops, fetched)
 //   markov      beat cells (4 steps) chained as the drummers' loops chain them (fetched)
 //   x...x...    the steps themselves
-const STEPS = 16;
-const rotRow = (s: string, r: number) => { const k = ((r % STEPS) + STEPS) % STEPS; return s.slice(STEPS - k) + s.slice(0, STEPS - k); };
+// The bar's steps for the call being made (16 unless a time says otherwise; algoRows sets it).
+let STEPS = 16;
+const rotRow = (s: string, r: number) => { const n = s.length, k = ((r % n) + n) % n; return s.slice(n - k) + s.slice(0, n - k); };
 const rowOf = (hits: number[]) => Array.from({ length: STEPS }, (_, i) => (hits.includes(i) ? "x" : ".")).join("");
-// Hits where i·k mod 16 < k: evenly spread, the first on step 0 (E(2,16) is steps 0 and 8; +4 makes it a backbeat).
-export const euclid = (k: number, rot = 0) => rotRow(Array.from({ length: STEPS }, (_, i) => ((i * Math.min(STEPS, k)) % STEPS < Math.min(STEPS, k) ? "x" : ".")).join(""), rot);
+// Hits where i·k mod n < k: evenly spread, the first on step 0 (E(2,16) is steps 0 and 8; +4 makes it a backbeat).
+export const euclid = (k: number, rot = 0, steps = STEPS) => rotRow(Array.from({ length: steps }, (_, i) => ((i * Math.min(steps, k)) % steps < Math.min(steps, k) ? "x" : ".")).join(""), rot);
 function deepRow(k: number, rand: () => number): string {
   for (let tries = 0; tries < 4000; tries++) {
     const h = new Set<number>([0]);
@@ -41,11 +42,16 @@ function caRows(rule: number, bars: number): string[] {
   return out;
 }
 /** Rows (one a bar) for a drum from its spec. `other` gives the other parts' rows for complements. */
-export function algoRows(spec: string, bars: number, drum: 0 | 1 | 2, seed: number, other: (name: string) => string[], loopBars: () => LoopBars[] = () => []): string[] {
+export function algoRows(spec: string, bars: number, drum: 0 | 1 | 2, seed: number, other: (name: string) => string[], loopBars: () => LoopBars[] = () => [], steps = 16): string[] {
+  const prev = STEPS;
+  STEPS = steps;
+  try { return rowsFor(spec, bars, drum, seed, other, loopBars); } finally { STEPS = prev; }
+}
+function rowsFor(spec: string, bars: number, drum: 0 | 1 | 2, seed: number, other: (name: string) => string[], loopBars: () => LoopBars[]): string[] {
   const rand = seeded(seed + drum * 7919);
   const same = (r: string) => Array(bars).fill(r);
   let m: RegExpExecArray | null;
-  if (/^[x.]{16}$/.test(spec)) return same(spec);
+  if (/^[x.]{2,64}$/.test(spec)) return same(resample(spec, STEPS));
   if ((m = /^e(\d+)(?:\+(\d+))?$/.exec(spec))) return same(euclid(Number(m[1]), Number(m[2] ?? 0)));
   if ((m = /^n(\d+)(?:\+(\d+))?$/.exec(spec))) { const n = Math.max(1, Number(m[1])), o = Number(m[2] ?? 0); return same(rowOf(Array.from({ length: STEPS }, (_, i) => i).filter((i) => i >= o && (i - o) % n === 0))); }
   if ((m = /^a([234]+)(?:\+(\d+))?$/.exec(spec))) {
@@ -64,9 +70,9 @@ export function algoRows(spec: string, bars: number, drum: 0 | 1 | 2, seed: numb
   if ((m = /^grid(?::(\w+))?$/.exec(spec))) {
     const loops = loopBars().filter((l) => !m![1] || l.style === m![1]);
     if (!loops.length) throw new Error(`grid${m[1] ? `:${m[1]}` : ""}: needs drummers' loops (togeda patterns fill groove-midi)${m[1] ? ` with style ${m[1]}` : ""}`);
-    const chance = Array(STEPS).fill(0); let n = 0;
-    for (const l of loops) for (const b of l.rows) { n++; for (let i = 0; i < STEPS; i++) if (b[drum][i] === "x") chance[i]++; }
-    return Array.from({ length: bars }, () => chance.map((c) => (rand() < c / n ? "x" : ".")).join(""));
+    const chance = Array(16).fill(0); let n = 0;
+    for (const l of loops) for (const b of l.rows) { n++; for (let i = 0; i < 16; i++) if (b[drum][i] === "x") chance[i]++; }
+    return Array.from({ length: bars }, () => resample(chance.map((c) => (rand() < c / n ? "x" : ".")).join(""), STEPS));
   }
   if ((m = /^markov(?::(\w+))?$/.exec(spec))) {
     const loops = loopBars().filter((l) => !m![1] || l.style === m![1]);
@@ -78,23 +84,26 @@ export function algoRows(spec: string, bars: number, drum: 0 | 1 | 2, seed: numb
       cells.forEach((c, i) => (next.get(c) ?? next.set(c, []).get(c)!).push(cells[(i + 1) % cells.length]));
     }
     let c = starts[Math.floor(rand() * starts.length)];
-    return Array.from({ length: bars }, () => { let r = ""; for (let k = 0; k < 4; k++) { r += c; const opts = next.get(c) ?? starts; c = opts[Math.floor(rand() * opts.length)]; } return r; });
+    // Cells until the bar is full (a 7/8 bar takes three and a half), resampled when the grid isn't 16ths of a beat.
+    const cellsPerBar = Math.ceil(STEPS / 4);
+    return Array.from({ length: bars }, () => { let r = ""; for (let k = 0; k < cellsPerBar; k++) { r += c; const opts = next.get(c) ?? starts; c = opts[Math.floor(rand() * opts.length)]; } return r.slice(0, STEPS); });
   }
   throw new Error(`no rhythm spec ${spec}: e5, e5+2, a332, n3+1, d5, comp:kick, ca30, turing:0.2, grid:funk, markov, or 16 steps like x...x...`);
 }
 /** Drum notes from one spec per part (kick, snare, hats; "-" or missing: none). */
-export function algoNotes(specs: { kick?: string; snare?: string; hats?: string }, bars: number, seed = 1, loopBars: () => LoopBars[] = () => []): NoteIn[] {
+export function algoNotes(specs: { kick?: string; snare?: string; hats?: string }, bars: number, seed = 1, loopBars: () => LoopBars[] = () => [], time: Time = TIME_44): NoteIn[] {
   const rows: Record<string, string[]> = {};
   const order: ("kick" | "snare" | "hats")[] = ["kick", "snare", "hats"];
-  const get = (name: string) => rows[name] ?? Array(bars).fill(".".repeat(STEPS));
+  const get = (name: string) => rows[name] ?? Array(bars).fill(".".repeat(time.steps));
   // Complements last, so the parts they follow are made.
   for (const pass of [false, true]) for (const [i, name] of order.entries()) {
     const sp = specs[name];
     if (!sp || sp === "-" || sp.startsWith("comp:") !== pass) continue;
-    rows[name] = algoRows(sp, bars, i as 0 | 1 | 2, seed, get, loopBars);
+    rows[name] = algoRows(sp, bars, i as 0 | 1 | 2, seed, get, loopBars, time.steps);
   }
   const pitch = { kick: K, snare: S, hats: CH }, out: NoteIn[] = [];
-  for (const name of order) (rows[name] ?? []).forEach((r, b) => { for (let s = 0; s < STEPS; s++) if (r[s] === "x") out.push({ pitch: pitch[name], at: b * 4 + s / 4, length: 0.25, velocity: s % 4 === 0 ? 105 : 85 }); });
+  const len = time.beats / time.steps, spb = time.steps / time.beats;
+  for (const name of order) (rows[name] ?? []).forEach((r, b) => { for (let s = 0; s < time.steps; s++) if (r[s] === "x") out.push({ pitch: pitch[name], at: Math.round((b * time.beats + s * len) * 1000) / 1000, length: len, velocity: Math.abs(s / spb - Math.round(s / spb)) < 1e-6 ? 105 : 85 }); });
   return out.sort((a, b) => a.at - b.at);
 }
 
@@ -127,7 +136,14 @@ export function styleRules(style: string, loopBars: () => LoopBars[]): { specs: 
   });
 }
 /** Per drum, a spec drawn the way the style plays it: one of its rules by their share, else (as often as its bars aren't rule-made) its Markov chain. */
-export function styleSpecs(style: string, seed: number, loopBars: () => LoopBars[]): { kick: string; snare: string; hats: string } {
+export function styleSpecs(styleIn: string, seed: number, loopBars: () => LoopBars[]): { kick: string; snare: string; hats: string } {
+  // Styles mixed ("techno+funk"): each drum takes one of them (seeded), so the blend changes with --seed.
+  const styles = styleIn.split("+").map((x) => x.trim()).filter(Boolean);
+  if (styles.length > 1) {
+    const r = seeded(seed * 17 + 3), each = styles.map((st, i) => styleSpecs(st, seed + i, loopBars));
+    return { kick: each[Math.floor(r() * each.length)].kick, snare: each[Math.floor(r() * each.length)].snare, hats: each[Math.floor(r() * each.length)].hats };
+  }
+  const style = styles[0];
   const rules = styleRules(style, loopBars), rand = seeded(seed * 31 + 7);
   const pick = (d: number) => {
     const r = rules[d];

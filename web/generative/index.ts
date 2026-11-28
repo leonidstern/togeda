@@ -6,13 +6,14 @@ import { algoNotes, styleSpecs } from "./algos";
 import { applyFeel, cleanSet, EGMD_CREDIT, feelOf, fetchExpanded, fetchGroove, GMD_CREDIT, grooveNotes, groovePatterns, indexRepeats, loopBars, setSize } from "./groove";
 import { rulePatterns, ruleNotes } from "./rules";
 import { bassFromKick, euclidArp, kickSteps, motifMelody } from "./pitched";
-export { arrangeSong, FORMS } from "./arrange";
+export { arrangeSong, FORMS, parseForm } from "./arrange";
 export { vary, type Vary } from "./vary";
 import { buildLean, leanPatterns } from "./lean";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "./groove";
-import type { Key, NoteIn, Pattern } from "./common";
+import { fitTime, TIME_44, timeOf, type Key, type NoteIn, type Pattern, type Time } from "./common";
+export { timeOf, type Time };
 
 export type { Key, NoteIn, Pattern };
 export type Source = {
@@ -44,7 +45,7 @@ export const source = (id: string) => SOURCES.find((s) => s.id === id);
 export function allPatterns(): Pattern[] {
   return SOURCES.filter((s) => s.id !== "algos" && s.here()).flatMap((s) => s.list());
 }
-export type PlaceOptions = { bars: number; key: Key; from?: number; loop?: boolean; seed?: number; drums?: NoteIn[]; hits?: number; rotate?: number;
+export type PlaceOptions = { bars: number; key: Key; time?: Time; from?: number; loop?: boolean; seed?: number; drums?: NoteIn[]; hits?: number; rotate?: number;
   algo?: { kick?: string; snare?: string; hats?: string; style?: string }; feel?: string; amount?: number };
 /**
  * A pattern's notes and the credits they need: rules and algorithms make them, the drummers' sets read
@@ -57,7 +58,7 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
   if (p.name === "algo") {
     const st = o.algo?.style ? styleSpecs(o.algo.style.toLowerCase(), o.seed ?? 1, loopBars) : null;
     chosen = { kick: o.algo?.kick ?? st?.kick ?? "e4", snare: o.algo?.snare ?? st?.snare ?? "e2+4", hats: o.algo?.hats ?? st?.hats ?? "n2" };
-    notes = algoNotes(chosen, o.bars, o.seed ?? 1, loopBars);
+    notes = algoNotes(chosen, o.bars, o.seed ?? 1, loopBars, o.time ?? TIME_44);
     if (st && !rulePatterns().some((r) => r.name === o.algo!.style)) credits.push(`algo --style ${o.algo!.style}: kick ${chosen.kick}, snare ${chosen.snare}, hats ${chosen.hats} (learned from ${GMD_CREDIT.split(",")[0]} loops)`);
   } else if (p.name === "bass-on-kick" || p.name === "bass-in-gaps") {
     if (!o.drums?.length) throw new Error(`${p.name} follows a kick: put drums on the Drums track at those bars, or say --with <genre>`);
@@ -76,6 +77,8 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
     notes = [];
     for (let b = 0; b < o.bars; b += p.loop.bars) for (const x of unit) if (b * 4 + x.at < o.bars * 4) notes.push({ ...x, at: b * 4 + x.at });
   } else notes = p.file ? grooveNotes(p, o.bars, o.from ?? 1) : ruleNotes(p.name, o.bars, o.key);
+  // Everything but the algorithms (which make their own steps) is written in 4/4 16ths: fitted to the time.
+  if (p.name !== "algo" && o.time) notes = fitTime(notes, o.bars, o.time);
   if (o.feel) {
     const want = o.feel.toLowerCase(), takes = groovePatterns();
     if (!takes.length) throw new Error("--feel needs the drummers' takes: togeda patterns fill groove-midi");
