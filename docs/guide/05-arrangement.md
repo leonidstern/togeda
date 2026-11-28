@@ -800,6 +800,28 @@ to **Chance**, then drag a note's stem down so it plays only some of the
 time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
 plays up to that much softer, at random. Each play rolls again.
 
+**Notes that change as the loop plays.** Select notes and open **Notes** in
+the clip's panel. **Repeats** plays each note 2 to 16 times inside its own
+length (a hi-hat roll from one note), with **Curve** to speed them up or slow
+them down. **Plays** picks the loop passes a note plays on: every pass, the
+first only, all but the first, or every second, third or fourth (Bitwig's
+Occurrence and Recurrence). The roll draws repeats as ticks inside the note.
+
+**Stay in key.** Once the project has a scale, notes you add, paint or drag
+land on its nearest note (Snap to Key). Hold **Cmd** to place one off the
+scale. Drum tracks are left alone.
+
+**One part, many places.** Select a MIDI clip and choose **Duplicate as
+Alias** in its menu, or select several and choose **Link as Aliases**: the
+clips now play the same notes, and a note edit in any of them changes all of
+them (Bitwig's Clip Aliases). Their name bars say **Alias**. **Unlink Alias**
+makes a clip its own again, with its notes as they are.
+
+**Spread.** **Tools › Spread** squeezes or widens the notes' velocities, or
+their chances, round their middle (**Width**: 100% as they are, 0% all the
+same, 200% twice as far apart), moves them all (**Shift**) and scatters each
+a little at random (**Scatter**), like Bitwig's value histogram.
+
 **Loop** in the clip's settings repeats part of the clip to its end, like a
 clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and
@@ -826,12 +848,26 @@ To ask an agent for a change, select bars on a track and add a comment
 ("busier here, stay in A minor"). The agent reads it, makes its edit and
 answers in the comment's thread under its own name.
 
+**Tell agents what each part is.** A track's **Role** (right-click its
+header, or Track › Role) says what it plays: Drums, Bass, Chords, Lead or Pad.
+On a Drums track the piano roll names its rows (kick, snare, hat, open hat,
+crash…), and agents write drums by those names. Agents read roles too, and the
+harmony check leaves drums out.
+
+**Agents propose, you decide.** Turn on **Agents propose changes** in Project
+Settings, and an agent's note edits don't change the project: each arrives
+as a comment on the bars it would change, with its version as take **A**.
+Tap **A** to hear it in place, **Original** for what plays now, and **Keep A**
+if you like it.
+
 **Pick the best take.** An agent can answer with a few versions of those
 bars instead of one: **A**, **B**, **C** under its reply. Tap one to hear it
 in place, looped over those bars. The clip and the piano roll show it while it
 plays, and nothing is saved. **Original** goes back to what's in the project.
 **Keep B** writes that version into the clip (Cmd+Z takes it back) and says
-so in the thread.
+so in the thread. The other takes, and what played before, stay on the clip as
+**Alternatives** (in the clip's Settings tab): **Use** swaps one back in at
+any time, and what it replaces is kept too.
 
 **Keep what you love.** Lock notes so agents leave them alone: right-click
 them in the piano roll and choose **Lock Notes for Agents**, or click **Lock

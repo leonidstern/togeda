@@ -64,9 +64,6 @@ export async function sendVoice(token: string, take: Take): Promise<Voice> {
   }
   return { h: hash, s: take.secs, t: take.type, w: take.wave };
 }
-export async function like(token: string, comment: string) {
-  await api(`/v1/review/${token}/likes/${comment}`, { method: "POST" });
-}
 /** "Review v6 · Final Mix" */
 export const reviewTitle = (r: { n: number; label: string }) => `Review v${r.n}${r.label ? ` · ${r.label}` : ""}`;
 

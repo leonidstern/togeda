@@ -111,8 +111,6 @@ across a range such as bars 12 to 15. A range shows as a band on the ruler.
 Everyone who can comment can also:
 
 - **Reply** to a comment.
-- Give it a **👍**. The 👍 shows who gave it as avatars. Open the thread to
-  see their names.
 - Type **@** to name someone in the project. The comment shows **Mentions
   You** for them.
 - **Resolve** it when it's done.
@@ -236,7 +234,7 @@ comments the panel shows:
   Cubase place it there. In Pro Tools, import it with **Spot** at that
   timecode. The message after the export shows which.
 - **Spreadsheet (.csv):** every comment with its bars, time, track, author,
-  voice note length, replies and likes. With a picture, it has each
+  voice note length and replies. With a picture, it has each
   comment's start and end timecode too.
 
 Every stems export also lists the open comments in `Session info.txt`.
@@ -333,9 +331,8 @@ comment box and next to **Reply**. They need no account for it.
 **Works on a phone.** On a phone or tablet the same link opens a lighter
 layout: the cover and picture on top, the mix as a scrub bar with the
 comment pins and sections, the comments below, and the play button at the
-bottom. **Record** sits next to **Comment** and **Reply**. Double-tap a
-comment, or tap its 👍, to give it a thumbs up, as in a chat app. Open the
-thread, or press and hold the 👍, to see who gave one.
+bottom. **Record** sits next to **Comment** and **Reply**. Tap a comment to
+open its thread.
 
 ![A review on a phone](images/review-phone.png)
 

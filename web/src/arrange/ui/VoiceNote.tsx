@@ -8,7 +8,7 @@ import { Button } from "react-aria-components";
 import { askChoice } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { cx, Push } from "../../ui/kit";
+import { cx, Push, Tool } from "../../ui/kit";
 import type { Collab } from "../collab";
 import { BARS, clock, VOICE_MAX_S, VoiceRecorder, type Voice } from "../voice";
 
@@ -60,7 +60,12 @@ const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-2 bg-ctl/60 text-x
 const roundBtn = "size-6 flex-none grid place-items-center rounded-2 border-0 ";
 
 /** Record, Stop, Record Again, by where the take is. */
-export function RecordButton({ rec, disabled, big }: { rec: VoiceRecorder; disabled?: boolean; big?: boolean }) {
+export function RecordButton({ rec, disabled, big, icon }: { rec: VoiceRecorder; disabled?: boolean; big?: boolean; icon?: boolean }) {
+  // Beside a reply field: the mic alone, the info bar names it (Leo 2026-11-28, the thread "occupies tons of space").
+  if (icon && rec.state !== "recording") return (
+    <Tool dim small data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}
+      aria-label={rec.state === "done" ? "Record Again" : "Record a Voice Note"} data-info={rec.state === "asking" ? "Allow the mic in the browser to record" : "Record a voice note (up to a minute) to send with your reply"}><Icon name="mic" /></Tool>
+  );
   if (rec.state === "recording") return <Push small={!big} touch={big} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-red" />Stop</Push>;
   return (
     <Push small={!big} touch={big} data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}>

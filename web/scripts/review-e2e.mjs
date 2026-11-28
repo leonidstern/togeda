@@ -306,20 +306,6 @@ await phone.click("#review-send");
 ok("a comment from the phone is saved at its time", await until(phone, () => document.querySelectorAll("[data-review-thread]").length === 3, null, 60000));
 const fromPhone = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments.find((c) => c.body === "Love the ending.");
 ok("with its voice note", fromPhone?.voice?.s > 0.8, JSON.stringify(fromPhone));
-// 👍 on the message, as Telegram: double-tap a comment.
-await phone.locator("[data-review-thread] p", { hasText: "The score swells too early here." }).dblclick();
-ok("a double-tap gives a comment a thumbs up, on the message with who as an avatar icon", await until(phone, () => {
-  const chip = document.querySelector("[data-review-like][aria-pressed=true]");
-  return chip?.querySelectorAll(".faces .avatar").length === 1 && chip.textContent === "T" && !!chip.querySelector("[data-icon=thumb]");
-}));
-// A long press on the 👍 shows who, in words.
-const chip = await phone.locator("[data-review-like][aria-pressed=true]").boundingBox();
-await phone.mouse.move(chip.x + chip.width / 2, chip.y + chip.height / 2);
-await phone.mouse.down();
-await sleep(700);
-await phone.mouse.up();
-ok("a long press shows who gave it, and doesn't take it back", await until(phone, () => document.querySelector("[data-review-likers]")?.textContent === "You"
-  && !!document.querySelector("[data-review-like][aria-pressed=true]")));
 if (SHOTS) await phone.screenshot({ path: `${SHOTS}/review-phone.png` });
 
 // Turn Off ends Tom's link.

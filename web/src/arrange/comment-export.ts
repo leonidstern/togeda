@@ -105,11 +105,10 @@ const cell = (v: string | number) => {
 
 export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
   const trackName = (id: string | null) => (id && model.tracks().find((t) => t.id === id)?.name) || "";
-  const likes = (t: Thread, id: string) => (t.likes[id] ?? []).length;
   const p = picture(model), tc = (t: number | null) => (!p ? [] : t === null ? [""] : [timecode(model, p, t)]);
   const rows: (string | number)[][] = [[
     "Number", "Status", "Start (Bars)", "Start (Time)", ...(p ? ["Start (Timecode)"] : []), "End (Bars)", "End (Time)", ...(p ? ["End (Timecode)"] : []), "Track",
-    "From", "Comment", "Voice Note", "Likes", "Replies", "Posted",
+    "From", "Comment", "Voice Note", "Replies", "Posted",
   ]];
   list.forEach((t, i) => {
     const song = t.anchor.k === "song";
@@ -119,7 +118,7 @@ export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
       i + 1, t.resolved ? "Resolved" : "Open",
       song ? "Whole project" : bars(model, s), song ? "" : clock(model, s), ...tc(song ? null : s),
       e === null ? "" : bars(model, e), e === null ? "" : clock(model, e), ...tc(e),
-      trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, t.voice ? voiceClock(t.voice.s) : "", likes(t, t.id), replies,
+      trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, t.voice ? voiceClock(t.voice.s) : "", replies,
       posted(t.at),
     ]);
   });

@@ -158,6 +158,7 @@ struct Snapshot {
     std::vector<TrackPlay> tracks;
     std::vector<ClipPlay> clips;
     std::vector<NotePlay> notes;  // sorted by track, then start (prepare)
+    std::vector<int64_t> noteEndMax;  // per note, the latest end among its track's notes up to it (prepare): renderNotes skips the ones over
     std::vector<Source> sources;
     std::vector<GainEnv> envs;  // clip gain lines (ClipPlay::env)
     std::vector<AutoLane> lanes;  // volume and pan automation (TrackPlay::volLane, panLane, masterLane)

@@ -51,8 +51,6 @@ const GLYPHS = {
   clear: { body: <path d="M0 0l5 5M5 0l-5 5" />, c: [2.5, 2.5], line: true },
   // Close a panel or a mode (was a ✕ character).
   close: { body: <path d="M0 0l8 8M8 0l-8 8" />, c: [4, 4], line: true },
-  // Like on a comment (was the 👍 emoji, which draws in color and its own font).
-  thumb: { body: <path d="M1.5 6.5h3v7h-3zM4.5 7l2.75-5.25c.95 0 1.6.8 1.4 1.7L8.25 6h4.1c.8 0 1.4.75 1.2 1.55l-1.25 5c-.15.55-.65.95-1.2.95H4.5" />, c: [7.6, 7.6], line: true },
   bars: { body: <path d="M0 2h2v4H0zM3 0h2v8H3zM6 1h2v6H6z" />, c: [4, 4] },
   // Pop-up menu arrows (macOS pop-up button).
   updown: { body: <path d="M0 3l2.5-2.5L5 3M0 7l2.5 2.5L5 7" />, c: [2.5, 5], line: true },

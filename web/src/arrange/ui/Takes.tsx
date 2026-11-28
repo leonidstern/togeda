@@ -38,7 +38,7 @@ export function TakesRow({ t, r }: { t: Thread; r: Reply }) {
   };
   const keep = (i: number) => {
     const label = tk.list[i].label;
-    undo.step(`Keep Take ${label}`, () => { model.keepTake(tk, i); model.doc.commit(); });
+    undo.step(`Keep Take ${label}`, () => { model.keepTake(tk, i, r.author.replace(/^agent:/, "")); model.doc.commit(); });
     set(null);
     void collab()?.reply(t.id, `Kept ${label}.`);
   };
@@ -54,7 +54,7 @@ export function TakesRow({ t, r }: { t: Thread; r: Reply }) {
         <span className="flex-1" />
         {trying >= 0 && canEdit() && <Push small primary data-take-keep onPress={() => keep(trying)}>Keep {tk.list[trying].label}</Push>}
       </div>
-      <span className="text-text2 text-xs">{trying >= 0 ? `Playing take ${tk.list[trying].label} in place, looped. Nothing is saved until you keep it.` : "Tap a take to hear it in place."}</span>
+      {trying >= 0 && <span className="text-text2 text-xs">Playing {tk.list[trying].label} in place, looped. Not saved until you keep it.</span>}
     </div>
   );
 }

@@ -135,7 +135,7 @@ await A.keyboard.press("Escape");
 await A.waitForTimeout(300);
 
 // Comments: Ben drags across the Bass for a range and names Anna, adds a
-// whole-song comment; Anna sees both as new, and likes one.
+// whole-song comment; Anna sees both as new.
 const bs = await at(B, await clip(B, "Bass"), 0.3), be = await at(B, await clip(B, "Bass"), 0.42);
 await B.keyboard.press("c");
 await B.mouse.move(bs.x, bs.y);
@@ -156,7 +156,6 @@ await A.waitForFunction(() => document.querySelector("#comments-new")?.textConte
 // People who joined a dev project after the page loaded need the people list again.
 await A.evaluate(() => __arrange.collab().reloadInfo());
 await A.click("#panel .thread .msg p");
-await A.click("#panel .thread.open [data-like]");
 await A.mouse.move(700, 820);
 await A.waitForTimeout(800);
 await A.screenshot({ path: `${OUT}comments.png` });

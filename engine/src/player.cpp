@@ -75,6 +75,11 @@ void Snapshot::prepare() {
     std::sort(notes.begin(), notes.end(), [](const NotePlay& a, const NotePlay& b) {
         return a.track != b.track ? a.track < b.track : a.start < b.start;
     });
+    noteEndMax.resize(notes.size());
+    for (std::size_t k = 0; k < notes.size(); ++k) {
+        const int64_t end = notes[k].start + notes[k].length;
+        noteEndMax[k] = k > 0 && notes[k - 1].track == notes[k].track ? std::max(noteEndMax[k - 1], end) : end;
+    }
     prepareRouting(*this);
 }
 
@@ -164,6 +169,13 @@ void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
     const int64_t blockEnd = pos + frames;
     auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t,
                                [](const NotePlay& n, int track) { return n.track < track; });
+    // Past the notes that all ended before this block (their latest end only grows along the track): a walk from
+    // the track's first note each block made 32,000 notes bounce in 4.25 s, 0.63 s with this (speed rec 5, 2026-11-28).
+    if (s.noteEndMax.size() == s.notes.size()) {
+        const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& n) { return track < n.track; });
+        const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+        it = s.notes.begin() + (std::upper_bound(e0, e1, pos) - s.noteEndMax.begin());
+    }
     for (; it != s.notes.end() && it->track == t && it->start < blockEnd; ++it) {
         const NotePlay& n = *it;
         const int64_t lo = std::max(pos, n.start), hi = std::min(blockEnd, n.start + n.length);

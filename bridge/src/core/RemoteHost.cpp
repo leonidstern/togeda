@@ -851,8 +851,13 @@ void setPluginHelperSetting(const std::string& name, bool on) {
     }
     for (const auto& h : live) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
 }
+namespace {
+std::atomic<bool> gInHelper{false};
+}
+bool inPluginHelper() { return gInHelper.load(std::memory_order_relaxed); }
 bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHooks& hooks) {
     if (argc < 4 || std::strcmp(argv[1], "--plugins") != 0) return false;
+    gInHelper.store(true, std::memory_order_relaxed);
     const std::string format = argv[2];
     const fs::path dataDir = fs::u8path(argv[3]);
     Conn fd;

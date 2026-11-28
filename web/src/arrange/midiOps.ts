@@ -10,13 +10,14 @@
 // from the clip's start (0 is its first beat; 0.25 a sixteenth); velocity
 // 1-127, 100 when left out.
 
-import { notesIn, PPQ, type Model, type Note } from "./model";
+import { notesIn, PPQ, type Model, type Note, type TrackRole } from "./model";
 import { readSmf, writeSmf, type SmfTrack } from "./smf";
-import { inScale, parseScale, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
+import { DRUMS, drumName, inScale, parseScale, PLAYS, playsOf, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
 
 /** chance: 0-1 that it plays (1); range: how much softer it may play, at random (0). */
-export type NoteIn = { pitch: string | number; at: number; length: number; velocity?: number; chance?: number; range?: number };
-export type NoteOut = { id: string; pitch: string; note: number; at: number; length: number; velocity: number; locked?: true; chance?: number; range?: number };
+/** repeats: 2-16 hits inside the note, curve: -1 slowing down to 1 speeding up; plays: which loop passes (midiTools PLAYS ids). */
+export type NoteIn = { pitch: string | number; at: number; length: number; velocity?: number; chance?: number; range?: number; repeats?: number; curve?: number; plays?: string };
+export type NoteOut = { id: string; pitch: string; note: number; at: number; length: number; velocity: number; locked?: true; chance?: number; range?: number; repeats?: number; curve?: number; plays?: string };
 
 const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SHOWN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -24,6 +25,9 @@ const SHOWN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 /** "C3" → 60 (middle C), "F#2" → 54, "Bb-1" → 10, 64 → 64; null when it isn't a pitch. */
 export function pitchOf(v: string | number): number | null {
   if (typeof v === "number") return Number.isInteger(v) && v >= 0 && v <= 127 ? v : null;
+  // A drum's name (pick 57): "kick", "snare", "open hat"…, on any track.
+  const drum = DRUMS[v.trim().toLowerCase().replace(/\s+/g, " ")];
+  if (drum !== undefined) return drum;
   const m = /^\s*([A-Ga-g])([#♯b♭]?)(-?\d+)\s*$/.exec(v);
   if (!m) return /^\s*\d+\s*$/.test(v) ? pitchOf(Number(v)) : null;
   const acc = m[2] === "#" || m[2] === "♯" ? 1 : m[2] === "b" || m[2] === "♭" ? -1 : 0;
@@ -31,6 +35,8 @@ export function pitchOf(v: string | number): number | null {
   return p >= 0 && p <= 127 ? p : null;
 }
 export const pitchName = (p: number) => `${SHOWN[p % 12]}${Math.floor(p / 12) - 2}`;
+/** A pitch as a track's part reads it: a drum's name on a drum track (pick 57), else the note. */
+export const nameOn = (model: Model, track: string, p: number) => (model.track(track)?.role === "drums" ? drumName(p) ?? pitchName(p) : pitchName(p));
 
 /** The beats of a quarter note's length (the signature's beat counts as 1 in 4/4, 0.5 in 6/8's eighths… kept as quarters). */
 const BEAT = PPQ;
@@ -40,7 +46,8 @@ export function readNotes(model: Model, clipId: string): NoteOut[] {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
   const o = c.span.o / model.midiFramesPerTick();
-  return c.notes.map((n) => ({ id: n.id, pitch: pitchName(n.p), note: n.p, at: round((n.t - o) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}), ...(n.c !== undefined ? { chance: n.c } : {}), ...(n.r ? { range: n.r } : {}) }));
+  return c.notes.map((n) => ({ id: n.id, pitch: nameOn(model, c.span.t, n.p), note: n.p, at: round((n.t - o) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}), ...(n.c !== undefined ? { chance: n.c } : {}), ...(n.r ? { range: n.r } : {}),
+    ...(n.op?.rp ? { repeats: n.op.rp } : {}), ...(n.op?.rc ? { curve: n.op.rc } : {}), ...(n.op?.oc || n.op?.rec ? { plays: playsOf(n.op) } : {}) }));
 }
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -52,10 +59,18 @@ function toNote(model: Model, clipId: string, n: NoteIn, i: number): Omit<Note, 
   const v = n.velocity ?? 100;
   if (!Number.isFinite(v) || v < 1 || v > 127) throw new Error(`note ${i + 1}: velocity ${v} (1-127)`);
   const c = model.clipById(clipId)!, o = c.span.o / model.midiFramesPerTick();
+  return { p, t: Math.round(o + n.at * BEAT), d: Math.max(1, Math.round(n.length * BEAT)), v: Math.round(v), ...noteExtras(n, i) };
+}
+/** A note's chance, range, repeats and plays, checked. */
+function noteExtras(n: NoteIn, i: number): Pick<Note, "c" | "r" | "op"> {
   if (n.chance !== undefined && !(n.chance >= 0 && n.chance <= 1)) throw new Error(`note ${i + 1}: chance ${n.chance} (0-1)`);
   if (n.range !== undefined && !(n.range >= 0 && n.range <= 126)) throw new Error(`note ${i + 1}: range ${n.range} (0-126)`);
-  return { p, t: Math.round(o + n.at * BEAT), d: Math.max(1, Math.round(n.length * BEAT)), v: Math.round(v),
-    ...(n.chance !== undefined && n.chance < 1 ? { c: n.chance } : {}), ...(n.range ? { r: Math.round(n.range) } : {}) };
+  if (n.repeats !== undefined && !(Number.isInteger(n.repeats) && n.repeats >= 1 && n.repeats <= 16)) throw new Error(`note ${i + 1}: repeats ${n.repeats} (1-16)`);
+  if (n.curve !== undefined && !(n.curve >= -1 && n.curve <= 1)) throw new Error(`note ${i + 1}: curve ${n.curve} (-1 to 1)`);
+  const plays = n.plays === undefined ? undefined : PLAYS.find((x) => x.id === n.plays);
+  if (n.plays !== undefined && !plays) throw new Error(`note ${i + 1}: plays "${n.plays}" (${PLAYS.map((x) => x.id).join(", ")})`);
+  const op = { ...(n.repeats && n.repeats > 1 ? { rp: n.repeats, ...(n.curve ? { rc: n.curve } : {}) } : {}), ...(plays?.oc ? { oc: plays.oc } : {}), ...(plays?.rec ? { rec: plays.rec } : {}) };
+  return { ...(n.chance !== undefined && n.chance < 1 ? { c: n.chance } : {}), ...(n.range ? { r: Math.round(n.range) } : {}), ...(Object.keys(op).length ? { op } : {}) };
 }
 
 /** Names the next commit, so the history says who wrote it ("Claude: Add Notes on Bass"). */
@@ -70,9 +85,18 @@ let lockedNote = (n: number) => { console.warn(`${n} locked note${n === 1 ? "" :
 export function onLocked(f: (n: number) => void) { lockedNote = f; }
 
 /** A new MIDI track; returns its id. */
-export function midiTrack(model: Model, name: string, opts: { after?: string | null; by?: string } = {}): string {
+export function midiTrack(model: Model, name: string, opts: { after?: string | null; by?: string; role?: TrackRole | null } = {}): string {
   named(model, opts.by ?? "Agent", `New MIDI Track ${name}`);
-  return model.addMidiTrack(name, undefined, opts.after ?? null);
+  const id = model.addMidiTrack(name, undefined, opts.after ?? null);
+  // A role from the name when none is given: Drums, Bass, Chords/Keys, Lead/Melody/Top, Pad.
+  const role = opts.role !== undefined ? opts.role : guessRole(name);
+  if (role) model.setTrackRole(id, role);
+  return id;
+}
+/** A role (pick 60) from a track's name, or null. */
+export function guessRole(name: string): TrackRole | null {
+  const n = name.toLowerCase();
+  return /drum|beat|perc|kit/.test(n) ? "drums" : /bass|sub/.test(n) ? "bass" : /chord|keys|piano|rhodes|organ|comp/.test(n) ? "chords" : /lead|melod|top|hook|vocal/.test(n) ? "lead" : /pad|string|atmo/.test(n) ? "pad" : null;
 }
 
 /** A MIDI clip on a MIDI track from `tick`, `bars` long, with these notes; returns its id. */
@@ -164,7 +188,7 @@ export function readBars(model: Model, track: string, bars: string): (NoteOut & 
   const [a, b] = barsRange(model, bars);
   return clipsOver(model, track, a, b).flatMap((c) => (c.notes ?? []).flatMap((n) => {
     const t = model.midiTickOnTimeline(c, n.t);
-    return t >= a && t < b ? [{ id: n.id, clip: c.id, pitch: pitchName(n.p), note: n.p, at: round((t - a) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}) }] : [];
+    return t >= a && t < b ? [{ id: n.id, clip: c.id, pitch: nameOn(model, track, n.p), note: n.p, at: round((t - a) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}) }] : [];
   })).sort((x, y) => x.at - y.at || x.note - y.note);
 }
 
@@ -195,7 +219,7 @@ export function editBars(model: Model, track: string, bars: string, edit: { clea
       if (p === null || !(n.at >= 0) || !(n.length > 0)) throw new Error(`note ${i + 1}: pitch, at (beats from bar ${bars.split("-")[0]}) and length please`);
       const at = a + n.at * BEAT, c = clips.find((x) => x.span.s <= at && model.clipEnd(x) > at) ?? clips[0];
       const r = model.editNotes(c.id, { put: [{ p, t: Math.max(0, Math.round(model.midiSourceTick(c, at))), d: Math.max(1, Math.round(n.length * BEAT)), v: Math.round(n.velocity ?? 100),
-        ...(n.chance !== undefined && n.chance < 1 ? { c: n.chance } : {}), ...(n.range ? { r: n.range } : {}) }] }, false, "agent");
+        ...noteExtras(n, i) }] }, false, "agent");
       if (r?.length) made++;
     }
   }
@@ -287,7 +311,8 @@ export type HarmonyBar = { bar: number; chord: string; outOfScale: string[]; cla
  * track. `bass`: notes on a track named Bass (or the lowest one) above C3.
  */
 export function harmony(model: Model, bars?: string): { scale: string | null; bars: HarmonyBar[]; bassHigh: string[] } {
-  const tracks = model.tracks().filter((t) => t.midi);
+  // Drum tracks (pick 60) make no chords and have no key.
+  const tracks = model.tracks().filter((t) => t.midi && t.role !== "drums");
   const scale = model.scale();
   const map = model.tempoMap();
   type P = { track: string; p: number; s: number; e: number };
@@ -315,7 +340,7 @@ export function harmony(model: Model, bars?: string): { scale: string | null; ba
     out.push({ bar: b + 1, chord: chordOf(w), outOfScale: outOf, clashes: [...new Set(clashes)].slice(0, 8), notes });
   }
   const avg = (name: string) => { const ps = all.filter((x) => x.track === name).map((x) => x.p); return ps.length ? ps.reduce((a, c) => a + c, 0) / ps.length : 999; };
-  const bass = tracks.find((t) => /bass/i.test(t.name))?.name ?? [...tracks].sort((a, c) => avg(a.name) - avg(c.name))[0]?.name;
+  const bass = tracks.find((t) => t.role === "bass")?.name ?? tracks.find((t) => /bass/i.test(t.name))?.name ?? [...tracks].sort((a, c) => avg(a.name) - avg(c.name))[0]?.name;
   const bassHigh = bass ? [...new Set(all.filter((x) => x.track === bass && x.p > 60).map((x) => `${pitchName(x.p)} in bar ${Math.floor(map.barAt(x.s)) + 1}`))].slice(0, 12) : [];
   return { scale: scale ? scaleName(scale) : null, bars: out, bassHigh };
 }
@@ -349,14 +374,161 @@ export function gridText(model: Model, bars: string, opts: { tracks?: string[]; 
       }
     }
     out.push("", `${t.name}${rows.size ? "" : "  (no notes in these bars)"}`);
+    const pad = t.role === "drums" ? 11 : 6;
     if (!rows.size) continue;
     // Bar lines: where each bar starts, in cells.
     const marks = new Set<number>();
     for (let bar = Math.round(map.barAt(a)); map.tickOfBar(bar) < b; bar++) marks.add(Math.round((map.tickOfBar(bar) - a) / step));
     const line = (r: string[]) => r.map((ch, i) => (marks.has(i) ? `|${ch}` : ch)).join("") + "|";
     const head = Array(cells).fill(" ").map((_, i) => (marks.has(i) ? String(Math.round(map.barAt(a + i * step)) + 1) : " "));
-    out.push(`      ${line(head).replace(/\| /g, "|").replace(/\|(\d+)/g, (_m, d) => `|${d}`)}`);
-    for (const [p, r] of [...rows].sort((x, y) => y[0] - x[0])) out.push(`${pitchName(p).padEnd(5)} ${line(r)}`);
+    out.push(`${" ".repeat(pad)}${line(head).replace(/\| /g, "|").replace(/\|(\d+)/g, (_m, d) => `|${d}`)}`);
+    for (const [p, r] of [...rows].sort((x, y) => y[0] - x[0])) out.push(`${nameOn(model, t.id, p).padEnd(t.role === "drums" ? 10 : 5)} ${line(r)}`);
   }
   return out.join("\n");
+}
+
+// ---------- Alternatives (pick 58) ----------
+
+/** A MIDI clip's alternatives as an agent reads them: label, who, bars, notes count. */
+export function readAlts(model: Model, clipId: string) {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  const map = model.tempoMap();
+  return (c.alts ?? []).map((a) => ({ label: a.label, by: a.by, bars: `${Math.round(map.barAt(model.midiTickOnTimeline(c, a.s))) + 1}-${Math.round(map.barAt(model.midiTickOnTimeline(c, a.e)))}`, notes: a.notes.length }));
+}
+/** An alternative for some bars of a MIDI clip, kept beside what plays (at: beats from the first bar). */
+export function addAlt(model: Model, clipId: string, bars: string, label: string, notes: NoteIn[], opts: { by?: string } = {}): string {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  if (c.nl) throw new Error(`${c.name} is locked for agents`);
+  const [a, b] = barsRange(model, bars), s = model.midiSourceTick(c, a), e = model.midiSourceTick(c, b);
+  const list = notes.map((n, i) => {
+    const p = pitchOf(n.pitch);
+    if (p === null || !(n.at >= 0) || !(n.length > 0)) throw new Error(`note ${i + 1}: pitch, at (beats from bar ${bars.split("-")[0]}) and length please`);
+    return [p, Math.round(s + n.at * BEAT), Math.max(1, Math.round(n.length * BEAT)), Math.round(n.velocity ?? 100)] as [number, number, number, number];
+  });
+  named(model, opts.by ?? "Agent", `Alternative ${label} on ${model.track(c.span.t)?.name ?? "a track"}`);
+  model.addAlts(clipId, [{ label, by: opts.by ?? "Agent", s, e, notes: list }]);
+  model.doc.commit();
+  return `alternative ${label} for bars ${bars} kept on ${c.name} (it doesn't play until used)`;
+}
+/** Plays an alternative by its label; what played there becomes "Before <label>". */
+export function useAltByLabel(model: Model, clipId: string, label: string, opts: { by?: string } = {}): string {
+  const c = model.clipById(clipId), a = c?.alts?.find((x) => x.label.toLowerCase() === label.toLowerCase());
+  if (!c || !a) throw new Error(`no alternative "${label}": ${(c?.alts ?? []).map((x) => x.label).join(", ") || "none"}`);
+  named(model, opts.by ?? "Agent", `Use ${a.label} on ${model.track(c.span.t)?.name ?? "a track"}`);
+  if (!model.useAlt(clipId, a.id, opts.by ?? "Agent")) throw new Error(`${c.name} is locked for agents`);
+  model.doc.commit();
+  return `${a.label} plays now; what played is kept as "Before ${a.label}"`;
+}
+
+// ---------- Check the brief's rules (pick 59) ----------
+
+type Hit = { track: string; role: string | null; p: number; s: number; e: number };
+/** Every playing note of the MIDI tracks, on the timeline. */
+function allNotes(model: Model): Hit[] {
+  const out: Hit[] = [];
+  for (const c of model.clips()) {
+    if (!c.notes || c.lane || c.mute) continue;
+    const t = model.track(c.span.t);
+    if (!t?.midi) continue;
+    const fpt = model.midiFramesPerTick(), o = c.span.o / fpt, end = o + c.span.n / fpt;
+    for (const n of notesIn(c, o, end)) if (!n.off) out.push({ track: t.name, role: t.role ?? null, p: n.p, s: model.midiTickOnTimeline(c, Math.max(n.t, o)), e: model.midiTickOnTimeline(c, Math.min(n.t + n.d, end)) });
+  }
+  return out;
+}
+
+/**
+ * The brief's rules (`togeda brief`, the project's Notes), checked against the MIDI (pick 59). A line is a
+ * rule when it reads as one of:
+ *   "in scale" / "stay in key"                      every note (not drums) in the project's scale
+ *   "<part> below C3", "<part> above A1"            a track (by name or role: bass, chords, lead, pad)
+ *   "no <part or drum> in bars 1-8"                 e.g. "no hats in bars 1-8", "no Keys bars 9-12"
+ *   "max 4 notes a beat [on <part>]"                notes starting in any beat
+ * Other lines are read as words for agents and left alone. Returns the rules it understood and what breaks them.
+ */
+export function checkBrief(model: Model, brief: string): { rules: string[]; broken: string[] } {
+  const notes = allNotes(model), map = model.tempoMap(), scale = model.scale(), rules: string[] = [], broken: string[] = [];
+  const barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+  const part = (w: string) => {
+    const k = w.trim().toLowerCase().replace(/s$/, "");
+    const drum = Object.entries(DRUMS).filter(([n]) => n === k || n.endsWith(` ${k}`) || n.startsWith(`${k} `)).map(([, p]) => p);
+    const w2 = w.trim().toLowerCase();
+    return (h: Hit) => h.track.toLowerCase() === w2 || h.track.toLowerCase().replace(/s$/, "") === k || h.role === w2 || h.role === k || (h.role === "drums" && drum.includes(h.p));
+  };
+  const at = (h: Hit) => `${h.role === "drums" ? drumName(h.p) ?? pitchName(h.p) : pitchName(h.p)} on ${h.track} in bar ${barOf(h.s)}`;
+  const list = (hs: Hit[]) => [...new Set(hs.map(at))];
+  for (const raw of brief.split("\n")) {
+    const line = raw.replace(/^[\s\-*•]+/, "").trim(), l = line.toLowerCase();
+    if (!l) continue;
+    let m: RegExpExecArray | null;
+    if (/\b(in (the )?(scale|key))\b/.test(l)) {
+      rules.push(line);
+      if (!scale) broken.push(`"${line}": no scale set (togeda scale)`);
+      else for (const x of list(notes.filter((h) => h.role !== "drums" && !inScale(scale, h.p)))) broken.push(`"${line}": ${x} is outside ${scaleName(scale)}`);
+    } else if ((m = /^(?:keep )?(?:the )?([\w ]+?) (below|under|above|over) ([a-g][#b]?-?\d)\b/i.exec(line))) {
+      const lim = pitchOf(m[3][0].toUpperCase() + m[3].slice(1));
+      if (lim === null) continue;
+      rules.push(line);
+      const below = /below|under/.test(m[2].toLowerCase()), is = part(m[1]);
+      for (const x of list(notes.filter((h) => is(h) && (below ? h.p >= lim : h.p <= lim)))) broken.push(`"${line}": ${x}`);
+    } else if ((m = /^no ([\w ]+?) (?:in |on )?bars? (\d+)(?:\s*-\s*(\d+))?/i.exec(line))) {
+      rules.push(line);
+      const a = Number(m[2]), b = Number(m[3] ?? m[2]), is = part(m[1]);
+      for (const x of list(notes.filter((h) => is(h) && barOf(h.s) >= a && barOf(h.s) <= b))) broken.push(`"${line}": ${x}`);
+    } else if ((m = /^max(?:imum)? (\d+) notes? (?:a|per) beat(?: on ([\w ]+))?/i.exec(line))) {
+      rules.push(line);
+      const max = Number(m[1]), is = m[2] ? part(m[2]) : () => true, beats = new Map<number, Hit[]>();
+      for (const h of notes) if (is(h)) { const k = Math.floor(h.s / BEAT); (beats.get(k) ?? beats.set(k, []).get(k)!).push(h); }
+      for (const [k, hs] of beats) if (hs.length > max) broken.push(`"${line}": ${hs.length} notes in bar ${barOf(k * BEAT)}, beat ${Math.floor((k * BEAT - map.tickOfBar(barOf(k * BEAT) - 1)) / BEAT) + 1}`);
+    }
+  }
+  return { rules, broken };
+}
+
+// ---------- Match a reference (pick 61) ----------
+
+export type RefAnalysis = { groove?: { bar: number; kick: string; snare: string; hats: string }[]; bass?: { pitch: number; at: number; length: number }[] };
+const KIT: Record<"kick" | "snare" | "hats", number[]> = { kick: [35, 36], snare: [37, 38, 39, 40], hats: [42, 44, 46] };
+
+/**
+ * An agent's parts against what `togeda music` heard in a reference (pick 61): each bar's kick, snare and
+ * hats against the reference's 16ths (shared hits over all hits), and the bass's pitch per 16th against the
+ * reference bassline (same pitch class where the reference plays). The reference's bar 1 lines up with
+ * `atBar` here. Returns percentages and the bars that differ most.
+ */
+export function matchReference(model: Model, ref: RefAnalysis, atBar = 1) {
+  const map = model.tempoMap(), notes = allNotes(model), S16 = BEAT / 4;
+  const origin = map.tickOfBar(atBar - 1);
+  const slotOf = (t: number) => Math.round((t - origin) / S16);
+  const drums = notes.filter((h) => h.role === "drums");
+  const out: { drums: Record<string, number | null>; bass: number | null; bars: { bar: number; score: number; detail: string }[] } = { drums: {}, bass: null, bars: [] };
+  const perBar = new Map<number, number[]>();
+  for (const k of ["kick", "snare", "hats"] as const) {
+    let both = 0, any = 0;
+    for (const g of ref.groove ?? []) {
+      const mine = new Set(drums.filter((h) => KIT[k].includes(h.p)).map((h) => slotOf(h.s)).filter((x) => Math.floor(x / 16) === g.bar - 1).map((x) => x % 16));
+      let b = 0, a = 0;
+      for (let i = 0; i < 16; i++) { const r = g[k][i] !== "."; const m = mine.has(i); if (r && m) b++; if (r || m) a++; }
+      both += b; any += a;
+      if (a) (perBar.get(g.bar) ?? perBar.set(g.bar, []).get(g.bar)!).push(b / a);
+    }
+    out.drums[k] = drums.length && any ? Math.round((100 * both) / any) : null;
+  }
+  const bassTrack = model.tracks().find((t) => t.role === "bass")?.name ?? model.tracks().find((t) => t.midi && /bass/i.test(t.name))?.name;
+  if (bassTrack && ref.bass?.length) {
+    const mine = notes.filter((h) => h.track === bassTrack), refEnd = Math.max(...ref.bass.map((n) => n.at + n.length)) * 4;
+    let same = 0, plays = 0;
+    for (let i = 0; i < refEnd; i++) {
+      const r = ref.bass.find((n) => i >= n.at * 4 && i < (n.at + n.length) * 4);
+      if (!r) continue;
+      plays++;
+      const t = origin + i * S16, m = mine.find((h) => t >= h.s && t < h.e);
+      if (m && m.p % 12 === r.pitch % 12) same++;
+    }
+    out.bass = plays ? Math.round((100 * same) / plays) : null;
+  }
+  out.bars = [...perBar].map(([bar, xs]) => ({ bar: bar + atBar - 1, score: Math.round((100 * xs.reduce((a, b) => a + b, 0)) / xs.length), detail: "" }))
+    .sort((a, b) => a.score - b.score).slice(0, 6);
+  return out;
 }

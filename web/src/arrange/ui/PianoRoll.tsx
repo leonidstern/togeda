@@ -31,7 +31,7 @@ import { rulerMarks } from "../rulerMarks";
 import { fmtBars } from "../values";
 import { useApp } from "./ctx";
 import { useSignal } from "../../ui/store";
-import { inScale, scaleStep } from "../midiTools";
+import { drumName, inScale, scaleStep, snapToScale } from "../midiTools";
 
 const RULER = 24;
 const KEYS = 44;
@@ -121,6 +121,11 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   // The rows, top to bottom (Fold, pick 31): every pitch, the pitches with notes, or the scale's.
   const scale = model.scale();
   const fold = app.st.rollFold;
+  /** A pitch in the project's scale unless `free` (Snap to Key, pick 66). */
+  const keyed = (p: number, free: boolean) => (scale && !free && !drums ? snapToScale(scale, p) : p);
+  // A drum track (pick 57): rows and notes named as drums (kick, snare, hat…).
+  const drums = model.track(clip.span.t)?.role === "drums";
+  const label = (p: number) => (drums ? drumName(p) ?? noteName(p) : noteName(p));
   const all = Array.from({ length: 128 }, (_, i) => 127 - i);
   const list = fold === "notes" && pitches.length ? [...new Set(pitches)].sort((a, b) => b - a)
     : fold === "scale" && scale ? all.filter((p) => inScale(scale, p)) : all;
@@ -180,7 +185,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   };
   const addNote = (px: number, py: number, off: boolean) => {
     const { tick, pitch } = geom();
-    const p = clamp(pitch(py), 0, 127);
+    // Snap to Key (pick 66, Bitwig 6): with a scale, a new note lands in it; Cmd puts it anywhere.
+    const p = keyed(clamp(pitch(py), 0, 127), off);
     const t = snapT(tick(px), off);
     const d = lastLen.current || step();
     const ids = write("Add Note", [{ p, t: Math.max(0, t - shift), d, v: 100 } as Note]);
@@ -339,9 +345,19 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       if (n.off) g.globalAlpha = 0.6;
       g.beginPath(); g.roundRect(nx0 + 0.5, ny + 1, Math.max(2, nx1 - nx0 - 1), ROW - 2, 1); g.fill();
       g.globalAlpha = 1;
+      // Repeats (pick 63): a tick where each hit starts; plays on some passes only (pick 64): a dashed top edge.
+      if (n.op?.rp) {
+        const k = n.op.rp, ex = Math.pow(2, -(n.op.rc ?? 0));
+        g.fillStyle = on ? C.white : ink;
+        for (let i = 1; i < k; i++) g.fillRect(Math.round(nx0 + (nx1 - nx0) * Math.pow(i / k, ex)), ny + 2, 1, ROW - 4);
+      }
+      if (n.op?.oc || n.op?.rec) {
+        g.fillStyle = on ? C.white : ink;
+        for (let xx = nx0 + 2; xx < nx1 - 2; xx += 4) g.fillRect(xx, ny + 1, 2, 1);
+      }
       // Locked for agents (pick 15): a 1 px frame, so it reads as held.
       if (n.lk) { g.strokeStyle = on ? C.white : C.text; g.lineWidth = 1; g.strokeRect(nx0 + 1, ny + 1.5, Math.max(1, nx1 - nx0 - 2), ROW - 3); }
-      if (nx1 - nx0 > 34) { g.fillStyle = on ? C.white : ink; g.fillText(noteName(n.p), nx0 + 4, ny + ROW / 2 + 0.5); }
+      if (nx1 - nx0 > 34) { g.fillStyle = on ? C.white : ink; g.fillText(label(n.p), nx0 + 4, ny + ROW / 2 + 0.5); }
     }
     g.restore();
     // A box being dragged.
@@ -379,14 +395,14 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     g.fillRect(0, 0, KEYS, h);
     g.save();
     g.beginPath(); g.rect(0, RULER, KEYS, gridBottom - RULER); g.clip();
-    if (fold !== "off") {
+    if (fold !== "off" || drums) {
       // Folded: one key per row, each named (Live's Fold).
       for (const p of shown) {
         const ry = y(p);
         g.fillStyle = BLACK.has(p % 12) ? C.ink : C.text2;
         g.fillRect(0, ry, KEYS - 1, ROW - 1);
         g.fillStyle = BLACK.has(p % 12) ? C.text2 : C.ink;
-        g.fillText(noteName(p), 4, ry + ROW / 2 + 0.5);
+        g.fillText(label(p), 4, ry + ROW / 2 + 0.5);
       }
     } else {
       for (const p of shown) {
@@ -491,7 +507,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       // Draw mode (pick 32, B): a click on a note takes it out, on the grid draws notes along the drag.
       if (drawing && hit) { write("Delete Note", [], [hit.n.id]); select([]); return; }
       if (drawing) {
-        const p = clamp(pitch(py), 0, 127), made = new Map<number, Note>();
+        const p = keyed(clamp(pitch(py), 0, 127), free(ev)), made = new Map<number, Note>();
         grab.current = { kind: "paint", p, moved: true, made };
         paintAt(px, made, p);
         hearNote(p);
@@ -519,7 +535,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       const hit = noteAt(px, py), lp = py < RULER ? loopPart(px) : null;
       cv.current!.style.cursor = app.st.rollDraw && py >= RULER && px >= KEYS ? "crosshair"
         : hit?.part === "len" || hit?.part === "start" || lp === "loop-s" || lp === "loop-e" ? "ew-resize" : hit ? "grab" : "default";
-      info.dom(hit ? `${noteName(hit.n.p)} · velocity ${hit.n.v} · ${model.barsText(hit.n.t + shift)}${hit.n.lk || clip.nl ? " · locked for agents" : ""}` : px < KEYS ? "Click a key to hear it" : py >= geom().gridBottom ?  app.st.rollLane === "chance" ? "Drag a stem to set its note's chance; click Chance for velocity" : "Drag a stem to set its note's velocity, Cmd-drag its range; click Vel for chance" : app.st.rollDraw ? "Draw mode (B): drag to draw notes, click a note to delete it" : "Double-click to add a note, drag to select");
+      info.dom(hit ? `${label(hit.n.p)} · velocity ${hit.n.v} · ${model.barsText(hit.n.t + shift)}${hit.n.lk || clip.nl ? " · locked for agents" : ""}` : px < KEYS ? "Click a key to hear it" : py >= geom().gridBottom ?  app.st.rollLane === "chance" ? "Drag a stem to set its note's chance; click Chance for velocity" : "Drag a stem to set its note's velocity, Cmd-drag its range; click Vel for chance" : app.st.rollDraw ? "Draw mode (B): drag to draw notes, click a note to delete it" : "Double-click to add a note, drag to select");
       return;
     }
     const { tick, pitch } = geom(), off = free(ev);
@@ -601,7 +617,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       const drow = Math.floor((py - RULER) / ROW) - Math.floor((gb.y0 - RULER) / ROW);
       for (const n of base) {
         if (!ids.has(n.id)) continue;
-        const moved = { ...n, t: Math.max(0, n.t + dt), p: list[clamp((indexOf.get(n.p) ?? 0) + drow, 0, list.length - 1)] ?? n.p };
+        const row = list[clamp((indexOf.get(n.p) ?? 0) + drow, 0, list.length - 1)] ?? n.p;
+        const moved = { ...n, t: Math.max(0, n.t + dt), p: drow ? keyed(row, off) : n.p };
         m.set(gb.copy ? `copy:${n.id}` : n.id, gb.copy ? { ...moved, id: `copy:${n.id}` } : moved);
       }
       const nl = m.get(gb.copy ? `copy:${gb.id}` : gb.id);

@@ -184,7 +184,7 @@ function rootOf(doc: LoroDoc, name: string, kind: string): Container | null {
 }
 
 /**
- * The song's comments for its clean copy: every comment, reply, like,
+ * The song's comments for its clean copy: every comment, reply,
  * resolve and delete is the sharer's (`me`), and anything someone else did
  * keeps them in `orig` ({id, name}). Clips and tracks they're on get their
  * copies' ids.
@@ -216,14 +216,8 @@ export function cleanComments(src: LoroDoc, ids: Map<string, string>, me: string
           r.set(rid, swap({ ...x, author: me, ...orig(x.author), deleted: null }, ids) as never);
           step();
         }
-      } else if (k === "reactions" && v instanceof LoroMap) {
-        // "emoji|user" keys: the sharer's like once per emoji.
-        const r = m.setContainer("reactions", new LoroMap());
-        for (const key of v.keys()) {
-          const x = v.get(key);
-          if (x == null) continue;
-          r.set(`${key.slice(0, key.lastIndexOf("|") + 1)}${me}`, x as never);
-        }
+      } else if (k === "reactions") {
+        // Likes, removed (Leo 2026-11-28): old ones stay behind.
       } else if (isContainer(v)) fill(v, m.setContainer(k, fresh(v.kind())), ids, step);
       else m.set(k, swap(v, ids) as never);
       step();

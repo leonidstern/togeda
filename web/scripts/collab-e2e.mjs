@@ -136,8 +136,6 @@ for (let i = 0; i < 50 && !reads[rangeId]; i++) {
   reads = (await (await api("anna", `/v1/projects/${project}/comment-reads`)).json()).reads;
 }
 ok("read state kept by the api", Boolean(reads[rangeId]), JSON.stringify(reads));
-await A.click(`[data-like="c:${rangeId}:${rangeId}"]`);
-ok("Ben sees Anna's like, with her avatar icon", await until(B2, (id) => { const b = document.querySelector(`[data-like="c:${id}:${id}"]`); return b?.textContent === "A" && !!b.querySelector("[data-icon=thumb]"); }, rangeId));
 await B2.keyboard.press("Escape");
 await B2.keyboard.press("c");
 await B2.click("[data-song-comment]");

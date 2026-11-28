@@ -183,19 +183,44 @@ runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
 --swing 0.3 --ends`), strum (`--amount` beats, below 0 down), arpeggiate
 (`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
 --amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
-Notes take `chance` (0-1) and `range` (0-126) too.
+Notes take `chance` (0-1) and `range` (0-126) too, and Bitwig's operators:
+`repeats` (2-16 hits inside the note), `curve` (-1 slowing down to 1 speeding
+up) and `plays` (which loop passes: `all`, `first`, `later`, `1of2`, `2of2`,
+`1of4`, `4of4`, `3of4`). `togeda midi … --loop <beats>` loops the clip's first
+beats to its end.
 `togeda bars <project> <track> 5-8` reads a MIDI track's notes in those bars
 (beats from the first bar); `--add`, `--clear` and `--replace` edit just those
 bars. `togeda copy-bars <project> <track> 1-4 --to 5 [--track-to t] [--tool
 …]` repeats bars, optionally through a note tool. `togeda grid <project> 5-8 [--tracks Bass,Keys] [--step 1/16]` prints MIDI
 tracks' notes as a step grid (a row per pitch, `X`/`x`/`o` starts by loudness,
 `-` holds, `|` bar lines), easier for a model to read than JSON.
+Several agents may run `togeda` on one project at once: each write takes a
+lock file next to the .togeda (`.togeda.lock`, taken over after 60 s) and
+merges in whatever another run saved since it read the file, so no run's
+edits are lost (scripts/midi-torture-test.mjs checks 16 at once).
+`togeda alias <project> <#clip> <#clip>…` links MIDI clips as aliases (they
+take the first one's notes; a note edit to one is an edit to all), `--unlink`
+frees them. `togeda transform <project> <#clip> spread --of velocity|chance
+--width 50 --shift 10 --scatter 8` squeezes, moves and scatters values.
 `togeda harmony <project>
 [5-8]` lists each bar's chord, notes outside the scale, clashes between
 tracks (a semitone or minor 9th at once), notes per track and a bass above C3.
 `togeda midi-import <project> <file.mid> [--at bar] [--track t]` and
 `togeda midi-export <project> <out.mid> [#clip…]` move .mid files in and out
 (src/arrange/smf.ts, our own reader and writer).
+More for agents (picks 56-62): `togeda comments --for Claude` lists the
+comments that @mention the agent; `togeda role <project> <track> drums|bass|
+chords|lead|pad|none` (and `midi-track --role`, else from the name) sets a
+part's role; on drum tracks pitches are drum names (`kick`, `snare`, `hat`,
+`open hat`, `crash`…, General MIDI) in and out; `togeda alternatives
+<project> '#<clip>' [--bars 5-8 --label L --add json | --use L]` keeps other
+versions of some bars on the clip; `togeda check <project>` checks the
+brief's rules (in scale · <part> below/above <note> · no <part> in bars a-b ·
+max n notes a beat); `togeda match-groove <project> <reference> [--at bar]` scores
+drums and bass against the groove and bassline `music` hears; `togeda propose
+<project> on|off` (Project Settings › Agents propose changes): with it on,
+notes/bars/transform/copy-bars leave the song as it was and add a comment
+with their change as take A.
 `togeda music <file> --groove-to <project> [--groove-name n]` keeps the
 reference's groove (per 16th: timing against the grid and accent, from
 togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>

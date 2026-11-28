@@ -397,6 +397,13 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the headless test (togeda-render didn't build)"
   fi
+  # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz, 16 agents
+  # writing one project at once; no browser or server (about 40 s).
+  run_e2e midi-torture-test
+  # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
+  [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
+  # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).
+  [ "$HEADLESS_OK" = 1 ] && run_e2e plugin-torture-test
 fi
 
 # ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------

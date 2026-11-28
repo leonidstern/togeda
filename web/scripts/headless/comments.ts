@@ -8,6 +8,7 @@
 import { LoroDoc, LoroMap } from "loro-crdt";
 import { PPQ, type Model, type Takes } from "../../src/arrange/model";
 import { pitchOf, type NoteIn } from "../../src/arrange/midiOps";
+import { readable } from "../../src/arrange/agentEdits";
 
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
 type Choice = { label: string; hint?: string };
@@ -43,8 +44,8 @@ function where(m: Model, a: Anchor): { track: string | null; from: string | null
     text: `${t ? `${t}, ` : ""}${a.e !== null ? `${m.barsText(a.s)} to ${m.barsText(a.e)}` : m.barsText(a.s)}` };
 }
 
-/** The comments, oldest first; open ones only unless `all`. */
-export function listComments(o: CommentHost, all = false) {
+/** The comments, oldest first; open ones only unless `all`; `forName`: only those that @mention it (pick 56: "@Claude busier here"). */
+export function listComments(o: CommentHost, all = false, forName?: string) {
   const doc = open(o), map = doc.getMap("comments");
   const out = [];
   for (const id of map.keys()) {
@@ -56,6 +57,11 @@ export function listComments(o: CommentHost, all = false) {
       .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, ...(x.takes ? { takes: x.takes.list.map((k) => k.label) } : {}),
         ...(x.choices ? { choices: x.choices.map((c, i) => `${String.fromCharCode(65 + i)}: ${c.label}${i === x.recommend ? " (recommended)" : ""}`) } : {}) }))
       .sort((a, b) => a.at - b.at);
+    if (forName) {
+      // Asked of this agent: an @name in the comment or a reply, case aside ("@claude", "@Claude").
+      const at = new RegExp(`@${forName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+      if (![r.body, ...replies.map((x) => x.body)].some((b) => at.test(b ?? ""))) continue;
+    }
     out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);
@@ -149,4 +155,52 @@ export function replyTakes(o: CommentHost, id: string, clipId: string, takes: No
   doc.commit();
   done(o, doc);
   return `${list.length} takes on ${id} (${m.barsText(m.midiTickOnTimeline(c, s))} to ${m.barsText(m.midiTickOnTimeline(c, e))})`;
+}
+
+// ---------- Agent proposals (pick 62) ----------
+
+/** Every MIDI clip's notes now, to compare after a run. */
+export function notesNow(model: Model): Map<string, { id: string; p: number; t: number; d: number; v: number }[]> {
+  return new Map(model.clips().filter((c) => c.notes).map((c) => [c.id, c.notes!.map((n) => ({ id: n.id, p: n.p, t: n.t, d: n.d, v: n.v }))]));
+}
+
+/**
+ * With "Agents propose" on (project meta `agentsPropose`): a run's note changes don't stay in the song.
+ * Each MIDI clip it changed goes back to how it was, and a comment on those bars carries the change as
+ * take A, so the person hears it in place and keeps it, or not. Returns what it proposed.
+ */
+export function proposeInstead(o: CommentHost, before: ReturnType<typeof notesNow>, by: string, what: string): string[] {
+  const m = o.model, out: string[] = [];
+  for (const c of m.clips()) {
+    if (!c.notes) continue;
+    // A clip the run made stays, empty, so the proposal has a place to land.
+    const was = before.get(c.id) ?? [];
+    const key = (n: { p: number; t: number; d: number; v: number }) => `${n.p}|${n.t}|${n.d}|${n.v}`;
+    const old = new Map(was.map((n) => [n.id, n])), now = new Map(c.notes.map((n) => [n.id, n]));
+    const added = c.notes.filter((n) => !old.has(n.id)), removed = was.filter((n) => !now.has(n.id));
+    const changed = c.notes.filter((n) => old.has(n.id) && key(old.get(n.id)!) !== key(n));
+    if (!added.length && !removed.length && !changed.length) continue;
+    const touched = [...added, ...removed, ...changed, ...changed.map((n) => old.get(n.id)!)];
+    // The bars it touched (whole bars, in the clip's source ticks).
+    const map = m.tempoMap(), t0 = m.midiTickOnTimeline(c, Math.min(...touched.map((n) => n.t))), t1 = m.midiTickOnTimeline(c, Math.max(...touched.map((n) => n.t + n.d)));
+    const b0 = Math.floor(map.barAt(t0) + 1e-9), b1 = Math.ceil(map.barAt(t1) - 1e-9);
+    const s = m.midiSourceTick(c, map.tickOfBar(b0)), e = m.midiSourceTick(c, map.tickOfBar(Math.max(b1, b0 + 1)));
+    const take = c.notes.filter((n) => n.t >= s && n.t < e).map((n) => [n.p, n.t, n.d, n.v] as [number, number, number, number]);
+    // Back as it was.
+    m.editNotes(c.id, { remove: added.map((n) => n.id), put: [...removed, ...changed.map((n) => old.get(n.id)!)] });
+    // The proposal: a comment from the agent on those bars, its change as take A.
+    const track = m.track(c.span.t)?.name ?? "a track";
+    const id = addComment(o, `${readable(what)}: a proposal. Hear A in place, then keep it or leave it.`, { k: "time", s: map.tickOfBar(b0), e: map.tickOfBar(Math.max(b1, b0 + 1)), track: c.span.t }, by);
+    const doc = new LoroDoc();
+    doc.import(o.parts.comments!);
+    const t = doc.getMap("comments").get(id) as LoroMap;
+    (t.get("replies") as LoroMap).set(Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
+      { author: `agent:${by}`, at: Date.now(), body: "A: the change. Original: as it is now.", mentions: [], deleted: null, takes: { clip: c.id, s, e, list: [{ label: "A", notes: take }] } satisfies Takes });
+    doc.setNextCommitMessage(`${by}: proposal ${id}`);
+    doc.commit();
+    o.parts.comments = doc.export({ mode: "snapshot" });
+    const bars = Math.max(b1, b0 + 1) > b0 + 1 ? `bars ${b0 + 1}-${Math.max(b1, b0 + 1)}` : `bar ${b0 + 1}`;
+    out.push(`${track}, ${bars}: proposed as a take (comment ${id})`);
+  }
+  return out;
 }
