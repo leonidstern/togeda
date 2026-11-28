@@ -12,7 +12,7 @@ import { readable } from "../../src/arrange/agentEdits";
 
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
 type Choice = { label: string; hint?: string };
-type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean;
+type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean; progress?: { by: string; text: string; at: number } | null;
   replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown; takes?: Takes; choices?: Choice[]; recommend?: number }> };
 
 export type CommentHost = { model: Model; parts: { comments: Uint8Array | null }; commentsChanged?: boolean };
@@ -62,7 +62,8 @@ export function listComments(o: CommentHost, all = false, forName?: string) {
       const at = new RegExp(`@${forName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
       if (![r.body, ...replies.map((x) => x.body)].some((b) => at.test(b ?? ""))) continue;
     }
-    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}), replies });
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
+      ...(r.progress ? { progress: { by: r.progress.by, text: r.progress.text } } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);
 }

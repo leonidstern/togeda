@@ -1,0 +1,274 @@
+// togeda tui (Leo 2026-11-28, "build it and update here" on the TUI mockup): the project in the terminal, over
+// the same code as `togeda serve` (projects kept open, edits in a few ms). Three views: the arrangement (tracks ×
+// bars, sections, bars an agent changed), the mix (faders, pans, plug-ins, loudness from the last analysis) and
+// the comments with the agent (choices, comment, ask Claude, keep or revert its edit). Edits made in the app's
+// window or by another agent redraw within a second. Plain ANSI, no UI library.
+import { spawn } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { agentEdits, editPlaces } from "../../src/arrange/agentEdits";
+
+/** What togeda.ts hands over: its own way to open a kept project and to run a command line, as `serve` does. */
+export type TuiHost = {
+  open: (path: string) => Promise<{ model: any; doc: any; dir: string; file: string; name: string }>;
+  run: (argv: string[]) => Promise<string>;
+  comments: (o: any) => Thread[];
+};
+type Reply = { id: string; author: string; body: string; choices?: string[] };
+type Thread = { id: string; author: string; body: string; progress?: { by: string; text: string } | null; where: { text: string; track: string | null; from: string | null; to: string | null }; resolved: boolean; replies: Reply[]; suggestion?: boolean };
+
+const ESC = "\x1b[";
+const out = (s: string) => process.stdout.write(s);
+// Leo's track palette (theme.css), in 24-bit colour.
+const PALETTE = ["#f18701", "#7678ed", "#f7b801", "#9a8fe0", "#f35b04", "#4ea8de", "#56cfe1", "#80ed99", "#e5989b", "#b5838d", "#ffcb77", "#c77dff"];
+const rgb = (hex: string, bg = false) => { const n = parseInt(hex.slice(1), 16); return `${ESC}${bg ? 48 : 38};2;${n >> 16};${(n >> 8) & 255};${n & 255}m`; };
+const dim = (s: string) => `${ESC}2m${s}${ESC}22m`;
+const bold = (s: string) => `${ESC}1m${s}${ESC}22m`;
+const inv = (s: string) => `${ESC}7m${s}${ESC}27m`;
+const reset = `${ESC}0m`;
+/** Visible width of a string with escapes in it. */
+const width = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
+const pad = (s: string, n: number) => s + " ".repeat(Math.max(0, n - width(s)));
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+
+export async function tui(path: string, host: TuiHost): Promise<void> {
+  if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("togeda tui needs a terminal");
+  // Edits made here are yours: named "you: …", not an agent's (no tint, and the app shows them under you).
+  process.env.TOGEDA_AGENT = "you";
+  let view: "arr" | "mix" | "talk" = "arr";
+  let sel = 0, bar0 = 0, pick = 0, msg = "", input: { label: string; text: string; done: (t: string) => Promise<void> } | null = null;
+  let loud: Record<string, { lufs: number | null; peak: number | null }> = {}, mainLoud = "";
+  let busy = "";
+  let agentRun: ReturnType<typeof spawn> | null = null;
+  let o = await host.open(path);
+  let stamp = statSync(o.file).mtimeMs;
+
+  const tracks = () => o.model.tracks() as any[];
+  const tpb = () => o.model.ticksPerBar() as number;
+  const barOf = (tick: number) => Math.floor(tick / tpb());
+  const songBars = () => Math.max(1, Math.ceil(o.model.songEndTick() / tpb()));
+
+  /** Runs a command on the project, then redraws (the CLI's own code: one named, saved commit). */
+  const act = async (argv: string[], say?: string) => {
+    try {
+      const r = await host.run([argv[0], o.dir, ...argv.slice(1)]);
+      msg = say ?? r.split("\n")[0];
+    } catch (e) { msg = `! ${(e as Error).message}`; }
+    o = await host.open(path);
+    stamp = statSync(o.file).mtimeMs;
+    draw();
+  };
+
+  // Bars each open agent edit changed, per track: tinted in the arrangement.
+  const changed = () => {
+    const by = new Map<string, Set<number>>();
+    try {
+      // The newest six edits by an agent; not yours from here ("you") and not the generic "agent".
+      for (const e of agentEdits(o.doc).filter((x) => x.by !== "you" && x.by !== "agent").slice(0, 6)) for (const p of editPlaces(o.doc, o.model, e)) {
+        const set = by.get(p.track) ?? new Set<number>();
+        for (let b = barOf(p.s); b <= barOf(Math.max(p.s, p.e - 1)); b++) set.add(b);
+        by.set(p.track, set);
+      }
+    } catch { /* an older project: nothing to tint */ }
+    return by;
+  };
+
+  function header(cols: number) {
+    const m = o.model, sc = m.scale?.();
+    const left = ` ${bold("togeda")} ${dim("·")} ${o.name} ${dim("·")} ${m.bpm()} BPM ${dim("·")} ${m.sig().join("/")}${sc ? ` ${dim("·")} ${["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][sc.root] ?? ""} ${sc.mode ?? ""}` : ""}`;
+    const right = `${busy ? `${rgb("#34c759")}●${reset} ${busy}` : agentRun ? `${rgb("#34c759")}●${reset} Claude working` : ""}${mainLoud ? `  ${dim(mainLoud)}` : ""} `;
+    return pad(left, cols - width(right)) + right;
+  }
+  const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
+
+  function arrangement(cols: number, rows: number): string[] {
+    const nameW = 10, metaW = 22, cellW = Math.max(8, cols - nameW - metaW - 4);
+    const bars = songBars();
+    bar0 = Math.max(0, Math.min(bar0, Math.max(0, bars - cellW)));
+    const lines: string[] = [];
+    // Sections over their bars, then the bar ruler.
+    let sec = " ".repeat(nameW + 1), ruler = " bar".padEnd(nameW + 1);
+    const marks = new Map<number, string>((o.model.markers() as any[]).map((k) => [barOf(k.tick), k.name]));
+    let sline = "";
+    for (let i = 0; i < cellW; i++) {
+      const b = bar0 + i;
+      if (marks.has(b) && sline.length <= i) sline += `│${marks.get(b)}`.slice(0, cellW - i);
+      else if (sline.length <= i) sline += " ";
+      if (b % 4 === 0) ruler += String(b + 1).padEnd(4).slice(0, Math.min(4, cellW - i));
+    }
+    sec += dim(sline);
+    lines.push(sec, dim(ruler));
+    const tint = changed();
+    const clips = o.model.clips() as any[];
+    tracks().forEach((t, i) => {
+      const col = PALETTE[(t.color ?? i) % PALETTE.length];
+      const ch = tint.get(t.id) ?? new Set<number>();
+      const on = new Set<number>();
+      for (const c of clips) if (c.span.t === t.id && !c.lane) for (let b = barOf(c.span.s); b <= barOf(o.model.clipEnd(c) - 1); b++) on.add(b);
+      let cells = "";
+      for (let x = 0; x < cellW; x++) {
+        const b = bar0 + x;
+        if (ch.has(b)) cells += `${rgb("#c9c3ff")}${rgb("#3a2f6b", true)}▓${reset}`;
+        else cells += on.has(b) ? `${rgb(col)}${t.mute ? "▒" : "█"}${reset}` : dim("░");
+      }
+      const meta = ` ${t.volumeDb.toFixed(1).padStart(5)} ${t.mute ? inv("M") : dim("M")}${t.fx.length ? ` ${dim(cut(`[${t.fx.map((f: any) => f.name).join(", ")}]`, metaW - 9))}` : ""}`;
+      const row = ` ${pad(cut(t.name, nameW - 1), nameW)}${cells}${meta}`;
+      lines.push(i === sel ? `${ESC}48;5;236m${pad(row, cols)}${reset}` : row);
+    });
+    while (lines.length < rows - 1) lines.push("");
+    lines.push(dim(` ←→ bars  ↑↓ tracks  m mute  -/+ fader  [ ] pan  b bounce+loudness  tab views  q quit`));
+    return lines;
+  }
+
+  function mix(cols: number, rows: number): string[] {
+    const lines = [dim(" track       fader                 pan     plug-ins                         LUFS    peak")];
+    tracks().forEach((t, i) => {
+      const col = PALETTE[(t.color ?? i) % PALETTE.length];
+      const f = Math.max(0, Math.min(16, Math.round((t.volumeDb + 40) / 46 * 16)));
+      const fader = `${"▇".repeat(f)}${dim("▁".repeat(16 - f))} ${t.volumeDb.toFixed(1).padStart(5)}`;
+      const pan = t.pan === 0 ? " ·C· " : t.pan < 0 ? ` L${Math.round(-t.pan * 100)}`.padEnd(5) : ` R${Math.round(t.pan * 100)}`.padEnd(5);
+      const l = loud[t.name], lufs = l?.lufs ?? null, peak = l?.peak ?? null;
+      const meter = lufs === null ? dim("        ") : `${rgb(peak !== null && peak > -1 ? "#e08a1a" : "#34c759")}${"▮".repeat(Math.max(0, Math.min(8, Math.round((lufs + 40) / 5))))}${reset}`;
+      const row = ` ${rgb(col)}${pad(cut(t.name, 11), 11)}${reset} ${fader}  ${pan}  ${pad(cut(t.fx.map((x: any) => x.name).join(" → ") || "—", 30), 30)}  ${lufs === null ? "   —  " : lufs.toFixed(1).padStart(6)}  ${peak === null ? "   — " : peak.toFixed(1).padStart(5)} ${meter}`;
+      lines.push(i === sel ? `${ESC}48;5;236m${pad(row, cols)}${reset}` : row);
+    });
+    while (lines.length < rows - 1) lines.push("");
+    lines.push(dim(` ↑↓ tracks  -/+ fader  [ ] pan  m mute  b bounce+loudness  tab views  q quit`));
+    return lines;
+  }
+
+  function talk(cols: number, rows: number): string[] {
+    const list = host.comments(o).filter((t) => !t.resolved);
+    const lines: string[] = [];
+    if (!list.length) lines.push(dim(" No open comments. c writes one, a asks Claude about it."));
+    pick = Math.max(0, Math.min(pick, list.length - 1));
+    const t = list[pick];
+    if (t) {
+      lines.push(` ${bold(`#${pick + 1} of ${list.length}`)}  ${dim(t.where.text)}${t.suggestion ? dim("  · a suggestion") : ""}`);
+      // Comments typed here are written as "agent:you" by the command line: shown as you.
+      const who = (a: string) => (a.startsWith("agent:") && a !== "agent:you" ? `${rgb("#9a8fe0")}${pad(a.slice(6), 8)}${reset}` : pad("you", 8));
+      lines.push(` ${who(t.author)} ${cut(t.body, cols - 12)}`);
+      for (const r of t.replies) {
+        for (const [k, part] of r.body.split("\n").entries()) lines.push(` ${k ? " ".repeat(8) : who(r.author)} ${cut(part, cols - 12)}`);
+        for (const [k, c] of (r.choices ?? []).entries()) {
+          const rec = / \(recommended\)$/.test(c);
+          lines.push(`   ${inv(` ${k + 1} `)} ${c.replace(/^[A-F]: /, "").replace(/ \(recommended\)$/, "")}${rec ? `  ${rgb("#34c759")}recommended${reset}` : ""}`);
+        }
+      }
+      if (t.progress) lines.push(` ${who(t.progress.by)} ${dim(`· ${cut(t.progress.text, cols - 14)}`)}`);
+    }
+    while (lines.length < rows - 1) lines.push("");
+    lines.push(dim(` ←→ comment  c comment  enter reply  1-6 pick  a ask Claude  k keep  r revert last agent edit  tab views  q quit`));
+    return lines;
+  }
+
+  function draw() {
+    const cols = process.stdout.columns || 100, rows = process.stdout.rows || 30;
+    const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : talk(cols, rows - 5);
+    const lines = [header(cols), tabs(), dim("─".repeat(cols)), ...body, input ? `${bold(input.label)} ${input.text}▏` : msg ? ` ${cut(msg, cols - 2)}` : ""];
+    out(`${ESC}H${lines.map((l) => `${l}${ESC}K`).join("\r\n")}${ESC}J`);
+  }
+
+  /** Loudness per track and of the mix (togeda analyze; plug-ins printed). */
+  const measure = async () => {
+    busy = "bouncing";
+    draw();
+    try {
+      const a = JSON.parse(await host.run(["analyze", o.dir, "--json"])).result;
+      loud = Object.fromEntries((a.tracks ?? []).map((t: any) => [t.name, { lufs: t.lufs ?? null, peak: t.peak ?? null }]));
+      mainLoud = `${a.lufs} LUFS  ${a.truePeak} dBTP`;
+      msg = `bounced: ${mainLoud}`;
+    } catch (e) { msg = `! ${(e as Error).message}`; }
+    busy = "";
+    draw();
+  };
+
+  /** Claude Code on this project and comment, as the app's Ask Agent (only togeda commands, no web). */
+  const ask = (thread: string, text: string) => {
+    if (agentRun) { msg = "Claude is still working on the last ask"; return draw(); }
+    const prompt = `You were asked from togeda tui about comment ${thread} in the project in this folder. Work only through the \`togeda\` command line on \`.\`; read the whole thread with \`togeda comments . --all\` first. Show progress with \`togeda reply . ${thread} --progress "..."\`, finish with \`togeda reply . ${thread} --done "..."\` in one to three short lines, or ask with --choice. The newest words: ${text}`;
+    agentRun = spawn("claude", ["-p", prompt, "--output-format", "json", "--allowedTools", "Bash(togeda:*)", "Bash(togeda *)", "--disallowedTools", "WebFetch", "WebSearch"],
+      { cwd: o.dir, env: { ...process.env, TOGEDA_AGENT: "claude", PATH: `${join(homedir(), ".togeda", "bin")}:${process.env.PATH}` }, stdio: "ignore" });
+    agentRun.on("error", () => { msg = "Claude Code isn't installed (claude.com/claude-code)"; agentRun = null; draw(); });
+    agentRun.on("exit", (code) => { agentRun = null; msg = code === 0 ? "Claude answered" : `Claude stopped (exit ${code})`; draw(); });
+    msg = "asked Claude";
+    draw();
+  };
+
+  const prompt = (label: string, done: (t: string) => Promise<void>) => { input = { label, text: "", done }; draw(); };
+
+  // The terminal: alternate screen, no cursor, raw keys; put back on exit.
+  out(`${ESC}?1049h${ESC}?25l`);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  process.stdin.setEncoding("utf8");
+  const quit = () => { out(`${reset}${ESC}?25h${ESC}?1049l`); process.stdin.setRawMode(false); agentRun?.kill(); process.exit(0); };
+  process.on("SIGINT", quit);
+  process.stdout.on("resize", draw);
+  // Edits from the window or an agent: the file changed, open it again.
+  const watch = setInterval(async () => {
+    try {
+      const now = statSync(o.file).mtimeMs;
+      if (now !== stamp && !input) { stamp = now; o = await host.open(path); draw(); }
+    } catch { /* gone */ }
+  }, 500);
+  watch.unref?.();
+
+  // A paste or quick typing comes as one chunk: split it into keys (escape sequences whole).
+  let queue = Promise.resolve();
+  process.stdin.on("data", (chunk: string) => {
+    for (const key of chunk.match(/\x1b\[[0-9;]*[A-Za-z~]|\x1b.|[\s\S]/g) ?? []) queue = queue.then(() => onKey(key));
+  });
+  const onKey = async (key: string) => {
+    if (input) {
+      if (key === "\r") { const i = input; input = null; await i.done(i.text.trim()); return; }
+      if (key === "\x1b") { input = null; return draw(); }
+      if (key === "\x7f") input.text = input.text.slice(0, -1);
+      else if (key >= " ") input.text += key;
+      return draw();
+    }
+    const t = tracks()[sel];
+    const open = host.comments(o).filter((x) => !x.resolved), th = open[Math.max(0, Math.min(pick, open.length - 1))];
+    switch (key) {
+      case "q": case "\x03": return quit();
+      case "\t": view = view === "arr" ? "mix" : view === "mix" ? "talk" : "arr"; return draw();
+      case "1": if (view !== "talk") { view = "arr"; return draw(); } break;
+      case "2": if (view !== "talk") { view = "mix"; return draw(); } break;
+      case "3": if (view !== "talk") { view = "talk"; return draw(); } break;
+    }
+    if (view === "talk" && /^[1-6]$/.test(key) && th) {
+      const last = th.replies[th.replies.length - 1], c = last?.choices?.[Number(key) - 1];
+      if (!c) return;
+      const text = `Picked ${c.replace(/ \(recommended\)$/, "")}`;
+      await act(["reply", th.id, text, "--by", "you"], text);
+      return ask(th.id, text);
+    }
+    switch (key) {
+      case "\x1b[A": sel = Math.max(0, sel - 1); return draw();
+      case "\x1b[B": sel = Math.min(tracks().length - 1, sel + 1); return draw();
+      case "\x1b[C": if (view === "talk") pick++; else bar0 += 4; return draw();
+      case "\x1b[D": if (view === "talk") pick = Math.max(0, pick - 1); else bar0 = Math.max(0, bar0 - 4); return draw();
+      case "m": if (t) return act(["mix", t.name, "--mute", t.mute ? "off" : "on"]); return;
+      case "-": if (t) return act(["mix", t.name, "--volume", String(Math.round((t.volumeDb - 1) * 10) / 10)]); return;
+      case "+": case "=": if (t) return act(["mix", t.name, "--volume", String(Math.min(6, Math.round((t.volumeDb + 1) * 10) / 10))]); return;
+      case "[": if (t) return act(["mix", t.name, "--pan", String(Math.max(-1, Math.round((t.pan - 0.1) * 10) / 10))]); return;
+      case "]": if (t) return act(["mix", t.name, "--pan", String(Math.min(1, Math.round((t.pan + 0.1) * 10) / 10))]); return;
+      case "b": return measure();
+      case "c": return prompt(`comment on ${view === "talk" ? "the project" : t?.name ?? "the project"}:`, async (text) => {
+        if (!text) return draw();
+        const id = (await host.run(["comment", o.dir, text, "--by", "you", ...(view !== "talk" && t ? ["--track", t.name, "--at", String(bar0 + 1), "--to", String(bar0 + 9)] : [])])).trim().split(" ")[1];
+        o = await host.open(path); view = "talk"; pick = host.comments(o).filter((x) => !x.resolved).findIndex((x) => x.id === id); msg = "commented: a asks Claude"; draw();
+      });
+      case "\r": if (view === "talk" && th) return prompt("reply:", async (text) => { if (text) await act(["reply", th.id, text, "--by", "you"]); else draw(); }); return;
+      case "a": if (th) return ask(th.id, th.replies.length ? th.replies[th.replies.length - 1].body : th.body); msg = "no comment to ask about: c writes one"; return draw();
+      case "k": case "r": {
+        try { msg = (await host.run(["taste", "decide", o.dir, key === "k" ? "keep" : "revert", "last"])).split("\n")[0]; } catch (e) { msg = `! ${(e as Error).message}`; }
+        o = await host.open(path); stamp = statSync(o.file).mtimeMs; return draw();
+      }
+    }
+  };
+  draw();
+  if (!existsSync(o.file)) throw new Error(`no project at ${path}`);
+  await new Promise(() => {});
+}
