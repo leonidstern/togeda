@@ -926,6 +926,13 @@ follow, add one line here in the same PR.
   the headless host and tests never open a plug-in the app already read;
   `daw-bridge-headless` defaults to the test plug-ins; helpers end with their
   bridge. Agents and tests keep to existing plug-ins, no extra tools.
+- Export from the window (Leo 2026-11-28, "export there seems long", "its not what in togeda"): a
+  routing level's chains print side by side, 4 at a time (`daw_export_levels`, prints.ts; outboard
+  gear alone); each print takes the plug-in's settings from the playing chain (kept parameter values
+  left out), and a window's settings read also brings the slot's kept `p:` values to what the plug-in
+  reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
+  bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
+  an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

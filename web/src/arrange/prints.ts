@@ -96,6 +96,8 @@ export type PrintOptions = {
  */
 /** The most audio the printed chains of one export may hold at once. */
 const MAX_PRINT_BYTES = 4 * 2 ** 30;
+/** Chains printing at once (a level's): each loads its own copy of the plug-ins next to the ones playing. */
+const PRINT_AT_ONCE = 4;
 
 export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; feed: PrintFeed }> {
   const { model, m } = o;
@@ -120,16 +122,32 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
   const count = m._daw_export_order(orderPtr);
   const order = Array.from(new Int32Array(m.HEAPU8.buffer, orderPtr, count));
   m._free(orderPtr);
+  // Chains of one routing level don't hear each other: they print side by side, a few at a time, as headless
+  // bounces do (togeda-render --order). An engine build from before daw_export_levels prints one after another.
+  const levelPtr = m._malloc(256 * 4);
+  const nLevels = m._daw_export_levels?.(levelPtr) ?? 0;
+  const levels = Array.from(new Int32Array(m.HEAPU8.buffer, levelPtr, nLevels));
+  m._free(levelPtr);
+  const levelOf = (i: number) => (i < 0 ? Infinity : nLevels ? levels[i] ?? 0 : order.indexOf(i));
   const jobs: [number, Track][] = [...order.filter((i) => byIndex.has(i)).map((i) => [i, byIndex.get(i)!] as [number, Track])];
   if (main) jobs.push([-1, main]);
-  const inPtr = m._malloc(4096 * 2 * 4), evPtr = m._malloc(1024 * 8);
-  try {
-    for (const [n, [index, t]] of jobs.entries()) {
-      const out = new Float32Array(frames * 2);
+  jobs.sort((x, y) => levelOf(x[0]) - levelOf(y[0])); // stable: the flow's order within a level
+  // One chain that fails stops the others printing beside it.
+  const stop = new AbortController();
+  const stopAll = () => stop.abort();
+  o.signal?.addEventListener("abort", stopAll);
+  if (o.signal?.aborted) stop.abort();
+  const done = new Map<number, number>(); // frames printed so far, by job
+  const tell = () => { let d = 0; for (const v of done.values()) d += v; o.progress?.(d / frames / jobs.length); };
+  const printOne = async (index: number, t: Track) => {
+    const out = new Float32Array(frames * 2);
+    const inPtr = m._malloc(4096 * 2 * 4), evPtr = m._malloc(1024 * 8);
+    try {
       await o.bridge.render(t.id, frames, {
-        tail: 0, timeline: at, bpm: model.bpmAt(model.framesToTicks(at)), sigNum: model.sigAt(model.framesToTicks(at))[0], sigDen: model.sigAt(model.framesToTicks(at))[1], signal: o.signal,
+        tail: 0, timeline: at, bpm: model.bpmAt(model.framesToTicks(at)), sigNum: model.sigAt(model.framesToTicks(at))[0], sigDen: model.sigAt(model.framesToTicks(at))[1], signal: stop.signal,
         read: async (pos, k) => {
           await o.engine.cueExport(at + pos, k);
+          // From here to the copy nothing awaits, so the window is this chain's even with others printing.
           feed.window(at + pos, k);
           m._daw_export_input(index, at + pos, k, inPtr);
           const h = m.HEAPF32, b = inPtr >> 2;
@@ -141,17 +159,40 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
           return n ? m.HEAPU8.slice(evPtr, evPtr + n * 8) : null;
         },
         write: (pos, l, r) => { out.set(l, pos); out.set(r, frames + pos); },
-        onProgress: (done) => o.progress?.((n + done / frames) / jobs.length),
+        onProgress: (d) => { done.set(index, d); tell(); },
       });
-      set.prints.set(index, out);
-      feed.add(index);
+    } finally {
+      m._free(inPtr);
+      m._free(evPtr);
+    }
+    return out;
+  };
+  try {
+    for (let a = 0; a < jobs.length;) {
+      let b = a;
+      while (b < jobs.length && levelOf(jobs[b][0]) === levelOf(jobs[a][0])) b++;
+      const level = jobs.slice(a, b);
+      // A level's prints go into the feed together, once all of them are made: the next level hears them all.
+      const made = new Map<number, Float32Array>();
+      let next = 0, failed: unknown = null;
+      const worker = async () => {
+        while (next < level.length && failed === null) {
+          const [index, t] = level[next++];
+          try { made.set(index, await printOne(index, t)); } catch (e) { failed ??= e; stop.abort(); }
+        }
+      };
+      // Outboard gear prints in real time: nothing beside it, so no block misses its moment.
+      const gear = level.some(([, t]) => t.fx.some((x) => x.plugin.startsWith("Hardware:")));
+      await Promise.all(Array.from({ length: gear ? 1 : Math.min(PRINT_AT_ONCE, level.length) }, worker));
+      if (failed !== null) throw failed;
+      for (const [index] of level) { set.prints.set(index, made.get(index)!); feed.add(index); }
+      a = b;
     }
   } catch (e) {
     feed.free();
     throw e;
   } finally {
-    m._free(inPtr);
-    m._free(evPtr);
+    o.signal?.removeEventListener("abort", stopAll);
   }
   return { set, feed };
 }

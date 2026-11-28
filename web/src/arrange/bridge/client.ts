@@ -977,12 +977,16 @@ export class BridgeClient {
       // Settings stored by hash come from the bucket first (fxstates.ts).
       // Plug-in automation (the lanes in Read), at the render's timeline frames.
       const renderAuto = t && this.model ? fxAutomation(this.model, t.id) : {};
-      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => ({
-        key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params, auto: renderAuto[s.key] ?? {},
-        // Outboard gear: its settings as they are now (a MIDI port, a Ping's Delay are saved a moment later).
-        state: (s.plugin.startsWith("Hardware:") && this.chains.get(trackId)?.slots.some((x) => x.key === s.key && x.status === "ok")
-          ? (await this.slotState(trackId, s.key).catch(() => null))?.data : undefined)
-          ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) })));
+      // Each plug-in as it plays now (Leo 2026-11-28, "its not what in togeda"): the live chain's settings, read
+      // from the plug-in itself, so a patch loaded in its own window a moment ago prints too. Its kept parameter
+      // values stay out then (the settings hold them). Saved settings only for a plug-in not playing here.
+      const live = (key: string) => this.chains.get(trackId)?.slots.some((x) => x.key === key && x.status === "ok")
+        ? this.slotState(trackId, key).then((r) => r.data, () => null) : Promise.resolve(null);
+      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => {
+        const now = await live(s.key);
+        return { key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},
+          state: now ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) };
+      }));
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };

@@ -308,6 +308,9 @@ jobs:
       - name: BWF time stamps (bext chunk read and written)
         run: node scripts/bwf-test.mjs
         working-directory: web
+      - name: M4A copy (AudioSpecificConfig, priming edit list)
+        run: node scripts/m4a-test.mjs
+        working-directory: web
       - name: Export tail ends where the printed plug-ins fall silent
         run: node scripts/ringout-test.mjs
         working-directory: web
