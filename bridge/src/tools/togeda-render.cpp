@@ -1098,6 +1098,27 @@ std::string featuresOf(const Decoded& d) {
             if (c > best) best = c, tonic = r, minor = mode == 1;
         }
     const auto grid = daw::media::findBeats(inter.data(), size_t(len), 2, kRate, 4);
+    // Low end (Leo 2026-11-28, compare recs 4): how much of what's under 120 Hz is side (not mono), and how
+    // far the mids (200 Hz-2 kHz) duck just after each beat against just before the next (sidechain room).
+    double lowMid = 0, lowSide = 0, duckDb = 0;
+    {
+        Biquad ll = rbj(false, 120, kRate), lr = rbj(false, 120, kRate), h1 = rbj(true, 200, kRate), l1 = rbj(false, 2000, kRate);
+        std::vector<float> mids(static_cast<size_t>(len));
+        for (long long i = 0; i < len; ++i) {
+            const double a = ll.run(inter[size_t(i) * 2]), b = lr.run(inter[size_t(i) * 2 + 1]);
+            lowMid += (a + b) * (a + b) / 4, lowSide += (a - b) * (a - b) / 4;
+            mids[size_t(i)] = float(l1.run(h1.run(mono[size_t(i)])));
+        }
+        const auto rms = [&](long long a, long long b) { double e = 0; long long n = 0; for (long long i = std::max(0LL, a); i < std::min(len, b); ++i) e += double(mids[size_t(i)]) * mids[size_t(i)], ++n; return n ? 10 * std::log10(e / double(n) + 1e-12) : -120.0; };
+        double sum = 0; int n = 0;
+        const long long ms1 = kRate / 1000;
+        for (size_t q = 0; q + 1 < grid.beats.size(); ++q) {
+            const long long b0 = grid.beats[q], b1 = grid.beats[q + 1];
+            if (b1 - b0 < 150 * ms1) continue;
+            sum += rms(b0 + 20 * ms1, b0 + 80 * ms1) - rms(b1 - 80 * ms1, b1 - 20 * ms1), ++n;
+        }
+        duckDb = n ? sum / n : 0;
+    }
     double tot = 0;
     for (double b : bands) tot += b;
     double peak = 0, ms = 0;
@@ -1115,10 +1136,10 @@ std::string featuresOf(const Decoded& d) {
     arr("mfccStd", mSq, int(NC), [&](auto& v, int i) { const double mu = mSum[size_t(i)] / double(frames); return std::sqrt(std::max(0.0, v[size_t(i)] / double(frames) - mu * mu)); });
     arr("chroma", chroma, 12, [&](auto& v, int i) { return v[size_t((i + tonic) % 12)] / std::max(1e-9, cs); });
     arr("bands", bands, 10, [&](auto& v, int i) { return 10 * std::log10(v[size_t(i)] / std::max(1e-12, tot) + 1e-9); });
-    char tail[400];
-    std::snprintf(tail, sizeof tail, "\"tonic\":%d,\"minor\":%s,\"bpm\":%.2f,\"beatStrength\":%.2f,\"onsetsPerSecond\":%.3f,\"onsetLow\":%.3f,\"onsetMid\":%.3f,\"onsetHigh\":%.3f,\"rmsDb\":%.2f,\"crestDb\":%.2f,\"flatness\":%.4f,\"seconds\":%.2f}",
+    char tail[480];
+    std::snprintf(tail, sizeof tail, "\"tonic\":%d,\"minor\":%s,\"bpm\":%.2f,\"beatStrength\":%.2f,\"onsetsPerSecond\":%.3f,\"onsetLow\":%.3f,\"onsetMid\":%.3f,\"onsetHigh\":%.3f,\"rmsDb\":%.2f,\"crestDb\":%.2f,\"flatness\":%.4f,\"lowSidePercent\":%.2f,\"duckDb\":%.2f,\"seconds\":%.2f}",
                   tonic, minor ? "true" : "false", grid.bpm, grid.confidence, double(onsets) / (double(len) / kRate), onsetBand[0] / ob, onsetBand[1] / ob, onsetBand[2] / ob,
-                  10 * std::log10(ms + 1e-12), 20 * std::log10((peak + 1e-9) / std::sqrt(ms + 1e-12)), flatFrames ? flatness / flatFrames : 1.0, double(all) / kRate);
+                  10 * std::log10(ms + 1e-12), 20 * std::log10((peak + 1e-9) / std::sqrt(ms + 1e-12)), flatFrames ? flatness / flatFrames : 1.0, 100 * lowSide / std::max(1e-12, lowMid + lowSide), duckDb, double(all) / kRate);
     return o + tail;
 }
 

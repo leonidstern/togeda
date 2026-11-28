@@ -476,3 +476,12 @@ flatness weighs into timbre). `similar <file|project>` (a project is
 bounced dry first), `sounds … --like`. Checked on the Loopcloud exports:
 drums find percussion loops, vocals find vocals, Rhodes find chord loops;
 keys against keys is the weakest.
+
+**compare --deep** (Leo 2026-11-28, "other recs": compare 1-4): the mix
+bounced dry and the first reference read by `togeda-render music` and
+`features`: sections paired in order (loudness, brightness, width, low end
+against the rest of each song), the bar full energy first arrives, each
+drum's most common bar and swing, the side share under 120 Hz and how far
+the mids dip 20-80 ms after each beat against just before the next
+(sidechain). Differences become summary lines and suggested commands
+(pattern algo with their rows, vary --swing, auto --shape duck).

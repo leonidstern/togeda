@@ -396,8 +396,9 @@ function streaming(l: Look) {
  * services would play it, and suggested commands (not run: try them with
  * --dry-run).
  */
-async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string }) {
+async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string; deep?: boolean }) {
   const mine = await analyze(o, b);
+  const deep = b.deep && refs.length ? await compareDeep(o, resolve(refs[0].replace(/^~(?=\/|$)/, homedir()))) : null;
   let theirs: Look[] = [], label: string;
   if (b.before || b.runs || b.since) {
     theirs = [await analyze(before(o, { runs: b.runs ?? 1, since: b.since }), b)];
@@ -455,8 +456,63 @@ async function compare(o: Open, refs: string[], b: { from?: string; to?: string;
   return {
     comparedWith: label, columns: ["mix", "reference", "difference"], ...rows, bands,
     tempo: { project: mine.project.bpm, mix: mine.tempo, reference: theirs.map((l) => l.tempo) }, key: { mix: mine.key, reference: theirs.map((l) => l.key) },
-    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: moves, plugins: mine.plugins,
+    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: [...moves, ...(deep?.suggested ?? [])], plugins: mine.plugins,
+    ...(deep ? { deep: deep.report } : {}),
   };
+}
+
+/**
+ * compare --deep (Leo 2026-11-28, compare recs 1-4): the mix (bounced dry) and the first reference read as
+ * music (sections, energy by bar, groove by bar, swing) and fingerprinted (low end): section by section,
+ * the arrangement's shape, the groove, the low end, each difference with a command to try.
+ */
+async function compareDeep(o: Open, ref: string) {
+  if (!existsSync(ref)) throw new Error(`no reference file ${ref}`);
+  const dir = mkdtempSync(join(tmpdir(), "togeda-deep-")), mix = join(dir, "mix.wav");
+  await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
+  type M = { bpm: number; sections: { label: string; fromBar: number; toBar: number; levelDb: number }[]; energy: { bar: number; db: number; bright: number; width: number; low: number }[];
+    groove: { bar: number; kick: string; snare: string; hats: string }[]; swingPercent: number | null };
+  const music = (f: string) => JSON.parse(execFileSync(renderBin(), ["music", f], { encoding: "utf8", maxBuffer: 64 << 20 })) as M;
+  const feat = (f: string) => JSON.parse(execFileSync(renderBin(), ["features", f], { encoding: "utf8" })) as { lowSidePercent: number; duckDb: number; bands: number[] };
+  const [mm, rm, mf, rf] = [music(mix), music(ref), feat(mix), feat(ref)];
+  rmSync(dir, { recursive: true, force: true });
+  const r1 = (x: number) => Math.round(x * 10) / 10, P = JSON.stringify(o.dir), suggested: string[] = [], say: string[] = [];
+  // 1. Section by section, in order (the last ones paired from the end when the counts differ).
+  const avgIn = (m: M, a: number, z: number, k: "db" | "bright" | "width" | "low") => { const v = m.energy.filter((e) => e.bar >= a && e.bar <= z).map((e) => e[k]); return v.length ? r1(v.reduce((x, y) => x + y, 0) / v.length) : null; };
+  const n = Math.min(mm.sections.length, rm.sections.length);
+  const sections = Array.from({ length: n }, (_, i) => {
+    const a = mm.sections[i], c = rm.sections[i];
+    const row = (k: "db" | "bright" | "width" | "low") => { const x = avgIn(mm, a.fromBar, a.toBar, k), y = avgIn(rm, c.fromBar, c.toBar, k); return { mix: x, reference: y, difference: x === null || y === null ? null : r1(x - y) }; };
+    const out = { mix: `${a.label} bars ${a.fromBar}-${a.toBar}`, reference: `${c.label} bars ${c.fromBar}-${c.toBar}`, loudnessDb: row("db"), brightPercent: row("bright"), widthPercent: row("width"), lowPercent: row("low") };
+    const d = out.loudnessDb.difference, lowD = out.lowPercent.difference;
+    if (d !== null && Math.abs(d) >= 3) say.push(`section ${i + 1} (${out.mix}) is ${Math.abs(d)} dB ${d > 0 ? "louder" : "quieter"} than theirs (${out.reference}) against the rest of the song`);
+    if (lowD !== null && Math.abs(lowD) >= 10) say.push(`section ${i + 1} has ${Math.abs(lowD)} points ${lowD > 0 ? "more" : "less"} low end than theirs`);
+    return out;
+  });
+  // 2. The arrangement: sections, length, where full energy first arrives (within 1.5 dB of the loudest bar).
+  const full = (m: M) => { const top = Math.max(...m.energy.map((e) => e.db)); return m.energy.find((e) => e.db >= top - 1.5)?.bar ?? null; };
+  const arrangement = { sections: [mm.sections.length, rm.sections.length], bars: [mm.energy.length, rm.energy.length], fullEnergyAtBar: [full(mm), full(rm)] };
+  if (arrangement.fullEnergyAtBar[0] && arrangement.fullEnergyAtBar[1] && Math.abs(arrangement.fullEnergyAtBar[0] - arrangement.fullEnergyAtBar[1]) >= 8)
+    say.push(`your track reaches full energy at bar ${arrangement.fullEnergyAtBar[0]}, theirs at bar ${arrangement.fullEnergyAtBar[1]}`);
+  // 3. The groove: each drum's most common bar, steps that differ, swing.
+  const usual = (m: M, k: "kick" | "snare" | "hats") => { const c = new Map<string, number>(); for (const g of m.groove) if (/[KSH]/.test(g[k])) c.set(g[k], (c.get(g[k]) ?? 0) + 1); return [...c].sort((x, y) => y[1] - x[1])[0]?.[0] ?? ".".repeat(16); };
+  const groove = (["kick", "snare", "hats"] as const).map((k) => { const a = usual(mm, k), c = usual(rm, k); return { drum: k, mix: a, reference: c, differentSteps: [...a].filter((x, i) => (x !== ".") !== (c[i] !== ".")).length }; });
+  const swing = { mix: mm.swingPercent, reference: rm.swingPercent };
+  const off = groove.filter((g) => g.differentSteps >= 3);
+  if (off.length) {
+    say.push(`the groove differs on ${off.map((g) => `${g.drum} (${g.differentSteps} steps)`).join(", ")}`);
+    suggested.push(`togeda pattern ${P} algo --kick ${groove[0].reference.replace(/[KSH]/g, "x")} --snare ${groove[1].reference.replace(/[KSH]/g, "x")} --hats ${groove[2].reference.replace(/[KSH]/g, "x")} --bars 4 --track "Ref drums" --dry-run   # their drum pattern, to try next to yours`);
+  }
+  if (swing.mix !== null && swing.reference !== null && Math.abs(swing.mix - swing.reference) >= 4)
+    say.push(`swing: yours ${swing.mix}%, theirs ${swing.reference}%`), suggested.push(`togeda vary ${P} '#<drums clip>' --swing ${r1(swing.reference / 100)} --dry-run   # their swing`);
+  // 4. The low end: mono under 120 Hz, and the mids ducking after each beat (sidechain).
+  const low = { sidePercentUnder120Hz: { mix: r1(mf.lowSidePercent), reference: r1(rf.lowSidePercent) }, duckAfterBeatDb: { mix: r1(mf.duckDb), reference: r1(rf.duckDb) } };
+  if (mf.lowSidePercent - rf.lowSidePercent >= 5) say.push(`your low end is wider: ${r1(mf.lowSidePercent)}% side under 120 Hz, theirs ${r1(rf.lowSidePercent)}% (keep bass mono)`);
+  if (rf.duckDb - mf.duckDb <= -2) {
+    say.push(`theirs pumps: the mids dip ${r1(mf.duckDb - rf.duckDb)} dB more after each beat than yours (sidechain)`);
+    suggested.push(`togeda auto ${P} <pad or bass track> vol --shape duck --from 1 --to 9 --depth ${Math.min(10, Math.round(mf.duckDb - rf.duckDb + 2))} --dry-run   # a pump like theirs`);
+  }
+  return { report: { sections, arrangement, groove, swing, lowEnd: low, summary: say }, suggested };
 }
 
 /**
@@ -1712,11 +1768,11 @@ export const OPS: Record<string, Op> = {
     },
   },
   compare: {
-    usage: "compare <project> <reference.wav…> | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
-    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands",
+    usage: "compare <project> <reference.wav…> [--deep] | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
+    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands; --deep: section by section, the arrangement, the groove and the low end against the first reference",
     run: (o, a) => compare(o, a.pos, { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
       before: !!a.flags.before, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined, since: a.flags.since ? String(a.flags.since) : undefined,
-      with: a.flags.with ? String(a.flags.with) : undefined }),
+      with: a.flags.with ? String(a.flags.with) : undefined, deep: !!a.flags.deep }),
   },
   level: {
     usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,

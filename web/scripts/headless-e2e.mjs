@@ -156,6 +156,12 @@ try {
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
   }
 
+  // compare --deep: section by section, arrangement, groove and low end against a reference.
+  {
+    const dp = json("compare", P, join(tmp, "clicks.wav"), "--deep").result.deep;
+    ok(dp && Array.isArray(dp.sections) && dp.groove.length === 3 && typeof dp.lowEnd.duckAfterBeatDb.mix === "number" && dp.arrangement.bars.length === 2, "compare --deep: sections, arrangement, groove, low end");
+  }
+
   // Find similar (Leo 2026-11-28): in a folder of a tone, a louder tone, a chord and clicks, the tone's closest is the louder tone.
   {
     const dir = join(tmp, "Similar");
