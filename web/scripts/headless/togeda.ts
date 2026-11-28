@@ -30,7 +30,7 @@ import { LIBRARY_READERS, type LibEntry } from "./libraries";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
-import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music } from "./taste";
+import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
@@ -977,14 +977,21 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     const added: string[] = [], failed: string[] = [], how: string[] = [];
     const put = (s: (typeof p.songs)[number]) => { p.songs = [...p.songs.filter((x) => x.file !== s.file), s]; added.push(s.title); };
     let done = 0;
-    for (const f of files) {
-      try {
-        const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
-        if (mu.ear.bars.length < 8) { failed.push(`${basename(f)}: under 8 bars, not a song`); continue; }
-        put({ file: f, title: h.name, measures: measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null), added: new Date().toISOString(), via: "file" });
-      } catch (e) { failed.push(`${basename(f)}: ${(e as Error).message}`); }
-      say(`taste add: ${++done} of ${files.length} files read`);
-    }
+    // Several files at once (TOGEDA_TASTE_JOBS, default 6; togeda-render uses more than one core itself), kept in order.
+    const jobs = Math.max(1, Number(process.env.TOGEDA_TASTE_JOBS ?? 6)), measured = new Map<string, Song | string>();
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, async () => {
+      while (next < files.length) {
+        const f = files[next++];
+        try {
+          const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
+          measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
+            : { file: f, title: h.name, measures: measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null), added: new Date().toISOString(), via: "file" });
+        } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
+        say(`taste add: ${++done} of ${files.length} files read`);
+      }
+    }));
+    for (const f of files) { const r = measured.get(f); if (typeof r === "string") failed.push(r); else if (r) put(r); }
     // Links (Leo 2026-11-28, "remove ytdlp"): only ever played, by the hidden muted players, whole tracks at 1x; and
     // only on request ("need on request for yt, bandcamp soundcloud etc"): an agent takes a link only when the person
     // asked for it, and --on-request says they did.

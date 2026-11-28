@@ -551,7 +551,10 @@ bar line it found are a bar of their own). `web/scripts/section-bench.mjs`
 and dubstep arrangements, bounced, their markers the truth: cuts within a bar
 recall 0.47 → 0.80, precision 0.90 → 0.78, exact 0.23 → 0.70. `compare --deep` adds
 `ear` (listen, monotony and transitions next to the reference's) with fills
-and gaps to try. `web/scripts/ear-bench.mjs` (local-tests) builds a 72-bar
+and gaps to try. Speed (rec 5 of the second round): `music` is about 1.4 s a song since togeda-render
+went to all cores (#307, #326; it was 8 s), and `taste add` reads 6 files at once
+(TOGEDA_TASTE_JOBS): 20 files from ~/Downloads 20.1 s → 5.9 s, the same measures.
+`web/scripts/ear-bench.mjs` (local-tests) builds a 72-bar
 song with a known form: transitions 6 of 6 (busy: 5), still and copies right.
 Measured on Leo's mixes in ~/Downloads (9 songs): changes there mostly have
 nothing the rules hear; dense mixes keep their changes subtle.
