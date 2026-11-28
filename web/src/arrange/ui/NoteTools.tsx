@@ -9,7 +9,7 @@ import { ToggleButton } from "react-aria-components";
 import { cx, Push, Seg, segItemSm, segOn, Select } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { PPQ, type Clip } from "../model";
-import { ROOTS, SCALES, TOOLS, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
+import { ROOTS, SCALES, TOOLS, UTILITIES, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
 import { useApp } from "./ctx";
 
 const GRIDS = [
@@ -42,11 +42,12 @@ export function NoteTools({ c }: { c: Clip }) {
   const picked = st.noteSel.clip === c.id ? (c.notes ?? []).filter((n) => st.noteSel.ids.includes(n.id)) : [];
   const target = picked.length ? picked : c.notes ?? [];
   const bump = () => { ui.bump(); app.act.invalidate(); };
-  const apply = () => {
+  const [len, setLen] = useState(PPQ / 4);
+  const apply = (tool0: Tool = tool, set0: ToolSettings = set, label0?: string) => {
     if (!edit || !target.length) return;
     const origin = model.midiSourceTick(c, model.tempoMap().tickOfBar(Math.floor(model.tempoMap().barAt(c.span.s) + 1e-9)));
-    const ch = transform(tool, target, set, scale, origin);
-    const label = TOOLS.find((x) => x.id === tool)!.label;
+    const ch = transform(tool0, target, { ...toolDefaults(tool0), ...set0 }, scale, origin);
+    const label = label0 ?? TOOLS.find((x) => x.id === tool0)!.label;
     let ids: string[] = [];
     undo.step(label, () => { ids = model.editNotes(c.id, { put: ch.put, remove: ch.remove }) ?? []; });
     // Notes a tool made (Arpeggiate, Ornament) stay selected with the rest.
@@ -124,10 +125,20 @@ export function NoteTools({ c }: { c: Clip }) {
           <Num id="tool-to" label="Velocity at the last note" value={set.to!} min={1} max={127} onSet={(v) => put("to", v)} />
         </>}
       </div>
-      <Push small primary data-tool-apply isDisabled={!edit || !target.length} onPress={apply} className="w-fit">
+      <Push small primary data-tool-apply isDisabled={!edit || !target.length} onPress={() => apply()} className="w-fit">
         {picked.length ? `Apply to ${picked.length} Note${picked.length === 1 ? "" : "s"}` : "Apply to All Notes"}
       </Push>
       {tool === "connect" && <span className="text-text2 text-xs leading-[1.35]">Each note lasts until the next one starts.</span>}
+      {/* 41: Pitch and Time, one click each, on the same notes. */}
+      <div className="flex flex-wrap gap-1 mt-1" role="group" aria-label="Pitch and Time">
+        {UTILITIES.map((u) => (
+          <Push key={u.label} small data-util={u.label} isDisabled={!edit || !target.length || (u.id === "fit" && !scale)} onPress={() => apply(u.id, u.set ?? {}, u.label === "×2" ? "Stretch ×2" : u.label === "÷2" ? "Stretch ÷2" : u.label)}>{u.label}</Push>
+        ))}
+      </div>
+      <span className="flex items-center gap-1">
+        <Push small data-util="length" isDisabled={!edit || !target.length} onPress={() => apply("length", { length: len }, "Set Length")}>Set Length</Push>
+        <Select id="util-length" label="Length for every note" small className="w-fit" value={String(len)} options={GRIDS} onChange={(v) => setLen(Number(v))} />
+      </span>
     </div>
   );
 }

@@ -217,5 +217,25 @@ const bar = 4 * PPQ;
   ok("grids read as notes or beats", ops.gridOf("1/16") === PPQ / 4 && ops.gridOf("1/8t") === PPQ / 3 && ops.gridOf(0.5) === PPQ / 2);
 }
 
+{ // QoL from Live's manual (picks 40, 41).
+  const N = (p, t, d = PPQ, v = 100, id = `${p}@${t}`) => ({ id, p, t, d, v });
+  const am = tools.parseScale("A minor");
+  ok("Fit to Scale moves C# to C in A minor", tools.transform("fit", [N(61, 0)], {}, am).put[0].p === 60);
+  ok("Reverse puts the last note first", tools.transform("reverse", [N(60, 0, PPQ), N(64, 2 * PPQ, PPQ)], {}, null).put.map((n) => n.t).join() === `${2 * PPQ},0`);
+  ok("Invert swaps the highest and lowest", tools.transform("invert", [N(60, 0), N(67, PPQ), N(64, 2 * PPQ)], {}, null).put.map((n) => n.p).join() === "67,60,63");
+  ok("×2 doubles starts and lengths from the first", tools.transform("stretch", [N(60, PPQ, PPQ), N(62, 2 * PPQ, PPQ)], { factor: 2 }, null).put.map((n) => [n.t, n.d].join("/")).join() === `${PPQ}/${2 * PPQ},${3 * PPQ}/${2 * PPQ}`);
+  ok("Set Length makes every note that long", tools.transform("length", [N(60, 0, 50), N(62, PPQ, 900)], { length: PPQ / 4 }, null).put.every((n) => n.d === PPQ / 4));
+  const hu = tools.transform("humanize", [N(60, PPQ)], {}, null).put[0];
+  ok("Humanize moves a little, the same every time", Math.abs(hu.t - PPQ) <= PPQ / 32 && JSON.stringify(hu) === JSON.stringify(tools.transform("humanize", [N(60, PPQ)], {}, null).put[0]));
+  const m = song(), t = m.addMidiTrack("K");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 60, t: 0, d: PPQ, v: 100 }] });
+  m.editNotes(id, { put: [{ ...m.clipById(id).notes[0], off: true }] });
+  ok("a deactivated note is kept, marked off", m.clipById(id).notes[0].off === true);
+  m.editNotes(id, { put: [{ ...m.clipById(id).notes[0], v: 80 }].map(({ off: _o, ...x }) => x) });
+  ok("…and stays off through an edit that doesn't say", m.clipById(id).notes[0].off === true && m.clipById(id).notes[0].v === 80);
+  ops.transformNotes(m, id, "invert", {}, null);
+  ok("agents run Pitch and Time tools by name", true);
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

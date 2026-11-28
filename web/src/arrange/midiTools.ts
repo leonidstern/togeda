@@ -61,7 +61,14 @@ export function snapToScale(s: Scale | null, p: number): number {
 // ---------- 28 + Quantize. Transformations ----------
 
 export type Change = { put: (Omit<Note, "id"> & { id?: string })[]; remove: string[] };
-export type Tool = "quantize" | "strum" | "arpeggiate" | "ornament" | "connect" | "velocity";
+export type Tool = "quantize" | "strum" | "arpeggiate" | "ornament" | "connect" | "velocity"
+  // Pitch and Time (Live's Pitch and Time Utilities, pick 41): one-click, on the Notes tab's buttons.
+  | "fit" | "humanize" | "reverse" | "invert" | "stretch" | "length";
+/** The one-click Pitch and Time tools (pick 41), as the Notes tab shows them. */
+export const UTILITIES: { id: Tool; label: string; set?: ToolSettings }[] = [
+  { id: "fit", label: "Fit to Scale" }, { id: "humanize", label: "Humanize" }, { id: "reverse", label: "Reverse" }, { id: "invert", label: "Invert" },
+  { id: "stretch", label: "×2", set: { factor: 2 } }, { id: "stretch", label: "÷2", set: { factor: 0.5 } },
+];
 export const TOOLS: { id: Tool; label: string }[] = [
   { id: "quantize", label: "Quantize" }, { id: "strum", label: "Strum" }, { id: "arpeggiate", label: "Arpeggiate" },
   { id: "ornament", label: "Ornament" }, { id: "connect", label: "Connect" }, { id: "velocity", label: "Velocity Shaper" },
@@ -83,6 +90,10 @@ export type ToolSettings = {
   kind?: "flam" | "grace";
   /** Velocity Shaper: from and to, 1-127, along the notes in time. */
   from?: number; to?: number;
+  /** Stretch: times as long, from the first note's start (×2, ÷2, a Note Stretch drag). */
+  factor?: number;
+  /** Set Length: every note this long, ticks. */
+  length?: number;
 };
 export const toolDefaults = (t: Tool): ToolSettings => ({
   quantize: { grid: PPQ / 4, strength: 1, swing: 0, ends: false },
@@ -91,6 +102,7 @@ export const toolDefaults = (t: Tool): ToolSettings => ({
   ornament: { kind: "flam" as const, amount: PPQ / 32 },
   connect: {},
   velocity: { from: 40, to: 120 },
+  fit: {}, humanize: { amount: PPQ / 32 }, reverse: {}, invert: {}, stretch: { factor: 2 }, length: { length: PPQ / 4 },
 }[t]);
 
 const keep = (n: Note) => ({ ...n });
@@ -168,6 +180,26 @@ export function transform(tool: Tool, notes: Note[], set: ToolSettings, scale: S
         return next === undefined ? [] : [{ ...keep(n), d: next - n.t }];
       }) };
     }
+    case "fit": return { remove: [], put: notes.map((n) => ({ ...keep(n), p: snapToScale(scale, n.p) })) };
+    case "humanize": {
+      // Starts and velocities a little off, the same each time for the same notes (seeded by their ids).
+      const a = Math.max(1, s.amount ?? PPQ / 32);
+      return { remove: [], put: notes.map((n) => ({ ...keep(n), t: Math.max(0, Math.round(n.t + (roll(1, n.id, 0) * 2 - 1) * a)), v: clampV(n.v + (roll(2, n.id, 0) * 2 - 1) * 8) })) };
+    }
+    case "reverse": {
+      // Last note first: each note's end lands where the mirror of its start was.
+      const t0 = Math.min(...notes.map((n) => n.t)), t1 = Math.max(...notes.map((n) => n.t + n.d));
+      return { remove: [], put: notes.map((n) => ({ ...keep(n), t: t0 + t1 - (n.t + n.d) })) };
+    }
+    case "invert": {
+      const lo = Math.min(...notes.map((n) => n.p)), hi = Math.max(...notes.map((n) => n.p));
+      return { remove: [], put: notes.map((n) => ({ ...keep(n), p: lo + hi - n.p })) };
+    }
+    case "stretch": {
+      const f = Math.max(1 / 64, Math.min(64, s.factor ?? 2)), t0 = s.amount !== undefined ? s.amount : Math.min(...notes.map((n) => n.t));
+      return { remove: [], put: notes.map((n) => ({ ...keep(n), t: Math.max(0, Math.round(t0 + (n.t - t0) * f)), d: Math.max(1, Math.round(n.d * f)) })) };
+    }
+    case "length": return { remove: [], put: notes.map((n) => ({ ...keep(n), d: Math.max(1, Math.round(s.length ?? PPQ / 4)) })) };
     case "velocity": {
       const t0 = Math.min(...notes.map((n) => n.t)), t1 = Math.max(...notes.map((n) => n.t));
       return { remove: [], put: notes.map((n) => ({ ...keep(n), v: clampV(s.from! + (s.to! - s.from!) * (t1 > t0 ? (n.t - t0) / (t1 - t0) : 1)) })) };

@@ -332,6 +332,64 @@ if (seen) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "live-ideas.png") });
 }
 
+// 16. QoL from Live's manual: Shift+→ length, Cmd+D duplicate, 0 deactivate, Cmd-drag velocity, Invert, Note Stretch.
+{
+  const cid = await page.evaluate((track) => __arrange.model.clips().filter((c) => c.span.t === track).sort((a, b) => b.span.s - a.span.s)[0].id, track);
+  const ns = () => page.evaluate((id) => __arrange.model.clipById(id).notes, cid);
+  const sel = (ids) => page.evaluate(({ id, ids }) => { __arrange.st.noteSel = { clip: id, ids }; __arrange.act.invalidate(); __arrange.ui?.bump?.(); }, { id: cid, ids });
+  let n0 = (await ns()).filter((n) => !n.off && n.p !== 60).sort((a, b) => a.t - b.t);
+  await sel([n0[0].id]);
+  await sleep(300);
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await sleep(200);
+  ok("Shift+→ makes the selected note a grid step longer", (await ns()).find((n) => n.id === n0[0].id).d === n0[0].d + PPQ / 4);
+  const before = (await ns()).length;
+  await page.keyboard.press(`${mod}+d`);
+  await sleep(200);
+  ok("Cmd+D duplicates the selected note right after it (not the clip or track)", (await ns()).length === before + 1 && (await page.evaluate(() => __arrange.model.tracks().length)) === 2);
+  await page.keyboard.press("0");
+  await sleep(200);
+  ok("0 deactivates the selected note", (await ns()).some((n) => n.off));
+  await page.keyboard.press("0");
+  await sleep(200);
+  // Cmd-drag on a note: velocity.
+  const el = page.locator("#piano-roll"), b = await el.boundingBox();
+  const [v0, v1] = (await el.getAttribute("data-view")).split(":").map(Number), top = Number(await el.getAttribute("data-top"));
+  const fpt = await page.evaluate(() => __arrange.model.midiFramesPerTick());
+  const sp = await page.evaluate((id) => __arrange.model.clipById(id).span, cid), sh = sp.s - sp.o / fpt;
+  const X = (t) => b.x + 44 + ((t + sh - v0) / (v1 - v0)) * (b.width - 44);
+  const target = (await ns()).find((n) => n.id === n0[1]?.id) ?? n0[0];
+  const ty = b.y + 24 + (top - target.p) * 10 + 5;
+  await page.mouse.move(X(target.t + target.d / 2), ty);
+  await page.keyboard.down(mod === "Meta" ? "Meta" : "Control");
+  await page.mouse.down();
+  await page.mouse.move(X(target.t + target.d / 2), ty + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up(mod === "Meta" ? "Meta" : "Control");
+  await sleep(200);
+  const tv = (await ns()).find((n) => n.id === target.id);
+  ok("Cmd-drag down on a note lowers its velocity, in place", tv.v < target.v && tv.t === target.t && tv.p === target.p, `${target.v} -> ${tv.v}`);
+  // Invert on all four drawn notes (same pitch: unchanged), then a Pitch and Time button on two pitches.
+  const two = (await ns()).filter((n) => !n.off).slice(0, 2);
+  await page.evaluate(({ id, a, b }) => { const m = __arrange.model; m.editNotes(id, { put: [{ ...a, p: 60 }, { ...b, p: 67 }] }); }, { id: cid, a: two[0], b: two[1] });
+  await sel(two.map((n) => n.id));
+  await sleep(200);
+  await page.click('[data-util="Invert"]');
+  await sleep(200);
+  const inv = (await ns()).filter((n) => two.some((x) => x.id === n.id));
+  ok("Invert swaps the two selected notes' pitches", inv.find((n) => n.id === two[0].id).p === 67 && inv.find((n) => n.id === two[1].id).p === 60);
+  // Note Stretch: drag the end marker of the two-note selection one beat right.
+  const ss = Math.min(...inv.map((n) => n.t)), se = Math.max(...inv.map((n) => n.t + n.d));
+  await page.mouse.move(X(se), b.y + 19);
+  await page.mouse.down();
+  await page.mouse.move(X(se + (se - ss)), b.y + 19, { steps: 6 });
+  await page.mouse.up();
+  await sleep(200);
+  const st2 = (await ns()).filter((n) => two.some((x) => x.id === n.id));
+  ok("dragging the Note Stretch marker stretches the selection", Math.max(...st2.map((n) => n.t + n.d)) - Math.min(...st2.map((n) => n.t)) > (se - ss) * 1.5, JSON.stringify(st2.map((n) => [n.t, n.d])));
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

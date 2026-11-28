@@ -129,11 +129,12 @@ export function setProjectScale(model: Model, scale: string, opts: { by?: string
 export function transformNotes(model: Model, clipId: string, tool: Tool, settings: ToolSettings, ids: string[] | null = null, opts: { by?: string } = {}): number {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
-  if (!TOOLS.some((t) => t.id === tool)) throw new Error(`no tool "${tool}": ${TOOLS.map((t) => t.id).join(", ")}`);
+  const known = [...TOOLS.map((t) => t.id), "fit", "humanize", "reverse", "invert", "stretch", "length"];
+  if (!known.includes(tool)) throw new Error(`no tool "${tool}": ${known.join(", ")}`);
   const picked = ids ? c.notes.filter((n) => ids.includes(n.id)) : c.notes;
   const origin = model.midiSourceTick(c, model.tempoMap().tickOfBar(Math.floor(model.tempoMap().barAt(c.span.s) + 1e-9)));
   const ch = transform(tool, picked, settings, model.scale(), origin);
-  named(model, opts.by ?? "Agent", `${TOOLS.find((t) => t.id === tool)!.label} on ${model.track(c.span.t)?.name ?? "a track"}`);
+  named(model, opts.by ?? "Agent", `${TOOLS.find((t) => t.id === tool)?.label ?? tool} on ${model.track(c.span.t)?.name ?? "a track"}`);
   const done = model.editNotes(clipId, { put: ch.put, remove: ch.remove }, true, "agent");
   if (!done) throw new Error(c.nl ? `${c.name} is locked for agents` : "the track is protected");
   return done.length;

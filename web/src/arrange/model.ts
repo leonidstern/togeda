@@ -316,10 +316,13 @@ export type Clip = {
  * `c`: chance it plays, 0-1 (Live's note chance, pick 27; left out: always);
  * `r`: velocity range, it plays up to this much softer, at random (left out: none).
  */
-export type Note = { id: string; p: number; t: number; d: number; v: number; lk?: boolean; c?: number; r?: number };
+export type Note = { id: string; p: number; t: number; d: number; v: number; lk?: boolean; c?: number; r?: number;
+  /** Deactivated (Live's, 0, pick 40): kept, drawn grey, not heard. */
+  off?: boolean };
 /** A note as stored: [pitch, tick, length, velocity], then 1 when it's locked for agents, then its chance and velocity range when set. */
 export const noteValue = (n: Omit<Note, "id">) => {
   const c = n.c !== undefined && n.c < 1 ? n.c : null, r = n.r ? n.r : null;
+  if (n.off) return [n.p, n.t, n.d, n.v, n.lk ? 1 : 0, c ?? 1, r ?? 0, 1];
   return c !== null || r !== null ? [n.p, n.t, n.d, n.v, n.lk ? 1 : 0, c ?? 1, r ?? 0] : n.lk ? [n.p, n.t, n.d, n.v, 1] : [n.p, n.t, n.d, n.v];
 };
 /**
@@ -349,10 +352,10 @@ export function readNote(id: string, v: unknown): Note | null {
   if (!Array.isArray(v) || v.length < 4) return null;
   const [p, t, d, vel] = v as number[];
   if (![p, t, d, vel].every(Number.isFinite) || p < 0 || p > 127 || t < 0 || d <= 0) return null;
-  const [, , , , lk, ch, rg] = v as unknown[];
+  const [, , , , lk, ch, rg, off] = v as unknown[];
   return { id, p: Math.round(p), t, d, v: Math.max(1, Math.min(127, Math.round(vel))), ...(lk === 1 ? { lk: true } : {}),
     ...(typeof ch === "number" && ch >= 0 && ch < 1 ? { c: Math.round(ch * 100) / 100 } : {}),
-    ...(typeof rg === "number" && rg > 0 ? { r: Math.min(126, Math.round(rg)) } : {}) };
+    ...(typeof rg === "number" && rg > 0 ? { r: Math.min(126, Math.round(rg)) } : {}), ...(off === 1 ? { off: true } : {}) };
 }
 /** The notes a clip plays in source ticks [a, b): its own, or its loop's repeated across. Each keeps its id (repeats share it). */
 export function notesIn(c: Pick<Clip, "notes" | "ml">, a: number, b: number): Note[] {
@@ -2631,7 +2634,7 @@ export class Model {
       if (m.get(`n:${id}`) === undefined && ++count > NOTES_PER_CLIP_MAX) break;
       // A lock, chance and velocity range stay with a note through edits that don't give them.
       const was = had.get(id);
-      m.set(`n:${id}`, noteValue({ ...note, lk: n.lk ?? was?.lk, c: "c" in n ? n.c : was?.c, r: "r" in n ? n.r : was?.r }));
+      m.set(`n:${id}`, noteValue({ ...note, lk: n.lk ?? was?.lk, c: "c" in n ? n.c : was?.c, r: "r" in n ? n.r : was?.r, off: "off" in n ? n.off : was?.off }));
       ids.push(id);
     }
     if (commit) this.doc.commit();

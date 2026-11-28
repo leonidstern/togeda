@@ -759,6 +759,21 @@ with the tools:
   velocity to another). **Apply** works on the selected notes, or on every
   note in the clip when none are selected. Each is one Undo step.
 
+**Pitch and Time** buttons under the tools work on the same notes in one
+click: **Fit to Scale**, **Humanize**, **Reverse**, **Invert**, **×2**, **÷2**
+and **Set Length** (every note the length you pick).
+
+**Keep your hands on the keys.** In the piano roll, **Shift+← →** makes the
+selected notes a grid step shorter or longer (with **Option**, a fine step),
+**Cmd+D** puts a copy of them right after themselves, and **0** deactivates
+them: they stay, grey, and don't play until you press **0** again.
+**Cmd**-drag a note up or down to change its velocity without going to the
+lane. **Option+1** and **Option+2** make the grid finer or wider, **Option+3**
+turns triplets on and off and **Option+4** turns snapping off and on, as
+everywhere in Togeda. With two or more notes selected, small markers sit
+over the ends of the selection on the ruler: drag one to stretch or squeeze
+the notes' timing (Live's Note Stretch).
+
 **Chance and velocity range.** Click **Vel** under the keys to switch the lane
 to **Chance**, then drag a note's stem down so it plays only some of the
 time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it

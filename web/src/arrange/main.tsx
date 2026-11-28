@@ -1445,7 +1445,7 @@ function sceneNow(): Scene {
   /** A MIDI clip's notes as they sit on the timeline (its loop repeated), for drawing. */
   const midiDraw = (c: Clip, span: Span) => {
     const fpt = model.midiFramesPerTick(), o = span.o / fpt;
-    return notesIn(c, o, o + span.n / fpt).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
+    return notesIn(c, o, o + span.n / fpt).filter((n) => !n.off).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
   };
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
@@ -6080,7 +6080,9 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
   // The piano roll keeps the keys that edit its notes (ui/PianoRoll.tsx); Space, Cmd+Z and the rest still work.
   if (t.closest("#piano-roll")) return /^(Arrow|Delete$|Backspace$)/.test(ev.key) || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA")
-    || (ev.code === "KeyB" && !ev.metaKey && !ev.ctrlKey && !ev.altKey); // B: Draw mode in the piano roll (Live), not Split
+    || (ev.code === "KeyB" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) // B: Draw mode in the piano roll (Live), not Split
+    || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyD" && !ev.shiftKey && !ev.altKey) // Cmd+D: duplicate the selected notes (pick 37)
+    || ((ev.key === "0" || ev.code === "Digit0") && !ev.metaKey && !ev.ctrlKey && !ev.altKey); // 0: deactivate notes (pick 40)
   // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
   if (ev.code === "Space" && t.matches("input[inputmode=decimal]")) return false;
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {

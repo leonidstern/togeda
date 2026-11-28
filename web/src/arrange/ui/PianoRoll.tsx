@@ -66,6 +66,7 @@ type Grab =
   | { kind: "box"; x0: number; y0: number; x1: number; y1: number; add: boolean; moved: boolean }
   | { kind: "vel"; id: string; y0: number; v0: number; moved: boolean; what: "v" | "c" | "r" }
   | { kind: "paint"; p: number; moved: boolean; made: Map<number, Note> }
+  | { kind: "stretch"; end: "s" | "e"; a: number; b: number; x0: number; moved: boolean }
   | { kind: "velpaint"; lastX: number; moved: boolean; what: "v" | "c" }
   | { kind: "loop-s" | "loop-e" | "loop-move"; x0: number; l0: [number, number]; moved: boolean }
   | { kind: "ruler"; x0: number; moved: boolean };
@@ -182,6 +183,18 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
     setDraft({ notes: new Map([...made.values()].map((n) => [n.id, n])) });
   };
 
+  /** The selected notes' span (source ticks), with two or more selected (Note Stretch, pick 42). */
+  const selSpan = (): [number, number] | null => {
+    const sel = base.filter((n) => selIds.has(n.id));
+    return sel.length > 1 ? [Math.min(...sel.map((n) => n.t)), Math.max(...sel.map((n) => n.t + n.d))] : null;
+  };
+  const stretchAt = (px: number): "s" | "e" | null => {
+    const sp = selSpan();
+    if (!sp) return null;
+    const { x } = geom();
+    return Math.abs(px - x(sp[0] + shift)) < 6 ? "s" : Math.abs(px - x(sp[1] + shift)) < 6 ? "e" : null;
+  };
+
   // ---------- Hit tests ----------
   const noteAt = (px: number, py: number): { n: Note; part: "move" | "len" | "start" } | null => {
     const { x, y } = geom();
@@ -270,6 +283,12 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       g.fillStyle = C.text;
       g.fillRect(a, 2, 2, RULER - 4); g.fillRect(bb - 2, 2, 2, RULER - 4);
     }
+    // Note Stretch markers over the selection's ends (pick 42).
+    const sp = selSpan();
+    if (sp && editable) {
+      g.fillStyle = C.accent;
+      for (const t of sp) { const mx = Math.round(x(t + shift)); g.beginPath(); g.moveTo(mx - 5, RULER - 9); g.lineTo(mx + 5, RULER - 9); g.lineTo(mx, RULER - 2); g.fill(); }
+    }
     // Repeats of the loop past its end: faint, not editable.
     const ink = dark(color) ? C.white : C.ink;
     if (loop) {
@@ -292,7 +311,8 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       const on = selIds.has(n.id);
       const outside = n.t + n.d <= o || n.t >= o + len;
       g.globalAlpha = (outside ? 0.45 : 0.55 + 0.45 * (n.v / 127)) * (n.c !== undefined ? 0.45 + 0.55 * n.c : 1);
-      g.fillStyle = on ? C.accent : color;
+      g.fillStyle = on ? C.accent : n.off ? C.sel : color; // deactivated (pick 40): grey
+      if (n.off) g.globalAlpha = 0.6;
       g.beginPath(); g.roundRect(nx0 + 0.5, ny + 1, Math.max(2, nx1 - nx0 - 1), ROW - 2, 1); g.fill();
       g.globalAlpha = 1;
       // Locked for agents (pick 15): a 1 px frame, so it reads as held.
@@ -420,7 +440,11 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
     // The lane's name switches Velocity and Chance (pick 27).
     if (px < KEYS && py >= gridBottom) { app.st.rollLane = app.st.rollLane === "vel" ? "chance" : "vel"; app.ui.bump(); redraw((k) => k + 1); return; }
     const drawing = app.st.rollDraw && editable;
-    if (py < RULER) {
+    if (py < RULER && editable && stretchAt(px) && py > RULER / 2) {
+      // Note Stretch (pick 42): drag a marker at either end of the selection to squeeze or stretch it.
+      const sp = selSpan()!, end = stretchAt(px)!;
+      grab.current = { kind: "stretch", end, a: sp[0], b: sp[1], x0: px, moved: false };
+    } else if (py < RULER) {
       const lp = editable ? loopPart(px) : null;
       grab.current = lp && loop ? { kind: lp, x0: px, l0: [...loop] as [number, number], moved: false } : { kind: "ruler", x0: px, moved: false };
     } else if (py >= gridBottom) {
@@ -441,6 +465,10 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
         grab.current = { kind: "paint", p, moved: true, made };
         paintAt(px, made, p);
         hearNote(p);
+      } else if (hit && editable && free(ev) && hit.part === "move") {
+        // Cmd-drag a note up or down: its velocity (pick 38, Live), the selected notes with it.
+        if (!selIds.has(hit.n.id)) select([hit.n.id]);
+        grab.current = { kind: "vel", id: hit.n.id, y0: py, v0: hit.n.v, moved: false, what: "v" };
       } else if (hit && editable) {
         if (ev.shiftKey) { const next = new Set(selIds); if (next.has(hit.n.id)) next.delete(hit.n.id); else next.add(hit.n.id); select(next); }
         else if (!selIds.has(hit.n.id)) select([hit.n.id]);
@@ -491,6 +519,18 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       return;
     }
     if (gb.kind === "paint") { paintAt(px, gb.made, gb.p); return; }
+    if (gb.kind === "stretch") {
+      gb.moved = true;
+      const anchor = gb.end === "e" ? gb.a : gb.b, from = gb.end === "e" ? gb.b : gb.a;
+      const to = snapT(from + shift + (px - gb.x0) * per, off) - shift;
+      const f = (to - anchor) / (from - anchor);
+      if (!(f > 0.01)) return;
+      const m = new Map<string, Note>();
+      for (const n of base) if (selIds.has(n.id)) m.set(n.id, { ...n, t: Math.max(0, Math.round(anchor + (n.t - anchor) * f)), d: Math.max(1, Math.round(n.d * f)) });
+      setDraft({ notes: m });
+      info.drag(`Stretch ${Math.round(f * 100)}%`);
+      return;
+    }
     if (gb.kind === "velpaint") {
       // Painted velocities (or chances): every note under the stroke takes the height under the pointer.
       const { x } = geom(), a = Math.min(gb.lastX, px) - 3, b = Math.max(gb.lastX, px) + 3;
@@ -572,6 +612,7 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       select(ids);
       return;
     }
+    if (gb.kind === "stretch") { if (m && editable) write("Stretch Notes", [...m.values()]); else setDraft({}); return; }
     if (gb.kind === "velpaint") { if (m && editable) write(gb.what === "c" ? "Draw Chance" : "Draw Velocity", [...m.values()]); else setDraft({}); return; }
     if (!m || !editable || !("id" in gb)) { setDraft({}); return; }
     if (gb.kind === "move" && gb.copy) {
@@ -600,6 +641,20 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
     if (ev.code === "KeyB" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); app.st.rollDraw = !app.st.rollDraw; app.ui.bump(); redraw((k) => k + 1); return; }
     if (!ids.length) return;
     const chosen = base.filter((n) => selIds.has(n.id));
+    if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyD") {
+      // Duplicate (pick 37): a copy right after the selection, selected.
+      ev.preventDefault();
+      const a = Math.min(...chosen.map((n) => n.t)), b = Math.max(...chosen.map((n) => n.t + n.d));
+      const span = Math.ceil((b - a) / step()) * step();
+      select(write("Duplicate Notes", chosen.map(({ id: _, ...n }) => ({ ...n, t: n.t + span }) as Note)));
+      return;
+    }
+    if (ev.key === "0") {
+      ev.preventDefault();
+      const on = chosen.every((n) => n.off);
+      write(on ? "Activate Notes" : "Deactivate Notes", chosen.map((n) => ({ ...n, off: !on })));
+      return;
+    }
     if (ev.key === "Delete" || ev.key === "Backspace") {
       ev.preventDefault();
       write(ids.length > 1 ? "Delete Notes" : "Delete Note", [], ids);
@@ -612,6 +667,11 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       if (chosen.some((n) => to(n.p) < 0 || to(n.p) > 127 || to(n.p) === n.p)) return;
       write("Transpose Notes", chosen.map((n) => ({ ...n, p: to(n.p) })));
       if (chosen.length === 1) hearNote(to(chosen[0].p), chosen[0].v);
+    } else if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && ev.shiftKey) {
+      // Length from the keyboard (pick 36): a grid step, Option a 1/16 of one.
+      ev.preventDefault();
+      const dd = (ev.key === "ArrowRight" ? 1 : -1) * (ev.altKey ? step() / 16 : step());
+      write("Change Note Length", chosen.map((n) => ({ ...n, d: Math.max(ev.altKey ? 1 : step() / 4, Math.round(n.d + dd)) })));
     } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
       ev.preventDefault();
       const dt = (ev.key === "ArrowRight" ? 1 : -1) * step();
@@ -636,6 +696,8 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       chosen.length && chosen.every((n) => n.lk)
         ? { id: "notes-unlock", label: chosen.length > 1 ? "Unlock Notes for Agents" : "Unlock Note for Agents", run: () => undo.step("Unlock Notes", () => { model.lockNotes(clip.id, ids, false); model.doc.commit(); }) }
         : { id: "notes-lock", label: chosen.length > 1 ? "Lock Notes for Agents" : "Lock Note for Agents", disabled: !chosen.length, run: () => undo.step("Lock Notes", () => { model.lockNotes(clip.id, ids, true); model.doc.commit(); }) },
+      { id: "notes-off", label: chosen.length && chosen.every((n) => n.off) ? "Activate Notes" : "Deactivate Notes", keys: "0", disabled: !chosen.length,
+        run: () => { const on = chosen.every((n) => n.off); write(on ? "Activate Notes" : "Deactivate Notes", chosen.map((n) => ({ ...n, off: !on }))); } },
       { id: "notes-delete", label: chosen.length > 1 ? "Delete Notes" : "Delete Note", disabled: !chosen.length, run: () => { write(chosen.length > 1 ? "Delete Notes" : "Delete Note", [], ids); select([]); } },
     ]);
   }
