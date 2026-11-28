@@ -175,7 +175,10 @@ void AudioHelper::refresh() {
         const kern_return_t kr =
             thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
                               reinterpret_cast<thread_policy_t>(&p), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
-        retryPolicy_ = kr != KERN_SUCCESS;
+        // Asked again next round, but only a few times: a kernel that keeps refusing is not asked every round.
+        if (period != triedPeriod_) policyFailures_ = 0;
+        triedPeriod_ = period;
+        retryPolicy_ = kr != KERN_SUCCESS && ++policyFailures_ < 5;
         if (!retryPolicy_) period_ = period;
     }
 #endif

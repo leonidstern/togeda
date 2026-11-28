@@ -128,7 +128,10 @@ public:
         host_.url = "";
         host_.version = DAW_BRIDGE_VERSION;
         host_.get_extension = hostExtension;
-        host_.request_restart = [](const clap_host_t* h) { self(h)->onMain([](ClapPlugin* p) { p->restarted(); }); };
+        // (not while a restart is under way: a plug-in that asks again from activate() would restart for ever)
+        host_.request_restart = [](const clap_host_t* h) {
+            if (!self(h)->restarting_) self(h)->onMain([](ClapPlugin* p) { p->restarted(); });
+        };
         host_.request_process = [](const clap_host_t*) {};
         host_.request_callback = [](const clap_host_t* h) {
             self(h)->onMain([](ClapPlugin* p) { p->plugin_->on_main_thread(p->plugin_); });
@@ -552,6 +555,7 @@ private:
         if (!plugin_ || !active_) return;
         {
             std::lock_guard<std::mutex> audio(audioMutex_);
+            restarting_ = true;
             if (processing_) {
                 AudioScope scope;
                 plugin_->stop_processing(plugin_);
@@ -560,6 +564,7 @@ private:
             plugin_->deactivate(plugin_);
             active_ = plugin_->activate(plugin_, rate_, 1, uint32_t(maxFrames_));
             resetPending_ = false;
+            restarting_ = false;
         }
         if (onLatencyChanged) onLatencyChanged();
     }
@@ -626,7 +631,12 @@ private:
                 if (!tAudioThread) self(h)->onMain([](ClapPlugin* p) { p->flushIdle(); });
             }};
         static const clap_host_latency_t latency = {
-            [](const clap_host_t* h) { self(h)->onMain([](ClapPlugin* p) { p->restarted(); }); }};
+            // Only its latency to read again: a plug-in that needs to be activated again asks for a restart.
+            [](const clap_host_t* h) {
+                self(h)->onMain([](ClapPlugin* p) {
+                    if (p->onLatencyChanged) p->onLatencyChanged();
+                });
+            }};
         static const clap_host_state_t state = {[](const clap_host_t* h) {
             // Saved settings changed: the bridge tells the page to save them soon.
             if (auto* p = self(h); p->onParamChanged) p->onParamChanged(-1);
@@ -672,7 +682,7 @@ private:
     int maxFrames_ = 0;
     // One audio-thread call at a time (process, a restart, an idle flush); the audio thread never waits for it.
     std::mutex audioMutex_;
-    std::atomic<bool> resetPending_{false};
+    std::atomic<bool> resetPending_{false}, restarting_{false};
     std::atomic<double> lastProcessMs_{0};
     std::vector<float> in_[2], out_[2], silence_;
     std::vector<std::vector<float>> discard_;  // the other outputs' channels, written by the plug-in and never read
