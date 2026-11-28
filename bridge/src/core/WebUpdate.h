@@ -15,6 +15,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -60,6 +61,7 @@ private:
     fs::path serving_, ready_;
     bool check_ = false, quit_ = false;
     std::thread thread_;
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);  // read by queued notifications
 };
 
 // SHA-256 of `data` in lowercase hex.
