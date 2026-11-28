@@ -175,9 +175,10 @@ export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, 
     at = top.at;
   }
   const out = await run(d, input, s, [0, 0.9], at + input[0].length >= await fileFrames(d, ob));
+  const kept = await keep(d, s.state); // before the render is saved: a refusal leaves no file behind
   const saved = await save(d, out, `${c.name} ${s.plugin.name}`, c, pv ?? null, at);
   d.progress?.(1);
-  const step: ProcStep = { b: saved.b, at, n: out[0].length, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
+  const step: ProcStep = { b: saved.b, at, n: out[0].length, p: s.plugin, ...kept, v: s.params, by, t: Date.now() };
   const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step];
   apply(d, "Render with Plug-in", clips, pv, { ob, ch, on: steps.length, steps }, [saved]);
 }
@@ -247,9 +248,10 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
   const saved: Saved[] = [];
   for (const [i, j] of jobs.entries()) {
     input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)], at + input[0].length >= end);
+    const kept = await keep(d, j.s.state); // before the render is saved: a refusal leaves no file behind
     const x = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`, clips[0], pv, at);
     saved.push(x);
-    steps.push({ b: x.b, at, n: input[0].length, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
+    steps.push({ b: x.b, at, n: input[0].length, p: j.s.plugin, ...kept, v: j.s.params, by: j.by, t: j.t });
   }
   d.progress?.(1);
   // The same version keeps playing: one step fewer above a removed one.
