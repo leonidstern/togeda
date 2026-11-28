@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { Model, PPQ, type Track } from "../../src/arrange/model";
@@ -506,7 +507,9 @@ async function openHost(dbg: (w: string) => void = () => {}) {
   const data = join(homedir(), ".togeda", "plugin-host");
   mkdirSync(data, { recursive: true });
   for (const f of ["vst3-cache.json", "clap-cache.json"]) { const src = join(appData(), f); if (existsSync(src)) copyFileSync(src, join(data, f)); }
-  const port = 47890 + Math.floor(Math.random() * 90), code = "735193", origin = "http://togeda-agent";
+  // A port nobody has (the system picks it), so two hosts one after the other never meet on one.
+  const port = await new Promise<number>((ok, no) => { const sv = createServer(); sv.on("error", no); sv.listen(0, "127.0.0.1", () => { const p = (sv.address() as { port: number }).port; sv.close(() => ok(p)); }); });
+  const code = "735193", origin = "http://togeda-agent";
   const host = spawn(bin, [], { env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(port), DAW_BRIDGE_CODE: code, DAW_BRIDGE_ORIGINS: origin,
     DAW_BRIDGE_FORMATS: process.env.TOGEDA_PLUGIN_FORMATS ?? (process.platform === "darwin" ? "au,vst3,clap,test" : "vst3,clap,test") }, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
@@ -523,7 +526,15 @@ async function openHost(dbg: (w: string) => void = () => {}) {
     const paired = await ws.msg("paired", 15000);
     if (paired.code) throw new Error(`the plug-in host didn't pair: ${paired.code}`);
     dbg("paired");
-    return { ws, close: () => { try { ws.close(); } catch { /* gone */ } host.kill(); } };
+    // Closing waits for the host to end (its port and plug-in helpers free for the next one).
+    const close = () => new Promise<void>((done) => {
+      try { ws.close(); } catch { /* gone */ }
+      if (host.exitCode !== null) return done();
+      host.once("exit", () => done());
+      host.kill();
+      setTimeout(done, 3000);
+    });
+    return { ws, close };
   } catch (e) {
     host.kill();
     throw e;
@@ -558,7 +569,7 @@ async function learnParams(o: Open, t: Track, keys?: string[]): Promise<number> 
     }
     ws.send({ t: "unchain", track: id });
   } finally {
-    close();
+    await close();
   }
   return n;
 }
@@ -629,7 +640,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
     }
     rmSync(join(dir, "input.f32"), { force: true });
   } finally {
-    close();
+    await close();
   }
   return { dir, at, host: Date.now() - t0 };
 }
