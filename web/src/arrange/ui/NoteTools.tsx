@@ -1,0 +1,134 @@
+// The piano roll's third column (Leo 2026-11-28, "do recs and quantize" on the
+// Live ideas): the project's Scale (26), Fold (31), Draw mode (32) and the note
+// tools (28 + Quantize) on the selected notes, or on all of the clip's notes
+// when none are selected. Each tool is one Undo step. Agents run the same
+// tools (midiOps.ts transformNotes, `togeda transform`).
+
+import { useState } from "react";
+import { ToggleButton } from "react-aria-components";
+import { cx, Push, Seg, segItemSm, segOn, Select } from "../../ui/kit";
+import { useSignal } from "../../ui/store";
+import { PPQ, type Clip } from "../model";
+import { ROOTS, SCALES, TOOLS, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
+import { useApp } from "./ctx";
+
+const GRIDS = [
+  { id: String(PPQ), label: "1/4" }, { id: String(PPQ / 2), label: "1/8" }, { id: String(PPQ / 4), label: "1/16" }, { id: String(PPQ / 8), label: "1/32" },
+  { id: String(Math.round(PPQ / 3)), label: "1/8T" }, { id: String(Math.round(PPQ / 6)), label: "1/16T" },
+];
+const SHORT = [{ id: String(PPQ / 16), label: "1/64" }, { id: String(PPQ / 8), label: "1/32" }, { id: String(PPQ / 4), label: "1/16" }];
+const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
+const rowLabel = "text-text2 whitespace-nowrap";
+const pct = "w-[52px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40";
+
+/** A whole number field, typed (Enter or leaving it sets it). */
+function Num({ id, label, value, min, max, onSet }: { id: string; label: string; value: number; min: number; max: number; onSet: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const done = () => { if (text !== null) { const v = Number(text); if (Number.isFinite(v)) onSet(Math.max(min, Math.min(max, Math.round(v)))); setText(null); } };
+  return <input id={id} aria-label={label} className={pct} inputMode="decimal" value={text ?? String(value)}
+    onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") { done(); (e.target as HTMLInputElement).blur(); } }} />;
+}
+
+export function NoteTools({ c }: { c: Clip }) {
+  const app = useApp();
+  const { model, canEdit, undo, st, ui, toast } = app;
+  useSignal(ui);
+  const edit = canEdit();
+  const scale = model.scale();
+  const [tool, setTool] = useState<Tool>("quantize");
+  const [sets, setSets] = useState<Record<string, ToolSettings>>({});
+  const set = { ...toolDefaults(tool), ...sets[tool] };
+  const put = (k: keyof ToolSettings, v: unknown) => setSets({ ...sets, [tool]: { ...set, [k]: v } });
+  const picked = st.noteSel.clip === c.id ? (c.notes ?? []).filter((n) => st.noteSel.ids.includes(n.id)) : [];
+  const target = picked.length ? picked : c.notes ?? [];
+  const bump = () => { ui.bump(); app.act.invalidate(); };
+  const apply = () => {
+    if (!edit || !target.length) return;
+    const origin = model.midiSourceTick(c, model.tempoMap().tickOfBar(Math.floor(model.tempoMap().barAt(c.span.s) + 1e-9)));
+    const ch = transform(tool, target, set, scale, origin);
+    const label = TOOLS.find((x) => x.id === tool)!.label;
+    let ids: string[] = [];
+    undo.step(label, () => { ids = model.editNotes(c.id, { put: ch.put, remove: ch.remove }) ?? []; });
+    // Notes a tool made (Arpeggiate, Ornament) stay selected with the rest.
+    if (picked.length) st.noteSel = { clip: c.id, ids: [...new Set([...picked.map((n) => n.id).filter((id) => !ch.remove.includes(id)), ...ids])] };
+    toast(`${label}: ${target.length} note${target.length === 1 ? "" : "s"}${picked.length ? "" : " (the whole clip)"}.`);
+    bump();
+  };
+  const fold = st.rollFold;
+  return (
+    <div className="w-[232px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+      <div className={grid}>
+        {/* 26: the project's scale, for every MIDI clip; agents are told it too. */}
+        <span className={rowLabel}>Scale</span>
+        <span className="flex items-center gap-1">
+          <Select id="scale-root" label="Scale root" small isDisabled={!edit} className="w-fit" value={scale ? String(scale.root) : "none"}
+            options={[{ id: "none", label: "None" }, ...ROOTS.map((r, i) => ({ id: String(i), label: r }))]}
+            onChange={(v) => undo.step("Scale", () => model.setScale(v === "none" ? null : { root: Number(v), mode: scale?.mode ?? "major" }))} />
+          {scale && <Select id="scale-mode" label="Scale" small isDisabled={!edit} className="w-fit" value={scale.mode}
+            options={Object.entries(SCALES).map(([id, x]) => ({ id, label: x.label }))}
+            onChange={(v) => undo.step("Scale", () => model.setScale({ root: scale.root, mode: v }))} />}
+        </span>
+        {/* 31: Fold to the rows with notes, or the scale's. */}
+        <span className={rowLabel}>Fold</span>
+        <Seg role="radiogroup" aria-label="Fold the piano roll" className="w-fit">
+          {(["off", "notes", "scale"] as const).map((f) => (
+            <button key={f} type="button" role="radio" aria-checked={fold === f} data-fold={f} disabled={f === "scale" && !scale}
+              className={cx(segItemSm, fold === f && segOn)} onClick={() => { st.rollFold = f; bump(); }}>{f === "off" ? "Off" : f === "notes" ? "Notes" : "Scale"}</button>
+          ))}
+        </Seg>
+      </div>
+      {/* 32: Draw mode, B in the piano roll. */}
+      <ToggleButton id="roll-draw" isSelected={st.rollDraw} onChange={(on) => { st.rollDraw = on; bump(); }}
+        className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium", st.rollDraw ? "bg-accent text-white" : "bg-ctl text-text")}>
+        Draw (B)
+      </ToggleButton>
+      <div className="h-px my-1 bg-seg" />
+      {/* 28 + Quantize: one tool at a time, on the selected notes or the whole clip. */}
+      <div className={grid}>
+        <span className={rowLabel}>Tool</span>
+        <Select id="note-tool" label="Note tool" small className="w-fit" value={tool} options={TOOLS} onChange={(v) => setTool(v as Tool)} />
+        {(tool === "quantize" || tool === "arpeggiate") && <>
+          <span className={rowLabel}>{tool === "quantize" ? "Grid" : "Rate"}</span>
+          <Select id="tool-grid" label="Grid" small className="w-fit" value={String(set.grid)} options={GRIDS} onChange={(v) => put("grid", Number(v))} />
+        </>}
+        {tool === "quantize" && <>
+          <span className={rowLabel}>Strength</span>
+          <span className="flex items-center gap-1"><Num id="tool-strength" label="Strength, percent" value={Math.round(set.strength! * 100)} min={0} max={100} onSet={(v) => put("strength", v / 100)} /> %</span>
+          <span className={rowLabel}>Swing</span>
+          <span className="flex items-center gap-1"><Num id="tool-swing" label="Swing, percent" value={Math.round(set.swing! * 100)} min={0} max={100} onSet={(v) => put("swing", v / 100)} /> %</span>
+        </>}
+        {tool === "strum" && <>
+          <span className={rowLabel}>Spread</span>
+          <Select id="tool-amount" label="Time between a chord's notes" small className="w-fit" value={String(Math.abs(set.amount!))} options={SHORT} onChange={(v) => put("amount", Math.sign(set.amount! || 1) * Number(v))} />
+          <span className={rowLabel}>Way</span>
+          <Seg role="radiogroup" aria-label="Strum direction" className="w-fit">
+            {[1, -1].map((d) => <button key={d} type="button" role="radio" aria-checked={Math.sign(set.amount!) === d} className={cx(segItemSm, Math.sign(set.amount!) === d && segOn)}
+              onClick={() => put("amount", d * Math.abs(set.amount!))}>{d > 0 ? "Up" : "Down"}</button>)}
+          </Seg>
+        </>}
+        {tool === "arpeggiate" && <>
+          <span className={rowLabel}>Order</span>
+          <Select id="tool-style" label="Arpeggio order" small className="w-fit" value={set.style!} onChange={(v) => put("style", v)}
+            options={[{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "updown", label: "Up and Down" }, { id: "random", label: "Random" }]} />
+        </>}
+        {tool === "ornament" && <>
+          <span className={rowLabel}>Kind</span>
+          <Select id="tool-kind" label="Ornament" small className="w-fit" value={set.kind!} onChange={(v) => put("kind", v)}
+            options={[{ id: "flam", label: "Flam" }, { id: "grace", label: "Grace Note" }]} />
+          <span className={rowLabel}>Before</span>
+          <Select id="tool-before" label="How far before" small className="w-fit" value={String(set.amount)} options={SHORT} onChange={(v) => put("amount", Number(v))} />
+        </>}
+        {tool === "velocity" && <>
+          <span className={rowLabel}>From</span>
+          <Num id="tool-from" label="Velocity at the first note" value={set.from!} min={1} max={127} onSet={(v) => put("from", v)} />
+          <span className={rowLabel}>To</span>
+          <Num id="tool-to" label="Velocity at the last note" value={set.to!} min={1} max={127} onSet={(v) => put("to", v)} />
+        </>}
+      </div>
+      <Push small primary data-tool-apply isDisabled={!edit || !target.length} onPress={apply} className="w-fit">
+        {picked.length ? `Apply to ${picked.length} Note${picked.length === 1 ? "" : "s"}` : "Apply to All Notes"}
+      </Push>
+      {tool === "connect" && <span className="text-text2 text-xs leading-[1.35]">Each note lasts until the next one starts.</span>}
+    </div>
+  );
+}

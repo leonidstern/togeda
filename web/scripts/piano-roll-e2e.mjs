@@ -271,6 +271,65 @@ if (seen) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "locked.png") });
 }
 
+// 15. Live ideas: Scale, Fold, Draw mode, Chance lane, the note tools.
+{
+  // A fresh clip on bar 6, out of the way of what came before.
+  const nc = await page.evaluate(({ track, bar }) => { const id = __arrange.model.addMidiClip({ track, tick: 5 * bar, ticks: bar }); __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.act.invalidate(); return id; }, { track, bar });
+  await sleep(400);
+  const nnotes = () => page.evaluate((id) => __arrange.model.clipById(id).notes, nc);
+  // Scale: A minor from the two pop-ups.
+  await page.click("#scale-root");
+  await page.getByRole("option", { name: "A", exact: true }).click();
+  await page.click("#scale-mode");
+  await page.getByRole("option", { name: "Minor", exact: true }).click();
+  await sleep(200);
+  ok("the Scale pop-ups set the project's scale", JSON.stringify(await page.evaluate(() => __arrange.model.scale())) === JSON.stringify({ root: 9, mode: "minor" }));
+  await page.click('[data-fold="scale"]');
+  await sleep(200);
+  ok("Fold › Scale shows only the scale's rows", Number(await page.locator("#piano-roll").getAttribute("data-rows")) === 75, await page.locator("#piano-roll").getAttribute("data-rows"));
+  await page.click('[data-fold="off"]');
+  // Draw mode: B in the roll, then a drag across four 16ths draws four notes on one row.
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("b");
+  ok("B turns on Draw mode in the roll (not Split)", (await page.locator("#piano-roll").getAttribute("data-draw")) === "1");
+  const fpt = await page.evaluate(() => __arrange.model.midiFramesPerTick());
+  const rr = await (async () => {
+    const el = page.locator("#piano-roll"), b = await el.boundingBox();
+    const [v0, v1] = (await el.getAttribute("data-view")).split(":").map(Number), top = Number(await el.getAttribute("data-top"));
+    const sp = await page.evaluate((id) => __arrange.model.clipById(id).span, nc), sh = sp.s - sp.o / fpt;
+    return { b, top, x: (t) => b.x + 44 + ((t + sh - v0) / (v1 - v0)) * (b.width - 44), y: (row) => b.y + 24 + row * 10 + 5, vel: () => b.y + b.height - 26 };
+  })();
+  const o0 = await page.evaluate((id) => __arrange.model.clipById(id).span.o / __arrange.model.midiFramesPerTick(), nc);
+  await page.mouse.move(rr.x(o0 + 20), rr.y(3));
+  await page.mouse.down();
+  await page.mouse.move(rr.x(o0 + PPQ - 20), rr.y(3), { steps: 8 });
+  await page.mouse.up();
+  await sleep(300);
+  let dn = await nnotes();
+  ok("a drag in Draw mode draws a note per 16th on one row", dn.length === 4 && new Set(dn.map((n) => n.p)).size === 1 && dn.every((n) => n.d === PPQ / 4), JSON.stringify(dn.map((n) => [n.p, n.t - o0])));
+  await page.keyboard.press("b");
+  // Chance lane: click its name, then drag the first stem down.
+  await page.mouse.click(rr.b.x + 10, rr.vel());
+  await sleep(100);
+  const first = dn.sort((a, b) => a.t - b.t)[0];
+  await page.mouse.move(rr.x(first.t) + 1, rr.vel() - 10);
+  await page.mouse.down();
+  await page.mouse.move(rr.x(first.t) + 1, rr.vel() + 8, { steps: 4 });
+  await page.mouse.up();
+  await sleep(200);
+  dn = await nnotes();
+  ok("the Chance lane sets a note's chance", (dn.find((n) => n.id === first.id)?.c ?? 1) < 1, JSON.stringify(dn.find((n) => n.id === first.id)));
+  await page.mouse.click(rr.b.x + 10, rr.vel());
+  // Quantize: an off-grid note, selected, then Apply.
+  await page.evaluate(({ id, o0 }) => { const m = __arrange.model; const [nid] = m.editNotes(id, { put: [{ p: 60, t: o0 + 1000, d: 200, v: 90 }] }); __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, o0 });
+  await sleep(300);
+  await page.click("[data-tool-apply]");
+  await sleep(300);
+  const qn = (await nnotes()).find((n) => n.p === 60);
+  ok("Quantize on the selected note puts it on the 16th grid", qn && (qn.t - o0) % (PPQ / 4) === 0 && qn.t - o0 === 960, JSON.stringify(qn));
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "live-ideas.png") });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

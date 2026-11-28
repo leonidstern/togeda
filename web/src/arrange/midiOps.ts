@@ -11,9 +11,11 @@
 // 1-127, 100 when left out.
 
 import { PPQ, type Model, type Note } from "./model";
+import { parseScale, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
 
-export type NoteIn = { pitch: string | number; at: number; length: number; velocity?: number };
-export type NoteOut = { id: string; pitch: string; note: number; at: number; length: number; velocity: number; locked?: true };
+/** chance: 0-1 that it plays (1); range: how much softer it may play, at random (0). */
+export type NoteIn = { pitch: string | number; at: number; length: number; velocity?: number; chance?: number; range?: number };
+export type NoteOut = { id: string; pitch: string; note: number; at: number; length: number; velocity: number; locked?: true; chance?: number; range?: number };
 
 const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SHOWN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -37,7 +39,7 @@ export function readNotes(model: Model, clipId: string): NoteOut[] {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
   const o = c.span.o / model.midiFramesPerTick();
-  return c.notes.map((n) => ({ id: n.id, pitch: pitchName(n.p), note: n.p, at: round((n.t - o) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}) }));
+  return c.notes.map((n) => ({ id: n.id, pitch: pitchName(n.p), note: n.p, at: round((n.t - o) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}), ...(n.c !== undefined ? { chance: n.c } : {}), ...(n.r ? { range: n.r } : {}) }));
 }
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -49,7 +51,10 @@ function toNote(model: Model, clipId: string, n: NoteIn, i: number): Omit<Note, 
   const v = n.velocity ?? 100;
   if (!Number.isFinite(v) || v < 1 || v > 127) throw new Error(`note ${i + 1}: velocity ${v} (1-127)`);
   const c = model.clipById(clipId)!, o = c.span.o / model.midiFramesPerTick();
-  return { p, t: Math.round(o + n.at * BEAT), d: Math.max(1, Math.round(n.length * BEAT)), v: Math.round(v) };
+  if (n.chance !== undefined && !(n.chance >= 0 && n.chance <= 1)) throw new Error(`note ${i + 1}: chance ${n.chance} (0-1)`);
+  if (n.range !== undefined && !(n.range >= 0 && n.range <= 126)) throw new Error(`note ${i + 1}: range ${n.range} (0-126)`);
+  return { p, t: Math.round(o + n.at * BEAT), d: Math.max(1, Math.round(n.length * BEAT)), v: Math.round(v),
+    ...(n.chance !== undefined && n.chance < 1 ? { c: n.chance } : {}), ...(n.range ? { r: Math.round(n.range) } : {}) };
 }
 
 /** Names the next commit, so the history says who wrote it ("Claude: Add Notes on Bass"). */
@@ -96,4 +101,40 @@ export function setNotes(model: Model, clipId: string, edit: { add?: NoteIn[]; r
   if (!ids) throw new Error(c.nl ? `${c.name} on ${t?.name ?? "its track"} is locked for agents: its notes stay as they are` : `${t?.name ?? "the track"} is protected`);
   if (model.lockedOut) lockedNote(model.lockedOut);
   return ids;
+}
+
+// ---------- Scale and note tools (picks 26, 28, Quantize) ----------
+
+/** "1/16", "1/8t", "1/4" → ticks; a number is beats. */
+export function gridOf(v: string | number): number {
+  if (typeof v === "number") return Math.max(1, Math.round(v * BEAT));
+  const m = /^\s*1\/(\d+)(t?)\s*$/.exec(v);
+  if (m) return Math.round(((BEAT * 4) / Number(m[1])) * (m[2] ? 2 / 3 : 1));
+  const n = Number(v);
+  if (Number.isFinite(n) && n > 0) return Math.max(1, Math.round(n * BEAT));
+  throw new Error(`"${v}" isn't a grid (1/16, 1/8t, or beats)`);
+}
+
+/** The project's scale, or none: "A minor", "F# dorian", "none". */
+export function setProjectScale(model: Model, scale: string, opts: { by?: string } = {}): string {
+  if (/^(none|off|chromatic)$/i.test(scale.trim())) { named(model, opts.by ?? "Agent", "Scale: none"); model.setScale(null); return "no scale"; }
+  const s = parseScale(scale);
+  if (!s) throw new Error(`"${scale}" isn't a scale: a root and a name, like "A minor" (${Object.values(SCALES).map((x) => x.label).join(", ")})`);
+  named(model, opts.by ?? "Agent", `Scale: ${scaleName(s)}`);
+  model.setScale(s);
+  return scaleName(s);
+}
+
+/** Runs a note tool (midiTools.ts) on a MIDI clip's notes (these ids, or all), as one commit. Returns how many notes it wrote. */
+export function transformNotes(model: Model, clipId: string, tool: Tool, settings: ToolSettings, ids: string[] | null = null, opts: { by?: string } = {}): number {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  if (!TOOLS.some((t) => t.id === tool)) throw new Error(`no tool "${tool}": ${TOOLS.map((t) => t.id).join(", ")}`);
+  const picked = ids ? c.notes.filter((n) => ids.includes(n.id)) : c.notes;
+  const origin = model.midiSourceTick(c, model.tempoMap().tickOfBar(Math.floor(model.tempoMap().barAt(c.span.s) + 1e-9)));
+  const ch = transform(tool, picked, settings, model.scale(), origin);
+  named(model, opts.by ?? "Agent", `${TOOLS.find((t) => t.id === tool)!.label} on ${model.track(c.span.t)?.name ?? "a track"}`);
+  const done = model.editNotes(clipId, { put: ch.put, remove: ch.remove }, true, "agent");
+  if (!done) throw new Error(c.nl ? `${c.name} is locked for agents` : "the track is protected");
+  return done.length;
 }

@@ -171,6 +171,13 @@ Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an
 edit leaves them as they are (said on stderr), a clip with Lock for Agents
 refuses `notes` and `takes`, and `delete` keeps clips and tracks with locked
 notes.
+`togeda scale <project> "A minor"` sets the project's scale (`none` clears
+it; `info` and `json` show it). `togeda transform <project> '#<clip>' <tool>`
+runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
+--swing 0.3 --ends`), strum (`--amount` beats, below 0 down), arpeggiate
+(`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
+--amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
+Notes take `chance` (0-1) and `range` (0-126) too.
 The window shows an agent's edits in the agent bar with Revert, tints the
 bars it changed, and holds a pickup while the person drags or types.
 

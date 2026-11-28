@@ -312,9 +312,16 @@ export type Clip = {
 };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
 /** `lk`: locked for agents (Leo 2026-11-28, pick 15): an agent can't change, move or delete it; you still can. */
-export type Note = { id: string; p: number; t: number; d: number; v: number; lk?: boolean };
-/** A note as stored: [pitch, tick, length, velocity], with a 1 after them when it's locked for agents. */
-export const noteValue = (n: Omit<Note, "id">) => (n.lk ? [n.p, n.t, n.d, n.v, 1] : [n.p, n.t, n.d, n.v]);
+/**
+ * `c`: chance it plays, 0-1 (Live's note chance, pick 27; left out: always);
+ * `r`: velocity range, it plays up to this much softer, at random (left out: none).
+ */
+export type Note = { id: string; p: number; t: number; d: number; v: number; lk?: boolean; c?: number; r?: number };
+/** A note as stored: [pitch, tick, length, velocity], then 1 when it's locked for agents, then its chance and velocity range when set. */
+export const noteValue = (n: Omit<Note, "id">) => {
+  const c = n.c !== undefined && n.c < 1 ? n.c : null, r = n.r ? n.r : null;
+  return c !== null || r !== null ? [n.p, n.t, n.d, n.v, n.lk ? 1 : 0, c ?? 1, r ?? 0] : n.lk ? [n.p, n.t, n.d, n.v, 1] : [n.p, n.t, n.d, n.v];
+};
 /**
  * A/B/C versions of some bars (Leo 2026-11-28, piano roll stage 3): an agent
  * answers a comment with takes of a MIDI clip's source ticks [s, e); each
@@ -342,7 +349,10 @@ export function readNote(id: string, v: unknown): Note | null {
   if (!Array.isArray(v) || v.length < 4) return null;
   const [p, t, d, vel] = v as number[];
   if (![p, t, d, vel].every(Number.isFinite) || p < 0 || p > 127 || t < 0 || d <= 0) return null;
-  return { id, p: Math.round(p), t, d, v: Math.max(1, Math.min(127, Math.round(vel))), ...((v as unknown[])[4] === 1 ? { lk: true } : {}) };
+  const [, , , , lk, ch, rg] = v as unknown[];
+  return { id, p: Math.round(p), t, d, v: Math.max(1, Math.min(127, Math.round(vel))), ...(lk === 1 ? { lk: true } : {}),
+    ...(typeof ch === "number" && ch >= 0 && ch < 1 ? { c: Math.round(ch * 100) / 100 } : {}),
+    ...(typeof rg === "number" && rg > 0 ? { r: Math.min(126, Math.round(rg)) } : {}) };
 }
 /** The notes a clip plays in source ticks [a, b): its own, or its loop's repeated across. Each keeps its id (repeats share it). */
 export function notesIn(c: Pick<Clip, "notes" | "ml">, a: number, b: number): Note[] {
@@ -677,6 +687,15 @@ export class Model {
   bpm(): number { return this.held("bpm", () => peer.or(peer.bpm, this.meta.get("bpm"), 120)); }
   rate(): number { return this.held("rate", () => peer.or(peer.rate, this.meta.get("rate"), 48000)); }
   /** The signature of the first bar (sigAt for anywhere else). */
+  /** The project's key and scale (pick 26; null: none): the piano roll's rows, transposing in key, and what agents are told. */
+  scale(): { root: number; mode: string } | null {
+    const v = this.meta.get("scale") as { root?: unknown; mode?: unknown } | undefined;
+    return v && typeof v.root === "number" && v.root >= 0 && v.root < 12 && typeof v.mode === "string" ? { root: v.root, mode: v.mode } : null;
+  }
+  setScale(s: { root: number; mode: string } | null) {
+    if (s) this.meta.set("scale", { root: s.root, mode: s.mode }); else if (this.meta.get("scale") !== undefined) this.meta.delete("scale");
+    this.doc.commit();
+  }
   sig(): [number, number] { return this.held("sig", () => peer.or(peer.sig, this.meta.get("sig"), [4, 4])); }
   /** Ticks in the first bar (ticksPerBarAt for anywhere else). */
   ticksPerBar(): number { const [n, d] = this.sig(); return (PPQ * 4 * n) / d; }
@@ -2610,8 +2629,9 @@ export class Model {
       const note = readNote(id, [n.p, Math.max(0, n.t), n.d, n.v]);
       if (!note) continue;
       if (m.get(`n:${id}`) === undefined && ++count > NOTES_PER_CLIP_MAX) break;
-      // A lock stays with its note through your edits; `lk` given sets it.
-      m.set(`n:${id}`, noteValue({ ...note, lk: n.lk ?? had.get(id)?.lk }));
+      // A lock, chance and velocity range stay with a note through edits that don't give them.
+      const was = had.get(id);
+      m.set(`n:${id}`, noteValue({ ...note, lk: n.lk ?? was?.lk, c: "c" in n ? n.c : was?.c, r: "r" in n ? n.r : was?.r }));
       ids.push(id);
     }
     if (commit) this.doc.commit();

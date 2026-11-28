@@ -740,6 +740,29 @@ In the piano roll:
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
   **Shift+scroll** to move along the clip.
 
+**Play in key, shape fast.** The third column of a MIDI clip's settings has
+the tools:
+
+- **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
+  outside it are darker, **↑ ↓** move notes a step in key, and agents are told
+  the scale.
+- **Fold**: **Notes** shows only the rows that have notes; **Scale** only the
+  scale's rows.
+- **Draw (B)**: drag across the grid to draw a note in every grid step, click
+  a note to delete it, and drag across the velocity lane to paint velocities.
+  **B** in the piano roll turns it on and off.
+- **Tool**: **Quantize** (grid, strength, swing), **Strum** (spread a
+  chord up or down), **Arpeggiate** (a chord's notes one after another),
+  **Ornament** (a flam or a grace note before each note), **Connect** (each
+  note lasts until the next) and **Velocity Shaper** (a ramp from one
+  velocity to another). **Apply** works on the selected notes, or on every
+  note in the clip when none are selected. Each is one Undo step.
+
+**Chance and velocity range.** Click **Vel** under the keys to switch the lane
+to **Chance**, then drag a note's stem down so it plays only some of the
+time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
+plays up to that much softer, at random. Each play rolls again.
+
 **Loop** in the clip's settings repeats part of the clip to its end, like a
 clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and

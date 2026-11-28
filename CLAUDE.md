@@ -249,6 +249,13 @@ follow, add one line here in the same PR.
   or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
   (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
   through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
+  Live ideas (Leo 2026-11-28, "do recs and quantize"): project scale (meta
+  `scale` {root, mode}), note chance `c` and velocity range `r` (note values
+  6 and 7, rolled per play by `Engine.noteSeed`), note tools in
+  `arrange/midiTools.ts` (Quantize, Strum, Arpeggiate, Ornament, Connect,
+  Velocity Shaper; ui/NoteTools.tsx, `togeda transform`), Fold
+  (off/notes/scale) and Draw mode (B in the roll, keysTaken keeps it from
+  Split).
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made

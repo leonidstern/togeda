@@ -21,7 +21,8 @@ import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { midiClip, midiTrack, readNotes, setNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { gridOf, midiClip, midiTrack, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { parseScale, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 
 const RATE = 48000;
@@ -892,7 +893,7 @@ function data(o: Open) {
       .map((l) => [autoName(t, l.target), l.pts.map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 1000) / 1000}`)])),
   });
   return {
-    project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(),
+    project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(), scale: m.scale() ? scaleName(m.scale()!) : null,
     end: bar(o, m.songEndTick()), sections: m.markers().map((k) => ({ at: bar(o, k.tick), name: k.name })),
     tracks: m.tracks().map(trk), returns: m.returns().map(trk), main: { volumeDb: m.masterTrack()?.volumeDb ?? 0 },
     files: m.files().filter((f) => !f.deleted).map((f) => ({ hash: f.hash, name: f.name, seconds: +(f.frames / RATE).toFixed(3) })),
@@ -901,7 +902,8 @@ function data(o: Open) {
 
 function info(o: Open): string {
   const d = data(o);
-  const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}  ends ${d.end}  ${o.file}`];
+  const sc = o.model.scale();
+  const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}${sc ? `  ${scaleName(sc)}` : ""}  ends ${d.end}  ${o.file}`];
   if (d.sections.length) lines.push(`sections: ${d.sections.map((s) => `${s.at} ${s.name}`).join(" · ")}`);
   d.tracks.forEach((t, i) => {
     lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
@@ -971,6 +973,25 @@ export const OPS: Record<string, Op> = {
       if (!a.flags.add && !a.flags.file && !a.flags.remove && !a.flags.clear) { (o as { readOnly?: boolean }).readOnly = true; return readNotes(o.model, c.id); }
       const ids = setNotes(o.model, c.id, { add: notesArg(a, "add"), remove: a.flags.remove ? String(a.flags.remove).split(",") : [], clear: !!a.flags.clear }, { by: by(a) });
       return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
+    },
+  },
+  scale: {
+    usage: "scale <project> <\"A minor\" | none>", write: true, help: "the project's key and scale: the piano roll shows it, transposing stays in it",
+    run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
+  },
+  transform: {
+    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity> [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
+    run: (o, a) => {
+      const [ref, tool] = a.pos, f = a.flags;
+      const set = {
+        ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}),
+        ...(f.swing !== undefined ? { swing: num(f.swing, "swing") } : {}), ...(f.ends ? { ends: true } : {}),
+        ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}), ...(f.style ? { style: String(f.style) as never } : {}),
+        ...(f.kind ? { kind: String(f.kind) as never } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
+      };
+      const n = transformNotes(o.model, clip(o, (ref ?? "").replace(/^#/, "")).id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
+      return `${tool}: ${n} notes written`;
     },
   },
   comments: {
@@ -1447,6 +1468,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const m = o.model, who = { by: agent };
       try {
         if (out.bpm) m.setTempo(Math.round(out.bpm));
+        // The key it heard as the project's scale (piano roll pick 26), so the roll and later agents stay in it.
+        const heard = typeof (out as { key?: { name?: unknown } }).key?.name === "string" ? parseScale((out as { key: { name: string } }).key.name) : null;
+        if (heard) m.setScale(heard);
         for (const x of r.sections as { label: string; fromBar: number }[]) m.addMarker(m.parseBarsText(String(x.fromBar)) ?? 0, x.label);
         const bars = Math.max(1, r.bars as number);
         const names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];

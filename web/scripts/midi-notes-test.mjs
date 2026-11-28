@@ -17,9 +17,10 @@ const strip = async (name, edit = (c) => c) => {
   tmps.push(tmp);
   return tmp;
 };
-const relink = (c) => mods.reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+const relink = (c) => ["midiTools", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
 for (const m of mods) await strip(m, relink);
 const { Model, PPQ, notesIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
+const tools = await import((await strip("midiTools", relink)).href);
 const ops = await import((await strip("midiOps", relink)).href);
 const agent = await import((await strip("agentEdits", relink)).href);
 for (const t of tmps) rmSync(t);
@@ -170,6 +171,49 @@ const bar = 4 * PPQ;
   try { ops.setNotes(m, id, { add: [{ pitch: "C2", at: 0, length: 1 }] }, { by: "Claude" }); } catch (e) { said = e.message; }
   ok("a clip locked for agents refuses their edits and says why", said.includes("locked for agents"), said);
   ok("…while the person still edits it", (m.editNotes(id, { put: [{ p: 60, t: 0, d: PPQ, v: 90 }] }) ?? []).length === 1);
+}
+
+{ // Live ideas (Leo 2026-11-28, "do recs and quantize"): scale, tools, chance and range.
+  const N = (p, t, d = PPQ, v = 100, id = `${p}@${t}`) => ({ id, p, t, d, v });
+  const am = tools.parseScale("A minor");
+  ok("A minor parses; F# dorian too", am?.root === 9 && am?.mode === "minor" && tools.parseScale("F# dorian")?.root === 6 && tools.parseScale("H minor") === null);
+  ok("in A minor, C is in and C# isn't", tools.inScale(am, 60) && !tools.inScale(am, 61));
+  ok("a step up from E in A minor is F; from B, C", tools.scaleStep(am, 64, 1) === 65 && tools.scaleStep(am, 59, 1) === 60);
+  const q = tools.transform("quantize", [N(60, 30), N(62, PPQ + 50)], { grid: PPQ, strength: 1, swing: 0 }, null);
+  ok("Quantize puts starts on the grid, lengths kept", q.put[0].t === 0 && q.put[1].t === PPQ && q.put[0].d === PPQ);
+  const q2 = tools.transform("quantize", [N(60, 40)], { grid: PPQ, strength: 0.5 }, null);
+  ok("50% strength moves half way", q2.put[0].t === 20);
+  const sw = tools.transform("quantize", [N(60, PPQ / 2 + 5)], { grid: PPQ / 2, strength: 1, swing: 1 }, null);
+  ok("full swing puts the off-beat 8th on the triplet", Math.abs(sw.put[0].t - (PPQ / 2 + PPQ / 6)) <= 1, String(sw.put[0].t));
+  const chord = [N(57, 0, PPQ * 2), N(60, 0, PPQ * 2), N(64, 0, PPQ * 2)];
+  const st = tools.transform("strum", chord, { amount: 60 }, null);
+  ok("Strum up spreads a chord from the bottom, ends kept", st.put.map((n) => [n.p, n.t]).join() === "57,0,60,60,64,120" && st.put.every((n) => n.t + n.d === PPQ * 2));
+  ok("Strum down starts from the top", tools.transform("strum", chord, { amount: -60 }, null).put.find((n) => n.p === 64).t === 0);
+  const ar = tools.transform("arpeggiate", chord, { grid: PPQ / 2, style: "up" }, null);
+  ok("Arpeggiate turns a 2-beat chord into four 8ths, up, the chord gone", ar.put.map((n) => n.p).join() === "57,60,64,57" && ar.remove.length === 3);
+  const gr = tools.transform("ornament", [N(64, PPQ)], { kind: "grace", amount: 60 }, am);
+  ok("a grace note is a scale step above, just before", gr.put[0].p === 65 && gr.put[0].t === PPQ - 60 && gr.put[0].v < 100);
+  const cn = tools.transform("connect", [N(60, 0, 100), N(62, PPQ, 100), N(64, PPQ * 3, 100)], {}, null);
+  ok("Connect makes each note last to the next start", cn.put.map((n) => n.d).join() === `${PPQ},${PPQ * 2}`);
+  const vs = tools.transform("velocity", [N(60, 0), N(60, PPQ), N(60, 2 * PPQ)], { from: 40, to: 120 }, null);
+  ok("Velocity Shaper ramps from 40 to 120", vs.put.map((n) => n.v).join() === "40,80,120");
+  ok("a roll is the same for the same seed and note", tools.roll(7, "a", 0) === tools.roll(7, "a", 0) && tools.roll(7, "a", 0) !== tools.roll(8, "a", 0));
+  const m = song();
+  const t = m.addMidiTrack("Hats");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 42, t: 0, d: 120, v: 100 }] });
+  const h = m.clipById(id).notes[0];
+  m.editNotes(id, { put: [{ ...h, c: 0.5, r: 30 }] });
+  const back = m.clipById(id).notes[0];
+  ok("chance and velocity range are kept", back.c === 0.5 && back.r === 30);
+  m.editNotes(id, { put: [{ ...back, v: 90, c: undefined, r: undefined }].map(({ c: _c, r: _r, ...x }) => x) });
+  ok("…and stay through an edit that doesn't give them", m.clipById(id).notes[0].c === 0.5 && m.clipById(id).notes[0].v === 90);
+  m.setScale(am);
+  ok("the project's scale is kept", m.scale()?.root === 9 && m.scale()?.mode === "minor");
+  ops.setNotes(m, id, { add: [{ pitch: "F#2", at: 1, length: 0.5, chance: 0.25 }] });
+  ok("agents give chance too", ops.readNotes(m, id).some((n) => n.pitch === "F#2" && n.chance === 0.25));
+  ops.transformNotes(m, id, "velocity", { from: 30, to: 30 }, null, { by: "Claude" });
+  ok("agents run the same tools", ops.readNotes(m, id).every((n) => n.velocity === 30));
+  ok("grids read as notes or beats", ops.gridOf("1/16") === PPQ / 4 && ops.gridOf("1/8t") === PPQ / 3 && ops.gridOf(0.5) === PPQ / 2);
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

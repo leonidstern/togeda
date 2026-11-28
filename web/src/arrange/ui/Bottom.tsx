@@ -16,6 +16,7 @@ import { LAUNCH_Q, type SessionClip } from "../session";
 import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { PianoRoll } from "./PianoRoll";
+import { NoteTools } from "./NoteTools";
 import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
@@ -420,6 +421,8 @@ function MidiProps({ c }: { c: Clip }) {
         </ToggleButton>
         <span className="text-text2 text-xs leading-[1.35]">{c.nl ? "Agents can't change these notes. You still can." : "Or lock single notes: right-click them in the piano roll."}</span>
       </div>
+      <div className="w-px my-2.5 bg-seg flex-none" />
+      <NoteTools c={c} />
     </div>
   );
 }

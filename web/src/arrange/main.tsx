@@ -265,6 +265,10 @@ const freshState = (): LocalState => ({
   detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
   tryTake: null,
+  rollFold: "off",
+  rollDraw: false,
+  rollLane: "vel",
+  noteSel: { clip: "", ids: [] },
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -2237,6 +2241,7 @@ function play() {
   stopClipPreview(); // the transport takes over from a Clip FX preview
   if (!engine.ready || cueing) return;
   if (!engine.started) engine.start();
+  if (model.clips().some((c) => c.notes?.some((n) => n.c !== undefined || n.r))) engine.reroll(); // a new roll of chance and velocity range each play
   engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
   const go = () => {
     engine.play(model.ticksToFrames(st.stopTick));
@@ -6074,7 +6079,8 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
   // The piano roll keeps the keys that edit its notes (ui/PianoRoll.tsx); Space, Cmd+Z and the rest still work.
-  if (t.closest("#piano-roll")) return /^(Arrow|Delete$|Backspace$)/.test(ev.key) || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA");
+  if (t.closest("#piano-roll")) return /^(Arrow|Delete$|Backspace$)/.test(ev.key) || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA")
+    || (ev.code === "KeyB" && !ev.metaKey && !ev.ctrlKey && !ev.altKey); // B: Draw mode in the piano roll (Live), not Split
   // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
   if (ev.code === "Space" && t.matches("input[inputmode=decimal]")) return false;
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
