@@ -558,3 +558,45 @@ the window asks "Do it: <its words>"). The agent's task (Bridge.cpp) tells
 it to read the whole thread first, answer in one to three short lines, use
 --progress past a minute, ask with choices, and leave at most 8 suggestions.
 Args keep every flag in order (`order`) for the repeated --choice/--hint.
+
+**Faster loops** (Leo 2026-11-28, "do recs" on headless speed 1-4):
+1. A running `togeda serve` takes the launcher's commands (`client.mjs`: a
+   plain socket, not node:http, to start fast): its folder, agent name and
+   stdin go along, and only a serve of this same bundle (path and time in
+   `~/.togeda/serve-<bundle hash>.json`) is used; `TOGEDA_NO_SERVE=1` runs
+   here. `info` on a 64-bar project: 73 → 26 ms.
+2. Under `serve` the plug-in host stays up between bounces (`warmHost`,
+   ended with the server; a host that died is started again next time).
+   A bounce after an edit: about 1.0 → 0.75 s on 5 chains of Apple AUs.
+3. Print cache: a chain's print is kept in Bounced Files/.render/print-cache
+   by its input samples and everything about the chain (plug-ins, settings,
+   state, automation, bypass, start, tempo), newest 2 GB; only chains whose
+   input or plug-ins changed print again, and the host isn't started when
+   none do. A bounce with nothing changed: 0.99 → 0.45 s; output identical
+   to a fresh print (`TOGEDA_FRESH_PRINTS=1`). MIDI tracks on the test tone
+   print again after any MIDI edit (note chance is seeded by the song).
+4. togeda-render's file reads (music, features, analyze-wav, beats, probe)
+   are kept in ~/.togeda/cache/analysis by the file's path, size, time and
+   togeda-render's own (newest 2,000; temp files and bounces aren't kept):
+   `music` on a 3-minute song again 0.5 → 0.06 s, the same answer.
+
+**Round 2** (Leo 2026-11-28, "do recs" on Fable's audit, measured on Leo's Mac):
+- togeda-render keeps each file's decoded 48 kHz samples and each warp
+  render in `~/.togeda/cache/decoded` (`TOGEDA_DECODED_DIR`, set by
+  togeda.ts; key: path, size, time, and a warp's map and settings; newest
+  4 GB), mapped back next run. 8 long stems, a printed 3-bar bounce: 383 →
+  209 ms; full 743 → 593 ms; WAVs identical.
+- `--order` reads no audio (it decoded every file before).
+- The plug-in host isn't waited for when a command ends (its accept loop
+  takes ~300 ms to stop; it still ends, and ends its helpers); `serve`
+  waits when it stops.
+- `--analyze` renders the mix on its own thread beside the tracks' passes:
+  1.91 → 1.57 s with plug-ins, the same JSON.
+- compare --deep: the reference's music and features start before the mix
+  bounces, the mix's two run side by side, and the reads are cached
+  (`renderJsonAsync`).
+- Host start keeps only the newest 8 of our pairings (pairings.json had
+  2,832); the `togeda` shim is written only when missing or pointing at a
+  checkout that's gone (`TOGEDA_SHIM=1` forces it).
+- daw-bridge-headless is dead-stripped and symbol-stripped like
+  togeda-render: 3.8 → 2.7 MB.
