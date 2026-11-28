@@ -63,6 +63,15 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   let view: "arr" | "mix" | "talk" | "notes" | "fx" = "arr";
   // The plug-ins view (5): the selected track's chain, one plug-in a row; enter opens one's parameters.
   let fxSel = 0, fxOpen = false, parSel = 0;
+  // Search (Leo 2026-11-28, "no search?"): a finds plug-ins as you type (togeda plugins), / filters the parameters.
+  let find: { text: string; list: string[]; at: number } | null = null, parFilter = "", filtering = false;
+  const findPlugins = async () => {
+    if (!find) return;
+    const text = find.text;
+    let list: string[] = [];
+    try { list = text.trim() ? (await host.run(["plugins", text.trim()])).split("\n").filter(Boolean) : []; } catch { /* none */ }
+    if (find && find.text === text) { find.list = list; find.at = 0; draw(); }
+  };
   // The notes view (4): the selected MIDI track's notes in the bars in view, as `togeda grid` writes them.
   let roll = { key: "", text: "" }, rollBar = 0;
   let sel = 0, bar0 = 0, pick = 0, msg = "", input: { label: string; text: string; done: (t: string) => Promise<void> } | null = null;
@@ -228,7 +237,14 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     fxSel = Math.max(0, Math.min(fxSel, fx.length - 1));
     lines.push(` ${bold(t.name)} ${dim(`· ${fx.length} plug-in${fx.length === 1 ? "" : "s"}`)}`);
     if (!fx.length) lines.push(dim(" No plug-ins. a adds one by name (togeda plugins lists them)."));
-    if (!fxOpen) {
+    if (find) {
+      lines.push(` ${bold("add:")} ${find.text}▏  ${dim(find.text.trim() ? `${find.list.length} found` : "type a name, maker or kind (eq, reverb, Pro-Q…)")}`);
+      find.list.slice(0, rows - 4).forEach((l, i) => {
+        const [name, maker, format, kind] = l.split(/ {2,}/);
+        const row = `   ${pad(cut(name ?? l, 28), 28)} ${dim(pad(cut(maker ?? "", 14), 14))} ${pad(format ?? "", 5)} ${dim(kind ?? "")}`;
+        lines.push(i === find!.at ? `${inv(row)} ◀` : row);
+      });
+    } else if (!fxOpen) {
       fx.forEach((f, i) => {
         const ps = paramsOf(f), main = ps.filter((x: any) => MAIN.test(x.name)).slice(0, 3);
         const summary = f.bypass ? "(bypassed)" : main.map((x: any) => `${x.name} ${shown(x)}`).join(" · ") || dim("—");
@@ -236,9 +252,9 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
         lines.push(i === fxSel ? `${inv(row.slice(0, 5))}${row.slice(5)} ◀` : row);
       });
     } else if (fx[fxSel]) {
-      const f = fx[fxSel], ps = paramsOf(f);
+      const f = fx[fxSel], ps = paramsOf(f).filter((x: any) => !parFilter || x.name.toLowerCase().includes(parFilter.toLowerCase()));
       parSel = Math.max(0, Math.min(parSel, ps.length - 1));
-      lines.push(` ${dim(`${fxSel + 1}`)} ${bold(f.name)} ${dim(`${f.vendor} ${f.format}`)}${f.bypass ? dim("  bypassed") : ""}`);
+      lines.push(` ${dim(`${fxSel + 1}`)} ${bold(f.name)} ${dim(`${f.vendor} ${f.format}`)}${f.bypass ? dim("  bypassed") : ""}${filtering || parFilter ? `   ${bold("/")} ${parFilter}${filtering ? "▏" : ""}` : ""}`);
       if (!ps.length) lines.push(dim(" No parameters known yet: run `togeda fx <project> <track> show <n>` once to read them from the plug-in."));
       const top = Math.max(0, Math.min(parSel - Math.floor((rows - 4) / 2), ps.length - (rows - 4)));
       ps.slice(top, top + rows - 4).forEach((x: any, k: number) => {
@@ -247,8 +263,9 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       });
     }
     while (lines.length < rows - 1) lines.push("");
-    lines.push(dim(fxOpen ? ` ? help  q quit  ↑↓ parameter  enter set a value (0-1)  esc back to the chain`
-      : ` ? help  q quit  ↑↓ plug-in  space bypass  [ ] move  enter parameters  d remove  a add  ←→ track`));
+    lines.push(dim(find ? ` type to find  ↑↓ pick  enter add it  esc cancel`
+      : fxOpen ? ` ? help  q quit  ↑↓ parameter  / find  enter set a value (0-1)  esc back to the chain`
+      : ` ? help  q quit  ↑↓ plug-in  a add (search)  space bypass  [ ] move  enter parameters  d remove  ←→ track`));
     return lines;
   }
 
@@ -288,7 +305,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     `               m    mute             b    bounce: LUFS and peak per track`, "",
     ` ${bold("Notes")}         ← →  a bar            ↑ ↓  MIDI track    enter on a MIDI track in Arrangement opens it`,
     ` ${bold("Plug-ins")}      ↑ ↓  plug-in          ← →  track         space  bypass    [ ]  move    d  remove    a  add`,
-    `               enter  its parameters (↑ ↓, enter sets a value 0-1, esc back)`,
+    `               a  find and add a plug-in as you type   enter  its parameters (/ finds one, enter sets 0-1, esc back)`,
     ` ${bold("Comments")}      ← →  comment          enter  reply       1-6  pick the agent's choice`,
     `               c    comment          a    ask Claude    k / r  keep / revert its last edit`, "",
     dim(" Edits made here are saved at once and are yours (\"you\"). Esc closes this."),
@@ -397,9 +414,35 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     }
     if (view === "fx" && t) {
       const fx = t.fx as any[], f = fx[fxSel], n = String(fxSel + 1);
+      if (find) {
+        if (key === "\x1b") { find = null; return draw(); }
+        if (key === "\x1b[A") { find.at = Math.max(0, find.at - 1); return draw(); }
+        if (key === "\x1b[B") { find.at = Math.min(find.list.length - 1, find.at + 1); return draw(); }
+        if (key === "\r") {
+          const pick = find.list[find.at];
+          find = null;
+          if (!pick) return draw();
+          const id = pick.split(/ {2,}/).pop()!;
+          fxSel = fx.length;
+          return act(["fx", t.name, "add", id], `added ${pick.split(/ {2,}/)[0]}`);
+        }
+        if (key === "\x7f") find.text = find.text.slice(0, -1);
+        else if (key >= " " && key.length === 1) find.text += key;
+        draw();
+        return void findPlugins();
+      }
+      if (fxOpen && filtering) {
+        if (key === "\x1b") { filtering = false; parFilter = ""; return draw(); }
+        if (key === "\r") { filtering = false; return draw(); }
+        if (key === "\x7f") parFilter = parFilter.slice(0, -1);
+        else if (key >= " " && key.length === 1) parFilter += key;
+        parSel = 0;
+        return draw();
+      }
       if (fxOpen) {
-        const ps = f ? paramsOf(f) : [];
-        if (key === "\x1b") { fxOpen = false; return draw(); }
+        const ps = f ? paramsOf(f).filter((x: any) => !parFilter || x.name.toLowerCase().includes(parFilter.toLowerCase())) : [];
+        if (key === "/") { filtering = true; return draw(); }
+        if (key === "\x1b") { if (parFilter) { parFilter = ""; return draw(); } fxOpen = false; return draw(); }
         if (key === "\x1b[A") { parSel = Math.max(0, parSel - 1); return draw(); }
         if (key === "\x1b[B") { parSel = Math.min(ps.length - 1, parSel + 1); return draw(); }
         if (key === "\r" && ps[parSel]) return prompt(`${ps[parSel].name} (0-1):`, async (v) => { if (v) await act(["fx", t.name, "param", n, ps[parSel].id, v]); else draw(); });
@@ -413,9 +456,14 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
         case " ": if (f) return act(["fx", t.name, "bypass", n, f.bypass ? "off" : "on"]); return;
         case "[": if (f && fxSel > 0) { fxSel--; return act(["fx", t.name, "move", n, String(fxSel + 1)]); } return;
         case "]": if (f && fxSel < fx.length - 1) { fxSel++; return act(["fx", t.name, "move", n, String(fxSel + 1)]); } return;
-        case "\r": if (f) { fxOpen = true; parSel = 0; return draw(); } return;
+        case "\r":
+          if (!f) return;
+          fxOpen = true; parSel = 0; parFilter = "";
+          // A plug-in just added has no parameter list yet: read it from the plug-in host once.
+          if (!paramsOf(f).length) { msg = `reading ${f.name}'s parameters…`; draw(); return act(["fx", t.name, "show", n], `${f.name}'s parameters`); }
+          return draw();
         case "d": if (f) return act(["fx", t.name, "remove", n]); return;
-        case "a": return prompt("add plug-in (name):", async (name) => { if (name) await act(["fx", t.name, "add", name]); else draw(); });
+        case "a": find = { text: "", list: [], at: 0 }; return draw();
       }
     }
     switch (key) {
