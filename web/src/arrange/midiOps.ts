@@ -10,7 +10,7 @@
 // from the clip's start (0 is its first beat; 0.25 a sixteenth); velocity
 // 1-127, 100 when left out.
 
-import { notesIn, PPQ, type Model, type Note, type TrackRole } from "./model";
+import { notesIn, PPQ, type Clip, type Model, type Note, type TrackRole } from "./model";
 import { readSmf, writeSmf, type SmfTrack } from "./smf";
 import { DRUMS, drumName, inScale, parseScale, PLAYS, playsOf, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
 
@@ -73,6 +73,12 @@ function noteExtras(n: NoteIn, i: number): Pick<Note, "c" | "r" | "op"> {
   return { ...(n.chance !== undefined && n.chance < 1 ? { c: n.chance } : {}), ...(n.range ? { r: Math.round(n.range) } : {}), ...(Object.keys(op).length ? { op } : {}) };
 }
 
+/** Notes change only on a MIDI track (Leo 2026-11-28): a MIDI clip left on an audio track moves to one first. */
+function onMidiTrack(model: Model, c: Clip) {
+  const t = model.track(c.span.t);
+  if (!t?.midi) throw new Error(`${c.name} is on ${t?.name ?? "a track"}, an audio track: notes are edited only on MIDI tracks (togeda move #${c.id} --track <MIDI track>)`);
+}
+
 /** Names the next commit, so the history says who wrote it ("Claude: Add Notes on Bass"). */
 function named(model: Model, by: string | null, what: string) {
   if (by === null) return; // the window's own edit, not an agent's
@@ -102,7 +108,7 @@ export function guessRole(name: string): TrackRole | null {
 /** A MIDI clip on a MIDI track from `tick`, `bars` long, with these notes; returns its id. */
 export function midiClip(model: Model, track: string, tick: number, bars: number, notes: NoteIn[] = [], opts: { name?: string; by?: string } = {}): string {
   const t = model.track(track);
-  if (!t?.midi) throw new Error(`${t?.name ?? track} isn't a MIDI track`);
+  if (!t?.midi) throw new Error(`${t?.name ?? track} is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)`);
   if (!(bars > 0)) throw new Error(`bars ${bars}: more than 0`);
   named(model, opts.by ?? "Agent", `Add MIDI Clip on ${t.name}`);
   const id = model.addMidiClip({ track, tick, ticks: bars * model.ticksPerBarAt(tick), name: opts.name ?? "MIDI" });
@@ -118,6 +124,7 @@ export function midiClip(model: Model, track: string, tick: number, bars: number
 export function setNotes(model: Model, clipId: string, edit: { add?: NoteIn[]; remove?: string[]; clear?: boolean }, opts: { by?: string } = {}): string[] {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  onMidiTrack(model, c);
   const put = (edit.add ?? []).map((n, i) => toNote(model, clipId, n, i));
   const remove = edit.clear ? c.notes.map((n) => n.id) : edit.remove ?? [];
   const t = model.track(c.span.t);
@@ -155,6 +162,7 @@ export function setProjectScale(model: Model, scale: string, opts: { by?: string
 export function transformNotes(model: Model, clipId: string, tool: Tool, settings: ToolSettings, ids: string[] | null = null, opts: { by?: string } = {}): number {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  onMidiTrack(model, c);
   const known = [...TOOLS.map((t) => t.id), "fit", "humanize", "reverse", "invert", "stretch", "length"];
   if (!known.includes(tool)) throw new Error(`no tool "${tool}": ${known.join(", ")}`);
   const picked = ids ? c.notes.filter((n) => ids.includes(n.id)) : c.notes;
@@ -198,7 +206,7 @@ export function readBars(model: Model, track: string, bars: string): (NoteOut & 
  */
 export function editBars(model: Model, track: string, bars: string, edit: { clear?: boolean; add?: NoteIn[] }, opts: { by?: string } = {}): string {
   const t = model.track(track);
-  if (!t?.midi) throw new Error(`${t?.name ?? track} isn't a MIDI track`);
+  if (!t?.midi) throw new Error(`${t?.name ?? track} is an audio track: notes go on MIDI tracks (togeda midi-track)`);
   const [a, b] = barsRange(model, bars);
   let clips = clipsOver(model, track, a, b), made = 0, gone = 0;
   named(model, opts.by ?? "Agent", `${edit.clear && edit.add?.length ? "Replace" : edit.clear ? "Clear" : "Add to"} bars ${bars} on ${t.name}`);
@@ -269,6 +277,7 @@ export function importMid(model: Model, bytes: Uint8Array, opts: { tick?: number
   const tick = opts.tick ?? 0, bar = model.ticksPerBarAt(tick);
   named(model, opts.by === null ? null : opts.by ?? "Agent", `Import MIDI${opts.name ? ` ${opts.name}` : ""}`);
   const out: { clip: string; track: string; notes: number }[] = [];
+  if (opts.track && !model.track(opts.track)?.midi) throw new Error(`${model.track(opts.track)?.name ?? opts.track} is an audio track: a .mid goes onto a MIDI track, or onto new ones`);
   for (const [i, part] of smf.tracks.entries()) {
     const track = opts.track ?? model.addMidiTrack(part.name || `${opts.name ?? "MIDI"}${smf.tracks.length > 1 ? ` ${i + 1}` : ""}`);
     const end = Math.max(...part.notes.map((n) => n.t + n.d)) * BEAT;
@@ -400,6 +409,7 @@ export function readAlts(model: Model, clipId: string) {
 export function addAlt(model: Model, clipId: string, bars: string, label: string, notes: NoteIn[], opts: { by?: string } = {}): string {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  onMidiTrack(model, c);
   if (c.nl) throw new Error(`${c.name} is locked for agents`);
   const [a, b] = barsRange(model, bars), s = model.midiSourceTick(c, a), e = model.midiSourceTick(c, b);
   const list = notes.map((n, i) => {

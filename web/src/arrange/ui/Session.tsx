@@ -251,8 +251,8 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
  */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
   const { st, session, canEdit, others, media } = useApp();
-  // A group sums its tracks and holds no clips of its own, like a return.
-  if (!holdsClips(c.t)) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  // A group sums its tracks and holds no clips of its own, like a return; a MIDI track's notes are in Arrangement View only.
+  if (!holdsClips(c.t) || c.t.midi) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
@@ -455,7 +455,7 @@ const FILL_SLOTS = [ // an empty slot (lane fill, head-colored edge) every SLOT_
 function FillCell({ c }: { c: Col }) {
   const { session, canEdit } = useApp();
   const [over, setOver] = useState(false);
-  if (!holdsClips(c.t)) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
+  if (!holdsClips(c.t) || c.t.midi) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
     <div data-fill={c.id} aria-hidden="true" className="flex-none"

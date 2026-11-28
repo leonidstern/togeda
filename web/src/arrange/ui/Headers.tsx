@@ -50,7 +50,11 @@ export function Headers() {
       </div>
       : <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-panel border-b border-line">
         <div className="flex items-center gap-1">
-          <Button id="add-track" className={topButton} onPress={act.addTrack}>{lbl("+ Add Track")}</Button>
+          {/* Two kinds of track, two buttons (Leo 2026-11-28, "ui for adding midi track vs audio track"). */}
+          <Button id="add-track" className={topButton} onPress={() => act.addTrack("audio")}
+            data-info="New Audio Track: for recordings and audio files">{lbl("+ Audio")}</Button>
+          <Button id="add-midi-track" className={topButton} onPress={() => act.addTrack("midi")}
+            data-info="New MIDI Track: for notes, the piano roll and an instrument plug-in">{lbl("+ MIDI")}</Button>
           <ToggleButton id="automation" className={cx(topButton, "max-[699px]:hidden")} isSelected={app.st.autoShow} onChange={act.toggleAuto}
             data-info={app.st.autoShow ? "Automation is drawn on the tracks (A hides it)" : "Show automation on the tracks; no track changes height (A)"}
             >{lbl("Automation")}</ToggleButton>
@@ -426,10 +430,13 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
             {/* Pro Tools' Make Inactive: the header greys out; the chip says why it's silent. */}
             {t.off && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap text-text2" data-inactive={t.id}
               data-info="Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active">Inactive</span>}
+            {/* MIDI and audio tracks hold different clips (Leo 2026-11-28): the chip says which this is. */}
+            {t.midi && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-midi-track={t.id}
+              data-info="MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks">MIDI</span>}
             {t.timebase === "time" && <span className="timebase chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
               data-info="Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase">Time</span>}
           </div>
-          {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
+          {RECORDING && !t.midi && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />
           </ToggleButton>}

@@ -256,6 +256,11 @@ export const TRACK_ROLES = ["drums", "bass", "chords", "lead", "pad"] as const;
 export type TrackRole = (typeof TRACK_ROLES)[number];
 /** Whether a track can hold clips: a group or a VCA can't. */
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
+/**
+ * MIDI and audio stay apart (Leo 2026-11-28, "make midi tools not work in audio tracks"): MIDI clips
+ * (notes, the piano roll, the note tools) only on MIDI tracks, audio clips only on audio tracks.
+ */
+export const fitsTrack = (c: Pick<Clip, "notes">, t: Track | undefined) => holdsClips(t) && !!c.notes === !!t!.midi;
 /** A mix group: tracks whose volume (relative), mute, solo and selection move together while it's on. */
 export type MixGroup = { id: string; name: string; color: number; on: boolean };
 export type Timebase = "bars" | "time";
@@ -2760,7 +2765,8 @@ export class Model {
     }
     const c = this.clipById(clipId), m = this.clip(clipId);
     this.lockedOut = 0;
-    if (!c?.notes || !m || !this.free([clipId]).length) return null;
+    // Notes are edited only on a MIDI track (a MIDI clip left on an audio track from before moves to one first).
+    if (!c?.notes || !m || !this.free([clipId]).length || !this.track(c.span.t)?.midi) return null;
     // Locked for agents (pick 15): an agent's edit leaves those notes as they are.
     if (by === "agent" && c.nl) { this.lockedOut = c.notes.length || 1; return null; }
     // Read before writing: every unsaved write makes clips() read the changed clips again.
@@ -2977,7 +2983,7 @@ export class Model {
    */
   /** `lane` on a move: a take dragged to another lane, or onto the track itself (null). */
   placeClips(moves: { id: string; span: Span; lane?: string | null }[], copy = false): string[] {
-    moves = moves.filter((m) => (copy || this.free([m.id]).length) && !this.shut(m.span.t));
+    moves = moves.filter((m) => (copy || this.free([m.id]).length) && !this.shut(m.span.t) && this.fitsAt(m.id, m.span.t));
     // Reads the song as it was (the tempo map, clip lengths) while it writes: none of it changes here.
     return this.reading(() => this.placeNow(moves, copy));
   }
@@ -3091,6 +3097,8 @@ export class Model {
 
   setSpan(id: string, span: Span, commit = true) {
     if (!this.free([id]).length || this.shut(span.t)) return;
+    const c = this.clipById(id);
+    if (c && span.t !== c.span.t && !fitsTrack(c, this.track(span.t))) return; // MIDI and audio stay apart
     this.keepTakes([id]);
     this.clip(id)?.set("span", this.stored(id, span));
     if (commit) this.doc.commit();
@@ -3244,8 +3252,13 @@ export class Model {
     if (commit) this.doc.commit();
   }
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
-    items = items.filter((x) => !this.shut(x.span.t));
+    items = items.filter((x) => !this.shut(x.span.t) && fitsTrack(x.clip, this.track(x.span.t)));
     return this.reading(() => this.pasteNow(items));
+  }
+  /** A clip can go onto this track: its own, or another of its kind (MIDI clips on MIDI tracks, audio on audio). */
+  fitsAt(clipId: string, track: string): boolean {
+    const c = this.clipById(clipId);
+    return !c || c.span.t === track || fitsTrack(c, this.track(track));
   }
   private pasteNow(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
     const work = this.workingClips();

@@ -42,7 +42,7 @@ import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid } from "./midiOps";
 import { revertAgentEdits } from "./ui/agentRevert";
 import { playedIn, withTake, TRACK_ROLES, type TrackRole } from "./model";
-import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, Points, fitsTrack, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, fxNames, fxTarget, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
@@ -1020,7 +1020,7 @@ const ctx: Ctx = {
     get stopSharing() { return stopShare; },
     downloadOriginals,
     importFiles(files) { void importAt(files, null, 0); },
-    addTrack() { newTrack(); },
+    addTrack(kind) { if (kind === "midi") newMidiTrack(); else newTrack(); },
     loadDemo,
     trackHeight: setTrackHeight,
     fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
@@ -2588,8 +2588,9 @@ async function beginRecording(origin: string) {
   // Nothing armed: the selected track if it has no audio yet, so a take never
   // replaces what another track plays (B8). A track's Input is None until
   // picked (Leo 2026-11-10), so a new track would record nothing.
-  const empty = (id: string | null) => id && holdsClips(model.track(id)) && !model.clips().some((c) => c.span.t === id);
-  const track = (st.armed && model.track(st.armed) ? st.armed : null) ?? (empty(st.selectedTrack) ? st.selectedTrack : null);
+  const empty = (id: string | null) => id && holdsClips(model.track(id)) && !model.track(id)?.midi && !model.clips().some((c) => c.span.t === id);
+  // Takes are audio: a MIDI track (armed before MIDI and audio were kept apart) doesn't record.
+  const track = (st.armed && model.track(st.armed) && !model.track(st.armed)?.midi ? st.armed : null) ?? (empty(st.selectedTrack) ? st.selectedTrack : null);
   if (!track) { toast("Pick a track's Input, then click its red dot (Record Enable) to record on it."); return; }
   const input = model.track(track)?.input ?? null;
   const from = recordSource(track), pair = inputPair(input);
@@ -3289,7 +3290,8 @@ function onMove(ev: PointerEvent) {
       if (!c.lane && rowShift) {
         const i = trackIdx.get(rowIdx.get(o.t) ?? -1) ?? -1;
         const target = rows[tracksRows[Math.max(0, Math.min(tracksRows.length - 1, i + rowShift))]];
-        if (target) t = target.trackId;
+        // MIDI and audio stay apart: a clip over the other kind of track stays on its own.
+        if (target && fitsTrack(c, model.track(target.trackId))) t = target.trackId;
       }
       d.preview.set(id, { ...o, t, s: Math.max(0, o.s + (leadS - lead.s)) });
     } else if (d.mode === "slip") {
@@ -4547,6 +4549,7 @@ function paste(at = pasteTarget().tick, track = pasteTarget().track) {
   if (!clipboard.length || !canEdit()) return;
   const items = pasteItems(at, track);
   if (items.length) select(model.pasteClips(items));
+  if (items.length < clipboard.length) toast(clipboard.some((c) => c.notes) ? "MIDI clips paste only onto MIDI tracks, audio clips only onto audio tracks." : "Audio clips paste only onto audio tracks.");
 }
 /**
  * Arrows: move the selected clips by the nudge amount (Pro Tools' Nudge; by
@@ -4672,7 +4675,7 @@ function pasteItems(at: number, track: string | null) {
   const s0 = Math.min(...clipboard.map((c) => c.span.s));
   return clipboard.flatMap((c, i) => {
     const t = order[target + (src[i] < 0 ? 0 : src[i] - base)];
-    return t ? [{ clip: c, span: { ...c.span, t, s: Math.max(0, Math.round(at + c.span.s - s0)) }, lane: t === c.span.t ? c.lane : null }] : [];
+    return t && fitsTrack(c, model.track(t)) ? [{ clip: c, span: { ...c.span, t, s: Math.max(0, Math.round(at + c.span.s - s0)) }, lane: t === c.span.t ? c.lane : null }] : [];
   });
 }
 /** Pro Tools' Repeat to Fill Selection (Cmd+Option+V): the copied clips over and over across the range, the last copy cut at its end. */
@@ -5763,7 +5766,8 @@ commands.push(
   { id: "new-mix-group", label: "New Mix Group", group: "Tracks", keys: [], run: () => newMixGroup(), enabled: () => holdsClips(model.track(st.selectedTrack)) || !!model.track(st.selectedTrack)?.group },
   { id: "new-vca", label: "New VCA", group: "Tracks", keys: [], run: () => newVca(), enabled: () => model.track(st.selectedTrack)?.kind === "audio" && !model.track(st.selectedTrack)?.vca },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
-  { id: "new-midi-track", label: "New MIDI Track", group: "Tracks", keys: [], run: newMidiTrack },
+  // Live's Cmd+Shift+T is the browser's Reopen Tab: Cmd+Option+Shift+T, beside New Audio Track's Cmd+Option+T.
+  { id: "new-midi-track", label: "New MIDI Track", group: "Tracks", keys: ["Mod+Alt+Shift+T"], run: newMidiTrack },
   // Smart undo (Leo 2026-11-28): an agent's last edit taken back, as the agent bar's Revert (ui/AgentBar.tsx).
   { id: "revert-agent", label: "Revert Last Agent Edit", group: "Edit", keys: [], run: () => {
     const e = recentAgentEdits()[0];
@@ -6119,6 +6123,7 @@ const REAPER_KEYS: Record<string, string[]> = {
   "fit": isMac ? ["Mod+PageDown", "Shift+PageDown"] : ["Shift+PageDown"],
   "export": ["Mod+Alt+R"],
   "new-return": ["Mod+Shift+Alt+T"],
+  "new-midi-track": [], // its key is REAPER's New Return Track here
   "info-help": [],
   "shortcuts": ["?", "Mod+/"],
 };
@@ -6502,7 +6507,7 @@ function ioMenu(id: string): MenuEntry[] {
       ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id, edit: true,
         disabled: !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
     ] },
-    ...(RECORDING && t.kind === "audio" ? [{ id: "audio-from", label: "Input", items: [
+    ...(RECORDING && t.kind === "audio" && !t.midi ? [{ id: "audio-from", label: "Input", items: [
       { id: "from-none", label: "None", checked: !t.input, edit: true, disabled: rec.on, run: () => ctx.act.audioFrom(id, null) },
       { id: "from-mic", label: "Microphone", checked: t.input === MIC, edit: true, disabled: rec.on, run: () => ctx.act.audioFrom(id, MIC) },
       "-" as const,
@@ -6603,7 +6608,7 @@ function trackMenu(id: string): MenuEntry[] {
     // Solo Safe's click on S is a mouse gesture, not a key: it's a hint beside the name, not in the key column.
     ...(t.vca ? [] : [cmd("solo-safe", { hint: `${isMac ? "⌘" : "Ctrl+"}click S` }), cmd("make-inactive")]),
     ...(t.group || t.vca || t.kind === "return" ? [] : [cmd("protect-track")]),
-    ...(RECORDING && t.kind === "audio" && !t.group && !t.vca ? [{ id: "arm", label: "Record Enable", checked: st.armed === id, edit: true, disabled: rec.on, run: () => ctx.act.arm(id) }] : []),
+    ...(RECORDING && t.kind === "audio" && !t.group && !t.vca && !t.midi ? [{ id: "arm", label: "Record Enable", checked: st.armed === id, edit: true, disabled: rec.on, run: () => ctx.act.arm(id) }] : []),
   ];
   const deleteOne: MenuEntry = { id: "delete-here", label: "", keys: keyOfId("delete-track"), danger: true, edit: true, run: () => deleteTracks([id]) };
   if (t.kind === "return") return [
@@ -7368,7 +7373,8 @@ function placeAudio(items: { hash: string; frames: number; name: string; offset?
   if (!canEdit() || !items.length) return { clips: added, tracks: made };
   undo.step("Add Audio", () => {
     for (const it of items) {
-      const t = items.length === 1 && track ? track : model.addTrack(it.name.slice(0, 64));
+      // Audio never lands on a MIDI track: it gets an audio track of its own, as in Live.
+      const t = items.length === 1 && track && !model.track(track)?.midi ? track : model.addTrack(it.name.slice(0, 64));
       if (t !== track) made.push(t);
       added.push(model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
     }
