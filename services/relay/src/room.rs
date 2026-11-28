@@ -145,41 +145,57 @@ pub async fn writer(db: PgPool, mut rx: mpsc::UnboundedReceiver<WriteReq>) {
     }
 }
 
-/// One statement: new peers, the update rows whose room still holds its
-/// lease, and the projects' edited_at. Returns the 1-based positions of the
-/// rows written.
+/// One statement: the update rows whose room still holds its lease, and for
+/// those rows only, their new peers and the projects' edited_at. Returns the
+/// 1-based positions of the rows written.
+///
+/// The lease rows are locked (in key order, so two batches can't wait on each
+/// other) until the statement commits. A takeover (`Room::load` bumps the
+/// epoch) waits for a batch that holds its lease, and so loads history that
+/// includes it; one that got there first makes the epoch not match, and the
+/// batch's rows are refused.
 async fn write_batch(db: &PgPool, batch: &[WriteReq]) -> Result<Vec<i64>, sqlx::Error> {
-    let (mut pp, mut pn, mut pu) = (Vec::new(), Vec::new(), Vec::new());
-    for w in batch {
+    let (mut pp, mut pn, mut pu, mut pi) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, w) in batch.iter().enumerate() {
         if let Some(user) = &w.user {
             for p in &w.new_peers {
                 pp.push(w.project.clone());
                 pn.push(*p as i64);
                 pu.push(user.clone());
+                pi.push(i as i64 + 1);
             }
         }
     }
-    let edited: Vec<String> = batch
+    let edited: Vec<i64> = batch
         .iter()
-        .filter(|w| w.doc == DocKind::Project && w.user.is_some())
-        .map(|w| w.project.clone())
+        .enumerate()
+        .filter(|(_, w)| w.doc == DocKind::Project && w.user.is_some())
+        .map(|(i, _)| i as i64 + 1)
         .collect();
     sqlx::query_scalar(
         "with u as (
            select * from unnest($1::text[], $2::text[], $3::bigint[], $4::bigint[], $5::bigint[], $6::bytea[])
              with ordinality as u(project, doc, seq, epoch, peer, bytes, i)),
+         held as (
+           select l.project, l.doc, l.epoch from room_leases l
+           where (l.project, l.doc, l.epoch) in (select project::uuid, doc::doc_kind, epoch from u)
+           order by l.project, l.doc
+           for share of l),
          ok as (
-           select u.* from u where exists (select 1 from room_leases l
+           select u.* from u where exists (select 1 from held l
              where l.project = u.project::uuid and l.doc = u.doc::doc_kind and l.epoch = u.epoch)),
          rows as (
            insert into update_log (project, doc, seq, epoch, peer, bytes)
            select project::uuid, doc::doc_kind, seq, epoch, peer, bytes from ok),
          peers as (
            insert into peers (project, peer, \"user\")
-           select project::uuid, peer, \"user\"::uuid from unnest($7::text[], $8::bigint[], $9::text[]) as p(project, peer, \"user\")
+           select p.project::uuid, p.peer, p.\"user\"::uuid
+           from unnest($7::text[], $8::bigint[], $9::text[], $10::bigint[]) as p(project, peer, \"user\", i)
+           where p.i in (select i from ok)
            on conflict do nothing),
          edited as (
-           update projects set edited_at = now() where id = any($10::text[]::uuid[]))
+           update projects set edited_at = now()
+           where id in (select project::uuid from ok where i = any($11::bigint[])))
          select i from ok",
     )
     .bind(batch.iter().map(|w| w.project.clone()).collect::<Vec<_>>())
@@ -191,6 +207,7 @@ async fn write_batch(db: &PgPool, batch: &[WriteReq]) -> Result<Vec<i64>, sqlx::
     .bind(pp)
     .bind(pn)
     .bind(pu)
+    .bind(pi)
     .bind(edited)
     .fetch_all(db)
     .await
