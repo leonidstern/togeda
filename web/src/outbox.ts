@@ -93,14 +93,22 @@ const later = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 || e.s
  */
 export async function sendOrKeep(item: Omit<OutItem, "id" | "at">): Promise<boolean> {
   await loaded;
+  const at = Date.now();
+  let first = false; // went out now and didn't get there: it comes before what queued up behind it
   // Behind others of the same kind: order matters (a preset's settings before the preset).
   // A song that's only on this computer: everything about it waits until Share puts it online.
-  if (!items.length && navigator.onLine && !(item.project && isLocalProject(item.project))) {
-    try { await call(item); return true; } catch (e) { if (!later(e)) throw e; }
+  // A call still on its way holds the queue too: a later one waits for its answer.
+  if (!items.length && !immediate && navigator.onLine && !(item.project && isLocalProject(item.project))) {
+    immediate++;
+    first = true;
+    try { await call(item); return true; } catch (e) { if (!later(e)) throw e; } finally {
+      immediate--;
+      if (!immediate && items.length) setTimeout(() => void flushOutbox(), 0); // what queued meanwhile goes on, in order
+    }
   }
   const user = knownUserId();
-  const kept: OutItem = { ...item, id: crypto.randomUUID(), at: Date.now(), ...(user ? { user } : {}) };
-  items.push(kept);
+  const kept: OutItem = { ...item, id: crypto.randomUUID(), at, ...(user ? { user } : {}) };
+  if (first) items.unshift(kept); else items.push(kept);
   outboxChanged.bump();
   await store("readwrite", (s) => s.put(kept)).catch(() => {});
   return false;
@@ -111,10 +119,12 @@ function call(i: Omit<OutItem, "id" | "at">): Promise<void> {
 }
 
 let flushing = false;
+/** Calls sent at once (sendOrKeep) and not answered yet. */
+let immediate = 0;
 /** Sends what waits, in order; stops at the first that has to wait again. */
 export async function flushOutbox(): Promise<void> {
   await loaded;
-  if (flushing || !items.length || !navigator.onLine) return;
+  if (flushing || immediate || !items.length || !navigator.onLine) return;
   flushing = true;
   try {
     const me = await myUserId();
