@@ -13,6 +13,7 @@
 // Blocked, the page says where to allow it, and connects once it's allowed.
 
 import type { DawArrange } from "../engine";
+import { fxAutomation } from "../automation";
 import { fxState, loadFxState } from "../fxstates";
 import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
@@ -179,6 +180,9 @@ export class BridgeClient {
   private lastSync: [Model, string, string] | null = null;
   private noState = new Set<string>();        // settings hashes that couldn't be fetched: load with defaults
   private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
+  /** "track|key" -> the automation lanes sent (JSON), and the parameter ids they play: their moves aren't the project's. */
+  private autoSent = new Map<string, string>();
+  private automated = new Map<string, Set<string>>();
   private mod: DawArrange | null = null;
   private nextReq = 1;
   private waiting = new Map<number, { ok: (m: BridgeMessage) => void; fail: (e: Error) => void }>();
@@ -292,6 +296,7 @@ export class BridgeClient {
       this.state = was === "off" ? "off" : "unreachable";
       this.chains.clear();
       this.sent.clear();
+      this.autoSent.clear();
       this.places = [];
       this.midiIns = [];
       this.midiOuts = [];
@@ -386,7 +391,8 @@ export class BridgeClient {
         const id = msg.id ?? "";
         if (msg.track.startsWith(PROCESS)) { if (!msg.echo) this.processRev++; return this.onChange(); }
         // An echo of our own "set": its text only, the value is already ours.
-        if (id && !msg.echo) {
+        // A parameter its lane plays: the lane's value, not a change to keep.
+        if (id && !msg.echo && !this.automated.get(k)?.has(id)) {
           (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;
           this.onParam(msg.track, msg.key, id, msg.v);
         }
@@ -804,9 +810,12 @@ export class BridgeClient {
         continue;
       }
       const state = (s: FxSlot) => (s.stateHash ? (fxState(s.stateHash) ?? null) : s.state);
+      const auto = fxAutomation(model, t.id);
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
-        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: state(s), by: s.by, params: s.params })) });
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: state(s), by: s.by, params: s.params, auto: auto[s.key] ?? {} })) });
+      for (const s of t.fx) this.autoSent.set(`${t.id}|${s.key}`, JSON.stringify(auto[s.key] ?? {}));
     }
+    this.syncAuto(model, want);
     this.syncValues(model);
     for (const id of this.sent.keys()) {
       if (want.has(id)) continue;
@@ -870,8 +879,10 @@ export class BridgeClient {
     o.signal?.addEventListener("abort", abort);
     try {
       // Settings stored by hash come from the bucket first (fxstates.ts).
+      // Plug-in automation (the lanes in Read), at the render's timeline frames.
+      const renderAuto = t && this.model ? fxAutomation(this.model, t.id) : {};
       const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => ({
-        key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params,
+        key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params, auto: renderAuto[s.key] ?? {},
         // Outboard gear: its settings as they are now (a MIDI port, a Ping's Delay are saved a moment later).
         state: (s.plugin.startsWith("Hardware:") && this.chains.get(trackId)?.slots.some((x) => x.key === s.key && x.status === "ok")
           ? (await this.slotState(trackId, s.key).catch(() => null))?.data : undefined)
@@ -957,6 +968,27 @@ export class BridgeClient {
   // Collaborators' parameter changes reach running plug-ins as they happen.
   // A slot that has just started gets every value again (it may have loaded
   // with values older than the project's).
+  /**
+   * Plug-in automation to the running chains: a slot's lanes when they
+   * change. A parameter whose lane stops playing gets its own value back
+   * (syncValues sends it again).
+   */
+  private syncAuto(model: Model, chains: Map<string, string>) {
+    for (const t of model.fxTracks()) {
+      if (!chains.has(t.id)) continue;
+      const auto = fxAutomation(model, t.id);
+      for (const s of t.fx) {
+        const k = `${t.id}|${s.key}`, lanes = auto[s.key] ?? {}, json = JSON.stringify(lanes);
+        const was = this.automated.get(k), now = new Set(Object.keys(lanes));
+        for (const id of was ?? []) if (!now.has(id)) delete this.values.get(k)?.[id];
+        if (now.size) this.automated.set(k, now); else this.automated.delete(k);
+        if (this.autoSent.get(k) === json) continue;
+        this.autoSent.set(k, json);
+        this.send({ t: "auto", track: t.id, key: s.key, lanes });
+      }
+    }
+  }
+
   private syncValues(model: Model) {
     const running = new Set<string>();
     for (const t of model.fxTracks()) {

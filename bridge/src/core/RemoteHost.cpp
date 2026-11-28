@@ -63,6 +63,10 @@ struct ShmBlock {
     int32_t hasMeter;
     float meter;
     char failure[120];
+    // Automation values for this block (Plugin::automate), set before it.
+    static constexpr int kAutos = 64;
+    int32_t autos;
+    struct { int32_t index; float v; } auto_[kAutos];
     float* left() { return reinterpret_cast<float*>(this + 1); }
     float* right() { return left() + maxFrames; }
 };
@@ -587,6 +591,7 @@ public:
             }
             shm_.waitOut(out, uint32_t(std::min<long long>(50000, std::chrono::duration_cast<std::chrono::microseconds>(left_).count())));
         }
+        b->autos = 0;
         std::memcpy(left, b->left(), sizeof(float) * size_t(frames));
         std::memcpy(right, b->right(), sizeof(float) * size_t(frames));
         if (!b->ok) {
@@ -625,6 +630,15 @@ public:
         return out;
     }
     void setParam(int index, float v) override { helper_->tell({{"t", "setParam"}, {"inst", inst_}, {"index", index}, {"value", v}}); }
+    // Automation goes with the next block, in its shared memory (the chain
+    // thread owns it between blocks); past kAutos a block, as setParam.
+    void automate(int index, float v) override {
+        ShmBlock* b = shm_.block;
+        for (int i = 0; i < b->autos; ++i)
+            if (b->auto_[i].index == index) { b->auto_[i].v = v; return; }
+        if (b->autos < ShmBlock::kAutos) b->auto_[b->autos++] = {index, v};
+        else setParam(index, v);
+    }
     bool paramValue(int index, float& v, std::string& text) override {
         const json r = helper_->askNow({{"t", "paramValue"}, {"inst", inst_}, {"index", index}}, kAskMs);
         if (!r.value("ok", false)) return false;
@@ -895,6 +909,7 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             if (b->quit.load(std::memory_order_acquire)) return;
             rt.begin(b->frames);
             if (b->reset) in->plugin->reset();
+            for (int i = 0; i < std::min<int32_t>(b->autos, ShmBlock::kAutos); ++i) in->plugin->automate(b->auto_[i].index, b->auto_[i].v);
             BlockTime t;
             t.sample = b->time.sample;
             t.bpm = b->time.bpm;

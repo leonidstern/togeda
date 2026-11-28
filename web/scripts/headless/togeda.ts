@@ -15,6 +15,7 @@ import { Model, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxOff } from "../../src/arrange/model";
+import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
 import { ringOut } from "../../src/arrange/ringout";
 import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests/ws.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
@@ -534,7 +535,8 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
     for (const [n, [index, t]] of jobs.entries()) {
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const id = `render:${n}:${t.id}`;
-      const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params,
+      const auto = fxAutomation(m, t.id);
+      const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {},
         state: sl.state ?? (sl.stateHash ? o.parts.plugins.get(sl.stateHash) ?? null : null) }));
       ws.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, rate: 48000, slots });
       let chain;
@@ -764,6 +766,30 @@ function slot(o: Open, t: Track, ref: string) {
   return s;
 }
 
+/**
+ * A lane's target from what an agent writes: vol, pan, or a plug-in
+ * parameter as "<plug-in>/<parameter>" (the plug-in by number, name or key;
+ * the parameter by id or name, as `fx <p> <track> show <n>` lists them).
+ */
+function autoTarget(t: Track, spec: string): string {
+  if (spec === "vol" || spec === "pan") return spec;
+  if (spec.startsWith("fx:")) return spec;
+  const cut = spec.lastIndexOf("/");
+  if (cut < 0) throw new Error(`auto: vol, pan or <plug-in>/<parameter> (like "1/gain"); ${t.name}'s plug-ins: ${t.fx.map((f, i) => `${i + 1} ${f.name}`).join(", ") || "none"}`);
+  const s = /^\d+$/.test(spec.slice(0, cut)) ? t.fx[Number(spec.slice(0, cut)) - 1] : t.fx.find((f) => f.key === spec.slice(0, cut) || f.name.toLowerCase() === spec.slice(0, cut).toLowerCase());
+  if (!s) throw new Error(`no plug-in ${spec.slice(0, cut)} on ${t.name}; it has: ${t.fx.map((f, i) => `${i + 1} ${f.name}`).join(", ") || "none"}`);
+  const want = spec.slice(cut + 1), info = s.info?.find((p) => p.id === want || p.name.toLowerCase() === want.toLowerCase());
+  if (!info && !(want in s.params) && s.info?.length) throw new Error(`${s.name} has no parameter ${want}; see fx <p> ${t.name} show ${t.fx.indexOf(s) + 1}`);
+  return fxTarget(s.key, info?.id ?? want);
+}
+/** A lane's name for agents: vol, pan, or "<plug-in>/<parameter name>". */
+function autoName(t: Track, target: string): string {
+  const x = parseFxTarget(target);
+  if (!x) return target;
+  const s = t.fx.find((f) => f.key === x.slot);
+  return `${s?.name ?? "(removed plug-in)"}/${s?.info?.find((p) => p.id === x.param)?.name ?? x.param}`;
+}
+
 // ---------- What changed (diff, --dry-run, --json) ----------
 
 type Data = ReturnType<typeof data>;
@@ -862,7 +888,8 @@ function data(o: Open) {
       ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
       ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
       ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
-    automation: Object.fromEntries((["vol", "pan"] as const).map((k) => [k, (m.autoLane(t.id, k)?.pts ?? []).map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 100) / 100}`)]).filter(([, v]) => v.length)),
+    automation: Object.fromEntries([...m.autoLanes().values()].filter((l) => l.node === t.id && l.pts.length)
+      .map((l) => [autoName(t, l.target), l.pts.map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 1000) / 1000}`)])),
   });
   return {
     project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(),
@@ -1155,24 +1182,35 @@ export const OPS: Record<string, Op> = {
     },
   },
   auto: {
-    usage: "auto <project> <track|main> vol|pan [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
+    usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
     write: true,
-    help: "volume (dB) or pan (-1..1) automation: list, put points (5=-6 9.3=0), clear all or a range",
+    help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0), clear all or a range; no lane lists the track's lanes",
     run: (o, a) => {
-      const [tname, target, ...pts] = a.pos;
+      const [tname, spec, ...pts] = a.pos;
       const m = o.model;
-      if (target !== "vol" && target !== "pan") throw new Error("auto: vol or pan");
-      const node = (tname ?? "").toLowerCase() === "main" ? m.masterId() : track(o, tname ?? "").id;
+      const isMain = (tname ?? "").toLowerCase() === "main";
+      const node = isMain ? m.masterId() : track(o, tname ?? "").id;
       if (!node) throw new Error("no track");
-      const lane = () => m.autoLane(node, target);
-      const show = () => (lane()?.pts ?? []).map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 100) / 100}`).join(" ") || "no points";
+      const t = isMain ? m.masterTrack()! : m.track(node)!;
+      const fmt = (v: number) => Math.round(v * 1000) / 1000;
+      const lineOf = (target: string) => (m.autoLane(node, target)?.pts ?? []).map((p) => `${bar(o, p.tick)}=${fmt(p.v)}`).join(" ");
+      if (!spec) {
+        o.readOnly = true;
+        return [...m.autoLanes().values()].filter((l) => l.node === node && l.pts.length)
+          .map((l) => `${autoName(t, l.target)}${l.read ? "" : " (off)"}: ${lineOf(l.target)}`).join("\n") || `${t.name} has no automation`;
+      }
+      const target = autoTarget(t, spec);
+      const show = () => lineOf(target) || "no points";
       if (!pts.length && !a.flags.clear) { o.readOnly = true; return show(); }
       const from = a.flags.from ? tick(o, String(a.flags.from)) : -Infinity, to = a.flags.to ? tick(o, String(a.flags.to)) : Infinity;
-      const remove = a.flags.clear ? (lane()?.pts ?? []).filter((p) => p.tick >= from && p.tick <= to).map((p) => p.id) : [];
+      const lane = m.autoLane(node, target);
+      const remove = a.flags.clear ? (lane?.pts ?? []).filter((p) => p.tick >= from && p.tick <= to).map((p) => p.id) : [];
       const put = pts.map((x) => {
         const [at, v] = x.split("=");
         if (v === undefined) throw new Error(`"${x}": a point is <bar>=<value>, like 5=-6`);
-        return { tick: tick(o, at), v: num(v, "value") };
+        const n = num(v, "value");
+        if (parseFxTarget(target) && (n < 0 || n > 1)) throw new Error(`"${x}": a plug-in parameter goes from 0 to 1`);
+        return { tick: tick(o, at), v: n };
       });
       if (!m.editAuto(node, target, { remove, put })) throw new Error("the track is protected, or too many points");
       return show();

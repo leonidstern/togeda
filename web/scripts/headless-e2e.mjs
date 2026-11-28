@@ -137,6 +137,13 @@ try {
     togeda("fx", G, "tone", "bypass", "1", "on");
     json("bounce", G, join(tmp, "byp.wav"));
     ok(samples(join(tmp, "byp.wav")).every((v, i) => v === src[i]), "a bypassed plug-in leaves the audio as it was");
+    // Plug-in automation (Leo 2026-11-28): Test Gain's gain from 0 at bar 1 to 0.5 at bar 2 (2 s at 120), then held: the host plays the lane.
+    togeda("fx", G, "tone", "bypass", "1", "off");
+    togeda("auto", G, "tone", "1/gain", "1=0", "2=0.5");
+    ok(/Test Gain\/gain: 1\.1\.1=0 2\.1\.1=0\.5/.test(togeda("auto", G, "tone")), "auto: a plug-in parameter's lane, listed by plug-in and parameter");
+    json("bounce", G, join(tmp, "auto.wav"));
+    const au = samples(join(tmp, "auto.wav")), win = (s) => { let p = 0; for (let i = Math.round(s * 48000); i < Math.round(s * 48000) + 480; i++) p = Math.max(p, Math.abs(au[2 * i])); return p / peakOf(src); };  // interleaved: frame i is au[2i]
+    ok(win(0.02) < 0.03 && Math.abs(win(1) - 0.5) < 0.03 && Math.abs(win(3) - 1) < 0.01, `plug-in automation printed: ${[0.02, 1, 3].map((t) => win(t).toFixed(2)).join(", ")} of the source at 0, 1, 3 s`);
   } else console.log("skip printed plug-ins (no daw-bridge-headless)");
 
   // A template: tracks, mix and plug-ins, no audio.

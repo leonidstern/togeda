@@ -42,7 +42,7 @@ import { editPlaces, openAgentEdits } from "./agentEdits";
 import { revertAgentEdits } from "./ui/AgentBar";
 import { withTake } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
-import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
+import { AutoRecorder, fxNames, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
 import { MAX_MARKERS, WarpMap, type WarpMarker } from "./warpmap";
@@ -319,11 +319,32 @@ const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
 const newAutoRec = () => new AutoRecorder(model, () => model.ticksFor(playheadTick(), model.rate() * 0.1), () => model.ticksFor(playheadTick(), model.rate() * 0.01));
 let autoRec = newAutoRec();
 const autoNode = (track: string) => (track === "master" ? model.masterId() : track);
-const staticAuto = (track: string, target: AutoTarget) =>
-  target === "pan" ? model.track(track)?.pan ?? 0 : track === "master" ? model.master().volumeDb : model.track(track)?.volumeDb ?? 0;
+/** A track's plug-in slot by its key (Main's too). */
+const fxSlotOf = (track: string, key: string) => (track === "master" ? model.masterTrack() : model.track(track))?.fx.find((f) => f.key === key);
+/** A plug-in parameter's own value: the project's, else what the plug-in host says, else the middle. */
+function fxValue(track: string, key: string, param: string): number {
+  const v = fxSlotOf(track, key)?.params[param];
+  if (v !== undefined) return v;
+  const id = track === "master" ? model.masterId() : track;
+  return bridge.params.get(`${id}|${key}`)?.find((p) => p.id === param)?.v ?? 0.5;
+}
+const staticAuto = (track: string, target: AutoTarget) => {
+  const fx = parseFxTarget(target);
+  if (fx) return fxValue(track, fx.slot, fx.param);
+  return target === "pan" ? model.track(track)?.pan ?? 0 : track === "master" ? model.master().volumeDb : model.track(track)?.volumeDb ?? 0;
+};
+// Plug-in lanes are named "<plug-in> <parameter>", from the project's saved names, else the plug-in host's list.
+fxNames.name = (node, t) => {
+  const fx = parseFxTarget(t);
+  if (!fx || !node) return null;
+  const tr = node === model.masterId() ? model.masterTrack() : model.track(node);
+  const s = tr?.fx.find((f) => f.key === fx.slot);
+  const p = s?.info?.find((x) => x.id === fx.param)?.name ?? bridge.params.get(`${node}|${fx.slot}`)?.find((x) => x.id === fx.param)?.name;
+  return s ? `${s.name} ${p ?? fx.param}` : null;
+};
 /** What I hear from a control now: held, else its lane in Read, else its static value. */
 function heardAuto(track: string, target: AutoTarget): number {
-  const live = target === "vol" ? st.liveVol.get(track) : st.livePan.get(track);
+  const live = target === "vol" ? st.liveVol.get(track) : target === "pan" ? st.livePan.get(track) : undefined;
   if (live !== undefined) return live;
   const node = autoNode(track), lane = node ? model.autoPlays(node, target) : undefined;
   return lane ? autoValueAt(lane.pts, target, playheadTick()) : staticAuto(track, target);
@@ -332,6 +353,15 @@ const newAutoEdit = () => createAutoEdit({
   model, st, rec: autoRec, rows: () => rows, view: () => view(), snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
   invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
   staticValue: staticAuto, heardValue: heardAuto,
+  fxParams: (track) => {
+    const id = autoNode(track), tr = track === "master" ? model.masterTrack() : model.track(track);
+    return (tr?.fx ?? []).filter((f) => !f.plugin.startsWith("Hardware:")).map((f) => {
+      const live = bridge.params.get(`${id}|${f.key}`);
+      const params = live?.length ? live.filter((p) => !p.id.startsWith("__")).map((p) => ({ id: p.id, name: p.name || p.id }))
+        : (f.info ?? []).map((p) => ({ id: p.id, name: p.name || p.id }));
+      return { key: f.key, name: f.name, params };
+    });
+  },
 });
 let autoEdit = newAutoEdit();
 // The tempo track (./tempoEdit.ts): tempo and signature changes.
@@ -869,6 +899,7 @@ const ctx: Ctx = {
   drops,
   loudness: (reset) => engine.loudness(reset),
   autoNode,
+  autoShownOf: (track) => autoEdit.shown(track),
   importReport: () => importReport,
   copy: {
     pick: () => pick,

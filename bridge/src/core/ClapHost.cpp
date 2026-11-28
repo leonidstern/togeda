@@ -301,6 +301,16 @@ public:
         }
         if (onParamChanged) onParamChanged(index);
     }
+    // Automation: the same, without telling the page.
+    void automate(int index, float n) override {
+        if (index < 0 || size_t(index) >= infos_.size()) return;
+        const auto& info = infos_[size_t(index)];
+        double v = info.min_value + double(n) * (info.max_value - info.min_value);
+        if (info.flags & CLAP_PARAM_IS_STEPPED) v = std::round(v);
+        values_[size_t(index)] = v;
+        std::lock_guard<std::mutex> lock(pendingMutex_);
+        pending_.emplace_back(info.id, v);
+    }
     bool meter(float& raw) override {
         if (!hasMeter_) return false;
         raw = meterRaw_;

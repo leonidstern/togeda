@@ -93,6 +93,15 @@ both at once, right-click the line and pick **Show Pan in Own Lane** (or
 Volume). That lane opens under the track. **Hide This Lane**, in its own
 right-click menu, closes it again, and its points stay.
 
+**Automate any plug-in.** Every parameter of a track's plug-ins can have
+its own lane, as in Pro Tools. Right-click the line and pick **Show Plug-in
+Lane**, then the plug-in and the parameter. Its lane opens under the track,
+and you draw and edit it like Volume. A plug-in lane goes from 0 to 100%
+of the parameter's range. Once it has points, the first pop-up lists it
+too, so it can sit on the track itself. The lane plays while you listen,
+and in every export, Commit Track and Render, through Togeda's plug-in
+host, a step every 128 samples. Main's plug-ins have lanes too.
+
 On the track, a clip's name bar still moves and trims the clip; the rest of
 the track edits the line.
 
@@ -139,7 +148,10 @@ the track edits the line.
   the old line when you let go. Latch keeps your last value until you press
   Stop.
 - **Off** stops the lane, for everyone, and the track plays at its volume and
-  pan again.
+  pan again. A plug-in goes back to its own setting.
+
+Touch and Latch record volume and pan. Plug-in lanes are drawn, typed or
+written by an agent.
 
 Touch and Latch write where you hear the music, after your speakers' delay.
 If someone else draws points in the same stretch while you record a pass,
@@ -150,7 +162,8 @@ lane plays, the track's volume and pan boxes follow it in blue.
 
 The mix and **As Heard** stems include automation. **For Mixing** stems leave
 it out, so the engineer gets the raw tracks. DAWproject export and import
-keep volume, pan, Main and plug-in parameter lanes.
+keep volume, pan, Main and plug-in parameter lanes, and imported plug-in
+lanes now play.
 
 ![Automation on the tracks, with Pan in its own lane under Bass](images/automation.png)
 

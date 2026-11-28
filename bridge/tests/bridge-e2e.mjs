@@ -207,6 +207,19 @@ try {
     ok(Math.abs((p2.list?.[0]?.v ?? 0) - 0.125) < 1e-6, `saved values go on top of the state blob at load: ${p2.list?.[0]?.v}`);
     b.send({ t: "unchain", track: "t2" });
 
+    // Plug-in automation (Leo 2026-11-28): a lane on Test Gain's gain, 0 at frame 0 to 0.5 at 4096 then held,
+    // played from the blocks' timeline (set before every Chain::kAutoStep frames); an empty set lets go of it.
+    b.send({ t: "chain", track: "t3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", params: { gain: 0.5 } }] });
+    const t3 = (t) => b.next((m) => (m.t === t && m.track === "t3") || m.t === "error");
+    let c3 = await t3("chain");
+    while (c3.slots?.some((s) => s.status !== "ok")) c3 = await t3("chain");
+    b.send({ t: "auto", track: "t3", key: "g", lanes: { gain: [[0, 0], [4096, 0.5]], nope: [[0, 1]] } });
+    const flat = { l: new Float32Array(8192).fill(0.25), r: new Float32Array(8192).fill(0.25) };
+    const ga = await stream(b, c3.stream, 1, 0, flat, 8192);
+    const gainAt = (k) => ga.get(k)?.[0] / 0.25;
+    ok(gainAt(1) < 0.01 && Math.abs(gainAt(2048) - 0.5) < 0.04 && Math.abs(gainAt(6000) - 1) < 1e-6, `a plug-in lane plays live: gain ${[1, 2048, 6000].map((k) => gainAt(k)?.toFixed(3)).join(", ")} at frames 1, 2048, 6000`);
+    b.send({ t: "unchain", track: "t3" });
+
     // Latency change: reported, applied from the next epoch.
     b.send({ t: "set", track: "t1", key: "a", i: 1, v: 1 });
     ok((await b.msg("latency")).samples === 2000, "latency change reported");

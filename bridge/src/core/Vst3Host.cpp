@@ -320,6 +320,10 @@ public:
         queue(ids_[size_t(index)], v);
         if (onParamChanged) onParamChanged(index);
     }
+    // Automation: to the processor only (the controller is the main thread's).
+    void automate(int index, float v) override {
+        if (index >= 0 && size_t(index) < ids_.size()) queue(ids_[size_t(index)], v);
+    }
     bool meter(float& raw) override {
         if (!hasMeter_) return false;
         raw = meterRaw_;
