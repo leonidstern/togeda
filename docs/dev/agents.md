@@ -318,7 +318,7 @@ Sound goes nowhere unless `--sound` (a silent clock, `DAW_BRIDGE_NATIVE_OUT=null
 | `eval <js>` | JavaScript in the page |
 
 `start` runs `togeda-agent serve` in the background: it holds the app and
-answers the other commands over HTTP on 127.0.0.1 (`agent.json` has its port).
+answers the other commands over HTTP on 127.0.0.1, one at a time, only with the token in `agent.json` (owner-only, with its port).
 
 ## In the code
 
