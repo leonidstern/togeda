@@ -915,6 +915,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar]]   find audio in your Places, ~/Music, ~/Splice",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
+      "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits; --dry-run says what a",
@@ -1017,6 +1018,39 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   return text(asJson && cmd === "info" ? data(o) : r, chg); // info's JSON is the project's data, as json gives it
 }
 
+/**
+ * togeda watch (idea 8): what changes in a project as it happens, as lines (or
+ * JSON lines): the window's edits ("you", written to the file a few seconds
+ * after they settle) and agents' named runs. --once waits for the next change
+ * and exits, as `labit wait` does for pins; --timeout <s> gives up.
+ */
+async function watch(path: string, o: { json: boolean; once: boolean; timeout: number }) {
+  const file = songFileOf(path);
+  let prev = await open(file), seen = stamp(file);
+  const known = new Set([...prev.doc.getAllChanges()].flatMap(([peer, list]) => list.map((c) => `${peer}:${c.counter}`)));
+  const end = o.timeout > 0 ? Date.now() + o.timeout * 1000 : Infinity;
+  if (!o.json && !o.once) process.stdout.write(`watching ${file}\n`);
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (Date.now() > end) { process.stdout.write(o.json ? JSON.stringify({ ok: true, timeout: true }) + "\n" : "no change\n"); return; }
+    const now = stamp(file);
+    if (now.mtime === seen.mtime && now.size === seen.size) continue;
+    seen = now;
+    let next: Open;
+    try { next = await open(file); } catch { continue; } // mid-write: the next look
+    const fresh = [...next.doc.getAllChanges()].flatMap(([peer, list]) => list.filter((c) => !known.has(`${peer}:${c.counter}`)));
+    for (const [peer, list] of next.doc.getAllChanges()) for (const c of list) known.add(`${peer}:${c.counter}`);
+    const by = [...new Set(fresh.map((c) => c.message?.split(":")[0] ?? "you"))];
+    const chg = changes(data(prev), data(next));
+    prev = next;
+    if (!chg.length) continue;
+    const at = new Date().toISOString().slice(11, 19);
+    if (o.json) process.stdout.write(JSON.stringify({ at, by, runs: [...new Set(fresh.map((c) => c.message).filter(Boolean))], changes: chg.map(changeLine) }) + "\n");
+    else process.stdout.write(`${at}  ${by.join(", ")}\n${chg.map((c) => `  ${changeLine(c)}`).join("\n")}\n`);
+    if (o.once) return;
+  }
+}
+
 /** togeda serve: projects kept open; each request a command line as a JSON array, the answer its output (400: the error). */
 async function serve(port: number) {
   serving = true;
@@ -1049,6 +1083,11 @@ async function serve(port: number) {
 }
 
 export async function main(argv: string[]) {
+  if (argv[0] === "watch") {
+    const a = parse(argv.slice(1));
+    if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json]");
+    return watch(a.pos[0], { json: !!a.flags.json, once: !!a.flags.once, timeout: a.flags.timeout ? Number(a.flags.timeout) : 0 });
+  }
   if (argv[0] === "serve") {
     const a = parse(argv.slice(1));
     return serve(a.flags.port ? Number(a.flags.port) : 47870);
