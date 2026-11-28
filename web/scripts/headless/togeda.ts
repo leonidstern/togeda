@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { LoroDoc } from "loro-crdt";
+import { LoroDoc, VersionVector } from "loro-crdt";
 import { Model, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
@@ -365,6 +365,75 @@ function slot(o: Open, t: Track, ref: string) {
   return s;
 }
 
+// ---------- What changed (diff, --dry-run, --json) ----------
+
+type Data = ReturnType<typeof data>;
+type Change = { kind: "added" | "removed" | "changed"; what: string; from?: unknown; to?: unknown };
+
+/** What differs between two looks at a project, as short facts ("tone: volumeDb 0 → -6"). */
+function changes(a: Data, b: Data): Change[] {
+  const out: Change[] = [];
+  const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+  const field = (what: string, x: unknown, y: unknown) => { if (!same(x, y)) out.push({ kind: "changed", what, from: x, to: y }); };
+  field("name", a.name, b.name); field("bpm", a.bpm, b.bpm); field("signature", a.sig, b.sig); field("Main volumeDb", a.main.volumeDb, b.main.volumeDb);
+  const byKey = <T,>(list: T[], key: (x: T) => string) => new Map(list.map((x) => [key(x), x]));
+  const secA = byKey(a.sections, (x) => x.at), secB = byKey(b.sections, (x) => x.at);
+  for (const [k, x] of secA) if (!secB.has(k)) out.push({ kind: "removed", what: `section ${x.name} at ${k}` });
+  for (const [k, x] of secB) if (!secA.has(k)) out.push({ kind: "added", what: `section ${x.name} at ${k}` }); else field(`section at ${k}`, secA.get(k)!.name, x.name);
+  const ta = byKey([...a.tracks, ...a.returns], (t) => t.id), tb = byKey([...b.tracks, ...b.returns], (t) => t.id);
+  for (const [id, t] of ta) if (!tb.has(id)) out.push({ kind: "removed", what: `track ${t.name}` });
+  for (const [id, t] of tb) {
+    const o = ta.get(id);
+    if (!o) { out.push({ kind: "added", what: `track ${t.name}${t.clips.length ? ` with ${t.clips.length} clip(s)` : ""}` }); continue; }
+    for (const k of ["name", "volumeDb", "pan", "mute", "out"] as const) field(`${t.name}: ${k}`, o[k], t[k]);
+    const pa = byKey(o.plugins, (p) => p.key), pb = byKey(t.plugins, (p) => p.key);
+    for (const [k, p] of pa) if (!pb.has(k)) out.push({ kind: "removed", what: `${t.name}: plug-in ${p.name}` });
+    for (const [k, p] of pb) {
+      const q = pa.get(k);
+      if (!q) { out.push({ kind: "added", what: `${t.name}: plug-in ${p.name}` }); continue; }
+      field(`${t.name}: ${p.name} bypass`, q.bypass, p.bypass);
+      for (const key of new Set([...Object.keys(q.params), ...Object.keys(p.params)])) field(`${t.name}: ${p.name} ${key}`, q.params[key], p.params[key]);
+    }
+    if (!same(o.plugins.map((p) => p.key), t.plugins.map((p) => p.key)) && pa.size === pb.size) out.push({ kind: "changed", what: `${t.name}: plug-in order`, from: o.plugins.map((p) => p.name), to: t.plugins.map((p) => p.name) });
+    field(`${t.name}: automation`, o.automation, t.automation);
+    const ca = byKey(o.clips, (c) => c.id), cb = byKey(t.clips, (c) => c.id);
+    for (const [cid, c] of ca) if (!cb.has(cid) && ![...tb.values()].some((x) => x.clips.some((y) => y.id === cid))) out.push({ kind: "removed", what: `${t.name}: clip ${c.name} at ${c.at} #${cid}` });
+    for (const [cid, c] of cb) {
+      const old = ca.get(cid) ?? [...ta.values()].flatMap((x) => x.clips.map((y) => ({ ...y, track: x.name }))).find((y) => y.id === cid);
+      if (!old) { out.push({ kind: "added", what: `${t.name}: clip ${c.name} at ${c.at} #${cid}` }); continue; }
+      if ("track" in old && old.track !== t.name) out.push({ kind: "changed", what: `clip ${c.name} #${cid} track`, from: old.track, to: t.name });
+      for (const k of ["name", "at", "to", "gainDb", "fades", "warp", "muted"] as const) field(`${t.name}: clip ${c.name} #${cid} ${k}`, (old as Record<string, unknown>)[k], (c as Record<string, unknown>)[k]);
+    }
+  }
+  const fa = byKey(a.files, (f) => f.hash), fb = byKey(b.files, (f) => f.hash);
+  for (const [h, f] of fb) if (!fa.has(h)) out.push({ kind: "added", what: `file ${f.name} (${f.seconds} s)` });
+  for (const [h, f] of fa) if (!fb.has(h)) out.push({ kind: "removed", what: `file ${f.name}` });
+  return out;
+}
+const changeLine = (c: Change) => (c.kind === "changed" ? `~ ${c.what}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}` : `${c.kind === "added" ? "+" : "-"} ${c.what}`);
+
+/** The project as it was just before `since` (an ISO time or "10m" ago) or before the last `runs` named runs. */
+function before(o: Open, opts: { since?: string; runs?: number }): Open {
+  const all = [...o.doc.getAllChanges()].flatMap(([peer, list]) => list.map((c) => ({ peer, c })));
+  let cut: number;
+  if (opts.since) {
+    const m = /^(\d+(?:\.\d+)?)\s*(s|m|h)$/.exec(opts.since);
+    cut = m ? Date.now() / 1000 - Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2] as "s"] : Date.parse(opts.since) / 1000;
+    if (!Number.isFinite(cut)) throw new Error(`--since: a time (2026-11-28T08:00) or an age (10m, 2h), not "${opts.since}"`);
+  } else {
+    const runs = [...new Set(all.filter((x) => x.c.message).sort((x, y) => y.c.timestamp - x.c.timestamp || y.c.lamport - x.c.lamport).map((x) => x.c.message!))];
+    const n = Math.max(1, opts.runs ?? 1);
+    if (!runs.length) throw new Error("no named runs in this project yet: use --since");
+    const msgs = new Set(runs.slice(0, n));
+    cut = Math.min(...all.filter((x) => x.c.message && msgs.has(x.c.message)).map((x) => x.c.timestamp));
+  }
+  // Every change before the cut (by time; a change with no time counts as before), as a version to fork at.
+  const vv = new Map<`${number}`, number>();
+  for (const { peer, c } of all) if (!c.timestamp || c.timestamp < cut) vv.set(peer, Math.max(vv.get(peer) ?? 0, c.counter + c.length));
+  const doc = o.doc.forkAt(o.doc.vvToFrontiers(VersionVector.parseJSON(vv)));
+  return { ...o, doc, model: new Model(doc as never, "agent") };
+}
+
 // ---------- Reading ----------
 
 const bar = (o: Open, t: number) => o.model.barsText(t);
@@ -389,8 +458,12 @@ function data(o: Open) {
   const m = o.model;
   const trk = (t: Track) => ({
     id: t.id, name: t.name, kind: t.kind, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, out: t.out,
-    plugins: t.fx.map((f) => ({ name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass })),
-    clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
+    plugins: t.fx.map((f) => ({ key: f.key, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, params: f.params })),
+    clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb,
+      ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
+      ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
+      ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
+    automation: Object.fromEntries((["vol", "pan"] as const).map((k) => [k, (m.autoLane(t.id, k)?.pts ?? []).map((p) => `${bar(o, p.tick)}=${Math.round(p.v * 100) / 100}`)]).filter(([, v]) => v.length)),
   });
   return {
     project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(),
@@ -516,6 +589,15 @@ export const OPS: Record<string, Op> = {
       });
       o.model.setFades(edits);
       return `${edits.length} clip(s) faded`;
+    },
+  },
+  diff: {
+    usage: "diff <project> [--runs n | --since 10m|<time>]",
+    help: "what changed since before the last named run (or the last n runs, or a time): tracks, clips, mix, plug-ins, automation",
+    run: (o, a) => {
+      const was = before(o, { since: a.flags.since ? String(a.flags.since) : undefined, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined });
+      const c = changes(data(was), data(o));
+      return c.length ? c.map(changeLine).join("\n") : "no changes";
     },
   },
   history: {
@@ -690,8 +772,16 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   // --agent <name> (or TOGEDA_AGENT): who's editing, in every commit's name and backup.
   const ai = argv.indexOf("--agent");
   const agent = String((ai >= 0 ? argv.splice(ai, 2)[1] : undefined) ?? process.env.TOGEDA_AGENT ?? "agent").replace(/[:\n]/g, " ").trim() || "agent";
+  // --json: one JSON answer ({ok, command, result, changes}); --dry-run: a write says what it would change and saves nothing.
+  const flag = (f: string) => { const i = argv.indexOf(f); if (i < 0) return false; argv.splice(i, 1); return true; };
+  const asJson = flag("--json"), dry = flag("--dry-run");
   const [cmd, ...rest] = argv;
-  const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+  const plain = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+  const text = (v: unknown, chg?: Change[] | null) => {
+    if (asJson) return JSON.stringify({ ok: true, command: cmd, result: v, ...(chg ? { changes: chg.map(changeLine) } : {}), ...(dry ? { dryRun: true } : {}) });
+    if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : "would change nothing";
+    return plain(v);
+  };
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
@@ -699,7 +789,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
-      "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits."].join("\n");
+      "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits; --dry-run says what a",
+      "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error})."].join("\n");
   }
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
@@ -736,20 +827,23 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     // One name for the whole batch: Revert takes it back as one.
     const off = nameCommits(o, agent, lines.length === 1 ? lines[0] : `batch of ${lines.length}: ${lines.slice(0, 3).join("; ")}${lines.length > 3 ? "; …" : ""}`);
     const before = o.doc.oplogVersion();
+    const look = dry || asJson ? data(o) : null;
     const results: string[] = [];
     try {
       lines.forEach((line, i) => {
         const [c, ...args] = words(line);
         const op2 = OPS[c];
         if (!op2 || c === "batch") throw new Error(`line ${i + 1}: no command "${c}" (nothing saved)`);
-        try { results.push(text(op2.run(o, parse(args)))); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
+        try { results.push(plain(op2.run(o, parse(args)))); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
       });
     } catch (e) {
       kept.delete(o.file); // its edits so far stay unsaved: the next command opens the file again
       throw e;
     } finally { off(); }
+    const chg = look ? changes(look, data(o)) : null;
+    if (dry) { kept.delete(o.file); return text(results, chg); } // the edits stay unsaved: the next command opens the file again
     if (o.doc.oplogVersion().compare(before) !== 0) await saveKept(o);
-    return results.join("\n");
+    return asJson ? text(results, chg) : results.join("\n");
   }
   const op = OPS[cmd];
   if (!op) throw new Error(`no command "${cmd}": togeda help`);
@@ -762,13 +856,16 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   o.what = [cmd, ...rest.filter((x) => x !== path)].join(" ");
   const off = op.write ? nameCommits(o, agent, o.what) : () => {};
   const before = o.doc.oplogVersion();
+  const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
   try { r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
+  const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
+    if (dry) { kept.delete(o.file); return text(r, chg); }
     if (o.doc.oplogVersion().compare(before) === 0) throw new Error("nothing changed (a protected track, or the same value)");
     await saveKept(o);
   }
-  return text(r);
+  return text(asJson && cmd === "info" ? data(o) : r, chg); // info's JSON is the project's data, as json gives it
 }
 
 /** togeda serve: projects kept open; each request a command line as a JSON array, the answer its output (400: the error). */
@@ -807,5 +904,11 @@ export async function main(argv: string[]) {
     const a = parse(argv.slice(1));
     return serve(a.flags.port ? Number(a.flags.port) : 47870);
   }
-  process.stdout.write((await run(argv)) + "\n");
+  try {
+    process.stdout.write((await run(argv)) + "\n");
+  } catch (e) {
+    if (!argv.includes("--json")) throw e;
+    process.stdout.write(JSON.stringify({ ok: false, command: argv[0], error: e instanceof Error ? e.message : String(e) }) + "\n");
+    process.exitCode = 1;
+  }
 }
