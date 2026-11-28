@@ -21,7 +21,8 @@ headless on their Mac with one tool, this command line, and no web tools.
 - **Tools first.** Every question about the song has a command that measures
   it: `listen`, `analyze`, `music`, `compare --deep`, `taste check`,
   `fx <p> <track> show <n>` (a plug-in's settings: reverb size, delay time,
-  mix), `library search`. Run it and quote its numbers; never answer from a
+  mix), `library search` / `library find Omnisphere …` (its own filters).
+  Omnisphere's sound and effects: `fx <p> <track> patch|fxrack|effect <n> …`. Run it and quote its numbers; never answer from a
   guess, and never say togeda can't do something before `togeda help` and
   trying the command.
 - **References:** a link the person gave or asked about: `taste add "<name>"

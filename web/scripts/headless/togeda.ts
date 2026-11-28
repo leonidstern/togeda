@@ -3001,9 +3001,9 @@ export const OPS: Record<string, Op> = {
     }),
   },
   fx: {
-    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n> | presets <n> [words] | preset <n> <name|number>]",
+    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
     write: true,
-    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet), list its own presets or load one by name",
+    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet), list its own presets or load one by name; Omnisphere (Spectrasonics): load a patch from the person's library, an FX rack preset or one effect",
     run: async (o, a) => {
       const [tname, action, ...args] = a.pos;
       const m = o.model;
@@ -3343,7 +3343,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   the generative side: patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
-      "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags",
+      "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
