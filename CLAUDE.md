@@ -829,7 +829,8 @@ raise only if Leo reports zoom blur or lag), Sequence Clips, Align Starts to
 Insert Line, showing a knob's automation lane when it moves, pushing later
 automation points, fade-anchored trims, and Pro Tools' Scrub, audition with
 pre-roll, zoom presets and named track heights (left out as rudimentary),
-likes on comments (Leo 2026-11-28, "remove likes feature": gone from the
+Loro rebuilt for size (Leo 2026-11-28, "keep og loro": stock loro-crdt in the app and the CLI; 4.2 → 3.0 MB was
+not worth a slower open and a binary in the repo), likes on comments (Leo 2026-11-28, "remove likes feature": gone from the
 panel, review pages and the .csv; the api's like route too, the db column and
 the review reply's `likes` fields stay for pages from before; claimComments
 still rewrites old offline `reactions` keys so the relay takes them),
