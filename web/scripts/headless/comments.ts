@@ -97,6 +97,7 @@ export function replyTakes(o: CommentHost, id: string, clipId: string, takes: No
   if (takes.length < 2 || takes.length > 6) throw new Error("takes: 2 to 6 of them (--a, --b, --c …)");
   const m = o.model, c = m.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  if (c.nl) throw new Error(`${c.name} is locked for agents: no takes for it`);
   const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
   if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
   const o0 = c.span.o / m.midiFramesPerTick();

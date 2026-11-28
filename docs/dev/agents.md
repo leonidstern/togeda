@@ -70,6 +70,10 @@ comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--c …] [--words …]` answers with A/B/C versions of the comment's bars on that
 MIDI clip (notes as in `notes`, beats from the clip's start); they ride on
 the reply (`takes`) and change nothing until the person keeps one.
+Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an
+edit leaves them as they are (said on stderr), a clip with Lock for Agents
+refuses `notes` and `takes`, and `delete` keeps clips and tracks with locked
+notes.
 The window shows an agent's edits in the agent bar with Revert, tints the
 bars it changed, and holds a pickup while the person drags or types.
 

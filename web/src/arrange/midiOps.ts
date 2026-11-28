@@ -13,7 +13,7 @@
 import { PPQ, type Model, type Note } from "./model";
 
 export type NoteIn = { pitch: string | number; at: number; length: number; velocity?: number };
-export type NoteOut = { id: string; pitch: string; note: number; at: number; length: number; velocity: number };
+export type NoteOut = { id: string; pitch: string; note: number; at: number; length: number; velocity: number; locked?: true };
 
 const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SHOWN = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -37,7 +37,7 @@ export function readNotes(model: Model, clipId: string): NoteOut[] {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
   const o = c.span.o / model.midiFramesPerTick();
-  return c.notes.map((n) => ({ id: n.id, pitch: pitchName(n.p), note: n.p, at: round((n.t - o) / BEAT), length: round(n.d / BEAT), velocity: n.v }));
+  return c.notes.map((n) => ({ id: n.id, pitch: pitchName(n.p), note: n.p, at: round((n.t - o) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}) }));
 }
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -57,6 +57,10 @@ function named(model: Model, by: string, what: string) {
   const doc = model.doc as unknown as { setNextCommitMessage?: (m: string) => void };
   doc.setNextCommitMessage?.(`${by}: ${what}`);
 }
+
+/** Says (on stderr, once per call) that some notes were locked and left alone; the rest of the edit still went in. */
+let lockedNote = (n: number) => { console.warn(`${n} locked note${n === 1 ? "" : "s"} left as ${n === 1 ? "it is" : "they are"} (locked for agents)`); };
+export function onLocked(f: (n: number) => void) { lockedNote = f; }
 
 /** A new MIDI track; returns its id. */
 export function midiTrack(model: Model, name: string, opts: { after?: string | null; by?: string } = {}): string {
@@ -87,7 +91,9 @@ export function setNotes(model: Model, clipId: string, edit: { add?: NoteIn[]; r
   const remove = edit.clear ? c.notes.map((n) => n.id) : edit.remove ?? [];
   const t = model.track(c.span.t);
   named(model, opts.by ?? "Agent", `${put.length && !remove.length ? "Add Notes" : !put.length ? "Delete Notes" : "Change Notes"} on ${t?.name ?? "a track"}`);
-  const ids = model.editNotes(clipId, { put, remove });
-  if (!ids) throw new Error(`${t?.name ?? "the track"} is protected`);
+  const ids = model.editNotes(clipId, { put, remove }, true, "agent");
+  // Locked for agents (pick 15): the person's locked notes stay as they are, and the agent hears why.
+  if (!ids) throw new Error(c.nl ? `${c.name} on ${t?.name ?? "its track"} is locked for agents: its notes stay as they are` : `${t?.name ?? "the track"} is protected`);
+  if (model.lockedOut) lockedNote(model.lockedOut);
   return ids;
 }

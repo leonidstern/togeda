@@ -307,9 +307,14 @@ export type Clip = {
   notes?: Note[];
   /** A MIDI clip's loop (Live's clip loop): source ticks [start, start + length) repeat over the whole clip. */
   ml?: [number, number];
+  /** Lock for Agents on the whole clip (pick 15): agents can't touch any of its notes. */
+  nl?: boolean;
 };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
-export type Note = { id: string; p: number; t: number; d: number; v: number };
+/** `lk`: locked for agents (Leo 2026-11-28, pick 15): an agent can't change, move or delete it; you still can. */
+export type Note = { id: string; p: number; t: number; d: number; v: number; lk?: boolean };
+/** A note as stored: [pitch, tick, length, velocity], with a 1 after them when it's locked for agents. */
+export const noteValue = (n: Omit<Note, "id">) => (n.lk ? [n.p, n.t, n.d, n.v, 1] : [n.p, n.t, n.d, n.v]);
 /**
  * A/B/C versions of some bars (Leo 2026-11-28, piano roll stage 3): an agent
  * answers a comment with takes of a MIDI clip's source ticks [s, e); each
@@ -321,7 +326,7 @@ export type Takes = { clip: string; s: number; e: number; list: { label: string;
 /** A clip's notes with a take tried in place (heard and drawn, not saved): its notes replace those starting in [s, e). */
 export function withTake<T extends Pick<Clip, "id" | "notes">>(c: T, take: { clip: string; s: number; e: number; notes: Note[] } | null | undefined): T {
   if (!take || take.clip !== c.id || !c.notes) return c;
-  return { ...c, notes: [...c.notes.filter((n) => n.t < take.s || n.t >= take.e), ...take.notes] };
+  return { ...c, notes: [...c.notes.filter((n) => n.t < take.s || n.t >= take.e || n.lk), ...take.notes] };
 }
 export const takeNotes = (t: Takes, i: number): Note[] => (t.list[i]?.notes ?? []).flatMap(([p, tk, d, v], k) => {
   const n = readNote(`take${i}-${k}`, [p, tk, d, v]);
@@ -337,7 +342,7 @@ export function readNote(id: string, v: unknown): Note | null {
   if (!Array.isArray(v) || v.length < 4) return null;
   const [p, t, d, vel] = v as number[];
   if (![p, t, d, vel].every(Number.isFinite) || p < 0 || p > 127 || t < 0 || d <= 0) return null;
-  return { id, p: Math.round(p), t, d, v: Math.max(1, Math.min(127, Math.round(vel))) };
+  return { id, p: Math.round(p), t, d, v: Math.max(1, Math.min(127, Math.round(vel))), ...((v as unknown[])[4] === 1 ? { lk: true } : {}) };
 }
 /** The notes a clip plays in source ticks [a, b): its own, or its loop's repeated across. Each keeps its id (repeats share it). */
 export function notesIn(c: Pick<Clip, "notes" | "ml">, a: number, b: number): Note[] {
@@ -1085,7 +1090,7 @@ export class Model {
       ...(c.get("midi") === true ? this.readNotes(c) : {}),
     };
   }
-  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml"> {
+  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl"> {
     const notes: Note[] = [];
     for (const k of c.keys()) {
       if (!k.startsWith("n:")) continue;
@@ -1095,7 +1100,7 @@ export class Model {
     notes.sort((a, b) => a.t - b.t || a.p - b.p || (a.id < b.id ? -1 : 1));
     const ml = c.get("ml");
     const loop = Array.isArray(ml) && ml.length === 2 && ml.every(Number.isFinite) && ml[0] >= 0 && ml[1] > 0 ? { ml: [ml[0], ml[1]] as [number, number] } : {};
-    return { notes, ...loop };
+    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}) };
   }
 
   // ---------- Time shifts (Delete Time, Insert Silence) ----------
@@ -2588,28 +2593,50 @@ export class Model {
    * `remove` takes notes out. Ticks are the clip's source ticks. Returns the
    * ids put, in order, or null when the clip can't change.
    */
-  editNotes(clipId: string, edit: { put?: (Partial<Note> & Pick<Note, "p" | "t" | "d" | "v">)[]; remove?: string[] }, commit = true): string[] | null {
+  editNotes(clipId: string, edit: { put?: (Partial<Note> & Pick<Note, "p" | "t" | "d" | "v">)[]; remove?: string[] }, commit = true, by: "person" | "agent" = "person"): string[] | null {
     const c = this.clipById(clipId), m = this.clip(clipId);
+    this.lockedOut = 0;
     if (!c?.notes || !m || !this.free([clipId]).length) return null;
-    for (const id of edit.remove ?? []) if (m.get(`n:${id}`) !== undefined) m.delete(`n:${id}`);
+    // Locked for agents (pick 15): an agent's edit leaves those notes as they are.
+    if (by === "agent" && c.nl) { this.lockedOut = c.notes.length || 1; return null; }
+    const had = new Map(c.notes.map((n) => [n.id, n]));
+    const held = (id: string | undefined) => by === "agent" && !!id && !!had.get(id)?.lk && ++this.lockedOut > 0;
+    for (const id of edit.remove ?? []) if (m.get(`n:${id}`) !== undefined && !held(id)) m.delete(`n:${id}`);
     const ids: string[] = [];
     let count = c.notes.length;
     for (const n of edit.put ?? []) {
+      if (held(n.id)) continue;
       const id = n.id ?? newId();
       const note = readNote(id, [n.p, Math.max(0, n.t), n.d, n.v]);
       if (!note) continue;
       if (m.get(`n:${id}`) === undefined && ++count > NOTES_PER_CLIP_MAX) break;
-      m.set(`n:${id}`, [note.p, note.t, note.d, note.v]);
+      // A lock stays with its note through your edits; `lk` given sets it.
+      m.set(`n:${id}`, noteValue({ ...note, lk: n.lk ?? had.get(id)?.lk }));
       ids.push(id);
     }
     if (commit) this.doc.commit();
     return ids;
   }
+  /** Notes an agent's last editNotes left alone because they're locked. */
+  lockedOut = 0;
+  /** Locks notes for agents, or unlocks them (no commit). */
+  lockNotes(clipId: string, ids: string[], on: boolean) {
+    const c = this.clipById(clipId);
+    if (!c?.notes) return;
+    const want = new Set(ids);
+    this.editNotes(clipId, { put: c.notes.filter((n) => want.has(n.id) && !!n.lk !== on).map((n) => ({ ...n, lk: on })) }, false);
+  }
+  /** Lock for Agents on a whole MIDI clip (no commit). */
+  lockClipNotes(clipId: string, on: boolean) {
+    const m = this.clip(clipId);
+    if (!m || m.get("midi") !== true || !this.free([clipId]).length) return;
+    if (on) m.set("nl", true); else if (m.get("nl") !== undefined) m.delete("nl");
+  }
   /** Keeps take `i` of `t`: the clip's notes that start in [s, e) give way to the take's (no commit). */
   keepTake(t: Takes, i: number): string[] | null {
     const c = this.clipById(t.clip);
     if (!c?.notes || !t.list[i]) return null;
-    return this.editNotes(c.id, { remove: c.notes.filter((n) => n.t >= t.s && n.t < t.e).map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
+    return this.editNotes(c.id, { remove: c.notes.filter((n) => n.t >= t.s && n.t < t.e && !n.lk).map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
   }
   /** A MIDI clip's loop (source ticks), or null for none. */
   setMidiLoop(clipId: string, loop: [number, number] | null, commit = true) {
@@ -2641,8 +2668,9 @@ export class Model {
     if (src.color !== undefined) m.set("color", src.color);
     if (src.notes) {
       m.set("midi", true);
-      for (const n of src.notes) m.set(`n:${n.id}`, [n.p, n.t, n.d, n.v]);
+      for (const n of src.notes) m.set(`n:${n.id}`, noteValue(n));
       if (src.ml) m.set("ml", src.ml);
+      if (src.nl) m.set("nl", true);
     }
   }
 

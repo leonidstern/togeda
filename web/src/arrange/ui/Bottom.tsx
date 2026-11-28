@@ -392,7 +392,7 @@ function MidiProps({ c }: { c: Clip }) {
           <label htmlFor="clip-length" className={rowLabel}>Length</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-length" length label="Length, bars.beats.sixteenths: trims the clip" value={len} disabled={!edit} onSet={trimTo} /> bars</span>
         </div>
-        <span id="midi-count" className="text-text2 text-xs leading-[1.35]">{notes.length === 0 ? "No notes yet: double-click the grid to add one." : `${notes.length} note${notes.length === 1 ? "" : "s"}`} · plays a test tone</span>
+        <span id="midi-count" className="text-text2 text-xs leading-[1.35]">{notes.length === 0 ? "No notes yet: double-click the grid to add one." : `${notes.length} note${notes.length === 1 ? "" : "s"}${notes.some((n) => n.lk) ? `, ${notes.filter((n) => n.lk).length} locked for agents` : ""}`} · plays a test tone</span>
       </div>
       <div className="w-px my-2.5 bg-seg flex-none" />
       <div className="w-[212px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
@@ -412,6 +412,13 @@ function MidiProps({ c }: { c: Clip }) {
             onSet={(v) => setLoop([loop[0], Math.max(PPQ / 4, v)], "Change Loop Length")} /> bars</span>
         </div>}
         <span className="text-text2 text-xs leading-[1.35]">{loop ? "The notes in the loop repeat to the clip's end. Drag the brace on the ruler to move it." : "Loop repeats part of the clip to its end."}</span>
+        {/* Pick 15 (Leo 2026-11-28): agents leave the notes alone; you can still edit them. Single notes lock from the piano roll's right-click menu. */}
+        <ToggleButton id="midi-agent-lock" isSelected={!!c.nl} isDisabled={!edit}
+          onChange={(on) => undo.step(on ? "Lock Clip for Agents" : "Unlock Clip for Agents", () => { model.lockClipNotes(c.id, on); model.doc.commit(); })}
+          className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40 mt-1", c.nl ? "bg-accent text-white" : "bg-ctl text-text")}>
+          {c.nl ? "Locked for Agents" : "Lock for Agents"}
+        </ToggleButton>
+        <span className="text-text2 text-xs leading-[1.35]">{c.nl ? "Agents can't change these notes. You still can." : "Or lock single notes: right-click them in the piano roll."}</span>
       </div>
     </div>
   );

@@ -253,6 +253,24 @@ if (seen) {
   ok("…and says so in the thread", !!said);
 }
 
+// 14. Lock for agents (pick 15): right-click a note › Lock Note for Agents; an agent's edit then leaves it; the clip's button locks them all.
+{
+  r = await roll();
+  const ln = (await notes()).filter((x) => x.p <= r.top && x.p > r.top - 12 && x.t < bar).sort((a, b) => a.t - b.t)[0];
+  if (ln) {
+    await page.mouse.click(r.x(ln.t + ln.d / 2), r.y(ln.p), { button: "right" });
+    await page.getByRole("menuitem", { name: /Lock Note/ }).click();
+    await sleep(300);
+    ok("right-click › Lock Note for Agents locks it", (await notes()).find((x) => x.id === ln.id)?.lk === true);
+    const kept = await page.evaluate(({ id, nid }) => { const m = __arrange.model; m.editNotes(id, { remove: [nid] }, true, "agent"); return m.clipById(id).notes.some((x) => x.id === nid); }, { id: clip, nid: ln.id });
+    ok("an agent's delete leaves the locked note", kept);
+  } else ok("a note in view to lock", false);
+  await page.click("#midi-agent-lock");
+  await sleep(300);
+  ok("Lock for Agents locks the whole clip", (await page.evaluate((id) => __arrange.model.clipById(id).nl === true, clip)));
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "locked.png") });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

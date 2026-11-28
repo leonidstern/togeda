@@ -249,6 +249,10 @@ follow, add one line here in the same PR.
   or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
   (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
   through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
+  Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
+  `editNotes(…, "agent")` leaves them, the person still edits them. Leo
+  2026-11-28: don't offer instruments again; if sound is wanted, ready-made
+  ones.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.

@@ -390,9 +390,16 @@ export const OPS: Record<string, Op> = {
   delete: {
     usage: "delete <project> <track|#clip…>", write: true, help: "deletes a track or clips (#id)",
     run: (o, a) => {
+      // Notes locked for agents (piano roll pick 15) aren't deleted with their clip or track.
+      const held = (ids: string[]) => ids.map((id) => o.model.clipById(id)).filter((c) => c?.nl || c?.notes?.some((n) => n.lk));
       const clips = a.pos.filter((p) => p.startsWith("#")).map((p) => clip(o, p.slice(1)).id);
-      if (clips.length) { o.model.softDelete(clips); return `${clips.length} clip(s) deleted`; }
-      const t = track(o, a.pos.join(" ")); o.model.deleteTrack(t.id); return `track ${t.name} deleted`;
+      if (clips.length) {
+        if (held(clips).length) throw new Error(`${held(clips).map((c) => c!.name).join(", ")}: notes locked for agents, so not deleted`);
+        o.model.softDelete(clips); return `${clips.length} clip(s) deleted`;
+      }
+      const t = track(o, a.pos.join(" "));
+      if (held(o.model.clips().filter((c) => c.span.t === t.id).map((c) => c.id)).length) throw new Error(`${t.name} has notes locked for agents, so it stays`);
+      o.model.deleteTrack(t.id); return `track ${t.name} deleted`;
     },
   },
   mix: {

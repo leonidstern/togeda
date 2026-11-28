@@ -147,5 +147,30 @@ const bar = 4 * PPQ;
   ok("a track the agent made goes", !leo.track(t2));
 }
 
+{ // Locked for agents (pick 15): an agent's edit leaves locked notes alone; the person still edits them; a locked clip refuses agents.
+  const m = song();
+  const t = m.addMidiTrack("Bass");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 45, t: 0, d: PPQ, v: 100 }, { p: 52, t: PPQ, d: PPQ, v: 100 }] });
+  const [a, b] = m.clipById(id).notes;
+  m.lockNotes(id, [a.id], true); m.doc.commit();
+  ok("a locked note reads back locked", m.clipById(id).notes.find((n) => n.id === a.id)?.lk === true);
+  const r = ops.readNotes(m, id);
+  ok("agents see which notes are locked", r.find((n) => n.id === a.id)?.locked === true && !r.find((n) => n.id === b.id)?.locked);
+  ops.setNotes(m, id, { clear: true, add: [{ pitch: "G1", at: 2, length: 1 }] }, { by: "Claude" });
+  const after = m.clipById(id).notes;
+  ok("an agent's clear leaves the locked note, takes the other", after.some((n) => n.id === a.id) && !after.some((n) => n.id === b.id) && after.some((n) => n.p === 43), JSON.stringify(after));
+  ok("…and moving it does nothing", (m.editNotes(id, { put: [{ ...a, p: 47 }] }, true, "agent"), m.clipById(id).notes.find((n) => n.id === a.id)?.p === 45));
+  m.editNotes(id, { put: [{ ...m.clipById(id).notes.find((n) => n.id === a.id), p: 47 }] });
+  const mine = m.clipById(id).notes.find((n) => n.id === a.id);
+  ok("the person still moves it, and it stays locked", mine?.p === 47 && mine?.lk === true);
+  const right = m.split([id], PPQ * 2);
+  ok("a split piece keeps the lock", m.clips().filter((c) => c.span.t === t).every((c) => !c.notes.some((n) => n.p === 47) || c.notes.find((n) => n.p === 47).lk), JSON.stringify(right));
+  m.lockClipNotes(id, true); m.doc.commit();
+  let said = "";
+  try { ops.setNotes(m, id, { add: [{ pitch: "C2", at: 0, length: 1 }] }, { by: "Claude" }); } catch (e) { said = e.message; }
+  ok("a clip locked for agents refuses their edits and says why", said.includes("locked for agents"), said);
+  ok("…while the person still edits it", (m.editNotes(id, { put: [{ p: 60, t: 0, d: PPQ, v: 90 }] }) ?? []).length === 1);
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

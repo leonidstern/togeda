@@ -771,6 +771,13 @@ plays, and nothing is saved. **Original** goes back to what's in the project.
 **Keep B** writes that version into the clip (Cmd+Z takes it back) and says
 so in the thread.
 
+**Keep what you love.** Lock notes so agents leave them alone: right-click
+them in the piano roll and choose **Lock Notes for Agents**, or click **Lock
+for Agents** in a MIDI clip's settings to lock all of its notes. Locked notes
+have a thin frame. An agent can't change, move or delete them, or delete the
+clip or track they're on. You still edit them as usual, and the lock stays
+with them.
+
 ## Moving around
 
 **Get anywhere in a keystroke.**

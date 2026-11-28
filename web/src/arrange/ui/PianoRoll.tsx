@@ -269,6 +269,8 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       g.fillStyle = on ? C.accent : color;
       g.beginPath(); g.roundRect(nx0 + 0.5, ny + 1, Math.max(2, nx1 - nx0 - 1), ROW - 2, 1); g.fill();
       g.globalAlpha = 1;
+      // Locked for agents (pick 15): a 1 px frame, so it reads as held.
+      if (n.lk) { g.strokeStyle = on ? C.white : C.text; g.lineWidth = 1; g.strokeRect(nx0 + 1, ny + 1.5, Math.max(1, nx1 - nx0 - 2), ROW - 3); }
       if (nx1 - nx0 > 34) { g.fillStyle = on ? C.white : ink; g.fillText(noteName(n.p), nx0 + 4, ny + ROW / 2 + 0.5); }
     }
     g.restore();
@@ -398,7 +400,7 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
     if (!gb) {
       const hit = noteAt(px, py), lp = py < RULER ? loopPart(px) : null;
       cv.current!.style.cursor = hit?.part === "len" || hit?.part === "start" || lp === "loop-s" || lp === "loop-e" ? "ew-resize" : hit ? "grab" : "default";
-      info.dom(hit ? `${noteName(hit.n.p)} · velocity ${hit.n.v} · ${model.barsText(hit.n.t + shift)}` : px < KEYS ? "Click a key to hear it" : py >= geom().gridBottom ? "Drag a stem to set its note's velocity" : "Double-click to add a note, drag to select");
+      info.dom(hit ? `${noteName(hit.n.p)} · velocity ${hit.n.v} · ${model.barsText(hit.n.t + shift)}${hit.n.lk || clip.nl ? " · locked for agents" : ""}` : px < KEYS ? "Click a key to hear it" : py >= geom().gridBottom ? "Drag a stem to set its note's velocity" : "Double-click to add a note, drag to select");
       return;
     }
     const { tick, pitch } = geom(), off = free(ev);
@@ -540,6 +542,9 @@ export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
       { id: "notes-quantize", label: "Quantize Notes to Grid", disabled: !chosen.length, run: () => {
         write("Quantize Notes", chosen.map((n) => ({ ...n, t: Math.max(0, snapT(n.t + shift, false) - shift) })));
       } },
+      chosen.length && chosen.every((n) => n.lk)
+        ? { id: "notes-unlock", label: chosen.length > 1 ? "Unlock Notes for Agents" : "Unlock Note for Agents", run: () => undo.step("Unlock Notes", () => { model.lockNotes(clip.id, ids, false); model.doc.commit(); }) }
+        : { id: "notes-lock", label: chosen.length > 1 ? "Lock Notes for Agents" : "Lock Note for Agents", disabled: !chosen.length, run: () => undo.step("Lock Notes", () => { model.lockNotes(clip.id, ids, true); model.doc.commit(); }) },
       { id: "notes-delete", label: chosen.length > 1 ? "Delete Notes" : "Delete Note", disabled: !chosen.length, run: () => { write(chosen.length > 1 ? "Delete Notes" : "Delete Note", [], ids); select([]); } },
     ]);
   }
