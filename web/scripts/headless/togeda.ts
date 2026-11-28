@@ -30,6 +30,7 @@ import { LIBRARY_READERS, type LibEntry } from "./libraries";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
+import { overall, tonicOf, contrast, hook, tension } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
@@ -673,7 +674,14 @@ async function compareDeep(o: Open, ref: string) {
     suggested.push(`togeda pattern ${P} techno-fill --at ${c.bar - 1} --bars 1 --track ${JSON.stringify(mine.drumTrack ?? "Drums")} --dry-run   # a fill into ${c.name} (bar ${c.bar})`);
   if (rt.share.gap >= 0.3) for (const c of transitions(mine).filter((x) => changeText(x) === "nothing").slice(0, 2))
     suggested.push(`togeda auto ${P} main vol ${c.bar - 1}.4.1=0 ${c.bar - 1}.4.2=-60 ${c.bar - 1}.4.4=-60 ${c.bar}=0 --dry-run   # a gap on the last beat before ${c.name}`);
-  const ear = { listen: listen(mine, 8), monotony: { mix: mMono.lines, reference: rMono.lines }, transitions: { mix: mt.lines, reference: rt.lines } };
+  // Contrast, hook and tension next to theirs (second round rec 6).
+  const cM = contrast(mine), cR = contrast(theirsH);
+  if (cM && cR && cR.db - cM.db >= 3) say.push(`less contrast than theirs: your loudest section is ${cM.db} dB over your quietest, theirs ${cR.db} dB`);
+  const hM = hook(mine), hR = hook(theirsH);
+  if (hM && hR && hR.comesBack - hM.comesBack >= 0.25) say.push(`your top line repeats its phrases ${Math.round(hM.comesBack * 100)}% of the time, theirs ${Math.round(hR.comesBack * 100)}% (a hook comes back)`);
+  const tM = tension(mine), tR = tension(theirsH);
+  if (tM?.built !== null && tR?.built !== null && tM && tR && (tR.built ?? 0) - (tM.built ?? 0) >= 0.4) say.push(`your tension peaks are built up to ${Math.round((tM.built ?? 0) * 100)}% of the time, theirs ${Math.round((tR.built ?? 0) * 100)}%`);
+  const ear = { overall: { mix: overall(mine), reference: overall(theirsH) }, listen: listen(mine, 8), monotony: { mix: mMono.lines, reference: rMono.lines }, transitions: { mix: mt.lines, reference: rt.lines } };
   return { report: { sections, arrangement, groove, swing, lowEnd: low, harmony: harmony ?? (pitched ? "no chords found" : "left out: one of them has no notes (drums or noise)"), ear, summary: say }, suggested };
 }
 
@@ -796,10 +804,33 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
       }
     }
     const drumTrack = m.tracks().find((t) => /drum|beat|kit|perc/i.test(t.name))?.name ?? null;
+    // Each MIDI track's feel (its notes against the nearest 16th, in ms; velocity spread) and register by section.
+    const tracks: NonNullable<Heard["tracks"]> = [], register: NonNullable<Heard["register"]> = [];
+    const sixteenth = (PPQ * 4) / 16;
+    const notesOf = (t: Track) => m.clips().filter((c) => c.span.t === t.id && !c.mute && !c.lane && c.notes).flatMap((c) => c.notes!.filter((x) => !x.off).map((x) => ({ x, at: m.midiTickOnTimeline(c, x.t) })));
+    for (const t of m.tracks()) {
+      const ns = notesOf(t);
+      if (!ns.length) continue;
+      const ms = ns.map(({ at }) => { const g = Math.round(at / sixteenth) * sixteenth; return (m.ticksToFrames(at) - m.ticksToFrames(g)) / RATE * 1000; }).sort((p, q) => p - q);
+      const v = ns.map(({ x }) => x.v), vm = mean0(v), vs = Math.sqrt(mean0(v.map((y) => (y - vm) ** 2)));
+      tracks.push({ name: t.name, ms: Math.round(ms[Math.floor(ms.length / 2)] * 10) / 10, velSpread: vm ? Math.round((vs / vm) * 100) / 100 : null, notes: ns.length });
+    }
+    for (const s of sections) {
+      const a = map.tickOfBar(s.fromBar - 1), z = map.tickOfBar(s.toBar), by = new Map<number, string[]>();
+      for (const t of m.tracks()) {
+        if (/drum|beat|kit|perc/i.test(t.name)) continue;
+        const ps = notesOf(t).filter(({ at }) => at >= a && at < z).map(({ x }) => x.p).sort((p, q) => p - q);
+        if (ps.length < 4) continue;
+        const oct = Math.floor(ps[Math.floor(ps.length / 2)] / 12);
+        by.set(oct, [...(by.get(oct) ?? []), t.name]);
+      }
+      for (const [octave, names] of by) register.push({ section: s.name, octave, tracks: names });
+    }
     const hp: Heard = {
       name: o.name, kind: "project", bpm: m.bpm(), ear, sections, chords: Array.from({ length: n }, (_, i) => mu.chords[Math.max(0, Math.min(mu.chords.length - 1, Math.round(((lines[i] / RATE - mu.firstBarAt) * mu.bpm) / 240)))] ?? "N"),
       swing: mu.swingPercent, pitched: mean0(ear.bars.map((x) => x.flat)) < 0.25, playing, repeats, project: o.dir, drumTrack,
-      clipAt: (tr, bi) => clipAt.get(`${tr}|${bi}`) ?? null,
+      clipAt: (tr, bi) => clipAt.get(`${tr}|${bi}`) ?? null, tracks, register, audioParts: m.clips().some((c) => !c.notes && !c.mute && !c.lane),
+      top: full ? mu.top?.map((nt) => ({ ...nt, at: nt.at + (mu.firstBarAt * mu.bpm) / 60 })) : undefined, drumFeel: full ? mu.feel : undefined, tonic: full ? tonicOf(mu.key?.[0]?.key) : null,
     };
     return { ...hp, lufs: b.lufs ?? null, music: full ? mu : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -824,13 +855,46 @@ function guessKey(chords: string[]): string {
   for (const x of chords) if (x !== "N") c.set(x, (c.get(x) ?? 0) + 1);
   return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "C";
 }
+/**
+ * (e) Stock sounds (second round rec 6): each audio track of a project, bounced alone (dry), against the sound
+ * library (`similar`'s places, cached), flagged when it all but matches a short file there (a loop or one-shot as it
+ * came). MIDI tracks are left out (their sound is the instrument's).
+ */
+async function stockSounds(o: Open, say: (w: string) => void): Promise<{ track: string; file: string; distance: number }[]> {
+  const audio = o.model.tracks().filter((t) => !t.mute && o.model.clips().some((c) => c.span.t === t.id && !c.notes && !c.mute && !c.lane));
+  if (!audio.length) return [];
+  const dir = mkdtempSync(join(tmpdir(), "togeda-stock-"));
+  try {
+    const out: { track: string; file: string; distance: number }[] = [];
+    const lib = audioUnder([...soundRoots(), join(KEEP, "freesound")].filter((d) => existsSync(d)), AUDIO_EXT);
+    say(`stock sounds: ${audio.length} audio track${audio.length === 1 ? "" : "s"} against ${lib.length} library files`);
+    for (const t of audio) {
+      const stem = join(dir, `${t.id}.wav`);
+      // Only where it plays (a stem padded with silence to the song's end reads as another sound).
+      const cs = o.model.clips().filter((c) => c.span.t === t.id && !c.notes && !c.mute && !c.lane);
+      const from = Math.min(...cs.map((c) => c.span.s)), to = Math.max(...cs.map((c) => o.model.clipEnd(c)));
+      await bounce(o, { out: stem, track: t.name, from: bar(o, from), to: bar(o, to), tail: 0, tailGiven: true, stems: false, heard: false, dry: true, app: false });
+      const feats = await featuresFor([stem, ...lib], renderBin());
+      const me = feats.get(stem);
+      if (!me) continue;
+      feats.delete(stem);
+      const best = rank(me, feats, "all")[0];
+      const short = best && (feats.get(best.file)?.seconds ?? 99) <= 30;
+      if (best && best.distance <= 0.12 && short) out.push({ track: t.name, file: best.file, distance: best.distance });
+    }
+    return out;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 /** Listening notes, monotony and transitions for a file or a project, as text or JSON. */
-async function listenText(path: string, every: number, asJson: boolean): Promise<string> {
-  const { heard } = await hearAny(path);
+async function listenText(path: string, every: number, asJson: boolean, stock = false): Promise<string> {
+  const { heard, open: o } = await hearAny(path);
+  const stocks = stock && o ? await stockSounds(o, (w) => process.stderr.write(`${w}\n`)) : [];
+  const stockLines = stocks.map((x) => `stock sound: ${x.track} all but matches ${x.file.replace(homedir(), "~")} (distance ${x.distance}): as it came from the library?`);
   const notes = listen(heard, every), mono = monotony(heard), tr = transitionSummary(transitions(heard));
-  if (asJson) return JSON.stringify({ ok: true, command: "listen", result: { name: heard.name, every, bars: heard.ear.bars.length, sections: heard.sections, notes, monotony: { ...mono, lines: undefined, said: mono.lines }, transitions: tr } });
+  if (asJson) return JSON.stringify({ ok: true, command: "listen", result: { name: heard.name, every, bars: heard.ear.bars.length, sections: heard.sections, notes, overall: overall(heard), stock: stocks, monotony: { ...mono, lines: undefined, said: mono.lines }, transitions: tr } });
   return [`${heard.name}: ${heard.ear.bars.length} bars, ${heard.sections.length} sections (${heard.kind === "project" ? "the project's bars and sections" : "bars and sections as heard"}), one line per ${every} bars`, "",
-    ...notes, "", "monotony and surprise:", ...(mono.lines.length ? mono.lines.map((l) => `  ${l}`) : ["  no run of 16 bars without change, no exact copies"]),
+    ...notes, "", "the song as a whole:", ...[...overall(heard), ...stockLines].map((l) => `  ${l}`), "", "monotony and surprise:", ...(mono.lines.length ? mono.lines.map((l) => `  ${l}`) : ["  no run of 16 bars without change, no exact copies"]),
     ...(mono.surprises.length ? [`  biggest changes at bars ${mono.surprises.join(", ")}`] : []),
     "", `transitions (${tr.changes} change${tr.changes === 1 ? "" : "s"}, ${tr.nothing} with nothing):`, ...tr.lines.map((l) => `  ${l}`)].join("\n");
 }
@@ -2951,7 +3015,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
-      "togeda listen <project | audio file> [--every 4|8]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new), then monotony and what happens at each section change",
+      "togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change",
       "togeda taste add <name> <files|folders|links… --on-request> [--players 5] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links (only when the person asked: --on-request): played, never downloaded, by up to 5 hidden muted players through the sites' own pages, whole tracks at 1x; each track once ever, 50 a day per site",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
@@ -3238,8 +3302,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   // togeda listen <project | file> [--every 4|8] (taste ear 2): the song as a listener hears it, then monotony and transitions.
   if (cmd === "listen") {
     const a = parse(rest);
-    if (!a.pos[0]) throw new Error("listen <project | audio file> [--every 4|8]");
-    return listenText(a.pos[0], a.flags.every ? Math.max(1, num(a.flags.every, "every")) : 8, asJson);
+    if (!a.pos[0]) throw new Error("listen <project | audio file> [--every 4|8] [--stock]");
+    return listenText(a.pos[0], a.flags.every ? Math.max(1, num(a.flags.every, "every")) : 8, asJson, !!a.flags.stock);
   }
   if (cmd === "taste") return taste(parse(rest), asJson, agent);
   if (cmd === "patterns") {

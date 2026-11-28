@@ -559,6 +559,24 @@ song with a known form: transitions 6 of 6 (busy: 5), still and copies right.
 Measured on Leo's mixes in ~/Downloads (9 songs): changes there mostly have
 nothing the rules hear; dense mixes keep their changes subtle.
 
+The song as a whole (second round rec 6, Leo "ok do 5 and 6"; taste.ts, a line each in
+`listen` and compare --deep, numbers in profiles and `taste check`):
+(a) contrast: the loudest section against the quietest between intro and outro
+(loudness, hits a second, brightness, width); (b) the hook: the top line's range,
+steps against leaps, notes a bar, off-the-8ths share, and how often a bar's phrase
+comes back (pitch classes, two thirds alike: a transcribed top line is rough); (c)
+tension and release: a curve of harmony (the chord root's fifths from the tonic),
+loudness and density, its peaks, whether each was built up to and let go; (d)
+register: a project's MIDI tracks in one octave in a section (three or more), a
+file's share of energy in the mids; (e) `listen --stock`: each audio track, bounced
+where it plays, against the sound library (`similar`), flagged when it all but
+matches a short file there (distance 0.12 or less: a loop as it came); (f) feel: a
+project's MIDI parts against the grid (ms) and their velocity spread, the mix's low
+end, mids and top against the project's bars (ear `feel`, audio parts only, 5 ms of
+detection lag taken off) and how much music's drum hits vary in loudness. Checked:
+ear-bench's feel song (snare 25 ms late heard 24.0, hats 10 ms early heard -9.3);
+`--stock` flagged a Loopcloud loop imported as it came (distance 0.02).
+
 Taste profiles: `taste add <name> <files | folders | links…>` keeps each song's
 measures (taste.ts `measure`: sections, intro, bars, full energy's bar, bars per
 chord, onsets a second per band, swing, break and drop-out shares, longest still
