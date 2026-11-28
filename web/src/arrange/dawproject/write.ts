@@ -258,7 +258,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     const sends = t.kind === "audio" ? returns.filter((r) => t.sends[r.id] && t.sends[r.id][0] > SEND_OFF_DB).map((r) => {
       const [db, pre] = t.sends[r.id];
       return tag("Send", { destination: channelOf.get(r.id), type: pre ? "pre" : "post", id: id() },
-        tag("Volume", { max: 2, min: 0, unit: "linear", value: gain(db), id: id(), name: "Send" }) + tag("Enable", { value: true, id: id() }));
+        tag("Enable", { value: true, id: id() }) + tag("Volume", { max: 2, min: 0, unit: "linear", value: gain(db), id: id(), name: "Send" }));
     }) : [];
     const members = t.group ? tracks.filter((k) => k.parent === t.id).map(trackXml).join("") : "";
     return tag("Track", { contentType: "audio", loaded: true, id: trackOf.get(t.id), name: t.name, color: color(t.color) },
@@ -419,7 +419,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
   const markers = model.markers();
   // The tempo map as the Transport's automation: a point where each tempo starts, "linear" where it glides on to the next.
   const tm = model.tempoMap(), tempoId = id(), sigId = id();
-  const tempoXml = tm.steady ? "" : tag("TempoAutomation", { id: id(), max: 999, min: 20, unit: "bpm", name: "Tempo" },
+  const tempoXml = tm.steady ? "" : tag("TempoAutomation", { id: id(), unit: "bpm", name: "Tempo" },
     tag("Target", { parameter: tempoId })
     + [{ tick: 0, bpm: tm.bpm0 }, ...tm.points].map((p, i, all) => tag("RealPoint", { time: p.tick / PPQ, value: p.bpm,
       interpolation: all[i + 1] && (all[i + 1] as { ramp?: boolean }).ramp ? "linear" : "hold" })).join(""));
@@ -431,9 +431,10 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
       + tag("TimeSignature", { denominator: den, numerator: num, id: sigId }))
     + tag("Structure", {}, structure.join(""))
     + tag("Arrangement", { id: id() },
-      tempoXml + sigXml
+      // The schema's order: Lanes, Markers, TempoAutomation, TimeSignatureAutomation.
+      tag("Lanes", { timeUnit: "beats", id: id() }, laneXml.join(""))
       + (markers.length ? tag("Markers", { id: id() }, markers.map((m) => tag("Marker", { time: beats(m.tick), name: m.name })).join("")) : "")
-      + tag("Lanes", { timeUnit: "beats", id: id() }, laneXml.join("")))
+      + tempoXml + sigXml)
     + tag("Scenes", {}, scenesXml.join("")));
   const metadata = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` + tag("MetaData", {}, tag("Title", {}, esc(opts.title)));
 
