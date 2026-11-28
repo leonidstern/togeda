@@ -120,7 +120,34 @@ const want = (2 * BPM) / 60;
 const loopR = [0, 1, 2].map((k) => rate(10, 26, k)), breakR = [0, 1, 2].map((k) => rate(42, 47, k));
 const onOk = loopR.every((x) => x > want * 0.65 && x < want * 1.5) && [1, 2].every((k) => breakR[k] < loopR[k] / 2);
 console.log(`${onOk || BUSY ? "ok  " : "FAIL"} onsets a second: loop ${loopR.map((x) => x.toFixed(1)).join(" / ")} (low / mid / top; ${want.toFixed(1)} played), break ${breakR.map((x) => x.toFixed(1)).join(" / ")}`);
-const pass = recall >= FLOOR.recall && precision >= FLOOR.precision && (BUSY || (stillOk && copyOk && onOk));
+// Feel (second round rec 6f): kick on 1 and 3, snare on 2 and 4, hats on the 8ths, at 120 BPM: straight, then the
+// snare 25 ms late and the hats 10 ms early; the ear on the true bars should hear those offsets (each band against
+// the straight version, which carries the detection's own lag).
+function feelSong(snareMs, hatMs) {
+  const bpm = 120, bt = (60 / bpm) * R, bl = 4 * bt, nb = 32, y = new Float32Array(Math.round(nb * bl + R));
+  const add = (p, buf) => { for (let i = 0; i < buf.length && p + i < y.length; i++) if (p + i >= 0) y[p + i] += buf[i]; };
+  const k = Float32Array.from({ length: R * 0.35 }, (_, i) => { const t = i / R; return Math.sin(2 * Math.PI * (50 + 90 * Math.exp(-t * 25)) * t) * Math.exp(-t * 7) * 0.9; });
+  let lp = 0, hp = 0, pv = 0;
+  const sn = Float32Array.from({ length: R * 0.2 }, (_, i) => { const t = i / R, x = rnd(); hp = 0.97 * (hp + x - pv); pv = x; lp += 0.5 * (hp - lp); return Math.sin(2 * Math.PI * 190 * t) * 0.5 * Math.exp(-t * 30) + lp * 0.6 * Math.exp(-t * 18); });
+  let pv2 = 0, hp2 = 0;
+  const ht = Float32Array.from({ length: R * 0.05 }, (_, i) => { const x = rnd(); hp2 = 0.6 * (hp2 + x - pv2); pv2 = x; return hp2 * 0.2 * Math.exp(-(i / R) * 80); });
+  for (let b = 0; b < nb; b++) for (let q = 0; q < 4; q++) {
+    const p = Math.round(b * bl + q * bt);
+    if (q % 2 === 0) add(p, k); else add(p + Math.round((snareMs / 1000) * R), sn);
+    for (const e of [0, 1]) add(p + Math.round((e * bt) / 2 + (hatMs / 1000) * R), ht);
+  }
+  let pk = 0; for (const v of y) pk = Math.max(pk, Math.abs(v));
+  const f = join(DIR, `feel${snareMs}.wav`), n = Math.round(nb * bl), b2 = Buffer.alloc(44 + n * 4);
+  b2.write("RIFF", 0); b2.writeUInt32LE(36 + n * 4, 4); b2.write("WAVEfmt ", 8); b2.writeUInt32LE(16, 16); b2.writeUInt16LE(1, 20); b2.writeUInt16LE(2, 22); b2.writeUInt32LE(R, 24); b2.writeUInt32LE(R * 4, 28); b2.writeUInt16LE(4, 32); b2.writeUInt16LE(16, 34); b2.write("data", 36); b2.writeUInt32LE(n * 4, 40);
+  for (let i = 0; i < n; i++) { const v = Math.round((y[i] / pk) * 0.8 * 32767); b2.writeInt16LE(v, 44 + i * 4); b2.writeInt16LE(v, 46 + i * 4); }
+  writeFileSync(f, b2);
+  return JSON.parse(execFileSync(BIN, ["ear", f, "--bars", Array.from({ length: nb + 1 }, (_, i) => Math.round(i * bl)).join(",")], { encoding: "utf8", maxBuffer: 64 << 20 })).feel;
+}
+const straight = feelSong(0, 0), pushed = feelSong(25, -10);
+const dMid = pushed[1].ms - straight[1].ms, dTop = pushed[2].ms - straight[2].ms;
+const feelOk = Math.abs(dMid - 25) <= 8 && Math.abs(dTop + 10) <= 5;
+console.log(`${feelOk ? "ok  " : "FAIL"} feel: snare 25 ms late heard ${dMid.toFixed(1)} ms in the mids, hats 10 ms early heard ${dTop.toFixed(1)} ms on top`);
+const pass = recall >= FLOOR.recall && precision >= FLOOR.precision && feelOk && (BUSY || (stillOk && copyOk && onOk));
 console.log(`${pass ? "ok  " : "FAIL"} transitions: recall ${recall.toFixed(2)}, precision ${precision.toFixed(2)} (floors ${FLOOR.recall}, ${FLOOR.precision})${BUSY ? ", busy" : ""}`);
 if (process.env.KEEP) console.log(`kept ${DIR}`); else rmSync(DIR, { recursive: true, force: true });
 process.exit(pass ? 0 : 1);

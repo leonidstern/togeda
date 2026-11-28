@@ -382,6 +382,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     step "Togeda window"
     mkdir -p "$OUT/e2e/app-e2e"
     run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist" "APP_E2E_OUT=$OUT/e2e/app-e2e"
+    run_e2e taste-app-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # Keep, Revert and Keep Take saved for taste learn (hidden, silent)
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
   fi
@@ -397,6 +398,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
     run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
+    run_e2e section-bench # section cuts found from the sound alone, on songs with known sections
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the headless test (togeda-render didn't build)"
   fi

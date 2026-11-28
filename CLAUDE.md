@@ -773,15 +773,11 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
-  Links for taste profiles (Leo 2026-11-28, pick 2): rendered with the person's
-  own yt-dlp when installed (never bundled), audio deleted after measuring; else
-  played through the sites' own players, muted, whole tracks, up to 5 at once at
-  1x, always (`--play`; Leo "muted players, 5 at once", "listen full tracks",
-  "1x, exact form", "dont keep 2"),
-  out of sight except YouTube's (Leo "why opening browser windows"). Polite limits (no cookies,
-  8-12 s apart, once per song, 50 a day per site, 24 h stop on a 429). Only on
-  request: an agent takes a link only when the person asked for it
-  (`--on-request`; Leo "need on request for yt, bandcamp soundcloud etc").
+  Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
+  never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
+  through the sites' own pages, whole tracks at 1x, measurements kept, audio
+  deleted; once per track, 50 a day per site. Only on request: an agent takes a
+  link only when the person asked for it (`--on-request`).
 - togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by

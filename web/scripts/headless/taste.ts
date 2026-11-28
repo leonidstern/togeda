@@ -14,13 +14,16 @@ import { basename, join } from "node:path";
 
 export type EarBar = { db: number[]; bright: number[]; hit: number[]; steps: string[]; on: number[]; band: number[]; flat: number; level: number; width: number };
 export type Ear = {
-  bars: EarBar[]; novelty: number[]; prev: number[];
+  bars: EarBar[]; novelty: number[]; novelty2?: number[]; novelty8?: number[]; prev: number[];
   still: { fromBar: number; toBar: number; most: number }[]; copies: { fromBar: number; toBar: number; sameAsBar: number; lag: number }[];
+  /** Each band's onsets against the bars' quarters: median ms ahead (-) or behind (+); low, mids, top. */
+  feel?: { ms: number; hits: number }[];
 };
+export type Note = { pitch: number; at: number; length: number };
 export type Music = {
   seconds: number; bpm: number; bars: number; barsAreBeats: boolean; firstBarAt: number; chords: string[];
   sections: { label: string; fromBar: number; toBar: number; start: number; end: number; levelDb: number }[]; key: { fromBar: number; key: string }[];
-  swingPercent: number | null; ear: Ear;
+  swingPercent: number | null; ear: Ear; top?: Note[]; feel?: Record<string, { ms: number; spread: number; hits: number }>;
 };
 /** A song as heard: its bars (the project's own, or the ones music found), sections, chords; for a project, what plays in each bar. */
 export type Heard = {
@@ -35,6 +38,17 @@ export type Heard = {
   /** A project's clip ids on each track by bar, for commands to try. */
   clipAt?: (track: string, bar: number) => string | null;
   drumTrack?: string | null;
+  /** The top line as notes (beats from the first bar), from music. */
+  top?: Note[];
+  /** music's drum hits: how much each drum's loudness varies. */
+  drumFeel?: Record<string, { ms: number; spread: number; hits: number }>;
+  /** A project's MIDI tracks: their notes' timing against the grid (ms) and velocity spread; their register by section. */
+  tracks?: { name: string; ms: number | null; velSpread: number | null; notes: number }[];
+  register?: { section: string; octave: number; tracks: string[] }[];
+  /** The key's tonic as a pitch class (0 = C), when known. */
+  tonic?: number | null;
+  /** A project with audio clips playing (the mix's band feel means something only then; MIDI parts have their own). */
+  audioParts?: boolean;
 };
 
 const r1 = (x: number) => Math.round(x * 10) / 10;
@@ -48,7 +62,7 @@ export const tasteDir = () => TASTE().replace(homedir(), "~");
 // ---------- Reading files ----------
 
 /** A new measure (another field, another threshold) is a new folder: everything is read again. */
-const MUSIC_V = 1;
+const MUSIC_V = 2;
 /** togeda-render music for a file, cached by path, size and time (~/.togeda/taste/music-<v>/). About 8 s for a song the first time. */
 export async function musicOf(file: string, bin: string): Promise<Music> {
   const st = statSync(file);
@@ -70,22 +84,32 @@ export async function musicOf(file: string, bin: string): Promise<Music> {
  * only when the ear finds fewer.
  */
 function sectionsOf(m: Music): Heard["sections"] {
-  const nov = m.ear.novelty, n = nov.length;
+  const n = m.ear.novelty.length;
+  // Novelty at 2, 4 and 8 bars a side, each against its own mean, averaged: short and long changes both count.
+  const scales = [m.ear.novelty2, m.ear.novelty, m.ear.novelty8].filter((v): v is number[] => !!v && v.length === n);
+  const norm = scales.map((v) => { const mu = mean(v.filter((x) => x > 0)) || 1; return v.map((x) => x / mu); });
+  const nov = Array.from({ length: n }, (_, i) => mean(norm.map((v) => v[i])));
   const v = nov.filter((x) => x > 0), mu = mean(v), sd = Math.sqrt(mean(v.map((x) => (x - mu) ** 2)));
-  const peaks = nov.map((x, i) => ({ i, x })).filter(({ i, x }) => x >= Math.max(0.03, mu + sd) && nov.slice(Math.max(0, i - 3), i + 4).every((y) => y <= x)).sort((a, b) => b.x - a.x);
+  // A cut: a peak (the most within 2 bars) over the mean plus half the spread; moved a bar onto the 4-bar phrase grid
+  // when the grid bar is nearly as strong (songs change on phrases); the strongest first, 4 bars apart at least.
+  const peaks = nov.map((x, i) => ({ i, x })).filter(({ i, x }) => x >= mu + 0.5 * sd && nov.slice(Math.max(0, i - 2), i + 3).every((y) => y <= x))
+    .map(({ i, x }) => { const g = [i - 1, i + 1].find((k) => k >= 0 && k < n && k % 4 === 0 && nov[k] >= 0.75 * x); return { i: i % 4 === 0 || g === undefined ? i : g, x }; })
+    .sort((a, b) => b.x - a.x);
   const cuts: number[] = [];
-  for (const p of peaks) if (p.i >= 4 && p.i <= n - 4 && cuts.every((c) => Math.abs(c - p.i) >= 8)) cuts.push(p.i);
+  for (const p of peaks) if (p.i >= 2 && p.i <= n - 2 && cuts.every((c) => Math.abs(c - p.i) >= 4)) cuts.push(p.i);
   cuts.sort((a, b) => a - b);
   if (cuts.length < 2 && m.sections.length > cuts.length + 1) return m.sections.map((s, i) => ({ name: `${s.label}${m.sections.slice(0, i).filter((x) => x.label === s.label).length ? `${m.sections.slice(0, i + 1).filter((x) => x.label === s.label).length}` : ""}`, fromBar: s.fromBar, toBar: s.toBar }));
   const at = [0, ...cuts];
   return at.map((c, k) => ({ name: `part ${k + 1}`, fromBar: c + 1, toBar: k + 1 < at.length ? at[k + 1] : n }));
 }
+const PCS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+export const tonicOf = (key?: string) => { if (!key) return null; const i = PCS.indexOf(key.replace(/m$/, "")); return i < 0 ? null : i; };
 /** A file heard: music's bars, sections from the ear. */
 export function heardFile(name: string, m: Music): Heard {
   return {
     name, kind: "file", bpm: m.bpm, ear: m.ear, chords: m.chords, swing: m.swingPercent,
     pitched: mean(m.ear.bars.map((b) => b.flat)) < 0.25 && m.chords.filter((c) => c !== "N").length > m.chords.length / 2,
-    sections: sectionsOf(m),
+    sections: sectionsOf(m), top: m.top, drumFeel: m.feel, tonic: tonicOf(m.key?.[0]?.key),
   };
 }
 
@@ -243,6 +267,105 @@ export function listen(h: Heard, every = 8): string[] {
   }
   return out;
 }
+/** The song as a whole, in a line each: contrast, hook, tension, register, feel. */
+export function overall(h: Heard): string[] {
+  return [contrast(h)?.line, hook(h)?.line, tension(h)?.line, crowding(h)?.line, feel(h).line].filter((x): x is string => !!x);
+}
+
+// ---------- More of the ear (Leo 2026-11-28, second round rec 6) ----------
+
+const levelOf = (bs: EarBar[]) => (bs.length ? 10 * Math.log10(mean(bs.map((b) => 10 ** (b.level / 10))) + 1e-12) : -80);
+const sectionBars = (h: Heard, s: Heard["sections"][number]) => h.ear.bars.slice(s.fromBar - 1, s.toBar).filter((b) => b.level > -60);
+
+/** (a) Contrast: the loudest section against the quietest one between them (not intro or outro): loudness, density, top, width. */
+export function contrast(h: Heard) {
+  const secs = h.sections.map((s) => ({ s, B: sectionBars(h, s) })).filter((x) => x.B.length >= 2);
+  if (secs.length < 2) return null;
+  const inner = secs.length >= 4 ? secs.slice(1, -1) : secs;
+  const stat = (B: EarBar[]) => ({ db: levelOf(B), busy: mean(B.map((b) => b.on[0] + b.on[1] + b.on[2])), bright: mean(B.map((b) => mean(b.bright))), width: mean(B.map((b) => b.width)) });
+  const ranked = inner.map((x) => ({ ...x, st: stat(x.B) })).sort((a, b) => b.st.db - a.st.db);
+  const hi = ranked[0], lo = ranked[ranked.length - 1];
+  const d = { db: r1(hi.st.db - lo.st.db), busy: r1(hi.st.busy - lo.st.busy), bright: r1(hi.st.bright - lo.st.bright), width: r1(hi.st.width - lo.st.width) };
+  const parts = [d.db >= 1 && `${d.db} dB louder`, Math.abs(d.busy) >= 1 && `${Math.abs(d.busy)} hits a second ${d.busy > 0 ? "busier" : "sparser"}`, Math.abs(d.bright) >= 1 && `${Math.abs(d.bright)} points ${d.bright > 0 ? "brighter" : "darker"}`, Math.abs(d.width) >= 8 && `${Math.abs(d.width)} points ${d.width > 0 ? "wider" : "narrower"}`].filter(Boolean);
+  return { loud: `${hi.s.name} (${bars(hi.s.fromBar, hi.s.toBar)})`, quiet: `${lo.s.name} (${bars(lo.s.fromBar, lo.s.toBar)})`, ...d,
+    line: parts.length && hi !== lo ? `contrast: ${hi.s.name} is ${parts.join(", ")} than ${lo.s.name}` : "contrast: little between the sections (loudness, density, top and width within a step)" };
+}
+
+/** (b) The top line's hook: range, steps against leaps, how often a 1- or 2-bar phrase comes back, notes a bar, off-beat share. */
+export function hook(h: Heard) {
+  const t = (h.top ?? []).filter((n) => n.pitch > 0);
+  if (!h.pitched || t.length < 16) return null;
+  const ps = t.map((n) => n.pitch), iv = ps.slice(1).map((p, i) => Math.abs(p - ps[i]));
+  const nBars = Math.max(1, Math.ceil(Math.max(...t.map((n) => n.at + n.length)) / 4));
+  // A phrase: the intervals of a bar's notes (or two bars'); "comes back" when an earlier bar has the same ones.
+  // A bar's phrase as its notes' pitch classes in order (octave left out: a transcribed top line jumps octaves); it
+  // comes back when an earlier bar shares most of them (two thirds, in order or not: the timing is rough too).
+  const phrase = (b: number) => t.filter((n) => n.at >= b * 4 && n.at < (b + 1) * 4).map((n) => ((n.pitch % 12) + 12) % 12);
+  const alike = (x: number[], y: number[]) => { if (x.length < 3 || y.length < 3) return false; const ys = [...y]; let k = 0; for (const p of x) { const i = ys.indexOf(p); if (i >= 0) { k++; ys.splice(i, 1); } } return k / Math.max(x.length, y.length) >= 2 / 3; };
+  let back = 0, counted = 0;
+  const all = Array.from({ length: nBars }, (_, b) => phrase(b));
+  for (let b = 0; b < nBars; b++) {
+    if (all[b].length < 3) continue;
+    counted++;
+    if (all.slice(0, b).some((p) => alike(all[b], p))) back++;
+  }
+  const range = Math.round(quant(ps, 0.9) - quant(ps, 0.1));
+  const steps = r1(iv.filter((x) => x <= 2).length / Math.max(1, iv.length)), leaps = r1(iv.filter((x) => x >= 5).length / Math.max(1, iv.length));
+  const offbeat = r1(t.filter((n) => Math.abs(n.at * 2 - Math.round(n.at * 2)) > 0.01).length / t.length);
+  const comesBack = r1(back / Math.max(1, counted));
+  return { range, steps, leaps, comesBack, notesPerBar: r1(t.length / nBars), offbeat,
+    line: `hook: the top line spans ${range} semitones, ${Math.round(steps * 100)}% steps and ${Math.round(leaps * 100)}% leaps, ${r1(t.length / nBars)} notes a bar (${Math.round(offbeat * 100)}% off the 8ths); ${Math.round(comesBack * 100)}% of its bars repeat an earlier bar's phrase` };
+}
+
+/** (c) Tension and release: a curve from harmony (distance from the tonic), loudness and density; each peak should be built up to and let go. */
+export function tension(h: Heard) {
+  const B = h.ear.bars, n = B.length;
+  if (n < 16) return null;
+  const fifth = (pc: number) => { const k = ((pc - (h.tonic ?? 0)) * 7) % 12; const d = ((k % 12) + 12) % 12; return Math.min(d, 12 - d) / 6; };
+  const harm = h.chords.slice(0, n).map((c) => { const i = PCS.indexOf(c.replace(/m$/, "")); return i < 0 || h.tonic === null || h.tonic === undefined ? 0 : fifth(i); });
+  const lv = B.map((b) => b.level), dn = B.map((b) => b.on[0] + b.on[1] + b.on[2]);
+  const norm = (v: number[]) => { const lo = quant(v, 0.05), hi = quant(v, 0.95); return v.map((x) => Math.max(0, Math.min(1, (x - lo) / Math.max(1e-9, hi - lo)))); };
+  const L = norm(lv), D = norm(dn);
+  const raw = B.map((_, i) => 0.3 * (harm[i] ?? 0) + 0.45 * L[i] + 0.25 * D[i]);
+  const curve = raw.map((_, i) => mean(raw.slice(Math.max(0, i - 1), i + 2)));
+  const cut = quant(curve, 0.8);
+  const peaks: number[] = [];
+  curve.forEach((x, i) => { if (x >= cut && curve.slice(Math.max(0, i - 4), i + 5).every((y) => y <= x) && peaks.every((p) => Math.abs(p - i) >= 8)) peaks.push(i); });
+  const at = peaks.map((i) => {
+    const before = curve[Math.max(0, i - 4)], after = Math.min(...curve.slice(i + 1, i + 5));
+    return { bar: i + 1, built: curve[i] - before >= 0.12, released: i + 4 < n ? curve[i] - after >= 0.12 : true };
+  });
+  const built = at.length ? r1(at.filter((p) => p.built).length / at.length) : null, released = at.length ? r1(at.filter((p) => p.released).length / at.length) : null;
+  const words = at.map((p) => `bar ${p.bar}${p.built ? "" : " (no build before it)"}${p.released ? "" : " (no release after it)"}`);
+  return { peaks: at, built, released, line: at.length ? `tension peaks at ${words.join(", ")}` : "tension: no clear peak (flat)" };
+}
+
+/** (d) Crowding: a project's MIDI tracks in one octave in a section (three or more); a file's share of energy in the mids. */
+export function crowding(h: Heard) {
+  if (h.register?.length) {
+    const lines = [...new Set(h.register.filter((r) => r.tracks.length >= 3).map((r) => `${r.section}: ${r.tracks.join(", ")} all in C${r.octave - 2}-B${r.octave - 2}`))];
+    return { crowded: lines.length, line: lines.length ? `crowded: ${lines.join("; ")}` : "register: no section has three parts in one octave" };
+  }
+  const L = h.ear.bars.filter((b) => b.level > -60);
+  if (!L.length) return null;
+  const mid = mean(L.map((b) => { const p = b.band.map((x) => 10 ** (x / 10)); return p[1] / (p[0] + p[1] + p[2]); }));
+  return { midShare: r1(mid), line: `register: ${Math.round(mid * 100)}% of the energy in the mids (150 Hz-4 kHz)` };
+}
+
+/** (f) Feel: a project's MIDI parts against the grid; the mix's bands against the bars' quarters (a detection lag of about 5 ms taken off). */
+export function feel(h: Heard) {
+  const parts: string[] = [], out: Record<string, number> = {};
+  for (const t of h.tracks ?? []) if (t.ms !== null && t.notes >= 16) {
+    out[`track:${t.name}`] = t.ms;
+    if (Math.abs(t.ms) >= 3) parts.push(`${t.name} ${Math.abs(t.ms)} ms ${t.ms > 0 ? "behind" : "ahead"}`);
+    if (t.velSpread !== null && t.velSpread < 0.05) parts.push(`${t.name}: every note the same loudness`);
+  }
+  const f = h.ear.feel;
+  if (f?.length === 3 && h.kind === "project" && h.audioParts) ["low end", "mids", "top"].forEach((name, k) => { if (f[k].hits >= 16) { const ms = r1(f[k].ms + 5); out[name] = ms; if (Math.abs(ms) >= 4) parts.push(`${name} ${Math.abs(ms)} ms ${ms > 0 ? "behind" : "ahead"} in the mix`); } });
+  const spread = h.drumFeel ? mean(Object.values(h.drumFeel).map((d) => d.spread)) : null;
+  if (spread !== null && spread < 0.1) parts.push("drum hits all at one loudness (machine-flat)");
+  return { ...out, accentSpread: spread === null ? null : r1(spread), line: parts.length ? `feel: ${parts.join(", ")}` : `feel: on the grid${spread !== null ? `, drum loudness varies ${Math.round(spread * 100)}%` : ""}` };
+}
 
 // ---------- Measures (rec 1): one song in numbers a profile keeps ----------
 
@@ -269,6 +392,13 @@ export function measure(h: Heard, barsPerChord: number | null): Measures {
     longestStill: m.longestStill, copiedShare: m.copiedShare,
     changesWithNothing: t.changes ? r1(t.nothing / t.changes) : null, ...Object.fromEntries(KINDS.map((k) => [`${k}Share`, t.changes ? t.share[k] : null])),
   };
+  const c = contrast(h), hk = hook(h), tn = tension(h), cr = crowding(h), fl = feel(h);
+  Object.assign(out, {
+    contrastDb: c?.db ?? null, contrastBusy: c?.busy ?? null, contrastWidth: c?.width ?? null,
+    hookRange: hk?.range ?? null, hookSteps: hk?.steps ?? null, hookRepeat: hk?.comesBack ?? null, hookNotes: hk?.notesPerBar ?? null,
+    tensionPeaks: tn?.peaks.length ?? null, tensionBuilt: tn?.built ?? null, tensionReleased: tn?.released ?? null,
+    midShare: cr && "midShare" in cr ? cr.midShare ?? null : null, accentSpread: fl.accentSpread,
+  });
   lev.forEach((x, k) => (out[`energy${k + 1}`] = r1(x - levTop)));
   arc((b) => mean(b.bright)).forEach((x, k) => (out[`bright${k + 1}`] = r1(x)));
   arc((b) => b.width).forEach((x, k) => (out[`width${k + 1}`] = r1(x)));
@@ -328,6 +458,18 @@ const WORDS: Record<string, { what: string; is: (x: number) => string; range: (x
   gapShare: { what: "changes", is: (x) => `have a gap or drop-out ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
   impactShare: { what: "changes", is: (x) => `have an impact ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
   reverseShare: { what: "changes", is: (x) => `have a reverse ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  contrastDb: { what: "loudest section", is: (x) => `is ${x} dB over the quietest`, range: (x) => `${x} dB`, more: "more contrast", less: "less contrast" },
+  contrastBusy: { what: "loudest section", is: (x) => (x >= 0 ? `has ${x} more hits a second than the quietest` : `has ${-x} fewer hits a second than the quietest`), range: String, more: "more", less: "fewer" },
+  contrastWidth: { what: "loudest section", is: (x) => (x >= 0 ? `is ${x} points wider than the quietest` : `is ${-x} points narrower than the quietest`), range: String, more: "more", less: "less" },
+  hookRange: { what: "top line", is: (x) => `spans ${x} semitones`, range: String, more: "wider", less: "narrower" },
+  hookSteps: { what: "top line", is: (x) => `moves by step ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  hookRepeat: { what: "top line", is: (x) => `repeats an earlier bar's phrase ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  hookNotes: { what: "top line", is: (x) => `has ${x} notes a bar`, range: String, more: "more", less: "fewer" },
+  tensionPeaks: { what: "song", is: (x) => `has ${x} tension peaks`, range: String, more: "more", less: "fewer" },
+  tensionBuilt: { what: "tension peaks", is: (x) => `are built up to ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  tensionReleased: { what: "tension peaks", is: (x) => `are let go after ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  midShare: { what: "mids", is: (x) => `hold ${pc(x)} of the energy`, range: pc, more: "more", less: "less" },
+  accentSpread: { what: "drum loudness", is: (x) => `varies ${pc(x)}`, range: pc, more: "more", less: "less" },
 };
 const ARCS: Record<string, string> = { energy: "loudness", bright: "brightness", width: "width" };
 const PART = ["the start", "the first quarter", "the first third", "before the middle", "after the middle", "the last third", "the last quarter", "the end"];
@@ -415,10 +557,11 @@ const SHORT: Record<Feature, [string, string]> = {
 /** One row the model learns from: `kind` keep (y 1) or revert (y 0) of an edit's change; take: the kept take against another. */
 export type Decision = { key: string; project: string; kind: "keep" | "revert" | "take"; at: number; by: string; what: string; x: Record<Feature, number>; y: 0 | 1 };
 export const decisionsFile = () => join(TASTE(), "decisions.jsonl");
-export function decisions(): Decision[] {
+/** The logged decisions; `all` keeps the markers that only say a take decision was measured (not learned from). */
+export function decisions(all = false): Decision[] {
   const f = decisionsFile();
   if (!existsSync(f)) return [];
-  return readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as Decision]; } catch { return []; } });
+  return readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { const d = JSON.parse(l) as Decision; return all || d.what !== "marker" ? [d] : []; } catch { return []; } });
 }
 export function logDecision(d: Decision) { mkdirSync(TASTE(), { recursive: true }); appendFileSync(decisionsFile(), `${JSON.stringify(d)}\n`); }
 

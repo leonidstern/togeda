@@ -608,21 +608,27 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
                 double sh = 0;
                 for (int s = 0; s < 16; ++s) sh += std::fabs((x.db[size_t(s)] - x.level) - (y.db[size_t(s)] - y.level)) / 16;
                 d = 0.25 * cosd(chromaOf[i].data(), chromaOf[j].data(), 12) + 0.3 * cosd(x.hit.data(), y.hit.data(), 16) + 0.15 * std::min(1.0, std::fabs(x.level - y.level) / 6) +
-                    0.1 * std::min(1.0, std::fabs(brightOf(x) - brightOf(y)) / 15) + 0.1 * std::min(1.0, bd / 9) + 0.1 * std::min(1.0, sh / 6);
+                    0.1 * std::min(1.0, std::fabs(brightOf(x) - brightOf(y)) / 15) + 0.1 * std::min(1.0, bd / 9) + 0.1 * std::min(1.0, sh / 6) +
+                    0.05 * std::min(1.0, std::fabs(x.width - y.width) / 30);
             }
             D[i * N + j] = D[j * N + i] = d;
         }
     const auto at = [&](size_t i, size_t j) { return D[i * N + j]; };
     // Foote's novelty, a 4-bar checkerboard: how much the 4 bars after a bar line differ from the 4 before, less how much each 4 differ within.
-    constexpr size_t L = 4;
-    std::vector<double> nov(N, 0);
-    for (size_t i = L; i + L <= N; ++i) {
-        double cross = 0, within = 0;
-        for (size_t a = i - L; a < i; ++a) for (size_t b = i; b < i + L; ++b) cross += at(a, b);
-        for (size_t a = i - L; a < i; ++a) for (size_t b = a + 1; b < i; ++b) within += at(a, b);
-        for (size_t a = i; a < i + L; ++a) for (size_t b = a + 1; b < i + L; ++b) within += at(a, b);
-        nov[i] = std::max(0.0, cross / double(L * L) - within / double(L * (L - 1)));
-    }
+    // At three scales too (2, 4 and 8 bars a side): a short change (a 4-bar break) and a long one (a drop after 16
+    // bars of build) each show at their own scale; togeda.ts finds section cuts from all three.
+    const auto foote = [&](size_t L) {
+        std::vector<double> v(N, 0);
+        for (size_t i = L; i + L <= N; ++i) {
+            double cross = 0, within = 0;
+            for (size_t a = i - L; a < i; ++a) for (size_t b = i; b < i + L; ++b) cross += at(a, b);
+            for (size_t a = i - L; a < i; ++a) for (size_t b = a + 1; b < i; ++b) within += at(a, b);
+            for (size_t a = i; a < i + L; ++a) for (size_t b = a + 1; b < i + L; ++b) within += at(a, b);
+            v[i] = std::max(0.0, cross / double(L * L) - within / double(L * (L - 1)));
+        }
+        return v;
+    };
+    const std::vector<double> nov = foote(4), nov2 = foote(2), nov8 = foote(8);
     // Still: the longest runs where every bar is within kStill of every other (8 bars or more).
     std::string still;
     for (size_t i = 0; i < N;) {
@@ -668,6 +674,27 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
         std::snprintf(row, sizeof row, "%s{\"fromBar\":%zu,\"toBar\":%zu,\"sameAsBar\":%zu,\"lag\":%zu}", copies.empty() ? "" : ",", r.from + 1, r.to, r.from + 1 - r.lag, r.lag);
         copies += row;
     }
+    // Feel per band (taste ear 6f): each band's onsets near a beat (the bar's quarters, within an 8th's half), how far
+    // ahead (-) or behind (+) in ms, the median; low end (kick, bass), mids (snare, keys), top (hats). Only the
+    // differences between bands mean much (the grid comes from the same hits).
+    std::string feel;
+    for (int b = 0; b < 3; ++b) {
+        std::vector<double> ms;
+        size_t i = 0;
+        for (size_t f : onsets[size_t(b)]) {
+            const double t = double(f) * HM + double(M) / 2;
+            while (i + 1 < N && double(spans[i][1]) <= t) ++i;
+            if (i >= N || t < double(spans[i][0]) || t >= double(spans[i][1])) continue;
+            const double q = double(spans[i][1] - spans[i][0]) / 4, k = std::round((t - double(spans[i][0])) / q);
+            const double off = t - (double(spans[i][0]) + k * q);
+            if (std::fabs(off) < q / 8) ms.push_back(off / kRate * 1000);
+        }
+        double med = 0;
+        if (!ms.empty()) { std::nth_element(ms.begin(), ms.begin() + long(ms.size() / 2), ms.end()); med = ms[ms.size() / 2]; }
+        char row[80];
+        std::snprintf(row, sizeof row, "%s{\"ms\":%.1f,\"hits\":%zu}", b ? "," : "", med, ms.size());
+        feel += row;
+    }
     std::string out = "{\"bars\":[";
     const auto list = [](const double* v, size_t n, const char* fmt) {
         std::string s;
@@ -680,9 +707,9 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
         out += (i ? ",{" : "{") + std::string("\"db\":[") + list(e.db.data(), 16, "%.1f") + "],\"bright\":[" + list(e.bright.data(), 16, "%.1f") + "],\"hit\":[" + list(e.hit.data(), 16, "%.1f") +
                "],\"steps\":[\"" + e.steps[0] + "\",\"" + e.steps[1] + "\",\"" + e.steps[2] + "\"],\"on\":[" + list(e.on.data(), 3, "%.1f") + "],\"band\":[" + list(e.band.data(), 3, "%.1f") + "],\"flat\":" + list(&e.flat, 1, "%.3f") + ",\"level\":" + list(&e.level, 1, "%.1f") + ",\"width\":" + list(&e.width, 1, "%.0f") + "}";
     }
-    out += "],\"novelty\":[" + list(nov.data(), N, "%.3f") + "],\"prev\":[";
+    out += "],\"novelty\":[" + list(nov.data(), N, "%.3f") + "],\"novelty2\":[" + list(nov2.data(), N, "%.3f") + "],\"novelty8\":[" + list(nov8.data(), N, "%.3f") + "],\"prev\":[";
     for (size_t i = 0; i < N; ++i) { char b[16]; std::snprintf(b, sizeof b, "%s%.3f", i ? "," : "", i ? at(i, i - 1) : 0.0); out += b; }
-    return out + "],\"still\":[" + still + "],\"copies\":[" + copies + "]}";
+    return out + "],\"still\":[" + still + "],\"copies\":[" + copies + "],\"feel\":[" + feel + "]}";
 }
 
 std::string musicOf(const Decoded& d) {
@@ -882,7 +909,17 @@ std::string musicOf(const Decoded& d) {
             if (score > bestScore || (score == bestScore && off == prefer)) bestScore = score, downbeat = off;
         }
     }
-    grid.downbeat = uint32_t(downbeat);
+    // Most of a bar before the first bar line (2 or 3 beats: a quiet intro whose one the beat finder missed) is a bar
+    // of the song too, so bars are numbered as the song's: its missing beats laid back at the beats' spacing (from 0).
+    if (beat && downbeat % 4 >= 2 && grid.beats.size() >= 2) {
+        const double step = double(grid.beats[1]) - grid.beats[0];
+        const size_t add = 4 - downbeat % 4;
+        std::vector<uint32_t> front;
+        for (size_t k = add; k >= 1; --k) front.push_back(uint32_t(std::max(0.0, double(grid.beats[0]) - double(k) * step)));
+        grid.beats.insert(grid.beats.begin(), front.begin(), front.end());
+        downbeat += add;
+    }
+    grid.downbeat = uint32_t(downbeat % 4);
     if (beat) {
         for (size_t i = grid.downbeat; i + 4 <= grid.beats.size(); i += 4) bars.push_back({grid.beats[i], i + 4 < grid.beats.size() ? (long long)grid.beats[i + 4] : frames, "", 0, {}});
     } else {
@@ -895,7 +932,7 @@ std::string musicOf(const Decoded& d) {
     }
     // Groove (rec 1): kick (30-150 Hz), snare (150 Hz-2.5 kHz with its noise to 5 kHz) and hats (over 6 kHz)
     // hits from a fine spectral flux (1024, hop 256), on each bar's 16th grid, and the swing of the hats' 8th offbeats.
-    std::string groove, swingOut = "null", bassNotes, topNotes, grooveTemplate = "null";
+    std::string groove, swingOut = "null", bassNotes, topNotes, grooveTemplate = "null", feelOut;
     if (beat) {
         constexpr size_t M = 1024, HM = 256;
         std::vector<double> w2(M);
@@ -996,6 +1033,9 @@ std::string musicOf(const Decoded& d) {
         // The groove as a template (piano roll pick 55): per 16th of the bar, where its hits land against the
         // straight grid (a fraction of a 16th, the median) and how strong they are next to the bar's strongest.
         std::array<std::vector<double>, 16> slotOffset, slotLevel;
+        // Feel (taste ear 6f): each drum's hits on the beats, ahead (-) of or behind (+) the grid in ms, and how much
+        // their loudness varies (the spread over the mean).
+        std::array<std::vector<double>, 3> feelMs, feelLevel;
         // Hits per band, once: a local peak over the threshold, spread wide, one a 16th (its tail not again).
         std::array<std::vector<std::pair<double, double>>, 3> hits;  // time, strength
         const double sixteenth = (60.0 * kRate / std::max(40.0, grid.bpm)) / 4;
@@ -1152,6 +1192,7 @@ std::string musicOf(const Decoded& d) {
                     if (slot >= 0 && slot < 16) {
                         slotOffset[size_t(slot)].push_back(std::max(0.0, frac) * 4 - double(slot - int(q - q0) * 4));
                         slotLevel[size_t(slot)].push_back(strongest > 0 ? st / strongest : 0);
+                        feelLevel[size_t(b2)].push_back(st);
                     }
                     if (b2 == 2 && frac > 0.35 && frac < 0.8) swingPos.push_back(frac);
                 }
@@ -1174,6 +1215,43 @@ std::string musicOf(const Decoded& d) {
                 levs += b;
             }
             grooveTemplate = std::string("{\"offsets\":[") + offs + "],\"accents\":[" + levs + "]}";
+            // Against a grid steadier than the one hits are placed on (a line through 16 beats each side), so a snare that
+            // is always late isn't pulled onto its own beat: each drum's hits near a beat (within an 8th's half).
+            std::vector<double> lb(grid.beats.size());
+            for (size_t q = 0; q < grid.beats.size(); ++q) {
+                const size_t lo = q >= 16 ? q - 16 : 0, hi = std::min(grid.beats.size() - 1, q + 16);
+                double mx = 0, my = 0, sxx = 0, sxy = 0;
+                const double n = double(hi - lo + 1);
+                for (size_t j = lo; j <= hi; ++j) mx += double(j) / n, my += double(grid.beats[j]) / n;
+                for (size_t j = lo; j <= hi; ++j) sxx += (double(j) - mx) * (double(j) - mx), sxy += (double(j) - mx) * (double(grid.beats[j]) - my);
+                lb[q] = sxx > 0 ? my + sxy / sxx * (double(q) - mx) : double(grid.beats[q]);
+            }
+            for (int b2 = 0; b2 < 3; ++b2) {
+                std::vector<double> sts;
+                for (auto [t, st] : hits[size_t(b2)]) sts.push_back(st);
+                if (sts.empty()) continue;
+                std::nth_element(sts.begin(), sts.begin() + long(sts.size() / 2), sts.end());
+                const double med = sts[sts.size() / 2];
+                size_t q = 0;
+                for (auto [t, st] : hits[size_t(b2)]) {
+                    if (st < 0.5 * med) continue;
+                    while (q + 1 < lb.size() && std::fabs(lb[q + 1] - t) < std::fabs(lb[q] - t)) ++q;
+                    const double beatLen = q + 1 < lb.size() ? lb[q + 1] - lb[q] : (q ? lb[q] - lb[q - 1] : 0);
+                    if (beatLen > 0 && std::fabs(t - lb[q]) < beatLen / 8) feelMs[size_t(b2)].push_back((t - lb[q]) / kRate * 1000);
+                }
+            }
+            const char* drum[3] = {"kick", "snare", "hats"};
+            for (int b2 = 0; b2 < 3; ++b2) {
+                auto m = feelMs[size_t(b2)];
+                if (m.size() < 8) continue;
+                std::sort(m.begin(), m.end());
+                double mu = 0, sd = 0;
+                for (double v : feelLevel[size_t(b2)]) mu += v / double(feelLevel[size_t(b2)].size());
+                for (double v : feelLevel[size_t(b2)]) sd += (v - mu) * (v - mu) / double(feelLevel[size_t(b2)].size());
+                char b[160];
+                std::snprintf(b, sizeof b, "%s\"%s\":{\"ms\":%.1f,\"spread\":%.2f,\"hits\":%zu}", feelOut.empty() ? "" : ",", drum[b2], m[m.size() / 2], mu > 0 ? std::sqrt(sd) / mu : 0.0, m.size());
+                feelOut += b;
+            }
         }
         if (swingPos.size() >= 8) {
             std::sort(swingPos.begin(), swingPos.end());
@@ -1426,7 +1504,7 @@ std::string musicOf(const Decoded& d) {
     std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
     return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
-           "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"ear\":" + ear + "}";
+           "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
 }
 
 std::string featuresOf(const Decoded& d) {
