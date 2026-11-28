@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { algoNotes, GMD_CREDIT, styleSpecs, applyFeel, feelOf, fetchExpanded, fetchGroove, grooveNotes, indexRepeats, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
+import { allPatterns, indexRepeats, makeNotes, source as genSource, SOURCES } from "../../generative";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -1410,46 +1410,21 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => { const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null); return `track ${o.model.track(id)?.name}  ${id}`; },
   },
   pattern: {
-    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <groove take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --style rock | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
-    help: "a pattern into a MIDI clip: a rule pattern (house, techno-fill, bass-acid, arp-up… in the project's key) or a Groove MIDI take (gmd-…); --feel lays a drummer's timing and accents on it",
+    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --style rock | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
+    help: "a pattern from the generative side into a MIDI clip: rules (house, techno-fill, bass-acid, arp-up… in the project's key), rhythm algorithms (algo), or a drummer's take (gmd-…, egmd-…); --feel lays a drummer's timing and accents on it",
     run: (o, a) => {
       const m = o.model, [name] = a.pos;
       if (!name) throw new Error("pattern <project> <name>: togeda patterns lists them");
-      const all = [...rulePatterns(), ...groovePatterns()];
+      const all = allPatterns();
       const p = all.find((x) => x.name === name) ?? all.find((x) => x.name.toLowerCase() === name.toLowerCase());
-      if (!p) throw new Error(`no pattern ${name}${name.startsWith("gmd-") && !groovePatterns().length ? " (togeda patterns fetch first)" : ""}; togeda patterns lists them`);
+      if (!p) throw new Error(`no pattern ${name}${/^e?gmd-/.test(name) ? ` (togeda patterns fill ${name.startsWith("egmd-") ? "e-gmd" : "groove-midi"} first)` : ""}; togeda patterns lists them`);
       const at = a.flags.at ? tick(o, String(a.flags.at)) : 0;
       const bars = a.flags.bars ? num(a.flags.bars, "bars") : p.bars;
       const sc = typeof a.flags.key === "string" ? parseScale(a.flags.key) : m.scale();
       const key = { root: sc?.root ?? 9, minor: sc ? ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(sc.mode) : true };
-      // --loop: the take's main loop (its repeating bar or two), played again to fill the bars.
-      let notes: ReturnType<typeof ruleNotes>;
-      let algoCredit = "";
-      if (p.source === "groove" && a.flags.loop) {
-        if (!p.loop) throw new Error(`${p.name} has no repeating loop (a fill, or played freely); place it whole`);
-        const unit = grooveNotes(p, p.loop.bars, p.loop.at);
-        notes = [];
-        for (let b = 0; b < bars; b += p.loop.bars) for (const x of unit) if (b * 4 + x.at < bars * 4) notes.push({ ...x, at: b * 4 + x.at });
-      } else if (p.name === "algo") {
-        // Rhythm algorithms: a spec per drum (patterns.ts algoRows), --seed for the random ones.
-        const sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
-        const seed = a.flags.seed ? num(a.flags.seed, "seed") : 1;
-        // --style: each drum's rule drawn as that style plays it (styleSpecs); a drum given its own spec keeps it.
-        const st = typeof a.flags.style === "string" ? styleSpecs(String(a.flags.style).toLowerCase(), seed) : null;
-        const chosen = { kick: sp("kick") ?? st?.kick ?? "e4", snare: sp("snare") ?? st?.snare ?? "e2+4", hats: sp("hats") ?? st?.hats ?? "n2" };
-        notes = algoNotes(chosen, bars, seed);
-        if (st) algoCredit = `algo --style ${a.flags.style}: kick ${chosen.kick}, snare ${chosen.snare}, hats ${chosen.hats} (learned from ${GMD_CREDIT.split(",")[0]} loops)`;
-      } else notes = p.source === "groove" ? grooveNotes(p, bars, a.flags.from ? num(a.flags.from, "from") : 1) : ruleNotes(p.name, bars, key);
-      const credits: string[] = p.credit ? [`${p.name}: ${p.credit}`] : [];
-      if (algoCredit && !/^algo --style (house|techno|trance|garage|breakbeat|dnb|dubstep|trap|electro):/.test(algoCredit)) credits.push(algoCredit);
-      if (a.flags.feel) {
-        const want = String(a.flags.feel).toLowerCase(), takes = groovePatterns();
-        if (!takes.length) throw new Error("--feel needs Groove MIDI: togeda patterns fetch");
-        const take = takes.find((x) => x.name.toLowerCase() === want) ?? takes.find((x) => !x.fill && (x.style === want || x.tags.some((t) => t.toLowerCase().includes(want))));
-        if (!take) throw new Error(`no Groove MIDI take or style ${a.flags.feel}`);
-        notes = applyFeel(notes, feelOf(take), a.flags.amount !== undefined ? num(a.flags.amount, "amount") : 1);
-        credits.push(`feel of ${take.name}: ${take.credit}`);
-      }
+      const sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
+      const { notes, credits } = makeNotes(p, { bars, key, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed: a.flags.seed ? num(a.flags.seed, "seed") : undefined,
+        algo: { kick: sp("kick"), snare: sp("snare"), hats: sp("hats"), style: sp("style") }, feel: sp("feel"), amount: a.flags.amount !== undefined ? num(a.flags.amount, "amount") : undefined });
       const trackName = String(a.flags.track ?? ({ drums: "Drums", bass: "Bass", chords: "Chords", arp: "Arp" } as const)[p.kind]);
       const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === trackName.toLowerCase())?.id ?? midiTrack(m, trackName, { by: by(a, o) });
       const id = midiClip(m, t, at, bars, notes, { name: p.name, by: by(a, o) });
@@ -2001,7 +1976,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
-      "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--fill] [--bpm n] | fetch [--expanded]   patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
+      "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   the generative side: patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
@@ -2263,20 +2238,33 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   }
   if (cmd === "library") return library(parse(rest), asJson, agent);
   if (cmd === "patterns") {
-    // togeda patterns [search words] [--kind drums|bass|chords|arp] [--fill] [--bpm n] [--max n] | fetch
-    const a = parse(rest);
-    if (a.pos[0] === "fetch") { const got = await (a.flags.expanded ? fetchExpanded() : fetchGroove()); return `${got}\n${indexRepeats()}`; }
-    if (a.pos[0] === "repeats") return indexRepeats();
+    // The generative side (src/generative): togeda patterns [words] | sources | fill <source> | clean <source> | repeats
+    const a = parse(rest), [op, id] = a.pos;
+    const kb = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n ? `${Math.round(n / 1e3)} KB` : "");
+    if (op === "sources") return SOURCES.map((x) => `${x.id.padEnd(12)} ${x.here() ? "here" : x.fill ? "not fetched" : ""}${x.here() && x.size() ? ` (${kb(x.size())})` : ""}  ${x.name}, ${x.licence}: ${x.what}`).join("\n");
+    if (op === "fill" || op === "fetch") {
+      const want = op === "fetch" ? (a.flags.expanded ? "e-gmd" : "groove-midi") : id;
+      const sres = want ? genSource(want) : undefined;
+      if (!sres?.fill) throw new Error(`patterns fill <source>: ${SOURCES.filter((x) => x.fill).map((x) => x.id).join(", ")}`);
+      return sres.fill();
+    }
+    if (op === "clean") {
+      const sres = id ? genSource(id) : undefined;
+      if (!sres?.clean) throw new Error(`patterns clean <source>: ${SOURCES.filter((x) => x.clean).map((x) => x.id).join(", ")}`);
+      return sres.clean();
+    }
+    if (op === "repeats") return indexRepeats();
     const words = a.pos.filter((w) => w !== "search").map((w) => w.toLowerCase());
     // One take per group of takes that share a loop, unless --all.
-    const list = [...rulePatterns(), ...groovePatterns()].filter((p) => (a.flags.all || !p.group || p.group === p.name)).filter((p) =>
+    const list = allPatterns().filter((p) => a.flags.all || !p.group || p.group === p.name).filter((p) =>
       words.every((w) => `${p.name} ${p.style} ${p.tags.join(" ")}`.toLowerCase().includes(w)) && (!a.flags.kind || p.kind === a.flags.kind)
-      && (a.flags.fill === undefined || !!p.fill === true) && (!a.flags.bpm || p.source === "rules" || Math.abs(p.bpm - num(a.flags.bpm, "bpm")) <= 8));
+      && (a.flags.fill === undefined || !!p.fill) && (!a.flags.bpm || !p.file || Math.abs(p.bpm - num(a.flags.bpm, "bpm")) <= 8)
+      && (!a.flags.source || p.source === a.flags.source));
     const max = a.flags.max ? num(a.flags.max, "max") : 60;
     if (asJson) return JSON.stringify(list.slice(0, max), null, 2);
-    const fetched = groovePatterns().length > 0;
-    return [...list.slice(0, max).map((p) => `${p.name}  ${p.kind}${p.bpm ? `  ${p.bpm} BPM` : ""}  ${p.bars} bar${p.bars === 1 ? "" : "s"}  ${p.source === "groove" ? `${p.name.startsWith("egmd-") ? "Expanded Groove MIDI" : "Groove MIDI"} (${p.drummer})` : "rules"}${p.loop ? `  loop: ${p.loop.bars} bar${p.loop.bars > 1 ? "s" : ""} from bar ${p.loop.at}, ×${p.loop.repeats}` : ""}${p.sameAs ? `  (${p.sameAs} takes share it)` : ""}  ${p.tags.filter((t) => !t.startsWith("kit ")).join(", ")}`),
-      `${list.length} found${fetched ? "" : " (Groove MIDI's real drummers too after: togeda patterns fetch)"}`].join("\n");
+    const missing = SOURCES.filter((x) => x.fill && !x.here()).map((x) => x.id);
+    return [...list.slice(0, max).map((p) => `${p.name}  ${p.kind}${p.bpm ? `  ${p.bpm} BPM` : ""}  ${p.bars} bar${p.bars === 1 ? "" : "s"}  ${genSource(p.source)?.name ?? p.source}${p.drummer ? ` (${p.drummer})` : ""}${p.loop ? `  loop: ${p.loop.bars} bar${p.loop.bars > 1 ? "s" : ""} from bar ${p.loop.at}, ×${p.loop.repeats}` : ""}${p.sameAs ? `  (${p.sameAs} takes share it)` : ""}  ${p.tags.filter((t) => !t.startsWith("kit ")).join(", ")}`),
+      `${list.length} found${missing.length ? ` (more after: togeda patterns fill ${missing.join(" / ")})` : ""}`].join("\n");
   }
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]

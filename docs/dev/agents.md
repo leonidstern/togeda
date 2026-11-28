@@ -423,3 +423,11 @@ additive) and how many bars no rule makes; styleSpecs draws a spec by
 those shares (common ones only), else that style's Markov chain as often as
 its bars aren't rule-made (funk and hip-hop kicks: nearly always). Togeda's
 own electronic styles are their rule rows. The choice goes into Credits.
+
+**The generative side as one package** (Leo 2026-11-28, "add algos and
+midi patterns too, we need to add it all as generative side thing so easy
+to fill or clean"): `web/generative/` (README there): a registry of sources
+(rules, algos, groove-midi, e-gmd), each with its licence and credit;
+`togeda patterns sources | fill <source> | clean <source> | repeats`
+(`fetch` still works). Out of the page's build (Node parts: files and
+downloads); its own paths are in optimize.yml's filters.

@@ -718,6 +718,8 @@ follow, add one line here in the same PR.
   Patterns (Leo 2026-11-28, "groove midi plus rules"): Togeda's own rules
   for electronic drums, bass and chords, plus Groove MIDI (CC BY) fetched
   to the computer on request and credited; no other MIDI pattern sources.
+  All of it is the generative side, web/generative/ (a source registry;
+  `togeda patterns fill|clean <source>`), outside the page's build.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
