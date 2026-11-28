@@ -201,7 +201,7 @@ HttpResult plainHttp(const HttpRequest& r) {
         res.body = body;
     } else {
         const size_t cl = lower.find("\r\ncontent-length:");
-        if (cl != std::string::npos && res.body.size() < std::strtoull(lower.c_str() + cl + 18, nullptr, 10)) return cut();
+        if (cl != std::string::npos && res.body.size() < std::strtoull(lower.c_str() + cl + 17, nullptr, 10)) return cut();
     }
     return res;
 #endif
