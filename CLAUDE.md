@@ -789,6 +789,13 @@ follow, add one line here in the same PR.
   through the sites' own pages, whole tracks at 1x, measurements kept, audio
   deleted; once per track, 50 a day per site. Only on request: an agent takes a
   link only when the person asked for it (`--on-request`).
+- Project links for agents (Leo 2026-11-28, "need link in a project so i can
+  send it to agent/claude app", picks 1 and 2): Copy Link for Agent (File,
+  Share's For agents, Projects) copies `togeda://project/<id>/<name>` and a
+  line on what to run; every `togeda` command takes it (or the project's
+  studio address) as the project and finds the app's folder for it on this
+  computer. Only an id, no key: nothing works from another computer (pick 3,
+  `togeda pull`/`push` with an editor key, not taken).
 - togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by

@@ -75,6 +75,7 @@ import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { agentLinkText } from "../agentLink";
 import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
@@ -2393,6 +2394,13 @@ function applyLoop() {
 // ---------- Scratch recording (MVP: one mono take over playback, PUX takes) ----------
 
 let recorder: ScratchRecorder | null = null;
+/** Copy Link for Agent (Leo 2026-11-28): the project's link and what an agent on this computer runs (../agentLink.ts). */
+function copyAgentLink(id: string, name: string) {
+  const here = songFolderShown(id);
+  void navigator.clipboard?.writeText(agentLinkText(id, name, here)).then(
+    () => toast(here ? "Copied the link for agents. Paste it into an agent on this computer." : "Copied the link for agents. Open the project in the Togeda app once so agents there can find it."),
+    () => toast("Couldn't copy the link."));
+}
 function toast(text: string) { trace.event("toast", { text }); toastListeners.forEach((f) => f(text)); }
 catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
@@ -7906,6 +7914,7 @@ const menuBar = (() => {
         "-",
         cmdItem("export"),
         act("file:share", "Share…", () => collab?.openShare(), { enabled: !!collab && !REVIEW }),
+        act("file:copy-agent-link", "Copy Link for Agent", () => copyAgentLink(project, projectName()), { enabled: !REVIEW }),
         act("file:send-review", "Send for Review…", () => collab?.openShare("review"), { enabled: !!collab && !REVIEW }),
         act("file:new-album", "New Album…", () => void lifted.newAlbum?.(), { enabled: !!lifted.newAlbum && !REVIEW }),
         "-",
