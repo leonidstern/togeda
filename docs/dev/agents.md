@@ -449,3 +449,15 @@ inverted, an answer home, beats on chord tones) and nearestLoop in index.ts
 kick and snare steps counting double, placed when 12 or fewer differ, else
 its own rows as an algo pattern). Commands: `arrange`, `vary`, `pattern
 bass-on-kick|bass-in-gaps|arp-euclid|melody`, `music … --drums-to`.
+
+**Free time** (Leo 2026-11-28, "make it time independent idk feels to
+restricted"): patterns follow the project's signature and tempo
+(common.ts Time: beats a bar, steps a bar; `--steps`). Algorithms make
+their rows at any number of steps (Euclidean, additive, every n, deep and
+the rest; learned grids and Markov resampled); everything written in 4/4
+16ths is fitted (fitTime: a shorter bar keeps its first beats, a longer
+one plays its start again, another grid moves notes to the nearest step,
+16ths keep human timing). `arrange` never changes the tempo without
+`--bpm`, takes `--sig`, `--bars` (form scaled, parts in 2-bar steps) and
+`--form "name bars [low|build|high|break]"`; `--style a+b` mixes styles
+per drum.

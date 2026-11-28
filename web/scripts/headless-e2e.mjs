@@ -140,9 +140,15 @@ try {
     // A whole song, variations, pitched generators (Leo 2026-11-28, "do recs").
     const Z = join(tmp, "Arranged");
     togeda("new", Z);
-    const arr = togeda("arrange", Z, "house", "--key", "A minor");
+    const arr = togeda("arrange", Z, "house", "--key", "A minor", "--bpm");
     const zi = json("info", Z).result;
-    ok(/house at 124 BPM, 88 bars/.test(arr) && zi.bpm === 124 && zi.sections.length === 7 && ["Drums", "Bass", "Chords", "Arp"].every((n) => zi.tracks.some((t) => t.name === n)), "arrange house: 7 sections, 88 bars, drums, bass, chords, arps");
+    ok(/house at 124 BPM, 4\/4, 88 bars/.test(arr) && zi.bpm === 124 && zi.sections.length === 7 && ["Drums", "Bass", "Chords", "Arp"].every((n) => zi.tracks.some((t) => t.name === n)), "arrange house: 7 sections, 88 bars, drums, bass, chords, arps");
+    // Free time (Leo 2026-11-28, "make it time independent"): the project's tempo kept, 7/8, a written form.
+    const W = join(tmp, "Free");
+    togeda("new", W); togeda("tempo", W, "97");
+    const fr = togeda("arrange", W, "techno", "--sig", "7/8", "--form", "intro 4, groove 8, break 2, drop 8 high, outro 4");
+    ok(/at 97 BPM .*7\/8, 26 bars/.test(fr) && json("info", W).result.bpm === 97, "arrange keeps the project's tempo, takes 7/8 and a written form");
+    ok(/1 bar, 14 notes/.test(togeda("pattern", W, "algo", "--kick", "e5", "--snare", "e2+3", "--hats", "n2", "--bars", "1", "--at", "30", "--track", "X")), "algo in 7/8: 14 steps a bar");
     const dropDrums = zi.tracks.find((t) => t.name === "Drums").clips[2];
     ok(/notes → \d+/.test(togeda("vary", Z, `#${dropDrums.id}`, "--busier", "0.3", "--bar", "4")), "vary: a clip made busier in one bar");
     ok(/bass-in-gaps on Bass 2 at 25\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "bass-in-gaps", "--at", "25", "--bars", "4", "--track", "Bass 2")), "pattern bass-in-gaps: a bass in the kick's gaps from the Drums track");
