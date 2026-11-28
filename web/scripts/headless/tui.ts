@@ -22,7 +22,19 @@ const ESC = "\x1b[";
 const out = (s: string) => process.stdout.write(s);
 // Leo's track palette (theme.css), in 24-bit colour.
 const PALETTE = ["#f18701", "#7678ed", "#f7b801", "#9a8fe0", "#f35b04", "#4ea8de", "#56cfe1", "#80ed99", "#e5989b", "#b5838d", "#ffcb77", "#c77dff"];
-const rgb = (hex: string, bg = false) => { const n = parseInt(hex.slice(1), 16); return `${ESC}${bg ? 48 : 38};2;${n >> 16};${(n >> 8) & 255};${n & 255}m`; };
+// Colour as the terminal can show it (rec 2): none with NO_COLOR (inverse, bold and dim stay), 24-bit where the
+// terminal says so (COLORTERM), else the nearest of the 256 (macOS Terminal.app has no truecolor).
+const COLOR: "none" | "24" | "256" = process.env.NO_COLOR ? "none" : /truecolor|24bit/i.test(process.env.COLORTERM ?? "") ? "24" : "256";
+const to256 = (r: number, g: number, b: number) => {
+  const c = (v: number) => (v < 48 ? 0 : v < 115 ? 1 : Math.min(5, Math.floor((v - 35) / 40)));
+  const grey = Math.round(((r + g + b) / 3 - 8) / 10);
+  return r === g && g === b ? (r < 8 ? 16 : r > 238 ? 231 : 232 + Math.max(0, Math.min(23, grey))) : 16 + 36 * c(r) + 6 * c(g) + c(b);
+};
+const rgb = (hex: string, bg = false) => {
+  if (COLOR === "none") return "";
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return COLOR === "24" ? `${ESC}${bg ? 48 : 38};2;${r};${g};${b}m` : `${ESC}${bg ? 48 : 38};5;${to256(r, g, b)}m`;
+};
 const dim = (s: string) => `${ESC}2m${s}${ESC}22m`;
 const bold = (s: string) => `${ESC}1m${s}${ESC}22m`;
 const inv = (s: string) => `${ESC}7m${s}${ESC}27m`;
@@ -31,6 +43,17 @@ const reset = `${ESC}0m`;
 const width = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
 const pad = (s: string, n: number) => s + " ".repeat(Math.max(0, n - width(s)));
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+/** A drawn line cut to the window's width, escapes kept: a line longer than the window would wrap and push every row down. */
+const fit = (s: string, n: number) => {
+  let seen = 0, i = 0;
+  while (i < s.length) {
+    const m = /^\x1b\[[0-9;?]*[A-Za-z]/.exec(s.slice(i));
+    if (m) { i += m[0].length; continue; }
+    if (seen === n) return `${s.slice(0, i)}${reset}`;
+    seen++; i++;
+  }
+  return s;
+};
 
 export async function tui(path: string, host: TuiHost): Promise<void> {
   if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("togeda tui needs a terminal");
@@ -113,11 +136,12 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
         else cells += on.has(b) ? `${rgb(col)}${t.mute ? "▒" : "█"}${reset}` : dim("░");
       }
       const meta = ` ${t.volumeDb.toFixed(1).padStart(5)} ${t.mute ? inv("M") : dim("M")}${t.fx.length ? ` ${dim(cut(`[${t.fx.map((f: any) => f.name).join(", ")}]`, metaW - 9))}` : ""}`;
-      const row = ` ${pad(cut(t.name, nameW - 1), nameW)}${cells}${meta}`;
-      lines.push(i === sel ? `${ESC}48;5;236m${pad(row, cols)}${reset}` : row);
+      // The selected track: its name inverted and a ◀, readable on dark and light themes alike (rec 3).
+      const name = pad(cut(t.name, nameW - 1), nameW);
+      lines.push(` ${i === sel ? inv(name) : name}${cells}${meta}${i === sel ? " ◀" : ""}`);
     });
     while (lines.length < rows - 1) lines.push("");
-    lines.push(dim(` ←→ bars  ↑↓ tracks  m mute  -/+ fader  [ ] pan  b bounce+loudness  tab views  q quit`));
+    lines.push(dim(` ? help  q quit  ←→ bars  ↑↓ tracks  m mute  -/+ fader  [ ] pan  b bounce  tab views`));
     return lines;
   }
 
@@ -132,11 +156,12 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       const pan = (t.pan === 0 ? "C" : t.pan < 0 ? `L${Math.round(-t.pan * 100)}` : `R${Math.round(t.pan * 100)}`).padEnd(5);
       const l = loud[t.name], lufs = l?.lufs ?? null, peak = l?.peak ?? null;
       const meter = lufs === null ? dim("        ") : `${rgb(peak !== null && peak > -1 ? "#e08a1a" : "#34c759")}${"█".repeat(Math.max(0, Math.min(8, Math.round((lufs + 40) / 5))))}${reset}`;
-      const row = ` ${rgb(col)}${pad(cut(t.name, 11), 11)}${reset} ${fader}  ${pan}  ${pad(cut(t.fx.map((x: any) => x.name).join(" → ") || "—", 30), 30)}  ${lufs === null ? "   —  " : lufs.toFixed(1).padStart(6)}  ${peak === null ? "   — " : peak.toFixed(1).padStart(5)} ${meter}`;
-      lines.push(i === sel ? `${ESC}48;5;236m${pad(row, cols)}${reset}` : row);
+      const nm = pad(cut(t.name, 11), 11);
+      const row = ` ${i === sel ? inv(nm) : `${rgb(col)}${nm}${reset}`} ${fader}  ${pan}  ${pad(cut(t.fx.map((x: any) => x.name).join(" → ") || "—", 30), 30)}  ${lufs === null ? "   —  " : lufs.toFixed(1).padStart(6)}  ${peak === null ? "   — " : peak.toFixed(1).padStart(5)} ${meter}`;
+      lines.push(i === sel ? `${row} ◀` : row);
     });
     while (lines.length < rows - 1) lines.push("");
-    lines.push(dim(` ↑↓ tracks  -/+ fader  [ ] pan  m mute  b bounce+loudness  tab views  q quit`));
+    lines.push(dim(` ? help  q quit  ↑↓ tracks  -/+ fader  [ ] pan  m mute  b bounce  tab views`));
     return lines;
   }
 
@@ -161,15 +186,35 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       if (t.progress) lines.push(` ${who(t.progress.by)} ${dim(`· ${cut(t.progress.text, cols - 14)}`)}`);
     }
     while (lines.length < rows - 1) lines.push("");
-    lines.push(dim(` ←→ comment  c comment  enter reply  1-6 pick  a ask Claude  k keep  r revert last agent edit  tab views  q quit`));
+    lines.push(dim(` ? help  q quit  ←→ comment  c comment  enter reply  1-6 pick  a ask Claude  k keep  r revert  tab views`));
     return lines;
   }
 
+  let help = false;
+  const HELP = [
+    bold(" togeda tui · keys"), "",
+    ` ${bold("Everywhere")}    1 2 3 or tab  views      ?  this help      q  quit`, "",
+    ` ${bold("Arrangement")}   ← →  scroll bars      ↑ ↓  tracks        m  mute`,
+    `               - +  fader            [ ]  pan           b  bounce and measure`,
+    `               c    comment on the selected track's bars in view`, "",
+    ` ${bold("Mix")}           ↑ ↓  tracks           - +  fader         [ ]  pan`,
+    `               m    mute             b    bounce: LUFS and peak per track`, "",
+    ` ${bold("Comments")}      ← →  comment          enter  reply       1-6  pick the agent's choice`,
+    `               c    comment          a    ask Claude    k / r  keep / revert its last edit`, "",
+    dim(" Edits made here are saved at once and are yours (\"you\"). Esc closes this."),
+  ];
   function draw() {
     const cols = process.stdout.columns || 100, rows = process.stdout.rows || 30;
-    const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : talk(cols, rows - 5);
-    const lines = [header(cols), tabs(), dim("─".repeat(cols)), ...body, input ? `${bold(input.label)} ${input.text}▏` : msg ? ` ${cut(msg, cols - 2)}` : ""];
-    out(`${ESC}H${lines.map((l) => `${l}${ESC}K`).join("\r\n")}${ESC}J`);
+    let lines: string[];
+    // Too small to draw the views without cutting rows (rec 4).
+    if (cols < 70 || rows < 12) lines = ["", ` togeda tui needs at least 70 × 12 (this is ${cols} × ${rows}).`, " Make the window larger, or q to quit."];
+    else if (help) lines = [header(cols), dim("─".repeat(cols)), ...HELP];
+    else {
+      const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : talk(cols, rows - 5);
+      lines = [header(cols), tabs(), dim("─".repeat(cols)), ...body, input ? `${bold(input.label)} ${input.text}▏` : msg ? ` ${cut(msg, cols - 2)}` : ""];
+    }
+    // Synchronized output (rec 6): the terminal shows the whole frame at once, so fast edits never tear.
+    out(`${ESC}?2026h${ESC}H${lines.slice(0, rows).map((l) => `${fit(l, cols)}${ESC}K`).join("\r\n")}${ESC}J${ESC}?2026l`);
   }
 
   /** Loudness per track and of the mix (togeda analyze; plug-ins printed). */
@@ -205,8 +250,14 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.setEncoding("utf8");
-  const quit = () => { out(`${reset}${ESC}?25h${ESC}?1049l`); process.stdin.setRawMode(false); agentRun?.kill(); process.exit(0); };
+  const restore = () => { out(`${reset}${ESC}?25h${ESC}?1049l`); try { process.stdin.setRawMode(false); } catch { /* closed */ } };
+  const quit = () => { restore(); agentRun?.kill(); process.exit(0); };
   process.on("SIGINT", quit);
+  process.on("SIGTERM", quit);
+  // A crash puts the terminal back first, then says what went wrong (rec 1): never left raw and blank.
+  const crash = (e: unknown) => { restore(); agentRun?.kill(); process.stderr.write(`togeda tui stopped: ${(e as Error)?.stack ?? e}\n`); process.exit(1); };
+  process.on("uncaughtException", crash);
+  process.on("unhandledRejection", crash);
   process.stdout.on("resize", draw);
   // Edits from the window or an agent: the file changed, open it again.
   const watch = setInterval(async () => {
@@ -230,6 +281,8 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       else if (key >= " ") input.text += key;
       return draw();
     }
+    if (help) { if (key === "\x1b" || key === "?" || key === "q") { help = false; draw(); } return; }
+    if (key === "?") { help = true; return draw(); }
     const t = tracks()[sel];
     const open = host.comments(o).filter((x) => !x.resolved), th = open[Math.max(0, Math.min(pick, open.length - 1))];
     switch (key) {
