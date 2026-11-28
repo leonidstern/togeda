@@ -204,6 +204,13 @@ target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
 # togeda-render: a project's mix with no app (headless agents, web/scripts/headless/togeda.ts bounce).
 add_executable(togeda-render src/tools/togeda-render.cpp)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
+# Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
+if(APPLE)
+  target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)
+elseif(NOT WIN32)
+  target_link_options(togeda-render PRIVATE -Wl,--gc-sections -s)
+  target_compile_options(togeda-render PRIVATE -ffunction-sections -fdata-sections)
+endif()
 add_executable(native-out-test tests/native-out-test.cpp)  # the real sound output; passes with none (CI)
 target_link_libraries(native-out-test PRIVATE daw_bridge_core)
 if(NOT WIN32)

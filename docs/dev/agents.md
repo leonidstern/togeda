@@ -66,7 +66,8 @@ cores, renders stems side by side, and Audio Files' hashes are kept in
 `Bounced Files/.render/hashes.json`: 20 × 3 min, the mix in 0.9 s, all 21
 stems in 1.0 s. `TOGEDA_RENDER_TIMES=1` says where the time went.
 `togeda.mjs` bundles `togeda.ts` with the page's modules (esbuild from vite,
-cached in `.build/` until a source changes) and gives them stand-ins for
+minified, cached in `.build/` until a source changes; `TOGEDA_DEV=1` keeps
+it readable) and gives them stand-ins for
 `location` and `localStorage`. The snapshot is the page's own
 `Engine.prototype.fill` on an Engine with no audio.
 
