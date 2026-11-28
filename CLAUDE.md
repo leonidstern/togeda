@@ -498,7 +498,13 @@ follow, add one line here in the same PR.
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
 - Project loader (Leo 2026-10-29, pick 19 of the loader page; R2 of the
   moving logo page 2026-10-30): the Slab over "Opening the project", no
-  progress line or made-up steps (`ui/ProjectLoader.tsx`). While it's open the
+  progress line or made-up steps (`ui/ProjectLoader.tsx`). In the Mac app it
+  waits for the project's plug-ins and counts them ("Loading plug-ins: 7 of
+  17 (Omnisphere)", a 1 px bar; Leo 2026-11-28, "finish loading plug-ins
+  first, loading state with progress, then the full responsive UI";
+  `arrange/openWait.ts`, at most 60 s, browsers don't wait), and the app
+  sets new plug-ins up (saved settings, parameters) off its main thread,
+  4 at a time (`Bridge.cpp` SetUps; in-process plug-ins stay on main). While it's open the
   logo's four motions take turns back to back: Together, Playhead, the stereo
   meter with peak marks that hold and fall (one round), Speaker, again. The
   browser's Web Animations play them, no animation library (Leo 2026-10-29:

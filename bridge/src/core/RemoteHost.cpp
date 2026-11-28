@@ -681,6 +681,7 @@ public:
         return helper_->askNow({{"t", "loadPreset"}, {"inst", inst_}, {"index", index}}, kStateMs).value("ok", false);
     }
     bool hasEditor() override { return editor_; }
+    bool setUpAnyThread() const override { return true; }
     void openEditor(const std::string& title) override { helper_->tell({{"t", "openEditor"}, {"inst", inst_}, {"title", title}}); }
     void closeEditor() override { helper_->tell({{"t", "closeEditor"}, {"inst", inst_}}); }
 

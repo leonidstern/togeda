@@ -2,6 +2,7 @@
 // engine and the canvas; it builds one Ctx and bumps `ui` when the panels
 // should re-render.
 
+import type { OpenProgress } from "../openWait";
 import type { PickState, SaveState } from "../trackCopy";
 import type { FadesApi } from "../fadePresets";
 import type { StripSettings } from "../strip";
@@ -105,6 +106,7 @@ export type LocalState = {
   dropRow: number | null;
   trackDrop: number | null;                  // moving a track: the y of the line where it will go (headers and lanes)
   loading: boolean;                          // canvas and engine still starting
+  opening: OpenProgress | null;              // in the Mac app: the project's plug-ins loading under the loader (../openWait.ts)
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)
   renaming: string | null;                   // track whose name field is open

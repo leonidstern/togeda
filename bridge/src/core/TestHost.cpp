@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +100,10 @@ public:
         return s;
     }
     bool setState(const std::vector<uint8_t>& s) override {
+        // DAW_BRIDGE_TEST_STATE_MS=n: restoring settings takes n ms, as an instrument
+        // loading its samples does (tests: a project opens with the window answering).
+        static const int slow = [] { const char* v = std::getenv("DAW_BRIDGE_TEST_STATE_MS"); return v ? std::max(0, std::atoi(v)) : 0; }();
+        if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(slow));
         if (s.size() != 5) return false;
         float g;
         std::memcpy(&g, s.data(), 4);

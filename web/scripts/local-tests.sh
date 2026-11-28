@@ -385,6 +385,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     mkdir -p "$OUT/e2e/app-e2e"
     run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist" "APP_E2E_OUT=$OUT/e2e/app-e2e"
     run_e2e taste-app-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # Keep, Revert and Keep Take saved for taste learn (hidden, silent)
+    run_e2e app-e2e/plugins-first-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # a project opens once its plug-ins have, the window answering (hidden, silent)
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
   fi
