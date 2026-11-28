@@ -709,7 +709,9 @@ follow, add one line here in the same PR.
   docs/dev/agents.md.
   Links for taste profiles (Leo 2026-11-28, pick 2): rendered with the person's
   own yt-dlp when installed (never bundled), audio deleted after measuring; else
-  played silently through a process tap at up to 4x. Polite limits (no cookies,
+  played through the sites' own players, muted, whole tracks, up to 5 at once at
+  2x in small visible windows (`--play`; Leo "muted players, 5 at once at 2x",
+  "listen full tracks"). Polite limits (no cookies,
   8-12 s apart, once per song, 50 a day per site, 24 h stop on a 429). Only on
   request: an agent takes a link only when the person asked for it
   (`--on-request`; Leo "need on request for yt, bandcamp soundcloud etc").

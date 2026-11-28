@@ -6,7 +6,8 @@
 // it. Nothing is downloaded: the page plays as it would in a browser. Ads (YouTube's) aren't kept: while one
 // shows, the sound is dropped and Skip is pressed when it appears.
 //
-//   togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds] [--speed 1-4]
+//   togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds] [--speed 1-4] [--slot i --of n]
+//   togeda-listen <url> --list         (an album's, set's or playlist's own track list, as JSON; nothing played)
 //
 // Faster than real time by default (silent tap only): the page's player at up to 4x with its pitch not kept (a plain
 // resample, read at 192 kHz where the device allows), the WAV's header rate divided by the speed, so it reads back
@@ -62,6 +63,18 @@ struct Wav {
     // played 4x faster (no pitch kept: a plain resample) reads back at its own tempo and pitch.
     uint32_t label = 48000;
     void reset() { if (f) std::fseek(f, 44, SEEK_SET); frames = 0; }
+    // The header's sizes for what's there now, the file left open at its end.
+    void sync() {
+        if (!f) return;
+        const uint32_t data = uint32_t(frames * 4), riff = data + 36, bytes = label * 4;
+        std::fflush(f);
+        const long end = std::ftell(f);
+        std::fseek(f, 4, SEEK_SET), std::fwrite(&riff, 4, 1, f);
+        std::fseek(f, 24, SEEK_SET), std::fwrite(&label, 4, 1, f), std::fwrite(&bytes, 4, 1, f);
+        std::fseek(f, 40, SEEK_SET), std::fwrite(&data, 4, 1, f);
+        std::fflush(f);
+        std::fseek(f, end, SEEK_SET);
+    }
     void close() {
         if (!f) return;
         const uint32_t data = uint32_t(frames * 4), riff = data + 36, bytes = label * 4;
@@ -99,10 +112,12 @@ std::vector<Proc> audioProcesses() {
 }
 }  // namespace
 
-@interface Listener : NSObject <WKNavigationDelegate, SCStreamOutput, SCStreamDelegate>
+@interface Listener : NSObject <WKNavigationDelegate, SCStreamOutput, SCStreamDelegate, NSWindowDelegate>
 @property(nonatomic) NSURL* url;
 @property(nonatomic) NSString* out;
 @property(nonatomic) double maxSeconds, waitSeconds, speed;
+@property(nonatomic) int slot, of;
+@property(nonatomic) BOOL listOnly;
 @property(nonatomic) NSWindow* window;
 @property(nonatomic) WKWebView* web;
 @property(nonatomic) SCStream* stream;
@@ -116,6 +131,7 @@ std::vector<Proc> audioProcesses() {
     std::atomic<bool> _done;
     double _started, _lastSound, _songLength;
     int _polls, _stopped;
+    bool _early;
     bool _played;
     std::set<AudioObjectID> _before;      // Core Audio's processes before the web view existed: never ours
     std::set<AudioObjectID> _tapped;      // the web view's audio processes, in the muted tap
@@ -129,7 +145,7 @@ std::vector<Proc> audioProcesses() {
 }
 
 - (void)start {
-    _stopped = 0, _played = false, _t0 = -1, _w0 = 0, _speedChecked = false;
+    _stopped = 0, _played = false, _early = false, _t0 = -1, _w0 = 0, _speedChecked = false;
     _keep = false, _done = false, _started = NSDate.timeIntervalSinceReferenceDate, _lastSound = 0, _songLength = 0, _polls = 0;
     NSString* host = self.url.host.lowercaseString ?: @"";
     self.site = [host containsString:@"youtu"] ? @"youtube" : [host containsString:@"soundcloud"] ? @"soundcloud" : [host containsString:@"bandcamp"] ? @"bandcamp" : @"page";
@@ -188,27 +204,72 @@ std::vector<Proc> audioProcesses() {
 
 - (void)makeWebView {
     WKWebViewConfiguration* c = [WKWebViewConfiguration new];
-    c.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;  // plays without a click
+    // Plays without a click; reading a track list (--list) can't play anything at all.
+    c.mediaTypesRequiringUserActionForPlayback = self.listOnly ? WKAudiovisualMediaTypeAll : WKAudiovisualMediaTypeNone;
     c.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;             // no cookies kept
     if (@available(macOS 14.0, *)) c.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone;  // never suspended or throttled
-    // A page plays only while it's visible (document.hidden false): a window on the screen that can't be seen
-    // (fully transparent, clicks pass through, behind every other window), not one moved off the screens.
-    const NSRect at = NSScreen.mainScreen ? NSScreen.mainScreen.frame : NSMakeRect(0, 0, 1280, 800);
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(at.origin.x, at.origin.y, 1280, 800) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    self.window.alphaValue = 0;
-    self.window.opaque = NO;
-    self.window.ignoresMouseEvents = YES;
-    self.window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle;
-    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 800) configuration:c];
+    // The player in sight, as the sites' terms expect: a small window, the players side by side in a grid at the top
+    // right of the screen (slot of of), each its own app so each has its own WebKit sound process and its own muted
+    // tap. Closing one stops the run. Reading a track list (--list) plays nothing and stays out of sight.
+    const NSRect vis = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    const CGFloat w = 360, h = 230;
+    const int cols = std::min(std::max(1, self.of), 3), col = self.slot % cols, row = self.slot / cols;
+    const NSRect at = NSMakeRect(NSMaxX(vis) - (cols - col) * (w + 6), NSMaxY(vis) - (row + 1) * (h + 30), w, h);
+    self.window = [[NSWindow alloc] initWithContentRect:at styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:NO];
+    self.window.title = [NSString stringWithFormat:@"Togeda listening %d/%d (muted)", self.slot + 1, std::max(1, self.of)];
+    self.window.delegate = self;
+    self.window.releasedWhenClosed = NO;
+    if (self.listOnly) self.window.alphaValue = 0, self.window.ignoresMouseEvents = YES;
+    // The page lays out as a desktop browser would (1280 wide), shown scaled down in the small window.
+    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, w, h) configuration:c];
+    if (@available(macOS 11.0, *)) self.web.pageZoom = w / 1280;
     self.web.navigationDelegate = self;
     self.web.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
     self.window.contentView = self.web;
-    [self.window orderBack:nil];
+    if (self.listOnly) [self.window orderBack:nil];
+    else [self.window orderFrontRegardless];
+}
+
+// The person closed a player: the run stops (togeda keeps the finished tracks).
+- (void)windowWillClose:(NSNotification*)n {
+    if (_done.exchange(true)) return;
+    if (@available(macOS 14.2, *)) if (_tapping) { AudioDeviceStop(_agg, _io); AudioDeviceDestroyIOProcID(_agg, _io); AudioHardwareDestroyAggregateDevice(_agg); AudioHardwareDestroyProcessTap(_tap); }
+    std::printf("{\"error\":\"closed\"}\n");
+    std::fflush(stdout);
+    std::exit(3);
+}
+
+// --list: the page's own track list (an album, a set, a playlist), nothing played.
+- (void)listTracks {
+    WKWebViewConfiguration* c = [WKWebViewConfiguration new];
+    (void)c;
+    [self makeWebView];
+    [self.web loadRequest:[NSURLRequest requestWithURL:self.url]];
+    __block int tries = 0;
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer* t) {
+        NSString* js = @"(() => { window.scrollTo(0, document.body.scrollHeight);"
+            "const clean = (h) => { const u = new URL(h); const v = u.searchParams.get('v'); u.hash = ''; u.search = v ? '?v=' + v : ''; return u.href; };"
+            "const pick = (sel) => [...document.querySelectorAll(sel)].map((a) => ({ url: clean(a.href), title: (a.innerText || a.title || '').trim() })).filter((x) => x.url);"
+            "let t = pick('#track_table a[href*=\"/track/\"], .track_list a[href*=\"/track/\"]');"
+            "if (!t.length) { try { const d = JSON.parse(document.querySelector('script[data-tralbum]').dataset.tralbum); t = (d.trackinfo || []).filter((x) => x.title_link).map((x) => ({ url: new URL(x.title_link, location.href).href, title: x.title })); } catch (e) {} }"
+            "if (!t.length) t = pick('.trackList__item a.trackItem__trackTitle, a.trackItem__trackTitle');"
+            "if (!t.length) t = pick('ytd-playlist-video-renderer a#video-title, ytd-playlist-panel-video-renderer a#wc-endpoint');"
+            "const by = new Map(); for (const x of t) if (!by.has(x.url) || (!by.get(x.url).title && x.title)) by.set(x.url, x); return JSON.stringify([...by.values()]); })()";
+        [self.web evaluateJavaScript:js completionHandler:^(id r, NSError*) {
+            NSArray* a = [r isKindOfClass:NSString.class] ? [NSJSONSerialization JSONObjectWithData:[(NSString*)r dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+            if (a.count || ++tries >= 15) {
+                [t invalidate];
+                std::printf("{\"tracks\":%s}\n", a.count ? std::string([(NSString*)r UTF8String]).c_str() : "[]");
+                std::fflush(stdout);
+                std::exit(0);
+            }
+        }];
+    }];
 }
 
 // The page itself, once the sound is taken care of; polled from here on.
 - (void)loadTarget {
-    say([NSString stringWithFormat:@"togeda-listen: opening %@ (%@), hidden", self.url.absoluteString, self.site]);
+    say([NSString stringWithFormat:@"togeda-listen: opening %@ (%@)", self.url.absoluteString, self.site]);
     [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(poll) userInfo:nil repeats:YES];
     // SoundCloud's track page asks to sign in when Play is pressed from outside; its embed player (the widget sites put
     // on their pages, with SoundCloud's own Widget API) plays it without one, says its length and when it finishes.
@@ -295,6 +356,8 @@ std::vector<Proc> audioProcesses() {
         // Kept while no ad shows and the page plays (or its sound comes: embed players keep their state to themselves).
         self->_keep = !ad && (playing || self->_tapping || self.stream);
         const double now = NSDate.timeIntervalSinceReferenceDate, heard = double(self->_wav.frames) / self->_wav.label;
+        // A first reading after 30 s of the song: the file's header made right so it can be read while it grows.
+        if (!self->_early && heard >= 30 && !ad) { self->_early = true; self->_wav.sync(); say(@"togeda-listen: early"); }
         if (self->_polls % 20 == 0)
             say([NSString stringWithFormat:@"togeda-listen: %@ %.0f of %.0f s heard%@", ad ? @"an ad is playing (not kept);" : playing ? @"playing," : @"waiting for the player;", heard, self->_songLength, d > 0 && !ad ? [NSString stringWithFormat:@" (page at %.0f s)", t] : @""]);
         // Done: the song ended, it reached its length or --max, or nothing played for --wait seconds.
@@ -438,7 +501,7 @@ std::vector<Proc> audioProcesses() {
 
 int main(int argc, char** argv) {
     @autoreleasepool {
-        if (argc < 4) return std::fprintf(stderr, "togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds]\n"), 1;
+        if (argc < 3) return std::fprintf(stderr, "togeda-listen <url> --out <file.wav> [--max s] [--wait s] [--speed 1-4] [--slot i --of n] | <url> --list\n"), 1;
         if (@available(macOS 13.0, *)) {} else fail(@"listening to links needs macOS 13 or later (ScreenCaptureKit's audio)");
         Listener* l = [Listener new];
         l.url = [NSURL URLWithString:@(argv[1])];
@@ -449,11 +512,16 @@ int main(int argc, char** argv) {
             else if (a == "--max") l.maxSeconds = std::atof(argv[i + 1]);
             else if (a == "--wait") l.waitSeconds = std::atof(argv[i + 1]);
             else if (a == "--speed") l.speed = std::atof(argv[i + 1]);
+            else if (a == "--slot") l.slot = std::atoi(argv[i + 1]);
+            else if (a == "--of") l.of = std::atoi(argv[i + 1]);
         }
-        if (!l.url.scheme || !l.out) fail(@"a link and --out please");
+        for (int i = 2; i < argc; ++i) if (std::string(argv[i]) == "--list") l.listOnly = YES;
+        if (!l.url.scheme || (!l.out && !l.listOnly)) fail(@"a link and --out please (or --list)");
+        // Stopped by togeda (another player was closed, or Ctrl+C): out at once, nothing kept.
+        signal(SIGTERM, [](int) { std::_Exit(4); });
         NSApplication* app = NSApplication.sharedApplication;
         app.activationPolicy = NSApplicationActivationPolicyAccessory;  // no Dock icon, no menu bar
-        dispatch_async(dispatch_get_main_queue(), ^{ [l start]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (l.listOnly) [l listTracks]; else [l start]; });
         [app run];
     }
     return 0;

@@ -217,6 +217,26 @@ while read -r u; do id="\${u: -5}"; cp ${JSON.stringify(join(tmp, "r1.wav"))} "$
       const two = togeda("taste", "add", "Links", "https://youtu.be/bbbbb", "https://youtu.be/ccccc", "--on-request");
       ok(/bbbbb: rendered/.test(two) && /ccccc: rendered/.test(two) && readFileSync(join(tmp, "ytdlp-batches"), "utf8").trim().split("\n").length === 1, "links: a site's new songs in one yt-dlp run");
       for (const k of ["TOGEDA_YTDLP", "TOGEDA_DENO", "TOGEDA_LISTEN_OFF"]) delete process.env[k];
+      // Muted players (--play): a stand-in player (no sound at all) that logs when each slot starts and ends.
+      const player = join(tmp, "togeda-listen"), log = join(tmp, "players.log");
+      writeFileSync(player, `#!/bin/bash
+url="$1"; shift
+if [ "$1" = "--list" ]; then echo '{"tracks":[{"url":"https://x.bandcamp.com/track/a","title":"A"},{"url":"https://x.bandcamp.com/track/b","title":"B"},{"url":"https://x.bandcamp.com/track/c","title":"C"},{"url":"https://x.bandcamp.com/track/d","title":"D"},{"url":"https://x.bandcamp.com/track/e","title":"E"},{"url":"https://x.bandcamp.com/track/f","title":"F"},{"url":"https://x.bandcamp.com/track/close","title":"Close"}]}'; exit 0; fi
+while [ $# -gt 0 ]; do case "$1" in --out) out="$2";; --slot) slot="$2";; esac; shift; done
+echo "start $slot $url" >> ${JSON.stringify(log)}
+case "$url" in *close*) sleep 3; echo '{"error":"closed"}'; exit 3;; esac
+cp ${JSON.stringify(join(tmp, "r1.wav"))} "$out"; echo "togeda-listen: early" >&2; sleep 1
+echo "end $slot $url" >> ${JSON.stringify(log)}
+echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"silent\\":true,\\"rate\\":48000}"
+`, { mode: 0o755 });
+      Object.assign(process.env, { TOGEDA_LISTEN_BIN: player });
+      const pl = togeda("taste", "add", "Played", "https://x.bandcamp.com/album/fake", "--on-request", "--play", "--players", "3");
+      const lines = readFileSync(log, "utf8").trim().split("\n");
+      let now = 0, most = 0;
+      for (const l of lines) { now += l.startsWith("start") ? 1 : -1; most = Math.max(most, now); }
+      ok(/Track a: played silently at 2x, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
+      ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request", "--play")), "players: a track played once ever");
+      delete process.env.TOGEDA_LISTEN_BIN;
     }
     delete process.env.TOGEDA_TASTE_DIR;
   }

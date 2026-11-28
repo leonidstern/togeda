@@ -587,6 +587,20 @@ be banned"; web/scripts/headless/links.ts):
   and on by default): without `deno` YouTube links are played silently and it says
   `brew install deno`. A yt-dlp over 60 days old (its version is a date) gets
   `brew upgrade yt-dlp`.
+- **Muted players** (Leo 2026-11-28, "muted players, 5 at once at 2x", "listen full
+  tracks"): `--play` (or no yt-dlp) plays each track through the site's own page
+  player, whole, in up to 5 players at once (`--players`, 5 per site at most),
+  each its own small visible window ("Togeda listening 2/5 (muted)"), tiled at the
+  top right, each its own app so each has its own WebKit sound process and muted
+  tap. An album, set or playlist is read from its page's own track list
+  (`togeda-listen <url> --list`: Bandcamp's track table or its tralbum data,
+  SoundCloud's set list, YouTube's playlist; nothing plays) and shared out across
+  the players; each track once ever (links.json) and within the 50 a day per site.
+  After 30 s of a track a provisional "sound (early)" (togeda-render features on
+  the growing file); the final sound, groove and form only when it has played to
+  its end ("sound ✓ form ✓"), and only finished tracks count. Closing a player's
+  window stops the run (the others are stopped too) and keeps what finished;
+  Ctrl+C the same.
 - **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
   Mac) opens the page in a WKWebView in a transparent window (a page plays only
   while visible), presses play (SoundCloud through its embed player and Widget API,
