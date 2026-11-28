@@ -1,0 +1,155 @@
+// The headless command line for agents (scripts/headless/togeda.ts, docs/dev/agents.md),
+// end to end on a project folder made here:
+//
+// - new, import, edits, batch, --dry-run, --json, diff, history, backups;
+// - bounce: one track at unity is its file, sample for sample; -6 dB is half;
+//   a mute is silence; a range is its length; stems; a warped clip's length;
+// - analyze, compare, level, serve, watch;
+// - with TOGEDA_APP (the Mac app, a local build): the open window brings an
+//   agent's edit in, with a version named after it, and shows the agent.
+//
+//   node web/scripts/headless-e2e.mjs        (togeda-render built in build-bridge/ or build/)
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const CLI = join(HERE, "headless", "togeda.mjs");
+const tmp = mkdtempSync(join(tmpdir(), "togeda-headless-"));
+let failures = 0;
+const ok = (cond, what) => { console.log(`${cond ? "ok  " : "FAIL"} ${what}`); if (!cond) failures++; };
+const togeda = (...args) => execFileSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...process.env, TOGEDA_AGENT: "test" } }).trim();
+const json = (...args) => JSON.parse(togeda(...args, "--json"));
+const fails = (...args) => { try { togeda(...args); return false; } catch { return true; } };
+
+// A 48 kHz 24-bit stereo WAV: a sine (or silence) for `seconds`.
+function wav(path, seconds, hz = 220, amp = 0.5) {
+  const frames = Math.round(48000 * seconds), b = Buffer.alloc(44 + frames * 6);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + frames * 6, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * 6, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write("data", 36); b.writeUInt32LE(frames * 6, 40);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.round(Math.sin((2 * Math.PI * hz * i) / 48000) * amp * 8388607);
+    for (let c = 0; c < 2; c++) b.writeIntLE(v, 44 + i * 6 + c * 3, 3);
+  }
+  writeFileSync(path, b);
+}
+// The samples of a 24-bit WAV (after its header's data chunk).
+function samples(path) {
+  const b = readFileSync(path);
+  let o = 12;
+  while (o + 8 <= b.length && b.toString("ascii", o, o + 4) !== "data") o += 8 + b.readUInt32LE(o + 4);
+  const start = o + 8, n = Math.floor((b.length - start) / 3), out = new Int32Array(n);
+  for (let i = 0; i < n; i++) out[i] = b.readIntLE(start + i * 3, 3);
+  return out;
+}
+
+try {
+  const P = join(tmp, "Beat");
+  wav(join(tmp, "tone.wav"), 4, 220, 0.5);
+  wav(join(tmp, "high.wav"), 4, 5000, 0.25);
+
+  togeda("new", P, "--name", "Beat");
+  ok(existsSync(join(P, "Beat.togeda")) && existsSync(join(P, "Audio Files")), "new makes a project folder");
+  togeda("import", P, join(tmp, "tone.wav"));
+  const d0 = json("info", P).result;
+  const tone = d0.tracks.find((t) => t.name === "tone");
+  ok(tone && tone.clips.length === 1 && tone.clips[0].at === "1.1.1" && existsSync(join(P, "Audio Files", "tone.wav")), "import: a track, a clip at bar 1, the file in Audio Files");
+
+  // Bounce: one track at unity is its file.
+  const b1 = json("bounce", P, join(tmp, "mix1.wav")).result;
+  const src = samples(join(tmp, "tone.wav")), mix = samples(join(tmp, "mix1.wav"));
+  ok(mix.length === src.length && mix.every((v, i) => v === src[i]), "bounce: one track at unity is its file, sample for sample");
+  ok(Math.abs(b1.truePeak - -6) < 0.3, `bounce says its true peak (${b1.truePeak} dBTP)`);
+
+  // Edits, --dry-run, --json.
+  const dry = json("mix", P, "tone", "--volume", "-6", "--dry-run");
+  ok(dry.dryRun && dry.changes.some((c) => c.includes("volumeDb")) && json("info", P).result.tracks.find((t) => t.name === "tone").volumeDb === 0, "--dry-run says the change and saves nothing");
+  togeda("mix", P, "tone", "--volume", "-6");
+  json("bounce", P, join(tmp, "mix2.wav"));
+  const half = samples(join(tmp, "mix2.wav")), peakOf = (a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  ok(Math.abs(peakOf(half) / peakOf(src) - 0.501) < 0.002, "-6 dB on the fader is half the level");
+  togeda("mix", P, "tone", "--mute", "on");
+  json("bounce", P, join(tmp, "mix3.wav"));
+  ok(peakOf(samples(join(tmp, "mix3.wav"))) === 0, "a muted track is silence");
+  togeda("mix", P, "tone", "--mute", "off");
+  ok(fails("move", P, "#nope", "--at", "3"), "an unknown clip is an error");
+  const err = JSON.parse(spawnSync(process.execPath, [CLI, "move", P, "#nope", "--json"], { encoding: "utf8" }).stdout.trim() || "{}");
+  ok(err.ok === false && /no clip/.test(err.error), "--json errors: {ok: false, error}");
+
+  // Batch: one save, one name; history, diff, backups.
+  writeFileSync(join(tmp, "bad.txt"), "tempo 90\nnot-a-command x\n");
+  ok(fails("batch", P, join(tmp, "bad.txt")) && json("info", P).result.bpm === 120, "a batch with a bad line saves nothing");
+  writeFileSync(join(tmp, "ok.txt"), "tempo 96\nsection 2 Verse\n");
+  togeda("batch", P, join(tmp, "ok.txt"), "--agent", "Mixer");
+  const info = json("info", P).result;
+  ok(info.bpm === 96 && info.sections.some((s) => s.name === "Verse"), "batch: every line, one save");
+  const hist = togeda("history", P);
+  ok(/Mixer: batch of 2/.test(hist) && /test: mix tone --volume -6/.test(hist), "history names each run (<agent>: <what>)");
+  ok(/bpm: 120 → 96/.test(togeda("diff", P)), "diff: what the last run changed");
+  ok(readdirSync(join(P, "Backups", "Agents")).length >= 3, "a backup before each run (Backups/Agents)");
+
+  // Clips: split, warp, range and stems.
+  const clipId = json("info", P).result.tracks.find((t) => t.name === "tone").clips[0].id;
+  togeda("warp", P, `#${clipId}`, "on", "--bpm", "120");
+  const w = json("bounce", P, join(tmp, "warp.wav")).result;
+  ok(Math.abs(w.seconds - 5) < 0.01, `a warped clip follows the tempo (4 s at 120 BPM is 5 s at 96: ${w.seconds} s)`);
+  togeda("warp", P, `#${clipId}`, "off");
+  const r = json("bounce", P, join(tmp, "range.wav"), "--from", "1", "--to", "2").result;
+  ok(Math.abs(r.seconds - 2.5) < 0.01, `a range is its length (bar 1 at 96 BPM: ${r.seconds} s)`);
+  togeda("import", P, join(tmp, "high.wav"));
+  const stems = json("bounce", P, "--stems").result.files;
+  ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
+
+  // Analyze, compare, level.
+  const a = json("analyze", P).result;
+  ok(a.lufs !== null && a.balance.highPercent > 5 && a.balance.lowPercent > 5 && a.tracks.length === 3, "analyze: loudness, balance, tracks");
+  wav(join(tmp, "ref.wav"), 4, 220, 0.9);
+  const c = json("compare", P, join(tmp, "ref.wav")).result;
+  ok(c.lufs[2] < 0 && c.summary.some((x) => /quieter/.test(x)), "compare: quieter than a louder reference");
+  togeda("level", P, "--target", "-24");
+  const after = json("analyze", P).result.tracks.filter((t) => t.lufs !== null);
+  ok(after.every((t) => Math.abs(t.lufs - -24) < 0.6), `level: every track at the target (${after.map((t) => t.lufs).join(", ")})`);
+
+  // serve: a command over HTTP; watch: a change by someone else.
+  const port = 47880 + Math.floor(Math.random() * 50);
+  const srv = spawn(process.execPath, [CLI, "serve", "--port", String(port)], { stdio: "ignore" });
+  let up = false;
+  for (let i = 0; i < 50 && !up; i++) { await new Promise((ok2) => setTimeout(ok2, 100)); up = await fetch(`http://127.0.0.1:${port}`, { method: "POST", body: '["help"]' }).then((x) => x.ok, () => false); }
+  const res = await fetch(`http://127.0.0.1:${port}`, { method: "POST", body: JSON.stringify(["tempo", P, "100", "--json"]) }).then((x) => x.json());
+  ok(res.ok && json("info", P).result.bpm === 100, "serve: a command over HTTP, saved to the file");
+  srv.kill();
+  const watcher = spawn(process.execPath, [CLI, "watch", P, "--once", "--json", "--timeout", "15"], { stdio: ["ignore", "pipe", "ignore"] });
+  let seen = "";
+  watcher.stdout.on("data", (x) => { seen += x; });
+  await new Promise((ok2) => setTimeout(ok2, 800));
+  togeda("section", P, "3", "Chorus", "--agent", "Watcher");
+  await new Promise((ok2) => watcher.on("exit", ok2));
+  ok(/Watcher/.test(seen) && /Chorus/.test(seen), "watch: the next change and who made it");
+
+  // The open window (Mac app, local build): an agent's edit comes in, with a version and the agent shown.
+  if (process.env.TOGEDA_APP) {
+    const A = join(HERE, "agent", "togeda-agent.mjs"), name = `e2e-${process.pid}`;
+    const agent = (...args) => execFileSync(process.execPath, [A, ...args, "--name", name], { encoding: "utf8" }).trim();
+    try {
+      agent("start");
+      const home = process.env.TOGEDA_AGENTS ?? join((await import("node:os")).homedir(), ".togeda-agents");
+      const W = join(home, name, "Music", "Togeda", "Demo Song");
+      for (let i = 0; i < 60 && !existsSync(join(W, "Demo Song.togeda")); i++) await new Promise((ok2) => setTimeout(ok2, 500));
+      await new Promise((ok2) => setTimeout(ok2, 1500));
+      togeda("tempo", W, "101", "--agent", "Claude");
+      let bpm = 0;
+      for (let i = 0; i < 40 && bpm !== 101; i++) { await new Promise((ok2) => setTimeout(ok2, 250)); bpm = JSON.parse(agent("eval", "window.togedaAgent.project().bpm")); }
+      ok(bpm === 101, "the open window brings an agent's edit in");
+      const shown = JSON.parse(agent("eval", "!!document.querySelector('#agent-Claude')"));
+      ok(shown, "…and shows the agent in the toolbar");
+    } finally { try { agent("quit"); } catch { /* gone */ } rmSync(join((await import("node:os")).homedir(), ".togeda-agents", name), { recursive: true, force: true }); }
+  } else console.log("skip the open window (no TOGEDA_APP)");
+} catch (e) {
+  ok(false, `threw: ${e.message}`);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);
