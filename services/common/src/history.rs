@@ -207,7 +207,7 @@ mod tests {
 
         // The second row alone depends on edits nobody holds.
         let d = LoroDoc::new();
-        let st = d.import_batch(&[second.clone()]).unwrap();
+        let st = d.import_batch(std::slice::from_ref(&second)).unwrap();
         assert!(unresolved(&st).is_err());
         // Out of order in one batch is fine: the later row satisfies it.
         let d = LoroDoc::new();
