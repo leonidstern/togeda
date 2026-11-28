@@ -1654,13 +1654,23 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     const fs::path runs = options_.dataDir / "agent-runs";
     std::error_code ec;
     fs::create_directories(runs, ec);
+    // The agent's task: labit's pin manners (Leo 2026-11-28, "borrow labit patterns behaviors", 1-6).
+    const std::string R = "togeda reply . " + thread;
     const std::string prompt =
-        "You were asked from the Togeda app (a DAW) about a comment in the project in this folder. "
-        "Work only through the `togeda` command line, on the project `.`: run `togeda guide` first if you haven't in this session, "
-        "`togeda comments .` shows the comment and where it is (bars, track). Listen with `togeda analyze .`, `togeda music` on a bounce "
-        "or `togeda compare`, edit with togeda commands, then answer in the thread with `togeda reply . " + thread +
-        " \"...\"` in one to three short sentences: what you heard and what you changed (or why you changed nothing). "
-        "The comment says: " + text;
+        "You were asked from the Togeda app (a DAW) in a comment thread of the project in this folder. "
+        "Work only through the `togeda` command line on the project `.` (`togeda guide` once per session shows how). "
+        "First read the whole thread: `togeda comments . --all` lists every comment with its place (track, bars) and every reply; "
+        "this thread is " + thread + ". Its newest words are below, but the earlier ones are part of the ask. "
+        "Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). "
+        "If it will take more than about a minute, say what you're on with `" + R + " --progress \"<what you're on now>\"` and a new line when the step changes. "
+        "When it's done: `" + R + " --done \"<what you heard and what changed>\"`. "
+        "When you need the person to decide, ask with choices, not an open question: `" + R + " \"<question>\" --choice \"<A>\" --hint \"<why>\" --choice \"<B>\" --recommend A` "
+        "(2 to 6 choices, one short line each, always a recommendation; it stays open and their tap comes back as your next ask). "
+        "\"Picked B: ...\" is their tap: make that change, then `" + R + " --done \"<what changed>\"`. "
+        "\"Do it\" on a suggestion of yours: make the change it proposes, then --done. "
+        "To point at other spots, leave suggestions there: `togeda comment . \"<one point>\" --track <t> --at <bar> --to <bar> --suggest`, at most 8, one point each. "
+        "Answers are read in a small panel: one to three short lines, a blank line between points, no headings. "
+        "The newest words in the thread: " + text;
     // The person's own shell (a login zsh) finds claude and node where their Terminal does.
     const std::string script =
         "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude; "

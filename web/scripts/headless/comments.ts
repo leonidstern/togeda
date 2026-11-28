@@ -10,7 +10,9 @@ import { PPQ, type Model, type Takes } from "../../src/arrange/model";
 import { pitchOf, type NoteIn } from "../../src/arrange/midiOps";
 
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
-type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown; takes?: Takes }> };
+type Choice = { label: string; hint?: string };
+type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean;
+  replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown; takes?: Takes; choices?: Choice[]; recommend?: number }> };
 
 export type CommentHost = { model: Model; parts: { comments: Uint8Array | null }; commentsChanged?: boolean };
 
@@ -51,29 +53,51 @@ export function listComments(o: CommentHost, all = false) {
     const r = v.toJSON() as Raw;
     if (r.deleted || (!all && r.resolved)) continue;
     const replies = Object.entries(r.replies ?? {}).filter(([, x]) => x && !x.deleted)
-      .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, ...(x.takes ? { takes: x.takes.list.map((k) => k.label) } : {}) }))
+      .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, ...(x.takes ? { takes: x.takes.list.map((k) => k.label) } : {}),
+        ...(x.choices ? { choices: x.choices.map((c, i) => `${String.fromCharCode(65 + i)}: ${c.label}${i === x.recommend ? " (recommended)" : ""}`) } : {}) }))
       .sort((a, b) => a.at - b.at);
-    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, replies });
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);
 }
 
-/** An answer in a comment's thread, under the agent's name; `resolve` marks it done too. */
-export function replyTo(o: CommentHost, id: string, body: string, by: string, resolve = false): string {
+/**
+ * An answer in a comment's thread, under the agent's name (Ask Agent borrows labit's pin replies): `resolve`
+ * (--done) marks the ask done; `choices` asks with 2-6 one-line choices to tap, `recommend` the one it'd take.
+ * Any answer clears the thread's progress line.
+ */
+export function replyTo(o: CommentHost, id: string, body: string, by: string, resolve = false, choices: Choice[] = [], recommend?: number): string {
   const text = body.trim().slice(0, 4000);
   if (!text) throw new Error("reply: some words to say");
+  if (choices.length === 1 || choices.length > 6) throw new Error("reply: 2 to 6 --choice");
+  if (choices.length && resolve) throw new Error("reply: a question with choices stays open (no --done)");
   const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
   if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
-  repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null });
+  repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null,
+    ...(choices.length ? { choices: choices.map((c) => ({ label: c.label.slice(0, 200), ...(c.hint ? { hint: c.hint.slice(0, 120) } : {}) })), ...(recommend !== undefined ? { recommend } : {}) } : {}) });
+  t.set("progress", null);
   if (resolve) t.set("resolved", { by: `agent:${by}`, at: Date.now() });
   doc.setNextCommitMessage(`${by}: reply ${id}`);
   doc.commit();
   done(o, doc);
-  return `replied to ${id}${resolve ? " and resolved it" : ""}`;
+  return `replied to ${id}${resolve ? " and resolved it" : choices.length ? `, asking ${choices.length} choices` : ""}`;
+}
+
+/** What the agent is on now in a thread (labit's --progress): one short line, shown by its name until it answers. */
+export function progressOn(o: CommentHost, id: string, text: string, by: string): string {
+  const line = text.trim().slice(0, 300);
+  if (!line) throw new Error("reply --progress: what you're on now");
+  const doc = open(o), t = doc.getMap("comments").get(id);
+  if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
+  t.set("progress", { by: `agent:${by}`, text: line, at: Date.now() });
+  doc.setNextCommitMessage(`${by}: progress ${id}`);
+  doc.commit();
+  done(o, doc);
+  return `progress on ${id}: ${line}`;
 }
 
 /** A new comment from the agent (a note for you): on a track's bars, a moment, or the whole project. */
-export function addComment(o: CommentHost, body: string, anchor: Anchor, by: string): string {
+export function addComment(o: CommentHost, body: string, anchor: Anchor, by: string, suggest = false): string {
   const text = body.trim().slice(0, 4000);
   if (!text) throw new Error("comment: some words to say");
   const doc = open(o), map = doc.getMap("comments");
@@ -81,6 +105,7 @@ export function addComment(o: CommentHost, body: string, anchor: Anchor, by: str
   const m = map.setContainer(id, new LoroMap());
   m.set("author", `agent:${by}`); m.set("at", Date.now()); m.set("body", text); m.set("mentions", []);
   m.set("anchor", anchor); m.set("resolved", null); m.set("editedAt", null); m.set("deleted", null);
+  if (suggest) m.set("suggest", true); // Do It in the window asks the agent to make it
   m.setContainer("replies", new LoroMap());
   doc.setNextCommitMessage(`${by}: comment`);
   doc.commit();

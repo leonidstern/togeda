@@ -23,7 +23,7 @@ import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
-import { addComment, listComments, replyTakes, replyTo } from "./comments";
+import { addComment, listComments, progressOn, replyTakes, replyTo } from "./comments";
 import { LIBRARY_READERS, type LibEntry } from "./libraries";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
@@ -1521,7 +1521,8 @@ function info(o: Open): string {
 
 // ---------- Ops ----------
 
-type Args = { pos: string[]; flags: Record<string, string | true> };
+/** `order`: every flag as given, repeats too (reply's --choice and --hint pairs). */
+type Args = { pos: string[]; flags: Record<string, string | true>; order?: [string, string | true][] };
 type Op = { help: string; usage: string; write?: boolean; run: (o: Open, a: Args) => unknown | Promise<unknown> };
 
 /** Notes from --notes '<json>' or --file <notes.json>: [{ pitch: "C3" | 60, at: beats, length: beats, velocity? }]. */
@@ -1735,13 +1736,13 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => listComments(o, !!a.flags.all),
   },
   comment: {
-    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>]", write: true, help: "a comment from the agent: on a track's bars, a moment, or the whole project",
+    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, or the whole project; --suggest: a change you propose there, which the person can tap Do It on",
     run: (o, a) => {
       const words = a.pos.join(" ");
       const anchor = a.flags.at
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
-      return `comment ${addComment(o, words, anchor, by(a, o))}`;
+      return `comment ${addComment(o, words, anchor, by(a, o), !!a.flags.suggest)}`;
     },
   },
   takes: {
@@ -1755,8 +1756,21 @@ export const OPS: Record<string, Op> = {
     },
   },
   reply: {
-    usage: "reply <project> <comment id> <words> [--resolve]", write: true, help: "an answer in a comment's thread, under the agent's name",
-    run: (o, a) => { const [id, ...words] = a.pos; return replyTo(o, id, words.join(" "), by(a, o), !!a.flags.resolve); },
+    usage: "reply <project> <comment id> <words> [--done] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]", write: true,
+    help: "an answer in a comment's thread, under the agent's name: --done resolves it; --progress shows what you're on until you answer; --choice asks with 2-6 choices to tap",
+    run: (o, a) => {
+      const [id, ...words] = a.pos;
+      if (typeof a.flags.progress === "string") return progressOn(o, id, a.flags.progress, by(a, o));
+      const choices: { label: string; hint?: string }[] = [];
+      for (const [k, v] of a.order ?? []) {
+        if (k === "choice" && typeof v === "string") choices.push({ label: v });
+        else if (k === "hint" && typeof v === "string" && choices.length) choices[choices.length - 1].hint = v;
+      }
+      const rec = typeof a.flags.recommend === "string" ? a.flags.recommend.trim() : "";
+      const recommend = !rec ? undefined : /^[A-Fa-f]$/.test(rec) ? rec.toUpperCase().charCodeAt(0) - 65 : choices.findIndex((c) => c.label === rec);
+      if (recommend !== undefined && (recommend < 0 || recommend >= choices.length)) throw new Error(`reply: --recommend ${rec} isn't one of the choices`);
+      return replyTo(o, id, words.join(" "), by(a, o), !!(a.flags.done || a.flags.resolve), choices, recommend);
+    },
   },
   return: { usage: "return <project>", write: true, help: "a new return track (up to 4)", run: (o) => { o.model.addReturn(); return "return added"; } },
   rename: {
@@ -2099,12 +2113,12 @@ function words(line: string): string[] {
 }
 
 function parse(argv: string[]): Args {
-  const pos: string[] = [], flags: Record<string, string | true> = {};
+  const pos: string[] = [], flags: Record<string, string | true> = {}, order: [string, string | true][] = [];
   for (let i = 0; i < argv.length; i++) {
     const s = argv[i];
-    if (s.startsWith("--")) { const k = s.slice(2); flags[k] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[++i] : true; } else pos.push(s);
+    if (s.startsWith("--")) { const k = s.slice(2); flags[k] = argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? argv[++i] : true; order.push([k, flags[k]]); } else pos.push(s);
   }
-  return { pos, flags };
+  return { pos, flags, order };
 }
 
 /** An agent's icon file as a data: URL for the window's toolbar. */

@@ -156,6 +156,20 @@ try {
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
   }
 
+  // Comments with labit's pin manners (Ask Agent): progress, choices with a recommendation, done, suggestions.
+  {
+    const id = togeda("comment", P, "louder kick?", "--by", "leo").trim().split(" ")[1];
+    togeda("reply", P, id, "--progress", "bouncing the verse", "--by", "claude");
+    togeda("reply", P, id, "Which way?", "--choice", "Kick up 2 dB", "--hint", "simple", "--choice", "Cut bass at 60 Hz", "--recommend", "B", "--by", "claude");
+    let t = JSON.parse(togeda("comments", P, "--all")).find((x) => x.id === id);
+    ok(t && !t.resolved && t.replies[0].choices?.join("|") === "A: Kick up 2 dB|B: Cut bass at 60 Hz (recommended)", "reply --choice: choices with the recommended one, the thread stays open");
+    togeda("reply", P, id, "Cut 60 Hz on the bass.", "--done", "--by", "claude");
+    t = JSON.parse(togeda("comments", P, "--all")).find((x) => x.id === id);
+    ok(t?.resolved && t.replies.length === 2, "reply --done answers and resolves");
+    const sid = togeda("comment", P, "hats too even", "--at", "1", "--to", "2", "--suggest", "--by", "claude").trim().split(" ")[1];
+    ok(JSON.parse(togeda("comments", P)).find((x) => x.id === sid)?.suggestion === true, "comment --suggest: a suggestion to Do It on");
+  }
+
   // compare --deep: section by section, arrangement, groove and low end against a reference.
   {
     clicks(join(tmp, "deep-clicks.wav"), 16, 120);

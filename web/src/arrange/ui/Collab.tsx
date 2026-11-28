@@ -327,6 +327,9 @@ function Draft({ c }: { c: Collab }) {
 
 const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowrap";
 
+/** "agent:claude" as people read it: Claude. */
+const agentName = (author: string) => { const n = author.replace(/^agent:/, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
+
 function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const app = useApp();
   const open = c.openThread === t.id;
@@ -340,12 +343,21 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const fresh = c.newIn(t);
   const busy = agentWorking(t.id), whyNot = agentFailed(t.id);
   const agentOk = canAskAgent() && !c.reviewer && app.canEdit() && !t.id.startsWith("rv:");
+  // Shown while it works, and for 10 minutes after its last line (labit: then the line lapses).
+  const liveProgress = t.progress && !t.resolved && (busy || Date.now() - t.progress.at < 10 * 60_000) ? t.progress : null;
+  const last = t.replies[t.replies.length - 1];
+  const pick = !t.resolved && last?.choices?.length && last.author.startsWith("agent:") ? last : null;
+  const ask = (text: string) => askAgent(app.projectId(), t.id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
+  const choose = async (i: number) => {
+    const text = `Picked ${String.fromCharCode(65 + i)}: ${pick!.choices![i].label}`;
+    if (await c.reply(t.id, text)) await ask(text);
+  };
   // A reply sent to the agent: in the thread as usual, then the agent goes on in its session for this thread.
   const askAgain = async () => {
     const text = reply.trim();
     if (!ready || !text || !(await c.reply(t.id, reply, rec.take))) return;
     setReply(""); rec.discard();
-    await askAgent(app.projectId(), t.id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
+    await ask(text);
   };
   return (
     <div data-open-thread={t.id}
@@ -363,13 +375,35 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       </div>
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
-      {open && busy && (
-        <div className={cx("agent-run flex items-center gap-1.5 pl-7", small)}>
-          <span className="flex-1">The agent is listening and working on this. Its reply and edits show here when it's done.</span>
-          <Push small data-agent-stop={t.id} onPress={() => stopAgent(t.id)}>Stop</Push>
+      {/* Its choices to tap (labit's --choice): the tap is a reply and the next ask. */}
+      {open && pick && (
+        <div className="agent-choices flex flex-col gap-1 pl-7" role="group" aria-label="The agent's choices">
+          {pick.choices!.map((ch, i) => (
+            <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
+              className="justify-start text-left h-auto min-h-ctl-sm py-1 whitespace-normal" onPress={() => void choose(i)}>
+              <span className="flex flex-col items-start">
+                <span>{String.fromCharCode(65 + i)}. {ch.label}{i === pick.recommend ? " (recommended)" : ""}</span>
+                {ch.hint && <span className="text-micro opacity-70">{ch.hint}</span>}
+              </span>
+            </Push>
+          ))}
+        </div>
+      )}
+      {/* What it's on now (labit's --progress), else a plain line while it starts. */}
+      {(busy || liveProgress) && (
+        <div className={cx("agent-run flex items-center gap-1.5 pl-7", small)} data-agent-progress={t.id}>
+          <span className="flex-1">{liveProgress ? <><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</> : "The agent is listening and working on this. Its reply and edits show here when it's done."}</span>
+          {busy && <Push small data-agent-stop={t.id} onPress={() => stopAgent(t.id)}>Stop</Push>}
         </div>
       )}
       {open && !busy && whyNot && <div className={cx("agent-run pl-7", small)}>The agent stopped: {whyNot}</div>}
+      {/* An agent's suggestion on a spot (labit's own pins): Do It asks it to make the change. */}
+      {t.suggest && !t.resolved && agentOk && !busy && (
+        <div className="acts flex items-center gap-1.5 pl-7">
+          <span className={cx("flex-1", small)}>Suggested by {agentName(t.author)}</span>
+          <Push small primary data-agent-do-it={t.id} onPress={() => void ask(`Do it: ${t.body}`)}>Do It</Push>
+        </div>
+      )}
       {/* Previous and Next (Leo 2026-10-29), as on a reviewer's phone: go there, select its bars, open it. */}
       {open && t.anchor.k !== "song" && (() => {
         const [at, of] = c.threadPlace();

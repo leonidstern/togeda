@@ -220,7 +220,12 @@ write a comment (on bars, a clip or the whole project) and choose **Ask
 Agent** instead of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
 says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
-reply and choose **Ask Agent**: it remembers what it did in that thread. It
+reply and choose **Ask Agent**: it remembers what it did in that thread.
+While it works, a line by its name says what it's on ("Bouncing the verse").
+When it needs you to decide, it offers two to six choices with its
+recommendation: tap one and it goes on. A finished ask closes the comment.
+It can also leave suggestions on bars ("Bar 5: the hats are all one
+velocity"): tap **Do It** on one to have it made. It
 can only use Togeda's own commands on that project's folder, nothing else on
 your Mac and nothing on the web, and it runs on your own Claude plan.
 

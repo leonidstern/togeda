@@ -165,7 +165,10 @@ const orig = z.catch(z.optional(z.object({ id: z.string(), name: z.nullable(z.st
 /** A/B/C takes on an agent's reply (model.ts Takes). */
 const takes = z.object({ clip: z.string(), s: finite, e: finite,
   list: z.array(z.object({ label: z.string(), notes: z.array(z.tuple([finite, finite, finite, finite])) })) });
-const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()), takes: z.optional(takes) });
+/** An agent's question as choices to tap (Ask Agent, labit's --choice): one short line each, its recommendation. */
+const choices = z.catch(z.optional(z.array(z.object({ label: z.string().check(z.maxLength(200)), hint: z.optional(z.string().check(z.maxLength(200))) })).check(z.maxLength(6))), undefined);
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()), takes: z.optional(takes),
+  choices, recommend: z.catch(z.optional(z.int()), undefined) });
 export const thread = z.object({
   author: z.string(), at: finite, body: z.string(), anchor, mentions, voice, orig,
   /** "<comment or reply id>|<user>": an emoji, or null once taken back. */
@@ -173,5 +176,9 @@ export const thread = z.object({
   resolved: z.nullable(z.optional(z.object({ by: z.string(), at: finite }))),
   editedAt: z.nullable(z.optional(finite)), deleted: z.optional(z.unknown()),
   replies: z.optional(z.record(z.string(), z.unknown())),
+  /** What an agent is on now in this thread (labit's --progress line); its next answer clears it. */
+  progress: z.catch(z.nullable(z.optional(z.object({ by: z.string(), text: z.string().check(z.maxLength(300)), at: finite }))), null),
+  /** An agent's suggestion on a spot: Do It asks it to make the change. */
+  suggest: z.catch(z.optional(z.boolean()), undefined),
 });
 export { reply };

@@ -520,3 +520,16 @@ run of togeda.mjs keeps pointing at this checkout and Node. Output in
 Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.
+
+Labit's pin manners (Leo 2026-11-28, "borrow labit patterns behaviors", "do
+recs and 6"): `togeda reply <p> <id> --progress "<what you're on>"` (thread
+`progress` {by, text, at}; any answer clears it; the window shows it by the
+agent's name while it works and 10 minutes after), `--done` (answers and
+resolves; `--resolve` still works), `--choice <A> [--hint <why>] --choice
+<B> … --recommend A|<label>` (a reply's `choices` and `recommend`, 2-6; the
+window draws them as buttons and a tap is the reply "Picked B: …" and the
+next ask), and `togeda comment … --suggest` (a thread's `suggest`: Do It in
+the window asks "Do it: <its words>"). The agent's task (Bridge.cpp) tells
+it to read the whole thread first, answer in one to three short lines, use
+--progress past a minute, ask with choices, and leave at most 8 suggestions.
+Args keep every flag in order (`order`) for the repeated --choice/--hint.

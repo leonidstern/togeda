@@ -92,7 +92,7 @@ try {
   ok(s.t === "agentStarted" && d.ok && d.session === "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" && d.project === "p1", "claude ran: done, with its session");
   ok(lines.includes(`cwd=${fs.realpathSync(dir)}`) || lines.includes(`cwd=${dir}`), "in the project's folder");
   ok(lines.includes("agent=claude"), "edits named as claude's");
-  ok(args[0] === "-p" && args[1].includes("make the hats busier") && args[1].includes("togeda reply . K9P7Rq_t-1"), "the comment and its thread in the task");
+  ok(args[0] === "-p" && args[1].includes("make the hats busier") && args[1].includes("togeda reply . K9P7Rq_t-1 --done"), "the comment and its thread in the task");
   ok(args.includes("--allowedTools") && args.includes("Bash(togeda:*)") && !args.some((a) => a === "Bash" || a === "Bash(*)"), "only the togeda command line allowed");
   ok(args.includes("--disallowedTools") && args.includes("WebFetch") && args.includes("WebSearch") && !args.includes("--resume"), "no web, a new session");
 
