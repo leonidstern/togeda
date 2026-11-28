@@ -2337,6 +2337,9 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         const [, rm, rt] = read.rough.split("/").map(Number), mud = typeof read.mud === "number" ? read.mud : 0;
         parts.push(["dirt", Math.max(0, rm - 1.0) + Math.max(0, rt - 1.2) + Math.max(0, mud - 0.45) * 4]);
       }
+      // A drum must sound like one (Leo 2026-11-28, "where are drums"): heard as a kick or percussion, a sharp attack
+      // (20 ms or less) and a short ring; else it's out of the running, however near its other numbers are.
+      if (role === "drums") { const att = typeof read.attack === "number" ? read.attack : 99, sus = typeof read.sustain === "number" ? read.sustain : 999; if (!/kick|percussion/.test(String(read.layers)) || att > 20 || sus > 400) parts.push(["not a drum", 5]); }
       const isKind = String(read.layers).split(",").some((k) => (kind[role] ?? []).includes(k));
       parts.push(["kind", isKind ? 0 : 1]);
       const d = parts.reduce((x, [, y]) => x + y, 0);

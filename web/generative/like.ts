@@ -237,7 +237,13 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
         counts.set(x.at, k); prev = k;
       }
     }
-    if (counts.has(sec.at)) return new Set(ORDER.slice(0, counts.get(sec.at)!));
+    // Drums enter where the reference's pulse does (Leo 2026-11-28, "where are drums"): the first window its hits reach
+    // 60% of their top, not by the layer count; the other parts take the count.
+    const pulseAt = story.density.findIndex((x) => x >= 0.6) / story.density.length;
+    if (counts.has(sec.at)) {
+      const k = counts.get(sec.at)!, tonal = ORDER.filter((x) => x !== "Drums").slice(0, Math.min(3, k));
+      return new Set([...tonal, ...((sec.at + sec.bars / 2) / total2 >= pulseAt ? ["Drums" as const] : [])]);
+    }
     // The energy curve within its own range: the lowest window one part, the highest all four.
     const e = along(story.energy, (sec.at + sec.bars / 2) / total2), lo = Math.min(...story.energy), hi = Math.max(...story.energy);
     const n = Math.max(1, Math.min(4, Math.round(1 + (3 * (e - lo)) / Math.max(0.05, hi - lo))));
@@ -253,7 +259,7 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     const pk = story.energy.indexOf(Math.max(...story.energy)) / story.energy.length, inPeak = pk >= sec.at / total2 && pk < (sec.at + sec.bars) / total2;
     return (0.15 + 0.65 * lvl + 0.2 * e) * (inPeak ? 1 : 0.8);
   };
-  if (story) said.push(`acts: parts enter along the reference's energy (${sections.map((x) => partsAt(x).size).join("-")} of 4 by section), its energy setting how hard they play`);
+  if (story) said.push(`acts: parts enter along the reference's energy (${sections.map((x) => partsAt(x).size).join("-")} of 4 by section), drums from bar ${(sections.find((x) => partsAt(x).has("Drums"))?.at ?? 0) + 1} where its pulse comes in, its energy setting how hard they play`);
   sections.forEach((sec, i) => {
     const next = sections[i + 1], intoPeak = next?.energy === "high" && sec.energy !== "high";
     const drums: NoteIn[] = [], bass: NoteIn[] = [], chords: NoteIn[] = [], melody: NoteIn[] = [];
