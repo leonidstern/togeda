@@ -591,7 +591,11 @@ const PREROLL = 2 * RATE; // as the page's prints.ts: reverbs and compressors al
 const RENDER_BLOCK = 4096;
 
 /** The headless plug-in host (bridge daw-bridge-headless), built beside togeda-render. */
+/** TOGEDA_NO_PLUGINS=1 (the conventions bench's agent runs): nothing here opens, scans or prints a real plug-in. */
+const NO_PLUGINS = !!process.env.TOGEDA_NO_PLUGINS;
+
 function hostBin(): string | null {
+  if (NO_PLUGINS) return null;
   const exe = process.platform === "win32" ? "daw-bridge-headless.exe" : "daw-bridge-headless";
   return process.env.TOGEDA_PLUGIN_HOST ?? [join(ROOT, "build-bridge", exe), join(ROOT, "build", exe), join(ROOT, "build", "Release", exe)].find((p) => existsSync(p)) ?? null;
 }
@@ -755,7 +759,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
 async function bounce(o: Open, b: BounceOpts) {
   // Plug-ins that play are printed: by the headless plug-in host (rec 7, fast), or with --app by the Togeda
   // app itself with no window (also when the host isn't built). --dry leaves them out.
-  const usePrints = !b.dry && playingPlugins(o).length > 0;
+  const usePrints = !b.dry && !NO_PLUGINS && playingPlugins(o).length > 0;
   if (usePrints && (b.app || !hostBin())) return bounceInApp(o, b);
   const bin = renderBin();
   const m = o.model;
@@ -896,7 +900,7 @@ type PluginInfo = { id: string; format: string; name: string; vendor: string; ca
 function installedPlugins(): PluginInfo[] {
   const out: PluginInfo[] = [];
   try {
-    for (const line of execFileSync(renderBin(), ["au"], { encoding: "utf8" }).split("\n")) if (line.trim()) out.push(JSON.parse(line));
+    if (!NO_PLUGINS) for (const line of execFileSync(renderBin(), ["au"], { encoding: "utf8" }).split("\n")) if (line.trim()) out.push(JSON.parse(line));
   } catch { /* not a Mac, or no tool */ }
   const data = appData();
   const read = (f: string) => { try { return JSON.parse(readFileSync(join(data, f), "utf8")); } catch { return null; } };
