@@ -5,7 +5,7 @@
 
 const SECTOR = 4096, MINI = 64, CUTOFF = 4096, PER = SECTOR / 4;
 /** The sector that holds byte 0x7FFFFF00, the range-lock offset: no data, its FAT entry ENDOFCHAIN (MS-CFB 2.1). */
-const LOCK = 0x7fffff00 / SECTOR - 1;
+const LOCK = Math.floor(0x7fffff00 / SECTOR) - 1; // 524286: sector n starts at (n + 1) * SECTOR, after the header
 const END = 0xfffffffe, FREE = 0xffffffff, FATSECT = 0xfffffffd, DIFSECT = 0xfffffffc, NONE = 0xffffffff;
 
 export type WEntry = {
