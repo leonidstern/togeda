@@ -146,7 +146,11 @@ private:
     double hostPerFrame_ = 1e9 / kRate;
     std::thread recThread_;
     std::atomic<bool> recQuit_{false};
-    std::atomic<int> recState_{0};  // 0 off, 1 waiting for a block that plays, 2 recording
+    // A take's state with its generation: (generation << 2) | 0 off, 1 waiting for a block that plays, 2 recording.
+    // A new generation at every start and stop, so a block that began under an older take can't move a newer one.
+    std::atomic<uint64_t> recState_{0};
+    std::atomic<uint64_t> recAck_{0};  // the state the audio thread saw at the start of its last finished block
+    uint64_t recGen_ = 0;              // main thread
     int recTrack_ = -1, recPair_ = -1, recRoundTrip_ = 0;
     std::shared_ptr<HardwareHub> recHub_;
     std::atomic<int64_t> recStart_{-1};
@@ -157,11 +161,26 @@ private:
     std::atomic<uint64_t> recW_{0}, recR_{0};
     std::atomic<bool> recLost_{false};
     Take take_;  // the recorder thread's until it ends
-    // Monitoring: the pair and track, set together (seq odd while changing).
-    std::atomic<int> monTrack_{-1}, monPair_{-1};
-    std::shared_ptr<HardwareHub> monHub_;  // main thread; the audio thread reads monHubRaw_
-    std::atomic<HardwareHub*> monHubRaw_{nullptr};
+    // Monitoring: the hub, track and pair in one object the audio thread reads for a whole block. A new one is
+    // published; the old one is freed only after the audio thread has finished a block with the new one.
+    struct MonCfg {
+        MonCfg(std::shared_ptr<HardwareHub> h, int t, int p, uint64_t g) : hub(std::move(h)), track(t), pair(p), gen(g) {
+            if (hub) hub->retain();
+        }
+        ~MonCfg() {
+            if (hub) hub->release();
+        }
+        std::shared_ptr<HardwareHub> hub;
+        int track, pair;
+        uint64_t gen;
+    };
+    std::atomic<const MonCfg*> monCfg_{nullptr};
+    std::atomic<uint64_t> monAck_{0};            // the generation of the config the audio thread's last finished block used
+    std::unique_ptr<MonCfg> monNow_;             // main thread: what monCfg_ points at
+    std::vector<std::unique_ptr<MonCfg>> monOld_;  // main thread: replaced, not yet known to be unused
+    uint64_t monGen_ = 0;
     int64_t monIo_ = 0;  // audio thread: the next io frame monitoring reads
+    uint64_t monSeen_ = 0;  // audio thread: the config generation monIo_ belongs to
 
     // ---- Plug-in links (see the top) ----
     // A chain's processed blocks reach the link thread's receive() through
@@ -240,6 +259,10 @@ private:
     void publish();  // a snapshot with the sources decoded so far (main or loader thread, under mutex_)
     std::shared_ptr<Decoded> decode(const fs::path& file, const std::string& hash, std::string& error);
     void freeRetired();
+    void joinWorkers();  // stops and joins every thread started (the destructor, or a failed construction)
+    void reapMon(bool wait);
+    void reclaimSlots(bool ready);  // pager thread: pool slots of files nothing plays
+    std::atomic<uint64_t> songGen_{0};  // bumped by setSong: a loader result made for an older song is checked again
 
     Locate locate_;
     std::mutex mutex_;
@@ -267,18 +290,24 @@ private:
     Song* current_ = nullptr;  // audio thread
     static constexpr int kRetired = 16;
     std::atomic<Song*> retired_[kRetired] = {};
-    std::atomic<uint32_t> retireW_{0};
-    uint32_t retireR_ = 0;
+    std::atomic<uint32_t> retireW_{0};  // audio thread writes
+    std::atomic<uint32_t> retireR_{0};  // the freeing (main) thread writes, once a slot is empty again
 
     daw::Player player_;
     daw::Transport transport_;
     daw::LiveControls liveControls_;
     std::atomic<uint64_t> seq_{0};
-    std::atomic<int> playCmd_{0};  // 1 play, 2 stop, 3 play once cued (the pager makes it 1)
+    // A transport request with its generation: (generation << 8) | 1 play, 2 stop, 3 play once cued (the pager makes
+    // it 1, for that request only), 4 being set up. 0 none.
+    std::atomic<uint64_t> playCmd_{0};
+    std::atomic<uint64_t> playGen_{0};
     std::atomic<int64_t> cueSince_{0};  // steady clock ms of the Play that waits
     std::atomic<int64_t> playFrom_{0};
+    // The loop as one setting: a reader keeps what it read only if loopSeq_ didn't change (even = stable).
+    std::atomic<uint32_t> loopSeq_{0};
     std::atomic<int> loopOn_{0};
     std::atomic<int64_t> loopStart_{0}, loopEnd_{0};
+    bool readLoop(bool& on, int64_t& start, int64_t& end) const;
     std::atomic<int> playing_{0};
     std::atomic<int64_t> position_{0};
     std::atomic<float> peaks_[daw::kMaxTracks + 1] = {};
