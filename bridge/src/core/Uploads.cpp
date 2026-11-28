@@ -318,7 +318,10 @@ void Uploads::run() {
 bool Uploads::sendOne(UploadJob& job, const fs::path& file) {
     const auto http = [&](HttpRequest r) {
         r.cancel = &cancel_;
-        return http_(r);
+        auto res = http_(r);
+        // Headers came, then the transfer failed: no answer to act on, try again later.
+        if (!res.error.empty()) res.status = 0;
+        return res;
     };
     const auto fail = [&](const std::string& why) {
         job.state = "failed";

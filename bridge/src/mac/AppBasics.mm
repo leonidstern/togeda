@@ -188,16 +188,21 @@ double machSeconds(uint64_t t) {
           [add writeToFile:log atomically:YES encoding:NSUTF8StringEncoding error:nil];
           return;
       }
-      [f seekToEndOfFile];
-      if (f.offsetInFile > 64 * 1024) {  // keep the newest half
-          [f closeFile];
+      // The error-returning calls: a full disk must not raise and end the app.
+      unsigned long long end = 0;
+      if (![f seekToEndReturningOffset:&end error:nil]) {
+          [f closeAndReturnError:nil];
+          return;
+      }
+      if (end > 64 * 1024) {  // keep the newest half
+          [f closeAndReturnError:nil];
           NSString* all = [NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @"";
           all = [all substringFromIndex:all.length / 2];
           [[all stringByAppendingString:add] writeToFile:log atomically:YES encoding:NSUTF8StringEncoding error:nil];
           return;
       }
-      [f writeData:[add dataUsingEncoding:NSUTF8StringEncoding]];
-      [f closeFile];
+      [f writeData:[add dataUsingEncoding:NSUTF8StringEncoding] error:nil];
+      [f closeAndReturnError:nil];
     });
     dispatch_resume(watch);
 }
