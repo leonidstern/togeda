@@ -187,6 +187,11 @@ bool readSnapshot(const uint8_t* data, std::size_t size, Snapshot& s) {
                 n.length = f.frame();
                 n.inc = f.f64();
                 n.gain = f.f32();
+                if (f.n >= 3) {  // later: the MIDI note, its velocity, and whether an instrument plays it
+                    n.pitch = f.u8();
+                    n.velocity = f.u8();
+                    n.out = f.u8() != 0;
+                }
                 if (!f.ok) return false;
                 if (n.length > 0 && n.track >= 0 && n.track < int(s.tracks.size()) && n.inc > 0.0 && n.inc < 0.5)
                     s.notes.push_back(n);

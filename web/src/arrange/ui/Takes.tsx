@@ -41,7 +41,7 @@ export function TakesRow({ t, r }: { t: Thread; r: Reply }) {
     const label = tk.list[i].label;
     const before = model.doc.oplogFrontiers(), by = r.author.replace(/^agent:/, "");
     undo.step(`Keep Take ${label}`, () => {
-      model.keepTake(tk, i);
+      model.keepTake(tk, i, by);
       // Which take was kept, for togeda taste learn (taste ear 5).
       noteDecision(model.doc, { kind: "take", by, what: t.body.slice(0, 200), at: Date.now(), before, comment: t.id, reply: r.id, kept: label });
       model.doc.commit();
@@ -61,7 +61,7 @@ export function TakesRow({ t, r }: { t: Thread; r: Reply }) {
         <span className="flex-1" />
         {trying >= 0 && canEdit() && <Push small primary data-take-keep onPress={() => keep(trying)}>Keep {tk.list[trying].label}</Push>}
       </div>
-      <span className="text-text2 text-xs">{trying >= 0 ? `Playing take ${tk.list[trying].label} in place, looped. Nothing is saved until you keep it.` : "Tap a take to hear it in place."}</span>
+      {trying >= 0 && <span className="text-text2 text-xs">Playing {tk.list[trying].label} in place, looped. Not saved until you keep it.</span>}
     </div>
   );
 }

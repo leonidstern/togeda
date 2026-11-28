@@ -10,7 +10,6 @@ import { readSmf } from "../src/arrange/smf";
 import { CH, CLAP, CRASH, K, OH, PH, RIDE, RIM, S, TH, TL, TM, type LoopBars, type NoteIn, type Pattern } from "./common";
 
 export const DATA_DIR = process.env.TOGEDA_PATTERNS ?? join(homedir(), ".togeda", "patterns");
-const GROOVE_DIR = DATA_DIR;
 const GMD_URL = "https://storage.googleapis.com/magentadata/datasets/groove/groove-v1.0.0-midionly.zip";
 const EGMD_URL = "https://storage.googleapis.com/magentadata/datasets/e-gmd/v1.0.0/e-gmd-v1.0.0-midi.zip";
 export const EGMD_CREDIT = "Expanded Groove MIDI Dataset, Callender, Hawthorne and Engel (Google Magenta), CC BY 4.0, https://magenta.tensorflow.org/datasets/e-gmd";
@@ -18,22 +17,27 @@ export const GMD_CREDIT = "Groove MIDI Dataset, Gillick, Roberts, Engel, Eck and
 /** Roland TD-11 (the sets' kit) to General MIDI. */
 const TD11: Record<number, number> = { 22: CH, 26: OH, 40: S, 58: TL, 59: RIDE, 55: CRASH, 57: CRASH, 52: CRASH, 53: RIDE, 47: TM, 50: TH, 43: TL };
 
+/** A set's zip downloaded into `dir` and unpacked there: the system's own unzip (macOS, Linux) or tar (Windows 10 and later). */
+async function fetchZip(url: string, dir: string, zipName: string, what: string): Promise<string> {
+  mkdirSync(dir, { recursive: true });
+  const zip = join(dir, zipName);
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${what} download failed (${r.status})`);
+  writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
+  if (process.platform === "win32") execFileSync("tar", ["-xf", zip, "-C", dir]);
+  else execFileSync("unzip", ["-q", "-o", zip, "-d", dir]);
+  return zip;
+}
+/** A take's notes as its MIDI file has them. */
+const takeNotes = (p: Pattern) => readSmf(readFileSync(p.file!)).tracks.flatMap((t) => t.notes);
 
 /** Downloads and unpacks Groove MIDI's MIDI files (a few MB) and indexes them; once per computer. */
 export async function fetchGroove(): Promise<string> {
-  const dir = join(GROOVE_DIR, "groove-midi");
-  mkdirSync(dir, { recursive: true });
-  const zip = join(dir, "groove.zip");
-  const r = await fetch(GMD_URL);
-  if (!r.ok) throw new Error(`Groove MIDI download failed (${r.status})`);
-  writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
-  // The system's own unzip (macOS, Linux) or tar (Windows 10 and later).
-  if (process.platform === "win32") execFileSync("tar", ["-xf", zip, "-C", dir]);
-  else execFileSync("unzip", ["-q", "-o", zip, "-d", dir]);
+  await fetchZip(GMD_URL, join(DATA_DIR, "groove-midi"), "groove.zip", "Groove MIDI");
   return indexGroove();
 }
 function indexGroove(): string {
-  const root = join(GROOVE_DIR, "groove-midi", "groove");
+  const root = join(DATA_DIR, "groove-midi", "groove");
   const csv = readFileSync(join(root, "info.csv"), "utf8").trim().split(/\r?\n/).slice(1);
   const list: Pattern[] = csv.map((line) => {
     const [drummer, , id, style, bpm, type, sig, midi, , dur] = line.split(",");
@@ -42,13 +46,13 @@ function indexGroove(): string {
     return { name: `gmd-${id.replace(/\//g, "-")}`, source: "groove-midi" as const, kind: "drums" as const, style: style.split("/")[0], bpm: Number(bpm), bars,
       fill: type === "fill", tags: [style, type, drummer], file: join(root, midi), credit: GMD_CREDIT, drummer };
   }).filter((x): x is NonNullable<typeof x> => !!x);
-  writeFileSync(join(GROOVE_DIR, "groove-midi.json"), JSON.stringify(list));
+  writeFileSync(join(DATA_DIR, "groove-midi.json"), JSON.stringify(list));
   const styles = new Map<string, number>();
   for (const p of list) styles.set(p.style, (styles.get(p.style) ?? 0) + 1);
   return `Groove MIDI: ${list.length} takes (${list.filter((p) => !p.fill).length} grooves, ${list.filter((p) => p.fill).length} fills): ${[...styles].sort((a, b) => b[1] - a[1]).map(([s, k]) => `${s} ${k}`).join(", ")}`;
 }
 export function groovePatterns(): Pattern[] {
-  return ["groove-midi", "e-gmd"].flatMap((id) => { const f = join(GROOVE_DIR, `${id}.json`); return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Pattern[]).map((p) => ({ ...p, source: id })) : []; });
+  return ["groove-midi", "e-gmd"].flatMap((id) => { const f = join(DATA_DIR, `${id}.json`); return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Pattern[]).map((p) => ({ ...p, source: id })) : []; });
 }
 
 /**
@@ -58,15 +62,8 @@ export function groovePatterns(): Pattern[] {
  * distinct ones are kept and indexed, each tagged with the kits that use it; the rest are deleted.
  */
 export async function fetchExpanded(): Promise<string> {
-  const dir = join(GROOVE_DIR, "e-gmd");
-  mkdirSync(dir, { recursive: true });
-  const zip = join(dir, "e-gmd-midi.zip");
-  const r = await fetch(EGMD_URL);
-  if (!r.ok) throw new Error(`Expanded Groove MIDI download failed (${r.status})`);
-  writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
-  if (process.platform === "win32") execFileSync("tar", ["-xf", zip, "-C", dir]);
-  else execFileSync("unzip", ["-q", "-o", zip, "-d", dir]);
-  rmSync(zip, { force: true });
+  const dir = join(DATA_DIR, "e-gmd");
+  rmSync(await fetchZip(EGMD_URL, dir, "e-gmd-midi.zip", "Expanded Groove MIDI"), { force: true });
   const root = join(dir, "e-gmd-v1.0.0");
   const rows = readFileSync(join(root, "e-gmd-v1.0.0.csv"), "utf8").trim().split(/\r?\n/).slice(1).map((l) => l.split(","));
   const byHash = new Map<string, { row: string[]; kits: string[] }>();
@@ -85,21 +82,19 @@ export async function fetchExpanded(): Promise<string> {
       bars: Math.max(1, Math.round((Number(dur) * Number(bpm)) / 240)), fill: type === "fill", tags: [style, type, drummer, ...kits.map((k) => `kit ${k}`)],
       file: join(root, midi), credit: EGMD_CREDIT, drummer };
   });
-  writeFileSync(join(GROOVE_DIR, "e-gmd.json"), JSON.stringify(list));
+  writeFileSync(join(DATA_DIR, "e-gmd.json"), JSON.stringify(list));
   return `Expanded Groove MIDI: ${list.length} distinct takes kept (of ${rows.length}; the rest were the same notes for other kits), tagged with their kits (808 Simple, 909 Simple, Acoustic Kit…)`;
 }
 /** A Groove MIDI take as General MIDI drum notes, `bars` bars from bar `from` (1-based) of the take, in beats. */
 export function grooveNotes(p: Pattern, bars: number, from = 1): NoteIn[] {
-  const smf = readSmf(readFileSync(p.file!));
   const s = (from - 1) * 4, e = s + bars * 4;
-  return smf.tracks.flatMap((t) => t.notes).filter((x) => x.t >= s && x.t < e)
+  return takeNotes(p).filter((x) => x.t >= s && x.t < e)
     .map((x) => ({ pitch: TD11[x.p] ?? x.p, at: Math.round((x.t - s) * 1000) / 1000, length: Math.max(0.05, Math.min(0.5, x.d)), velocity: x.v }));
 }
 /** A drummer's feel from a take: per 16th of the bar, the median timing (in beats, against the grid) and the mean velocity. */
 export function feelOf(p: Pattern): { offset: number[]; velocity: number[] } {
-  const smf = readSmf(readFileSync(p.file!));
   const off: number[][] = Array.from({ length: 16 }, () => []), vel: number[][] = Array.from({ length: 16 }, () => []);
-  for (const x of smf.tracks.flatMap((t) => t.notes)) {
+  for (const x of takeNotes(p)) {
     const sixteenth = Math.round(x.t * 4), slot = ((sixteenth % 16) + 16) % 16;
     off[slot].push(x.t - sixteenth / 4);
     vel[slot].push(x.v);
@@ -126,8 +121,7 @@ export function applyFeel(notes: NoteIn[], feel: { offset: number[]; velocity: n
  * variations still reads the same.
  */
 export function barPrints(p: Pattern): string[] {
-  const smf = readSmf(readFileSync(p.file!));
-  const notes = smf.tracks.flatMap((t) => t.notes);
+  const notes = takeNotes(p);
   const end = Math.max(0, ...notes.map((n) => n.t));
   const bars = Math.max(1, Math.ceil((end + 0.01) / 4));
   const rows = Array.from({ length: bars }, () => [Array(16).fill("."), Array(16).fill("."), Array(16).fill(".")]);
@@ -141,7 +135,7 @@ export function barPrints(p: Pattern): string[] {
   return rows.map((r) => r.map((x) => x.join("")).join("|"));
 }
 /** Marks repeats in the indexed takes, in place: each take's main loop and the groups of takes that share one. Nothing is deleted. */
-export function markRepeats(list: Pattern[]): { loops: number; groups: number; inGroups: number } {
+function markRepeats(list: Pattern[]): { loops: number; groups: number; inGroups: number } {
   const byKey = new Map<string, Pattern[]>();
   let loops = 0;
   for (const p of list) {
@@ -182,7 +176,7 @@ export function markRepeats(list: Pattern[]): { loops: number; groups: number; i
 export function indexRepeats(): string {
   const out: string[] = [];
   for (const n of ["groove-midi.json", "e-gmd.json"]) {
-    const f = join(GROOVE_DIR, n);
+    const f = join(DATA_DIR, n);
     if (!existsSync(f)) continue;
     const list = JSON.parse(readFileSync(f, "utf8")) as Pattern[];
     const r = markRepeats(list);

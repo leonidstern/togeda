@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // togeda: the headless command line (./togeda.ts). Bundles it with the
 // project code once (esbuild, about 25 ms), kept until a source changes.
-import { createRequire } from "node:module";
+import { createRequire, enableCompileCache } from "node:module";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, "../..");
 const out = join(HERE, ".build", "togeda.mjs");
 const meta = join(HERE, ".build", "inputs.json");
+// V8's compiled code for the bundle and loro-crdt kept on disk (Node 22.1+; checked against the source, so
+// a new bundle compiles again): about 7 ms off each command's start.
+enableCompileCache?.(join(HERE, ".build", "cache"));
 
 async function fresh() {
   if (!existsSync(out) || !existsSync(meta)) return false;
@@ -34,6 +37,26 @@ if (!(await fresh())) {
     ].join("\n") },
   });
   (await import("node:fs")).writeFileSync(meta, JSON.stringify({ inputs: r.metafile.inputs }));
+}
+// The command `togeda` for agents the Togeda app starts (Ask Agent): ~/.togeda/bin/togeda runs this file
+// with this Node, kept up to date by every run (a moved checkout or a new Node writes it again).
+{
+  const fs = await import("node:fs"), os = await import("node:os");
+  const bin = join(os.homedir(), ".togeda", "bin"), shim = join(bin, "togeda");
+  const text = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fileURLToPath(import.meta.url))} "$@"\n`;
+  // Written only when missing or pointing at a checkout that's gone (or with TOGEDA_SHIM=1): every checkout and
+  // scratch copy that ran togeda used to take it over (Fable's audit), so Ask Agent ran whichever ran last.
+  try {
+    const now = existsSync(shim) ? fs.readFileSync(shim, "utf8") : "";
+    const target = /"([^"]+togeda\.mjs)"/.exec(now)?.[1];
+    if (now !== text && (!now || !target || !existsSync(target) || process.env.TOGEDA_SHIM === "1")) { mkdirSync(bin, { recursive: true }); fs.writeFileSync(shim, text, { mode: 0o755 }); }
+  } catch { /* read-only home: Ask Agent says so */ }
+}
+// A running `togeda serve` on this same bundle takes the command: no start, projects already open (client.mjs).
+{
+  const { viaServe } = await import("./client.mjs");
+  const r = await viaServe(process.argv.slice(2), out);
+  if (r) { (r.code ? process.stderr : process.stdout).write(r.out); process.exit(r.code); }
 }
 // loro-crdt resolves from web/node_modules: the bundle sits under web/.
 const { main } = await import(pathToFileURL(out).href);

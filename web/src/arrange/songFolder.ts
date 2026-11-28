@@ -45,6 +45,11 @@ export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outsi
   current = new SongFolder(bridge, now, outside);
 }
 
+/** Writes the open song to its folder now, if it changed (Ask Agent: the agent reads the file). */
+export function flushSongFolder(): Promise<void> {
+  return current?.flush() ?? Promise.resolve();
+}
+
 /** The project menu's Show in Finder: only in the Togeda window, once its folder is open. */
 export function songFolderShown(project: string): boolean {
   return !!current && current.openFor === project;

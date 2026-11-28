@@ -64,5 +64,7 @@ struct HelperHooks {
     std::function<void(const std::string& name, bool on)> setting;
 };
 bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHooks& hooks);
+// True in a plug-in helper process (runPluginHelper ran): the plug-in is already apart from the app or host.
+bool inPluginHelper();
 
 }  // namespace bridge

@@ -206,12 +206,14 @@ void Chain::process(std::vector<uint8_t>& block) {
     if (block.size() < sizeof(BlockHeader)) return;
     BlockHeader h;
     std::memcpy(&h, block.data(), sizeof h);
-    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
-        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
+    const int nev = h.events;
+    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames || nev < 0 || nev > kMaxEvents ||
+        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float) + size_t(nev) * sizeof(MidiEvent))
         return;
-    // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header.
+    // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header; the events after them.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
-    processBlock(h, left, left + h.frames, false);
+    const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * 2 * sizeof(float));
+    processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev);
 }
 
 namespace {
@@ -228,9 +230,15 @@ float laneValue(const std::vector<std::pair<double, float>>& pts, double t) {
 }
 // The slot's plug-in on a block; with automation, in steps of kAutoStep
 // frames, each lane's value set before its step.
-bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t) {
-    if (s.automation.empty()) return s.plugin->process(left, right, frames, t);
+// With MIDI events (an instrument), each step gets the events in it, frames counted from the step.
+bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t, const MidiEvent* ev = nullptr, int nev = 0) {
+    if (s.automation.empty()) {
+        if (nev) s.plugin->midi(ev, nev);
+        return s.plugin->process(left, right, frames, t);
+    }
     bool ok = true;
+    MidiEvent part[kMaxEvents];
+    int e = 0;
     for (int at = 0; at < frames; at += Chain::kAutoStep) {
         const int n = std::min(Chain::kAutoStep, frames - at);
         BlockTime bt = t;
@@ -239,6 +247,9 @@ bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime
             const float v = std::clamp(laneValue(a.pts, bt.sample), 0.0f, 1.0f);
             if (v != a.last) s.plugin->automate(a.index, v), a.last = v;
         }
+        int k = 0;
+        for (; e < nev && ev[e].frame < at + n; ++e) { part[k] = ev[e]; part[k].frame = std::max(0, ev[e].frame - at); ++k; }
+        if (k) s.plugin->midi(part, k);
         ok = s.plugin->process(left + at, right + at, n, bt) && ok;
     }
     return ok;
@@ -251,7 +262,7 @@ void Chain::setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes) {
     for (auto& a : slot.automation) a.last = NAN;
 }
 
-void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked) {
+void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
     // being preempted by other apps isn't the plug-ins' load.
     const double t0 = threadCpuMs();
@@ -300,7 +311,11 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
         const bool sleepy = sleepSilent.load(std::memory_order_relaxed);
         int upTo = 0;  // latency of the slots so far, this one included
+        bool first = true;  // an instrument's notes go to the first plug-in
         for (auto& s : slots_) {
+            const MidiEvent* ev = first ? events : nullptr;
+            const int nev = first ? nEvents : 0;
+            first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
             const float target = s->bypass ? 0.0f : 1.0f;
@@ -329,14 +344,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
             } else {
                 // Only a fully-on slot sleeps; a fade on or off always runs.
-                const bool silentIn = sleepy && s->plugin->maySleep() && s->mix == 1 && target == 1 && peak(left, right, h.frames) < kSilence;
+                const bool silentIn = sleepy && s->plugin->maySleep() && !s->plugin->instrument() && s->mix == 1 && target == 1 && peak(left, right, h.frames) < kSilence;
                 if (silentIn && s->quiet >= int(rate_) + s->latency) {
                     for (int c = 0; c < 2; ++c) std::memset(ch[c], 0, size_t(h.frames) * sizeof(float));
                     s->asleep.store(true, std::memory_order_relaxed);
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs();
-                    const bool ok = processSlot(*s, left, right, h.frames, time);
+                    const bool ok = processSlot(*s, left, right, h.frames, time, ev, nev);
                     s->busyMs = s->busyMs + (threadCpuMs() - p0);
                     if (!ok) {
                         // Its output isn't used: the dry signal, lined up as bypass has it.

@@ -67,6 +67,9 @@ struct ShmBlock {
     static constexpr int kAutos = 64;
     int32_t autos;
     struct { int32_t index; float v; } auto_[kAutos];
+    // An instrument's MIDI messages for this block (Plugin::midi), set before it.
+    int32_t events;
+    MidiEvent event_[kMaxEvents];
     float* left() { return reinterpret_cast<float*>(this + 1); }
     float* right() { return left() + maxFrames; }
 };
@@ -541,6 +544,7 @@ public:
         latency_ = int(num(info, "latency"));
         tail_ = num(info, "tail");
         editor_ = info.value("editor", false);
+        instrument_ = info.value("instrument", false);
         helper_->attach(inst_, this);
     }
     ~RemotePlugin() override {
@@ -551,6 +555,13 @@ public:
     int latency() override { return latency_.load(); }
     double tailSeconds() override { return tail_; }
     void reset() override { reset_ = true; }
+    bool instrument() const override { return instrument_; }
+    void midi(const MidiEvent* e, int n) override {
+        ShmBlock* b = shm_.block;
+        n = std::clamp(n, 0, kMaxEvents);
+        std::memcpy(b->event_, e, sizeof(MidiEvent) * size_t(n));
+        b->events = n;
+    }
 
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
         ShmBlock* b = shm_.block;
@@ -592,6 +603,7 @@ public:
             shm_.waitOut(out, uint32_t(std::min<long long>(50000, std::chrono::duration_cast<std::chrono::microseconds>(left_).count())));
         }
         b->autos = 0;
+        b->events = 0;
         std::memcpy(left, b->left(), sizeof(float) * size_t(frames));
         std::memcpy(right, b->right(), sizeof(float) * size_t(frames));
         if (!b->ok) {
@@ -698,6 +710,7 @@ private:
     std::atomic<int> latency_{0};
     double tail_ = 0;
     bool editor_ = false;
+    bool instrument_ = false;
     bool reset_ = false;   // chain thread
     bool hung_ = false;    // chain thread
     uint32_t seq_ = 0;     // chain thread
@@ -851,8 +864,13 @@ void setPluginHelperSetting(const std::string& name, bool on) {
     }
     for (const auto& h : live) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
 }
+namespace {
+std::atomic<bool> gInHelper{false};
+}
+bool inPluginHelper() { return gInHelper.load(std::memory_order_relaxed); }
 bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHooks& hooks) {
     if (argc < 4 || std::strcmp(argv[1], "--plugins") != 0) return false;
+    gInHelper.store(true, std::memory_order_relaxed);
     const std::string format = argv[2];
     const fs::path dataDir = fs::u8path(argv[3]);
     Conn fd;
@@ -910,6 +928,7 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             rt.begin(b->frames);
             if (b->reset) in->plugin->reset();
             for (int i = 0; i < std::min<int32_t>(b->autos, ShmBlock::kAutos); ++i) in->plugin->automate(b->auto_[i].index, b->auto_[i].v);
+            if (b->events > 0) in->plugin->midi(b->event_, std::min<int32_t>(b->events, kMaxEvents));
             BlockTime t;
             t.sample = b->time.sample;
             t.bpm = b->time.bpm;
@@ -957,7 +976,7 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
                     Instance* raw = in.get();
                     in->thread = std::thread([&run, raw] { run(raw); });
                     instances[inst] = std::move(in);
-                    reply(req, {{"latency", pl->latency()}, {"tail", pl->tailSeconds()}, {"editor", pl->hasEditor()}});
+                    reply(req, {{"latency", pl->latency()}, {"tail", pl->tailSeconds()}, {"editor", pl->hasEditor()}, {"instrument", pl->instrument()}});
                 });
             });
             return;
@@ -1016,6 +1035,12 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             while (!instances.empty()) stop(instances.begin()->first);
             if (quit) quit();
         });
+        // The bridge is gone. A main thread stuck in a plug-in (a copy
+        // protection's licence or sign-in window, iLok's) would keep this
+        // process, and that window, up forever (Leo 2026-11-28: one stayed
+        // four hours): it ends anyway.
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        std::_Exit(0);
     });
     hooks.runMain([&quit](std::function<void()> q) { quit = std::move(q); });  // then its loop
     // runMain returned: the bridge is gone. Plug-ins end with the process.

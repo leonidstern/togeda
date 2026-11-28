@@ -33,6 +33,9 @@ const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever i
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
 export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string; tags?: string };
+/** An instrument (Leo 2026-11-28): a MIDI track's first plug-in, which plays its notes. */
+export const isInstrument = (p: Pick<PluginInfo, "category" | "format" | "tags">) =>
+  p.category === "Instrument" || (p.format === "CLAP" && /(^|\|)instrument(\||$)/.test(p.tags ?? ""));
 const SLEEP_KEY = "daw-plugin-sleep";
 /** Togeda Bridge closed while loading a song's plug-ins: how often in a row, and what was loading (safe mode). */
 export type LoadCrash = { n: number; plugin?: string; track?: string };
@@ -74,6 +77,8 @@ export type RenderOptions = {
   tail?: number;
   /** Timeline frame of position 0, and the tempo, for tempo-synced plug-ins. */
   timeline?: number; bpm?: number; sigNum?: number; sigDen?: number;
+  /** An instrument's notes at pos .. pos + n: 8-byte events, frames within that block (Protocol.h MidiEvent). */
+  events?(pos: number, n: number): Uint8Array | null;
   /** These plug-ins instead of the track's (Process Clip): one chain made for this render. */
   chain?: { name: string; slots: RenderSlot[] };
   signal?: AbortSignal;
@@ -514,6 +519,9 @@ export class BridgeClient {
       case "opensWaiting":
         this.onOpensWaiting();
         return;
+      case "agentDone":
+        this.onAgentDone(msg);
+        return;
       case "uploads":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         this.onUploads(msg.items);
@@ -525,6 +533,7 @@ export class BridgeClient {
       case "songLocked":
       case "songWritten":
       case "songChecked":
+      case "agentStarted":
       case "opens":
       case "openFile":
       case "songQuick":
@@ -631,6 +640,17 @@ export class BridgeClient {
     if (m.t !== "songChecked") return { changed: false, audio: [] };
     return { changed: m.changed, token: m.token, audio: m.audio };
   }
+  /**
+   * Ask Agent (../agentAsk.ts): the app starts Claude Code on the project's folder for this comment, `resume`
+   * going on in the thread's earlier session. Answers once it started; onAgentDone says how it ended.
+   */
+  async agentAsk(project: string, thread: string, text: string, resume?: string): Promise<void> {
+    const m = await this.request({ t: "agentAsk", project, thread, text, ...(resume ? { resume } : {}) }, 10_000);
+    if (m.t !== "agentStarted") throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  agentStop(thread: string): void {
+    this.send({ t: "agentStop", thread });
+  }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
     const m = await this.request({ t: "songWrite", ...piece }, 30_000);
@@ -703,6 +723,8 @@ export class BridgeClient {
   songUploadsPause(on: boolean) { this.send({ t: "songUploadsPause", on }); }
   /** The app's uploads changed: each file's state and bytes sent. */
   onUploads: (items: AppUploadState[]) => void = () => {};
+  /** An agent asked from a comment finished (../agentAsk.ts). */
+  onAgentDone: (m: { project: string; thread: string; ok: boolean; session?: string; message?: string }) => void = () => {};
   /** Song files were opened from the Finder: the page asks for them (opens). */
   onOpensWaiting: () => void = () => {};
   songReveal(project: string) { this.send({ t: "songReveal", project }); }
@@ -915,7 +937,10 @@ export class BridgeClient {
       loaded = null;
       stream = ready.stream;
       this.post({ type: "render", stream, on: true });
-      const end = total + ready.latency;  // the last `latency` frames come out after that much more input
+      // The last `latency` frames come out after that much more input. Input goes on (the caller's silence past the
+      // end) until every frame came back: a plug-in whose latency grows while it prints realigns, and the positions
+      // it sent come round again (Chain::processBlock), the later copy wins (plugin-torture-test, AUPitch). Cap: 10 s.
+      const end = total + Math.max(ready.latency, 10 * 48000);
       let sent = 0, got = 0;
       const next = () => new Promise<ArrayBuffer>((ok, no) => {
         const take = () => {
@@ -931,20 +956,22 @@ export class BridgeClient {
         while (sent < end && sent - got < RENDER_AHEAD * RENDER_BLOCK) {
           if (failed) throw failed;
           const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await input(sent, n);
-          const data = new ArrayBuffer(64 + n * 8), dv = new DataView(data);
+          const ev = sent < frames ? o.events?.(sent, Math.min(n, frames - sent)) ?? null : null, ne = ev ? ev.length >> 3 : 0;
+          const data = new ArrayBuffer(64 + n * 8 + ne * 8), dv = new DataView(data);
           dv.setUint8(0, 1); dv.setUint8(1, 2); dv.setUint16(2, stream, true);
           dv.setInt32(4, 1, true); dv.setInt32(8, sent, true); dv.setInt32(12, n, true);
           dv.setInt32(16, 1, true); // playing
-          dv.setInt32(20, o.sigNum ?? 4, true); dv.setInt32(24, o.sigDen ?? 4, true);
+          dv.setInt32(20, o.sigNum ?? 4, true); dv.setInt32(24, o.sigDen ?? 4, true); dv.setInt32(28, ne, true);
           dv.setFloat64(32, (o.timeline ?? 0) + sent, true); dv.setFloat64(40, o.bpm ?? 120, true);
           const audio = new Float32Array(data, 64, n * 2);
           audio.set(l); audio.set(r, n);
+          if (ne) new Uint8Array(data, 64 + n * 8).set(ev!.subarray(0, ne * 8));
           this.worker?.postMessage({ type: "block", data } satisfies ToWorker, [data]);
           sent += n;
         }
         const d = await next(), dv = new DataView(d);
         const pos = dv.getInt32(8, true), n = dv.getInt32(12, true);
-        if (pos !== got) throw new Error(`${BRIDGE_START} sent audio out of order.`);
+        if (pos > got) throw new Error(`${BRIDGE_START} skipped some audio.`);
         const audio = new Float32Array(d, 64, n * 2), keep = Math.min(n, total - pos);
         if (keep > 0) await o.write(pos, audio.slice(0, keep), audio.slice(n, n + keep));
         got = pos + n;

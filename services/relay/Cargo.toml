@@ -12,7 +12,7 @@ tower-http.workspace = true
 tracing.workspace = true
 serde.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-loro = "1.17.1"
+loro = "1.19.1"
 serde_json.workspace = true
 sqlx.workspace = true
 

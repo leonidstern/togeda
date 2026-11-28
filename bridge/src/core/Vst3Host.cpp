@@ -27,6 +27,7 @@
 #include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
+#include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/common/commonstringconvert.h"
 
 namespace bridge {
@@ -181,17 +182,21 @@ public:
 
         // Stereo in, stereo out on the main buses; everything else off (no sidechains yet).
         const int32 ins = component_->getBusCount(kAudio, kInput), outs = component_->getBusCount(kAudio, kOutput);
-        if (ins < 1 || outs < 1) {
+        // An instrument: notes in (an event input), sound out, no audio input (Leo 2026-11-28).
+        instrument_ = ins < 1 && component_->getBusCount(kEvent, kInput) > 0;
+        if ((ins < 1 && !instrument_) || outs < 1) {
             error = "not an effect with an audio input";
             return false;
         }
         std::vector<SpeakerArrangement> inArr(static_cast<size_t>(ins)), outArr(static_cast<size_t>(outs));
         for (int32 i = 0; i < ins; ++i) processor_->getBusArrangement(kInput, i, inArr[size_t(i)]);
         for (int32 i = 0; i < outs; ++i) processor_->getBusArrangement(kOutput, i, outArr[size_t(i)]);
-        inArr[0] = outArr[0] = SpeakerArr::kStereo;
+        if (ins > 0) inArr[0] = SpeakerArr::kStereo;
+        outArr[0] = SpeakerArr::kStereo;
         processor_->setBusArrangements(inArr.data(), ins, outArr.data(), outs);
         SpeakerArrangement in0 = 0, out0 = 0;
-        processor_->getBusArrangement(kInput, 0, in0);
+        if (ins > 0) processor_->getBusArrangement(kInput, 0, in0);
+        else in0 = SpeakerArr::kStereo;
         processor_->getBusArrangement(kOutput, 0, out0);
         if (in0 != SpeakerArr::kStereo || out0 != SpeakerArr::kStereo) {
             error = "this plug-in does not take stereo audio";
@@ -199,7 +204,7 @@ public:
         }
         for (int32 i = 0; i < ins; ++i) component_->activateBus(kAudio, kInput, i, i == 0);
         for (int32 i = 0; i < outs; ++i) component_->activateBus(kAudio, kOutput, i, i == 0);
-        for (int32 i = 0; i < component_->getBusCount(kEvent, kInput); ++i) component_->activateBus(kEvent, kInput, i, false);
+        for (int32 i = 0; i < component_->getBusCount(kEvent, kInput); ++i) component_->activateBus(kEvent, kInput, i, instrument_ && i == 0);
         for (int32 i = 0; i < component_->getBusCount(kEvent, kOutput); ++i) component_->activateBus(kEvent, kOutput, i, false);
 
         if (processor_->canProcessSampleSize(kSample32) != kResultTrue) {
@@ -217,6 +222,7 @@ public:
         }
         data_.prepare(*component_, maxFrames, kSample32);
         data_.inputParameterChanges = &inChanges_;
+        if (instrument_) data_.inputEvents = &inEvents_;
         data_.outputParameterChanges = &outChanges_;
         data_.processContext = &context_;
         processor_->setProcessing(true);
@@ -237,13 +243,37 @@ public:
         sampleTime_ = 0;
     }
 
+    bool instrument() const override { return instrument_; }
+    // Note on and off as VST3 events (control changes would need the plug-in's IMidiMapping: not yet).
+    void midi(const MidiEvent* e, int n) override {
+        inEvents_.clear();
+        for (int i = 0; i < n; ++i) {
+            const int kind = e[i].status & 0xF0, ch = e[i].status & 0x0F;
+            Event ev{};
+            ev.busIndex = 0;
+            ev.sampleOffset = e[i].frame;
+            if (kind == 0x90 && e[i].data2 > 0) {
+                ev.type = Event::kNoteOnEvent;
+                ev.noteOn = {int16(ch), int16(e[i].data1), 0.0f, float(e[i].data2) / 127.0f, 0, -1};
+            } else if (kind == 0x80 || kind == 0x90) {
+                ev.type = Event::kNoteOffEvent;
+                ev.noteOff = {int16(ch), int16(e[i].data1), float(e[i].data2) / 127.0f, -1, 0.0f};
+            } else {
+                continue;
+            }
+            inEvents_.addEvent(ev);
+        }
+    }
+
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
-        if (data_.numInputs < 1 || data_.numOutputs < 1 || data_.inputs[0].numChannels < 2 ||
+        if ((!instrument_ && (data_.numInputs < 1 || data_.inputs[0].numChannels < 2)) || data_.numOutputs < 1 ||
             data_.outputs[0].numChannels < 2)
             return true;  // no stereo bus: it plays the dry audio, as it always has
-        std::memcpy(data_.inputs[0].channelBuffers32[0], left, size_t(frames) * sizeof(float));
-        std::memcpy(data_.inputs[0].channelBuffers32[1], right, size_t(frames) * sizeof(float));
-        data_.inputs[0].silenceFlags = 0;
+        if (!instrument_) {
+            std::memcpy(data_.inputs[0].channelBuffers32[0], left, size_t(frames) * sizeof(float));
+            std::memcpy(data_.inputs[0].channelBuffers32[1], right, size_t(frames) * sizeof(float));
+            data_.inputs[0].silenceFlags = 0;
+        }
 
         inChanges_.clearQueue();
         outChanges_.clearQueue();
@@ -277,6 +307,7 @@ public:
 
         data_.numSamples = frames;
         const tresult r = processor_->process(data_);
+        inEvents_.clear();
         sampleTime_ += frames;
         if (r != kResultOk) {
             std::snprintf(failure_, sizeof failure_, "error %d from its process call", int(r));
@@ -516,6 +547,8 @@ private:
     Handler handler_{this};
     HostProcessData data_;
     ParameterChanges inChanges_{64}, outChanges_{64};
+    EventList inEvents_{kMaxEvents};
+    bool instrument_ = false;
     ProcessContext context_{};
     double sampleTime_ = 0;
     std::mutex pendingMutex_;
@@ -570,8 +603,9 @@ public:
                 d.name = c.value("name", "");
                 d.vendor = c.value("vendor", "");
                 d.version = c.value("version", "");
-                d.category = "Effect";
                 d.tags = c.value("sub", "");
+                // "Instrument|Synth" and no "Fx…": an instrument (the picker offers it on MIDI tracks).
+                d.category = (d.tags.find("Instrument") != std::string::npos && d.tags.find("Fx") == std::string::npos) ? "Instrument" : "Effect";
                 paths[d.id] = path;
                 names[d.id] = {d.vendor, d.name};
                 out.push_back(d);
@@ -658,12 +692,10 @@ private:
 }  // namespace
 
 namespace {
-// Effects only: synths wait for armed tracks (out of scope).
+// Effects and instruments (Leo 2026-11-28: an instrument is a MIDI track's first plug-in).
 bool listedEffect(const std::string& category, const std::vector<std::string>& sub) {
-    if (category != kVstAudioEffectClass) return false;
-    const bool fx = std::any_of(sub.begin(), sub.end(), [](const std::string& s) { return s.rfind("Fx", 0) == 0; });
-    const bool instrument = std::find(sub.begin(), sub.end(), "Instrument") != sub.end();
-    return !(instrument && !fx);
+    (void)sub;
+    return category == kVstAudioEffectClass;
 }
 
 std::string joined(const std::vector<std::string>& sub) {

@@ -23,6 +23,7 @@
 
 #include "Front.h"
 #include "Host.h"
+#include "RemoteHost.h"
 #include "Util.h"
 
 namespace bridge {
@@ -122,23 +123,25 @@ public:
             error = "no Audio Unit instance";
             return false;
         }
-        if (au_.inputBusses.count < 1 || au_.outputBusses.count < 1) {
+        // An instrument (a music device, or no audio input): notes in, sound out.
+        instrument_ = au_.componentDescription.componentType == kAudioUnitType_MusicDevice || au_.inputBusses.count < 1;
+        if ((!instrument_ && au_.inputBusses.count < 1) || au_.outputBusses.count < 1) {
             error = "not an effect with an audio input";
             return false;
         }
         AudioUnitUninitialize(u);
         AVAudioFormat* fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate_ channels:2];
         const AudioStreamBasicDescription asbd = *fmt.streamDescription;
-        if (AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, sizeof asbd) ||
+        if ((!instrument_ && AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, sizeof asbd)) ||
             AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, sizeof asbd)) {
-            error = "this Audio Unit does not take stereo audio";
+            error = instrument_ ? "this instrument has no stereo output" : "this Audio Unit does not take stereo audio";
             return false;
         }
         const UInt32 maxSlice = UInt32(maxFrames);
         AudioUnitSetProperty(u, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxSlice,
                              sizeof maxSlice);
         AURenderCallbackStruct input = {&AuPlugin::pullInput, this};
-        if (OSStatus st = AudioUnitSetProperty(u, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+        if (OSStatus st = instrument_ ? noErr : AudioUnitSetProperty(u, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
                                                &input, sizeof input)) {
             error = "could not connect the Audio Unit's input (" + std::to_string(int(st)) + ")";
             return false;
@@ -195,8 +198,16 @@ public:
         sampleTime_ = 0;
     }
 
+    bool instrument() const override { return instrument_; }
+    void midi(const MidiEvent* e, int n) override { pending_ = e, nPending_ = n; }
+
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
         time_ = t;
+        // An instrument's notes for this block, at their frames (MusicDevice's offset into the next render).
+        for (int i = 0; i < nPending_; ++i)
+            MusicDeviceMIDIEvent(unit_.audioUnit, pending_[i].status, pending_[i].data1, pending_[i].data2,
+                                 UInt32(std::clamp(pending_[i].frame, 0, frames - 1)));
+        nPending_ = 0;
         in_[0] = left;
         in_[1] = right;
         abl_->mNumberBuffers = 2;
@@ -345,8 +356,19 @@ public:
         return true;
     }
 
+    // In a plug-in helper the unit is in this process, and AUAudioUnit's fullState hands a version 2 unit's
+    // state to the main queue and waits up to a second for it: from the main queue (where the helper runs a
+    // chain's messages) that wait always timed out, a second a plug-in (plugin-torture-test, 2026-11-28). The
+    // unit's own ClassInfo property does it here, at once.
+    NSDictionary* classInfo() {
+        if (!inPluginHelper() || !unit_.audioUnit) return nil;
+        CFPropertyListRef plist = nullptr;
+        UInt32 size = sizeof plist;
+        if (AudioUnitGetProperty(unit_.audioUnit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &plist, &size) != noErr || !plist) return nil;
+        return CFBridgingRelease(plist);
+    }
     std::vector<uint8_t> state() override {
-        NSDictionary* s = au_.fullState;
+        NSDictionary* s = classInfo() ?: au_.fullState;
         if (!s) return {};
         NSData* d = [NSPropertyListSerialization dataWithPropertyList:s
                                                                format:NSPropertyListBinaryFormat_v1_0
@@ -360,6 +382,15 @@ public:
         NSData* d = [NSData dataWithBytes:data.data() length:data.size()];
         id plist = [NSPropertyListSerialization propertyListWithData:d options:0 format:nil error:nil];
         if (![plist isKindOfClass:[NSDictionary class]]) return false;
+        if (inPluginHelper() && unit_.audioUnit) {
+            CFPropertyListRef ref = (__bridge CFPropertyListRef)plist;
+            if (AudioUnitSetProperty(unit_.audioUnit, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0, &ref, sizeof ref) == noErr) {
+                // As fullState's setter does: whoever shows the parameters reads them again.
+                AudioUnitParameter all = {unit_.audioUnit, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
+                AUParameterListenerNotify(nullptr, nullptr, &all);
+                return true;
+            }
+        }
         au_.fullState = plist;
         return true;
     }
@@ -477,6 +508,9 @@ private:
     AudioBufferList* abl_ = nullptr;
     std::vector<float> out_[2];
     const float* in_[2] = {nullptr, nullptr};
+    bool instrument_ = false;
+    const MidiEvent* pending_ = nullptr;
+    int nPending_ = 0;
     BlockTime time_;
     double sampleTime_ = 0;
     NSArray<AUParameter*>* params_ = @[];
@@ -504,7 +538,8 @@ public:
     std::vector<PluginDesc> list(const std::atomic<bool>&) override {
         std::vector<PluginDesc> out;
         AVAudioUnitComponentManager* m = [AVAudioUnitComponentManager sharedAudioUnitComponentManager];
-        for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect}) {
+        // Instruments too (Leo 2026-11-28): the first plug-in of a MIDI track, its notes from the chain.
+        for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_MusicDevice}) {
             AudioComponentDescription d = {};
             d.componentType = type;
             for (AVAudioUnitComponent* c in [m componentsMatchingDescription:d]) {
@@ -514,7 +549,7 @@ public:
                 p.name = utf8(c.name);
                 p.vendor = utf8(c.manufacturerName);
                 p.version = utf8(c.versionString);
-                p.category = type == kAudioUnitType_Effect ? "Effect" : "Music Effect";
+                p.category = type == kAudioUnitType_Effect ? "Effect" : type == kAudioUnitType_MusicEffect ? "Music Effect" : "Instrument";
                 for (NSString* tag in c.allTagNames) p.tags += (p.tags.empty() ? "" : "|") + utf8(tag);
                 out.push_back(p);
             }
@@ -527,24 +562,31 @@ public:
         AudioComponentDescription d;
         if (!parseId(id, d)) return done(nullptr, "not an Audio Unit id");
         auto cb = std::make_shared<std::function<void(std::unique_ptr<Plugin>, std::string)>>(std::move(done));
+        // In a plug-in helper (one process per plug-in, RemoteHost.h) the unit is already on its own: it loads
+        // in this process (Leo 2026-11-28, speed rec 1: 132 AUs loaded in 11.7 s through Apple's extra
+        // out-of-process service, 15 s → 4 s a bounce), and out of process only if that fails (Intel-only
+        // units under Rosetta). In the app's or host's own process: out of process first, as before.
+        if (inPluginHelper()) return instantiate(d, kAudioComponentInstantiation_LoadInProcess, rate, maxFrames, cb, false, true);
         instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, cb, true);
     }
 
 private:
     using Done = std::shared_ptr<std::function<void(std::unique_ptr<Plugin>, std::string)>>;
     void instantiate(AudioComponentDescription d, AudioComponentInstantiationOptions opts, double rate,
-                     int maxFrames, Done done, bool retryInProcess) {
+                     int maxFrames, Done done, bool retryInProcess, bool retryOutOfProcess = false) {
         [AVAudioUnit instantiateWithComponentDescription:d
                                                  options:opts
                                        completionHandler:^(AVAudioUnit* unit, NSError* err) {
           if (!unit) {
               if (retryInProcess) return instantiate(d, 0, rate, maxFrames, done, false);
+              if (retryOutOfProcess) return instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, done, false);
               return (*done)(nullptr, err ? utf8(err.localizedDescription) : "could not load");
           }
           auto p = std::make_unique<AuPlugin>(unit, rate, maxFrames);
           std::string error;
           if (!p->setup(maxFrames, error)) {
               if (retryInProcess) return instantiate(d, 0, rate, maxFrames, done, false);
+              if (retryOutOfProcess) return instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, done, false);
               return (*done)(nullptr, error);
           }
           (*done)(std::move(p), {});

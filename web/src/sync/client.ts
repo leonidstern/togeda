@@ -346,7 +346,7 @@ export async function openProject<P extends { colorIdx: number }>(
   let syncProblem = "";
   let stale = false; // the relay turned this page away: no more tries until a reload
   let canEdit = true;
-  let role = -1;
+  let role = opts.local ? 0 : -1; // a song only on this computer is its person's (offline first): theirs to edit and comment on until it goes up
   let asleep = false; // a hidden tab let go of its socket (SLEEP_MS)
   let sleepTimer: number | null = null;
   let batchTimer: number | null = null;

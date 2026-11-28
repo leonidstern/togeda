@@ -5,7 +5,7 @@
 //   DAW_BRIDGE_ORIGINS  extra allowed origins, comma separated
 //   DAW_BRIDGE_CODE     fixed pairing code
 //   DAW_BRIDGE_FORMATS  any of "au", "vst3", "clap", "test", comma separated
-//                       (default "au,vst3,clap" on macOS, "test" elsewhere)
+//                       (default "test": real plug-ins only when asked)
 //   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated (Windows: ;)
 //   DAW_BRIDGE_CLAP_PATH  extra folders with .clap plug-ins, colon separated (Windows: ;)
 //   DAW_BRIDGE_HIDE     formats left out of the DAW's list ("AU", "VST3",
@@ -162,11 +162,9 @@ int main(int argc, char** argv) {
 
     static std::unique_ptr<Bridge> b;  // lives until exit (dispatch_main never returns)
     b = std::make_unique<Bridge>(o, p);
-#ifdef DAW_BRIDGE_AU
-    const std::string formats = env("DAW_BRIDGE_FORMATS", "au,vst3,clap");
-#else
+    // Only the test plug-ins unless asked (Leo 2026-11-28): a test that left
+    // it out opened every real plug-in, and iLok's licence windows with them.
     const std::string formats = env("DAW_BRIDGE_FORMATS", "test");
-#endif
     // Each format's plug-ins run in helper processes unless
     // DAW_BRIDGE_PLUGIN_PROCESS=off (RemoteHost.h); this program is the helper,
     // or DAW_BRIDGE_PLUGIN_HELPER (tests: the Mac app's Togeda Plug-ins).

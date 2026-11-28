@@ -43,7 +43,16 @@ void fft(std::vector<std::complex<float>>& a) {
     }
 }
 
+ParallelFor& parallel() {
+    static ParallelFor f = [](size_t n, const std::function<void(size_t)>& fn) { for (size_t i = 0; i < n; ++i) fn(i); };
+    return f;
+}
+
 }  // namespace
+
+void setParallelFor(ParallelFor f) {
+    if (f) parallel() = std::move(f);
+}
 
 BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t rate, int perBar) {
     BeatGrid grid;
@@ -51,31 +60,40 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
 
     // Onset strength per hop: all bins, and the low end (under 150 Hz).
     const size_t hops = (frames - kN) / kHop + 1;
-    std::vector<float> flux(hops, 0), low(hops, 0), prev(kN / 2, 0), mag(kN / 2);
+    std::vector<float> flux(hops, 0), low(hops, 0);
     std::vector<float> window(kN);
     for (size_t i = 0; i < kN; ++i) window[i] = float(0.5 - 0.5 * std::cos(2 * 3.14159265358979323846 * double(i) / kN));
     const size_t lowBins = std::max<size_t>(2, size_t(150.0 * kN / rate));
-    std::vector<std::complex<float>> buf(kN);
-    for (size_t h = 0; h < hops; ++h) {
-        for (size_t i = 0; i < kN; ++i) {
-            float v = 0;
-            const size_t f = h * kHop + i;
-            for (uint32_t c = 0; c < channels; ++c) v += src[f * channels + c];
-            buf[i] = {v / float(channels) * window[i], 0.0f};
+    // In fixed runs of hops, each from the hop before it (its own FFT again), so the runs are independent and
+    // every hop's numbers are the same as one pass gives.
+    constexpr size_t kRun = 256;
+    parallel()((hops + kRun - 1) / kRun, [&](size_t run) {
+        const size_t h0 = run * kRun, h1 = std::min(hops, h0 + kRun);
+        std::vector<float> prev(kN / 2, 0), mag(kN / 2);
+        std::vector<std::complex<float>> buf(kN);
+        for (size_t h = h0 > 0 ? h0 - 1 : 0; h < h1; ++h) {
+            for (size_t i = 0; i < kN; ++i) {
+                float v = 0;
+                const size_t f = h * kHop + i;
+                for (uint32_t c = 0; c < channels; ++c) v += src[f * channels + c];
+                buf[i] = {v / float(channels) * window[i], 0.0f};
+            }
+            fft(buf);
+            float sum = 0, lsum = 0;
+            for (size_t k = 1; k < kN / 2; ++k) {
+                const float a = std::abs(buf[k]);
+                mag[k] = std::log1p(100.0f * a);
+                sum += std::max(0.0f, mag[k] - prev[k]);
+                if (k <= lowBins) lsum += a;  // the low end's level, unsquashed
+            }
+            if (h >= h0) {
+                low[h] = lsum;
+                if (h > 0) flux[h] = sum;
+            }
+            prev.swap(mag);
+            mag.resize(kN / 2);
         }
-        fft(buf);
-        float sum = 0, lsum = 0;
-        for (size_t k = 1; k < kN / 2; ++k) {
-            const float a = std::abs(buf[k]);
-            mag[k] = std::log1p(100.0f * a);
-            sum += std::max(0.0f, mag[k] - prev[k]);
-            if (k <= lowBins) lsum += a;  // the low end's level, unsquashed
-        }
-        low[h] = lsum;
-        if (h > 0) flux[h] = sum;
-        prev.swap(mag);
-        mag.resize(kN / 2);
-    }
+    });
     // Minus its local mean (about 0.17 s each way), never negative, unit spread.
     std::vector<float> env(hops, 0);
     {

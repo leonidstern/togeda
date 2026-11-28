@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Form } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, fieldClass, Push, Select, Sheet } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push, Select, Sheet } from "../../ui/kit";
 import { framesToTc, RATES, rateId, rateLabel, tcToFrames } from "../timecode";
 import { useApp } from "./ctx";
 
@@ -29,6 +29,7 @@ function SettingsBody() {
   const [rate, setRate] = useState(now.rate);
   const [text, setText] = useState(framesToTc(Math.floor(now.frames + 1e-6), now.rate));
   const [error, setError] = useState("");
+  const [, bump] = useState(0);
   const ro = !canEdit() || now.fromPicture;
   const row = "grid grid-cols-[120px_1fr] items-center gap-2";
   const save = () => {
@@ -56,6 +57,12 @@ function SettingsBody() {
           : "The timecode at the project's start, as Pro Tools' Session Start (often 01:00:00:00 for picture). "}
         Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.
       </p>
+      {/* Agents propose (Leo 2026-11-28, pick 62): their note changes arrive as takes on a comment, not in the song. */}
+      <Checkbox id="agents-propose" isDisabled={!canEdit()} isSelected={model.meta.get("agentsPropose") === true}
+        onChange={(on) => { model.meta.set("agentsPropose", on); model.doc.commit(); bump((n) => n + 1); }}>
+        <span className="text-sm">Agents propose changes</span>
+      </Checkbox>
+      <p className="m-0 -mt-2 text-text2 text-xs leading-[1.45]">Their note edits arrive as a take on a comment, to hear in place and keep, instead of changing the project.</p>
       {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         {!ro && <Push data-cancel onPress={() => act.projectSettings(false)}>Cancel</Push>}

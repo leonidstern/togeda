@@ -156,6 +156,20 @@ try {
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
   }
 
+  // Comments with labit's pin manners (Ask Agent): progress, choices with a recommendation, done, suggestions.
+  {
+    const id = togeda("comment", P, "louder kick?", "--by", "leo").trim().split(" ")[1];
+    togeda("reply", P, id, "--progress", "bouncing the verse", "--by", "claude");
+    togeda("reply", P, id, "Which way?", "--choice", "Kick up 2 dB", "--hint", "simple", "--choice", "Cut bass at 60 Hz", "--recommend", "B", "--by", "claude");
+    let t = JSON.parse(togeda("comments", P, "--all")).find((x) => x.id === id);
+    ok(t && !t.resolved && t.replies[0].choices?.join("|") === "A: Kick up 2 dB|B: Cut bass at 60 Hz (recommended)", "reply --choice: choices with the recommended one, the thread stays open");
+    togeda("reply", P, id, "Cut 60 Hz on the bass.", "--done", "--by", "claude");
+    t = JSON.parse(togeda("comments", P, "--all")).find((x) => x.id === id);
+    ok(t?.resolved && t.replies.length === 2, "reply --done answers and resolves");
+    const sid = togeda("comment", P, "hats too even", "--at", "1", "--to", "2", "--suggest", "--by", "claude").trim().split(" ")[1];
+    ok(JSON.parse(togeda("comments", P)).find((x) => x.id === sid)?.suggestion === true, "comment --suggest: a suggestion to Do It on");
+  }
+
   // compare --deep: section by section, arrangement, groove and low end against a reference.
   {
     clicks(join(tmp, "deep-clicks.wav"), 16, 120);
@@ -247,6 +261,32 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
     ok(existsSync(ab.file) && existsSync(ab.file.replace(/\.wav$/, " - A.wav")) && ab.loudness.both === -16, "ab: A, B, A, B at -16 LUFS, and A and B apart");
     const hostHere = ["build-bridge", "build"].some((d) => existsSync(join(HERE, "..", "..", d, "daw-bridge-headless")));
     if (process.platform === "darwin" && hostHere) ok(/EQ match to deep-clicks\.wav on Main|already within 2 dB/.test(togeda("match", P, join(tmp, "deep-clicks.wav"))), "match: an AUNBandEQ on Main from the band differences");
+  }
+
+  // Headless speed recs 1, 3, 4: a running serve takes the launcher's commands; a bounce again reuses unchanged
+  // chains' prints (Mac, the plug-in host); a file's music is read once.
+  {
+    const hostHere = ["build-bridge", "build"].some((d) => existsSync(join(HERE, "..", "..", d, "daw-bridge-headless")));
+    if (process.platform === "darwin" && hostHere) {
+      const quiet = { ...process.env, TOGEDA_AGENT: "test", TOGEDA_NO_SERVE: "1", TOGEDA_DEBUG: "1" };
+      const debugBounce = () => spawnSync(process.execPath, [CLI, "bounce", P, join(tmp, "cache.wav")], { encoding: "utf8", env: quiet }).stderr;
+      togeda("fx", P, "main", "add", "AUDelay");
+      debugBounce();
+      ok(/chains from the print cache/.test(debugBounce()), "bounce again: unchanged chains' prints reused");
+    }
+    const a = togeda("music", join(tmp, "deep-clicks.wav"), "--json"), b = togeda("music", join(tmp, "deep-clicks.wav"), "--json");
+    ok(a === b, "music on the same file twice: the same answer (the second from the cache)");
+    const serve = spawn(process.execPath, [CLI, "serve", "--port", "0"], { env: { ...process.env, TOGEDA_AGENT: "test" }, stdio: ["ignore", "pipe", "pipe"] });
+    try {
+      await new Promise((r, no) => { serve.stdout.on("data", (d) => { if (String(d).includes("togeda serve on")) r(); }); setTimeout(() => no(new Error("serve didn't start")), 15000); });
+      const through = { ...process.env, TOGEDA_AGENT: "test" };
+      delete through.TOGEDA_NO_SERVE;
+      const handed = spawnSync(process.execPath, [CLI, "info", P], { encoding: "utf8", env: { ...through, TOGEDA_DEBUG: "1" } });
+      const here = spawnSync(process.execPath, [CLI, "info", P], { encoding: "utf8", env: { ...process.env, TOGEDA_AGENT: "test", TOGEDA_NO_SERVE: "1" } });
+      ok(handed.status === 0 && handed.stdout === here.stdout, "with serve running, a command gives the same answer through it");
+      const bad = spawnSync(process.execPath, [CLI, "nosuch", P], { encoding: "utf8", env: through });
+      ok(bad.status === 1 && /no command/.test(bad.stderr), "an error through serve still fails, on stderr");
+    } finally { serve.kill(); }
   }
 
   // Find similar (Leo 2026-11-28): in a folder of a tone, a louder tone, a chord and clicks, the tone's closest is the louder tone.

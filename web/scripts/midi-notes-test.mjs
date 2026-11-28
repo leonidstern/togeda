@@ -19,7 +19,7 @@ const strip = async (name, edit = (c) => c) => {
 };
 const relink = (c) => ["midiTools", "smf", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
 for (const m of mods) await strip(m, relink);
-const { Model, PPQ, notesIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
+const { Model, PPQ, notesIn, playedIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
 const tools = await import((await strip("midiTools", relink)).href);
 const smf = await import((await strip("smf", relink)).href);
 const ops = await import((await strip("midiOps", relink)).href);
@@ -284,6 +284,68 @@ const bar = 4 * PPQ;
   ops.editBars(m, bs, "1", { add: [{ pitch: "A1", at: 0, length: 0.5, velocity: 110 }, { pitch: "A1", at: 1, length: 0.25, velocity: 50 }, { pitch: "E2", at: 2, length: 1, velocity: 80 }] });
   const g = ops.gridText(m, "1");
   ok("the grid shows starts by loudness, holds and rests, high to low", g.includes("E2    |........x---....|") && g.includes("A1    |X-..o...........|"), g);
+}
+
+{ // Roles (60), drum names (57), alternatives (58), check (59), match (61).
+  const m = song();
+  const d = ops.midiTrack(m, "Drums"), b = ops.midiTrack(m, "Bass Line"), k = ops.midiTrack(m, "Keys", { role: null });
+  ok("roles from names: Drums, Bass Line; none asked for Keys", m.track(d).role === "drums" && m.track(b).role === "bass" && !m.track(k).role);
+  ok("drum names are pitches", ops.pitchOf("kick") === 36 && ops.pitchOf("Open Hat") === 46 && ops.pitchOf("snare") === 38);
+  ops.editBars(m, d, "1", { add: [{ pitch: "kick", at: 0, length: 0.25 }, { pitch: "hat", at: 0.5, length: 0.25 }, { pitch: "snare", at: 1, length: 0.25 }] });
+  ok("a drum track reads its notes as drum names", JSON.stringify(ops.readBars(m, d, "1").map((n) => n.pitch)) === '["kick","hat","snare"]');
+  ok("harmony leaves drums out", ops.harmony(m).bars.every((x) => !("Drums" in x.notes)));
+  ops.editBars(m, b, "1-2", { add: [{ pitch: "A1", at: 0, length: 4 }, { pitch: "D4", at: 4, length: 4 }] });
+  m.setScale(tools.parseScale("A minor"));
+  const r = ops.checkBrief(m, "- in scale\n- bass below C3\n- no hats in bars 1-1\nmood: warm");
+  ok("check reads three rules and ignores the mood", r.rules.length === 3, JSON.stringify(r.rules));
+  ok("…bass above C3 and the hat in bar 1 break them", r.broken.some((x) => x.includes("D4 on Bass Line")) && r.broken.some((x) => x.includes("hat on Drums in bar 1")), JSON.stringify(r.broken));
+  const g = ops.matchReference(m, { groove: [{ bar: 1, kick: "K...............", snare: "....S...........", hats: "..H.H...........", }], bass: [{ pitch: 45, at: 0, length: 4 }] });
+  ok("match: kick and snare all alike, hats half, bass the same note", g.drums.kick === 100 && g.drums.snare === 100 && g.drums.hats === 50 && g.bass === 100, JSON.stringify(g));
+  const kc = m.clips().find((c) => c.span.t === b).id;
+  ops.addAlt(m, kc, "2", "Higher", [{ pitch: "A2", at: 0, length: 4 }]);
+  ok("an alternative is kept and doesn't play", ops.readAlts(m, kc).length === 1 && ops.readBars(m, b, "2")[0].pitch === "D4");
+  ops.useAltByLabel(m, kc, "higher");
+  ok("using it plays it; what played is kept as Before Higher", ops.readBars(m, b, "2")[0].pitch === "A2" && ops.readAlts(m, kc).some((x) => x.label === "Before Higher"));
+}
+
+{ // Bitwig: Repeats (63), Occurrence and Recurrence (64), Clip Aliases (69), Spread (70).
+  const m = song(), t = m.addMidiTrack("Hats");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: 4 * bar, notes: [{ p: 42, t: 0, d: PPQ, v: 100 }, { p: 36, t: PPQ, d: PPQ, v: 100 }, { p: 38, t: 2 * PPQ, d: PPQ, v: 60 }] });
+  const ns = m.clipById(id).notes, [h, k, sn] = ["42", "36", "38"].map((p) => ns.find((n) => String(n.p) === p));
+  m.editNotes(id, { put: [{ ...h, op: { rp: 4 } }, { ...k, op: { oc: "first" } }, { ...sn, op: { rec: [2, 0b10] } }] });
+  m.setMidiLoop(id, [0, bar]);
+  const c = m.clipById(id), hits = playedIn(c, 0, bar).filter((n) => n.p === 42);
+  ok("a note with 4 repeats plays 4 hits inside its length", hits.length === 4 && JSON.stringify(hits.map((n) => n.t)) === JSON.stringify([0, 240, 480, 720]), JSON.stringify(hits.map((n) => n.t)));
+  const faster = playedIn({ ...c, notes: c.notes.map((n) => (n.p === 42 ? { ...n, op: { rp: 4, rc: 0.6 } } : n)) }, 0, bar).filter((n) => n.p === 42);
+  ok("…a curve above 0 bunches them later (speeding up)", faster[1].t - faster[0].t > faster[3].t - faster[2].t, JSON.stringify(faster.map((n) => n.t)));
+  const passes = [0, 1, 2, 3].map((i) => playedIn(c, i * bar, (i + 1) * bar).map((n) => n.p));
+  ok("occurrence first: the kick plays on the loop's first pass only", passes[0].includes(36) && !passes[1].includes(36) && !passes[3].includes(36), JSON.stringify(passes));
+  ok("recurrence 2 with the second bit: the snare plays on every second pass", !passes[0].includes(38) && passes[1].includes(38) && !passes[2].includes(38) && passes[3].includes(38));
+  ok("the op survives a read back from the doc", m.clipById(id).notes.find((n) => n.p === 42).op?.rp === 4);
+
+  const a = m.addMidiClip({ track: t, tick: 4 * bar, ticks: bar, notes: [{ p: 60, t: 0, d: PPQ, v: 100 }] });
+  m.linkAliases([id, a]); m.doc.commit();
+  ok("linking aliases gives the second clip the first one's notes and loop", m.clipById(a).notes.length === 3 && m.clipById(a).ml?.[1] === bar && m.aliasesOf(id).includes(a));
+  const kick = m.clipById(a).notes.find((n) => n.p === 36);
+  m.editNotes(a, { put: [{ ...kick, v: 33 }, { p: 50, t: 3 * PPQ, d: PPQ, v: 90 }] });
+  ok("an edit to one alias is an edit to the other, same note ids", m.clipById(id).notes.find((n) => n.p === 36)?.v === 33 && m.clipById(id).notes.some((n) => n.p === 50) && m.clipById(id).notes.find((n) => n.p === 36).id === kick.id);
+  m.editNotes(id, { remove: [kick.id] });
+  ok("a removed note goes from both", !m.clipById(a).notes.some((n) => n.id === kick.id));
+  const copy = m.duplicate([a])[0]; m.doc.commit();
+  ok("a duplicate of an alias stays linked", m.aliasesOf(id).length === 2 && m.aliasesOf(id).includes(copy));
+  m.unlinkAliases([a]); m.doc.commit();
+  m.editNotes(id, { put: [{ p: 70, t: 0, d: PPQ, v: 90 }] });
+  ok("an unlinked clip keeps its notes and stops following", !m.clipById(a).notes.some((n) => n.p === 70) && m.clipById(copy).notes.some((n) => n.p === 70) && m.clipById(a).notes.length > 0);
+
+  const vs = [{ id: "a", p: 60, t: 0, d: 1, v: 40 }, { id: "b", p: 60, t: 1, d: 1, v: 80 }, { id: "c", p: 60, t: 2, d: 1, v: 120 }];
+  const sq = tools.transform("spread", vs, { width: 50 }, null).put.map((n) => n.v);
+  ok("spread at 50% squeezes velocities halfway to their middle", JSON.stringify(sq) === "[60,80,100]", JSON.stringify(sq));
+  const wide = tools.transform("spread", vs, { width: 200, shift: 10 }, null).put.map((n) => n.v);
+  ok("spread at 200% widens them (kept 1-127) and shift moves them", JSON.stringify(wide) === "[10,90,127]", JSON.stringify(wide));
+  const sc1 = tools.transform("spread", vs, { scatter: 20 }, null).put.map((n) => n.v), sc2 = tools.transform("spread", vs, { scatter: 20 }, null).put.map((n) => n.v);
+  ok("scatter moves each note at most that far, the same each time", JSON.stringify(sc1) === JSON.stringify(sc2) && sc1.every((v, i) => Math.abs(v - vs[i].v) <= 20) && sc1.some((v, i) => v !== vs[i].v), JSON.stringify(sc1));
+  const ch = tools.transform("spread", vs.map((n, i) => ({ ...n, c: [0.2, 0.6, 1][i] })), { of: "chance", width: 0, shift: 10 }, null).put.map((n) => n.c);
+  ok("spread of chance: 0% puts every chance at the middle, then the shift", JSON.stringify(ch) === "[0.7,0.7,0.7]", JSON.stringify(ch));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

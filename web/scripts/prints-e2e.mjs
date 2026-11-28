@@ -105,7 +105,7 @@ await page.click("[data-fx=connect]");
 await until(() => __arrange.bridge.state === "pairing");
 await page.fill("#fx-code", CODE);
 await page.click("[data-fx=pair]");
-ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 2));
+ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 3));
 await insert(`.th[data-track="${ids.Drums}"] .name`, ["Test Delay"]);
 await insert(`.th[data-track="${ids.Bass}"] .name`, ["Test Gain"]);
 const ready = (id) => until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), id);

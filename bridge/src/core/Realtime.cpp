@@ -51,7 +51,15 @@ uint64_t toMach(double seconds) {
 bool RealtimeThread::enabled() {
     static const bool on = [] {
         const char* v = std::getenv("DAW_BRIDGE_RT");
-        return !(v && std::strcmp(v, "0") == 0);
+        return !(v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "background") == 0));
+    }();
+    return on;
+}
+
+bool RealtimeThread::background() {
+    static const bool on = [] {
+        const char* v = std::getenv("DAW_BRIDGE_RT");
+        return v && std::strcmp(v, "background") == 0;
     }();
     return on;
 }
@@ -60,7 +68,7 @@ RealtimeThread::RealtimeThread(double rate) : rate_(rate > 0 ? rate : 48000) {
     flushDenormals();
 #if defined(__APPLE__)
     if (!enabled()) {
-        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        pthread_set_qos_class_self_np(background() ? QOS_CLASS_USER_INITIATED : QOS_CLASS_USER_INTERACTIVE, 0);
         return;
     }
     setPeriod(1024);
@@ -75,7 +83,7 @@ RealtimeThread::RealtimeThread(double rate) : rate_(rate > 0 ? rate : 48000) {
     }
 #elif defined(_WIN32)
     if (!enabled()) {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        SetThreadPriority(GetCurrentThread(), background() ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_HIGHEST);
         return;
     }
     static std::once_flag process;

@@ -90,7 +90,7 @@ await step("Open Togeda Bridge asks for the pairing code", async () => {
 await step("pair, and the Bridge lists its 2 test plug-ins", async () => {
   await page.fill("#fx-code", CODE, { timeout: 5000 });
   await page.click("[data-fx=pair]", { timeout: 5000 });
-  await wait(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 2);
+  await wait(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 3);
 });
 await step("Bridge menu > Run Plug-in Stress Test", async () => {
   await page.click("[data-fx=bridge]", { timeout: 5000 });

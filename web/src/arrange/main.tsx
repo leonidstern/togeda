@@ -41,8 +41,8 @@ import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid } from "./midiOps";
 import { revertAgentEdits } from "./ui/agentRevert";
-import { withTake } from "./model";
-import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { playedIn, withTake, TRACK_ROLES, type TrackRole } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, fxNames, fxTarget, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
@@ -76,6 +76,7 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
@@ -1449,7 +1450,7 @@ function sceneNow(): Scene {
   /** A MIDI clip's notes as they sit on the timeline (its loop repeated), for drawing. */
   const midiDraw = (c: Clip, span: Span) => {
     const fpt = model.midiFramesPerTick(), o = span.o / fpt;
-    return notesIn(c, o, o + span.n / fpt).filter((n) => !n.off).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
+    return playedIn(c, o, o + span.n / fpt).filter((n) => !n.off).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
   };
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
@@ -1533,7 +1534,7 @@ function sceneNow(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
-      pending: missing(c.blob), loading: ld, quick, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: ld, quick, alias: !!c.alias, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && (!!c.blob || !!c.notes),
       notes: c.notes ? midiDraw(st.notesOver?.map.has(c.id) ? { ...c, notes: st.notesOver.map.get(c.id)! } : withTake(c, st.tryTake), span) : undefined,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
@@ -4783,6 +4784,27 @@ async function spot() {
 // ---------- Ardour's edit details (Leo 2026-10-29, "do recs"): lock, normalize, grid, gaps, trims to the neighbors ----------
 
 /** Lock or Unlock Clips (Pro Tools' Time Lock): shared, shown as "Locked ·" on the name bar. */
+const midiSel = () => selectedClips().filter((c) => !!c.notes);
+function linkAliases() {
+  const sel = midiSel();
+  if (sel.length < 2 || !canEdit()) return;
+  model.linkAliases(sel.map((c) => c.id));
+  toast(`Linked ${plural(sel.length, "MIDI clip")}: an edit to one is an edit to all.`);
+}
+function duplicateAlias() {
+  const sel = midiSel();
+  if (!sel.length || !canEdit()) return;
+  const made = model.duplicate(sel.map((c) => c.id));
+  // duplicate() keeps the order it was given: each copy links to its clip.
+  sel.forEach((c, i) => { if (made[i]) model.linkAliases([c.id, made[i]]); });
+  select(made);
+}
+function unlinkAlias() {
+  const sel = midiSel().filter((c) => c.alias);
+  if (!sel.length || !canEdit()) return;
+  model.unlinkAliases(sel.map((c) => c.id));
+  toast(`Unlinked ${plural(sel.length, "clip")}: each keeps its notes.`);
+}
 function lockClips() {
   const sel = clipsHere(false);
   if (!sel.length) { toast("Select clips first: a locked clip can't be moved, nudged or trimmed."); return; }
@@ -5654,6 +5676,10 @@ commands.push(
   // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
   { id: "clip-mute", label: "Mute or Unmute Clips", step: "Clip Mute", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
   { id: "clip-lock", label: "Lock or Unlock Clips", step: "Clip Lock", group: "Edit", keys: [], run: lockClips, enabled: hasSel },
+  // Clip Aliases (pick 69, Bitwig 6's): linked MIDI clips, an edit to one is an edit to all.
+  { id: "link-aliases", label: "Link as Aliases", group: "Edit", keys: [], run: () => linkAliases(), enabled: () => midiSel().length > 1 },
+  { id: "duplicate-alias", label: "Duplicate as Alias", group: "Edit", keys: [], run: () => duplicateAlias(), enabled: () => midiSel().length > 0 },
+  { id: "unlink-alias", label: "Unlink Alias", group: "Edit", keys: [], run: () => unlinkAlias(), enabled: () => midiSel().some((c) => !!c.alias) },
   { id: "normalize", label: "Normalize…", group: "Edit", keys: [], run: () => void normalize(), enabled: hasSel },
   { id: "quantize-starts", label: "Quantize Clip Starts to Grid", step: "Quantize Clip Starts", group: "Edit", keys: [], run: quantizeStarts, enabled: hasSel },
   { id: "trim-next", label: "Trim End to Next Clip", step: "Trim to Next Clip", group: "Edit", keys: [], run: () => trimToNeighbor("next"), enabled: hasSel },
@@ -5748,6 +5774,9 @@ commands.push(
     checked: () => trackIs((t) => t.timebase === "bars"), enabled: () => trackIs(timebased) },
   { id: "timebase-time", label: "Time: Stays at Its Time", step: "Timebase", group: "Tracks", keys: [], run: () => model.setTimebase(selTracks(), "time"),
     checked: () => trackIs((t) => t.timebase === "time"), enabled: () => trackIs(timebased) },
+  // Track roles (Leo 2026-11-28, pick 60): what the part does, for agents, the harmony check and drum names.
+  ...([null, ...TRACK_ROLES] as (TrackRole | null)[]).map((r) => ({ id: `role-${r ?? "none"}`, label: r ? r[0].toUpperCase() + r.slice(1) : "None", step: "Role", group: "Tracks" as const, keys: [],
+    run: () => { for (const x of selTracks()) model.setTrackRole(x, r); }, checked: () => trackIs((t) => (t.role ?? null) === r), enabled: () => trackIs((t) => t.kind === "audio" && !t.vca && !t.group) })),
   { id: "timebase-all-bars", label: "Set All Tracks to Bars", group: "Tracks", keys: [], run: () => model.setTimebase(model.tracks().map((x) => x.id), "bars") },
   { id: "timebase-all-time", label: "Set All Tracks to Time", group: "Tracks", keys: [], run: () => model.setTimebase(model.tracks().map((x) => x.id), "time") },
   { id: "solo-safe", label: "Solo Safe", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) toggleSoloSafe(st.selectedTrack); },
@@ -6342,6 +6371,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       cmd("rename-clip", { run: () => { if (one) renameClip(one); }, disabled: !one }),
       clipColorMenu(c),
       cmd("clip-mute"), cmd("clip-lock"),
+      ...(c?.notes ? ["-" as const, cmd("duplicate-alias"), cmd("link-aliases"), cmd("unlink-alias")] : []),
       "-",
       { id: "comment-clip", label: "Add Comment to Clip", disabled: !commenting, run: () => collab?.openNewComment() },
     ];
@@ -6605,6 +6635,7 @@ function trackMenu(id: string): MenuEntry[] {
     ...ioMenu(id),
     // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
     { id: "timebase", label: "Timebase", items: [cmd("timebase-bars"), cmd("timebase-time"), "-", cmd("timebase-all-bars"), cmd("timebase-all-time")] },
+    ...(t.kind === "audio" && !t.vca && !t.group ? [{ id: "role", label: "Role", items: ["none", ...TRACK_ROLES].map((r) => cmd(`role-${r}`)) }] : []),
     showFx,
     // Takes are the arrangement's: not on a Session View column head.
     ...(t.lanes.length && st.view !== "session" ? [cmd("fold")] : []),
@@ -7850,6 +7881,7 @@ const menuBar = (() => {
         sub("clip:color", "Clip Color", entries("clip:color", (clipColorMenu(c0) as { items: MenuEntry[] }).items
           .map((e) => (e === "-" || "items" in e ? e : { ...e, disabled: !c0 })))), "-",
         cmdItem("clip-mute"), cmdItem("clip-lock"), "-",
+        cmdItem("duplicate-alias"), cmdItem("link-aliases"), cmdItem("unlink-alias"), "-",
         sub("clip:gain", "Clip Gain", [cmdItem("gain-up"), cmdItem("gain-down"),
           act("clip:reset-gain", "Reset Clip Gain", () => { if (ed()) undo.step("Reset Clip Gain", () => { for (const c of selectedClips()) if (c.gainDb) model.setClip(c.id, { gainDb: 0 }); }); },
             { enabled: ed() && selectedClips().some((c) => !!c.gainDb) })]),
@@ -7871,6 +7903,7 @@ const menuBar = (() => {
         cmdItem("rename-track"),
         sub("track:color", "Track Color", COLOR_NAMES.map((_, i) => cmdItem(`track-color-${i}`))),
         sub("track:timebase", "Timebase", [cmdItem("timebase-bars"), cmdItem("timebase-time"), "-", cmdItem("timebase-all-bars"), cmdItem("timebase-all-time")]),
+        sub("track:role", "Role", ["none", ...TRACK_ROLES].map((r) => cmdItem(`role-${r}`))),
         "-",
         cmdItem("solo"), cmdItem("mute"), cmdItem("solo-safe"), cmdItem("make-inactive"), cmdItem("protect-track"), "-",
         cmdItem("fold"), cmdItem("copy-to-main"), cmdItem("track-clips"), "-",
@@ -8304,6 +8337,7 @@ agentHook.bringIn = async (songB64, sounds) => {
   return r;
 };
 
+startAgentAsk(bridge, () => ui.bump(), toast);
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };

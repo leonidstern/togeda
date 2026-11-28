@@ -427,6 +427,22 @@ function MidiProps({ c }: { c: Clip }) {
             {c.nl ? "Locked for Agents" : "Lock for Agents"}
           </ToggleButton>
         </span>
+        {/* Clip Aliases (pick 69): the clips that play these same notes. */}
+        {c.alias && <span className="flex items-center gap-1.5" data-alias={c.alias}>
+          <span className="min-w-0 flex-1 text-text2 text-xs leading-[1.35]">{(() => { const n = model.aliasesOf(c.id).length; return n ? `Alias: edits also change ${n === 1 ? "1 other clip" : `${n} other clips`}` : "Alias: no other clips linked"; })()}</span>
+          <Button className={setBtn} data-alias-unlink isDisabled={!edit} onPress={() => undo.step("Unlink Alias", () => { model.unlinkAliases([c.id]); model.doc.commit(); })}>Unlink</Button>
+        </span>}
+        {/* Alternatives (pick 58): other versions of some bars kept on the clip; Use swaps one in. */}
+        {!!c.alts?.length && <div className="flex flex-col gap-1" role="group" aria-label="Alternatives">
+          <span className={rowLabel}>Alternatives</span>
+          {c.alts.slice().reverse().map((a) => {
+            const map = model.tempoMap(), b0 = Math.round(map.barAt(model.midiTickOnTimeline(c, a.s))) + 1, b1 = Math.round(map.barAt(model.midiTickOnTimeline(c, a.e)));
+            return <span key={a.id} className="flex items-center gap-1.5 min-w-0">
+              <span className="min-w-0 flex-1 text-text2 text-xs leading-[1.35]">{a.label}{a.by ? ` · ${a.by}` : ""} · {b1 > b0 ? `bars ${b0}–${b1}` : `bar ${b0}`}</span>
+              <Button className={setBtn} data-alt-use={a.label} isDisabled={!edit} onPress={() => undo.step(`Use ${a.label}`, () => { model.useAlt(c.id, a.id); model.doc.commit(); })}>Use</Button>
+            </span>;
+          })}
+        </div>}
         <span id="midi-count" className="text-text2 text-xs leading-[1.35]">{notes.length === 0 ? "No notes yet: double-click the grid to add one." : `${notes.length} note${notes.length === 1 ? "" : "s"}${notes.some((n) => n.lk) ? `, ${notes.filter((n) => n.lk).length} locked for agents` : ""}`} · plays a test tone</span>
       </div>}
     </div>

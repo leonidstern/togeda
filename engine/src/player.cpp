@@ -20,6 +20,30 @@ float shape(FadeShape s, float curve, float x) {
 
 }  // namespace
 
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max) {
+    if (s.notes.empty() || max <= 0) return 0;
+    const int64_t end = pos + frames;
+    auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& n, int track) { return n.track < track; });
+    if (s.noteEndMax.size() == s.notes.size()) {  // past the notes that all ended before this block (renderNotes)
+        const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& n) { return track < n.track; });
+        const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+        it = s.notes.begin() + (std::upper_bound(e0, e1, pos - 1) - s.noteEndMax.begin());
+    }
+    int n = 0;
+    for (; it != s.notes.end() && it->track == t && it->start < end && n < max; ++it) {
+        if (!it->out) continue;
+        const int64_t off = it->start + it->length;
+        if (off >= pos && off < end && n < max) out[n++] = {int32_t(off - pos), uint8_t(0x80), it->pitch, uint8_t(0), 0};
+        if (it->start >= pos && n < max) out[n++] = {int32_t(it->start - pos), uint8_t(0x90), it->pitch, std::max<uint8_t>(1, it->velocity), 0};
+    }
+    // In time order; at one frame offs before ons, so a repeated note sounds again.
+    std::stable_sort(out, out + n, [](const NoteEvent& a, const NoteEvent& b) {
+        return a.frame != b.frame ? a.frame < b.frame : (a.status & 0xF0) < (b.status & 0xF0);
+    });
+    return n;
+}
+
+
 float GainEnv::dbAt(int64_t f) const {
     if (at.empty()) return 0.0f;
     const auto it = std::upper_bound(at.begin(), at.end(), f);
@@ -75,6 +99,11 @@ void Snapshot::prepare() {
     std::sort(notes.begin(), notes.end(), [](const NotePlay& a, const NotePlay& b) {
         return a.track != b.track ? a.track < b.track : a.start < b.start;
     });
+    noteEndMax.resize(notes.size());
+    for (std::size_t k = 0; k < notes.size(); ++k) {
+        const int64_t end = notes[k].start + notes[k].length;
+        noteEndMax[k] = k > 0 && notes[k - 1].track == notes[k].track ? std::max(noteEndMax[k - 1], end) : end;
+    }
     prepareRouting(*this);
 }
 
@@ -164,8 +193,16 @@ void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
     const int64_t blockEnd = pos + frames;
     auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t,
                                [](const NotePlay& n, int track) { return n.track < track; });
+    // Past the notes that all ended before this block (their latest end only grows along the track): a walk from
+    // the track's first note each block made 32,000 notes bounce in 4.25 s, 0.63 s with this (speed rec 5, 2026-11-28).
+    if (s.noteEndMax.size() == s.notes.size()) {
+        const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& n) { return track < n.track; });
+        const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+        it = s.notes.begin() + (std::upper_bound(e0, e1, pos) - s.noteEndMax.begin());
+    }
     for (; it != s.notes.end() && it->track == t && it->start < blockEnd; ++it) {
         const NotePlay& n = *it;
+        if (n.out) continue;  // the track's instrument plays it (noteEvents)
         const int64_t lo = std::max(pos, n.start), hi = std::min(blockEnd, n.start + n.length);
         if (lo >= hi) continue;
         const int64_t in = std::min(kIn, n.length / 2), out = std::min(kOut, n.length / 2);

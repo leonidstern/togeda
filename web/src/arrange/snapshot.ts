@@ -55,8 +55,9 @@ export class SnapshotWriter {
   }
 
   /** A MIDI note as the engine's test tone: frames, cycles per frame, linear gain. */
-  note(track: number, start: number, length: number, inc: number, gain: number) {
-    this.op(Op.Note, 32).i32(track).f64(start).f64(length).f64(inc).f32(gain).done();
+  /** pitch, velocity: the MIDI note; out: the track's instrument plays it (note on/off to its chain), not the test tone. */
+  note(track: number, start: number, length: number, inc: number, gain: number, pitch = 0, velocity = 0, out = false) {
+    this.op(Op.Note, 35).i32(track).f64(start).f64(length).f64(inc).f32(gain).u8(pitch).u8(velocity).u8(out ? 1 : 0).done();
   }
 
   // A record: its op, then (once its fields are written) their length. n: room for the fields.
