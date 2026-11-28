@@ -9,7 +9,7 @@ brings the edits in by itself within about a second.
 ```sh
 npm i -g @leonidstern/togeda
 togeda new ~/Music/Togeda/Night\ Drive
-togeda arrange ~/Music/Togeda/Night\ Drive techno --key Am --bars 64
+togeda score ~/Music/Togeda/Night\ Drive --file score.json   # the parts you wrote
 togeda bounce ~/Music/Togeda/Night\ Drive
 ```
 
@@ -32,9 +32,10 @@ command.
 
 ## What it does
 
-- **Arrange and write:** tracks, clips, MIDI notes, patterns (Togeda's own
-  rules for electronic styles, rhythm algorithms, real drummers' takes from
-  Groove MIDI, fetched on request), whole arrangements, variations.
+- **Write:** tracks, clips, MIDI notes, whole scores from a score file you
+  write (parts, patterns, notes on a film's cues, voicings, swing), a plan to
+  check them against, real drummers' takes from Groove MIDI (fetched on
+  request), variations, Session View scenes.
 - **Mix:** faders, pans, sends, your own AU, VST3 and CLAP plug-ins (headless),
   automation of any plug-in parameter, gain staging, EQ match.
 - **Listen:** `analyze` (loudness, peaks, dynamics, bands, width per section),

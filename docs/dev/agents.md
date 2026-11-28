@@ -463,87 +463,95 @@ project's Notes and Credits.txt. Other installed plug-ins mapped on this Mac
 VST3 "ProgramChan" placeholders are dropped); readers for Omnisphere's
 library, Arturia's preset database (SQLite) and FabFilter's .ffp files.
 
-**Patterns** (Leo 2026-11-28, "groove midi plus rules", "yes"):
-`web/scripts/headless/patterns.ts`. Rules: drums by genre on 16-step grids
-in General MIDI (fill: toms into the next bar; build: a snare roll that
-doubles each bar; drop: a crash; break: no kick), basslines and chords from
-a 4-bar progression in the key (minor i VI III VII, major I V vi IV).
-Groove MIDI (Magenta, CC BY 4.0) is fetched to ~/.togeda/patterns only on
-`patterns fetch` (3 MB zip, the system's unzip/tar) and indexed from its
-info.csv (4/4 takes: 1,138); its Roland TD-11 notes are mapped to General
-MIDI. `--feel` takes a take's median per-16th timing and relative velocity
-and lays them on any pattern. Credits go to the project's Notes and
-Credits.txt once per take.
-Expanded Groove MIDI (Leo 2026-11-28, "use expanded as side connector",
-"no audio just midi"): `patterns fetch --expanded` takes its MIDI set
-(107 MB); of each take's 43 kit files only the distinct ones are kept
-(4,473 of 45,537, about 55 MB), tagged with the kits that use them (808
-Simple, 909 Simple, Acoustic Kit…), credited as E-GMD (CC BY 4.0).
-Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"):
-`markRepeats` fingerprints every bar of every take (kick, snare, hats on the
-16th grid, ghost notes under velocity 40 left out), finds each take's main
-1- or 2-bar loop (non-overlapping repeats) and groups takes sharing one
-(only loops with a kick or snare count). Nothing is deleted: the index gets
-`loop` and `group`; `patterns` shows one take per group (`--all` every
-one); `pattern … --loop` places the main loop, repeated. Runs after every
-fetch, or `patterns repeats`.
-Rhythm algorithms (Leo 2026-11-28, "which algos like euclidean", "do recs
-and all other"): `pattern … algo` with a spec per drum (patterns.ts
-algoRows: Euclidean with the first hit on step 0, additive groups of 2/3/4,
-every n, deep rhythms, complements, elementary cellular automata, a seeded
-shift-register "Turing machine", per-style probability grids and beat-cell
-Markov chains learned from the fetched loops). Measured on the 493 distinct
-loops (exact matches, every bar): Euclidean kick 197 / snare 270 / hats
-322 (whole loop 61), additive 70 / 28 / 161, every n 86 / 191 / 125,
-complements 4 / 6 / 5, deep 88 / 26 / 66, cellular automata 237 / 291 /
-376 (whole 103, mostly the simple rows the others make too); every drum of
-a loop made by some rule: 145 (112 without cellular automata), so 348 loops
-are the drummers' own; necklaces 474; style probability grids 35; beat-cell
-Markov moves seen in other loops 436.
-`algo --style <style>` (Leo 2026-11-28, "yes"): styleRules counts, per
-drum, which rule specs make the style's loop bars (Euclidean, every n,
-additive) and how many bars no rule makes; styleSpecs draws a spec by
-those shares (common ones only), else that style's Markov chain as often as
-its bars aren't rule-made (funk and hip-hop kicks: nearly always). Togeda's
-own electronic styles are their rule rows. The choice goes into Credits.
+**The agent composes** (Leo 2026-11-28, "yes" to "the agent is the composer,
+the generators are helpers", then "generators version suck probably lets
+deprecate them", "remove recs"): Togeda's own generators are gone: the
+genre rules (drums with fill/build/drop/break, basslines, pads, stabs, arps,
+gate), the pitched generators (bass on the kick, Euclidean arps, motif
+melodies), the rhythm algorithms (`algo`, styles), `arrange <genre>` and
+`arrange --like`. On the labit demo score a generated take lost twice to a
+hand-written one: an agent writes the parts, and Togeda keeps sounds, mix,
+render, check, listen, takes and scenes. What's left of the generative side
+is material people played and helpers.
 
-**The generative side as one package** (Leo 2026-11-28, "add algos and
-midi patterns too, we need to add it all as generative side thing so easy
-to fill or clean"): `web/generative/` (README there): a registry of sources
-(rules, algos, groove-midi, e-gmd), each with its licence and credit;
-`togeda patterns sources | fill <source> | clean <source> | repeats`
-(`fetch` still works). Out of the page's build (Node parts: files and
-downloads); its own paths are in optimize.yml's filters.
-The lean source (Leo 2026-11-28, "keep lean source as we done here"):
-`patterns fill lean` distills whatever drummers' sets are here into
-lean.json: the distinct loops no rule makes on every drum (Euclidean, every
-n, additive, deep, complement; 381 of 493) and the distinct fills (1,262),
-each with its notes inside (timing and velocity of the first take playing
-it) and its own credit, 1.2 MB. It works with groove-midi and e-gmd
-cleaned.
+**Score files**: `togeda score <p> --file score.json` renders what an
+agent writes as a composer into MIDI clips, one per part's track (what was
+there goes; `--keep` leaves it). The file (scripts/headless/scoreFile.ts,
+example docs/dev/examples/labit-score.json, take 4 of the labit demo score
+note for note): `swing` (and per part), `cues` by name (seconds `4.25s`,
+`bar.beat`, beats; a list), `chords` (one a bar, or `"1=Fmaj9 3=Bbmaj9"`;
+7ths, 9ths, 11ths, 13ths, sus, add, altered, slash), `voicings` (sets of
+chord name to notes; else voiced in close position, led to the nearest
+inversion), `sections` (name, bars, energy: they become the plan and
+markers), and `parts`: each with `track` (and `role`), `bars` and a bar
+`pattern` (`at` beats in the bar, `pitch`: a note, `root`, `fifth`,
+`third`, `seventh`, `ninth` in the bass's register E1-D#2, `chord`,
+`chord+12`; `length`, `velocity`; lists take turns), `at` (other patterns
+for some bars, `"12,18"`; null for none), `notes` (at beats, seconds,
+bar.beat or a cue's name; `chord` voices it there), `rest` (`"8.3-9.1"`, a
+breath), `velocity` (a percent), `voicing` (the set to use), and the
+helpers: `vary` (ghosts, busier, accents… bar by bar, so no two bars are
+the same), `feel` (a drummer's or a saved part's timing and accents),
+`generate` (a drummer's take or fill, a lean loop or a saved part at a
+place; drums go onto the kit's own tracks).
 
-**Arrange, vary, pitched, reference drums** (Leo 2026-11-28, "do recs"):
-web/generative/arrange.ts (a genre's form: sections with energy low, build,
-high, break, filled part by part), vary.ts (busier, sparser, ghosts,
-accents, rotate, swing, one bar), pitched.ts (bass on the kick or in its
-gaps, Euclidean arps on chord tones, motif melodies: again, a step up,
-inverted, an answer home, beats on chord tones) and nearestLoop in index.ts
-(togeda music --drums-to: the reference's main groove against every loop,
-kick and snare steps counting double, placed when 12 or fewer differ, else
-its own rows as an algo pattern). Commands: `arrange`, `vary`, `pattern
-bass-on-kick|bass-in-gaps|arp-euclid|melody`, `music … --drums-to`.
+**The score plan and check**: `togeda score <p> --chords "1=Fmaj9 3=Bbmaj9"
+--energy "1=2 3=4 7-8=build 9=8 12=9 22=2" --cues 4.25s=land,16.25s=wide`
+(or `--cues picture` for the picture's cuts; `--cue-track` puts them on a
+muted Cues track) keeps the plan in meta `scorePlan` (generative/score.ts,
+scripts/headless/score.ts); a score file's chords, sections and cues fill
+it too. `togeda check` tests the project against it: each bar's pitched
+notes on the plan's chord tones (three in four), a hit (at least its
+track's middle velocity) within 30 ms of each cue, each section's energy
+(MIDI: velocity, part weight, length; a riser counts as a build) and, with
+`--mix <wav>`, the sound's (loudness, hits a second, brightness): a change
+of a level or more moves the same way, a build climbs, the section planned
+highest is the fullest. It also reports each section's notes a bar per part
+(kick, snare, hat, shaker, bass, chords, pad, lead), the swing, the register
+(and how much sits in one octave), bars a track plays exactly the same
+(`--repeats 8`), what happens at each bar the plan marks (parts in or out,
+a crash, the energy's step) and where the biggest change lands. `--against
+<project>` sets each next to a reference project's (a part playing under 0.6
+of the reference's density, swing 5 points off, a register more crowded).
 
-**Free time** (Leo 2026-11-28, "make it time independent idk feels to
-restricted"): patterns follow the project's signature and tempo
-(common.ts Time: beats a bar, steps a bar; `--steps`). Algorithms make
-their rows at any number of steps (Euclidean, additive, every n, deep and
-the rest; learned grids and Markov resampled); everything written in 4/4
-16ths is fitted (fitTime: a shorter bar keeps its first beats, a longer
-one plays its start again, another grid moves notes to the nearest step,
-16ths keep human timing). `arrange` never changes the tempo without
-`--bpm`, takes `--sig`, `--bars` (form scaled, parts in 2-bar steps) and
-`--form "name bars [low|build|high|break]"`; `--style a+b` mixes styles
-per drum.
+**Material and helpers**: Groove MIDI (Magenta, CC BY 4.0) is fetched to
+~/.togeda/patterns only on `patterns fill groove-midi` (3 MB zip, the
+system's unzip/tar) and indexed from its info.csv (4/4 takes: 1,138); its
+Roland TD-11 notes are mapped to General MIDI. Expanded Groove MIDI
+(`patterns fill e-gmd`, MIDI only, 107 MB; of each take's 43 kit files only
+the distinct ones, 4,473, about 55 MB, tagged with their kits). Repeats:
+`markRepeats` fingerprints every bar of every take and finds each take's
+main loop and the takes sharing it; `patterns` shows one take per group
+(`--all` every one); `pattern … --loop` places the main loop. The lean
+source (`patterns fill lean`) keeps every distinct loop and fill with its
+notes inside, and works with the full sets cleaned. Saved parts: `togeda
+groove <p> save <name> --tracks Kick,Snare --bars 12-15` keeps a part
+written by hand in ~/.togeda/patterns/saved (pitched parts with each bar's
+chord root, so they move with other chords). `togeda pattern` places any of
+these (onto the project's own one-sound drum tracks when it has them, toms
+with no track on the Snare and said; a saved pitched part follows the
+plan's chords or `--chords`), `--feel` lays a drummer's or a saved part's
+timing and accents on it. `vary` (busier, sparser, ghosts, accents,
+rotate, swing, one bar) changes any clip; `--ghosts` works on a one-sound
+Snare, `--accents shift` moves the accent to the next place that plays.
+`music … --drums-to` places the reference's groove as the nearest drummer
+loop (kick and snare steps counting double, 12 or fewer differing), else
+its own rows as a score file's drum parts. All of it lives in
+`web/generative/` (a source registry: `togeda patterns sources | fill
+<source> | clean <source> | repeats`), out of the page's build, and follows
+the project's signature (common.ts Time, fitTime; `--steps`).
+
+**Scenes** (Leo 2026-11-28, "ok do it", "this way agents can upload more
+scenes to pick variants"): `togeda scene <p> list | from-sections | add
+<name> | rename <scene> <name> | delete <scene>`, `scene <p> <scene> --track
+<t> --clip <#clip> [--loop off]` (a copy of an arrangement or Session clip in
+a slot, `--clear` empties it) and `scene <p> <scene> --to-arrangement --at
+<bar>` (the scene's clips onto their tracks from that bar, each as long as
+its slot's loop): agents write variant scenes, the person launches them to
+pick, the pick is committed. Through `arrange/session.ts` (Session), the
+same data as Session View and the launcher beside the timeline (#355): MIDI
+clips in MIDI tracks' slots, audio in audio tracks'; `--to-arrangement` is
+Session.toArrangement (one loop long, what lay under goes, as Paste does).
 
 **Find similar** (Leo 2026-11-28, "what algos there to find similar
 music", "do recs"): `togeda-render features <file>` (13 MFCCs' mean and
@@ -605,9 +613,10 @@ against its own mean and averaged, cuts at peaks over the mean plus half the spr
 moved a bar onto the 4-bar phrase grid when that bar is nearly as strong, 4 bars
 apart; and `music` numbers bars from the song's start (2 or 3 beats before the first
 bar line it found are a bar of their own). `web/scripts/section-bench.mjs`
-(local-tests): ear-bench's song and Togeda's own house, techno, trance, garage, dnb
-and dubstep arrangements, bounced, their markers the truth: cuts within a bar
-recall 0.47 → 0.80, precision 0.90 → 0.78, exact 0.23 → 0.70. `compare --deep` adds
+(local-tests): ear-bench's song and six electronic forms (house, techno, trance,
+garage, dnb, dubstep) written as score files, bounced, their sections the truth: cuts
+within a bar recall 0.47 → 0.80, precision 0.90 → 0.78, exact 0.23 → 0.70 (on the
+score-file songs since the generators went: recall 0.85, precision 0.74, exact 0.82). `compare --deep` adds
 `ear` (listen, monotony and transitions next to the reference's) with fills
 and gaps to try. Speed (rec 5 of the second round): `music` is about 1.4 s a song since togeda-render
 went to all cores (#307, #326; it was 8 s), and `taste add` reads 6 files at once
@@ -644,25 +653,6 @@ gives each one's median and 10-90%. `taste check` and `compare --taste` say
 where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
 (cached in ~/.togeda/taste/music-1 by path, size, time).
-
-A draft like a profile (Leo 2026-11-28, "ok", "why not drums/melody?"; named
-`--like`): `arrange <p> --like <profile> [--bars n] [--bpm n] [--key …] [--seed n]`
-(web/generative/like.ts) writes a whole draft whose numbers fall inside the
-profile's ranges, from statistics only, never a song's notes or loop. Profiles keep
-each song's shape (taste.ts `shapeOf`: section lengths and levels, each drum step's
-chance, swing, feel, the chord loop as numerals, the top line's range, steps,
-density and repetition). The draft takes the median form (sections, intro, the bar
-of full energy, contrast, builds, fills, gaps, impacts, a break as long as the
-songs' break share), a new numeral loop from the songs' chord moves (never one of
-their loops, rotations included), drums from the step chances, a bass and a chord
-ostinato as busy as the songs' hits a second per band (in every section, so the low
-end never drops out; a break is quieter, not emptier) and a legato top line with
-their range, steps and notes a bar. The fresh draft against Viatrium (17 songs):
-8 measures outside before the density fix, 4 after (2 of them test tones: the top
-band and width). headless-e2e checks a fresh draft against a profile of three
-arranged songs: at most half outside, and density, breaks, low end and top line
-near the profile. `taste check` on a project prints its instruments when a MIDI
-track has one (a dry bounce would mute them).
 
 Links (Leo 2026-11-28: "need on request", "muted players, 5 at once", "listen full
 tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts):

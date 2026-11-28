@@ -1,0 +1,59 @@
+{
+  "swing": 62,
+  "cues": {
+    "words": ["1.75s", "2.25s", "2.75s", "3.25s", "3.75s"], "land": "4.25s",
+    "pins": ["5.25s", "6.75s", "10.25s", "11.75s", "13.25s", "15.25s"], "ask": "8.25s", "pick": "9.25s",
+    "fixes": ["18.25s", "18.75s", "19.25s", "19.75s", "20.25s", "20.75s"], "done": "21.25s",
+    "cards": ["22.25s", "23.75s", "25.25s", "27.75s", "30.25s", "32.75s", "35.25s", "36.75s", "38.25s", "40.25s"],
+    "wink": "43.75s"
+  },
+  "chords": ["Fmaj9", "Fmaj9", "Bbmaj9", "Am7", "Gm9", "C9sus", "Fmaj9", "A7b13", "Dm9", "Bbmaj9", "C9sus",
+             "Fmaj9", "Am7", "Bbmaj9", "C9sus", "Dm9", "Am7", "Bbmaj9", "Gm9", "C9sus", "C9sus", "Fmaj9"],
+  "voicings": {
+    "keys": { "Fmaj9": ["E3", "G3", "A3", "C4"], "Bbmaj9": ["D3", "F3", "A3", "C4"], "Am7": ["E3", "G3", "C4"], "Gm9": ["F3", "A3", "A#3", "D4"],
+              "C9sus": ["F3", "G3", "A#3", "D4"], "A7b13": ["G3", "C#4", "F4"], "Dm9": ["F3", "A3", "C4", "E4"] },
+    "pad": { "Fmaj9": ["F2", "C3", "E3"], "Bbmaj9": ["A#1", "F2", "D3"], "Am7": ["A1", "E2", "C3"], "Gm9": ["G1", "D2", "A#2"],
+             "C9sus": ["C2", "G2", "D3"], "A7b13": ["A1", "G2", "C#3"], "Dm9": ["D2", "A2", "E3"] }
+  },
+  "sections": [
+    { "name": "Title", "bars": "1-2", "energy": 2 }, { "name": "Your comments", "bars": "3-6", "energy": 4 },
+    { "name": "Riser", "bars": "7-8", "energy": "build" }, { "name": "Agent takes them", "bars": "9-11", "energy": 8 },
+    { "name": "Features", "bars": "12-21", "energy": 9 }, { "name": "Title again", "bars": "22", "energy": 2 }
+  ],
+  "parts": {
+    "Pad": { "voicing": "pad", "bars": "1-22", "pattern": { "at": [0], "pitch": "chord", "length": 3.98, "velocity": 50 },
+             "at": { "1-2,22": { "at": [0], "pitch": "chord", "length": 3.98, "velocity": 64 } } },
+    "Kick": { "rest": ["8.3-9.1"], "at": { "3-8": { "at": [0, 0.75, 2.5], "length": 0.5, "velocity": 88 },
+                                        "9-21": { "at": [0, 0.75, 2.5], "length": 0.5, "velocity": [110, 92, 92] } } },
+    "Clap": { "track": "Snare", "rest": ["8.3-9.1"], "at": { "3-8": { "at": [1, 3], "length": 0.5, "velocity": 78 },
+              "9-21": { "at": [1, 3, 3.75], "length": [0.5, 0.5, 0.2], "velocity": [100, 100, 38] } } },
+    "Hat": { "at": { "3-8": { "at": [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], "length": 0.2, "velocity": [52, 70] },
+                     "9-21": { "at": [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75], "length": 0.2, "velocity": [84, 44, 66, 48] } } },
+    "OpenHat": { "at": { "10,12,14,16,18,20": { "at": [3.5], "length": 0.5, "velocity": 76 } } },
+    "Shaker": { "at": { "12-19": { "at": [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75], "length": 0.2, "velocity": [46, 64, 52, 70] } } },
+    "Bass": { "rest": ["8.3-9.1"], "bars": "3-21",
+              "pattern": { "at": [0, 0.75, 2.5, 3.5], "pitch": ["root", "root", "root", "fifth"], "length": [0.7, 0.45, 0.45, 0.35], "velocity": [100, 88, 88, 80] } },
+    "Keys": { "track": "Rhodes", "voicing": "keys",
+              "at": { "3-8": { "at": [0, 1.5, 2.75, 3.5], "pitch": "chord", "length": [0.45, 0.3, 0.2, 0.4], "velocity": [50, 42, 36, 44] },
+                      "9-21": { "at": [0, 1.5, 2.75, 3.5], "pitch": "chord", "length": [0.45, 0.3, 0.2, 0.4], "velocity": [58, 50, 44, 52] } },
+              "notes": [
+                { "at": "ask", "pitch": "chord", "length": 0.5, "velocity": 82 }, { "at": "pick", "pitch": "chord", "length": 0.5, "velocity": 90 },
+                { "at": "fixes", "pitch": "chord", "length": 0.3, "velocity": 80 }, { "at": "done", "pitch": "chord", "length": 0.8, "velocity": 92 },
+                { "at": "cards", "pitch": "chord", "length": 0.5, "velocity": 88 }, { "at": "22.1", "pitch": "chord", "length": 4, "velocity": 70 } ] },
+    "Bell": { "track": "Lead",
+              "notes": [
+                { "at": "1.75s", "pitch": "C4", "length": 0.4, "velocity": 70 }, { "at": "2.25s", "pitch": "D4", "length": 0.4, "velocity": 70 },
+                { "at": "2.75s", "pitch": "F4", "length": 0.4, "velocity": 70 }, { "at": "3.25s", "pitch": "G4", "length": 0.4, "velocity": 70 },
+                { "at": "3.75s", "pitch": "A4", "length": 0.4, "velocity": 70 }, { "at": "land", "pitch": "C5", "length": 0.8, "velocity": 84 },
+                { "at": "5.25s", "pitch": "A4", "length": 0.4, "velocity": 66 }, { "at": "6.75s", "pitch": "C5", "length": 0.4, "velocity": 66 },
+                { "at": "10.25s", "pitch": "G4", "length": 0.4, "velocity": 66 }, { "at": "11.75s", "pitch": "A4", "length": 0.4, "velocity": 66 },
+                { "at": "13.25s", "pitch": "F4", "length": 0.4, "velocity": 66 }, { "at": "15.25s", "pitch": "D5", "length": 0.4, "velocity": 66 },
+                { "at": "wink", "pitch": "F5", "length": 1.2, "velocity": 76 } ],
+              "at": {
+                "9,13,15,17,19,21": { "at": [0, 0.5, 0.75, 1.5, 2, 2.5, 3, 3.5], "pitch": ["C4", "F4", "G4", "A4", "C5", "A4", "G4", "F4"], "length": 0.3, "velocity": [74, 62, 62, 62, 74, 62, 74, 62] },
+                "10,14,16,20": { "at": [0, 0.5, 1, 1.75, 2.5, 3, 3.25, 3.5], "pitch": ["D4", "F4", "A4", "C5", "D5", "C5", "A4", "G4"], "length": 0.3, "velocity": [74, 62, 74, 62, 62, 74, 62, 62] },
+                "12,18": { "at": [0, 0.25, 0.5, 1, 1.5, 2, 2.75, 3.5], "pitch": ["F4", "G4", "A4", "C5", "D5", "F5", "D5", "C5"], "length": 0.3, "velocity": [74, 62, 62, 74, 62, 74, 62, 62] } } },
+    "Riser": { "notes": [{ "at": 24, "pitch": "C3", "length": 8, "velocity": 90 }] },
+    "Crash": { "notes": [{ "at": 32, "pitch": "C3", "length": 4, "velocity": 96 }, { "at": 44, "pitch": "C3", "length": 4, "velocity": 76 }] }
+  }
+}

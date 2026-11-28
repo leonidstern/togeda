@@ -855,10 +855,6 @@ follow, add one line here in the same PR.
   (listening notes, monotony, transitions), taste profiles in
   ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
-  `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
-  `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
-  a new chord loop, bass, top line) from the songs' statistics only, never
-  their notes or loops.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files are names, tags
@@ -869,11 +865,19 @@ follow, add one line here in the same PR.
   into Omnisphere's saved state (`fx … patch|fxrack|effect`, filters from
   `library filters`), locally only, never uploaded or shared outside the
   project.
-  Patterns (Leo 2026-11-28, "groove midi plus rules"): Togeda's own rules
-  for electronic drums, bass and chords, plus Groove MIDI (CC BY) fetched
-  to the computer on request and credited; no other MIDI pattern sources.
-  All of it is the generative side, web/generative/ (a source registry;
-  `togeda patterns fill|clean <source>`), outside the page's build.
+  The agent composes (Leo 2026-11-28, "yes", then "generators version suck probably lets deprecate
+  them", "remove recs"): Togeda has no generators (its rules, rhythm algorithms, `arrange` and
+  `arrange --like` were removed after generated takes lost to hand-written ones twice). An agent
+  writes a score file (`togeda score <p> --file`: parts, bar patterns, cue-timed notes, voicings,
+  swing) and keeps a plan (`togeda score`: chords, energy 0-10, cues; meta `scorePlan`) that
+  `togeda check` tests against, `--against` a reference project too. Material and helpers stay:
+  Groove MIDI drummers' takes (CC BY, fetched on request, credited; no other MIDI pattern
+  sources), parts saved by hand (`togeda groove save`), `vary`, `--feel`; in web/generative/ (a
+  source registry, `togeda patterns fill|clean <source>`), outside the page's build. Drums go onto
+  a project's own one-sound drum tracks, never toms it has no track for (they play on the Snare
+  and the command says so).
+  Scenes headless (Leo 2026-11-28, "ok do it"): `togeda scene` makes, fills and commits Session
+  View scenes through arrange/session.ts, so agents offer variant scenes to launch and pick.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
@@ -905,7 +909,8 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
+Capture/BPM-detect-when-stopped (dropped), Togeda's own pattern generators, rhythm algorithms, `arrange`
+and `arrange --like` (removed 2026-11-28: the agent writes the parts), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
 tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
