@@ -205,7 +205,7 @@ const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` 
 // In the package each platform has its tools in bin/<platform>: darwin (universal), linux-x64, linux-arm64.
 // In the package the native tools come in a package per platform (as esbuild's, Leo "go"): npm installs only the
 // one for this computer (optionalDependencies with os and cpu), @leonidstern/togeda-<platform>/bin.
-const PLATFORM = process.platform === "darwin" ? "darwin" : `${process.platform}-${process.arch}`;
+const PLATFORM = `${process.platform}-${process.arch}`; // darwin-arm64 (Apple Silicon only, Leo "no need intel"), linux-x64, linux-arm64
 const binDir = () => {
   try { return join(dirname(createRequire(import.meta.url).resolve(`@leonidstern/togeda-${PLATFORM}/package.json`)), "bin"); } catch {
     return join(ROOT, "bin", PLATFORM); // a package packed with its tools inside (local tries)

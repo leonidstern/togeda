@@ -6,9 +6,9 @@
 //
 //   node web/scripts/headless/pack.mjs <version> [--out <dir>] [--bin <platform>=<dir with its built tools>]…
 //
-// Platforms: darwin (universal: CMAKE_OSX_ARCHITECTURES="arm64;x86_64"), linux-x64, linux-arm64 (Leo
+// Platforms: darwin-arm64 (Apple Silicon only, Leo "no need intel"), linux-x64, linux-arm64 (Leo
 // 2026-11-28, "linux build for ci machines or claude cloud"): each goes to bin/<platform>/. Without --bin,
-// darwin=build-bridge/ (this Mac's build).
+// darwin-arm64=build-bridge/ (this Mac's build).
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -22,8 +22,8 @@ const version = args.find((a) => /^\d+\.\d+\.\d+(-[\w.]+)?$/.test(a));
 if (!version) throw new Error("usage: pack.mjs <version, e.g. 0.1.0> [--out dir] [--bin dir]");
 const out = resolve(flag("out", join(ROOT, "build", "togeda-cli")));
 const bins = args.flatMap((a, i) => (args[i - 1] === "--bin" ? [a] : [])).map((x) => { const [p, d] = x.split("="); return [p, resolve(d)]; });
-if (!bins.length) bins.push(["darwin", join(ROOT, "build-bridge")]);
-for (const [p] of bins) if (!["darwin", "linux-x64", "linux-arm64"].includes(p)) throw new Error(`--bin ${p}: darwin, linux-x64 or linux-arm64`);
+if (!bins.length) bins.push(["darwin-arm64", join(ROOT, "build-bridge")]);
+for (const [p] of bins) if (!["darwin-arm64", "linux-x64", "linux-arm64"].includes(p)) throw new Error(`--bin ${p}: darwin-arm64, linux-x64 or linux-arm64`);
 
 rmSync(out, { recursive: true, force: true });
 
@@ -49,7 +49,14 @@ writeFileSync(join(out, "togeda.mjs"), `#!/usr/bin/env node
 import { enableCompileCache } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 try { enableCompileCache?.(join(homedir(), ".togeda", "cache", "v8")); } catch { /* an older Node */ }
+// A running \`togeda serve\` of this same package takes the command (client.mjs): no start, projects already open.
+{
+  const { viaServe } = await import("./client.mjs");
+  const r = await viaServe(process.argv.slice(2), fileURLToPath(new URL("./togeda-main.mjs", import.meta.url)));
+  if (r) { (r.code ? process.stderr : process.stdout).write(r.out); process.exit(r.code); }
+}
 const { main } = await import("./togeda-main.mjs");
 try {
   await main(process.argv.slice(2));
@@ -65,13 +72,13 @@ chmodSync(join(out, "togeda.mjs"), 0o755);
 const LIC = readFileSync(join(HERE, "package", "LICENSE"), "utf8");
 const platformsOut = `${out}-platforms`;
 rmSync(platformsOut, { recursive: true, force: true });
-const CPU = { darwin: ["arm64", "x64"], "linux-x64": ["x64"], "linux-arm64": ["arm64"] };
+const CPU = { "darwin-arm64": ["arm64"], "linux-x64": ["x64"], "linux-arm64": ["arm64"] };
 for (const [platform, dir] of bins) {
   const pkg = join(platformsOut, platform);
   mkdirSync(join(pkg, "bin"), { recursive: true });
   for (const [name, need] of [["togeda-render", true], ["daw-bridge-headless", false], ["togeda-picture", false]]) {
     const from = join(dir, name);
-    if (!existsSync(from)) { if (need) throw new Error(`no ${from}: cmake --build <build dir> --target ${name}`); if (platform === "darwin" || name !== "togeda-picture") console.warn(`${platform}: left out ${name} (not built)`); continue; }
+    if (!existsSync(from)) { if (need) throw new Error(`no ${from}: cmake --build <build dir> --target ${name}`); if (platform.startsWith("darwin") || name !== "togeda-picture") console.warn(`${platform}: left out ${name} (not built)`); continue; }
     copyFileSync(from, join(pkg, "bin", name));
     chmodSync(join(pkg, "bin", name), 0o755);
   }
@@ -95,7 +102,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   name: "@leonidstern/togeda", version,
   description: "Togeda's headless command line: make, edit, mix and bounce Togeda projects from a terminal or an AI agent, no app or window",
   type: "module", bin: { togeda: "togeda.mjs" },
-  files: ["togeda.mjs", "togeda-main.mjs", "vendor/", "SKILL.md", "README.md", "LICENSE"],
+  files: ["togeda.mjs", "togeda-main.mjs", "client.mjs", "vendor/", "SKILL.md", "README.md", "LICENSE"],
   optionalDependencies: Object.fromEntries(bins.map(([p]) => [`@leonidstern/togeda-${p}`, version])),
   os: [...new Set(bins.map(([p]) => p.split("-")[0]))], engines: { node: ">=20" },
   keywords: ["togeda", "daw", "music", "audio", "agent", "cli", "headless", "mix", "midi"],
@@ -106,6 +113,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
 }, null, 2)}\n`);
 
 copyFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), join(out, "SKILL.md"));
+copyFileSync(join(HERE, "client.mjs"), join(out, "client.mjs"));
 copyFileSync(join(HERE, "package", "README.md"), join(out, "README.md"));
 copyFileSync(join(HERE, "package", "LICENSE"), join(out, "LICENSE"));
 // The public repo's issue forms (not in the npm package: `files` leaves .github out).

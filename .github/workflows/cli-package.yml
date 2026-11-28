@@ -1,6 +1,6 @@
 # The npm package `@leonidstern/togeda`, command `togeda` (Leo 2026-11-28, "github and npm for headless
 # togeda"; picks 2a, 4a, 5a, labit's licence, then "linux build for ci machines or claude cloud"): a tag
-# cli-vX.Y.Z builds the tools for the Mac (universal, signed, notarized) and Linux (x64 and arm64), packs the
+# cli-vX.Y.Z builds the tools for the Mac (Apple Silicon, signed, notarized) and Linux (x64 and arm64), packs the
 # main package and a tools package per platform (npm installs only this computer's; Leo "go"), tries them installed, hands it to the public repo leonidstern/togeda-cli (with a release
 # vX.Y.Z) and publishes it to npm with NPM_TOKEN. This repo stays private: the public one gets only the built
 # package (web/scripts/headless/pack.mjs). "Run workflow" with a version builds and tries it without
@@ -57,9 +57,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: The Mac tools (universal, macOS 12 and later)
+      - name: The Mac tools (Apple Silicon, macOS 12 and later)
         run: >-
-          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
           && cmake --build build --target togeda-render daw-bridge-headless togeda-picture
       - name: Sign with Developer ID and notarize
         env:
@@ -101,14 +101,14 @@ jobs:
       - name: Pack
         run: >-
           node web/scripts/headless/pack.mjs "$VERSION" --out "$RUNNER_TEMP/togeda-cli"
-          --bin darwin=build --bin linux-x64=linux-x64 --bin linux-arm64=linux-arm64
+          --bin darwin-arm64=build --bin linux-x64=linux-x64 --bin linux-arm64=linux-arm64
       - name: Try it installed on the Mac, outside the repo
         run: |
           mkdir -p "$RUNNER_TEMP/tgz"
           (cd "$RUNNER_TEMP/togeda-cli" && npm pack --silent --pack-destination "$RUNNER_TEMP/tgz")
           for p in "$RUNNER_TEMP"/togeda-cli-platforms/*; do (cd "$p" && npm pack --silent --pack-destination "$RUNNER_TEMP/tgz"); done
           ls -la "$RUNNER_TEMP/tgz"
-          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/tgz/leonidstern-togeda-darwin-$VERSION.tgz" "$RUNNER_TEMP/tgz/leonidstern-togeda-$VERSION.tgz"
+          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/tgz/leonidstern-togeda-darwin-arm64-$VERSION.tgz" "$RUNNER_TEMP/tgz/leonidstern-togeda-$VERSION.tgz"
           cd "$RUNNER_TEMP" && T="$RUNNER_TEMP/try/bin/togeda"
           "$T" new "$RUNNER_TEMP/P" && "$T" pattern "$RUNNER_TEMP/P" techno --bars 4 && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
       - uses: actions/upload-artifact@v4
