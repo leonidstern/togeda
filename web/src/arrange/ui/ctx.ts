@@ -79,7 +79,6 @@ export type LocalState = {
   /** The clip selection when a track's header was last clicked: while it's still the selection, the Clip View follows that track. */
   trackClick: string[] | null;
   /** A drum track's clip in the Clip View: the step sequencer (pick 4) or the piano roll. */
-  drumView: "steps" | "roll";
   /** The roll's bottom lane: velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts). */
   rollLane: "vel" | "chance" | `cc:${string}`;
   noteSel: { clip: string; ids: string[] };

@@ -372,9 +372,8 @@ follow, add one line here in the same PR.
   back for MIDI recording, pick 1); + Audio,
   + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
   REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
-  The drum step sequencer is hidden for now (Leo 2026-11-28, "remove drum
-  midi for now"): drum clips open in the piano roll, `?steps=1` brings it
-  back (`features.ts` DRUM_STEPS).
+  The drum step sequencer was removed (Leo 2026-11-28, "remove drum midi
+  for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.

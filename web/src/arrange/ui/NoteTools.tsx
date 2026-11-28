@@ -4,7 +4,6 @@
 // when none are selected. Each tool is one Undo step. Agents run the same
 // tools (midiOps.ts transformNotes, `togeda transform`).
 
-import { DRUM_STEPS } from "../features";
 import { useState } from "react";
 import { ToggleButton } from "react-aria-components";
 import { cx, Push, Seg, segItemSm, segOn, Select } from "../../ui/kit";
@@ -58,7 +57,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
     bump();
   };
   const fold = st.rollFold;
-  const drums = model.track(c.span.t)?.role === "drums";
   /** One value for every selected note, or "mixed". */
   const common = <T,>(f: (n: Note) => T) => { const vs = [...new Set(picked.map((n) => String(f(n))))]; return vs.length === 1 ? vs[0] : "mixed"; };
   const setOps = (name: string, f: (o: NoteOps) => NoteOps) => {
@@ -80,16 +78,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
             options={Object.entries(SCALES).map(([id, x]) => ({ id, label: x.label }))}
             onChange={(v) => undo.step("Scale", () => model.setScale({ root: scale.root, mode: v }))} />}
         </span>
-        {/* Pick 4: a drum track's clip as steps or in the roll. */}
-        {drums && DRUM_STEPS && <>
-        <span className={rowLabel}>View</span>
-        <Seg role="radiogroup" aria-label="Drum clip view" className="w-fit">
-          {(["steps", "roll"] as const).map((v) => (
-            <button key={v} type="button" role="radio" aria-checked={st.drumView === v} data-drum-view={v}
-              className={cx(segItemSm, st.drumView === v && segOn)} onClick={() => { st.drumView = v; bump(); }}>{v === "steps" ? "Steps" : "Piano Roll"}</button>
-          ))}
-        </Seg>
-        </>}
         {/* 31: Fold to the rows with notes, or the scale's. */}
         <span className={rowLabel}>Fold</span>
         <Seg role="radiogroup" aria-label="Fold the piano roll" className="w-fit">

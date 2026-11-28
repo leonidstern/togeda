@@ -279,7 +279,6 @@ const freshState = (): LocalState => ({
   rollFold: "off",
   rollDraw: false,
   trackClick: null,
-  drumView: "steps",
   rollLane: "vel",
   noteSel: { clip: "", ids: [] },
   rollFocus: null,
