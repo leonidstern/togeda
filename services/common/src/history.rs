@@ -169,7 +169,9 @@ async fn import(
 /// it waiting isn't the whole history.
 fn unresolved(st: &loro::ImportStatus) -> Result<(), String> {
     match &st.pending {
-        Some(p) if !p.is_empty() => Err(format!("some updates wait for edits that aren't in the history ({p:?})")),
+        Some(p) if !p.is_empty() => Err(format!(
+            "some updates wait for edits that aren't in the history ({p:?})"
+        )),
         _ => Ok(()),
     }
 }

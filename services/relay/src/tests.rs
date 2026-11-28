@@ -965,3 +965,24 @@ async fn a_review_only_song_is_never_opened() {
     assert!(joined.is_none(), "the owner can't open it either");
     assert_eq!(rows(&db, &project).await, 0, "nothing was started for it");
 }
+
+/// A pack is cut at the point Postgres has (`Pack::at`): edits the room took
+/// meanwhile, whose writes may still fail, are not in the snapshot.
+#[test]
+fn a_pack_is_cut_at_the_durable_point() {
+    let doc = LoroDoc::new();
+    doc.set_peer_id(5).unwrap();
+    doc.get_map("m").insert("durable", 1).unwrap();
+    doc.commit();
+    let vv = doc.oplog_vv();
+    let at = doc.vv_to_frontiers(&vv);
+    doc.get_map("m").insert("in_flight", 2).unwrap();
+    doc.commit();
+    let bytes = doc.export(ExportMode::snapshot_at(&at)).unwrap();
+    assert!(common::history::check(&bytes, &vv).is_ok());
+    let opened = LoroDoc::new();
+    opened.import(&bytes).unwrap();
+    assert_eq!(opened.oplog_vv(), vv);
+    assert!(format!("{:?}", opened.get_deep_value()).contains("durable"));
+    assert!(!format!("{:?}", opened.get_deep_value()).contains("in_flight"));
+}

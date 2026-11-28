@@ -440,12 +440,16 @@ impl Jwks {
         // Keys past their age are refetched before any token is checked with
         // them; a failed fetch is an error, never a reason to trust them.
         if !self.fresh().await {
-            self.refresh(KEYS_MAX_AGE).await.map_err(AuthError::Internal)?;
+            self.refresh(KEYS_MAX_AGE)
+                .await
+                .map_err(AuthError::Internal)?;
         }
         let key = match self.find(&kid).await {
             Some(k) => k,
             None => {
-                self.refresh(KEYS_REFETCH).await.map_err(AuthError::Internal)?;
+                self.refresh(KEYS_REFETCH)
+                    .await
+                    .map_err(AuthError::Internal)?;
                 self.find(&kid)
                     .await
                     .ok_or_else(|| bad("unknown signing key".into()))?

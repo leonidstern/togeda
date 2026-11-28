@@ -63,10 +63,7 @@ impl Jobs {
         if let Some(c) = cursor {
             req = req.query(&[("cursor", c)]);
         }
-        let r = req
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+        let r = req.send().await.map_err(|e| e.to_string())?;
         // Strict: the edge answers 204 even for files already gone, so a 404
         // means an edge without these routes, and nothing must be dropped.
         if !r.status().is_success() {
