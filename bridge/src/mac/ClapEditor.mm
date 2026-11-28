@@ -23,7 +23,7 @@ struct ClapWindow {
 bool clapWindowsSupported() { return true; }
 
 ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool resizable,
-                           std::function<bool(void*)> attach, std::function<void()> onClose) {
+                           std::function<bool(void*)> attach, std::function<void()> onClose, std::function<void(int&, int&)>) {
     NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     if (resizable) style |= NSWindowStyleMaskResizable;
     auto* w = new ClapWindow();

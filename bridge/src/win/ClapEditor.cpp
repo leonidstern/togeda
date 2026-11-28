@@ -12,7 +12,8 @@ bool clapWindowsSupported() { return true; }
 double clapWindowScale() { return pluginScale(); }
 
 ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool resizable,
-                           std::function<bool(void*)> attach, std::function<void()> onClose) {
+                           std::function<bool(void*)> attach, std::function<void()> onClose,
+                           std::function<void(int&, int&)> onResize) {
     auto* w = new ClapWindow();
     PluginWindowEvents events;
     // Closed by the user: tell the plug-in object, then free.
@@ -20,6 +21,14 @@ ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool
         delete w;
         if (onClose) onClose();
     };
+    // The user dragged the frame: the plug-in adjusts the size and the frame keeps what it accepts.
+    if (resizable && onResize)
+        events.resized = [w, onResize = std::move(onResize)](int newWidth, int newHeight) {
+            if (!w->hwnd) return;  // still opening
+            int accepted = newWidth, acceptedHeight = newHeight;
+            onResize(accepted, acceptedHeight);
+            if (accepted != newWidth || acceptedHeight != newHeight) resizePluginWindow(w->hwnd, accepted, acceptedHeight);
+        };
     w->hwnd = openPluginWindow(title, width, height, resizable, std::move(events));
     if (!w->hwnd || !attach(w->hwnd)) {
         closePluginWindow(w->hwnd);
