@@ -251,7 +251,9 @@ try {
   await page.setInputFiles("#file", sine);
   await until(page, () => __arrange.model.clips().some((c) => c.blob && __arrange.media.get(c.blob)), null, 30000);
   // Native plays the song folder's Audio Files (a file not copied there yet plays silent); they're copied every 30 s.
-  const copied = () => readdirSync(songs).some((d) => { const f = join(songs, d, "Audio Files"); return existsSync(f) && readdirSync(f).length > 0; });
+  // Only the open song's own folder counts, and only sine.wav in it: the demo's files could fill another folder first.
+  const activeName = await page.evaluate(() => __arrange.collab()?.info?.name ?? "");
+  const copied = () => { const f = join(songs, activeName, "Audio Files"); return !!activeName && existsSync(f) && readdirSync(f).some((n) => /^sine/i.test(n)); };
   for (let i = 0; i < 80 && !copied(); i++) await sleep(500);
   ok("the sound is copied to the song folder's Audio Files", copied());
   await page.evaluate(() => __arrange.act.setPlaybackEngine("native"));
