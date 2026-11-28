@@ -323,7 +323,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     `               c    comment on the selected track's bars in view`, "",
     ` ${bold("Mix")}           ↑ ↓  tracks           - +  fader         [ ]  pan`,
     `               m    mute             b    bounce: LUFS and peak per track`,
-    `               space  play from the first bar in view (bounced with plug-ins), space again stops`, "",
+    `               space  play from the first bar in view (bounced with plug-ins), ←→ jump 4 bars, space stops`, "",
     ` ${bold("Notes")}         ← →  a bar            ↑ ↓  MIDI track    enter on a MIDI track in Arrangement opens it`,
     ` ${bold("Plug-ins")}      ↑ ↓  plug-in          ← →  track         space  bypass    [ ]  move    d  remove    a  add`,
     `               a  find and add a plug-in as you type   enter  its parameters (/ finds one, enter sets 0-1, esc back)`,
@@ -376,8 +376,10 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   };
 
   const stopPlay = () => { play?.proc.kill(); play = null; playTick = -1; };
-  const togglePlay = async () => {
-    if (play) { stopPlay(); msg = "stopped"; return draw(); }
+  const togglePlay = async (jumpTo?: number) => {
+    if (play && jumpTo === undefined) { stopPlay(); msg = "stopped"; return draw(); }
+    const fromBar = jumpTo ?? bar0;
+    if (play) { play.proc.removeAllListeners("exit"); stopPlay(); }
     const stampNow = statSync(o.file).mtimeMs;
     if (!mixWav || mixWav.stamp !== stampNow) {
       busy = "bouncing to play";
@@ -400,7 +402,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       pos += 8 + len + (len & 1);
     }
     if (dataAt < 0) { closeSync(fd); msg = "! couldn't read the bounce"; return draw(); }
-    const fromTick = bar0 * tpb(), from = Math.round((o.model.ticksToFrames(fromTick) / o.model.rate()) * rate);
+    const fromTick = fromBar * tpb(), from = Math.round((o.model.ticksToFrames(fromTick) / o.model.rate()) * rate);
     const skip = Math.min(dataLen, from * block), left = dataLen - skip;
     if (left <= 0) { closeSync(fd); msg = "nothing to play from here"; return draw(); }
     const cut = join(tmpdir(), `togeda-tui-${process.pid}-play.wav`), w = openSync(cut, "w"), hdr = Buffer.from(head.subarray(0, dataAt));
@@ -420,7 +422,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     playTick = fromTick;
     proc.on("error", () => { stopPlay(); msg = "! afplay isn't here (Mac only)"; draw(); });
     proc.on("exit", () => { if (play?.proc === proc) { play = null; playTick = -1; msg = "played to the end"; draw(); } });
-    msg = `playing from bar ${bar0 + 1}: space stops`;
+    msg = `playing from bar ${fromBar + 1}: ←→ jump 4 bars, space stops`;
     draw();
   };
   const playClock = setInterval(() => {
@@ -555,8 +557,11 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     switch (key) {
       case "\x1b[A": sel = Math.max(0, sel - 1); return draw();
       case "\x1b[B": sel = Math.min(tracks().length - 1, sel + 1); return draw();
-      case "\x1b[C": if (view === "talk") pick++; else if (view === "notes") rollBar = Math.min(Math.max(0, songBars() - 1), rollBar + 1); else bar0 += 4; return draw();
-      case "\x1b[D": if (view === "talk") pick = Math.max(0, pick - 1); else if (view === "notes") rollBar = Math.max(0, rollBar - 1); else bar0 = Math.max(0, bar0 - 4); return draw();
+      // While playing, ←→ jump the playhead 4 bars (Leo 2026-11-28, "when playing jump playhead with arrows").
+      case "\x1b[C": if (play && view !== "talk") return togglePlay(Math.min(songBars() - 1, barOf(playTick) + 4));
+        if (view === "talk") pick++; else if (view === "notes") rollBar = Math.min(Math.max(0, songBars() - 1), rollBar + 1); else bar0 += 4; return draw();
+      case "\x1b[D": if (play && view !== "talk") return togglePlay(Math.max(0, barOf(playTick) - 4));
+        if (view === "talk") pick = Math.max(0, pick - 1); else if (view === "notes") rollBar = Math.max(0, rollBar - 1); else bar0 = Math.max(0, bar0 - 4); return draw();
       case "m": if (t) return act(["mix", t.name, "--mute", t.mute ? "off" : "on"]); return;
       case "-": if (t) return act(["mix", t.name, "--volume", String(Math.round((t.volumeDb - 1) * 10) / 10)]); return;
       case "+": case "=": if (t) return act(["mix", t.name, "--volume", String(Math.min(6, Math.round((t.volumeDb + 1) * 10) / 10))]); return;
