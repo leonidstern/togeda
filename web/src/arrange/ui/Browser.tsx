@@ -386,7 +386,7 @@ export function Browser() {
   const current = selectable.find((i) => i.key === sel) ?? null;
   const choose = (i: Item, viaKeys = false) => {
     setSel(i.key);
-    i.go?.();
+    if (!viaKeys) i.go?.(); // arrow keys move past a project or New Album…: Enter opens it
     i.click?.();
     if (previewable(i) && browse.previewOn() && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type!, i.data!, i.title);
     if (i.hash) browse.prepareOut(i.hash);
@@ -401,7 +401,7 @@ export function Browser() {
     else if (e.key === "ArrowUp") { e.preventDefault(); go(at < 0 ? 0 : at - 1); }
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
-    else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
+    else if (e.key === "Enter" && current) { e.preventDefault(); if (current.go) current.go(); else add(current); }
     else if (collectionKey(e, current?.plugin ?? null, app.toast)) e.preventDefault();
     else if (current?.preset && presetKey(e, current.preset)) e.preventDefault();
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
@@ -1009,6 +1009,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
     key: `t:${p.id}`, title: p.name, sub: `Trashed ${ago(p.trashedAt ?? 0)}, kept for 30 days`, dim: true,
     menu: [{ id: "b-restore-project", label: "Restore", run: () => void trash(p, false)() }],
   });
+  /** My projects as the list shows them: the ones only on this computer too, so pinning one doesn't make it vanish. */
+  const mineHere = (mine: ProjectRow[]) => [...localRows(mine), ...mine];
   const byEdit = (rows: ProjectRow[]) => [...rows].sort((a, b) => b.editedAt - a.editedAt);
   const group = (name: string, rows: ProjectRow[], make: (p: ProjectRow) => Item): Item[] =>
     rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...rows.map(make)] : [];
@@ -1073,8 +1075,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
     items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => { const list = withWaiting(raw); return list ? [
       ...albumItems(isOpen, toggle),
       // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
-      ...group("Pinned", pins.flatMap((id) => [...list.mine, ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
-      ...group("My Projects", byEdit([...localRows(list.mine), ...list.mine].filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
+      ...group("Pinned", pins.flatMap((id) => [...mineHere(list.mine), ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
+      ...group("My Projects", byEdit(mineHere(list.mine).filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
       ...group("Shared with Me", byEdit(list.shared.filter((p) => !pins.includes(p.id))), (p) => row(p, true)),
       ...(list.trash.length ? [
         { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },

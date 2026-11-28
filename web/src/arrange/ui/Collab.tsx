@@ -364,7 +364,9 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox]")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
-        <span className="num flex-none min-w-4 h-4 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</span>
+        {/* The card opens with a click; this is the same thing for the keyboard and screen readers. */}
+        <Button data-toggle-thread={t.id} aria-expanded={open} aria-label={`Comment ${n}, ${open ? "close" : "open"} the thread`} onPress={() => c.toggleThread(t.id)}
+          className="num flex-none min-w-4 h-4 p-0 border-0 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</Button>
         <span className="min-w-0">{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {busy && <span className={cx(tag, "agent-tag bg-ctl text-text")} data-agent-working={t.id}>Agent Working…</span>}
