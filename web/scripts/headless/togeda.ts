@@ -2603,6 +2603,11 @@ export const OPS: Record<string, Op> = {
       const time = timeOf(m.sig(), a.flags.steps ? num(a.flags.steps, "steps") : undefined);
       const { notes, credits } = makeNotes(p, { bars, key, drums, time, hits: a.flags.hits ? num(a.flags.hits, "hits") : undefined, rotate: a.flags.rotate ? num(a.flags.rotate, "rotate") : undefined, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed: a.flags.seed ? num(a.flags.seed, "seed") : undefined,
         algo: { kick: sp("kick"), snare: sp("snare"), hats: sp("hats"), style: sp("style") }, feel: sp("feel"), amount: a.flags.amount !== undefined ? num(a.flags.amount, "amount") : undefined });
+      // A kit split into a track per drum (Kick, Clap, Hat… with one-shot patches) and no Ride track: the ride's
+      // 16ths go to the closed hat, so they land where a hat plays (coordinator 2026-11-28, from the scoring thread).
+      const drumTracks = m.tracks().filter((x) => x.midi && (x.role === "drums" || /kick|snare|clap|hat|ride/i.test(x.name)));
+      if (p.kind === "drums" && drumTracks.some((x) => /kick|snare|clap|hat/i.test(x.name)) && !drumTracks.some((x) => /ride/i.test(x.name)))
+        for (const n of notes) if (n.pitch === 51 || n.pitch === 59 || n.pitch === 53 || (typeof n.pitch === "string" && /^ride/i.test(n.pitch))) n.pitch = 42;
       const trackName = String(a.flags.track ?? ({ drums: "Drums", bass: "Bass", chords: "Chords", arp: "Arp" } as const)[p.kind]);
       const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === trackName.toLowerCase())?.id ?? midiTrack(m, trackName, { by: by(a, o) });
       const id = midiClip(m, t, at, bars, notes, { name: p.name, by: by(a, o) });
