@@ -305,7 +305,9 @@ export function createAutoEdit(d: AutoDeps) {
       d.invalidate(false);
       return `${value} from ${fmtTicks(sel.s, true)} to ${fmtTicks(sel.e, true)}${stop}`;
     }
-    const dt = g.kind === "segment" ? 0 : d.snap(g.tick0 + (tick - g.tick0), shift) - d.snap(g.tick0, shift);
+    let dt = g.kind === "segment" ? 0 : d.snap(g.tick0 + (tick - g.tick0), shift) - d.snap(g.tick0, shift);
+    // The group moves by one shared delta that stops at tick zero, so no point is left behind.
+    if (dt < 0) { let first = Infinity; for (const p of g.orig.values()) first = Math.min(first, p.tick); if (first !== Infinity) dt = Math.max(dt, -first); }
     const one = g.orig.size === 1 && g.kind === "points" ? [...g.orig.values()][0] : null;
     g.preview.clear();
     for (const p of g.orig.values()) {
