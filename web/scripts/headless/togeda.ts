@@ -1083,7 +1083,8 @@ function arrangeFromProfile(o: Open, a: Args, name: string): string {
       fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: bars(x.measures.introBars),
       contrastDb: x.measures.contrastDb, longestStill: bars(x.measures.longestStill), fullEnergyBar: bars(x.measures.fullEnergyBar),
       busyLow: x.measures.busyLow, busyMid: x.measures.busyMid, busyHigh: x.measures.busyHigh, breakShare: x.measures.breakShare,
-      mode: x.vibe?.harmony?.mode && x.vibe.harmony.mode.sure >= 0.5 ? x.vibe.harmony.mode.v : null };
+      mode: x.vibe?.harmony?.mode && x.vibe.harmony.mode.sure >= 0.5 ? x.vibe.harmony.mode.v : null,
+      story: x.vibe?.story ? { energy: x.vibe.story.energy, density: x.vibe.story.curves.density, resolves: x.vibe.story.resolves?.v ?? null } : null };
   });
   if (!songs.length) throw new Error(`${name} has no song shapes yet: taste add its songs again (they're measured from the cache)`);
   const m = o.model;
@@ -2893,6 +2894,14 @@ function autoLike(o: Open, node: string, trackKey: string, t: Track, name: strin
   if (nSwell) said.push(`${Math.min(nSwell, starts.length)} swell${nSwell === 1 ? "" : "s"} into sections (theirs: ${swells} in 16 bars)`);
   // Pan: a slow drift (8 bars a sway), as wide as their moves are frequent (at most ±0.4).
   if (pans >= 1) { const d = Math.min(0.4, 0.1 * pans); autoShape(o, node, trackKey, "pan", { shape: "sine", from: "1", to: String(end + 1), every: "8", low: String(-d), high: String(d) }); said.push(`a pan drift of ±${r2(d)} every 8 bars (theirs: ${pans} pan moves in 16 bars)`); }
+  // The arc (story 2, Fable's point 2): the track's level follows the reference's energy curve over the song, 0 to
+  // −4 dB, a point every window, so the acts swell and settle as theirs do.
+  const st = p.songs.map((x) => x.vibe?.story).find((x) => !!x);
+  if (st && st.energy.length >= 3) {
+    const put = st.energy.map((e, i) => ({ tick: tick(o, String(Math.round((i / st.energy.length) * end) + 1)), v: Math.round((-4 + 4 * e) * 10) / 10 }));
+    o.model.editAuto(node, "vol", { remove: [], put });
+    said.push(`its level along ${p.name}'s energy (${st.energy.length} points, −4 to 0 dB)`);
+  }
   // A tremolo at their rate, as a share of a beat.
   if (lfo) { const beats = Math.max(1 / 16, Math.round(((m.bpm() / 60) / lfo) * 16) / 16); autoShape(o, node, trackKey, "vol", { shape: "sine", from: "1", to: String(end + 1), every: `${beats}`, low: "-6", high: "0" }); said.push(`a tremolo at ${lfo} Hz (every ${beats} beats)`); }
   return said.length ? `${t.name}, like ${p.name}'s motion: ${said.join("; ")}` : `${p.name} hardly moves (${med((x) => x.moving?.v) ?? 0} of its bars): nothing written`;

@@ -16,6 +16,8 @@ export type LikeSong = {
   fillShare?: number | null; gapShare?: number | null; impactShare?: number | null; tensionBuilt?: number | null; introBars?: number | null;
   contrastDb?: number | null; longestStill?: number | null; fullEnergyBar?: number | null;
   busyLow?: number | null; busyMid?: number | null; busyHigh?: number | null; breakShare?: number | null;
+  /** The story's curves (vibe.ts storyOf), 0-1 over the song: energy and density. */
+  story?: { energy: number[]; density: number[]; resolves: string | null } | null;
   /** The harmony's mode as the vibe read heard it (Aeolian, Dorian, Phrygian, Ionian, Mixolydian, Lydian). */
   mode?: string | null;
 };
@@ -213,6 +215,28 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
   if (Number.isFinite(lowBar)) said.push(`density: bass ${bassSteps} notes a bar, chords ${ostSteps ? `an ostinato of ${ostSteps}` : "held"}, for the songs' ${Math.round(lowBar)} low and ${Math.round(midBar)} mid hits a bar`);
   // ---- The parts, section by section.
   const clips: PartClip[] = [];
+  // Acts (Leo 2026-11-28, "do recs" on story 2): the parts follow the reference's own arc. Its density curve at
+  // each section's middle says how many parts play (chords first, then bass, drums, the top line); its energy curve
+  // scales how hard they play. A song that ends at full doesn't thin out; one that thins does, as its curve does.
+  const story = songs.find((x) => x.story)?.story ?? null, total2 = sections.reduce((a, x) => a + x.bars, 0);
+  const along = (v: number[], pos: number) => v[Math.min(v.length - 1, Math.max(0, Math.floor(pos * v.length)))];
+  // (Drums last: in an ambient or film reference the beat is the layer that comes in latest.)
+  const ORDER: PartClip["part"][] = ["Chords", "Bass", "Melody", "Drums"];
+  const partsAt = (sec: Section & { at: number }) => {
+    if (!story) return new Set(ORDER);
+    // The energy curve within its own range: the lowest window one part, the highest all four.
+    const e = along(story.energy, (sec.at + sec.bars / 2) / total2), lo = Math.min(...story.energy), hi = Math.max(...story.energy);
+    const n = Math.max(1, Math.min(4, Math.round(1 + (3 * (e - lo)) / Math.max(0.05, hi - lo))));
+    return new Set(ORDER.slice(0, n));
+  };
+  // How hard a section plays: the reference's level for it (dB under its loudest, as the form was measured), so
+  // the quiet acts are quiet and the peak is where theirs is, with the energy curve on top.
+  const energyAt = (sec: Section & { at: number; db: number }) => {
+    if (!story) return 1;
+    const lvl = Math.max(0, Math.min(1, (sec.db + 20) / 22)), e = along(story.energy, (sec.at + sec.bars / 2) / total2);
+    return 0.3 + 0.5 * lvl + 0.2 * e;
+  };
+  if (story) said.push(`acts: parts enter along the reference's energy (${sections.map((x) => partsAt(x).size).join("-")} of 4 by section), its energy setting how hard they play`);
   sections.forEach((sec, i) => {
     const next = sections[i + 1], intoPeak = next?.energy === "high" && sec.energy !== "high";
     const drums: NoteIn[] = [], bass: NoteIn[] = [], chords: NoteIn[] = [], melody: NoteIn[] = [];
@@ -226,8 +250,8 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
         // Voiced up from the root (third, fifth, the root an octave up): the bass has the root, and a close root-position
         // triad low under a reverb clouds 200-500 Hz (Leo 2026-11-28, "chords are dirty").
         // (Only held chords: an ostinato stays close, under the top line, or it becomes the top line between its notes.)
-        const [r0, t3, f5] = chordNotes(name, 48), close = [r0, t3, f5], tones = ostSteps > 0 ? close : [t3, f5, r0 + 12];
-        if (ostSteps > 0) {
+        const [r0, t3, f5] = chordNotes(name, 48), close = [r0, t3, f5], tones = ostSteps > 0 && !story ? close : [t3, f5, r0 + 12];
+        if (ostSteps > 0 && !story) {
           // An ostinato on the chord's tones over this chord's part of the bar.
           even(ostSteps).filter((st) => st >= half * 8 && st < half * 8 + len * 4).forEach((st, k) => chords.push({ pitch: tones[[0, 1, 2, 1][k % 4]], at: b * 4 + st / 4, length: Math.max(0.2, 16 / ostSteps / 4 - 0.05), velocity: soft }));
         } else for (const p of tones) chords.push({ pitch: p, at: b * 4 + half * 2, length: len, velocity: soft });
@@ -239,7 +263,8 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     // A gap on the last beat before a peak; an impact on its one.
     if (gaps && intoPeak) for (const list of [drums, bass, chords, melody]) for (let k = list.length - 1; k >= 0; k--) if (list[k].at >= (sec.bars - 1) * 4 + 3) list.splice(k, 1); else if (list[k].at + list[k].length > (sec.bars - 1) * 4 + 3) list[k].length = Math.max(0.1, (sec.bars - 1) * 4 + 3 - list[k].at);
     if (impacts && sec.energy === "high" && sections[i - 1]?.energy !== "high" && i > 0) drums.push({ pitch: CRASH, at: 0, length: 2, velocity: 104 }, { pitch: K, at: 0, length: 0.5, velocity: 104 });
-    const add = (part: PartClip["part"], notes: NoteIn[]) => { if (notes.length) clips.push({ part, at: sec.at, bars: sec.bars, name: `${sec.name} ${part.toLowerCase()}`, notes: notes.map((n) => ({ ...n, at: Math.max(0, Math.round(n.at * 1000) / 1000) })) }); };
+    const plays = partsAt(sec), hard = energyAt(sec);
+    const add = (part: PartClip["part"], notes: NoteIn[]) => { if (!plays.has(part)) return; notes = notes.map((n) => ({ ...n, velocity: Math.max(1, Math.round(n.velocity * hard)) })); if (notes.length) clips.push({ part, at: sec.at, bars: sec.bars, name: `${sec.name} ${part.toLowerCase()}`, notes: notes.map((n) => ({ ...n, at: Math.max(0, Math.round(n.at * 1000) / 1000) })) }); };
     add("Drums", drums); add("Bass", bass); add("Chords", chords); add("Melody", melody);
   });
   for (const c of clips) c.notes = fitTime(c.notes, c.bars, time);

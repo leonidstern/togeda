@@ -239,7 +239,9 @@ export function storyOf(m: MusicLike): Story | null {
   };
   const norm = (v: number[]) => { const f = v.filter(Number.isFinite); if (!f.length) return v.map(() => 0.5); const lo = Math.min(...f), hi = Math.max(...f); return v.map((x) => (Number.isFinite(x) ? (hi - lo > 1e-9 ? (x - lo) / (hi - lo) : 0.5) : 0.5)); };
   const curves = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, norm(v).map((x) => r(x, 2))]));
-  const energy = curves.loud.map((_, i) => r((curves.loud[i] * 2 + curves.density[i] + curves.bright[i] + curves.width[i]) / 5, 2));
+  // Energy: loudness, density and low-end weight (a bass coming in adds energy; brightness and width are a mix's
+  // colour and fall when a bass enters, so they're curves of their own, not energy).
+  const energy = curves.loud.map((_, i) => r((curves.loud[i] * 2 + curves.density[i] + curves.low[i]) / 4, 2));
   // Acts: cut at the biggest moves of the smoothed energy, 2-4 cuts, each act at least 2 windows.
   const sm = energy.map((_, i) => (energy[Math.max(0, i - 1)] + energy[i] + energy[Math.min(n - 1, i + 1)]) / 3);
   const moves = sm.slice(1).map((x, i) => ({ at: i + 1, d: Math.abs(x - sm[i]) })).sort((a, b) => b.d - a.d);
