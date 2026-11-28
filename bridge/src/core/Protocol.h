@@ -37,7 +37,7 @@ struct BlockHeader {
     int32_t flags;     // BlockFlags
     int32_t sigNum;
     int32_t sigDen;
-    int32_t reserved0;
+    int32_t events;    // MIDI events after the audio (MidiEvent, 8 bytes each): an instrument's notes
     double timeline;   // timeline frame of the first frame (render position)
     double bpm;
     double sendTime;   // browser clock (ms) when sent; echoed back for round trips
@@ -45,5 +45,18 @@ struct BlockHeader {
 };
 #pragma pack(pop)
 static_assert(sizeof(BlockHeader) == 64, "header is 64 bytes");
+
+// Instruments on MIDI tracks (Leo 2026-11-28, "it should be just instrument on track"): a block in may carry
+// MIDI messages for the chain's first plug-in, after its audio, by frame within the block.
+#pragma pack(push, 1)
+struct MidiEvent {
+    int32_t frame;     // 0..frames-1 of the block it comes with
+    uint8_t status;    // 0x90 note on, 0x80 note off, 0xB0 control change…; channel in the low bits
+    uint8_t data1, data2;
+    uint8_t pad;
+};
+#pragma pack(pop)
+static_assert(sizeof(MidiEvent) == 8, "an event is 8 bytes");
+constexpr int kMaxEvents = 1024;  // per block
 
 }  // namespace bridge

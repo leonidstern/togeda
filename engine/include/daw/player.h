@@ -109,7 +109,19 @@ struct NotePlay {
     int64_t length = 0;  // frames
     double inc = 0.0;    // cycles per frame (its pitch at the project rate)
     float gain = 0.0f;   // linear, from its velocity
+    // Instruments (Leo 2026-11-28): the MIDI note and velocity, and whether it goes to the track's instrument
+    // (the chain's first plug-in) as note on/off instead of the test tone.
+    uint8_t pitch = 0, velocity = 0;
+    bool out = false;
 };
+
+// A note on or off for an instrument, at a frame of the block it comes with (bridge Protocol.h MidiEvent).
+struct NoteEvent {
+    int32_t frame;
+    uint8_t status, data1, data2, pad;
+};
+static_assert(sizeof(NoteEvent) == 8, "8 bytes, as the bridge's MidiEvent");
+
 
 // Return tracks (ENG-24, PUX-228): up to four. A return has no clips; its
 // input is the sum of every audio track's send to it, pre-fader (after the
@@ -232,6 +244,10 @@ struct Transport {
     int64_t loopStart = 0;
     int64_t loopEnd = 0;
 };
+
+// Track t's instrument notes that start or end in [pos, pos + frames), in time order, into out (at most max):
+// note on at a note's start, off at its end. Returns how many.
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max);
 
 class Player {
 public:

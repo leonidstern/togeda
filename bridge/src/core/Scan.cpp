@@ -127,7 +127,8 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         if (blocked.count(path) || hung.count(path)) continue;
         std::error_code ec;
         const int64_t stamp = fs::last_write_time(path, ec).time_since_epoch().count();
-        if (old.contains(path) && old[path].value("stamp", int64_t(0)) == stamp && old[path].value("tags", false)) {
+        // "v" 2: instruments listed too (Leo 2026-11-28): an older entry is read again once.
+        if (old.contains(path) && old[path].value("stamp", int64_t(0)) == stamp && old[path].value("tags", false) && old[path].value("v", 0) >= 2) {
             entries[path] = old[path];
             continue;
         }
@@ -146,6 +147,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         if (quick.is_object()) {
             quick["stamp"] = stamp;
             quick["tags"] = true;
+            quick["v"] = 2;
             entries[path] = quick;
         } else {
             todo.emplace_back(path, stamp);
@@ -247,6 +249,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
                         json entry = r["entry"];
                         entry["stamp"] = stamp;
                         entry["tags"] = true;  // scanned by this version: keeps tags (and errors) until the file changes
+                        entry["v"] = 2;
                         entries[path] = entry;
                     } else {
                         blocked.insert(path);  // the format couldn't read it

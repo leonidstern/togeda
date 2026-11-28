@@ -164,7 +164,7 @@ bool warp(Decoded& d, const std::vector<daw::media::WarpPoint>& map, const daw::
 int listAu() {
 #ifdef __APPLE__
     const auto cc = [](OSType t) { std::string s(4, ' '); for (int i = 0; i < 4; ++i) s[size_t(i)] = char((t >> (24 - 8 * i)) & 0xff); return s; };
-    for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect}) {
+    for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_MusicDevice}) {
         AudioComponentDescription want = {};
         want.componentType = type;
         for (AudioComponent c = AudioComponentFindNext(nullptr, &want); c; c = AudioComponentFindNext(c, &want)) {
@@ -182,7 +182,7 @@ int listAu() {
             const std::string vendor = colon == std::string::npos ? "" : full.substr(0, colon), name = colon == std::string::npos ? full : full.substr(colon + 2);
             std::printf("{\"id\":\"AU:%s:%s:%s\",\"format\":\"AU\",\"name\":\"%s\",\"vendor\":\"%s\",\"category\":\"%s\"}\n", esc(cc(d.componentType)).c_str(),
                         esc(cc(d.componentSubType)).c_str(), esc(cc(d.componentManufacturer)).c_str(), esc(name).c_str(), esc(vendor).c_str(),
-                        type == kAudioUnitType_Effect ? "Effect" : "Music Effect");
+                        type == kAudioUnitType_Effect ? "Effect" : type == kAudioUnitType_MusicEffect ? "Music Effect" : "Instrument");
         }
     }
 #endif
@@ -1685,6 +1685,18 @@ int main(int argc, char** argv) {
                     f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
                     f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
                     if (!f) ++bad;
+                    // An instrument's notes (Leo 2026-11-28): note on/off for its chain, frames from the print's start.
+                    std::vector<daw::NoteEvent> evs, part(4096);
+                    for (long long at = 0; at < frames; at += 4096) {
+                        const int m = int(std::min<long long>(4096, frames - at));
+                        const int k = daw::noteEvents(view, track, from + at, m, part.data(), int(part.size()));
+                        for (int e = 0; e < k; ++e) { part[size_t(e)].frame += int32_t(at); evs.push_back(part[size_t(e)]); }
+                    }
+                    if (!evs.empty()) {
+                        std::ofstream ef(fs::path(printManyDir) / ("ev" + std::to_string(track) + ".bin"), std::ios::binary);
+                        ef.write(reinterpret_cast<const char*>(evs.data()), std::streamsize(evs.size() * sizeof(daw::NoteEvent)));
+                        if (!ef) ++bad;
+                    }
                 }
             });
         for (auto& t : pool) t.join();

@@ -170,7 +170,8 @@ private:
     void run();
     void process(std::vector<uint8_t>& block);
     // The block's plug-ins and its output; `locked`: slotsMutex_ is held (a cycle).
-    void processBlock(const BlockHeader& h, float* left, float* right, bool locked);
+    // `events`: the block's MIDI messages, for the first plug-in (an instrument).
+    void processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events = nullptr, int nEvents = 0);
     // On the chain's thread: pace the slots, then processBlock, for frames
     // [from, from + n) of a block.
     void processHere(const BlockHeader& h, float* left, float* right, int from, int n);
