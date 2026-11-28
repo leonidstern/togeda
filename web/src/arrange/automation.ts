@@ -81,9 +81,14 @@ export function replaceRange(model: Model, node: string, target: string, s: numb
 export function thin(target: string, pts: { tick: number; v: number }[], minTicks: number): { tick: number; v: number }[] {
   const tol = target === "vol" ? 0.1 : 0.005;
   const out: { tick: number; v: number }[] = [];
-  for (const p of pts) {
+  for (const [i, p] of pts.entries()) {
     const last = out.at(-1);
-    if (!last || (Math.abs(p.v - last.v) >= tol && p.tick - last.tick >= minTicks)) out.push(p);
+    if (!last || (Math.abs(p.v - last.v) >= tol && p.tick - last.tick >= minTicks)) {
+      // The last sample of a held value stays, so playback holds up to the move instead of ramping from the first one.
+      const prev = pts[i - 1];
+      if (last && prev && prev !== last && prev.tick > last.tick && Math.abs(prev.v - last.v) < tol) out.push(prev);
+      out.push(p);
+    }
     else if (out.length > 1 && p.tick - out[out.length - 2].tick < minTicks) out[out.length - 1] = p;
   }
   const end = pts.at(-1);
@@ -133,7 +138,7 @@ export class AutoRecorder {
       if (tick < last) {
         const v = p.pts.at(-1)?.v ?? p.base;
         this.finish(key, last, false);
-        if (p.mode === "latch") this.passes.set(key, { ...p, t0: tick, pts: [{ tick, v }] });
+        if (p.mode === "latch" || p.held) this.passes.set(key, { ...p, t0: tick, pts: [{ tick, v }] });
       } else if (p.held || p.mode === "latch") {
         // Only moves wrote points while a control was held still, so a ride held from one
         // move to Stop ended at that move, unless a frame came between release and Stop
