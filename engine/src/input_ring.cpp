@@ -18,9 +18,16 @@ bool InputRing::begin(int frames, uint64_t frame, uint64_t clock, uint64_t& w) {
     uint32_t s = state_.load(std::memory_order_acquire);
     if (s == kIdle) return false;
     if (s == kArmed) {
+        // A new take: only this thread resets the counters, so a capture that
+        // was publishing an old take can never overwrite them.
+        written_.store(0, std::memory_order_relaxed);
+        read_.store(0, std::memory_order_relaxed);
+        overflow_.store(0, std::memory_order_relaxed);
         start_.store(frame, std::memory_order_relaxed);
         clock_.store(clock, std::memory_order_relaxed);
-        state_.store(kRecording, std::memory_order_release);
+        stale_.store(false, std::memory_order_release);
+        // A stop() since the load above wins: skip the capture.
+        if (!state_.compare_exchange_strong(s, kRecording, std::memory_order_acq_rel, std::memory_order_acquire)) return false;
     }
     w = written_.load(std::memory_order_relaxed);
     const uint64_t capacity = kFrames / uint64_t(std::max(1, channels()));

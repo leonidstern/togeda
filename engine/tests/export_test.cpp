@@ -274,6 +274,17 @@ int main() {
                       m.truePeakDb(), m.samplePeakDb());
         check(near(m.samplePeakDb(), -3.01, 0.05) && near(m.truePeakDb(), 0.0, 0.5), what);
     }
+    {  // Two full-scale samples at the very end: the midpoint between them is over full scale and the filter still holds it.
+        std::vector<float> a(4800, 0.0f);
+        a[a.size() - 2] = a[a.size() - 1] = 1.0f;
+        daw::LoudnessMeter m(48000);
+        m.add(a.data(), a.data(), int(a.size()));
+        char what[80];
+        std::snprintf(what, sizeof what, "true peak counts the filter's tail (got %.2f dBTP)", m.truePeakDb());
+        check(m.truePeakDb() > 0.3 && near(m.samplePeakDb(), 0.0, 1e-6), what);
+        const double once = m.truePeakDb();
+        check(m.truePeakDb() == once, "reading the true peak changes nothing");
+    }
     {
         const std::vector<float> z(48000, 0.0f);
         check(std::isinf(meter(z, z, 48000)), "silence reads -inf LUFS");

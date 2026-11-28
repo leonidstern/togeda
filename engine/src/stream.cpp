@@ -53,6 +53,10 @@ struct WarpStreams::Slot {
     std::atomic<int64_t> start{0};
     std::atomic<int64_t> end{0};
     std::atomic<int64_t> fadeFrom{0};
+    // A seqlock over a jump (the ring starts at another place): odd while the
+    // worker moves it, +2 after. A reader that began before a jump rejects
+    // its copy, whatever frames the worker has written into the ring since.
+    std::atomic<uint64_t> gen{0};
     std::atomic<int> done{0};
     // Worker only.
     std::unique_ptr<Stretch> stretch;
@@ -61,7 +65,10 @@ struct WarpStreams::Slot {
     int64_t inPos = 0;   // next source frame to feed
     int64_t outIdx = 0;  // the stretcher's next output frame; it plays render frame outIdx - outputLatency
     std::vector<float> l, r;
-    float ring[kRing * 2] = {};
+    // Atomic samples (relaxed, plain moves in practice): the audio thread
+    // may copy a frame while the worker writes it; whether the copy is good
+    // is decided afterwards (gen, start), never by the value.
+    std::atomic<float> ring[kRing * 2] = {};
 };
 
 WarpStreams::WarpStreams() : slots_(new Slot[kSlots]) {}
@@ -104,22 +111,27 @@ void WarpStreams::collect() {
 int WarpStreams::fetch(int slot, int64_t from, int n, float* l, float* r, int& first, int64_t& fadeFrom) const {
     if (slot < 0 || slot >= kSlots || n <= 0) return 0;
     const Slot& s = slots_[slot];
+    const uint64_t g = s.gen.load(std::memory_order_acquire);
+    if (g & 1) return 0;  // the worker is moving the ring
     const int64_t s0 = s.start.load(std::memory_order_acquire);
     const int64_t e = s.end.load(std::memory_order_acquire);
+    const int64_t fade = s.fadeFrom.load(std::memory_order_relaxed);
     int64_t a = std::max(from, s0);
     const int64_t b = std::min(from + n, e);
     if (a >= b) return 0;
     for (int64_t f = a; f < b; ++f) {
         const size_t i = size_t(uint64_t(f) % kRing) * 2;
-        l[f - from] = s.ring[i];
-        r[f - from] = s.ring[i + 1];
+        l[f - from] = s.ring[i].load(std::memory_order_relaxed);
+        r[f - from] = s.ring[i + 1].load(std::memory_order_relaxed);
     }
-    // Frames the worker overwrote while they were copied don't count.
+    // The copy counts only if the ring did not jump meanwhile, and for frames
+    // the worker didn't overwrite while they were copied.
     std::atomic_thread_fence(std::memory_order_acquire);
+    if (s.gen.load(std::memory_order_relaxed) != g) return 0;
     a = std::max(a, s.start.load(std::memory_order_relaxed));
     if (a >= b) return 0;
     first = int(a - from);
-    fadeFrom = s.fadeFrom.load(std::memory_order_relaxed);
+    fadeFrom = fade;
     return int(b - a);
 }
 
@@ -211,9 +223,15 @@ int WarpStreams::step(Slot& s) {
         st.process(In{&plan.src, plan.channel, s.inPos}, n, outs, outLat);
         s.inPos += n;
         s.outIdx += outLat;
-        s.end.store(s0, std::memory_order_release);  // empty while it moves
+        // The ring jumps to r0, empty until the first block below is written.
+        // Readers see it only whole (gen), and drop a copy that began before.
+        const uint64_t g = s.gen.load(std::memory_order_relaxed);
+        s.gen.store(g + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);  // before every write into the ring from here on
         s.fadeFrom.store(r0, std::memory_order_relaxed);
-        s.start.store(r0, std::memory_order_release);
+        s.start.store(r0, std::memory_order_relaxed);
+        s.end.store(r0, std::memory_order_relaxed);
+        s.gen.store(g + 2, std::memory_order_release);
         e = r0;
     } else if (e >= renderEnd || e - need >= kAhead) {
         return 1;
@@ -239,8 +257,8 @@ int WarpStreams::step(Slot& s) {
     const bool mono = s.channels == 1;
     for (int64_t f = e; f < last; ++f) {
         const size_t k = size_t(f - e), i = size_t(uint64_t(f) % kRing) * 2;
-        s.ring[i] = s.l[k];
-        s.ring[i + 1] = mono ? s.l[k] : s.r[k];
+        s.ring[i].store(s.l[k], std::memory_order_relaxed);
+        s.ring[i + 1].store(mono ? s.l[k] : s.r[k], std::memory_order_relaxed);
     }
     s.end.store(last, std::memory_order_release);
     return 2;

@@ -191,7 +191,9 @@ struct Snapshot {
     // Filled by prepare().
     std::vector<int> order;          // render order: a track before every track it plays or sends into
     std::vector<uint8_t> receives;   // a track or send plays into this track
+    std::vector<uint8_t> liveRecv;   // a return a send could reach once dragged up (live, or fading out)
     std::vector<uint8_t> soloPath;   // soloed, or on a soloed track's Audio To path (either way)
+    std::vector<uint8_t> soloFeed;   // plays (Audio To) into a track that sends to a soloed return
     std::vector<TrackSet> upstream;  // every track whose audio reaches this one's input
     int retTrack[kMaxReturns] = {-1, -1, -1, -1};  // the track index of each return
     bool soloTracks = false;         // an audio track is soloed

@@ -361,7 +361,8 @@ bool anySolo(const Snapshot& s) { return s.soloTracks || s.soloReturns; }
 bool onPath(const Snapshot& s, int t) { return std::size_t(t) < s.soloPath.size() && s.soloPath[std::size_t(t)]; }
 // An audio track's own output reaches the master or the track it plays into.
 bool directOn(const Snapshot& s, int t) {
-    return !s.tracks[std::size_t(t)].mute && (!anySolo(s) || onPath(s, t));
+    const bool feeder = std::size_t(t) < s.soloFeed.size() && s.soloFeed[std::size_t(t)];
+    return !s.tracks[std::size_t(t)].mute && (!anySolo(s) || onPath(s, t) || feeder);
 }
 // An audio track's sends feed the returns.
 bool sendsOn(const Snapshot& s, int t) {
@@ -504,6 +505,12 @@ void prepareRouting(Snapshot& s) {
     std::vector<std::vector<int>> to(static_cast<std::size_t>(n));
     std::vector<int> indegree(std::size_t(n), 0);
     s.receives.assign(std::size_t(n), 0);
+    s.liveRecv.assign(std::size_t(n), 0);
+    // Sends at zero in this snapshot can still be raised by a live drag, or
+    // be fading out after a snapshot took them to zero: such a send is no
+    // edge of the graph (upstream, receives) but must still render before its
+    // return and reach its buffer, so the return can take it (liveOrder).
+    std::vector<std::vector<int>> liveOrder(static_cast<std::size_t>(n));
     for (int t = 0; t < n; ++t) {
         const TrackPlay& tp = s.tracks[std::size_t(t)];
         auto edge = [&](int d) {
@@ -513,8 +520,17 @@ void prepareRouting(Snapshot& s) {
         };
         if (tp.out >= 0) edge(tp.out);
         if (tp.ret < 0)
-            for (int r = 0; r < kMaxReturns; ++r)
-                if (s.retTrack[r] >= 0 && s.retTrack[r] != tp.out && tp.send[r] > 0.0f) edge(s.retTrack[r]);
+            for (int r = 0; r < kMaxReturns; ++r) {
+                const int rt = s.retTrack[r];
+                if (rt < 0 || rt == tp.out) continue;
+                if (tp.send[r] > 0.0f) {
+                    edge(rt);
+                } else {
+                    liveOrder[std::size_t(t)].push_back(rt);
+                    ++indegree[std::size_t(rt)];
+                    s.liveRecv[std::size_t(rt)] = 1;
+                }
+            }
     }
     // Lowest index first among the tracks that are ready, so plain projects
     // keep track order.
@@ -528,6 +544,7 @@ void prepareRouting(Snapshot& s) {
         done[std::size_t(next)] = 1;
         s.order.push_back(next);
         for (int d : to[std::size_t(next)]) --indegree[std::size_t(d)];
+        for (int d : liveOrder[std::size_t(next)]) --indegree[std::size_t(d)];
     }
     s.upstream.assign(std::size_t(n), TrackSet{});
     for (int t : s.order)
@@ -547,6 +564,28 @@ void prepareRouting(Snapshot& s) {
             for (int x = s.tracks[std::size_t(u)].out; x >= 0; x = s.tracks[std::size_t(x)].out)
                 if (x == t) s.soloPath[std::size_t(u)] = 1;
     }
+
+    // A soloed return keeps its sends, and so what plays (Audio To) into the
+    // tracks that send to it: those routes are internal, the senders' own
+    // outputs to Main stay closed (they are not on the path).
+    s.soloFeed.assign(std::size_t(n), 0);
+    if (s.soloReturns) {
+        std::vector<uint8_t> sender(std::size_t(n), 0);
+        for (int t = 0; t < n; ++t) {
+            const TrackPlay& tp = s.tracks[std::size_t(t)];
+            if (tp.ret >= 0) continue;
+            for (int r = 0; r < kMaxReturns; ++r) {
+                const int rt = s.retTrack[r];
+                if (rt >= 0 && rt != tp.out && tp.send[r] > 0.0f && s.tracks[std::size_t(rt)].solo) sender[std::size_t(t)] = 1;
+            }
+        }
+        for (int u = 0; u < n; ++u)
+            for (int x = s.tracks[std::size_t(u)].out; x >= 0; x = s.tracks[std::size_t(x)].out)
+                if (sender[std::size_t(x)]) {
+                    s.soloFeed[std::size_t(u)] = 1;
+                    break;
+                }
+    }
 }
 
 void Player::route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
@@ -557,8 +596,12 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
     auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
+    // Tracks with a buffer to play into: receivers, and returns a live send could reach.
+    auto buffered = [&](int t) {
+        return s.receives[std::size_t(t)] || (std::size_t(t) < s.liveRecv.size() && s.liveRecv[std::size_t(t)]);
+    };
     for (int t = 0; t < n; ++t)
-        if (s.receives[std::size_t(t)] && wanted(t)) {
+        if (buffered(t) && wanted(t)) {
             std::fill(rb.left(t), rb.left(t) + frames, 0.0f);
             std::fill(rb.right(t), rb.right(t) + frames, 0.0f);
         }
@@ -589,8 +632,8 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             const bool on = mix && (g0 > 0.0f || dg > 0.0f);
             if (ts) ts->set = true;
             if (!on && !isTap) continue;
-            const float* inL = e ? e + extOffset : s.receives[std::size_t(t)] ? rb.left(t) : kSilence;
-            const float* inR = e ? e + kMaxBlock + extOffset : s.receives[std::size_t(t)] ? rb.right(t) : kSilence;
+            const float* inL = e ? e + extOffset : buffered(t) ? rb.left(t) : kSilence;
+            const float* inR = e ? e + kMaxBlock + extOffset : buffered(t) ? rb.right(t) : kSilence;
             float peak = trackPeaks[t];
             for (int i = 0; i < frames; ++i) {
                 const float l = inL[i] * g.left(i);
