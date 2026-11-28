@@ -10,7 +10,7 @@ import { PPQ, type Model, type Takes } from "../../src/arrange/model";
 import { pitchOf, type NoteIn } from "../../src/arrange/midiOps";
 
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
-type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown }> };
+type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown; takes?: Takes }> };
 
 export type CommentHost = { model: Model; parts: { comments: Uint8Array | null }; commentsChanged?: boolean };
 
@@ -23,6 +23,10 @@ function done(o: CommentHost, doc: LoroDoc) {
   o.parts.comments = doc.export({ mode: "snapshot" });
   o.commentsChanged = true;
 }
+/** A new comment or reply id, as the window makes them. */
+const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+/** A comment's replies map (made when it has none yet). */
+const repliesOf = (t: LoroMap): LoroMap => { const r = t.get("replies"); return r instanceof LoroMap ? r : t.setContainer("replies", new LoroMap()); };
 
 /** Where a comment is, in words an agent acts on: the track, the bars (a range's end bar is the last one it covers). */
 function where(m: Model, a: Anchor): { track: string | null; from: string | null; to: string | null; text: string } {
@@ -47,7 +51,7 @@ export function listComments(o: CommentHost, all = false) {
     const r = v.toJSON() as Raw;
     if (r.deleted || (!all && r.resolved)) continue;
     const replies = Object.entries(r.replies ?? {}).filter(([, x]) => x && !x.deleted)
-      .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, ...((x as { takes?: Takes }).takes ? { takes: (x as { takes: Takes }).takes.list.map((k) => k.label) } : {}) }))
+      .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, ...(x.takes ? { takes: x.takes.list.map((k) => k.label) } : {}) }))
       .sort((a, b) => a.at - b.at);
     out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, replies });
   }
@@ -60,10 +64,7 @@ export function replyTo(o: CommentHost, id: string, body: string, by: string, re
   if (!text) throw new Error("reply: some words to say");
   const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
   if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
-  let replies = t.get("replies");
-  if (!(replies instanceof LoroMap)) replies = t.setContainer("replies", new LoroMap());
-  const rid = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  (replies as LoroMap).set(rid, { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null });
+  repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null });
   if (resolve) t.set("resolved", { by: `agent:${by}`, at: Date.now() });
   doc.setNextCommitMessage(`${by}: reply ${id}`);
   doc.commit();
@@ -76,7 +77,7 @@ export function addComment(o: CommentHost, body: string, anchor: Anchor, by: str
   const text = body.trim().slice(0, 4000);
   if (!text) throw new Error("comment: some words to say");
   const doc = open(o), map = doc.getMap("comments");
-  const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const id = newId();
   const m = map.setContainer(id, new LoroMap());
   m.set("author", `agent:${by}`); m.set("at", Date.now()); m.set("body", text); m.set("mentions", []);
   m.set("anchor", anchor); m.set("resolved", null); m.set("editedAt", null); m.set("deleted", null);
@@ -117,11 +118,8 @@ export function replyTakes(o: CommentHost, id: string, clipId: string, takes: No
   }
   if (!(e > s)) throw new Error("takes: they cover no bars");
   const payload: Takes = { clip: c.id, s, e, list };
-  let replies = t.get("replies");
-  if (!(replies instanceof LoroMap)) replies = t.setContainer("replies", new LoroMap());
-  const rid = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   const text = (words ?? `${list.length} takes: ${list.map((x) => x.label).join(", ")}. Tap one to hear it in place, then keep the one you like.`).slice(0, 4000);
-  (replies as LoroMap).set(rid, { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null, takes: payload });
+  repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null, takes: payload });
   doc.setNextCommitMessage(`${by}: takes ${id}`);
   doc.commit();
   done(o, doc);

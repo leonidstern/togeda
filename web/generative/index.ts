@@ -2,17 +2,16 @@
 // generative side thing so easy to fill or clean"): one registry of pattern sources. A source is a module
 // with its name, licence and credit, what it offers (list), how it makes notes, and, when it has data to
 // download, how to fill and clean it. Adding a source is one module and one line in SOURCES below.
-import { algoNotes, styleSpecs } from "./algos";
-import { applyFeel, cleanSet, EGMD_CREDIT, feelOf, fetchExpanded, fetchGroove, GMD_CREDIT, grooveNotes, groovePatterns, indexRepeats, loopBars, setSize } from "./groove";
-import { rulePatterns, ruleNotes } from "./rules";
-import { bassFromKick, euclidArp, kickSteps, motifMelody } from "./pitched";
-export { arrangeSong, FORMS, parseForm } from "./arrange";
-export { vary, type Vary } from "./vary";
-import { buildLean, leanPatterns } from "./lean";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { DATA_DIR } from "./groove";
+import { algoNotes, styleSpecs } from "./algos";
 import { fitTime, TIME_44, timeOf, type Key, type NoteIn, type Pattern, type Time } from "./common";
+import { applyFeel, cleanSet, DATA_DIR, EGMD_CREDIT, feelOf, fetchExpanded, fetchGroove, GMD_CREDIT, grooveNotes, groovePatterns, indexRepeats, loopBars, setSize } from "./groove";
+import { buildLean, leanPatterns } from "./lean";
+import { bassFromKick, euclidArp, kickSteps, motifMelody } from "./pitched";
+import { rulePatterns, ruleNotes } from "./rules";
+export { arrangeSong, FORMS, parseForm } from "./arrange";
+export { vary, type Vary } from "./vary";
 export { timeOf, type Time };
 
 export type { Key, NoteIn, Pattern };

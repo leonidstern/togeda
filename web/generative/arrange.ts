@@ -22,7 +22,6 @@ export const FORMS: Record<string, { bpm: number; form: Section[]; bass: "on" | 
 function s(name: string, bars: number, energy: Section["energy"]): Section { return { name, bars, energy }; }
 
 export type PartClip = { part: "Drums" | "Bass" | "Chords" | "Arp" | "Melody"; at: number; bars: number; name: string; notes: NoteIn[] };
-/** The plan for a genre: sections (start bar, 0-based) and each part's clips with notes. */
 /**
  * A form written out ("intro 8, build 8, drop 16, break 4, drop 16"): each part's name and bars; its
  * energy from its name (intro, outro: low; build, rise, riser: build; break, bridge, breakdown: break;
@@ -38,13 +37,14 @@ export function parseForm(text: string): Section[] {
   });
 }
 /** A form stretched or shrunk to about `bars` bars, each part kept to whole multiples of 2 bars (at least 2). */
-export function fitForm(form: Section[], bars: number): Section[] {
+function fitForm(form: Section[], bars: number): Section[] {
   const total = form.reduce((a, x) => a + x.bars, 0), k = bars / total;
   const out = form.map((x) => ({ ...x, bars: Math.max(2, Math.round((x.bars * k) / 2) * 2) }));
   let diff = bars - out.reduce((a, x) => a + x.bars, 0);
   for (let i = out.length - 1; diff !== 0 && i >= 0; i--) { const step = Math.sign(diff) * Math.min(Math.abs(diff), diff > 0 ? 8 : out[i].bars - 2); out[i].bars += step; diff -= step; }
   return out;
 }
+/** The plan for a genre: sections (start bar, 0-based) and each part's clips with notes. */
 export function arrangeSong(genre: string, key: Key, opts: { melody?: boolean; seed?: number; form?: Section[]; bars?: number; time?: Time } = {}): { bpm: number; sections: (Section & { at: number })[]; clips: PartClip[] } {
   const f = FORMS[genre];
   if (!f) throw new Error(`arrange: a genre of ${Object.keys(FORMS).join(", ")}`);

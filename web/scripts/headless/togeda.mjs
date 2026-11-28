@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // togeda: the headless command line (./togeda.ts). Bundles it with the
 // project code once (esbuild, about 25 ms), kept until a source changes.
-import { createRequire } from "node:module";
+import { createRequire, enableCompileCache } from "node:module";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,6 +10,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, "../..");
 const out = join(HERE, ".build", "togeda.mjs");
 const meta = join(HERE, ".build", "inputs.json");
+// V8's compiled code for the bundle and loro-crdt kept on disk (Node 22.1+; checked against the source, so
+// a new bundle compiles again): about 7 ms off each command's start.
+enableCompileCache?.(join(HERE, ".build", "cache"));
 
 async function fresh() {
   if (!existsSync(out) || !existsSync(meta)) return false;

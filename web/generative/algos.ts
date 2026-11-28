@@ -112,7 +112,7 @@ export function algoNotes(specs: { kick?: string; snare?: string; hats?: string 
  * style's loops, per drum, which rule specs make its bars and how often, and how many bars no rule makes.
  * An electronic style Togeda writes itself (house, techno…) is its own rows.
  */
-export function styleRules(style: string, loopBars: () => LoopBars[]): { specs: [string, number][]; ruleShare: number; loops: number }[] {
+function styleRules(style: string, loopBars: () => LoopBars[]): { specs: [string, number][]; ruleShare: number; loops: number }[] {
   const d = DRUMS[style];
   if (d) {
     const role = (p: number) => (p === K ? 0 : p === S || p === CLAP || p === RIM ? 1 : p === CH || p === OH || p === RIDE ? 2 : -1);
