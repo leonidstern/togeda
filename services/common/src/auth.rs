@@ -15,7 +15,7 @@ use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{decode, decode_header, DecodingKey, Validation};
 use serde::Deserialize;
 use sqlx::PgPool;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 pub enum Auth {
     Dev,
@@ -51,11 +51,36 @@ fn internal(e: impl std::fmt::Display) -> AuthError {
     AuthError::Internal(e.to_string())
 }
 
+/// How long a fetched key set is trusted. A key Supabase removes (revoked)
+/// stops verifying within this time even when tokens keep presenting its id.
+const KEYS_MAX_AGE: Duration = Duration::from_secs(600);
+/// A token with a key id we don't know refetches the set at most this often.
+const KEYS_REFETCH: Duration = Duration::from_secs(60);
+/// After a failed fetch, later requests fail at once for this long instead of
+/// each waiting out its own timeout.
+const KEYS_BACKOFF: Duration = Duration::from_secs(5);
+
 pub struct Jwks {
     url: String,
     issuer: String,
     http: reqwest::Client,
+    /// The key set and when it was fetched. Held only to read or replace it,
+    /// never across the network.
     keys: RwLock<(JwkSet, Option<Instant>)>,
+    /// One fetch at a time; holds when the last fetch failed.
+    fetching: Mutex<Option<Instant>>,
+}
+
+impl Jwks {
+    fn new(url: String, issuer: String) -> Jwks {
+        Jwks {
+            url,
+            issuer,
+            http: reqwest::Client::new(),
+            keys: RwLock::new((JwkSet { keys: vec![] }, None)),
+            fetching: Mutex::new(None),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -152,12 +177,10 @@ impl Auth {
         match std::env::var("SUPABASE_URL") {
             Ok(url) if !url.is_empty() => {
                 let url = url.trim_end_matches('/').to_string();
-                Auth::Jwt(Jwks {
-                    issuer: format!("{url}/auth/v1"),
-                    url: format!("{url}/auth/v1/.well-known/jwks.json"),
-                    http: reqwest::Client::new(),
-                    keys: RwLock::new((JwkSet { keys: vec![] }, None)),
-                })
+                Auth::Jwt(Jwks::new(
+                    format!("{url}/auth/v1/.well-known/jwks.json"),
+                    format!("{url}/auth/v1"),
+                ))
             }
             _ => {
                 // Dev sign-in trusts a URL parameter: never on a deployed service.
@@ -380,6 +403,9 @@ async fn accept_invites(db: &PgPool, user: &str, email: &str) -> Result<(), sqlx
     if email.is_empty() {
         return Ok(());
     }
+    // One transaction: if queueing a project's proxies fails, the invites come
+    // back with it and the next sign-in tries them again.
+    let mut tx = db.begin().await?;
     let joined: Vec<String> = sqlx::query_scalar(
         "with taken as (
            delete from invites where lower(email) = lower($2) returning project, role, expires_at
@@ -391,16 +417,16 @@ async fn accept_invites(db: &PgPool, user: &str, email: &str) -> Result<(), sqlx
     )
     .bind(user)
     .bind(email)
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
     // Another member opens these projects: their files get their proxies.
     for project in joined {
         sqlx::query("select queue_proxies($1::uuid)")
             .bind(&project)
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
     }
-    Ok(())
+    tx.commit().await
 }
 
 impl Jwks {
@@ -411,10 +437,15 @@ impl Jwks {
             .kid
             .clone()
             .ok_or_else(|| bad("token has no kid".into()))?;
+        // Keys past their age are refetched before any token is checked with
+        // them; a failed fetch is an error, never a reason to trust them.
+        if !self.fresh().await {
+            self.refresh(KEYS_MAX_AGE).await.map_err(AuthError::Internal)?;
+        }
         let key = match self.find(&kid).await {
             Some(k) => k,
             None => {
-                self.refresh().await.map_err(AuthError::Internal)?;
+                self.refresh(KEYS_REFETCH).await.map_err(AuthError::Internal)?;
                 self.find(&kid)
                     .await
                     .ok_or_else(|| bad("unknown signing key".into()))?
@@ -435,17 +466,48 @@ impl Jwks {
             .and_then(|jwk| DecodingKey::from_jwk(jwk).ok())
     }
 
-    /// Refetches the key set, at most once a minute (key rotation).
-    async fn refresh(&self) -> Result<(), String> {
-        let mut keys = self.keys.write().await;
-        if keys
+    /// The cached set was fetched less than KEYS_MAX_AGE ago.
+    async fn fresh(&self) -> bool {
+        self.keys
+            .read()
+            .await
             .1
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+            .is_some_and(|t| t.elapsed() < KEYS_MAX_AGE)
+    }
+
+    /// Refetches the key set unless it was fetched less than `min_age` ago
+    /// (a request that waited for another's fetch finds it done). The cache
+    /// stays readable during the fetch: only one request fetches, under its
+    /// own lock, and the cache lock is taken just to swap the result in.
+    async fn refresh(&self, min_age: Duration) -> Result<(), String> {
+        let mut last_failure = self.fetching.lock().await;
+        if self
+            .keys
+            .read()
+            .await
+            .1
+            .is_some_and(|t| t.elapsed() < min_age)
         {
             return Ok(());
         }
-        let set: JwkSet = self
-            .http
+        if last_failure.is_some_and(|t| t.elapsed() < KEYS_BACKOFF) {
+            return Err("jwks fetch failed a moment ago".into());
+        }
+        match self.fetch().await {
+            Ok(set) => {
+                *self.keys.write().await = (set, Some(Instant::now()));
+                *last_failure = None;
+                Ok(())
+            }
+            Err(e) => {
+                *last_failure = Some(Instant::now());
+                Err(e)
+            }
+        }
+    }
+
+    async fn fetch(&self) -> Result<JwkSet, String> {
+        self.http
             .get(&self.url)
             .timeout(Duration::from_secs(5))
             .send()
@@ -454,9 +516,7 @@ impl Jwks {
             .map_err(|e| format!("jwks fetch: {e}"))?
             .json()
             .await
-            .map_err(|e| format!("jwks parse: {e}"))?;
-        *keys = (set, Some(Instant::now()));
-        Ok(())
+            .map_err(|e| format!("jwks parse: {e}"))
     }
 }
 
@@ -497,12 +557,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let auth = Jwks {
-            issuer: format!("{base}/auth/v1"),
-            url: format!("{base}/auth/v1/.well-known/jwks.json"),
-            http: reqwest::Client::new(),
-            keys: RwLock::new((JwkSet { keys: vec![] }, None)),
-        };
+        let auth = Jwks::new(
+            format!("{base}/auth/v1/.well-known/jwks.json"),
+            format!("{base}/auth/v1"),
+        );
         let exp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
