@@ -1021,7 +1021,9 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
 const FS_KEY_FILE = join(homedir(), ".togeda", "freesound.json");
 type FsSound = { id: number; name: string; tags: string[]; description: string; license: string; username: string; duration: number; url: string;
   previews: Record<string, string>; bpm?: number; tonality?: string; loopable?: boolean };
-const fsLicense = (l: string) => (/0\/|zero|Creative Commons 0/i.test(l) ? "CC0 (no credit needed)" : /nc|NonCommercial/i.test(l) ? "CC BY-NC (credit; not for commercial use)" : /by/i.test(l) || /Attribution/i.test(l) ? "CC BY (credit required)" : l);
+// Licenses come as Creative Commons links (…/publicdomain/zero/1.0/, …/licenses/by/4.0/, …/licenses/by-nc/4.0/) or names.
+const fsLicense = (l: string) => (/publicdomain\/zero|Creative Commons 0/i.test(l) ? "CC0 (no credit needed)" : /by-nc|NonCommercial/i.test(l) ? "CC BY-NC (credit; not for commercial use)"
+  : /licenses\/by\b|Attribution/i.test(l) ? "CC BY (credit required)" : /sampling\+/i.test(l) ? "Sampling+ (credit; old license, check its terms)" : l);
 async function freesound(words: string[], a: Args, asJson: boolean, agent: string): Promise<string> {
   if (typeof a.flags.key === "string" && !words.length) {
     mkdirSync(dirname(FS_KEY_FILE), { recursive: true });
@@ -1059,7 +1061,21 @@ async function freesound(words: string[], a: Args, asJson: boolean, agent: strin
       const file = join(dir, `${x.id} ${x.name.replace(/[\\/:*?"<>|]+/g, "_").replace(/\.(wav|aiff?|flac|mp3|ogg)$/i, "")}.mp3`);
       writeFileSync(file, Buffer.from(await r.arrayBuffer()));
       const project = String(a.flags.import);
-      lines.push(await run(["import", project, file, ...(a.flags.track ? ["--track", String(a.flags.track)] : []), ...(a.flags.at ? ["--at", String(a.flags.at)] : []), "--agent", agent]));
+      const done = await run(["import", project, file, ...(a.flags.track ? ["--track", String(a.flags.track)] : []), ...(a.flags.at ? ["--at", String(a.flags.at)] : []), "--agent", agent]);
+      lines.push(done);
+      // Its tempo and key from Freesound's own analysis: Warp to the project's tempo, and into its key (as sounds --import).
+      const id = /#([\w-]+)/.exec(done)?.[1], pm = (await openKept(project)).model, proj = pm.bpm(), sc = pm.scale();
+      if (id && !a.flags["no-warp"] && x.duration >= 1) {
+        const tempoOff = !!x.bpm && Math.abs(x.bpm - proj) >= 0.5 && (x.loopable || x.duration >= 4);
+        let shift = 0;
+        const ls = x.tonality ? parseScale(x.tonality) : null;
+        if (sc && ls && !a.flags["no-key"]) {
+          const minorish = (m: string) => ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(m);
+          const target = minorish(ls.mode) === minorish(sc.mode) ? sc.root : minorish(ls.mode) ? (sc.root + 9) % 12 : (sc.root + 3) % 12;
+          shift = ((((target - ls.root) % 12) + 18) % 12) - 6;
+        }
+        if (tempoOff || shift) lines.push(await run(["warp", project, `#${id}`, "on", "--bpm", String(tempoOff ? x.bpm : proj), ...(shift ? ["--transpose", String(shift)] : []), "--agent", agent]));
+      }
       const credit = `Freesound: "${x.name}" by ${x.username}, ${x.license} (${fsLicense(x.license)}), ${x.url}`;
       await run(["brief", project, "--add", credit, "--agent", agent]);
       const o = await openKept(project);
