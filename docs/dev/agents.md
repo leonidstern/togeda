@@ -485,6 +485,12 @@ drum's most common bar and swing, the side share under 120 Hz and how far
 the mids dip 20-80 ms after each beat against just before the next
 (sidechain). Differences become summary lines and suggested commands
 (pattern algo with their rows, vary --swing, auto --shape duck).
+Harmony (compare 7, Leo "do recs"): only when both files have notes
+(flatness under 0.25, as `similar`), from `music`'s chords by bar as
+numerals against each file's first key: bars per chord, chords used, the
+shortest loop of 1-8 bars that 80% of bars repeat, the share of bars with a
+chord outside the key. Loops compare from the relative major, so one
+progression read in A minor and in C major still matches.
 
 **match and ab** (Leo 2026-11-28, "more on 5", "and 6"): `togeda match`
 puts Apple's AUNBandEQ (every Mac) on Main or a track from compare's

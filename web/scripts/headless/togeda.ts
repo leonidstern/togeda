@@ -471,9 +471,9 @@ async function compareDeep(o: Open, ref: string) {
   const dir = mkdtempSync(join(tmpdir(), "togeda-deep-")), mix = join(dir, "mix.wav");
   await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
   type M = { bpm: number; sections: { label: string; fromBar: number; toBar: number; levelDb: number }[]; energy: { bar: number; db: number; bright: number; width: number; low: number }[];
-    groove: { bar: number; kick: string; snare: string; hats: string }[]; swingPercent: number | null };
+    groove: { bar: number; kick: string; snare: string; hats: string }[]; swingPercent: number | null; chords: string[]; key: { fromBar: number; key: string }[] };
   const music = (f: string) => JSON.parse(execFileSync(renderBin(), ["music", f], { encoding: "utf8", maxBuffer: 64 << 20 })) as M;
-  const feat = (f: string) => JSON.parse(execFileSync(renderBin(), ["features", f], { encoding: "utf8" })) as { lowSidePercent: number; duckDb: number; bands: number[] };
+  const feat = (f: string) => JSON.parse(execFileSync(renderBin(), ["features", f], { encoding: "utf8" })) as { lowSidePercent: number; duckDb: number; bands: number[]; flatness: number };
   const [mm, rm, mf, rf] = [music(mix), music(ref), feat(mix), feat(ref)];
   rmSync(dir, { recursive: true, force: true });
   const r1 = (x: number) => Math.round(x * 10) / 10, P = JSON.stringify(o.dir), suggested: string[] = [], say: string[] = [];
@@ -512,7 +512,54 @@ async function compareDeep(o: Open, ref: string) {
     say.push(`theirs pumps: the mids dip ${r1(mf.duckDb - rf.duckDb)} dB more after each beat than yours (sidechain)`);
     suggested.push(`togeda auto ${P} <pad or bass track> vol --shape duck --from 1 --to 9 --depth ${Math.min(10, Math.round(mf.duckDb - rf.duckDb + 2))} --dry-run   # a pump like theirs`);
   }
-  return { report: { sections, arrangement, groove, swing, lowEnd: low, summary: say }, suggested };
+  // 5. Harmony (compare 7): chord rhythm, how many chords, the loop they repeat, chords outside the key; only
+  // between two files that have notes (flatness as in similar), in numerals so any key compares.
+  const pitched = mf.flatness < 0.25 && rf.flatness < 0.25;
+  const harmony = pitched ? (() => {
+    const a = harmonyOf(mm), c = harmonyOf(rm);
+    if (!a || !c) return null;
+    if (Math.abs(a.barsPerChord - c.barsPerChord) >= 1) say.push(`chord rhythm: yours changes chord every ${a.barsPerChord} bars, theirs every ${c.barsPerChord}`);
+    if (Math.abs(a.distinct - c.distinct) >= 3) say.push(`${a.distinct} different chords in yours, ${c.distinct} in theirs`);
+    if (a.asMajor.join(" ") === c.asMajor.join(" ")) say.push(`the same progression as theirs (${c.loopChords.join(" ")} in their key)`);
+    else if (a.loopBars && c.loopBars && a.loopBars !== c.loopBars) say.push(`your chords repeat every ${a.loopBars} bars, theirs every ${c.loopBars}`);
+    if (Math.abs(a.outsideKeyPercent - c.outsideKeyPercent) >= 20) say.push(`${a.outsideKeyPercent}% of your bars have a chord outside the key, ${c.outsideKeyPercent}% of theirs`);
+    return { mix: a, reference: c };
+  })() : null;
+  return { report: { sections, arrangement, groove, swing, lowEnd: low, harmony: harmony ?? (pitched ? "no chords found" : "left out: one of them has no notes (drums or noise)"), summary: say }, suggested };
+}
+
+const PCS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const NUMERALS = ["I", "bII", "II", "bIII", "III", "IV", "#IV", "V", "bVI", "VI", "bVII", "VII"];
+/**
+ * A file's harmony from togeda-render's chords by bar: numerals against its first key (lower case = minor),
+ * bars per chord, chords used, the shortest loop (1-8 bars) that 80% of bars repeat, chords outside the key.
+ */
+function harmonyOf(m: { chords: string[]; key: { key: string }[] }) {
+  const bars = m.chords.filter((c) => c !== "N");
+  if (bars.length < 2 || !m.key.length) return null;
+  const key = m.key[0].key, tonic = PCS.indexOf(key.replace(/m$/, "")), minor = key.endsWith("m");
+  const num = (ch: string) => { const r = PCS.indexOf(ch.replace(/m$/, "")); if (r < 0 || tonic < 0) return ch; const n = NUMERALS[(r - tonic + 12) % 12]; return ch.endsWith("m") ? n.replace(/[IV]+/, (r2) => r2.toLowerCase()) : n; };
+  const seq = m.chords.map((c) => (c === "N" ? "-" : num(c)));
+  const runs: string[] = [];
+  for (const x of seq) if (x !== "-" && runs[runs.length - 1] !== x) runs.push(x);
+  let loopBars = 0;
+  for (let p = 1; p <= 8 && !loopBars; p++) {
+    let same = 0, all = 0;
+    for (let i = p; i < seq.length; i++) if (seq[i] !== "-") { all++; if (seq[i] === seq[i - p]) same++; }
+    if (all >= p && same / all >= 0.8) loopBars = p;
+  }
+  const loopNums: string[] = [];
+  for (const x of (loopBars ? seq.slice(seq.findIndex((y) => y !== "-")).slice(0, loopBars) : runs.slice(0, 8))) if (x !== "-" && loopNums[loopNums.length - 1] !== x) loopNums.push(x);
+  // Numerals count from the tonic's major scale, so a minor key's own III, VI and VII are bIII, bVI and bVII.
+  const inKey = minor ? ["i", "ii", "bIII", "iv", "v", "V", "bVI", "bVII"] : ["I", "ii", "iii", "IV", "V", "vi"];
+  const named = (n: string) => { const up = n.replace(/[iv]+/, (r2) => r2.toUpperCase()), i = NUMERALS.indexOf(up); if (i < 0 || tonic < 0) return n; return PCS[(tonic + i) % 12] + (n === up ? "" : "m"); };
+  return {
+    key, barsPerChord: Math.round((bars.length / Math.max(1, runs.length)) * 10) / 10, distinct: new Set(bars).size,
+    loopBars: loopBars || null, loop: loopNums, loopChords: loopNums.map(named),
+    // The loop counted from the relative major, so Am F C G in A minor and in C major (one key read two ways) match.
+    asMajor: loopNums.map((n) => { const c2 = named(n), r = PCS.indexOf(c2.replace(/m$/, "")), t = (tonic + (minor ? 3 : 0)) % 12; const x = NUMERALS[(r - t + 12) % 12]; return c2.endsWith("m") ? x.replace(/[IV]+/, (r2) => r2.toLowerCase()) : x; }),
+    outsideKeyPercent: Math.round((100 * seq.filter((x) => x !== "-" && !inKey.includes(x)).length) / bars.length),
+  };
 }
 
 /**

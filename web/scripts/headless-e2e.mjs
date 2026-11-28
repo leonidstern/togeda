@@ -160,7 +160,7 @@ try {
   {
     clicks(join(tmp, "deep-clicks.wav"), 16, 120);
     const dp = json("compare", P, join(tmp, "deep-clicks.wav"), "--deep").result.deep;
-    ok(dp && Array.isArray(dp.sections) && dp.groove.length === 3 && typeof dp.lowEnd.duckAfterBeatDb.mix === "number" && dp.arrangement.bars.length === 2, "compare --deep: sections, arrangement, groove, low end");
+    ok(dp && Array.isArray(dp.sections) && dp.groove.length === 3 && typeof dp.lowEnd.duckAfterBeatDb.mix === "number" && dp.arrangement.bars.length === 2 && (typeof dp.harmony === "string" || typeof dp.harmony?.mix?.barsPerChord === "number"), "compare --deep: sections, arrangement, groove, low end; harmony");
   }
 
   // A/B at equal loudness, and an EQ match (Mac, the plug-in host): both against the clicks reference.
