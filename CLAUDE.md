@@ -848,7 +848,10 @@ follow, add one line here in the same PR.
   window count (read on close and every 3 s while open); a preset picked there
   is a named edit ("Rhodes: Omnisphere preset → Humble Rhodes") and diff, info
   and fx name the loaded preset. A .togeda opened from a folder no project
-  keeps stays in that folder (no "name 2" copies).
+  keeps stays in that folder (no "name 2" copies); the same project opened
+  from a copy of its folder moves to that folder (Leo 2026-11-28, "it should
+  not open tons of scores projects": one project, one folder), and Projects
+  names a project's folder when it isn't named like the project.
   docs/dev/agents.md.
   An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
   picture --attach` copies the video into the project folder's Picture/ and

@@ -895,6 +895,12 @@ function withWaiting(l: ProjectLists | null): ProjectLists | null {
   };
 }
 
+/** " · in “labit demo score (X square)”" when a project's folder isn't named as the project (Leo 2026-11-28: ten rows all "labit demo score"). */
+const inFolder = (p: { id: string; name: string }) => {
+  const f = localProjects().find((x) => x.id === p.id)?.folder;
+  return f && f !== p.name ? ` · in “${f}”` : "";
+};
+
 /** Songs made on this computer that aren't on the server yet (../../localProjects.ts), as rows of My Projects. */
 const localRows = (mine: ProjectRow[]): ProjectRow[] => localProjects()
   .filter((p) => !mine.some((m) => m.id === p.id))
@@ -999,9 +1005,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const toAlbum = (p: ProjectRow): MenuEntry[] => albums.filter((a) => !a.songs.some((s) => s.id === p.id))
     .map((a) => ({ id: `b-album-add-${a.id}`, label: `Add to ${a.name}`, run: () => void run(() => albumPatch(a, { songs: [...a.songs.map((s) => s.id), p.id] }))() }));
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
-    ? { key: `p:${p.id}`, title: p.name, sub: isLocked(p.id) ? "Open now · Locked to this Mac" : "Open now", dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
+    ? { key: `p:${p.id}`, title: p.name, sub: `${isLocked(p.id) ? "Open now · Locked to this Mac" : "Open now"}${inFolder(p)}`, dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
-      key: `p:${p.id}`, title: p.name, sub: isLocalProject(p.id) ? (isLocked(p.id) ? "Locked to this Mac" : "Only on this computer") : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
+      key: `p:${p.id}`, title: p.name, sub: `${isLocalProject(p.id) ? (isLocked(p.id) ? "Locked to this Mac" : "Only on this computer") : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`}${inFolder(p)}`, go: () => open(p.id),
       // No new tab in the Mac app's window: it has none.
       menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, ...(inApp ? [] : [{ id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }]),
         // Tracks from it into the song open here (../trackCopy.ts).

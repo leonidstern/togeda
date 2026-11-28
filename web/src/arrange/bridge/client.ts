@@ -653,6 +653,14 @@ export class BridgeClient {
     const m = await this.request({ t: "songMove", project, to }, 10_000);
     if (m.t !== "songMoved") throw new Error(`${BRIDGE_START} sent something else.`);
   }
+  /**
+   * A project opened from a copy of its folder (an agent's): that folder becomes the project's, so one project
+   * stays one folder (Leo 2026-11-28, "it should not open tons of scores projects"). False when it couldn't.
+   */
+  async songRelink(project: string, token: string, name: string): Promise<boolean> {
+    const m = await this.request({ t: "songRelink", project, token, name }, 10_000).catch(() => null);
+    return m?.t === "song";
+  }
   /** Lock to This Mac (cloud upload pick 8): the app then never uploads the project's audio. */
   async songLock(project: string, on: boolean): Promise<boolean> {
     const m = await this.request({ t: "songLock", project, on }, 10_000);
@@ -665,7 +673,7 @@ export class BridgeClient {
    * sounds another writer put in Audio Files. An older app never says so.
    */
   async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[]; inbox: { id: string; kind: "flush" | "edit"; token?: string }[] }> {
-    const m = await this.request({ t: "songCheck", project }, 10_000);
+    const m = await this.request({ t: "songCheck", project, inbox: true }, 10_000); // inbox: this page answers agents' asks
     if (m.t !== "songChecked") return { changed: false, audio: [], inbox: [] };
     return { changed: m.changed, token: m.token, audio: m.audio, inbox: m.inbox ?? [] };
   }

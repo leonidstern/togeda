@@ -196,6 +196,22 @@ std::string SongFolders::projectAt(const fs::path& dir) const {
     return "";
 }
 
+bool SongFolders::relink(const std::string& project, const fs::path& dir) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end() || !projectAt(dir).empty()) return false;
+    const Song keep = it->second;
+    songs_.erase(it);
+    if (!adopt(project, dir, keep.name)) {
+        songs_.emplace(project, keep);
+        return false;
+    }
+    Song& s = songs_.at(project);
+    s.locked = keep.locked;
+    s.lastBackup = keep.lastBackup;
+    save();
+    return true;
+}
+
 bool SongFolders::adopt(const std::string& project, const fs::path& dir, const std::string& name) {
     if (project.empty() || songs_.count(project) || !projectAt(dir).empty()) return false;
     std::error_code ec;

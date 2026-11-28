@@ -17,6 +17,7 @@
 // A new song is made first and opened; what goes into it waits in ../kept.ts
 // under `open:<id>` and runs once the song is open (runPendingOpen).
 
+import { refreshSongFolder } from "./songFolder";
 import { LoroDoc } from "loro-crdt/web";
 import { api } from "../account";
 import { getKept, putKept } from "../kept";
@@ -116,6 +117,9 @@ export async function takeOpens(bridge: BridgeClient, current: string, go: (id: 
       // A song this computer has, or one you can open online: that song, and the file's new edits offered.
       const known = !!id && ((await haveHere(id)) || (navigator.onLine && (await onServer(id))));
       if (id && known) {
+        // Opened from a folder no project keeps (an agent's copy of this one's): the project moves to that folder
+        // instead of the app writing elsewhere, so what you opened is what you edit (Leo 2026-11-28).
+        if (!f.project && song.project === id && await haveHere(id) && await bridge.songRelink(id, f.token, f.name)) refreshSongFolder();
         if (id === current) { await merge(song, offer); continue; }
         await putKept(`open:${id}`, { ...offer, kind: "merge" } satisfies Pending);
         go(id);
