@@ -65,6 +65,11 @@ public:
 
 private:
     void acceptLoop();
+    void reap();  // joins the threads of connections that ended
+    struct ConnThread {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
     ServerHandlers handlers_;
     const TlsIdentity* tls_;
     Sock listenFd_ = kNoSocket;
@@ -72,7 +77,7 @@ private:
     std::atomic<bool> running_{false};
     std::thread acceptThread_;
     std::mutex mutex_;
-    std::vector<std::thread> connThreads_;
+    std::vector<ConnThread> connThreads_;
     std::vector<std::weak_ptr<Connection>> conns_;
     std::atomic<int> nextId_{1};
 };

@@ -160,7 +160,8 @@ public:
     int generation() const { return generation_.load(std::memory_order_acquire); }
     int buffer() const { return buffer_.load(std::memory_order_relaxed); }
     // Waits until now() >= frame; false when the interface stops or ms pass.
-    bool waitUntil(int64_t frame, int ms) const;
+    // `gen`: the interface generation the caller started with (-1: the current one); another one ends the wait.
+    bool waitUntil(int64_t frame, int ms, int gen = -1) const;
     // Audio for output pair `pair` (0: outputs 1-2) at io frames [at, at + n).
     // Frames too close to play are skipped. A render (an export, Commit)
     // takes a pair over from live playback while it runs.
@@ -207,6 +208,8 @@ public:
 private:
     void cycle(const float* const* in, int ins, float* const* out, int outs, int frames, uint64_t hostTime);
     void keeper();
+    void midiWorker();
+    void anchor(int64_t& frame, uint64_t& host, double& perFrame) const;
     void save();
 
     std::unique_ptr<AudioDuplex> duplex_;
@@ -230,10 +233,13 @@ private:
     std::atomic<int> generation_{0};
     std::atomic<int> buffer_{256};
     // The host clock at the last cycle, as a seqlock so hostAt reads a pair.
+    // The fields are atomic (relaxed) so reading them beside the I/O thread's write is no data race; the
+    // sequence number makes a read see one cycle's three values together.
     std::atomic<uint32_t> anchorSeq_{0};
-    int64_t anchorFrame_ = 0;
-    uint64_t anchorHost_ = 0;
-    double hostPerFrame_ = 1e9 / kRate;
+    std::atomic<int64_t> anchorFrame_{0};
+    std::atomic<uint64_t> anchorHost_{0};
+    std::atomic<double> anchorPerFrame_{1e9 / kRate};  // hostPerFrame_ as of that cycle
+    std::atomic<double> hostPerFrame_{1e9 / kRate};    // the keeper sets it for the interface it opens
 
     std::unique_ptr<std::atomic<float>[]> out_, in_;  // kChannels * kRing each
 
@@ -256,6 +262,22 @@ private:
     std::mutex listenMutex_;
     int nextListener_ = 1;
     bool tellTrip_ = false;  // mutex_: listeners to tell once it's let go
+
+    // MIDI sent from inside a cycle: queued here (one producer, the I/O thread), sent by midiThread_, so
+    // a held lock or a port opening never delays the cycle. Port names longer than a slot are dropped.
+    struct MidiOut {
+        char port[192];
+        uint8_t data[3];
+        uint8_t n;
+        uint64_t when;
+    };
+    static constexpr uint32_t kMidiRing = 512;
+    std::unique_ptr<MidiOut[]> midiRing_ = std::make_unique<MidiOut[]>(kMidiRing);
+    std::atomic<uint32_t> midiW_{0}, midiR_{0};
+    std::thread midiThread_;
+    std::mutex midiMutex_;
+    std::condition_variable midiWake_;
+    std::atomic<bool> midiQuit_{false};
 
     static constexpr int kClients = 64;
     std::atomic<CycleClient*> clients_[kClients] = {};
