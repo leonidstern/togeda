@@ -396,18 +396,21 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     if (key === "?") { help = true; return draw(); }
     const t = tracks()[sel];
     const open = host.comments(o).filter((x) => !x.resolved), th = open[Math.max(0, Math.min(pick, open.length - 1))];
-    switch (key) {
+    // In Comments a number picks one of the agent's choices only when there is that choice; otherwise 1-5 switch
+    // views as everywhere else (Leo 2026-11-28, "tui hangs on comments": 1, 2, 4, 5 did nothing there).
+    const choices = (view === "talk" && th?.replies[th.replies.length - 1]?.choices) || [];
+    const picks = /^[1-6]$/.test(key) && Number(key) <= choices.length;
+    if (!picks) switch (key) {
       case "q": case "\x03": return quit();
       case "\t": view = view === "arr" ? "mix" : view === "mix" ? "talk" : view === "talk" ? "notes" : view === "notes" ? "fx" : "arr"; return draw();
-      case "1": if (view !== "talk") { view = "arr"; return draw(); } break;
-      case "2": if (view !== "talk") { view = "mix"; return draw(); } break;
-      case "3": if (view !== "talk") { view = "talk"; return draw(); } break;
-      case "4": if (view !== "talk") { view = "notes"; rollBar = bar0; return draw(); } break;
-      case "5": if (view !== "talk") { view = "fx"; fxOpen = false; return draw(); } break;
+      case "1": view = "arr"; return draw();
+      case "2": view = "mix"; return draw();
+      case "3": view = "talk"; return draw();
+      case "4": view = "notes"; rollBar = bar0; return draw();
+      case "5": view = "fx"; fxOpen = false; return draw();
     }
-    if (view === "talk" && /^[1-6]$/.test(key) && th) {
-      const last = th.replies[th.replies.length - 1], c = last?.choices?.[Number(key) - 1];
-      if (!c) return;
+    if (picks && th) {
+      const c = choices[Number(key) - 1];
       const text = `Picked ${c.replace(/ \(recommended\)$/, "")}`;
       await act(["reply", th.id, text, "--by", "you"], text);
       return ask(th.id, text);
