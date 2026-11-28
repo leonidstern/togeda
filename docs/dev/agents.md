@@ -379,3 +379,15 @@ project's Notes and Credits.txt. Other installed plug-ins mapped on this Mac
 (2026-11-28): 31 of 146 give sounds (Melda's numbered program slots and
 VST3 "ProgramChan" placeholders are dropped); readers for Omnisphere's
 library, Arturia's preset database (SQLite) and FabFilter's .ffp files.
+
+**Patterns** (Leo 2026-11-28, "groove midi plus rules", "yes"):
+`web/scripts/headless/patterns.ts`. Rules: drums by genre on 16-step grids
+in General MIDI (fill: toms into the next bar; build: a snare roll that
+doubles each bar; drop: a crash; break: no kick), basslines and chords from
+a 4-bar progression in the key (minor i VI III VII, major I V vi IV).
+Groove MIDI (Magenta, CC BY 4.0) is fetched to ~/.togeda/patterns only on
+`patterns fetch` (3 MB zip, the system's unzip/tar) and indexed from its
+info.csv (4/4 takes: 1,138); its Roland TD-11 notes are mapped to General
+MIDI. `--feel` takes a take's median per-16th timing and relative velocity
+and lays them on any pattern. Credits go to the project's Notes and
+Credits.txt once per take.

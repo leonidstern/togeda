@@ -123,6 +123,18 @@ try {
   const stems = json("bounce", P, "--stems").result.files;
   ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
 
+  // Patterns (Leo 2026-11-28, "groove midi plus rules"): a rule pattern in the project's key, a fill, a bassline.
+  {
+    const Y = join(tmp, "Patterns");
+    togeda("new", Y);
+    togeda("scale", Y, "F minor");
+    ok(/techno on Drums at 1\.1\.1, 4 bars, 104 notes/.test(togeda("pattern", Y, "techno", "--bars", "4")), "pattern: 4 bars of techno drums on a new Drums track");
+    const bass = json("pattern", Y, "bass-offbeat", "--bars", "1").result;
+    const notes = json("info", Y).result.tracks.find((t) => t.name === "Bass").clips[0].notes;
+    ok(/4 notes/.test(bass) && notes === 4, "pattern bass-offbeat: four offbeat roots in F minor");
+    ok(/arp-up/.test(togeda("patterns", "arp")) && fails("pattern", Y, "no-such-pattern"), "patterns lists them; an unknown one fails");
+  }
+
   // Sends, section edits, exports (Leo 2026-11-28, "do recs, 9, 10").
   {
     const X = join(tmp, "Edits");
