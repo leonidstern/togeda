@@ -10,7 +10,8 @@
 // A pattern becomes notes in beats from its start (NoteIn, ../../src/arrange/midiOps.ts); a drummer's
 // feel (per-16th timing and velocity from a Groove MIDI take) can be laid onto any pattern.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readSmf } from "../../src/arrange/smf";
@@ -18,6 +19,8 @@ import type { NoteIn } from "../../src/arrange/midiOps";
 
 export const GROOVE_DIR = process.env.TOGEDA_PATTERNS ?? join(homedir(), ".togeda", "patterns");
 const GMD_URL = "https://storage.googleapis.com/magentadata/datasets/groove/groove-v1.0.0-midionly.zip";
+const EGMD_URL = "https://storage.googleapis.com/magentadata/datasets/e-gmd/v1.0.0/e-gmd-v1.0.0-midi.zip";
+export const EGMD_CREDIT = "Expanded Groove MIDI Dataset, Callender, Hawthorne and Engel (Google Magenta), CC BY 4.0, https://magenta.tensorflow.org/datasets/e-gmd";
 export const GMD_CREDIT = "Groove MIDI Dataset, Gillick, Roberts, Engel, Eck and Bamman (Google Magenta), CC BY 4.0, https://magenta.tensorflow.org/datasets/groove";
 
 // General MIDI drums.
@@ -163,8 +166,45 @@ function indexGroove(): string {
   return `Groove MIDI: ${list.length} takes (${list.filter((p) => !p.fill).length} grooves, ${list.filter((p) => p.fill).length} fills): ${[...styles].sort((a, b) => b[1] - a[1]).map(([s, k]) => `${s} ${k}`).join(", ")}`;
 }
 export function groovePatterns(): Pattern[] {
-  const f = join(GROOVE_DIR, "groove-midi.json");
-  return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Pattern[]) : [];
+  return ["groove-midi.json", "e-gmd.json"].flatMap((n) => { const f = join(GROOVE_DIR, n); return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Pattern[]) : []; });
+}
+
+/**
+ * Expanded Groove MIDI (Leo 2026-11-28, "use expanded as side connector", "no audio just midi"): its MIDI
+ * set (107 MB), the same performances replayed on 43 drum kits. Of a take's 43 files only a few differ
+ * (each kit family's own note mapping: acoustic, electronic like 808 and 909, layered…), so only the
+ * distinct ones are kept and indexed, each tagged with the kits that use it; the rest are deleted.
+ */
+export async function fetchExpanded(): Promise<string> {
+  const dir = join(GROOVE_DIR, "e-gmd");
+  mkdirSync(dir, { recursive: true });
+  const zip = join(dir, "e-gmd-midi.zip");
+  const r = await fetch(EGMD_URL);
+  if (!r.ok) throw new Error(`Expanded Groove MIDI download failed (${r.status})`);
+  writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
+  if (process.platform === "win32") execFileSync("tar", ["-xf", zip, "-C", dir]);
+  else execFileSync("unzip", ["-q", "-o", zip, "-d", dir]);
+  rmSync(zip, { force: true });
+  const root = join(dir, "e-gmd-v1.0.0");
+  const rows = readFileSync(join(root, "e-gmd-v1.0.0.csv"), "utf8").trim().split(/\r?\n/).slice(1).map((l) => l.split(","));
+  const byHash = new Map<string, { row: string[]; kits: string[] }>();
+  for (const row of rows) {
+    const [, , , , , , sig, , , midi] = row, kit = row.slice(11).join(",");
+    const f = join(root, midi);
+    if (sig !== "4-4" || !existsSync(f)) continue;
+    const h = createHash("sha1").update(readFileSync(f)).digest("hex");
+    const had = byHash.get(h);
+    if (had) { had.kits.push(kit); rmSync(f, { force: true }); } else byHash.set(h, { row, kits: [kit] });
+  }
+  const list: Pattern[] = [...byHash.values()].map(({ row, kits }) => {
+    const [drummer, , id, style, bpm, type, , dur, , midi] = row;
+    const variant = midi.match(/_(\d+)\.midi$/)?.[1] ?? "1";
+    return { name: `egmd-${id.replace(/\//g, "-")}-${variant}`, source: "groove" as const, kind: "drums" as const, style: style.split("/")[0], bpm: Number(bpm),
+      bars: Math.max(1, Math.round((Number(dur) * Number(bpm)) / 240)), fill: type === "fill", tags: [style, type, drummer, ...kits.map((k) => `kit ${k}`)],
+      file: join(root, midi), credit: EGMD_CREDIT, drummer };
+  });
+  writeFileSync(join(GROOVE_DIR, "e-gmd.json"), JSON.stringify(list));
+  return `Expanded Groove MIDI: ${list.length} distinct takes kept (of ${rows.length}; the rest were the same notes for other kits), tagged with their kits (808 Simple, 909 Simple, Acoustic Kit…)`;
 }
 /** A Groove MIDI take as General MIDI drum notes, `bars` bars from bar `from` (1-based) of the take, in beats. */
 export function grooveNotes(p: Pattern, bars: number, from = 1): NoteIn[] {

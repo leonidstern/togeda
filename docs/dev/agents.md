@@ -391,3 +391,8 @@ info.csv (4/4 takes: 1,138); its Roland TD-11 notes are mapped to General
 MIDI. `--feel` takes a take's median per-16th timing and relative velocity
 and lays them on any pattern. Credits go to the project's Notes and
 Credits.txt once per take.
+Expanded Groove MIDI (Leo 2026-11-28, "use expanded as side connector",
+"no audio just midi"): `patterns fetch --expanded` takes its MIDI set
+(107 MB); of each take's 43 kit files only the distinct ones are kept
+(4,473 of 45,537, about 55 MB), tagged with the kits that use them (808
+Simple, 909 Simple, Acoustic Kit…), credited as E-GMD (CC BY 4.0).

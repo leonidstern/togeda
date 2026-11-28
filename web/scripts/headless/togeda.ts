@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { applyFeel, feelOf, fetchGroove, grooveNotes, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
+import { applyFeel, feelOf, fetchExpanded, fetchGroove, grooveNotes, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -1983,7 +1983,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
-      "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--fill] [--bpm n] | fetch   patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
+      "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--fill] [--bpm n] | fetch [--expanded]   patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
@@ -2247,7 +2247,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (cmd === "patterns") {
     // togeda patterns [search words] [--kind drums|bass|chords|arp] [--fill] [--bpm n] [--max n] | fetch
     const a = parse(rest);
-    if (a.pos[0] === "fetch") return fetchGroove();
+    if (a.pos[0] === "fetch") return a.flags.expanded ? fetchExpanded() : fetchGroove();
     const words = a.pos.filter((w) => w !== "search").map((w) => w.toLowerCase());
     const list = [...rulePatterns(), ...groovePatterns()].filter((p) =>
       words.every((w) => `${p.name} ${p.style} ${p.tags.join(" ")}`.toLowerCase().includes(w)) && (!a.flags.kind || p.kind === a.flags.kind)
@@ -2255,7 +2255,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const max = a.flags.max ? num(a.flags.max, "max") : 60;
     if (asJson) return JSON.stringify(list.slice(0, max), null, 2);
     const fetched = groovePatterns().length > 0;
-    return [...list.slice(0, max).map((p) => `${p.name}  ${p.kind}${p.bpm ? `  ${p.bpm} BPM` : ""}  ${p.bars} bar${p.bars === 1 ? "" : "s"}  ${p.source === "groove" ? `Groove MIDI (${p.drummer})` : "rules"}  ${p.tags.join(", ")}`),
+    return [...list.slice(0, max).map((p) => `${p.name}  ${p.kind}${p.bpm ? `  ${p.bpm} BPM` : ""}  ${p.bars} bar${p.bars === 1 ? "" : "s"}  ${p.source === "groove" ? `${p.name.startsWith("egmd-") ? "Expanded Groove MIDI" : "Groove MIDI"} (${p.drummer})` : "rules"}  ${p.tags.join(", ")}`),
       `${list.length} found${fetched ? "" : " (Groove MIDI's real drummers too after: togeda patterns fetch)"}`].join("\n");
   }
   if (cmd === "sounds") {
