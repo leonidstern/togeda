@@ -5,6 +5,10 @@
 import { algoNotes, styleSpecs } from "./algos";
 import { applyFeel, cleanSet, EGMD_CREDIT, feelOf, fetchExpanded, fetchGroove, GMD_CREDIT, grooveNotes, groovePatterns, indexRepeats, loopBars, setSize } from "./groove";
 import { rulePatterns, ruleNotes } from "./rules";
+import { buildLean, leanPatterns } from "./lean";
+import { existsSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DATA_DIR } from "./groove";
 import type { Key, NoteIn, Pattern } from "./common";
 
 export type { Key, NoteIn, Pattern };
@@ -24,6 +28,9 @@ export const SOURCES: Source[] = [
     here: () => true, size: () => 0, list: rulePatterns },
   { id: "algos", name: "Rhythm algorithms", licence: "Togeda's own", credit: null, what: "Euclidean, additive, every n, deep, complement, cellular automata, Turing machine, probability grids, Markov, styles learned from the drummers' loops",
     here: () => true, size: () => 0, list: () => rulePatterns().filter((p) => p.name === "algo") },
+  { id: "lean", name: "Lean drummers", licence: "CC BY 4.0", credit: GMD_CREDIT, what: "the drummers' sets distilled: loops no rule makes and distinct fills, notes inside, a few MB; built from groove-midi and e-gmd, kept when they're cleaned",
+    here: () => leanPatterns().length > 0, size: () => { try { return statSync(join(DATA_DIR, "lean.json")).size; } catch { return 0; } }, list: leanPatterns,
+    fill: async () => buildLean(), clean: () => { const f = join(DATA_DIR, "lean.json"), had = existsSync(f); rmSync(f, { force: true }); return had ? "lean: removed from this computer" : "lean: wasn't here"; } },
   { id: "groove-midi", name: "Groove MIDI", licence: "CC BY 4.0", credit: GMD_CREDIT, what: "10 drummers' real grooves and fills (rock, funk, jazz, hip-hop, latin…), 3 MB",
     ...DRUMMER_SETS("groove-midi"), fill: async () => `${await fetchGroove()}\n${indexRepeats()}` },
   { id: "e-gmd", name: "Expanded Groove MIDI", licence: "CC BY 4.0", credit: EGMD_CREDIT, what: "the same drummers mapped for 43 kits (808, 909, acoustic…), distinct takes only, about 40 MB",
@@ -49,6 +56,10 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
     chosen = { kick: o.algo?.kick ?? st?.kick ?? "e4", snare: o.algo?.snare ?? st?.snare ?? "e2+4", hats: o.algo?.hats ?? st?.hats ?? "n2" };
     notes = algoNotes(chosen, o.bars, o.seed ?? 1, loopBars);
     if (st && !rulePatterns().some((r) => r.name === o.algo!.style)) credits.push(`algo --style ${o.algo!.style}: kick ${chosen.kick}, snare ${chosen.snare}, hats ${chosen.hats} (learned from ${GMD_CREDIT.split(",")[0]} loops)`);
+  } else if (p.notes) {
+    // Notes kept inside (lean): its unit played again to fill the bars.
+    notes = [];
+    for (let b = 0; b < o.bars; b += p.bars) for (const [pitch, at, length, velocity] of p.notes) if (b * 4 + at < o.bars * 4) notes.push({ pitch, at: b * 4 + at, length, velocity });
   } else if (p.file && o.loop) {
     if (!p.loop) throw new Error(`${p.name} has no repeating loop (a fill, or played freely); place it whole`);
     const unit = grooveNotes(p, p.loop.bars, p.loop.at);

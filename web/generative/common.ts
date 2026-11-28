@@ -11,7 +11,9 @@ export type Pattern = { name: string; source: string; kind: "drums" | "bass" | "
   style: string; bpm: number; bars: number; fill?: boolean; tags: string[]; file?: string; credit?: string; drummer?: string;
   /** Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"): the take's main loop, its length in
    *  bars and the bar it first plays at, how many times it comes back, and the group of takes sharing it (first is shown). */
-  loop?: { bars: number; at: number; repeats: number; key: string }; group?: string; sameAs?: number };
+  loop?: { bars: number; at: number; repeats: number; key: string }; group?: string; sameAs?: number;
+  /** Notes kept inside the pattern (the lean source): [pitch, beat, length, velocity], one unit of `bars`. */
+  notes?: [number, number, number, number][] };
 
 
 export type Key = { root: number; minor: boolean };

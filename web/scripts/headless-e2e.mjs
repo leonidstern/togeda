@@ -135,6 +135,8 @@ try {
     ok(/arp-up/.test(togeda("patterns", "arp")) && fails("pattern", Y, "no-such-pattern"), "patterns lists them; an unknown one fails");
     // Rhythm algorithms: Euclidean 4 on the kick, E(2,16) moved to the backbeat, every 2nd step on the hats: 4 + 2 + 8 notes a bar.
     ok(/1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--kick", "e4", "--snare", "e2+4", "--hats", "n2", "--bars", "1", "--at", "3")), "pattern algo: Euclidean, rotated and every-n parts");
+    // The lean source, when this computer has built it (togeda patterns fill lean): a loop with its own notes.
+    if (/lean\s+here/.test(togeda("patterns", "sources"))) { const lf = togeda("patterns", "--source", "lean", "--max", "1").split("\n")[0].split(/\s+/)[0]; ok(/notes/.test(togeda("pattern", Y, lf, "--bars", "2", "--at", "5", "--track", "Lean")), `pattern from the lean source (${lf})`); }
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
   }
 

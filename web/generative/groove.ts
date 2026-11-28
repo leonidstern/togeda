@@ -125,7 +125,7 @@ export function applyFeel(notes: NoteIn[], feel: { offset: number[]; velocity: n
  * 16-character rows; ghost notes (velocity under 40) left out, so a loop played with small
  * variations still reads the same.
  */
-function barPrints(p: Pattern): string[] {
+export function barPrints(p: Pattern): string[] {
   const smf = readSmf(readFileSync(p.file!));
   const notes = smf.tracks.flatMap((t) => t.notes);
   const end = Math.max(0, ...notes.map((n) => n.t));

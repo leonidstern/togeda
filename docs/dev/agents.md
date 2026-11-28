@@ -431,3 +431,10 @@ to fill or clean"): `web/generative/` (README there): a registry of sources
 `togeda patterns sources | fill <source> | clean <source> | repeats`
 (`fetch` still works). Out of the page's build (Node parts: files and
 downloads); its own paths are in optimize.yml's filters.
+The lean source (Leo 2026-11-28, "keep lean source as we done here"):
+`patterns fill lean` distills whatever drummers' sets are here into
+lean.json: the distinct loops no rule makes on every drum (Euclidean, every
+n, additive, deep, complement; 381 of 493) and the distinct fills (1,262),
+each with its notes inside (timing and velocity of the first take playing
+it) and its own credit, 1.2 MB. It works with groove-midi and e-gmd
+cleaned.
