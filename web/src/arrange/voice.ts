@@ -62,47 +62,61 @@ export class VoiceRecorder {
   private ctx: AudioContext | null = null;
   private timer = 0;
   private t0 = 0;
+  /** The latest start(); discard() ends it, so a permission answer that comes after can't start a recording. */
+  private req = 0;
 
   constructor(private onChange: () => void) {}
 
   async start(): Promise<void> {
     if (this.state === "asking" || this.state === "recording") return;
     this.discard();
+    const req = ++this.req;
     this.error = "";
     const type = typeof MediaRecorder === "undefined" ? undefined : TYPES.find((t) => MediaRecorder.isTypeSupported(t));
     if (!navigator.mediaDevices?.getUserMedia || !type) { this.fail("This browser can't record audio."); return; }
     this.state = "asking";
     this.onChange();
+    let stream: MediaStream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (e) {
+      if (req !== this.req) return; // thrown away while asking: an old error can't stop a newer recording
       const name = (e as DOMException).name;
       this.fail(name === "NotFoundError" ? "No microphone found. Plug one in and try again."
         : `Togeda can't use the microphone. Allow it in your browser's site settings for ${location.host}.`);
       return;
     }
-    const chunks: Blob[] = [];
-    const rec = new MediaRecorder(this.stream, { mimeType: type, audioBitsPerSecond: KBPS });
-    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = () => {
-      const base = type.split(";")[0];
-      const blob = new Blob(chunks, { type: base });
-      this.take = { blob, secs: Math.min(VOICE_MAX_S, Math.round(this.secs * 10) / 10), type: base, wave: waveDigits(this.levels), url: URL.createObjectURL(blob) };
-      this.state = "done";
-      this.release();
-      this.onChange();
-    };
-    // The level for the red line.
-    this.ctx = new AudioContext();
-    const an = this.ctx.createAnalyser();
-    an.fftSize = 1024;
-    this.ctx.createMediaStreamSource(this.stream).connect(an);
-    const buf = new Float32Array(an.fftSize);
-    this.rec = rec;
-    this.levels = [];
-    this.secs = 0;
-    this.t0 = performance.now();
-    rec.start(250);
+    if (req !== this.req) { stream.getTracks().forEach((t) => t.stop()); return; } // thrown away while asking
+    this.stream = stream;
+    // From here every failure goes through fail(), which lets the microphone go.
+    let an!: AnalyserNode, buf!: Float32Array;
+    try {
+      const chunks: Blob[] = [];
+      const rec = new MediaRecorder(stream, { mimeType: type, audioBitsPerSecond: KBPS });
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        const base = type.split(";")[0];
+        const blob = new Blob(chunks, { type: base });
+        this.take = { blob, secs: Math.min(VOICE_MAX_S, Math.round(this.secs * 10) / 10), type: base, wave: waveDigits(this.levels), url: URL.createObjectURL(blob) };
+        this.state = "done";
+        this.release();
+        this.onChange();
+      };
+      // The level for the red line.
+      this.ctx = new AudioContext();
+      an = this.ctx.createAnalyser();
+      an.fftSize = 1024;
+      this.ctx.createMediaStreamSource(stream).connect(an);
+      buf = new Float32Array(an.fftSize);
+      this.rec = rec;
+      this.levels = [];
+      this.secs = 0;
+      this.t0 = performance.now();
+      rec.start(250);
+    } catch {
+      this.fail("Couldn't start recording. Try again.");
+      return;
+    }
     this.state = "recording";
     VoiceRecorder.live = this;
     this.timer = window.setInterval(() => {

@@ -29,9 +29,11 @@ function rng(seed: number) {
 export function synthesize(blob: string): Float32Array | null {
   const [, kind, bpmS, barsS, seedS] = blob.split(":");
   const bpm = Number(bpmS), bars = Number(barsS), seed = Number(seedS);
-  if (!kind || !(bpm > 0) || !(bars > 0)) return null;
+  // A name that asks for an endless or enormous stem is turned down before any audio is made (the demo's own are a few bars).
+  if (!kind || !Number.isFinite(bpm) || !Number.isFinite(bars) || !(bpm > 0) || !(bars > 0) || bars > 1024) return null;
   const beat = (60 / bpm) * RATE;
   const frames = Math.round(bars * 4 * beat);
+  if (!Number.isFinite(frames) || frames > RATE * 600) return null;
   const out = new Float32Array(frames);
   const r = rng(seed * 7919 + kind.length);
   const add = (at: number, len: number, fn: (t: number, i: number) => number) => {

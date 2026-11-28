@@ -36,8 +36,9 @@ export type DiskStats = { reads: number; mbs: number; msPerRead: number; failed:
 export class Streamer {
   private worker: Worker | null = null;
   private heap: SharedArrayBuffer | null = null;
-  private opened = new Map<string, (ok: boolean) => void>();
-  private dropped = new Map<number, () => void>();
+  // Every call waiting on the same file or source: one answer settles them all (the worker's replies are alike).
+  private opened = new Map<string, ((ok: boolean) => void)[]>();
+  private dropped = new Map<number, (() => void)[]>();
   private ready = new Map<number, () => void>();
   private seq = 0;
   /** The last second's reads, for the Audio menu. */
@@ -51,8 +52,8 @@ export class Streamer {
     this.worker = new Worker(new URL("./streamer-worker.ts", import.meta.url), { type: "module" });
     this.worker.onmessage = (e: MessageEvent<StreamerOut>) => {
       const m = e.data;
-      if (m.t === "opened") { this.opened.get(m.key)?.(m.ok); this.opened.delete(m.key); }
-      else if (m.t === "dropped") { this.dropped.get(m.id)?.(); this.dropped.delete(m.id); }
+      if (m.t === "opened") { for (const f of this.opened.get(m.key) ?? []) f(m.ok); this.opened.delete(m.key); }
+      else if (m.t === "dropped") { for (const f of this.dropped.get(m.id) ?? []) f(); this.dropped.delete(m.id); }
       else if (m.t === "ready") { this.ready.get(m.ready)?.(); this.ready.delete(m.ready); }
       else if (m.t === "stats") this.stats = { reads: m.reads, mbs: m.bytes / 1048576, msPerRead: m.reads ? m.ms / m.reads : 0, failed: m.failed, broken: m.broken };
     };
@@ -71,7 +72,7 @@ export class Streamer {
     if (!this.worker) return Promise.resolve(false);
     const key = `${hash}|${f.path}`;
     return new Promise((ok) => {
-      this.opened.set(key, ok);
+      this.opened.set(key, [...(this.opened.get(key) ?? []), ok]);
       this.post({ t: "open", key, path: f.path, bytes: frames * f.stride * 4 });
     });
   }
@@ -85,7 +86,7 @@ export class Streamer {
   drop(id: number): Promise<void> {
     if (!this.worker) return Promise.resolve();
     return new Promise((ok) => {
-      this.dropped.set(id, ok);
+      this.dropped.set(id, [...(this.dropped.get(id) ?? []), ok]);
       this.post({ t: "drop", id });
     });
   }
@@ -126,7 +127,20 @@ export function fitRuns(spans: DiskSpan[], from: number, frames: number, alsoFro
     r = runs(f);
     n = pageCount(r);
   }
-  return r;
+  // A page's length can still touch two pages of every file (and the loop's start as many again): over the budget, the nearest pages stay and the later ones wait.
+  return n > max ? firstPages(r, max) : r;
+}
+
+/** The first `max` distinct pages of runs, in the order they are asked for. */
+function firstPages(runs: number[], max: number): number[] {
+  const out: number[] = [], seen = new Set<number>();
+  for (let i = 0; i + 2 < runs.length && seen.size < max; i += 3) {
+    for (let p = runs[i + 1]; p <= runs[i + 2] && seen.size < max; p++) {
+      const k = runs[i] * 1048576 + p;
+      if (!seen.has(k)) { seen.add(k); out.push(runs[i], p, p); }
+    }
+  }
+  return out;
 }
 
 /**

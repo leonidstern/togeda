@@ -94,6 +94,9 @@ export type PrintOptions = {
  * the order the audio flows. Rejects with Bridge's message when a plug-in is
  * missing or Bridge isn't connected.
  */
+/** The most audio the printed chains of one export may hold at once. */
+const MAX_PRINT_BYTES = 4 * 2 ** 30;
+
 export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; feed: PrintFeed }> {
   const { model, m } = o;
   const mainId = model.masterTrack()?.id ?? null;
@@ -108,6 +111,9 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
 
   const at = Math.max(0, o.start - PREROLL);
   const frames = o.end - at + (o.tail ?? 0);
+  // Every printed chain stays in memory (stereo floats) until the passes are done: past this much, say so before any chain renders.
+  const bytes = (byIndex.size + (main ? 1 : 0)) * frames * 8;
+  if (bytes > MAX_PRINT_BYTES) throw new Error(`Printing ${byIndex.size + (main ? 1 : 0)} plug-in chains over this length needs about ${(bytes / 2 ** 30).toFixed(1)} GB of memory, more than the ${MAX_PRINT_BYTES / 2 ** 30} GB it can hold. Export a shorter range, or fewer tracks at a time.`);
   const set: PrintSet = { at, frames, prints: new Map() };
   const feed = new PrintFeed(m, set);
   const orderPtr = m._malloc(256 * 4);
