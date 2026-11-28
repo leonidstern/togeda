@@ -1241,7 +1241,8 @@ void Bridge::flushNative() {
 #endif
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock")
+    if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
+        t != "songCheck")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1271,6 +1272,26 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         songs_->setLocked(project, on);
         return send(s, {{"t", "songLocked"}, {"req", req}, {"locked", songs_->locked(project)}}), true;
     }
+    // Edits from outside the window (headless agents, Leo 2026-11-28): the song
+    // file changed since this app wrote or saw it. The window reads it as an
+    // opened file (openRead with the token) and brings its edits in; sounds
+    // another writer put in Audio Files become the song's and are listed.
+    //   songCheck {project}  ->  songChecked {changed, token?, audio: [names]}
+    if (t == "songCheck") {
+        const auto audio = songs_->adoptAudio(project);
+        const bool changed = songs_->changedOutside(project);
+        json r = {{"t", "songChecked"}, {"req", req}, {"changed", changed}, {"audio", audio}};
+        if (changed || !audio.empty()) {
+            // A token reads the song file and its Audio Files, as a file opened from the Finder does.
+            const fs::path file = songs_->songPath(project);
+            if (file.empty()) return send(s, {{"t", "songChecked"}, {"req", req}, {"changed", false}, {"audio", json::array()}}), true;
+            Offer o{randomHex(12), "togeda", file.stem().string(), file};
+            offers_[o.token] = o;
+            r["token"] = o.token;
+            if (changed) songs_->seen(project);
+        }
+        return send(s, r), true;
+    }
     if (t == "songReveal") {
         const fs::path dir = songs_->folder(project);
         if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
@@ -1299,6 +1320,9 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (data == msg.end() || !data->is_string() || data->get_ref<const std::string&>().size() > kSongChunk / 3 * 4 + 8 ||
         !base64Decode(data->get<std::string>(), c.data))
         return fail("bad-request", "That piece isn't readable.");
+    // Another writer changed the song file: the window brings that in first (songCheck), then writes.
+    if (c.kind == "song" && c.offset == 0 && songs_->changedOutside(project))
+        return fail("song-changed", "The project file changed outside Togeda.");
     bool done = false, skipped = false;
     std::string error;
     if (!songs_->write(c, done, skipped, error)) return fail("song-folder", error);

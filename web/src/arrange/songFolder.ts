@@ -27,13 +27,22 @@ const POLL_MS = 2000;
 const SETTLE_MS = 4000;      // no edits for this long: write the song
 const MOST_MS = 60_000;      // edits that never stop: write at least this often
 const AUDIO_EVERY_MS = 30_000;
+const CHECK_MS = 4000;       // a look for edits from outside (every other tick: the ticks between write)
 
 let current: SongFolder | null = null;
 
+/**
+ * Edits from outside the window (headless agents, Leo 2026-11-28, "do 1"):
+ * the song file changed since the app wrote it (`changed`), or another
+ * writer put sounds in Audio Files (`audio`, their names). `token` reads the
+ * file and those sounds as an opened file does. The page brings the edits in (main.tsx, ./songMerge.ts takeOutside).
+ */
+export type OutsideEdits = (project: string, token: string, changed: boolean, audio: string[]) => Promise<void>;
+
 /** Starts copying the open song to its folder; only in the Togeda window. */
-export function startSongFolder(bridge: BridgeClient, now: () => OpenSong): void {
+export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outside?: OutsideEdits): void {
   if (!inApp || current) return;
-  current = new SongFolder(bridge, now);
+  current = new SongFolder(bridge, now, outside);
 }
 
 /** The project menu's Show in Finder: only in the Togeda window, once its folder is open. */
@@ -95,7 +104,9 @@ class SongFolder {
   private working = false;
   private warned = false;
 
-  constructor(private bridge: BridgeClient, private now: () => OpenSong) {
+  private checkedAt = 0;
+  private checkOff = false; // an app without songCheck
+  constructor(private bridge: BridgeClient, private now: () => OpenSong, private outside?: OutsideEdits) {
     setInterval(() => this.tick(), POLL_MS);
     onAppClose(() => this.flush());
   }
@@ -168,6 +179,12 @@ class SongFolder {
       });
       return;
     }
+    // The file another writer changed comes in before anything is written over it.
+    if (this.outside && !this.checkOff && t - this.checkedAt >= CHECK_MS) {
+      this.checkedAt = t;
+      void this.run(() => this.check(s.project));
+      return;
+    }
     const key = this.key(s);
     if (key !== this.seen) {
       this.seen = key;
@@ -182,6 +199,15 @@ class SongFolder {
       this.audioAt = t;
       void this.run(() => this.writeAudio(s));
     }
+  }
+
+  private async check(project: string) {
+    const r = await this.bridge.songCheck(project).catch(() => null);
+    if (!r) { this.checkOff = true; return; } // an older app: it never says
+    if (this.openFor !== project || (!r.changed && !r.audio.length)) return;
+    if (!r.token) return;
+    await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
+    if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
   }
 
   /** The song's frontiers and its comments': what the song file holds. */
@@ -205,7 +231,13 @@ class SongFolder {
       project: s.project, name: s.name, song: s.doc.export({ mode: "snapshot" }),
       comments: s.comments ? s.comments.export({ mode: "snapshot" }) : null, plugins,
     });
-    await this.put(s.project, "song", blob);
+    try {
+      await this.put(s.project, "song", blob);
+    } catch (e) {
+      // Changed outside meanwhile: bring that in on the next look, then write.
+      if ((e as { code?: string }).code === "song-changed") { this.checkedAt = 0; return; }
+      throw e;
+    }
     this.written = key;
     this.unsavedSince = 0;
   }

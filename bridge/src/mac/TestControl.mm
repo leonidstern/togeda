@@ -24,6 +24,11 @@ bool tbTestMode() {
 #endif
 }
 
+bool tbHeadless() {
+    const char* h = getenv("DAW_HEADLESS");
+    return tbTestMode() && h && *h && strcmp(h, "0") != 0;
+}
+
 namespace {
 
 NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }

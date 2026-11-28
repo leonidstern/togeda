@@ -74,6 +74,19 @@ public:
     };
     bool write(const Chunk& c, bool& done, bool& skipped, std::string& error);
 
+    // Edits from outside the window (headless agents, web/scripts/headless/togeda.ts,
+    // Leo 2026-11-28): the song file as this app last wrote or saw it is
+    // remembered (its size and time); another writer changed it when it differs.
+    // The window brings those edits in before it writes again (Bridge songCheck).
+    bool changedOutside(const std::string& project) const;
+    // The song file as it is now counts as seen.
+    void seen(const std::string& project);
+    // The song file's path, empty when there's none.
+    fs::path songPath(const std::string& project) const;
+    // Sounds another writer put in Audio Files: hashed and listed as the song's
+    // (as if the window had written them), by file name.
+    std::vector<std::string> adoptAudio(const std::string& project);
+
     // Seconds since 1970; tests set their own clock.
     std::function<double()> now;
 
@@ -84,11 +97,14 @@ private:
         std::map<std::string, std::string> audio;  // hash -> file name in Audio Files
         double lastBackup = 0;
         bool locked = false;
+        int64_t seenTime = 0;   // the song file's modification time (file clock ticks) when last written or seen
+        uint64_t seenSize = 0;
     };
     void load();
     void save() const;
     fs::path songFile(const Song& s) const;
     void backup(Song& s);
+    void markSeen(Song& s) const;
     std::string freeFolderName(const std::string& want, const std::string& project) const;
 
     fs::path root_, index_;

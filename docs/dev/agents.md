@@ -1,0 +1,119 @@
+# Togeda for agents (headless)
+
+Agents use Togeda with no screen (Leo 2026-11-28, "to run headless with
+agents", "trully headless fast access", "no mcp"). Two ways:
+
+- **`togeda`** (`web/scripts/headless/`): no app, no window, no web view. It
+  opens a project folder's `.togeda` in Node with the page's own project code
+  (`src/arrange/model.ts` on Loro), edits it, writes it back (the old file
+  goes to `Backups/`, the newest 10), and bounces the mix through the native
+  engine (`bridge/src/tools/togeda-render.cpp`, `NativeEngine` faster than
+  real time). About 60 ms a command, 0.3 s to bounce 8 s; any number at once.
+  A project it makes opens in the Togeda window as any .togeda does.
+- **`togeda-agent`** (`web/scripts/agent/`, below): the real Mac app with its
+  window hidden, for checks that need the screen (plug-in UIs, layout).
+
+## togeda
+
+```sh
+cmake --build build --target daw-media                  # probes imported audio (frames, rate)
+cmake --build build-bridge --target togeda-render       # the bounce
+pnpm togeda new ~/Music/Togeda/Beat --name Beat
+pnpm togeda import ~/Music/Togeda/Beat drums.wav bass.wav   # a new track per file at bar 1 (--track, --at)
+pnpm togeda mix ~/Music/Togeda/Beat bass --volume -4 --pan 0.2
+pnpm togeda move ~/Music/Togeda/Beat '#<clip id>' --at 5
+pnpm togeda info ~/Music/Togeda/Beat                    # tracks, clips with #ids, sections
+pnpm togeda bounce ~/Music/Togeda/Beat                  # Bounced Files/<name> - mix.wav, LUFS, true peak
+```
+
+`pnpm togeda help` lists every command: info, json, import, track, return,
+rename, delete, mix, move, copy, split, gain, fade, tempo, section, bounce.
+Bars are written as the page writes them (5, 5.1.1); tracks by name, number
+or id; clips by `#id`.
+
+The bounce is the same audio as the app's Export (sample for sample on a
+plain mix), without plug-ins (dry) and with warped clips unwarped for now.
+`togeda.mjs` bundles `togeda.ts` with the page's modules (esbuild from vite,
+cached in `.build/` until a source changes) and gives them stand-ins for
+`location` and `localStorage`. The snapshot is the page's own
+`Engine.prototype.fill` on an Engine with no audio.
+
+**With the project open in the Togeda window** (Leo 2026-11-28, "do 1"):
+work on the folder the window keeps (`~/Music/Togeda/<name>`, File › Show
+in Finder). The app remembers the song file as it last wrote it
+(`SongFolders::seenTime`/`seenSize`); every 4 s the page asks `songCheck`
+and, when the file changed outside, reads it with the token and brings the
+edits in (`songMerge.ts takeOutside`: no question for a project only on
+this Mac, a version "Before edits to the project file" at most every 10
+minutes; an online project asks as Open does, CD-55). Sounds an agent put
+in Audio Files become the song's (`adoptAudio`) and are imported. The app
+refuses to write the song file over an outside change (`song-changed`)
+until the page has brought it in, so nothing is lost; both sides' edits
+merge as collaborators' do. Tested in `bridge/tests/song-folders-e2e.mjs`.
+
+## togeda-agent (the hidden app)
+
+It is driven through the app's test driver (`bridge/src/mac/TestControl.mm`,
+`web/scripts/app/`), so it needs a **local build** (release builds never open
+the driver). Mac only. A cloud/Linux version (headless Bridge plus headless
+Chromium) would need the headless Bridge to serve the page and keep local
+projects; not built.
+
+## Build once
+
+```sh
+(cd web && node scripts/engine-from-staging.mjs && npx vite build --mode staging)
+cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-bridge --target DawBridge
+```
+
+`togeda-agent` uses `build-bridge/Togeda.app` and `web/dist` of this checkout
+(`TOGEDA_APP`, `DAW_BRIDGE_WEB_DIR` to point elsewhere).
+
+## The command line
+
+```sh
+pnpm agent start --name a1 --plugins au,vst3,clap   # test (default): the built-in Test Gain and Test Delay only
+pnpm agent new --name a1
+pnpm agent import ~/loops/drums.wav ~/loops/bass.wav --name a1
+pnpm agent do "Track/New Audio Track" --name a1
+pnpm agent click "Add Plug-in" --name a1 && pnpm agent type AUDelay --name a1 && pnpm agent key Enter --name a1
+pnpm agent project --name a1
+pnpm agent bounce ~/Desktop/a1/ --name a1            # the mix as WAV, with its LUFS and true peak
+pnpm agent quit --name a1
+```
+
+`pnpm agent help` lists every op. Without `--name` an agent is `default`
+(`TOGEDA_AGENT` sets it too). Each agent's folder is `~/.togeda-agents/<name>`
+(`TOGEDA_AGENTS` to move them): `data` (its Bridge data), `Music/Togeda` (its
+project folders, or `--songs <dir>`), `Downloads` (exports), `agent.log`.
+Sound goes nowhere unless `--sound` (a silent clock, `DAW_BRIDGE_NATIVE_OUT=null`).
+
+| Op | What it does |
+|---|---|
+| `status` | the page, the project's name, whether it plays, an open dialog |
+| `menus [--all]` | every menu command that can run now, as `File/Export…` paths |
+| `do <path>` | runs a menu command (any of the ten menus) |
+| `click <label or CSS>`, `type <text>`, `key <combo>` | what a person does; `key` takes Playwright combos (`Meta+z`) |
+| `play`, `stop` | the transport |
+| `project` | the open project as JSON: tracks, clips, plug-ins, playhead, loop, selection |
+| `text` | the words on the page, an open dialog first |
+| `screen` | the window's layout as text and what the timeline draws (the trace's `layoutLines` and draw sense) |
+| `state`, `events` | the feedback trace's state and its recent lines |
+| `open <path>`, `new`, `import <files…>` | projects and audio |
+| `bounce [out] [--kind stems]` | Export (whole project) and its loudness report |
+| `shot <png>` | a picture, only when one is needed |
+| `eval <js>` | JavaScript in the page |
+
+`start` runs `togeda-agent serve` in the background: it holds the app and
+answers the other commands over HTTP on 127.0.0.1 (`agent.json` has its port).
+
+## In the code
+
+- `bridge/src/mac/TestControl.{h,mm}` `tbHeadless()`; `App.mm` (Accessory
+  app, no menu bar icon); `Studio.mm` (`show` puts the window off every
+  screen behind everything; `TBTestWindow` isn't pulled back on;
+  `window.__togedaHeadless` for the page).
+- `web/src/traced.ts` `window.togedaAgent` (screen, state, events, project),
+  filled in by `arrange/main.tsx` `agentHook.project`. Only in headless runs.
+- `web/scripts/agent/ops.mjs` (the ops), `togeda-agent.mjs` (CLI and its server).

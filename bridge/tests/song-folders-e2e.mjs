@@ -158,6 +158,33 @@ try {
   ok(twice.t === "error", "…and the old one has none left to give");
   const unlocked = await ask(app, { t: "songLock", project: "p6", on: false });
   ok(unlocked.locked === false, "Unlock");
+
+  // Edits from outside the window (headless agents, togeda.ts): seen, read, never written over.
+  {
+    const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
+    const file = path.join(o.folder, "Agents.togeda");
+    await put(app, { project: "p8", kind: "song" }, Buffer.from("window's song"));
+    const quiet = await ask(app, { t: "songCheck", project: "p8" });
+    ok(quiet.t === "songChecked" && !quiet.changed && !quiet.token && quiet.audio.length === 0, "the window's own write isn't an outside edit");
+    await new Promise((r) => setTimeout(r, 20));
+    fs.writeFileSync(file, "an agent's song, longer");
+    fs.writeFileSync(path.join(o.folder, "Audio Files", "Agent.wav"), tone);
+    const refused = await ask(app, { t: "songWrite", project: "p8", kind: "song", offset: 0, size: 3, data: Buffer.from("old").toString("base64") });
+    ok(refused.t === "error" && refused.code === "song-changed" && fs.readFileSync(file, "utf8") === "an agent's song, longer",
+      "the window never writes over a file changed outside it");
+    const seen = await ask(app, { t: "songCheck", project: "p8" });
+    ok(seen.changed && seen.token && seen.audio.includes("Agent.wav"), "songCheck says so, with a token and the new sound");
+    const read = await ask(app, { t: "openRead", token: seen.token, offset: 0 });
+    ok(read.t === "openFile" && Buffer.from(read.data, "base64").toString() === "an agent's song, longer", "…and the token reads the file");
+    const after = await ask(app, { t: "songCheck", project: "p8" });
+    ok(!after.changed && after.audio.length === 0, "once seen, it's quiet");
+    const reopened8 = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
+    ok(reopened8.have.includes(hash(tone)), "the agent's sound counts as the song's (no second copy)");
+    const w = await put(app, { project: "p8", kind: "song" }, Buffer.from("merged"));
+    ok(w.done && fs.readFileSync(file, "utf8") === "merged", "then the window writes again");
+    const sneaky = await ask(browser, { t: "songCheck", project: "p8" });
+    ok(sneaky.t === "error" && sneaky.code === "unsupported", "a browser can't ask");
+  }
   app.close();
   browser.close();
 } catch (e) {

@@ -40,14 +40,15 @@ export function app() {
 async function start() {
   const bin = appBinary();
   if (!bin) throw new Error("TOGEDA_APP isn't a Togeda app build (local build with the test driver)");
-  const dir = mkdtempSync(join(tmpdir(), "togeda-app-"));
+  // APP_DIR: a folder of its own that stays (headless agents, ../agent/); else a new temporary one.
+  const dir = process.env.APP_DIR || mkdtempSync(join(tmpdir(), "togeda-app-"));
   const env = {
     ...process.env,
     DAW_TEST_CONTROL: String(ports.control),
     DAW_BRIDGE_PORT: String(ports.bridge),
     DAW_APP_PORT: String(ports.page),
     DAW_BRIDGE_DATA: join(dir, "data"),
-    DAW_BRIDGE_SONGS: join(dir, "Music", "Togeda"),
+    DAW_BRIDGE_SONGS: process.env.APP_SONGS || join(dir, "Music", "Togeda"),
     DAW_TEST_DOWNLOADS: join(dir, "Downloads"),
     DAW_BRIDGE_WEB_DIR: process.env.DAW_BRIDGE_WEB_DIR ?? join(HERE, "..", "..", "dist"),
     DAW_BRIDGE_FORMATS: process.env.DAW_BRIDGE_FORMATS ?? "test",

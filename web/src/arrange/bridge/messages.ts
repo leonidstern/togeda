@@ -82,6 +82,12 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("songMoved"), req: z.int() }),
   z.object({ t: z.literal("songLocked"), req: z.int(), locked: z.boolean() }),
   z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
+  // Edits from outside the window (headless agents): the song file changed (read it with openRead and its token);
+  // sounds another writer put in Audio Files, now the song's.
+  z.object({
+    t: z.literal("songChecked"), req: z.int(), changed: z.boolean(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))),
+    audio: z.array(str).check(z.maxLength(5000)),
+  }),
   // Song files opened from the Finder (bridge Bridge::offerFile): some wait;
   // the list (and each one's Audio Files beside it); a piece of one.
   z.object({ t: z.literal("opensWaiting") }),

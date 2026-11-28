@@ -1,4 +1,5 @@
 #import "Studio.h"
+#import "TestControl.h"
 
 #import <AuthenticationServices/AuthenticationServices.h>
 #import <WebKit/WebKit.h>
@@ -53,6 +54,8 @@ TBStudioTest* gStudioTest = nil;
 @implementation TBTestWindow
 - (BOOL)isKeyWindow { return self.visible; }
 - (BOOL)isMainWindow { return self.visible; }
+// Headless: stays where it's put, off every screen (AppKit would pull a titled window back on).
+- (NSRect)constrainFrameRect:(NSRect)r toScreen:(NSScreen*)s { return tbHeadless() ? r : [super constrainFrameRect:r toScreen:s]; }
 @end
 static NSMapTable<WKDownload*, NSURL*>* gTestDownloads;  // where each test download is going
 @implementation TBStudioTest
@@ -123,6 +126,17 @@ bool outsideScheme(NSURL* u) {
 
 - (void)show {
     if (!_window) [self build];
+    if (tbHeadless()) {
+        // Headless (agents): on, but off every screen and never in front, so
+        // the person's own work keeps the keyboard and the screen. The page
+        // runs at full speed anyway (inactiveSchedulingPolicy below).
+        NSRect all = NSZeroRect;
+        for (NSScreen* sc in NSScreen.screens) all = NSUnionRect(all, sc.frame);
+        [_window setFrameOrigin:NSMakePoint(NSMinX(all) - NSWidth(_window.frame) - 4000, NSMinY(all) - NSHeight(_window.frame) - 4000)];
+        _window.ignoresMouseEvents = YES;  // the driver's events go to the window itself
+        [_window orderBack:nil];
+        return;
+    }
     [_window makeKeyAndOrderFront:nil];
     if (@available(macOS 14.0, *)) [NSApp activate];
     else [NSApp activateIgnoringOtherApps:YES];
@@ -163,6 +177,11 @@ bool outsideScheme(NSURL* u) {
     }
     if (gStudioTest.bridgePort && gStudioTest.bridgePort != 47800)
         [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"window.__togedaBridgePort=%d", gStudioTest.bridgePort]
+                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                               forMainFrameOnly:YES]];
+    // Headless (agents): the page's text view for them (web/src/traced.ts togedaAgent).
+    if (tbHeadless())
+        [ucc addUserScript:[[WKUserScript alloc] initWithSource:@"window.__togedaHeadless=1"
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                forMainFrameOnly:YES]];
     for (NSString* src in gStudioTest.scripts)
