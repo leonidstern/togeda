@@ -72,7 +72,7 @@ function wav(seconds, amp) {
 }
 
 /** An ESN1 snapshot (engine/include/daw/snapshot_io.h): one track, `clips` = [[source, start, length]]. */
-function snapshot(clips, link = -1) {
+function snapshot(clips, link = -1, notes = []) {
   const recs = [];
   const rec = (op, write, n) => { const b = Buffer.alloc(5 + n); b[0] = op; b.writeUInt32LE(n, 1); write(b, 5); recs.push(b); };
   rec(1, (b, o) => { b.writeUInt32LE(1, o); b.writeUInt32LE(clips.length, o + 4); }, 8);
@@ -85,6 +85,13 @@ function snapshot(clips, link = -1) {
       b.writeFloatLE(0, o + 48); b.writeFloatLE(0, o + 52); b.writeDoubleLE(0, o + 56); b.writeInt32LE(-1, o + 64); b[o + 68] = 0;
       b.writeInt32LE(-1, o + 69); b.writeDoubleLE(0, o + 73);
     }, 81);
+  // Notes (op 12): [start, length, pitch, velocity, out]: out goes to the track's instrument (Leo 2026-11-28).
+  for (const [start, length, pitch, velocity, out] of notes)
+    rec(12, (b, o) => {
+      b.writeInt32LE(0, o); b.writeDoubleLE(start, o + 4); b.writeDoubleLE(length, o + 12);
+      b.writeDoubleLE(440 * 2 ** ((pitch - 69) / 12) / 48000, o + 20); b.writeFloatLE(0.3 * velocity / 127, o + 28);
+      b[o + 32] = pitch; b[o + 33] = velocity; b[o + 34] = out ? 1 : 0;
+    }, 35);
   const head = Buffer.alloc(8);
   head.write("ESN1", 0); head.writeUInt16LE(1, 4); head.writeUInt16LE(0, 6);
   return Buffer.concat([head, ...recs]);
@@ -159,6 +166,25 @@ try {
   }
   ok(fxFirst && fxLast.playing && fxLast.pos > 24000, "it plays with the plug-in track", `at ${fxLast?.pos}`);
   ok(Math.abs(fxPeak - 0.25) < 0.01, "the track plays through its chain (Test Gain halves the sine: 0.25)", fxPeak.toFixed(4));
+  app.send({ t: "nativeStop" });
+  await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
+
+  // Phase 3, instruments (Leo 2026-11-28): a MIDI track's notes go to its chain's first plug-in, Test Synth
+  // (a square wave at 0.25 per held note), as note on/off with the blocks; no test tone.
+  app.send({ t: "chain", track: "t1", project: "p1", projectName: "Native Song", rate: 48000, slots: [{ key: "s", plugin: "Test:Bridge:Synth:1" }] });
+  chain = await app.msg("chain");
+  while (chain.slots?.some((x) => x.status !== "ok")) chain = await app.msg("chain");
+  app.send({ t: "nativeSong", snap: snapshot([], 0, [[24000, 96000, 60, 60, true]]).toString("base64"), sources: [], links: { t1: 0 } });
+  await new Promise((r) => setTimeout(r, 200));
+  app.send({ t: "nativePlay", from: 0, bpm: 120, num: 4, den: 4 });
+  let synthPeak = 0, synthLast = null;
+  const synthUntil = Date.now() + 1500;
+  while (Date.now() < synthUntil) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    synthLast = s;
+    if (s.pos > 30000 && s.pos < 110000) synthPeak = Math.max(synthPeak, s.peaks[0] ?? 0);
+  }
+  ok(synthLast?.playing && Math.abs(synthPeak - 0.25) < 0.01, "a note plays through the track's instrument (Test Synth's square: 0.25, not the tone's 0.14 sine)", synthPeak.toFixed(4));
   app.send({ t: "nativeStop" });
   await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
 
