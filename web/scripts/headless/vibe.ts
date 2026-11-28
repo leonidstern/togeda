@@ -85,6 +85,8 @@ export function feltTempo(m: MusicLike): Vibe["tempo"] {
     if (curve.length) score += 2 * fam(bpm) / famMax;
     return { bpm, score: r(score, 2), why };
   }).sort((a, b) => b.score - a.score || a.bpm - b.bpm);
+  // No beat at all (a held pad, a short take): no tempo to feel, said as unsure rather than failing the read.
+  if (!scored.length) return { felt: 0, read: r(read), candidates: [], sure: 0, drift: 0, unsure: true };
   const top = scored[0], second = scored[1];
   // A near tie goes to the slower reading (Leo hears these slower; a flat kick grid reads double). With no beat in
   // the low band (no kicks), half the tempo within 15% of the best wins: plucks and hits alone read double.

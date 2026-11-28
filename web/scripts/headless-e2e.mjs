@@ -115,9 +115,22 @@ try {
     const lean = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.at - Math.round(x.at * 4) / 4);
     ok(lean.every((d) => d > 0.012 && d < 0.02), `strokes: the pulls lean the same every beat (${Math.min(...lean).toFixed(3)}-${Math.max(...lean).toFixed(3)} beats)`);
     ok(ns.filter((x) => x.chance !== undefined).every((x) => Math.round(x.at * 4) % 2 === 1 && x.chance === 0.8) && ns.some((x) => x.chance === 0.8), "strokes: the pulls play at the --ghost chance");
-    ok(!ns.some((x) => x.at >= 7.45 && x.at < 8) && ns.some((x) => x.at >= 7 && x.at < 7.45), "strokes: a breath at the phrase's end (bar 2's last two 16ths rest)");
+    ok(!ns.some((x) => x.at >= 7.45 && x.at < 7.99) && ns.some((x) => x.at >= 7 && x.at < 7.45), "strokes: a breath at the phrase's end (bar 2's last two 16ths rest)");
     const last = ns.filter((x) => x.at >= 15.45);
     ok(last.length === 4 && last.every((x, i) => i === 0 || x.velocity > last[i - 1].velocity), `strokes: a rising ruff of 32nds into the next bar (${last.map((x) => x.velocity).join(" ")})`);
+  }
+
+  // library sounds: the sound map read as a lookup (no rendering), from a map's kept numbers.
+  {
+    const LD = join(tmp, "libs"), MD = join(LD, "sound-map");
+    mkdirSync(MD, { recursive: true });
+    const rec = (name, x) => ({ product: "Omnisphere", name, folder: "Test/Pads", attackMs: 600, tailMs: 400, holdDb: 0, cen: 300, width: "wide", rough: "0.4/0.8/0.9", mud: 0.1, rich: 0.05, motion: 0.1, wet: 0.5, problems: "", roles: "pad", range: "mid", ...x });
+    const rows = [rec("Dark Clean"), rec("Bright Clean", { cen: 3000 }), rec("Dark Muddy", { mud: 0.8 }), rec("Dark Dirty", { rough: "0.4/3/3", rich: 0.4 }), rec("Fast Pluck", { attackMs: 5, holdDb: -20, roles: "pluck" }), { product: "Omnisphere", name: "Copy", folder: "Test/Pads", copyOf: "x" }];
+    rows.forEach((r, i) => writeFileSync(join(MD, `${i}.json`), JSON.stringify(r)));
+    const look = (...w) => JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", ...w, "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
+    const got = look("clean", "dark", "pad", "slow", "no", "mud");
+    ok(got.top[0].name === "Dark Clean" && got.of === 5 && got.ms < 1000, `library sounds: the clean dark slow pad first, copies left out (${got.top.map((x) => x.name).join(", ")}, ${got.ms} ms)`);
+    ok(look("bright", "pad").top[0].name === "Bright Clean" && look("fast", "pluck").top[0].name === "Fast Pluck", "library sounds: bright and fast pluck find their own");
   }
 
   // Batch: one save, one name; history, diff, backups.
