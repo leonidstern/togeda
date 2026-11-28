@@ -102,6 +102,22 @@ try {
   const stems = json("bounce", P, "--stems").result.files;
   ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
 
+  // Plug-ins printed by the headless plug-in host (its built-in Test Gain at 0.25: half the level).
+  const host = ["build-bridge", "build"].map((d) => join(HERE, "..", "..", d, process.platform === "win32" ? "daw-bridge-headless.exe" : "daw-bridge-headless")).find((p) => existsSync(p));
+  if (host) {
+    const G = join(tmp, "Gain");
+    togeda("new", G);
+    togeda("import", G, join(tmp, "tone.wav"));
+    togeda("fx", G, "tone", "add", "Test:Bridge:Gain:1");
+    togeda("fx", G, "tone", "param", "1", "gain", "0.25");
+    const pb = json("bounce", G, join(tmp, "gain.wav")).result;
+    const printed = samples(join(tmp, "gain.wav"));
+    ok(pb.plugins === "printed (plug-in host)" && Math.abs(peakOf(printed) / peakOf(src) - 0.5) < 0.002, `plug-ins printed by the host (Test Gain 0.5x: ${(peakOf(printed) / peakOf(src)).toFixed(3)})`);
+    togeda("fx", G, "tone", "bypass", "1", "on");
+    json("bounce", G, join(tmp, "byp.wav"));
+    ok(samples(join(tmp, "byp.wav")).every((v, i) => v === src[i]), "a bypassed plug-in leaves the audio as it was");
+  } else console.log("skip printed plug-ins (no daw-bridge-headless)");
+
   // Analyze, compare, level.
   const a = json("analyze", P).result;
   ok(a.lufs !== null && a.balance.highPercent > 5 && a.balance.lowPercent > 5 && a.tracks.length === 3, "analyze: loudness, balance, tracks");

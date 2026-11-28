@@ -37,4 +37,8 @@ if (!(await fresh())) {
 }
 // loro-crdt resolves from web/node_modules: the bundle sits under web/.
 const { main } = await import(pathToFileURL(out).href);
-try { await main(process.argv.slice(2)); } catch (e) { process.stderr.write(`${e?.message ?? e}\n`); process.exit(1); }
+try {
+  await main(process.argv.slice(2));
+  // Done (serve and watch never return): timers left by a plug-in host's socket don't hold the command up.
+  process.exit(process.exitCode ?? 0);
+} catch (e) { process.stderr.write(`${e?.message ?? e}\n`); process.exit(1); }

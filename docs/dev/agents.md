@@ -88,15 +88,17 @@ The bounce is the same audio as the app's Export: sample for sample on a
 mix without plug-ins, warped clips included (their renders made with
 `daw::media::renderClip`, as the app's engine makes them).
 
-**With plug-ins** (rec 1): when any plug-in plays (not bypassed), `bounce`
-has the Togeda app itself print them, with no window (`togeda-agent` named
-`togeda-bounce`, your AU, VST3 and CLAP): the first bounce starts it (about
-10 s) and opens the file there; later ones bring the file's new edits and
-sounds into that copy (`togeda-agent sync`, the page's
-`togedaAgent.bringIn`) and export again, about 1.2 s. It quits after 20
-minutes unused. Mix, `--stems`, `--track` and whole bars (`--from`/`--to`)
-work; Tail is the Export window's (Until Silent). `--dry` bounces without
-plug-ins in `togeda-render`.
+**With plug-ins**: when any plug-in plays (not bypassed), `bounce` prints
+the chains through the headless plug-in host (`daw-bridge-headless`, your
+AU, VST3 and CLAP, the app's scan caches copied to `~/.togeda/plugin-host`)
+in the order the audio flows, as the page's Export does (`prints.ts`): each
+chain's input from `togeda-render --print-input` with the prints made before
+it, the chain as a `render:` chain, then `togeda-render --prints` plays the
+prints (`daw::Prints`). Tail is Export's Until Silent (`ringOut`) unless
+`--tail`/`--to`. The result equals the app's Export byte for byte, tail
+included; about 0.7 s where the app took 12 s. `--app` prints in the Togeda
+app itself with no window instead (`togeda-agent togeda-bounce`, also used
+when the host isn't built); `--dry` leaves plug-ins out.
 `togeda-render` renders as the page's Export does (`exportView`,
 `daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
 same as the app's, mono stems for mono tracks), decodes the files on all

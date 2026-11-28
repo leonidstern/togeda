@@ -371,7 +371,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     long long from = 0;
-    bool heard = false, analyze = false;
+    bool heard = false, analyze = false, order = false;
+    // Printed plug-ins (togeda.ts printPlugins, as the page's prints.ts): the flow order, each chain's input,
+    // and the prints (t<i>.f32, main.f32: planar left then right, from --prints-at) the export plays.
+    int printTrack = -2;
+    std::string printOut, printsDir;
+    long long printsAt = 0;
     struct Section {
         long long start, end;
         std::string name;
@@ -383,6 +388,10 @@ int main(int argc, char** argv) {
         if (a == "--from" && i + 1 < argc) from = std::max(0LL, std::atoll(argv[++i]));
         else if (a == "--heard") heard = true;
         else if (a == "--analyze") analyze = true;
+        else if (a == "--order") order = true;
+        else if (a == "--print-input" && i + 2 < argc) printTrack = std::atoi(argv[++i]), printOut = argv[++i];
+        else if (a == "--prints" && i + 1 < argc) printsDir = argv[++i];
+        else if (a == "--prints-at" && i + 1 < argc) printsAt = std::atoll(argv[++i]);
         else if (a == "--section" && i + 1 < argc) {
             const std::string v = argv[++i];
             const auto c1 = v.find(':'), c2 = v.find(':', c1 + 1);
@@ -474,6 +483,31 @@ int main(int argc, char** argv) {
     for (auto& m : missing) miss += (miss.empty() ? "\"" : ",\"") + esc(m) + "\"";
     int failed = 0;
     std::atomic<int> failedAt{0};
+    // The prints made so far, whole: an export or a chain's input plays them in place of their chains.
+    std::vector<std::vector<float>> printBufs(raw.tracks.size());
+    std::vector<float> mainBuf;
+    daw::Prints prints;
+    bool havePrints = false;
+    if (!printsDir.empty()) {
+        long long pf = -1;
+        const auto load = [&](const fs::path& f, std::vector<float>& into) {
+            std::ifstream in(f, std::ios::binary | std::ios::ate);
+            if (!in) return false;
+            const auto bytes = size_t(in.tellg());
+            into.resize(bytes / sizeof(float));
+            in.seekg(0);
+            in.read(reinterpret_cast<char*>(into.data()), std::streamsize(into.size() * sizeof(float)));
+            pf = (long long)(into.size() / 2);
+            return true;
+        };
+        prints.tracks.assign(raw.tracks.size(), nullptr);
+        for (size_t t = 0; t < raw.tracks.size(); ++t)
+            if (load(fs::path(printsDir) / ("t" + std::to_string(t) + ".f32"), printBufs[t])) prints.tracks[t] = printBufs[t].data(), havePrints = true;
+        if (load(fs::path(printsDir) / "main.f32", mainBuf)) prints.master = mainBuf.data(), havePrints = true;
+        prints.at = printsAt;
+        prints.frames = int(std::max(0LL, pf));
+    }
+    const daw::Prints* pp = havePrints ? &prints : nullptr;
     // One pass as the page's export makes it (arrange_main.cpp daw_export_*): exportView, daw::Exporter, daw::encode.
     // The mix and As Heard stems are stereo; a For Mixing stem has its track's channels (a mono track: a mono file).
     const auto render = [&](int track, const std::string& out) -> std::string {
@@ -487,7 +521,7 @@ int main(int argc, char** argv) {
         daw::LoudnessMeter meter(kRate);
         daw::EncodeStats stats;
         std::vector<float> l(8192), r(8192);
-        for (int n; (n = ex.render(l.data(), r.data(), 8192)) > 0;) {
+        for (int n; (n = ex.render(l.data(), r.data(), 8192, pp)) > 0;) {
             if (ch == 2) meter.add(l.data(), r.data(), n);
             at += daw::encode(l.data(), r.data(), ch, n, daw::SampleFormat::Int24, 1.0f, wav.data() + at, stats);
         }
@@ -513,6 +547,29 @@ int main(int argc, char** argv) {
     };
     if (std::getenv("TOGEDA_RENDER_TIMES"))
         std::fprintf(stderr, "decode %.0f ms\n", std::chrono::duration<double, std::milli>(tDecoded - tStart).count());
+    if (order) {
+        const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
+        std::string o;
+        for (int i : view.order) o += (o.empty() ? "" : ",") + std::to_string(i);
+        std::printf("{\"order\":[%s],\"tracks\":%zu}\n", o.c_str(), raw.tracks.size());
+        return 0;
+    }
+    if (printTrack >= -1) {
+        // What a chain gets (daw::printInput, the page's daw_export_input), from `from` for `frames`, planar into a file.
+        const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
+        daw::RouteBuffers rb;
+        const long long frames = std::max(0LL, std::atoll(argv[3]));
+        std::vector<float> l(static_cast<size_t>(frames)), r(static_cast<size_t>(frames));
+        for (long long at = 0; at < frames; at += 4096) {
+            const int n = int(std::min<long long>(4096, frames - at));
+            daw::printInput(view, printTrack, from + at, l.data() + at, r.data() + at, n, pp, rb);
+        }
+        std::ofstream f(printOut, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
+        f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+        std::printf("{\"track\":%d,\"frames\":%lld}\n", printTrack, frames);
+        return f ? 0 : 1;
+    }
     if (analyze) {
         std::printf("%s\n", analyzeMix(raw, from, frames, sections, miss).c_str());
         return 0;

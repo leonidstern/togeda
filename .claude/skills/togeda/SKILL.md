@@ -49,6 +49,7 @@ command; `pnpm togeda guide` prints this page.
 | Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 <id> 0.5` · `remove 1` |
 | Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` |
 | Song | `tempo <p> 96` · `section <p> 9 Chorus` · `history <p>` |
+| Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav` (next to a reference) |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
 | Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` |
@@ -86,9 +87,10 @@ Or bounce and read the numbers:
 5. `missing` in the result lists files the project uses that aren't in its
    Audio Files.
 
-With plug-ins on, `bounce` has the Togeda app print them with no window: the
-first one takes about 10 s (it starts that app), the next about 1 s. Without
-plug-ins, or with `--dry`, it takes well under a second.
+With plug-ins on, `bounce` prints them through Togeda's plug-in host (your
+AU, VST3 and CLAP), exactly as the app's Export, Tail Until Silent included:
+well under a second for a few chains. `--dry` leaves them out; `--app` has
+the Togeda app print them instead (slower).
 
 ## Many commands, fast
 

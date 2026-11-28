@@ -233,7 +233,7 @@ if [ "$(uname)" = Darwin ] && { [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MO
 fi
 # togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
 HEADLESS_OK=0
-if say "togeda-render (agents' headless bounce)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render >>"$LOG" 2>&1; then
+if say "togeda-render (agents' headless bounce)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
   HEADLESS_OK=1
 else say "  togeda-render didn't build: the headless test is skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"

@@ -6,7 +6,7 @@
 //
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -14,6 +14,9 @@ import { LoroDoc, VersionVector } from "loro-crdt";
 import { Model, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
+import { fxOff } from "../../src/arrange/model";
+import { ringOut } from "../../src/arrange/ringout";
+import { block, connect as bridgeConnect, parseOut } from "../../../bridge/tests/ws.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 
@@ -212,7 +215,7 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean };
+type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
 
 /**
  * The mix (or stems) to WAVs through the engine (bridge tools/togeda-render): the
@@ -304,7 +307,7 @@ type Analysis = {
  * mix. With plug-ins playing, the mix's numbers come from the app's printed
  * bounce; track shares are without plug-ins then.
  */
-function analyze(o: Open, b: { from?: string; to?: string }) {
+async function analyze(o: Open, b: { from?: string; to?: string }) {
   const m = o.model, bin = renderBin();
   const end = songEnd(o);
   const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0, to = b.to ? m.ticksToFrames(tick(o, b.to)) : end;
@@ -316,7 +319,8 @@ function analyze(o: Open, b: { from?: string; to?: string }) {
   const dry: Analysis = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(Math.round(to - from)), "-", "--from", String(Math.round(from)), "--analyze", ...secArgs], { encoding: "utf8" }).trim());
   let a = dry, printed = false;
   if (playingPlugins(o).length) {
-    const r = bounceInApp(o, { tail: 0, from: b.from, to: b.to }) as { file: string };
+    const out = join(o.dir, "Bounced Files", ".render", "analyze.wav");
+    const r = (await bounce(o, { out, tail: 0, from: b.from, to: b.to })) as { file: string };
     const shift = (x: { start: number; end: number }) => ({ ...x, start: x.start - from, end: x.end - from });
     a = { ...JSON.parse(execFileSync(bin, ["analyze-wav", r.file, ...sections.map(shift).flatMap((x) => ["--section", `${Math.round(x.start)}:${Math.round(x.end)}:${x.name.replace(/:/g, " ")}`])], { encoding: "utf8" }).trim()), tracks: dry.tracks };
     a.sections = a.sections.map((x) => ({ ...x, start: x.start + from, end: x.end + from }));
@@ -339,8 +343,8 @@ function analyze(o: Open, b: { from?: string; to?: string }) {
  * peaks, low/mid/high balance and stereo width side by side, and what to move
  * toward it, in plain words.
  */
-function compare(o: Open, ref: string, b: { from?: string; to?: string }) {
-  const mine = analyze(o, b);
+async function compare(o: Open, ref: string, b: { from?: string; to?: string }) {
+  const mine = await analyze(o, b);
   const file = resolve(ref.replace(/^~(?=\/|$)/, homedir()));
   if (!existsSync(file)) throw new Error(`no reference file ${ref}`);
   const r: Analysis = JSON.parse(execFileSync(renderBin(), ["analyze-wav", file], { encoding: "utf8" }).trim());
@@ -372,8 +376,8 @@ function compare(o: Open, ref: string, b: { from?: string; to?: string }) {
  * `target` LUFS in the mix (As Heard), a starting balance. Tracks with volume
  * automation, silent ones and Main are left alone. One run, one Revert.
  */
-function level(o: Open, b: { target: number; only?: string[] }) {
-  const a = analyze(o, {});
+async function level(o: Open, b: { target: number; only?: string[] }) {
+  const a = await analyze(o, {});
   const m = o.model, out: string[] = [];
   for (const t of a.tracks) {
     const tr = [...m.tracks(), ...m.returns()].find((x) => x.name === t.name);
@@ -388,15 +392,125 @@ function level(o: Open, b: { target: number; only?: string[] }) {
   return out.join("\n");
 }
 
-function bounce(o: Open, b: BounceOpts) {
-  // Plug-ins that play: the app prints them (--dry leaves them out, as before).
-  if (!b.dry && playingPlugins(o).length) return bounceInApp(o, b);
+// ---------- Plug-ins printed directly (rec 7: no app) ----------
+
+const PREROLL = 2 * RATE; // as the page's prints.ts: reverbs and compressors already going
+const RENDER_BLOCK = 4096;
+
+/** The headless plug-in host (bridge daw-bridge-headless), built beside togeda-render. */
+function hostBin(): string | null {
+  const exe = process.platform === "win32" ? "daw-bridge-headless.exe" : "daw-bridge-headless";
+  return process.env.TOGEDA_PLUGIN_HOST ?? [join(ROOT, "build-bridge", exe), join(ROOT, "build", exe), join(ROOT, "build", "Release", exe)].find((p) => existsSync(p)) ?? null;
+}
+
+/**
+ * Every chain that plays, printed through the headless plug-in host in the
+ * order the audio flows, as the page's Export prints them (prints.ts): each
+ * chain's input from togeda-render (with the prints made before it), out
+ * through the plug-ins, kept as a print. Returns the folder of prints and
+ * the frame they start at, for togeda-render's export.
+ */
+async function printPlugins(o: Open, from: number, to: number, main: boolean): Promise<{ dir: string; at: number; host: number }> {
+  const bin = hostBin();
+  if (!bin) throw new Error("no plug-in host: cmake --build build-bridge --target daw-bridge-headless (docs/dev/agents.md)");
+  const t0 = Date.now();
+  const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
+  const m = o.model, render = renderBin(), tmp = prepRender(o);
+  const all = [...m.tracks(), ...m.returns()];
+  const mainT = m.masterTrack();
+  const plays = (t: Track) => t.fx.some((s) => !fxOff(t, s));
+  const at = Math.max(0, from - PREROLL), frames = Math.round(to - at);
+  const dir = join(o.dir, "Bounced Files", ".render", "prints");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const order: number[] = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()).order;
+  const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
+  if (main && mainT && plays(mainT)) jobs.push([-1, mainT]);
+
+  // The host, with this Mac's plug-in scan (the app's caches copied in, so it doesn't scan again).
+  const data = join(homedir(), ".togeda", "plugin-host");
+  mkdirSync(data, { recursive: true });
+  for (const f of ["vst3-cache.json", "clap-cache.json"]) { const src = join(appData(), f); if (existsSync(src)) copyFileSync(src, join(data, f)); }
+  const port = 47890 + Math.floor(Math.random() * 90), code = "735193", origin = "http://togeda-agent";
+  const host = spawn(bin, [], { env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(port), DAW_BRIDGE_CODE: code, DAW_BRIDGE_ORIGINS: origin,
+    DAW_BRIDGE_FORMATS: process.env.TOGEDA_PLUGIN_FORMATS ?? (process.platform === "darwin" ? "au,vst3,clap,test" : "vst3,clap,test") }, stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  host.stdout.on("data", (d) => { log += d; });
+  host.stderr.on("data", (d) => { log += d; });
+  try {
+    for (let i = 0; i < 200 && !log.includes("listening"); i++) { if (host.exitCode !== null) break; await new Promise((r) => setTimeout(r, 50)); }
+    if (!log.includes("listening")) throw new Error(`the plug-in host didn't start: ${log.slice(-300)}`);
+    dbg("host listening");
+    const ws = await bridgeConnect({ port, data, origin });
+    if (!ws.send) throw new Error(`the plug-in host refused: ${ws.status}`);
+    await ws.msg("hello");
+    ws.send({ t: "pair", code, name: "togeda" });
+    const paired = await ws.msg("paired", 15000);
+    if (paired.code) throw new Error(`the plug-in host didn't pair: ${paired.code}`);
+    dbg("paired");
+    for (const [n, [index, t]] of jobs.entries()) {
+      // The chain as the page sends it for a render (bridge render chains: every block processed).
+      const id = `render:${n}:${t.id}`;
+      const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params,
+        state: sl.state ?? (sl.stateHash ? o.parts.plugins.get(sl.stateHash) ?? null : null) }));
+      ws.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, rate: 48000, slots });
+      let chain;
+      for (;;) {
+        chain = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
+        if (chain.t === "error") throw new Error(`${t.name}'s plug-ins: ${chain.message ?? chain.code}`);
+        const bad = chain.slots?.find((x: { status: string }) => x.status !== "ok" && x.status !== "loading");
+        if (bad) throw new Error(`${t.name}: ${slots.find((x) => x.key === bad.key)?.plugin ?? bad.key} didn't load (${bad.status}${bad.error ? `: ${bad.error}` : ""})`);
+        dbg(`chain ${t.name}: ${JSON.stringify(chain.slots?.map((x: { status: string }) => x.status))}`);
+        if (chain.slots?.every((x: { status: string }) => x.status === "ok")) break;
+      }
+      // Its input, with the prints made so far.
+      const input = join(dir, "input.f32");
+      execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(frames), "-", "--from", String(at), "--print-input", String(index), input,
+        "--prints", dir, "--prints-at", String(at)]);
+      const buf = readFileSync(input), inL = new Float32Array(buf.buffer, buf.byteOffset, frames), inR = new Float32Array(buf.buffer, buf.byteOffset + frames * 4, frames);
+      const out = new Float32Array(frames * 2), latency = chain.latency ?? 0, end = frames + latency;
+      const zero = new Float32Array(RENDER_BLOCK);
+      const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
+      let sent = 0, got = 0;
+      while (got < frames) {
+        while (sent < end && sent - got < 8 * RENDER_BLOCK) {
+          const k = Math.min(RENDER_BLOCK, end - sent), have = Math.max(0, Math.min(k, frames - sent));
+          const l = new Float32Array(k), r = new Float32Array(k);
+          if (have > 0) { l.set(inL.subarray(sent, sent + have)); r.set(inR.subarray(sent, sent + have)); } else { l.set(zero.subarray(0, k)); r.set(zero.subarray(0, k)); }
+          const b = block({ stream: chain.stream, epoch: 1, pos: sent, left: l, right: r, timeline: at + sent, bpm });
+          b.writeInt32LE(sigNum, 20); b.writeInt32LE(sigDen, 24);
+          ws.send(b, true);
+          sent += k;
+        }
+        const r = parseOut(await ws.next((x: Buffer) => x.readUInt16LE(2) === chain.stream, true, 30_000));
+        if (r.pos !== got) throw new Error(`${t.name}: the plug-in host sent audio out of order`);
+        const keep = Math.max(0, Math.min(r.frames, frames - r.pos));
+        out.set(r.left.subarray(0, keep), r.pos); out.set(r.right.subarray(0, keep), frames + r.pos);
+        got = r.pos + r.frames;
+      }
+      dbg(`printed ${t.name}`);
+      ws.send({ t: "unchain", track: id });
+      writeFileSync(join(dir, index < 0 ? "main.f32" : `t${index}.f32`), Buffer.from(out.buffer));
+    }
+    rmSync(join(dir, "input.f32"), { force: true });
+    ws.close();
+  } finally {
+    host.kill();
+  }
+  return { dir, at, host: Date.now() - t0 };
+}
+
+async function bounce(o: Open, b: BounceOpts) {
+  // Plug-ins that play are printed: by the headless plug-in host (rec 7, fast), or with --app by the Togeda
+  // app itself with no window (also when the host isn't built). --dry leaves them out.
+  const usePrints = !b.dry && playingPlugins(o).length > 0;
+  if (usePrints && (b.app || !hostBin())) return bounceInApp(o, b);
   const bin = renderBin();
   const m = o.model;
   const tmp = prepRender(o);
   const end = songEnd(o);
   const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
-  const to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
+  let to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
   if (to <= from) throw new Error(`nothing to bounce: ${b.to ?? "the end"} isn't after ${b.from ?? "bar 1"}`);
   const range = b.from || b.to ? ` ${bar(o, m.framesToTicks(from))}-${bar(o, m.framesToTicks(to))}` : "";
   const all = [...m.tracks(), ...m.returns()]; // the snapshot's track order (arrange/engine.ts fill)
@@ -410,9 +524,21 @@ function bounce(o: Open, b: BounceOpts) {
   });
   const mix = picked.length ? "-" : resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name}${range} - mix.wav`));
   if (mix !== "-") mkdirSync(dirname(mix), { recursive: true });
+  // Plug-ins printed, with Export's default Tail, Until Silent (prints.ts ringOut, up to 10 s), unless --tail says.
+  const pr = usePrints ? await printPlugins(o, from, to + (b.tailGiven ? 0 : 10 * RATE), !picked.length) : null;
+  if (pr && !b.tailGiven) {
+    const prints = new Map<number, Float32Array>();
+    for (const f of readdirSync(pr.dir).filter((n) => n.endsWith(".f32"))) {
+      const buf = readFileSync(join(pr.dir, f));
+      prints.set(f === "main.f32" ? -1 : Number(f.slice(1, -4)), new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4));
+    }
+    const frames = (prints.values().next().value?.length ?? 0) / 2;
+    to += ringOut({ at: pr.at, frames, prints }, to);
+  }
   let raw = "";
   try {
     raw = execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(Math.round(to - from)), mix, "--from", String(Math.round(from)),
+      ...(pr ? ["--prints", pr.dir, "--prints-at", String(pr.at)] : []),
       ...stemArgs, ...(b.heard ? ["--heard"] : [])], { encoding: "utf8" });
   } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); if (!raw.trim()) throw e; }
   const rows = raw.trim().split("\n").map((l) => JSON.parse(l));
@@ -421,7 +547,8 @@ function bounce(o: Open, b: BounceOpts) {
     ...(missing?.length ? { missing: missing.map((h: string) => m.files().find((f) => f.hash === h)?.name ?? h) } : {}),
   }));
   const notes = [b.dry && playingPlugins(o).length && "plug-ins left out (--dry)"].filter(Boolean);
-  return named.length === 1 ? { ...named[0], ...(notes.length ? { notes } : {}) } : { files: named, ...(notes.length ? { notes } : {}) };
+  const how = pr ? { plugins: "printed (plug-in host)", printed: playingPlugins(o) } : {};
+  return named.length === 1 ? { ...named[0], ...how, ...(notes.length ? { notes } : {}) } : { files: named, ...how, ...(notes.length ? { notes } : {}) };
 }
 
 // ---------- Sounds (idea 5) ----------
@@ -531,6 +658,9 @@ function findPlugin(q: string): PluginInfo {
   const all = installedPlugins();
   const exact = all.find((p) => p.id === q);
   if (exact) return exact;
+  // The plug-in host's built-in test plug-ins (Test:Bridge:Gain:1, for tests), by id.
+  const test = /^Test:Bridge:(\w+):\d+$/.exec(q);
+  if (test) return { id: q, format: "Test", name: `Test ${test[1]}`, vendor: "DAW Bridge" };
   const want = q.toLowerCase(), fmt = all.find((p) => want.endsWith(` ${p.format.toLowerCase()}`))?.format;
   const base = fmt ? want.slice(0, -(fmt.length + 1)) : want;
   const hit = (p: PluginInfo) => p.name.toLowerCase() === base || `${p.vendor} ${p.name}`.toLowerCase() === base;
@@ -674,7 +804,7 @@ function info(o: Open): string {
 // ---------- Ops ----------
 
 type Args = { pos: string[]; flags: Record<string, string | true> };
-type Op = { help: string; usage: string; write?: boolean; run: (o: Open, a: Args) => unknown };
+type Op = { help: string; usage: string; write?: boolean; run: (o: Open, a: Args) => unknown | Promise<unknown> };
 
 const num = (v: unknown, what: string) => { const n = Number(v); if (!Number.isFinite(n)) throw new Error(`${what}: a number, not "${v}"`); return n; };
 
@@ -816,9 +946,9 @@ export const OPS: Record<string, Op> = {
     usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
     help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to",
     run: (o, a) => bounce(o, {
-      out: a.pos[0], tail: a.flags.tail ? num(a.flags.tail, "tail") : 0,
+      out: a.pos[0], tail: a.flags.tail ? num(a.flags.tail, "tail") : 0, tailGiven: a.flags.tail !== undefined || !!a.flags.to,
       from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
-      track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry,
+      track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry, app: !!a.flags.app,
     }),
   },
   fx: {
@@ -1077,12 +1207,12 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const look = dry || asJson ? data(o) : null;
     const results: string[] = [];
     try {
-      lines.forEach((line, i) => {
+      for (const [i, line] of lines.entries()) {
         const [c, ...args] = words(line);
         const op2 = OPS[c];
         if (!op2 || c === "batch") throw new Error(`line ${i + 1}: no command "${c}" (nothing saved)`);
-        try { results.push(plain(op2.run(o, parse(args)))); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
-      });
+        try { results.push(plain(await op2.run(o, parse(args)))); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
+      }
     } catch (e) {
       kept.delete(o.file); // its edits so far stay unsaved: the next command opens the file again
       throw e;
@@ -1105,7 +1235,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const before = o.doc.oplogVersion();
   const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
-  try { if (op.write) setIcon(o, agent, icon); r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
+  try { if (op.write) setIcon(o, agent, icon); r = await op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
     if (dry) { kept.delete(o.file); return text(r, chg); }
