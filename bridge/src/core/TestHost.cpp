@@ -148,13 +148,13 @@ private:
         static const char* v = std::getenv("DAW_BRIDGE_TEST_BREAK");
         static const int after = v ? std::atoi(v) : 0;
         static const bool every = v && std::strchr(v, '+');
-        static std::atomic<TestPlugin*> broken{nullptr};
+        static std::atomic<bool> claimed{false};  // the one-shot failure is taken once, by whoever gets there first
         if (!after || !delay_) return false;
-        if (broken.load() == this) return true;
+        if (broken_) return true;  // this instance (not an address a later one may reuse) keeps failing
         if (++blocks_ < after) return false;
         if (every) return true;
-        TestPlugin* none = nullptr;
-        return broken.compare_exchange_strong(none, this);
+        bool none = false;
+        return broken_ = claimed.compare_exchange_strong(none, true);
     }
     // DAW_BRIDGE_TEST_CRASH=n[:file]: a Test Delay that processes n blocks
     // takes its whole process down (tests of plug-ins in their own process:
@@ -173,6 +173,7 @@ private:
     }
     int crashBlocks_ = 0;
     int blocks_ = 0;
+    bool broken_ = false;
     std::atomic<bool> long_{false};
     std::vector<float> buf_[2];
     size_t w_ = 0;

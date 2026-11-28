@@ -176,17 +176,32 @@ HttpResult plainHttp(const HttpRequest& r) {
     res.body = got.substr(end + 4);
     std::string lower = got.substr(0, end);
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    // An answer cut short (the server hung up before the body ended) is a network failure, never a status.
+    const auto cut = [&] {
+        HttpResult bad;
+        bad.error = "the answer was cut short";
+        return bad;
+    };
     if (lower.find("transfer-encoding: chunked") != std::string::npos) {
         std::string body;
+        bool whole = false;
         for (size_t at = 0; at < res.body.size();) {
             const size_t eol = res.body.find("\r\n", at);
             if (eol == std::string::npos) break;
             const size_t n = std::strtoul(res.body.c_str() + at, nullptr, 16);
-            if (!n) break;
+            if (!n) {
+                whole = true;
+                break;
+            }
+            if (eol + 2 + n > res.body.size()) break;
             body += res.body.substr(eol + 2, n);
             at = eol + 2 + n + 2;
         }
+        if (!whole) return cut();
         res.body = body;
+    } else {
+        const size_t cl = lower.find("\r\ncontent-length:");
+        if (cl != std::string::npos && res.body.size() < std::strtoull(lower.c_str() + cl + 17, nullptr, 10)) return cut();
     }
     return res;
 #endif
@@ -203,7 +218,11 @@ Uploads::Uploads(fs::path store, HttpFn http, std::function<fs::path(const std::
 }
 
 Uploads::~Uploads() {
-    stop_ = true;
+    {
+        std::lock_guard lock(mu_);  // set under the lock the worker waits with, so the wake-up can't be lost
+        stop_ = true;
+        cancel_ = true;
+    }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
 }
@@ -245,6 +264,7 @@ void Uploads::setPaused(bool paused) {
     {
         std::lock_guard lock(mu_);
         paused_ = paused;
+        cancel_ = paused || stop_;  // an upload in the air stops sending; its accepted parts stay
     }
     cv_.notify_all();
 }
@@ -254,6 +274,7 @@ void Uploads::run() {
         UploadJob job;
         {
             std::unique_lock lock(mu_);
+            if (stop_) return;
             const double t = now();
             auto it = paused_ ? jobs_.end()
                               : std::find_if(jobs_.begin(), jobs_.end(), [&](const UploadJob& j) { return j.state == "waiting" && j.retryAt <= t; });
@@ -276,10 +297,13 @@ void Uploads::run() {
             auto it = std::find_if(jobs_.begin(), jobs_.end(), [&](const UploadJob& j) { return j.upload == job.upload; });
             if (it != jobs_.end()) {
                 if (!done && job.state == "sending") {
-                    // The network: again later, 2 s, 4 s, ... up to 5 minutes apart.
                     job.state = "waiting";
-                    job.tries++;
-                    job.retryAt = now() + std::min(300.0, 2.0 * (1 << std::min(job.tries, 8)));
+                    // The network: again later, 2 s, 4 s, ... up to 5 minutes apart. A pause isn't a failure:
+                    // the job waits, with its parts, until Uploads resumes.
+                    if (!paused_) {
+                        job.tries++;
+                        job.retryAt = now() + std::min(300.0, 2.0 * (1 << std::min(job.tries, 8)));
+                    }
                 }
                 *it = job;
             }
@@ -293,7 +317,7 @@ void Uploads::run() {
 // network failure leaves `sending` (the caller tries again later).
 bool Uploads::sendOne(UploadJob& job, const fs::path& file) {
     const auto http = [&](HttpRequest r) {
-        r.cancel = &stop_;
+        r.cancel = &cancel_;
         return http_(r);
     };
     const auto fail = [&](const std::string& why) {
@@ -310,7 +334,7 @@ bool Uploads::sendOne(UploadJob& job, const fs::path& file) {
     std::error_code ec;
     if (file.empty() || !fs::is_regular_file(file, ec)) return fail("The file isn't in the project's Audio Files.");
     if (fs::file_size(file, ec) != job.size) return fail("The file in Audio Files changed.");
-    if (sha256File(file, &stop_) != job.hash) return stop_ ? false : fail("The file in Audio Files changed.");
+    if (sha256File(file, &cancel_) != job.hash) return cancel_ ? false : fail("The file in Audio Files changed.");
     const std::string base = job.edge + "/upload/" + job.upload;
     const std::vector<std::pair<std::string, std::string>> token = {{"X-Upload-Token", job.token}};
     auto headers = token;
@@ -351,7 +375,7 @@ bool Uploads::sendOne(UploadJob& job, const fs::path& file) {
         }
         const uint64_t part = std::max<uint64_t>(job.partSize, 5u << 20);
         const int count = int((job.size + part - 1) / part);
-        for (int n = 1; !staged && n <= count && !stop_; ++n) {
+        for (int n = 1; !staged && n <= count && !cancel_; ++n) {
             if (job.parts.count(n)) continue;
             HttpRequest put = request("PUT", base + "/mpu/" + pct(job.mpu) + "/" + std::to_string(n), headers);
             put.file = file;
@@ -378,7 +402,7 @@ bool Uploads::sendOne(UploadJob& job, const fs::path& file) {
                 if (x.upload == job.upload) x.parts = job.parts, x.sent = job.sent;
             save();
         }
-        if (stop_) return false;
+        if (cancel_) return false;
         if (!staged) {
             json parts = json::array();
             for (const auto& [n, etag] : job.parts) parts.push_back({{"part", n}, {"etag", etag}});
@@ -419,24 +443,28 @@ void Uploads::load() {
     if (!a.is_array()) return;
     for (const auto& x : a) {
         if (!x.is_object()) continue;
-        UploadJob j;
-        j.project = x.value("project", "");
-        j.hash = x.value("hash", "");
-        j.upload = x.value("upload", "");
-        j.token = x.value("token", "");
-        j.edge = x.value("edge", "");
-        j.api = x.value("api", "");
-        j.size = x.value("size", uint64_t(0));
-        j.partSize = x.value("partSize", uint64_t(0));
-        j.multipart = x.value("multipart", false);
-        j.state = x.value("state", "waiting") == "failed" ? "failed" : "waiting";
-        j.error = x.value("error", "");
-        j.mpu = x.value("mpu", "");
-        if (x.contains("parts") && x["parts"].is_object())
-            for (const auto& [k, v] : x["parts"].items())
-                if (v.is_string()) j.parts[std::atoi(k.c_str())] = v.get<std::string>();
-        if (j.upload.empty() || !uploadBaseOk(j.edge) || !uploadBaseOk(j.api)) continue;
-        jobs_.push_back(std::move(j));
+        try {
+            UploadJob j;
+            j.project = x.value("project", "");
+            j.hash = x.value("hash", "");
+            j.upload = x.value("upload", "");
+            j.token = x.value("token", "");
+            j.edge = x.value("edge", "");
+            j.api = x.value("api", "");
+            j.size = x.value("size", uint64_t(0));
+            j.partSize = x.value("partSize", uint64_t(0));
+            j.multipart = x.value("multipart", false);
+            j.state = x.value("state", "waiting") == "failed" ? "failed" : "waiting";
+            j.error = x.value("error", "");
+            j.mpu = x.value("mpu", "");
+            if (x.contains("parts") && x["parts"].is_object())
+                for (const auto& [k, v] : x["parts"].items())
+                    if (v.is_string()) j.parts[std::atoi(k.c_str())] = v.get<std::string>();
+            if (j.upload.empty() || !uploadBaseOk(j.edge) || !uploadBaseOk(j.api)) continue;
+            jobs_.push_back(std::move(j));
+        } catch (const json::exception&) {
+            // A record with a field of the wrong type is skipped; the jobs after it still load.
+        }
     }
 }
 

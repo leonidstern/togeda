@@ -199,6 +199,10 @@ public:
 
     bool start(Render render, std::string& error) override {
         stop();
+        if (!wake_) {  // no event to wait on or wake the thread with: it would spin
+            error = "Windows couldn't make the output's wake-up event";
+            return false;
+        }
         render_ = std::move(render);
         overloads_ = 0;
         run_ = true;
@@ -260,6 +264,18 @@ private:
         UINT32 bufferFrames = 0;
         int period = 0;  // frames per event
         bool classic = false;  // the classic shared stream: what plays ahead is the whole buffer
+        // Lets go of the audio client and its event (the device stays), to open another way.
+        void reset() {
+            renderClient.reset();
+            client.reset();
+            if (event) CloseHandle(event);
+            event = nullptr;
+            format = Format{};
+            exclusive = false;
+            bufferFrames = 0;
+            period = 0;
+            classic = false;
+        }
         ~Stream() {
             if (event) CloseHandle(event);
         }
@@ -324,24 +340,61 @@ private:
             error = "there's no sound output (Windows' Sound settings)";
             return false;
         }
-        Info i;
-        i.device = deviceName(s.device.p);
-        i.canExclusive = true;
+        const std::string name = deviceName(s.device.p);
+        const auto freshInfo = [&] {
+            Info f;
+            f.device = name;
+            f.canExclusive = true;
+            return f;
+        };
+        Info i = freshInfo();
         std::string note;
-        if (exclusive && !openExclusive(s, want, i, note)) exclusive = false;
-        if (!exclusive && !openShared(s, want, i, error)) return false;
-        s.exclusive = exclusive;
-        i.exclusive = exclusive;
+        bool started = false;
+        // Low Latency counts as started only when the whole startup worked (the format, the event, the buffer and
+        // Start); any step failing plays shared instead, with the reason in the note.
+        if (exclusive) {
+            if (openExclusive(s, want, i, note)) {
+                s.exclusive = true;
+                std::string why;
+                if (finish(s, i, why)) {
+                    started = true;
+                } else {
+                    note = "the output didn't start on its own";
+                }
+            }
+            if (!started) {
+                s.reset();  // the failed stream goes before shared opens
+                i = freshInfo();
+            }
+        }
+        if (!started) {
+            exclusive = false;
+            s.exclusive = false;
+            if (!openShared(s, want, i, error)) return false;
+            if (!finish(s, i, error)) return false;
+        }
+        i.exclusive = exclusive && started;
         i.note = note;
+        {
+            std::lock_guard<std::mutex> l(mutex_);
+            info_ = i;
+        }
+        version_.fetch_add(1, std::memory_order_relaxed);
+        audio_priority::setDevice(nullptr, double(s.period) / s.format.rate);
+        return true;
+    }
+
+    // The rest of a stream's startup, once it is initialized: the event, the buffer, silence to start with, Start.
+    bool finish(Stream& s, Info& i, std::string& error) {
         REFERENCE_TIME latency = 0;
         if (SUCCEEDED(s.client->GetStreamLatency(&latency))) i.deviceMs = double(latency) / 1e4;
         s.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (FAILED(s.client->SetEventHandle(s.event)) || FAILED(s.client->GetBufferSize(&s.bufferFrames)) ||
+        if (!s.event || FAILED(s.client->SetEventHandle(s.event)) || FAILED(s.client->GetBufferSize(&s.bufferFrames)) ||
             FAILED(s.client->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void**>(s.renderClient.put())))) {
             error = "the output didn't start";
             return false;
         }
-        if (exclusive) s.period = int(s.bufferFrames);
+        if (s.exclusive) s.period = int(s.bufferFrames);
         // In the device's frames (the classic shared stream converts from 48 kHz).
         i.buffer = int(std::lround((s.classic ? int(s.bufferFrames) : s.period) * i.rate / s.format.rate));
         // Silence first, so the first events have something to play.
@@ -352,12 +405,6 @@ private:
             error = "the output didn't start";
             return false;
         }
-        {
-            std::lock_guard<std::mutex> l(mutex_);
-            info_ = i;
-        }
-        version_.fetch_add(1, std::memory_order_relaxed);
-        audio_priority::setDevice(nullptr, double(s.period) / s.format.rate);
         return true;
     }
 
@@ -451,11 +498,12 @@ private:
         REFERENCE_TIME def = 0, minimum = 0;
         s.client->GetDevicePeriod(&def, &minimum);
         s.format = makeFormat(NativeEngine::kRate, 2, Sample::Float32);
-        const REFERENCE_TIME buffer = std::max(2 * def, hnsFor(want, NativeEngine::kRate));
+        // A shared event-driven stream takes both durations as 0 (the engine picks its own buffer: two periods or more).
+        (void)want;
         if (FAILED(s.client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                         AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                                             AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                                        buffer, 0, &s.format.wf.Format, nullptr)))
+                                        0, 0, &s.format.wf.Format, nullptr)))
             return error = "the output refused 48 kHz", false;
         s.period = framesFor(def, NativeEngine::kRate);
         s.classic = true;
@@ -489,6 +537,10 @@ private:
             const DWORD w = WaitForMultipleObjects(2, waits, FALSE, 2000);
             if (w != WAIT_OBJECT_0) {
                 if (w == WAIT_TIMEOUT) return;  // the device stopped asking: open it again
+                if (w == WAIT_FAILED) {         // a handle went bad: open the device again, not in a spin
+                    Sleep(100);
+                    return;
+                }
                 continue;                       // woken: the loop's test decides
             }
             const auto t0 = std::chrono::steady_clock::now();

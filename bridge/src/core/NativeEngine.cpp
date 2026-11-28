@@ -30,6 +30,21 @@ private:
     std::FILE* f_;
 };
 
+// A transport request: command in the low byte, a generation above it, so the pager and the audio thread
+// act on exactly the request they saw (a second Play never rides on the first's cue).
+constexpr uint64_t cmdMake(int cmd, uint64_t gen) { return (gen << 8) | uint64_t(cmd); }
+constexpr int cmdOf(uint64_t p) { return int(p & 0xff); }
+constexpr uint64_t genOf(uint64_t p) { return p >> 8; }
+
+bool sameRender(const NativeEngine::Render& a, const NativeEngine::Render& b) {
+    if (a.blob != b.blob || a.settings.mode != b.settings.mode || a.settings.transpose != b.settings.transpose ||
+        a.settings.formants != b.settings.formants || a.map.size() != b.map.size())
+        return false;
+    for (std::size_t i = 0; i < a.map.size(); ++i)
+        if (a.map[i].out != b.map[i].out || a.map[i].src != b.map[i].src) return false;
+    return true;
+}
+
 }  // namespace
 
 NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move(locate)), cacheDir_(std::move(cacheDir)) {
@@ -38,27 +53,34 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
     for (int k = 0; k < daw::kBridgeLinks; ++k) links_[k].minAhead.store(0x7fffffff, std::memory_order_relaxed);
     streams_ = std::make_unique<daw::BridgeStreams>(links_.get());
-    loaderThread_ = std::thread([this] { loader(); });
-    linkThread_ = std::thread([this] { linkThread(); });
-    pagerThread_ = std::thread([this] { pager(); });
-    trimCache();  // what an earlier session left past the cap, or half written
-    // Live warp streams' workers (as the Wasm shell's streamWorker): a block for
-    // each stream that needs one; when they have enough, look again in 2 ms.
-    for (int i = 0; i < kStreamWorkers; ++i)
-        streamThreads_.emplace_back([this, i] {
-            AudioHelper rt(0.5);  // makes sound for the output: its priority and workgroup
-            while (!linkQuit_.load(std::memory_order_relaxed)) {
-                rt.refresh();
-                const int did = warp_.work(i, kStreamWorkers);
-                if (did == 2) continue;
-                std::this_thread::sleep_for(std::chrono::milliseconds(did == 1 ? 2 : 10));
-            }
-        });
+    monNow_ = std::make_unique<MonCfg>(nullptr, -1, -1, ++monGen_);  // monitoring off
+    monCfg_.store(monNow_.get(), std::memory_order_release);
+    // A thread that can't start leaves the ones already running joinable, and the destructor of a half-made
+    // engine never runs: stop and join them here before the error goes on.
+    try {
+        loaderThread_ = std::thread([this] { loader(); });
+        linkThread_ = std::thread([this] { linkThread(); });
+        pagerThread_ = std::thread([this] { pager(); });
+        trimCache();  // what an earlier session left past the cap, or half written
+        // Live warp streams' workers (as the Wasm shell's streamWorker): a block for
+        // each stream that needs one; when they have enough, look again in 2 ms.
+        for (int i = 0; i < kStreamWorkers; ++i)
+            streamThreads_.emplace_back([this, i] {
+                AudioHelper rt(0.5);  // makes sound for the output: its priority and workgroup
+                while (!linkQuit_.load(std::memory_order_relaxed)) {
+                    rt.refresh();
+                    const int did = warp_.work(i, kStreamWorkers);
+                    if (did == 2) continue;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(did == 1 ? 2 : 10));
+                }
+            });
+    } catch (...) {
+        joinWorkers();
+        throw;
+    }
 }
 
-NativeEngine::~NativeEngine() {
-    if (recording()) recordStop();
-    monitor(-1, -1, nullptr);
+void NativeEngine::joinWorkers() {
     linkQuit_ = true;
     if (linkThread_.joinable()) linkThread_.join();
     if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
@@ -71,6 +93,12 @@ NativeEngine::~NativeEngine() {
     }
     wake_.notify_all();
     if (loaderThread_.joinable()) loaderThread_.join();
+}
+
+NativeEngine::~NativeEngine() {
+    if (recording()) recordStop();
+    monitor(-1, -1, nullptr);
+    joinWorkers();
     // The output is stopped before this (NativeOut), so nothing renders any more.
     delete pending_.exchange(nullptr);
     delete current_;
@@ -90,8 +118,10 @@ bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vect
     std::map<std::string, fs::path> found;
     for (const auto& hash : files)
         if (!renders.count(hash)) found[hash] = locate_ ? locate_(hash) : fs::path();
+    bool released = false;  // a disk-played file the song let go of: the cache may be over its cap with nothing protecting it now
     {
         std::lock_guard<std::mutex> l(mutex_);
+        songGen_.fetch_add(1, std::memory_order_relaxed);
         bytes_ = snapshot;
         sourceIds_ = sources;
         renders_ = renders;
@@ -100,7 +130,14 @@ bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vect
         // Let go of what the song doesn't use any more (the audio thread's song keeps its own until it's replaced).
         std::set<std::string> keep = files;
         for (const auto& [id, key] : sources) keep.insert(key);
-        for (auto it = files_.begin(); it != files_.end();) it = keep.count(it->first) ? std::next(it) : files_.erase(it);
+        for (auto it = files_.begin(); it != files_.end();) {
+            if (keep.count(it->first)) {
+                ++it;
+                continue;
+            }
+            if (it->second && !it->second->cache.empty()) released = true;
+            it = files_.erase(it);
+        }
         for (auto it = failed_.begin(); it != failed_.end();) it = keep.count(*it) ? std::next(it) : failed_.erase(it);
         for (auto it = memCopies_.begin(); it != memCopies_.end();) {
             if (keep.count(it->first)) { ++it; continue; }
@@ -111,6 +148,7 @@ bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vect
     }
     wake_.notify_all();  // files it needs that aren't decoded yet
     freeRetired();
+    if (released) trimCache();  // what the old song protected may go now
     return true;
 }
 
@@ -150,7 +188,6 @@ void NativeEngine::publish() {
     song->snapshot.seq = ++seq_;
     song->snapshot.pageFades = true;  // a page late: fade, don't cut (as the page's playback)
     song->snapshot.prepare();
-    tracks_.store(int(std::min<std::size_t>(song->snapshot.tracks.size(), daw::kMaxTracks)), std::memory_order_relaxed);
     delete pending_.exchange(song, std::memory_order_acq_rel);
 }
 
@@ -286,9 +323,10 @@ void NativeEngine::freeRetired() {
         std::erase_if(streamRetired_, [&](const std::shared_ptr<Decoded>& d) { return !d || !warp_.uses(d->planar.data()); });
     }
     const uint32_t w = retireW_.load(std::memory_order_acquire);
-    while (retireR_ != w) {
-        delete retired_[retireR_ % kRetired].exchange(nullptr);
-        ++retireR_;
+    uint32_t r = retireR_.load(std::memory_order_relaxed);
+    while (r != w) {
+        delete retired_[r % kRetired].exchange(nullptr);
+        retireR_.store(++r, std::memory_order_release);  // the slot is empty: the audio thread may use it again
     }
 }
 
@@ -335,17 +373,19 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
 }
 
 std::shared_ptr<NativeEngine::Decoded> NativeEngine::render(const Render& r, std::string& error) {
-    std::shared_ptr<Decoded> from;
+    std::shared_ptr<Decoded> from, memory;
     {
         std::lock_guard<std::mutex> l(mutex_);
         const auto it = files_.find(r.blob);
         if (it != files_.end()) from = it->second;
+        if (from && from->planar.empty())
+            if (const auto m = memCopies_.find(r.blob); m != memCopies_.end()) memory = m->second;  // the live stream's copy
     }
     if (!from || from->frames <= 0) {
         error = "no source";
         return nullptr;
     }
-    if (from->planar.empty()) from = memoryCopy(*from);  // played from disk: its decoded copy, read whole
+    if (from->planar.empty()) from = memory ? memory : memoryCopy(*from);  // played from disk: its decoded copy, read whole
     if (!from) {
         error = "can't read the file";
         return nullptr;
@@ -509,22 +549,30 @@ void NativeEngine::pager() {
     std::set<std::pair<Decoded*, int64_t>> want;
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         std::vector<Use> uses;
+        bool ready = false;  // the pool exists
         {
             std::lock_guard<std::mutex> l(mutex_);
-            if (!pool_.empty()) uses = uses_;
+            ready = !pool_.empty();
+            if (ready) uses = uses_;
         }
         if (uses.empty()) {
-            int c = 3;
-            playCmd_.compare_exchange_strong(c, 1, std::memory_order_acq_rel);
+            // Nothing plays from disk: a Play waiting for pages has none to wait for, and what an earlier song
+            // left in the pool goes back.
+            uint64_t pc = playCmd_.load(std::memory_order_acquire);
+            if (cmdOf(pc) == 3) playCmd_.compare_exchange_strong(pc, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
+            reclaimSlots(ready);
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
         const int64_t pos = position_.load(std::memory_order_relaxed);
-        const bool loop = loopOn_.load(std::memory_order_relaxed) != 0;
-        const int64_t ls = loopStart_.load(std::memory_order_relaxed), le = loopEnd_.load(std::memory_order_relaxed);
-        // Play asked from elsewhere: there first.
-        const int cmd = playCmd_.load(std::memory_order_acquire);
+        bool loop = false;
+        int64_t ls = 0, le = 0;
+        if (!readLoop(loop, ls, le)) continue;  // a loop change in the middle of being written: look again
+        // Play asked from elsewhere: there first. The request is read whole (its place belongs to its generation).
+        const uint64_t pc = playCmd_.load(std::memory_order_acquire);
+        const int cmd = cmdOf(pc);
         const int64_t from = cmd == 1 || cmd == 3 ? playFrom_.load(std::memory_order_relaxed) : pos;
+        if (playCmd_.load(std::memory_order_acquire) != pc) continue;  // a new request came in: start over with it
         // Wanted pages, the ones heard first first: a page at a time across
         // the files, so no track waits behind another's whole window, and the
         // window shortened until it fits the pool with room to spare, as the
@@ -567,7 +615,7 @@ void NativeEngine::pager() {
             ahead = std::max<int64_t>(daw::kPageFrames, int64_t(double(ahead) * std::min(0.9, double(kWindowPages) / double(order.size()))));
             plan(ahead);
         }
-        bool did = false;
+        bool did = false, readFailed = false;
         for (const auto& [d, p] : order) {
             if (std::size_t(p) >= d->pages.size() || daw::loadAcquire(&d->pages[std::size_t(p)])) continue;
             int slot = -1;
@@ -591,7 +639,20 @@ void NativeEngine::pager() {
             std::size_t got = 0;
             if (d->file && seekFile(d->file, first * d->channels * int64_t(sizeof(float)), SEEK_SET))
                 got = std::fread(to, sizeof(float) * std::size_t(d->channels), n, d->file);
-            if (got < std::size_t(daw::kPageFrames)) std::fill(to + got * std::size_t(d->channels), to + std::size_t(daw::kPageFrames) * std::size_t(d->channels), 0.0f);
+            if (got < n) {
+                // The cache couldn't be read (a transient failure): the page isn't published, as an empty one would
+                // play silence until it's evicted. The slot goes back, the handle is opened afresh, and the pass ends
+                // so the page is tried again after a pause.
+                freeSlots_.push_back(slot);
+                if (d->file) {
+                    std::fclose(d->file);
+                    d->file = nullptr;
+                }
+                readFailed = true;
+                break;
+            }
+            // The last page of a file is short: the rest of its slot is silence.
+            std::fill(to + n * std::size_t(d->channels), to + std::size_t(daw::kPageFrames) * std::size_t(d->channels), 0.0f);
             slotUse_[std::size_t(slot)] = SlotUse{d, p};
             daw::storeRelease(&d->pages[std::size_t(p)], uint32_t(slot + 1));
             did = true;
@@ -599,19 +660,33 @@ void NativeEngine::pager() {
         // A Play waiting for its first pages goes once they're in (or after kCueMs:
         // late pages then fade in, as on the page). Without the wait it started at
         // once and missed a page right after Play (dropout test, 2026-11-09).
+        // Only the request whose pages were checked is released: a newer Play changes the word, and the swap fails.
         if (cmd == 3 && (cued(uses, from) || steadyMs() - cueSince_.load(std::memory_order_relaxed) >= kCueMs)) {
-            int c = 3;
-            playCmd_.compare_exchange_strong(c, 1, std::memory_order_acq_rel);
+            uint64_t expected = pc;
+            playCmd_.compare_exchange_strong(expected, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
         }
         // Slots of files no song uses any more go back.
-        for (int i = 0; i < kSlots && !pool_.empty(); ++i) {
-            SlotUse& su = slotUse_[std::size_t(i)];
-            if (su.d && su.d.use_count() == 1) {
-                su = SlotUse{};
-                freeSlots_.push_back(i);
-            }
-        }
-        if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        reclaimSlots(ready);
+        if (readFailed) std::this_thread::sleep_for(std::chrono::milliseconds(250));  // not a spin on a failing disk
+        else if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+// Pager thread. Slots of files no song uses any more go back to the pool. A file's slots hold it together, so
+// it is let go when the slots are the only ones still holding it (no clip, snapshot or stream does).
+void NativeEngine::reclaimSlots(bool ready) {
+    if (!ready || slotUse_.empty()) return;
+    std::map<const Decoded*, long> held;
+    for (const SlotUse& su : slotUse_)
+        if (su.d) ++held[su.d.get()];
+    std::vector<int> free;
+    for (int i = 0; i < kSlots; ++i) {
+        const SlotUse& su = slotUse_[std::size_t(i)];
+        if (su.d && su.d.use_count() == held[su.d.get()]) free.push_back(i);
+    }
+    for (const int i : free) {
+        slotUse_[std::size_t(i)] = SlotUse{};
+        freeSlots_.push_back(i);
     }
 }
 
@@ -635,8 +710,9 @@ void NativeEngine::loader() {
             spec = files_.count(r->second.blob) ? &r->second : nullptr;
             break;
         }
-        if (next.empty() && !memWanted_.empty()) {
-            // A disk-played file a live warp stream needs in memory.
+        if (!memWanted_.empty() && (next.empty() || spec)) {
+            // A disk-played file a live warp stream needs in memory; before an offline render, so the clip's
+            // stream starts now and plays through the render (the render reuses this copy).
             const std::string hash = *memWanted_.begin();
             memWanted_.erase(memWanted_.begin());
             const auto it = files_.find(hash);
@@ -668,6 +744,19 @@ void NativeEngine::loader() {
         if (spec) d = from ? render(job, error) : nullptr;
         else d = file.empty() ? nullptr : decode(file, next, error);
         l.lock();
+        // The song may have changed while this ran: a result nobody asks for any more (another song's file, or a
+        // render made another way) is dropped, neither kept nor counted as missing.
+        bool wanted = false;
+        for (const auto& [id, key] : sourceIds_) {
+            if (spec) {
+                const auto r = renders_.find(next);
+                wanted = wanted || (key == next && r != renders_.end() && sameRender(r->second, job));
+            } else {
+                const auto r = renders_.find(key);
+                wanted = wanted || key == next || (r != renders_.end() && r->second.blob == next);
+            }
+        }
+        if (!wanted) continue;
         if (d) {
             files_[next] = std::move(d);
             publish();  // the clips with it play from the next block
@@ -679,6 +768,10 @@ void NativeEngine::loader() {
 }
 
 void NativeEngine::play(int64_t from) {
+    // A new request: its place and cue time are written while the word says "being set up", so neither the
+    // pager nor the audio thread pairs this place with an older request's pages.
+    const uint64_t gen = playGen_.fetch_add(1, std::memory_order_relaxed) + 1;
+    playCmd_.store(cmdMake(4, gen), std::memory_order_release);
     playFrom_.store(from, std::memory_order_relaxed);
     // A file that wasn't there is looked for again (it may have reached the folder since).
     {
@@ -686,7 +779,7 @@ void NativeEngine::play(int64_t from) {
         // Long files from disk: play once their first pages are in (the pager says so).
         const bool wait = !pool_.empty() && !cued(uses_, from);
         cueSince_.store(steadyMs(), std::memory_order_relaxed);
-        playCmd_.store(wait ? 3 : 1, std::memory_order_release);
+        playCmd_.store(cmdMake(wait ? 3 : 1, gen), std::memory_order_release);
         // Files only: a render that failed isn't made again on every Play.
         for (auto it = failed_.begin(); it != failed_.end();) {
             if (renders_.count(*it)) {
@@ -699,7 +792,9 @@ void NativeEngine::play(int64_t from) {
     }
     wake_.notify_all();
 }
-void NativeEngine::stop() { playCmd_.store(2, std::memory_order_release); }
+void NativeEngine::stop() {
+    playCmd_.store(cmdMake(2, playGen_.fetch_add(1, std::memory_order_relaxed) + 1), std::memory_order_release);
+}
 void NativeEngine::setTempo(double bpm, int num, int den) {
     if (std::isfinite(bpm) && bpm > 0) bpm_.store(bpm, std::memory_order_relaxed);
     if (num > 0 && den > 0) {
@@ -849,10 +944,27 @@ void NativeEngine::receive(int k, const std::vector<uint8_t>& block) {
         if (L.ret.compare_exchange_weak(cur, next, std::memory_order_acq_rel)) break;
     }
 }
+// The loop is one setting: written between two steps of loopSeq_ (odd while it changes), read whole or not at all.
 void NativeEngine::setLoop(bool on, int64_t start, int64_t end) {
+    const uint32_t seq = loopSeq_.load(std::memory_order_relaxed);
+    loopSeq_.store(seq + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
     loopStart_.store(start, std::memory_order_relaxed);
     loopEnd_.store(end, std::memory_order_relaxed);
     loopOn_.store(on ? 1 : 0, std::memory_order_relaxed);
+    loopSeq_.store(seq + 2, std::memory_order_release);
+}
+bool NativeEngine::readLoop(bool& on, int64_t& start, int64_t& end) const {
+    for (int tries = 0; tries < 8; ++tries) {
+        const uint32_t seq = loopSeq_.load(std::memory_order_acquire);
+        if (seq & 1) continue;
+        on = loopOn_.load(std::memory_order_relaxed) != 0;
+        start = loopStart_.load(std::memory_order_relaxed);
+        end = loopEnd_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (loopSeq_.load(std::memory_order_relaxed) == seq) return true;
+    }
+    return false;
 }
 void NativeEngine::live(int i, int what, float v) {
     if (i >= daw::kMaxTracks || what < 0 || what > 1 + daw::kMaxReturns || !std::isfinite(v)) return;
@@ -891,23 +1003,46 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         ++leftAt_;
     }
     while (done < frames) {
-        if (Song* next = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
+        // The next song is taken only when there's a retirement slot for the one it replaces; with the ring full it
+        // stays pending (a newer one may replace it) and the current one plays on.
+        {
             const uint32_t w = retireW_.load(std::memory_order_relaxed);
-            if (current_ && w - retireR_ < kRetired) {  // ring full: leak it rather than free here
-                retired_[w % kRetired].store(current_, std::memory_order_relaxed);
-                retireW_.store(w + 1, std::memory_order_release);
+            if (!current_ || w - retireR_.load(std::memory_order_acquire) < kRetired) {
+                if (Song* next = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
+                    if (current_) {
+                        retired_[w % kRetired].store(current_, std::memory_order_relaxed);
+                        retireW_.store(w + 1, std::memory_order_release);
+                    }
+                    current_ = next;
+                    // The meters' layout is this song's, from this block on; peaks of another song's tracks aren't carried over.
+                    const int n = int(std::min<std::size_t>(next->snapshot.tracks.size(), daw::kMaxTracks));
+                    if (n != tracks_.load(std::memory_order_relaxed)) {
+                        for (int t = 0; t < daw::kMaxTracks; ++t) peaks_[t].store(0.0f, std::memory_order_relaxed);
+                        tracks_.store(n, std::memory_order_relaxed);
+                    }
+                }
             }
-            current_ = next;
         }
         bool restart = false;
-        // 3 (a Play cueing its pages) stays for the pager to make 1.
-        int cmd = playCmd_.load(std::memory_order_acquire);
-        if ((cmd != 1 && cmd != 2) || !playCmd_.compare_exchange_strong(cmd, 0, std::memory_order_acq_rel)) cmd = 0;
+        // 3 (a Play cueing its pages) stays for the pager to make 1; the request is taken with its place and only
+        // if it didn't change while the place was read.
+        int cmd = 0;
+        int64_t playAt = 0;
+        {
+            uint64_t word = playCmd_.load(std::memory_order_acquire);
+            const int c = cmdOf(word);
+            if (c == 1 || c == 2) {
+                playAt = playFrom_.load(std::memory_order_relaxed);
+                if (playCmd_.load(std::memory_order_acquire) == word &&
+                    playCmd_.compare_exchange_strong(word, cmdMake(0, genOf(word)), std::memory_order_acq_rel))
+                    cmd = c;
+            }
+        }
         switch (cmd) {
             case 1:
                 restart = true;
                 transport_.playing = true;
-                transport_.position = playFrom_.load(std::memory_order_relaxed);
+                transport_.position = playAt;
                 break;
             case 2:
                 transport_.playing = false;
@@ -915,14 +1050,25 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             default:
                 break;
         }
-        transport_.loop = loopOn_.load(std::memory_order_relaxed) != 0;
-        transport_.loopStart = loopStart_.load(std::memory_order_relaxed);
-        transport_.loopEnd = loopEnd_.load(std::memory_order_relaxed);
+        {
+            bool on = false;
+            int64_t ls = 0, le = 0;
+            if (readLoop(on, ls, le)) {  // one setting; a change being written waits for the next block
+                transport_.loop = on;
+                transport_.loopStart = ls;
+                transport_.loopEnd = le;
+            }
+        }
         warp_.transport(transport_.position, transport_.playing);
         static const daw::Snapshot kEmpty;
         const daw::Snapshot& s = current_ ? current_->snapshot : kEmpty;
         float peaks[daw::kMaxTracks];
         float master = 0.0f;
+        // This block's take and monitoring, each read once: what they say holds for the whole block, and the
+        // acknowledgement at its end tells the main thread an older one is no longer in use.
+        const uint64_t recWord = recState_.load(std::memory_order_acquire);
+        const int rec = int(recWord & 3);
+        const MonCfg* mon = monCfg_.load(std::memory_order_acquire);
         const int want = frames - done;
         // Straight into the output when a whole block fits, else through the leftover buffer.
         float* outL = want >= B ? l + done : leftL_;
@@ -935,19 +1081,24 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
             // Recording: the take starts with the first block that plays,
             // where it is in the song and when it is heard.
-            const int rec = recState_.load(std::memory_order_acquire);
             const int64_t at = transport_.position;
             const int tap = rec && transport_.playing && recTrack_ >= 0 ? recTrack_ : -1;
             float tapped[2 * B];
             player_.process(s, transport_, outL, outR, B, peaks, master, ext, tap, tap >= 0 ? tapped : nullptr,
                             streams_->master(), streams_->masterPeaks());
             streams_->advance(B);
+            int recNow = rec;
             if (rec == 1 && transport_.playing) {
-                recStart_.store(at, std::memory_order_relaxed);
-                recHost_.store(host + uint64_t(double(done) * hostPerFrame_), std::memory_order_relaxed);
-                recState_.store(2, std::memory_order_release);
+                // Only this take's own word moves on (a stopped one is a different word, and stays stopped).
+                uint64_t expected = recWord;
+                if (recState_.compare_exchange_strong(expected, (recWord & ~uint64_t(3)) | 2, std::memory_order_acq_rel)) {
+                    recNow = 2;
+                    // Host time first, then the start frame: the recorder takes the frame as "ready" and reads the time after it.
+                    recHost_.store(host + uint64_t(double(done) * hostPerFrame_), std::memory_order_relaxed);
+                    recStart_.store(at, std::memory_order_release);
+                }
             }
-            if (tap >= 0 && recState_.load(std::memory_order_relaxed) == 2) {
+            if (tap >= 0 && recNow == 2) {
                 const uint64_t w = recW_.load(std::memory_order_relaxed);
                 if (w + 2 * B - recR_.load(std::memory_order_acquire) > kRecRing) {
                     recLost_.store(true, std::memory_order_relaxed);
@@ -964,8 +1115,13 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
         }
         // Input monitoring: the newest frames from the interface, at the track's fader and pan.
-        if (HardwareHub* hub = monHubRaw_.load(std::memory_order_acquire)) {
-            const int mt = monTrack_.load(std::memory_order_relaxed), mp = monPair_.load(std::memory_order_relaxed);
+        if (mon && mon->hub) {
+            HardwareHub* hub = mon->hub.get();
+            const int mt = mon->track, mp = mon->pair;
+            if (mon->gen != monSeen_) {  // a new setup: read from the newest frames again
+                monSeen_ = mon->gen;
+                monIo_ = INT64_MIN / 2;
+            }
             if (mt >= 0 && mp >= 0 && std::size_t(mt) < s.tracks.size() && hub->running()) {
                 const int64_t now = hub->now(), lag = int64_t(B) + hub->buffer();
                 if (monIo_ + B > now || monIo_ < now - 4 * lag) monIo_ = now - lag;  // (re)start, or caught up with
@@ -1013,6 +1169,8 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             peaks_[daw::kMaxTracks].store(master, std::memory_order_relaxed);
         playing_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
         position_.store(transport_.position, std::memory_order_relaxed);
+        recAck_.store(recWord, std::memory_order_release);  // this block is done with the take it began under
+        monAck_.store(mon->gen, std::memory_order_release);
     }
 }
 
@@ -1040,7 +1198,7 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
     recStopAt_ = INT64_MAX;
     take_ = Take{};
     recQuit_ = false;
-    recState_.store(1, std::memory_order_release);
+    recState_.store((++recGen_ << 2) | 1, std::memory_order_release);  // a new take: a word no older block can match
     recThread_ = std::thread([this] { recorder(); });
     return true;
 }
@@ -1048,9 +1206,13 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
 NativeEngine::Take NativeEngine::recordStop() {
     if (!recording()) return {};
     // The interface: what's heard now comes back a round trip from now.
-    if (recHub_ && recState_.load(std::memory_order_acquire) == 2)
+    if (recHub_ && (recState_.load(std::memory_order_acquire) & 3) == 2)
         recStopAt_.store(recHub_->now() + 2 * recHub_->buffer() + recRoundTrip_, std::memory_order_release);
-    recState_.store(0, std::memory_order_release);
+    const uint64_t off = ++recGen_ << 2;
+    recState_.store(off, std::memory_order_release);
+    // A block that began under the take may still be writing its ring: the audio thread has left it once it has
+    // finished one under `off` (bounded: with no output running there is no block to wait for).
+    for (int i = 0; i < 200 && recAck_.load(std::memory_order_acquire) != off; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     recQuit_ = true;
     recThread_.join();
     if (recHub_) recHub_->release();
@@ -1070,9 +1232,13 @@ void NativeEngine::recorder() {
     for (;;) {
         const bool quit = recQuit_.load(std::memory_order_acquire);
         if (quit) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // the last block lands
-        if (!started && recStart_.load(std::memory_order_relaxed) >= 0) {
-            started = true;
-            take_.start = recStart_.load(std::memory_order_relaxed);
+        if (!started) {
+            // The start frame is published after the host time it belongs to; read it first, the time after.
+            const int64_t at = recStart_.load(std::memory_order_acquire);
+            if (at >= 0) {
+                started = true;
+                take_.start = at;
+            }
         }
         if (started && recTrack_ >= 0) {
             const uint64_t w = recW_.load(std::memory_order_acquire);
@@ -1102,22 +1268,29 @@ void NativeEngine::recorder() {
     }
 }
 
+// Replaced configs are freed once the audio thread has finished a block under a newer one (its acknowledgement
+// carries the generation); until then the old one stays, so no block reads freed memory.
+void NativeEngine::reapMon(bool wait) {
+    if (monOld_.empty()) return;
+    for (int i = 0; wait && i < 100 && monAck_.load(std::memory_order_acquire) < monNow_->gen; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (monAck_.load(std::memory_order_acquire) >= monNow_->gen) monOld_.clear();  // each releases its hub
+}
+
 void NativeEngine::monitor(int track, int pair, std::shared_ptr<HardwareHub> hub) {
     if (track < 0 || pair < 0 || pair >= HardwareHub::kPairs) hub.reset();
-    if (hub == monHub_ && monTrack_.load() == track && monPair_.load() == pair) return;
-    monHubRaw_.store(nullptr, std::memory_order_release);
-    // The audio thread may still read through the old one this block: hold it a moment.
-    if (monHub_) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        monHub_->release();
-    }
-    monHub_ = std::move(hub);
-    monTrack_ = monHub_ ? track : -1;
-    monPair_ = monHub_ ? pair : -1;
-    if (monHub_) {
-        monHub_->retain();
-        monHubRaw_.store(monHub_.get(), std::memory_order_release);
-    }
+    const int t = hub ? track : -1, p = hub ? pair : -1;
+    if (hub == monNow_->hub && monNow_->track == t && monNow_->pair == p) return;
+    reapMon(false);
+    // One object holds the hub, track and pair together: a block never pairs one setup's hub with another's track.
+    auto fresh = std::make_unique<MonCfg>(std::move(hub), t, p, ++monGen_);
+    monOld_.push_back(std::move(monNow_));
+    monNow_ = std::move(fresh);
+    monCfg_.store(monNow_.get(), std::memory_order_release);
+    // Wait for the acknowledgement only when an old setup held a hub the audio thread may still be reading.
+    bool held = false;
+    for (const auto& o : monOld_) held = held || o->hub;
+    reapMon(held);
 }
 
 }  // namespace bridge

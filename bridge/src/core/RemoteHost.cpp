@@ -245,6 +245,8 @@ void noSigPipe(Conn& c) {
 constexpr uint32_t kMaxMessage = 64u << 20;  // plug-in states can be big; nothing else is
 bool sendMessage(Conn& c, std::mutex& m, const json& j) {
     const std::string s = j.dump(-1, ' ', false, json::error_handler_t::replace);
+    // The reader refuses a length past kMaxMessage and drops the whole connection: nothing of it is written.
+    if (s.size() > kMaxMessage) return false;
     const uint32_t n = uint32_t(s.size());
     std::lock_guard<std::mutex> lock(m);
     return writeAll(c, &n, 4) && writeAll(c, s.data(), s.size());
@@ -896,7 +898,10 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
     const auto reply = [&](const json& req, json r) {
         r["id"] = req["id"];
         if (!r.contains("ok")) r["ok"] = true;
-        send(r);
+        // A reply too big to send (a huge state) becomes a small refusal with the same id: the other instances in
+        // this helper stay connected.
+        if (!sendMessage(fd, sendMutex, r) && req.contains("id"))
+            sendMessage(fd, sendMutex, json{{"id", req["id"]}, {"ok", false}, {"error", "the answer was too large"}});
     };
     const auto stop = [&](int inst) {
         auto it = instances.find(inst);

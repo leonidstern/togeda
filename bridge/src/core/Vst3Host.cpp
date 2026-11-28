@@ -103,6 +103,68 @@ bool readVstPreset(const std::string& file, std::vector<uint8_t>& comp, std::vec
     return !comp.empty();
 }
 
+// Parameter changes for one block, in storage made once: the SDK's ParameterChanges allocates when a queue gets
+// its first point and when a block names more ids than it has queues, and process() must not allocate. Past its
+// room a queue keeps the newest value (a parameter's latest edit is what counts) and a block drops new ids.
+class FixedQueue final : public U::ImplementsNonDestroyable<U::Directly<IParamValueQueue>> {
+public:
+    static constexpr int kPoints = 8;
+    ParamID PLUGIN_API getParameterId() override { return id_; }
+    int32 PLUGIN_API getPointCount() override { return n_; }
+    tresult PLUGIN_API getPoint(int32 index, int32& sampleOffset, ParamValue& value) override {
+        if (index < 0 || index >= n_) return kResultFalse;
+        sampleOffset = offset_[index];
+        value = value_[index];
+        return kResultTrue;
+    }
+    tresult PLUGIN_API addPoint(int32 sampleOffset, ParamValue value, int32& index) override {
+        int32 at = n_;
+        if (n_ == kPoints) at = kPoints - 1;  // full: the newest replaces the last
+        else ++n_;
+        offset_[at] = sampleOffset;
+        value_[at] = value;
+        index = at;
+        return kResultTrue;
+    }
+    void start(ParamID id) {
+        id_ = id;
+        n_ = 0;
+    }
+
+private:
+    ParamID id_ = 0;
+    int32 n_ = 0;
+    int32 offset_[kPoints] = {};
+    ParamValue value_[kPoints] = {};
+};
+
+class FixedChanges final : public U::ImplementsNonDestroyable<U::Directly<IParameterChanges>> {
+public:
+    explicit FixedChanges(int maxIds) : max_(maxIds), queues_(new FixedQueue[std::size_t(maxIds)]) {}
+    int32 PLUGIN_API getParameterCount() override { return used_; }
+    IParamValueQueue* PLUGIN_API getParameterData(int32 index) override {
+        return index >= 0 && index < used_ ? &queues_[index] : nullptr;
+    }
+    IParamValueQueue* PLUGIN_API addParameterData(const ParamID& id, int32& index) override {
+        for (int32 i = 0; i < used_; ++i)
+            if (queues_[i].getParameterId() == id) {
+                index = i;
+                return &queues_[i];
+            }
+        if (used_ >= max_) return nullptr;
+        queues_[used_].start(id);
+        index = used_;
+        return &queues_[used_++];
+    }
+    void clearQueue() { used_ = 0; }
+    int capacity() const { return max_; }
+
+private:
+    int32 max_;
+    int32 used_ = 0;
+    std::unique_ptr<FixedQueue[]> queues_;
+};
+
 class Vst3Plugin;
 
 // What the plug-in calls back into: edits from its own window, and restarts
@@ -161,10 +223,8 @@ public:
                 else controller_ = nullptr;
             }
         }
-        if (!controller_) {
-            error = "the plug-in has no edit controller";
-            return false;
-        }
+        // No edit controller is allowed (the SDK lets a processor stand alone): it plays, with no
+        // parameters, programs or window of its own here.
         if (separateController_) {
             compPoint_ = U::cast<IConnectionPoint>(component_);
             ctrlPoint_ = U::cast<IConnectionPoint>(controller_);
@@ -178,7 +238,7 @@ public:
                 controller_->setComponentState(&s);
             }
         }
-        controller_->setComponentHandler(&handler_);
+        if (controller_) controller_->setComponentHandler(&handler_);
 
         // Stereo in, stereo out on the main buses; everything else off (no sidechains yet).
         const int32 ins = component_->getBusCount(kAudio, kInput), outs = component_->getBusCount(kAudio, kOutput);
@@ -280,11 +340,20 @@ public:
         {
             std::unique_lock<std::mutex> lock(pendingMutex_, std::try_to_lock);  // never wait here
             if (lock.owns_lock()) {
-                for (const auto& [id, v] : pending_) {
+                // One point per parameter, its latest value (in storage made at construction). Edits for ids past the
+                // room of one block wait in pending_ for the next; no allocation either way.
+                std::size_t kept = 0;
+                for (std::size_t i = 0; i < pending_.size(); ++i) {
                     int32 index = 0;
-                    if (auto* q = inChanges_.addParameterData(id, index)) q->addPoint(0, v, index);
+                    IParamValueQueue* q = inChanges_.addParameterData(pending_[i].first, index);
+                    if (!q) {
+                        pending_[kept++] = pending_[i];
+                        continue;
+                    }
+                    if (q->getPointCount() > 0) static_cast<FixedQueue*>(q)->start(pending_[i].first);  // a later edit of the same id this block
+                    q->addPoint(0, pending_[i].second, index);
                 }
-                pending_.clear();
+                pending_.resize(kept);
             }
         }
 
@@ -391,14 +460,28 @@ public:
     bool setState(const std::vector<uint8_t>& data) override {
         std::vector<uint8_t> c, k;
         if (!unpackState(data, c, k)) return false;
-        MemoryStream comp(c.data(), TSize(c.size()));
+        // The state the plug-in holds now, so a controller that refuses the new one can be put back with it.
+        const std::vector<uint8_t> prior = state();
+        if (applyState(c, k)) return true;
+        std::vector<uint8_t> pc, pk;
+        if (unpackState(prior, pc, pk)) applyState(pc, pk);  // best effort: the failure is reported either way
+        return false;
+    }
+    // Component state, then (a separate controller) the same state for the controller and its own. Only the
+    // component's refusal fails the restore: many plug-ins answer kResultFalse from the controller for a state that
+    // loaded fine (Leo 2026-11-28, "do recs"), so a controller refusal is logged and the plug-in keeps its sound.
+    bool applyState(const std::vector<uint8_t>& c, const std::vector<uint8_t>& k) {
+        MemoryStream comp(const_cast<uint8_t*>(c.data()), TSize(c.size()));
         if (component_->setState(&comp) != kResultOk) return false;
         if (separateController_) {
+            const auto fine = [](tresult r) { return r == kResultOk || r == kNotImplemented; };
             comp.seek(0, IBStream::kIBSeekSet, nullptr);
-            controller_->setComponentState(&comp);
+            if (const tresult r = controller_->setComponentState(&comp); !fine(r))
+                std::fprintf(stderr, "[vst3] controller refused the component state (%d), kept the component's\n", int(r));
             if (!k.empty()) {
-                MemoryStream ctrl(k.data(), TSize(k.size()));
-                controller_->setState(&ctrl);
+                MemoryStream ctrl(const_cast<uint8_t*>(k.data()), TSize(k.size()));
+                if (const tresult r = controller_->setState(&ctrl); !fine(r))
+                    std::fprintf(stderr, "[vst3] controller refused its saved state (%d)\n", int(r));
             }
         }
         return true;
@@ -411,7 +494,7 @@ public:
         programs_.clear();
         programParam_ = kNoParamId;
         std::vector<PresetInfo> out;
-        if (IPtr<IUnitInfo> units = U::cast<IUnitInfo>(controller_)) {
+        if (IPtr<IUnitInfo> units = controller_ ? U::cast<IUnitInfo>(controller_) : IPtr<IUnitInfo>()) {
             ProgramListID list = kNoProgramListId;
             for (int32 i = 0, n = units->getUnitCount(); i < n; ++i) {
                 UnitInfo u{};
@@ -464,7 +547,7 @@ public:
     }
 
     bool hasEditor() override {
-        if (!vst3WindowsSupported()) return false;
+        if (!controller_ || !vst3WindowsSupported()) return false;
         if (hasEditor_ < 0) {
             IPtr<IPlugView> v = owned(controller_->createView(ViewType::kEditor));
             hasEditor_ = v ? 1 : 0;
@@ -473,6 +556,7 @@ public:
     }
     void openEditor(const std::string& title) override {
         if (window_) return vst3FocusWindow(window_);
+        if (!controller_) return;
         view_ = owned(controller_->createView(ViewType::kEditor));
         if (!view_) return;
         window_ = vst3OpenWindow(view_, title, [this] {
@@ -512,6 +596,7 @@ private:
         ids_.clear();
         indexIn_.clear();
         indexOf_.clear();
+        if (!controller_) return;
         const int32 n = controller_->getParameterCount();
         for (int32 i = 0; i < n; ++i) {
             ParameterInfo info{};
@@ -546,7 +631,7 @@ private:
     bool separateController_ = false;
     Handler handler_{this};
     HostProcessData data_;
-    ParameterChanges inChanges_{64}, outChanges_{64};
+    FixedChanges inChanges_{256}, outChanges_{128};
     EventList inEvents_{kMaxEvents};
     bool instrument_ = false;
     ProcessContext context_{};
@@ -571,7 +656,10 @@ tresult PLUGIN_API Handler::performEdit(ParamID id, ParamValue v) {
 }
 tresult PLUGIN_API Handler::restartComponent(int32 flags) {
     p_->restarted(flags);
-    return kResultOk;
+    // Latency and parameter changes are followed; anything else (kIoChanged: new buses, kReloadComponent)
+    // would need the buses and buffers set up again, so the plug-in is told it wasn't done.
+    constexpr int32 kFollowed = kLatencyChanged | kParamValuesChanged | kParamTitlesChanged;
+    return (flags & ~kFollowed) ? kNotImplemented : kResultOk;
 }
 
 // Bundles are read in helper processes (Scan.h) and cached by path and

@@ -85,6 +85,11 @@ bool writeFile(const fs::path& p, const std::string& data, bool privateFile) {
 #endif
         f.write(data.data(), std::streamsize(data.size()));
         if (!f) return false;
+        f.close();  // a small write is still buffered: a failing flush shows here, not in the destructor
+        if (!f) {
+            fs::remove(tmp, ec);
+            return false;
+        }
     }
     fs::rename(tmp, p, ec);
     return !ec;

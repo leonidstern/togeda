@@ -73,7 +73,19 @@ bool appendTo(const fs::path& p, uint64_t at, const std::vector<uint8_t>& data) 
     std::ofstream f(p, std::ios::binary | std::ios::app);
     if (!f) return false;
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    if (!f) return false;
+    f.close();  // the last chunk may still be buffered: a failing flush shows here, not in the destructor
     return bool(f);
+}
+
+// A name the index stored: one path component, kept exactly as written (safeName would rewrite
+// "Kick  Take.wav", a numbered " 2" folder name or one longer than the allocation limit).
+std::string storedName(const std::string& name, const std::string& fallback) {
+    bool ok = !name.empty() && name.size() <= 255 && name != "." && name != ".." && name.front() != '.' && name.front() != ' ' &&
+              name.back() != '.' && name.back() != ' ';
+    for (unsigned char c : name)
+        if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':') ok = false;
+    return ok ? name : safeName(name, fallback);
 }
 
 }  // namespace
@@ -90,7 +102,7 @@ void SongFolders::load() {
         const json j = json::parse(readFile(index_));
         for (const auto& [project, v] : j.items()) {
             Song s;
-            s.folder = safeName(v.value("folder", ""), "");
+            s.folder = storedName(v.value("folder", ""), "");
             s.name = v.value("name", s.folder);
             s.lastBackup = v.value("lastBackup", 0.0);
             s.locked = v.value("locked", false);
@@ -100,7 +112,7 @@ void SongFolders::load() {
             // and the whole index failed to load after a restart.
             const json audio = v.value("audio", json::object());
             for (const auto& [h, name] : audio.items())
-                if (isHash(h) && name.is_string()) s.audio[h] = safeName(name.get<std::string>(), "Audio");
+                if (isHash(h) && name.is_string()) s.audio[h] = storedName(name.get<std::string>(), "Audio");
             if (!s.folder.empty()) songs_[project] = std::move(s);
         }
     } catch (...) {
@@ -204,14 +216,30 @@ fs::path SongFolders::open(const std::string& project, const std::string& name, 
         it = songs_.emplace(project, std::move(s)).first;
     } else if (it->second.name != want) {
         // The song was renamed: its folder and song file follow when the name is free.
+        // Both moves or neither: a failed song-file move puts the folder back and keeps the old name,
+        // so the next open tries again.
         Song& s = it->second;
-        s.name = want;
         const std::string folder = freeFolderName(want, project);
-        if (!folder.empty()) {
+        if (folder.empty()) {
+            s.name = want;
+        } else if (folder == s.folder) {
+            s.name = want;
+        } else {
             fs::rename(root_ / s.folder, root_ / folder, ec);
             if (!ec) {
-                fs::rename(root_ / folder / (s.folder + ".togeda"), root_ / folder / (folder + ".togeda"), ec);
-                s.folder = folder;
+                const fs::path oldFile = root_ / folder / (s.folder + ".togeda");
+                std::error_code ec2;
+                bool fileOk = true;
+                if (fs::exists(oldFile, ec2)) {
+                    fs::rename(oldFile, root_ / folder / (folder + ".togeda"), ec2);
+                    fileOk = !ec2;
+                }
+                if (fileOk) {
+                    s.folder = folder;
+                    s.name = want;
+                } else {
+                    fs::rename(root_ / folder, root_ / s.folder, ec2);
+                }
             }
         }
     }
@@ -283,6 +311,11 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     fs::create_directories(audioDir, ec);
     if (!appendTo(part, c.offset, c.data)) return error = "Togeda can't write that audio file.", false;
     if (c.offset + c.data.size() < c.size) return true;
+    // The bytes must be the file the hash names; else a later upload would be told "skipped".
+    if (sha256File(part) != c.hash) {
+        fs::remove(part, ec);
+        return error = "That audio file doesn't match its hash. Send it again.", false;
+    }
     // A free name: "Kick.wav", else "Kick 2.wav", ...
     const std::string base = safeName(c.name, "Audio");
     std::string name = base;
