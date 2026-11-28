@@ -398,6 +398,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
     run_e2e vibe-bench    # the vibe read (space, character, tempo, layers, texture, harmony, words) on songs with a known answer
+    run_e2e roles-bench   # roles beyond four parts, audition vetoes and masking, motif development (pure, a few seconds)
     run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
     run_e2e section-bench # section cuts found from the sound alone, on songs with known sections
   else

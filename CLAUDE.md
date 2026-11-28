@@ -838,6 +838,12 @@ follow, add one line here in the same PR.
   `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
   a new chord loop, bass, top line) from the songs' statistics only, never
   their notes or loops.
+  "2, 3, 5" after story (Leo 2026-11-28; the full map declined): roles beyond
+  four parts entering along the story, audition vetoes with A/B/C patch takes,
+  motif development (docs/dev/agents.md).
+  Agents decide musically with their own reasoning and make every change
+  through togeda commands (missing abilities get added to the CLI first);
+  measures check the decisions (Leo 2026-11-28, "tools + your reasoning").
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files are names, tags

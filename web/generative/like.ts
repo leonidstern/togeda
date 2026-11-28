@@ -6,6 +6,7 @@
 // off-beat share and how often a bar's phrase comes back. Pure: returns the plan; the command line writes it.
 import { CH, CRASH, fitTime, K, S, seeded, TIME_44, type Key, type NoteIn, type Time } from "./common";
 import type { PartClip, Section } from "./arrange";
+import { roleClips, type Role, type Variation } from "./roles";
 
 /** What like.ts needs of a profile song (taste.ts Shape and a few measures). */
 export type LikeSong = {
@@ -20,6 +21,8 @@ export type LikeSong = {
   story?: { energy: number[]; density: number[]; resolves: string | null; atOnce?: boolean } | null;
   /** The harmony's mode as the vibe read heard it (Aeolian, Dorian, Phrygian, Ionian, Mixolydian, Lydian). */
   mode?: string | null;
+  /** The vibe read's layers (kick, bass, pad, pluck, drone, percussion) and words, for roles beyond four parts. */
+  layers?: { kind: string; score: number }[] | null; words?: string[] | null;
 };
 
 const median = (v: number[]) => { const s = v.filter((x) => Number.isFinite(x)).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
@@ -30,8 +33,8 @@ function numeral(n: string): { semis: number; minor: boolean } | null {
   return i < 0 ? null : { semis: i, minor: n !== up };
 }
 
-export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; seed?: number; time?: Time } = {}):
-  { bpm: number; minor: boolean; mode: string | null; sections: (Section & { at: number; db: number })[]; clips: PartClip[]; notes: string[] } {
+export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; seed?: number; time?: Time; roles?: boolean } = {}):
+  { bpm: number; minor: boolean; mode: string | null; sections: (Section & { at: number; db: number })[]; clips: PartClip[]; notes: string[]; roles?: Role[]; motif?: Variation[]; phrases?: { at: number; on: string[] }[] } {
   if (!songs.length) throw new Error("arrange --like: the profile has no song shapes yet (taste add again to measure them)");
   const rand = seeded((opts.seed ?? 1) * 7919 + 17), time = opts.time ?? TIME_44, said: string[] = [];
   const med = (get: (s: LikeSong) => number | null | undefined) => median(songs.map(get).filter((x): x is number => typeof x === "number"));
@@ -290,6 +293,16 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     const add = (part: PartClip["part"], notes: NoteIn[]) => { if (!plays.has(part)) return; notes = notes.map((n) => ({ ...n, velocity: Math.max(1, Math.round(n.velocity * hard)) })); if (notes.length) clips.push({ part, at: sec.at, bars: sec.bars, name: `${sec.name} ${part.toLowerCase()}`, notes: notes.map((n) => ({ ...n, at: Math.max(0, Math.round(n.at * 1000) / 1000) })) }); };
     add("Drums", drums); add("Bass", bass); add("Chords", chords); add("Melody", melody);
   });
+  // Roles beyond four parts (item 2): with a story and a layer read, the reference's roles take the four parts' place.
+  if (opts.roles && story) {
+    const layers = songs.find((x) => x.layers?.length)?.layers ?? [], words = [...new Set(songs.flatMap((x) => x.words ?? []))];
+    const fs = med((s) => s.fillShare);
+    const r = roleClips({ sections, bpm, key, prog, perChord, tonic, mode, chordNotes, scale, M: M && { range: M.range, steps: M.steps, leaps: M.leaps, notes: M.notes, off: M.off, back: M.back, rising: M.rising },
+      bassSteps, ch, story, layers, words, fillShare: Number.isFinite(fs) ? fs : 0, rand, hard: energyAt });
+    const keep = said.filter((x) => !/^(acts|drums|top line):/.test(x));
+    for (const c of r.clips) c.notes = fitTime(c.notes, c.bars, time);
+    return { bpm, minor, mode, sections, clips: r.clips, notes: [...keep, ...r.said], roles: r.roles, motif: r.motif, phrases: r.plan };
+  }
   for (const c of clips) c.notes = fitTime(c.notes, c.bars, time);
   return { bpm, minor, mode, sections, clips, notes: said };
 }

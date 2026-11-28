@@ -498,8 +498,16 @@ export function checkBrief(model: Model, brief: string): { rules: string[]; brok
 
 // ---------- Match a reference (pick 61) ----------
 
-export type RefAnalysis = { groove?: { bar: number; kick: string; snare: string; hats: string }[]; bass?: { pitch: number; at: number; length: number }[] };
+export type RefAnalysis = { groove?: { bar: number; kick: string; snare: string; hats: string }[]; bass?: { pitch: number; at: number; length: number }[]; grooveTemplate?: { offsets: number[]; accents: number[] } | null };
 const KIT: Record<"kick" | "snare" | "hats", number[]> = { kick: [35, 36], snare: [37, 38, 39, 40], hats: [42, 44, 46] };
+/** A drum hit's kit piece: by its track's name when the kit is split into roles (Kick, Rim, Shaker: roles.ts), else its GM pitch. */
+const kitOf = (h: { track: string; p: number }): "kick" | "snare" | "hats" | null => {
+  const n = h.track.toLowerCase();
+  if (/kick|low perc/.test(n)) return "kick";
+  if (/\brim\b|snare|clack|clap/.test(n)) return "snare";
+  if (/shaker|\btop\b|hats?\b/.test(n)) return "hats";
+  return (["kick", "snare", "hats"] as const).find((k) => KIT[k].includes(h.p)) ?? null;
+};
 
 /**
  * An agent's parts against what `togeda music` heard in a reference (pick 61): each bar's kick, snare and
@@ -512,12 +520,12 @@ export function matchReference(model: Model, ref: RefAnalysis, atBar = 1) {
   const origin = map.tickOfBar(atBar - 1);
   const slotOf = (t: number) => Math.round((t - origin) / S16);
   const drums = notes.filter((h) => h.role === "drums");
-  const out: { drums: Record<string, number | null>; bass: number | null; bars: { bar: number; score: number; detail: string }[] } = { drums: {}, bass: null, bars: [] };
+  const out: { drums: Record<string, number | null>; bass: number | null; bars: { bar: number; score: number; detail: string }[]; steps: Record<string, number | null>; timingMs: number | null } = { drums: {}, bass: null, bars: [], steps: {}, timingMs: null };
   const perBar = new Map<number, number[]>();
   for (const k of ["kick", "snare", "hats"] as const) {
     let both = 0, any = 0;
     for (const g of ref.groove ?? []) {
-      const mine = new Set(drums.filter((h) => KIT[k].includes(h.p)).map((h) => slotOf(h.s)).filter((x) => Math.floor(x / 16) === g.bar - 1).map((x) => x % 16));
+      const mine = new Set(drums.filter((h) => kitOf(h) === k).map((h) => slotOf(h.s)).filter((x) => Math.floor(x / 16) === g.bar - 1).map((x) => x % 16));
       let b = 0, a = 0;
       for (let i = 0; i < 16; i++) { const r = g[k][i] !== "."; const m = mine.has(i); if (r && m) b++; if (r || m) a++; }
       both += b; any += a;
@@ -537,6 +545,25 @@ export function matchReference(model: Model, ref: RefAnalysis, atBar = 1) {
       if (m && m.p % 12 === r.pitch % 12) same++;
     }
     out.bass = plays ? Math.round((100 * same) / plays) : null;
+  }
+  // The groove as statistics (Leo 2026-11-28, v5's drums "grooved from Windhover's template"), never bar for bar:
+  // each step's chance of a hit across the bars the drums play, against the reference's; and where my hits sit off
+  // the grid by step against its groove template (ms, at this tempo).
+  const playing = [...new Set(drums.map((h) => Math.floor(slotOf(h.s) / 16)))];
+  for (const k of ["kick", "snare", "hats"] as const) {
+    const refBars = ref.groove ?? [];
+    if (!refBars.length || !playing.length) { out.steps[k] = null; continue; }
+    const theirs = Array.from({ length: 16 }, (_, i) => refBars.filter((g) => g[k][i] !== ".").length / refBars.length);
+    const hits = drums.filter((h) => kitOf(h) === k);
+    const mine = Array.from({ length: 16 }, (_, i) => playing.filter((b) => hits.some((h) => slotOf(h.s) === b * 16 + i)).length / playing.length);
+    out.steps[k] = hits.length ? Math.round(100 * (1 - mine.reduce((a, x, i) => a + Math.abs(x - theirs[i]), 0) / 16)) : null;
+  }
+  if (ref.grooveTemplate && drums.length) {
+    const msPer16 = (60_000 / model.bpm()) / 4, offs: number[][] = Array.from({ length: 16 }, () => []);
+    for (const h of drums) { const x = (h.s - origin) / S16, st = Math.round(x); offs[((st % 16) + 16) % 16].push(x - st); }
+    const med = (v: number[]) => { const q = [...v].sort((a, b) => a - b); return q[Math.floor(q.length / 2)]; };
+    const used = offs.map((v, i) => (v.length ? Math.abs(med(v) - ref.grooveTemplate!.offsets[i]) * msPer16 : null)).filter((x): x is number => x !== null);
+    out.timingMs = used.length ? Math.round((used.reduce((a, x) => a + x, 0) / used.length) * 10) / 10 : null;
   }
   out.bars = [...perBar].map(([bar, xs]) => ({ bar: bar + atBar - 1, score: Math.round((100 * xs.reduce((a, b) => a + b, 0)) / xs.length), detail: "" }))
     .sort((a, b) => a.score - b.score).slice(0, 6);

@@ -374,7 +374,12 @@ export const noteValue = (n: Omit<Note, "id">) => {
  * They ride on the agent's reply in the comments, so nothing in the song
  * changes until someone keeps one.
  */
-export type Takes = { clip: string; s: number; e: number; list: { label: string; notes: [number, number, number, number][] }[] };
+export type Takes = { clip: string; s: number; e: number; list: { label: string; notes: [number, number, number, number][]; sound?: TakeSound }[] };
+/**
+ * A take's sound (Leo 2026-11-28, item 3 of "2,3,5": patch auditions kept as A/B/C takes): a plug-in setting for one
+ * slot, stored by hash with the project's plug-in settings. Trying it sets the slot as Undo skips; Keep writes it.
+ */
+export type TakeSound = { track: string; key: string; plugin: string; hash: string; name: string };
 /** A clip's notes with a take tried in place (heard and drawn, not saved): its notes replace those starting in [s, e). */
 export function withTake<T extends Pick<Clip, "id" | "notes">>(c: T, take: { clip: string; s: number; e: number; notes: Note[] } | null | undefined): T {
   if (!take || take.clip !== c.id || !c.notes) return c;
@@ -2140,7 +2145,7 @@ export class Model {
    * A blob over MAX_FX_STATE isn't saved (the last one that fit stays);
    * parameter values still are. Returns false then, so the page can say so.
    */
-  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]): boolean {
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], commit = true): boolean {
     if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
@@ -2152,14 +2157,14 @@ export class Model {
     if (fits && m.get("sh") != null) m.set("sh", null);
     m.set("info", info);
     m.set("by", this.user);
-    this.doc.commit();
+    if (commit) this.doc.commit();
     return fits;
   }
   /**
    * The same, for settings already stored in the bucket under `hash`: only
    * the hash goes into the project, and an older inline blob is dropped.
    */
-  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[]) {
+  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], commit = true) {
     if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return;
@@ -2169,7 +2174,7 @@ export class Model {
     if (m.get("state") != null) m.set("state", null);
     m.set("info", info);
     m.set("by", this.user);
-    this.doc.commit();
+    if (commit) this.doc.commit();
   }
   /** Moves a track before another one, or after the last one when `before` is null. */
   /**
@@ -2858,6 +2863,13 @@ export class Model {
   keepTake(t: Takes, i: number, by = "agent"): string[] | null {
     const c = this.clipById(t.clip);
     if (!c?.notes || !t.list[i]) return null;
+    // A sound take: its plug-in setting into the slot (the notes are the clip's own, so they stay as they are).
+    const snd = t.list[i].sound;
+    if (snd) {
+      const slot = this.track(snd.track)?.fx.find((x) => x.key === snd.key);
+      if (slot) this.setFxStateHash(snd.track, snd.key, snd.plugin, snd.hash, (slot.info ?? []).map((p) => ({ ...p, v: slot.params[p.id] ?? 0 })));
+      return [];
+    }
     const was = c.notes.filter((n) => n.t >= t.s && n.t < t.e && !n.lk);
     const out = this.editNotes(c.id, { remove: was.map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
     this.addAlts(c.id, [{ label: "Original", by: "", s: t.s, e: t.e, notes: was.map((n) => [n.p, n.t, n.d, n.v]) },

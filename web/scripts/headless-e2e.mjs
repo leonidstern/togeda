@@ -220,7 +220,7 @@ try {
       const tc = json("taste", "check", D, "Arranged").result;
       // (Three songs make narrow ranges: most measures inside is the bar, not all.)
       const compared = Object.keys(tc.measures).length, outside = tc.outside.filter((l) => !/^inside|^(the start|the first|before|after|the last|the end)/.test(l)).length;
-      ok(/like Arranged \(3 songs\)/.test(made) && /chords: /.test(made) && json("info", D).result.tracks.some((t) => t.name === "Melody") && outside <= compared / 2,
+      ok(/like Arranged \(3 songs\)/.test(made) && /chords: /.test(made) && json("info", D).result.tracks.some((t) => t.name === "Melody" || t.name === "Motif") && outside <= compared / 2,
         `arrange --like: a draft from a profile, ${compared - outside} of ${compared} measures inside its ranges`);
       // The ones the first drafts missed (density per band, breaks, the low end, the top line): each within a loose
       // margin of the profile's own range (three songs: a range can be a single value).

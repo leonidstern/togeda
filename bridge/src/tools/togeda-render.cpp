@@ -905,6 +905,33 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
             space += b;
         }
     }
+    // The 1/3-octave spectrum (Leo 2026-11-28, "for frequencies no?"): the song's average power in the ISO bands 25 Hz
+    // to 16 kHz (29 bands), dB against the whole, from 8192-point frames half overlapped (a cheap pass of its own: the
+    // 1024-point frames above are 47 Hz a bin, too coarse under 200 Hz). Compared band by band with a reference's.
+    {
+        constexpr size_t M3 = 8192, H3 = 4096;
+        static const double kThird[29] = {25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000};
+        std::vector<double> avg(M3 / 2, 0), w(M3), re(M3), im(M3);
+        for (size_t i = 0; i < M3; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M3 - 1));
+        size_t nf3 = 0;
+        for (long long at = 0; at + (long long)M3 <= frames; at += (long long)H3, ++nf3) {
+            for (size_t i = 0; i < M3; ++i) re[i] = mono[size_t(at) + i] * w[i], im[i] = 0;
+            fft(re, im);
+            for (size_t k = 1; k < M3 / 2; ++k) avg[k] += re[k] * re[k] + im[k] * im[k];
+        }
+        std::array<double, 29> band{};
+        double all = 0;
+        for (size_t k = 1; k < M3 / 2; ++k) {
+            const double hz = double(k) * kRate / double(M3);
+            for (int b = 0; b < 29; ++b) { const double lo = kThird[b] / std::pow(2.0, 1.0 / 6), hi = kThird[b] * std::pow(2.0, 1.0 / 6); if (hz >= lo && hz < hi) { band[size_t(b)] += avg[k], all += avg[k]; break; } }
+        }
+        std::string s = ",\"third\":{\"hz\":[";
+        char b3[24];
+        for (int b = 0; b < 29; ++b) std::snprintf(b3, sizeof b3, "%s%g", b ? "," : "", kThird[b]), s += b3;
+        s += "],\"db\":[";
+        for (int b = 0; b < 29; ++b) std::snprintf(b3, sizeof b3, "%s%.1f", b ? "," : "", nf3 && all > 0 ? 10 * std::log10(band[size_t(b)] / all + 1e-12) : -120.0), s += b3;
+        space += s + "]}";
+    }
     std::string out = "{\"bars\":[";
     const auto list = [](const double* v, size_t n, const char* fmt) {
         std::string s;

@@ -21,7 +21,7 @@ export const FORMS: Record<string, { bpm: number; form: Section[]; bass: "on" | 
 };
 function s(name: string, bars: number, energy: Section["energy"]): Section { return { name, bars, energy }; }
 
-export type PartClip = { part: "Drums" | "Bass" | "Chords" | "Arp" | "Melody"; at: number; bars: number; name: string; notes: NoteIn[] };
+export type PartClip = { part: "Drums" | "Bass" | "Chords" | "Arp" | "Melody" | (string & {}); at: number; bars: number; name: string; notes: NoteIn[] };
 /**
  * A form written out ("intro 8, build 8, drop 16, break 4, drop 16"): each part's name and bars; its
  * energy from its name (intro, outro: low; build, rise, riser: build; break, bridge, breakdown: break;

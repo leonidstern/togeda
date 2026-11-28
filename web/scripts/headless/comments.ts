@@ -160,6 +160,30 @@ export function replyTakes(o: CommentHost, id: string, clipId: string, takes: No
   return `${list.length} takes on ${id} (${m.barsText(m.midiTickOnTimeline(c, s))} to ${m.barsText(m.midiTickOnTimeline(c, e))})`;
 }
 
+/**
+ * Patch takes (Leo 2026-11-28, item 3 of "2,3,5"): A/B/C sounds for one track, as takes of its busiest MIDI clip
+ * (the same notes in each) with each take's plug-in setting (`sound`: the slot and the setting's hash, kept in the
+ * project's plug-in settings). The person tries each in place and keeps one: Keep writes that setting into the slot.
+ */
+export function replySoundTakes(o: CommentHost, id: string, clipId: string, takes: { name: string; sound: NonNullable<Takes["list"][number]["sound"]> }[], by: string, words?: string): string {
+  if (takes.length < 2 || takes.length > 6) throw new Error("takes: 2 to 6 of them");
+  const m = o.model, c = m.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
+  if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
+  const o0 = c.span.o / m.midiFramesPerTick(), bar = m.ticksPerBar();
+  const notes = c.notes.map((n) => [n.p, n.t, n.d, n.v] as [number, number, number, number]);
+  const s = notes.length ? Math.floor((Math.min(...notes.map((n) => n[1])) - o0) / bar) * bar + o0 : o0;
+  const e = notes.length ? Math.ceil((Math.max(...notes.map((n) => n[1] + n[2])) - o0) / bar) * bar + o0 : o0 + bar;
+  const payload: Takes = { clip: c.id, s, e, list: takes.map((x, i) => ({ label: String.fromCharCode(65 + i), notes, sound: x.sound })) };
+  const text = (words ?? `${takes.length} sounds: ${payload.list.map((x, i) => `${x.label} ${takes[i].name}`).join(", ")}. Tap one to hear it in place, then keep the one you like.`).slice(0, 4000);
+  repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null, takes: payload });
+  doc.setNextCommitMessage(`${by}: takes ${id}`);
+  doc.commit();
+  done(o, doc);
+  return `${takes.length} sound takes on ${id} (${payload.list.map((x, i) => `${x.label} ${takes[i].name}`).join(", ")})`;
+}
+
 // ---------- Agent proposals (pick 62) ----------
 
 /** Every MIDI clip's notes now, to compare after a run. */
