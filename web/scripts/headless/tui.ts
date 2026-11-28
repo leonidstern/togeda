@@ -79,7 +79,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   let busy = "";
   // Play (Leo 2026-11-28, "does it play from tui?", "add it"): Space bounces the mix (plug-ins printed, cached so
   // the next play starts at once) and plays it from the view's first bar through the Mac's output (afplay).
-  let play: { proc: ReturnType<typeof spawn>; at: number; from: number; rate: number } | null = null, playTick = -1;
+  let play: { proc: ReturnType<typeof spawn>; at: number; from: number; rate: number } | null = null, playTick = -1, paused = false;
   let mixWav: { stamp: number; file: string } | null = null;
   let agentRun: ReturnType<typeof spawn> | null = null;
   let o = await host.open(path);
@@ -124,7 +124,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   function header(cols: number) {
     const m = o.model, sc = m.scale?.();
     const left = ` ${bold("togeda")} ${dim("·")} ${o.name} ${dim("·")} ${m.bpm()} BPM ${dim("·")} ${m.sig().join("/")}${sc ? ` ${dim("·")} ${["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][sc.root] ?? ""} ${sc.mode ?? ""}` : ""}`;
-    const right = `${busy ? `${rgb("#34c759")}●${reset} ${busy}` : agentRun ? `${rgb("#34c759")}●${reset} Claude working` : ""}${play ? `  ▶ bar ${barOf(playTick) + 1}` : ""}${mainLoud ? `  ${dim(mainLoud)}` : ""} `;
+    const right = `${busy ? `${rgb("#34c759")}●${reset} ${busy}` : agentRun ? `${rgb("#34c759")}●${reset} Claude working` : ""}${play ? `  ▶ bar ${barOf(playTick) + 1}` : paused ? `  ❚❚ bar ${barOf(playTick) + 1}` : ""}${mainLoud ? `  ${dim(mainLoud)}` : ""} `;
     return pad(left, cols - width(right)) + right;
   }
   const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"], ["notes", "4 Notes"], ["fx", "5 Plug-ins"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
@@ -155,7 +155,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       else if (r <= i) ruler += " ".repeat(i - r + 1);
     }
     sec += dim(sline);
-    if (play) { const at = barOf(playTick) - bar0; if (at >= 0 && at < cellW) ruler = ruler.slice(0, nameW + 1 + at) + "▼" + ruler.slice(nameW + 2 + at); }
+    if (playTick >= 0) { const at = barOf(playTick) - bar0; if (at >= 0 && at < cellW) ruler = ruler.slice(0, nameW + 1 + at) + "▼" + ruler.slice(nameW + 2 + at); }
     lines.push(sec, dim(ruler));
     const tint = changed();
     const clips = o.model.clips() as any[];
@@ -171,7 +171,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       for (let x = 0; x < cellW; x++) {
         const b = bar0 + x;
         if (b >= bars) cells += " ";
-        else if (play && b === barOf(playTick)) cells += `${rgb("#ffffff")}│${reset}`;
+        else if (playTick >= 0 && b === barOf(playTick)) cells += `${rgb("#ffffff")}│${reset}`;
         else if (!on.has(b)) cells += ch.has(b) ? `${rgb("#3a2f6b", true)} ${reset}` : dim("░");
         else {
           // Bars an open agent edit changed keep their notes-per-bar mark on a purple ground (was a flat ▓, which
@@ -323,7 +323,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     `               c    comment on the selected track's bars in view`, "",
     ` ${bold("Mix")}           ↑ ↓  tracks           - +  fader         [ ]  pan`,
     `               m    mute             b    bounce: LUFS and peak per track`,
-    `               space  play from the first bar in view (bounced with plug-ins), ←→ jump 4 bars, space stops`, "",
+    `               space  play from the first bar in view (bounced with plug-ins), again pauses, ←→ jump 4 bars, s stops`, "",
     ` ${bold("Notes")}         ← →  a bar            ↑ ↓  MIDI track    enter on a MIDI track in Arrangement opens it`,
     ` ${bold("Plug-ins")}      ↑ ↓  plug-in          ← →  track         space  bypass    [ ]  move    d  remove    a  add`,
     `               a  find and add a plug-in as you type   enter  its parameters (/ finds one, enter sets 0-1, esc back)`,
@@ -375,11 +375,14 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     draw();
   };
 
-  const stopPlay = () => { play?.proc.kill(); play = null; playTick = -1; };
+  const stopPlay = () => { play?.proc.kill(); play = null; playTick = -1; paused = false; };
+  // Space pauses where it is and plays on from there (Leo 2026-11-28, "pause not jump to beginning"); ←→ move the
+  // playhead 4 bars, playing or paused. jumpTo is a tick.
   const togglePlay = async (jumpTo?: number) => {
-    if (play && jumpTo === undefined) { stopPlay(); msg = "stopped"; return draw(); }
-    const fromBar = jumpTo ?? bar0;
-    if (play) { play.proc.removeAllListeners("exit"); stopPlay(); }
+    if (play && jumpTo === undefined) { play.proc.removeAllListeners("exit"); play.proc.kill(); play = null; paused = true; msg = `paused at bar ${barOf(playTick) + 1}: space plays on`; return draw(); }
+    if (!play && paused && jumpTo !== undefined) { playTick = jumpTo; msg = `paused at bar ${barOf(playTick) + 1}`; return draw(); }
+    const fromTick = jumpTo ?? (paused ? playTick : bar0 * tpb());
+    if (play) { play.proc.removeAllListeners("exit"); play.proc.kill(); play = null; }
     const stampNow = statSync(o.file).mtimeMs;
     if (!mixWav || mixWav.stamp !== stampNow) {
       busy = "bouncing to play";
@@ -402,7 +405,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       pos += 8 + len + (len & 1);
     }
     if (dataAt < 0) { closeSync(fd); msg = "! couldn't read the bounce"; return draw(); }
-    const fromTick = fromBar * tpb(), from = Math.round((o.model.ticksToFrames(fromTick) / o.model.rate()) * rate);
+    const from = Math.round((o.model.ticksToFrames(fromTick) / o.model.rate()) * rate);
     const skip = Math.min(dataLen, from * block), left = dataLen - skip;
     if (left <= 0) { closeSync(fd); msg = "nothing to play from here"; return draw(); }
     const cut = join(tmpdir(), `togeda-tui-${process.pid}-play.wav`), w = openSync(cut, "w"), hdr = Buffer.from(head.subarray(0, dataAt));
@@ -419,10 +422,10 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     closeSync(fd); closeSync(w);
     const proc = spawn("afplay", [cut], { stdio: "ignore" });
     play = { proc, at: Date.now(), from, rate };
-    playTick = fromTick;
+    playTick = fromTick; paused = false;
     proc.on("error", () => { stopPlay(); msg = "! afplay isn't here (Mac only)"; draw(); });
     proc.on("exit", () => { if (play?.proc === proc) { play = null; playTick = -1; msg = "played to the end"; draw(); } });
-    msg = `playing from bar ${fromBar + 1}: ←→ jump 4 bars, space stops`;
+    msg = `playing from bar ${barOf(fromTick) + 1}: ←→ jump 4 bars, space pauses`;
     draw();
   };
   const playClock = setInterval(() => {
@@ -558,9 +561,9 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       case "\x1b[A": sel = Math.max(0, sel - 1); return draw();
       case "\x1b[B": sel = Math.min(tracks().length - 1, sel + 1); return draw();
       // While playing, ←→ jump the playhead 4 bars (Leo 2026-11-28, "when playing jump playhead with arrows").
-      case "\x1b[C": if (play && view !== "talk") return togglePlay(Math.min(songBars() - 1, barOf(playTick) + 4));
+      case "\x1b[C": if ((play || paused) && view !== "talk") return togglePlay(Math.min(songBars() - 1, barOf(playTick) + 4) * tpb());
         if (view === "talk") pick++; else if (view === "notes") rollBar = Math.min(Math.max(0, songBars() - 1), rollBar + 1); else bar0 += 4; return draw();
-      case "\x1b[D": if (play && view !== "talk") return togglePlay(Math.max(0, barOf(playTick) - 4));
+      case "\x1b[D": if ((play || paused) && view !== "talk") return togglePlay(Math.max(0, barOf(playTick) - 4) * tpb());
         if (view === "talk") pick = Math.max(0, pick - 1); else if (view === "notes") rollBar = Math.max(0, rollBar - 1); else bar0 = Math.max(0, bar0 - 4); return draw();
       case "m": if (t) return act(["mix", t.name, "--mute", t.mute ? "off" : "on"]); return;
       case "-": if (t) return act(["mix", t.name, "--volume", String(Math.round((t.volumeDb - 1) * 10) / 10)]); return;
@@ -569,6 +572,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       case "]": if (t) return act(["mix", t.name, "--pan", String(Math.min(1, Math.round((t.pan + 0.1) * 10) / 10))]); return;
       case "b": return measure();
       case " ": return togglePlay();
+      case "s": if (play || paused) { stopPlay(); msg = "stopped"; return draw(); } break;
       case "c": return prompt(`comment on ${view === "talk" ? "the project" : t?.name ?? "the project"}:`, async (text) => {
         if (!text) return draw();
         const id = (await host.run(["comment", o.dir, text, "--by", "you", ...(view !== "talk" && t ? ["--track", t.name, "--at", String(bar0 + 1), "--to", String(bar0 + 9)] : [])])).trim().split(" ")[1];
