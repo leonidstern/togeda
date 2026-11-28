@@ -18,6 +18,7 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmessage.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vsttypes.h"
@@ -239,6 +240,7 @@ public:
             }
         }
         if (controller_) controller_->setComponentHandler(&handler_);
+        readMidiMapping();
 
         // Stereo in, stereo out on the main buses; everything else off (no sidechains yet).
         const int32 ins = component_->getBusCount(kAudio, kInput), outs = component_->getBusCount(kAudio, kOutput);
@@ -304,11 +306,22 @@ public:
     }
 
     bool instrument() const override { return instrument_; }
-    // Note on and off as VST3 events (control changes would need the plug-in's IMidiMapping: not yet).
+    // Note on and off as VST3 events; control changes, channel pressure and pitch bend as changes of the
+    // parameters the plug-in's IMidiMapping names for them (VST3 has no MIDI controllers of its own).
     void midi(const MidiEvent* e, int n) override {
         inEvents_.clear();
+        nCc_ = 0;
         for (int i = 0; i < n; ++i) {
             const int kind = e[i].status & 0xF0, ch = e[i].status & 0x0F;
+            if (kind == 0xB0 || kind == 0xD0 || kind == 0xE0) {
+                const int cc = kind == 0xB0 ? (e[i].data1 & 0x7F) : kind == 0xD0 ? int(kAfterTouch) : int(kPitchBend);
+                const ParamID id = ccParam_[cc].load(std::memory_order_relaxed);
+                if (id == kNoParamId || nCc_ >= kMaxCc) continue;
+                const double v = kind == 0xE0 ? double((e[i].data2 & 0x7F) << 7 | (e[i].data1 & 0x7F)) / 16383.0
+                                 : double((kind == 0xD0 ? e[i].data1 : e[i].data2) & 0x7F) / 127.0;
+                cc_[nCc_++] = {id, e[i].frame, v};
+                continue;
+            }
             Event ev{};
             ev.busIndex = 0;
             ev.sampleOffset = e[i].frame;
@@ -356,6 +369,11 @@ public:
                 pending_.resize(kept);
             }
         }
+        for (int i = 0; i < nCc_; ++i) {  // the instrument's controllers, at their frames
+            int32 index = 0;
+            if (IParamValueQueue* q = inChanges_.addParameterData(cc_[i].id, index)) q->addPoint(std::clamp(cc_[i].frame, 0, frames - 1), cc_[i].value, index);
+        }
+        nCc_ = 0;
 
         const double quarters = t.sample / t.rate * t.bpm / 60.0;
         const double barQuarters = t.sigNum * 4.0 / std::max(1, t.sigDen);
@@ -580,7 +598,18 @@ public:
         auto it = indexOf_.find(id);
         if (it != indexOf_.end() && onParamChanged) onParamChanged(it->second);
     }
+    // Which parameter each MIDI controller moves (channel 1; 128 is channel pressure, 129 pitch bend), read
+    // when the plug-in loads and when it says its assignments changed, never on the audio thread.
+    void readMidiMapping() {
+        IPtr<IMidiMapping> mm = U::cast<IMidiMapping>(controller_);
+        for (int cc = 0; cc < kCcCount; ++cc) {
+            ParamID id = kNoParamId;
+            if (!mm || mm->getMidiControllerAssignment(0, 0, CtrlNumber(cc), id) != kResultTrue) id = kNoParamId;
+            ccParam_[cc].store(id, std::memory_order_relaxed);
+        }
+    }
     void restarted(int32 flags) {
+        if (flags & kMidiCCAssignmentChanged) readMidiMapping();
         if ((flags & kLatencyChanged) && onLatencyChanged) onLatencyChanged();
         if (flags & (kParamValuesChanged | kParamTitlesChanged)) {
             readParams();
@@ -633,6 +662,11 @@ private:
     HostProcessData data_;
     FixedChanges inChanges_{256}, outChanges_{128};
     EventList inEvents_{kMaxEvents};
+    static constexpr int kCcCount = 130, kMaxCc = 256;
+    std::atomic<ParamID> ccParam_[kCcCount];
+    struct CcPoint { ParamID id; int32 frame; double value; };
+    CcPoint cc_[kMaxCc] = {};
+    int nCc_ = 0;
     bool instrument_ = false;
     ProcessContext context_{};
     double sampleTime_ = 0;
@@ -658,7 +692,7 @@ tresult PLUGIN_API Handler::restartComponent(int32 flags) {
     p_->restarted(flags);
     // Latency and parameter changes are followed; anything else (kIoChanged: new buses, kReloadComponent)
     // would need the buses and buffers set up again, so the plug-in is told it wasn't done.
-    constexpr int32 kFollowed = kLatencyChanged | kParamValuesChanged | kParamTitlesChanged;
+    constexpr int32 kFollowed = kLatencyChanged | kParamValuesChanged | kParamTitlesChanged | kMidiCCAssignmentChanged;
     return (flags & ~kFollowed) ? kNotImplemented : kResultOk;
 }
 

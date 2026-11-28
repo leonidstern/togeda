@@ -175,6 +175,7 @@ public:
         if (ports && ports->count(plugin_, true) < 1 && notePorts && notePorts->count(plugin_, true) > 0 && notePorts->get(plugin_, 0, true, &np)) {
             instrument_ = true;
             midiDialect_ = !(np.supported_dialects & CLAP_NOTE_DIALECT_CLAP) && (np.supported_dialects & CLAP_NOTE_DIALECT_MIDI);
+            takesMidi_ = (np.supported_dialects & CLAP_NOTE_DIALECT_MIDI) != 0;  // control changes and pitch bend go as MIDI
         }
         // Stereo in (none for an instrument), stereo out on the main ports; other ports (sidechains, extra outputs)
         // are fed silence and their output is thrown away, each with the channel count the plug-in declares for it.
@@ -287,7 +288,9 @@ public:
             const int kind = m.status & 0xF0;
             NoteOrMidi x{};
             const uint32_t at = uint32_t(std::clamp(m.frame, 0, frames - 1));
-            if (midiDialect_) {
+            const bool asMidi = midiDialect_ || (takesMidi_ && kind != 0x90 && kind != 0x80);
+            x.isMidi = asMidi;
+            if (asMidi) {
                 x.midi.header = {sizeof x.midi, at, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
                 x.midi.port_index = 0;
                 x.midi.data[0] = m.status, x.midi.data[1] = m.data1, x.midi.data[2] = m.data2;
@@ -307,7 +310,7 @@ public:
         nPendingMidi_ = 0;
         order_.clear();
         for (auto& e : events_) order_.push_back(&e.header);
-        for (auto& x : notes_) order_.push_back(midiDialect_ ? &x.midi.header : &x.note.header);
+        for (auto& x : notes_) order_.push_back(x.isMidi ? &x.midi.header : &x.note.header);
 
         const double seconds = t.sample / t.rate, beats = seconds * t.bpm / 60.0;
         const double barBeats = t.sigNum * 4.0 / std::max(1, t.sigDen);
@@ -696,10 +699,10 @@ private:
     std::vector<std::vector<float*>> inPtrs_, outPtrs_;
     std::vector<clap_audio_buffer_t> inBufs_, outBufs_;
     std::vector<clap_event_param_value_t> events_;
-    union NoteOrMidi { clap_event_note_t note; clap_event_midi_t midi; };
+    struct NoteOrMidi { union { clap_event_note_t note; clap_event_midi_t midi; }; bool isMidi; };
     std::vector<NoteOrMidi> notes_;
     std::vector<const clap_event_header_t*> order_;
-    bool instrument_ = false, midiDialect_ = false;
+    bool instrument_ = false, midiDialect_ = false, takesMidi_ = false;
     const MidiEvent* pendingMidi_ = nullptr;
     int nPendingMidi_ = 0;
     int64_t steady_ = 0;

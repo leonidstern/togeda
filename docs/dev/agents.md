@@ -204,6 +204,12 @@ Several agents may run `togeda` on one project at once: each write takes a
 lock file next to the .togeda (`.togeda.lock`, taken over after 60 s) and
 merges in whatever another run saved since it read the file, so no run's
 edits are lost (scripts/midi-torture-test.mjs checks 16 at once).
+`togeda cc <project> <#clip> [<lane> --points '[[beat, value], …]' | <lane> --clear]`
+reads or writes a MIDI clip's controller lanes (pitch bend −1..1 with 0 the
+middle, the rest 0..127; lanes by name, `mod`, `sustain`, `cc74`…), beats
+from the clip's start, straight lines between points. Only the track's
+instrument hears them (ccLanes.ts; snapshot op 13; VST3 through the plug-in's
+MIDI mapping, CLAP as MIDI when its note port takes MIDI).
 `togeda alias <project> <#clip> <#clip>…` links MIDI clips as aliases (they
 take the first one's notes; a note edit to one is an edit to all), `--unlink`
 frees them. `togeda transform <project> <#clip> spread --of velocity|chance

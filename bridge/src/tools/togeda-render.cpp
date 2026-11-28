@@ -2147,7 +2147,7 @@ int main(int argc, char** argv) {
                     std::vector<daw::NoteEvent> evs, part(4096);
                     for (long long at = 0; at < frames; at += 4096) {
                         const int m = int(std::min<long long>(4096, frames - at));
-                        const int k = daw::noteEvents(view, track, from + at, m, part.data(), int(part.size()));
+                        const int k = daw::noteEvents(view, track, from + at, m, part.data(), int(part.size()), at == 0);
                         for (int e = 0; e < k; ++e) { part[size_t(e)].frame += int32_t(at); evs.push_back(part[size_t(e)]); }
                     }
                     if (!evs.empty()) {

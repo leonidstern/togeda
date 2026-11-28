@@ -274,6 +274,7 @@ private:
     int midiOwner_ = 0;                                   // connection id
     std::mutex midiMutex_;
     std::vector<std::pair<std::string, std::vector<uint8_t>>> midiQueue_;  // from MIDI threads, for flushMidi
+    std::vector<double> midiAt_;  // when each came in (nowMs), so the page can place what was played
     bool midiFlushing_ = false;                           // under midiMutex_
     bool refreshMidi();
     void flushMidi();

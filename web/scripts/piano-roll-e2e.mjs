@@ -339,8 +339,9 @@ if (seen) {
   let dn = await nnotes();
   ok("a drag in Draw mode draws a note per 16th on one row", dn.length === 4 && new Set(dn.map((n) => n.p)).size === 1 && dn.every((n) => n.d === PPQ / 4), JSON.stringify(dn.map((n) => [n.p, n.t - o0])));
   await page.keyboard.press("b");
-  // Chance lane: click its name, then drag the first stem down.
+  // Chance lane: pick it from the lane's name, then drag the first stem down.
   await page.mouse.click(rr.b.x + 10, rr.vel());
+  await page.click('[data-menu="lane-chance"]');
   await sleep(100);
   const first = dn.sort((a, b) => a.t - b.t)[0];
   await page.mouse.move(rr.x(first.t) + 1, rr.vel() - 10);
@@ -350,7 +351,38 @@ if (seen) {
   await sleep(200);
   dn = await nnotes();
   ok("the Chance lane sets a note's chance", (dn.find((n) => n.id === first.id)?.c ?? 1) < 1, JSON.stringify(dn.find((n) => n.id === first.id)));
+  // Controller lanes (pick 2): Pitch Bend from the lane's menu; a drag draws a line, a point drags, Clear clears.
   await page.mouse.click(rr.b.x + 10, rr.vel());
+  await page.click('[data-menu="lane-cc-pb"]');
+  await sleep(100);
+  const laneY = (v) => rr.b.y + rr.b.height - 4 - 42 * v;
+  const t0 = Math.min(...dn.map((n) => n.t)), t1 = t0 + PPQ;
+  await page.mouse.move(rr.x(t0), laneY(0.5));
+  await page.mouse.down();
+  await page.mouse.move(rr.x(t1), laneY(1), { steps: 12 });
+  await page.mouse.up();
+  await sleep(200);
+  const pb = () => page.evaluate((id) => __arrange.model.clipById(id).cc?.pb ?? null, nc);
+  let line = await pb();
+  ok("a drag in the Pitch Bend lane draws a line, thinned to a few points", !!line && line.length >= 2 && line.length <= 4 && line[0][1] < 0.6 && line[line.length - 1][1] > 0.9, JSON.stringify(line));
+  if (SHOTS) await page.locator("#piano-roll").screenshot({ path: join(SHOTS, "roll-pitch-bend.png") });
+  const last = line[line.length - 1];
+  await page.mouse.move(rr.x(last[0]), laneY(last[1]));
+  await page.mouse.down();
+  await page.mouse.move(rr.x(last[0]), laneY(0.25), { steps: 4 });
+  await page.mouse.up();
+  await sleep(200);
+  line = await pb();
+  ok("dragging a point moves it", Math.abs(line[line.length - 1][1] - 0.25) < 0.05, JSON.stringify(line));
+  await page.mouse.click(rr.x(t0) + 30, laneY(0.5), { button: "right" });
+  await page.click('[data-menu="cc-clear"]');
+  await sleep(200);
+  ok("Clear Pitch Bend takes the lane out", (await pb()) === null);
+  await page.keyboard.press(`${mod}+z`);
+  await sleep(200);
+  ok("…and Undo brings it back", ((await pb())?.length ?? 0) >= 2);
+  await page.mouse.click(rr.b.x + 10, rr.vel());
+  await page.click('[data-menu="lane-vel"]');
   // Quantize: an off-grid note, selected, then Apply.
   await page.evaluate(({ id, o0 }) => { const m = __arrange.model; const [nid] = m.editNotes(id, { put: [{ p: 60, t: o0 + 1000, d: 200, v: 90 }] }); __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, o0 });
   await sleep(300);
@@ -537,6 +569,71 @@ if (seen) {
   const vs = new Set((await nn()).map((n) => n.v));
   ok("Spread at 0% gives every note the same velocity", vs.size === 1, JSON.stringify([...vs]));
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "bitwig-ideas.png") });
+}
+
+// 21. Step sequencer (pick 4): a drum track's clip opens as steps; click, paint, Cmd-drag velocity, back to the roll.
+{
+  const { dt, dc } = await page.evaluate(({ bar }) => {
+    const m = __arrange.model, dt = m.addMidiTrack("Drums");
+    m.setTrackRole(dt, "drums");
+    const dc = m.addMidiClip({ track: dt, tick: 2 * bar, ticks: bar });
+    __arrange.st.selection = [dc]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.st.rollFocus = null; __arrange.act.invalidate();
+    return { dt, dc };
+  }, { bar });
+  await sleep(500);
+  ok("a drum track's clip opens in the step sequencer, 16 steps", (await page.locator("#step-seq").getAttribute("data-steps")) === "16");
+  const dn = () => page.evaluate((id) => __arrange.model.clipById(id).notes.map((n) => ({ id: n.id, p: n.p, t: n.t, d: n.d, v: n.v })), dc);
+  const o0 = await page.evaluate((id) => __arrange.model.clipById(id).span.o / __arrange.model.midiFramesPerTick(), dc);
+  const cell = async (p, i) => { const b = await page.locator(`[data-step="${p}:${i}"]`).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  let c = await cell(36, 0);
+  await page.mouse.click(c.x, c.y);
+  await sleep(200);
+  let ns = await dn();
+  ok("a click on the kick's first step adds a kick, a 16th long", ns.length === 1 && ns[0].p === 36 && ns[0].t === o0 && ns[0].d === PPQ / 4, JSON.stringify(ns));
+  // Paint the hat on steps 1-8: a drag along its row, one undo step.
+  const h0 = await cell(42, 0), h7 = await cell(42, 7);
+  await page.mouse.move(h0.x, h0.y);
+  await page.mouse.down();
+  await page.mouse.move(h7.x, h7.y, { steps: 16 });
+  await page.mouse.up();
+  await sleep(200);
+  ns = await dn();
+  ok("a drag along the hat's row paints 8 hits on the 16ths", ns.filter((n) => n.p === 42).length === 8 && ns.filter((n) => n.p === 42).every((n) => (n.t - o0) % (PPQ / 4) === 0), JSON.stringify(ns.map((n) => [n.p, n.t - o0])));
+  await page.keyboard.press(`${mod}+z`);
+  await sleep(200);
+  ok("…one Undo takes them all out", (await dn()).length === 1);
+  await page.keyboard.press(`${mod}+Shift+z`);
+  await sleep(200);
+  // Cmd-drag a hat hit up: louder.
+  c = await cell(42, 2);
+  await page.keyboard.down(mod);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x, c.y - 30, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up(mod);
+  await sleep(200);
+  ns = await dn();
+  ok("Cmd-drag a hit up sets its velocity", ns.find((n) => n.p === 42 && n.t === o0 + 2 * (PPQ / 4))?.v > 100, JSON.stringify(ns.filter((n) => n.p === 42).map((n) => n.v)));
+  // A click on a hit takes it out.
+  c = await cell(36, 0);
+  await page.mouse.click(c.x, c.y);
+  await sleep(200);
+  ok("a click on a hit takes it out", !(await dn()).some((n) => n.p === 36));
+  await page.mouse.click(c.x, c.y);
+  c = await cell(38, 4); await page.mouse.click(c.x, c.y);
+  c = await cell(38, 12); await page.mouse.click(c.x, c.y);
+  await page.click('[data-step-size="1/32"]');
+  await sleep(100);
+  ok("1/32 steps: 32 of them", (await page.locator("#step-seq").getAttribute("data-steps")) === "32");
+  await page.click('[data-step-size="1/16"]');
+  if (SHOTS) await page.locator("#step-seq").screenshot({ path: join(SHOTS, "step-sequencer.png") });
+  await page.click('[data-midi-tab="notes"]');
+  await page.click('[data-drum-view="roll"]');
+  await sleep(200);
+  ok("Notes › View › Piano Roll shows the same clip in the roll", await page.locator("#piano-roll").isVisible() && Number(await page.locator("#piano-roll").getAttribute("data-notes")) === (await dn()).length);
+  await page.click('[data-drum-view="steps"]');
+  void dt;
 }
 
 await browser.close();

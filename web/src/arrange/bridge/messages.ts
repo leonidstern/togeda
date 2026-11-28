@@ -36,6 +36,8 @@ const message = z.discriminatedUnion("t", [
   // lead: frames play waits for outboard gear in the chain (bridge core/Hardware.h), 0 without.
   z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, realign: z.optional(z.boolean()), lead: z.optional(z.int()), slots: z.array(slot).check(z.maxLength(256)) }),
   z.object({ t: z.literal("latency"), track: id, samples: num, realign: z.optional(z.boolean()), lead: z.optional(z.int()) }),
+  // After a render: its blocks that missed their moment through outboard gear (a gap in the print).
+  z.object({ t: z.literal("renderLate"), track: id, count: z.int() }),
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
@@ -147,7 +149,7 @@ const message = z.discriminatedUnion("t", [
     ins: z.array(midiPort).check(z.maxLength(256)), outs: z.array(midiPort).check(z.maxLength(256)),
   }),
   z.object({ t: z.literal("midiOwner"), mine: z.boolean() }),
-  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)) }),
+  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)), age: z.optional(z.array(z.number()).check(z.maxLength(4096))) }),
   // Outboard gear (bridge core/Hardware.h): the Audio menu's Hardware
   // Interface (the interfaces with inputs and outputs, the one picked, "" for
   // automatic, the one open now), a hardware plug-in's own state (on this Mac

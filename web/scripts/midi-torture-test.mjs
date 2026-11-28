@@ -21,7 +21,7 @@ const SEED = opt("--seed", 20261128);
 const ROUNDS = opt("--rounds", QUICK ? 500 : 2500);
 
 // ---------- the page's modules, loaded in Node (as midi-notes-test.mjs) ----------
-const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "model"];
+const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "ccLanes", "model"];
 const tmps = [];
 const strip = async (name, edit = (c) => c) => {
   const src = readFileSync(new URL(`../src/arrange/${name}.ts`, import.meta.url), "utf8");

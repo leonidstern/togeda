@@ -12,6 +12,7 @@
 // in review mode (REVIEW, ../review/): only the picture and the printed mix,
 // comments with pins (reviewers only comment, no approvals).
 
+import { PlayedBuffer, placeStopped, toTake, type Take } from "./midiRecord";
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -274,6 +275,7 @@ const freshState = (): LocalState => ({
   tryTake: null,
   rollFold: "off",
   rollDraw: false,
+  drumView: "steps",
   rollLane: "vel",
   noteSel: { clip: "", ids: [] },
   rollFocus: null,
@@ -494,6 +496,8 @@ const canEdit = () => !switching && !jumping && sync.canEdit(); // an edit mid-j
 const projectName = () => REVIEW?.data.project ?? collab?.info?.name ?? "Project";
 const rec = {
   on: false, saving: false, track: "", from: null as string | null, tick0: 0,
+  // MIDI from a controller (pick 1): the take's messages at the ticks they were heard.
+  midi: false, played: [] as { tick: number; d: number[] }[],
   native: false, pair: null as number | null,  // the app records (Native), and from which interface input pair
   // Loop recording: the loop in frames while it runs.
   loop: null as { s: number; e: number } | null,
@@ -540,6 +544,23 @@ const midi = new MidiControl({
   playingClip: (track) => launcher.state(track, engine.position()).playing,
 });
 midi.onChange = () => ui.bump();
+// Played on a controller (pick 1): kept for Capture, and for the take while recording MIDI. Where it was heard:
+// the heard playhead less how long ago the app got it.
+const played = new PlayedBuffer();
+midi.onPlay = (d, ageMs) => {
+  const now = performance.now() - ageMs, playing = engine.playing();
+  const tick = playing ? heardTick() - (ageMs / 1000) * (model.bpmAt(heardTick()) / 60) * PPQ : null;
+  if (!midiTarget()) return;
+  played.add({ at: now, tick, d });
+  if (rec.on && rec.midi && tick !== null) rec.played.push({ tick, d });
+};
+/** The MIDI track a controller plays (pick 1): the armed one, else the selected one if it's a MIDI track. */
+function midiTarget(): string | null {
+  const ok = (id: string | null) => !!id && !!model.track(id)?.midi && holdsClips(model.track(id)!);
+  return ok(st.armed) ? st.armed : !st.armed && ok(st.selectedTrack) ? st.selectedTrack : null;
+}
+// Its instrument plays along (the app sends it the controllers directly): kept up to date as arming and selection change.
+setInterval(() => bridge.midiThru(midiTarget()), 200);
 // The Fades dialog's state, here as the page's first render asks for it (applyFades and the rest are with the commands).
 let fadesOpen = false;
 let lastFades: FadeSettings | null = null;
@@ -2600,6 +2621,8 @@ async function startRecording() {
   try { await beginRecording(origin); } finally { recStarting = false; }
 }
 async function beginRecording(origin: string) {
+  const mt = midiTarget();
+  if (mt && (st.armed === mt || !st.armed)) { beginMidiRecording(mt); return; }
   // Nothing armed: the selected track if it has no audio yet, so a take never
   // replaces what another track plays (B8). A track's Input is None until
   // picked (Leo 2026-11-10), so a new track would record nothing.
@@ -2684,7 +2707,73 @@ async function nativeTake(name: string) {
   const meta = await pipe.importTake(t.pcm, 2, name);
   return { meta, startFrame: t.start, frames: meta.frames, rate: ENGINE_RATE, latency: { frames: 0, source: "calibrated" as const } };
 }
+/** Record on a MIDI track (pick 1): what the controller plays while the song plays becomes notes and lanes. */
+function beginMidiRecording(track: string) {
+  setArmed(track);
+  reveal(track, null);
+  rec.on = true; rec.midi = true; rec.native = false; rec.track = track; rec.from = null; rec.pair = null; rec.played = [];
+  play();
+  rec.tick0 = playheadTick();
+  rec.loop = null;
+  ui.bump();
+  invalidate();
+}
+/**
+ * A MIDI take into the project, one Undo step: into the MIDI clip it falls inside (merged with its notes and its
+ * lanes), else a new clip over its whole bars. Returns the clip's id, or null when nothing was played.
+ */
+function putMidiTake(track: string, take: Take, name: string): string | null {
+  if (!take.notes.length && !Object.keys(take.cc).length) return null;
+  const bar0 = model.tempoMap().barStart(take.s), end = Math.max(take.e, take.s + 1);
+  let id: string | null = null;
+  undo.step(name, () => {
+    const host = model.clips().find((c) => c.span.t === track && c.notes && c.span.s <= take.s && model.clipEnd(c) >= end);
+    if (host) {
+      id = host.id;
+      const src = (t: number) => model.midiSourceTick(host, t);
+      model.editNotes(host.id, { put: take.notes.map((n) => ({ ...n, t: Math.round(src(n.t)) })) }, false);
+      for (const [lane, pts] of Object.entries(take.cc)) {
+        const a = src(take.s), b = src(end), was = host.cc?.[lane] ?? [];
+        model.setClipCC(host.id, lane, [...was.filter(([t]) => t < a || t > b), ...pts.map(([t, v]) => [src(t), v] as [number, number])].sort((x, y) => x[0] - y[0]), false);
+      }
+    } else {
+      let e = bar0;
+      while (e < end) e += model.ticksPerBarAt(e);
+      id = model.addMidiClip({ track, tick: bar0, ticks: e - bar0, name, notes: take.notes.map((n) => ({ ...n, t: n.t - bar0 })) }, false);
+      if (id) for (const [lane, pts] of Object.entries(take.cc)) model.setClipCC(id, lane, pts.map(([t, v]) => [t - bar0, v] as [number, number]), false);
+    }
+    model.doc.commit();
+  });
+  if (id) { st.selection = [id]; invalidate(); }
+  return id;
+}
+/** Capture MIDI (Live's, Logic's Capture as Recording): the last thing played on the MIDI track, kept without Record. */
+function captureMidi() {
+  const track = midiTarget();
+  if (!track || !canEdit()) { toast("Select or arm a MIDI track, play something on your controller, then Capture MIDI."); return; }
+  const ph = played.phrase();
+  if (!ph.length) { toast("Nothing played to capture: play on your controller first (through the Togeda app's MIDI)."); return; }
+  const start = st.stopTick;
+  const evs = ph[0].tick !== null ? ph.map((p) => ({ tick: p.tick!, d: p.d }))
+    : placeStopped(ph, model.tempoMap().barStart(start), (model.bpmAt(start) / 60 / 1000) * PPQ);
+  const last = Math.max(...evs.map((e) => e.tick));
+  const take = toTake(evs, last + PPQ / 4);
+  if (putMidiTake(track, take, "Capture MIDI")) { played.clear(); toast(`Captured ${take.notes.length} note${take.notes.length === 1 ? "" : "s"} on ${model.track(track)?.name ?? "the track"}.`); }
+}
 async function stopRecording() {
+  if (rec.on && rec.midi) {
+    rec.on = false; rec.midi = false;
+    const end = heardTick();
+    engine.stop();
+    sync.setPresence({ play: null });
+    applyLoop();
+    const take = toTake(rec.played, Math.max(end, ...rec.played.map((p) => p.tick)));
+    rec.played = [];
+    const t = model.track(rec.track);
+    if (!putMidiTake(rec.track, take, `Record MIDI on ${t?.name ?? "a track"}`)) toast("Nothing was played: no MIDI recorded.");
+    ui.bump();
+    return;
+  }
   if (!rec.on || (!recorder && !rec.native)) return;
   rec.on = false;
   rec.saving = true;
@@ -5783,6 +5872,8 @@ commands.push(
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
   // Live's Cmd+Shift+T is the browser's Reopen Tab: Cmd+Option+Shift+T, beside New Audio Track's Cmd+Option+T.
   { id: "new-midi-track", label: "New MIDI Track", group: "Tracks", keys: ["Mod+Alt+Shift+T"], run: newMidiTrack },
+  // Pick 1: what you just played on a controller, kept without Record (Live's Capture MIDI, Cmd+Shift+C).
+  { id: "capture-midi", label: "Capture MIDI", group: "Transport", keys: ["Mod+Shift+C"], run: captureMidi },
   // Smart undo (Leo 2026-11-28): an agent's last edit taken back, as the agent bar's Revert (ui/AgentBar.tsx).
   { id: "revert-agent", label: "Revert Last Agent Edit", group: "Edit", keys: [], run: () => {
     const e = recentAgentEdits()[0];
@@ -6623,7 +6714,7 @@ function trackMenu(id: string): MenuEntry[] {
     // Solo Safe's click on S is a mouse gesture, not a key: it's a hint beside the name, not in the key column.
     ...(t.vca ? [] : [cmd("solo-safe", { hint: `${isMac ? "⌘" : "Ctrl+"}click S` }), cmd("make-inactive")]),
     ...(t.group || t.vca || t.kind === "return" ? [] : [cmd("protect-track")]),
-    ...(RECORDING && t.kind === "audio" && !t.group && !t.vca && !t.midi ? [{ id: "arm", label: "Record Enable", checked: st.armed === id, edit: true, disabled: rec.on, run: () => ctx.act.arm(id) }] : []),
+    ...(RECORDING && t.kind === "audio" && !t.group && !t.vca ? [{ id: "arm", label: "Record Enable", checked: st.armed === id, edit: true, disabled: rec.on, run: () => ctx.act.arm(id) }] : []),
   ];
   const deleteOne: MenuEntry = { id: "delete-here", label: "", keys: keyOfId("delete-track"), danger: true, edit: true, run: () => deleteTracks([id]) };
   if (t.kind === "return") return [

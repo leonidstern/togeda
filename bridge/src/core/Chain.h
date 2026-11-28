@@ -137,6 +137,10 @@ public:
     void cycle(int64_t io, int frames) override;
     // Cycles that couldn't take the slot lock in time, for tests.
     int missedCycles() const { return missed_.load(std::memory_order_relaxed); }
+    // A render that missed its moment somewhere (gear blocks late, cycles missed): its print has a gap.
+    int lateForRender() const;
+    int reportedLate = 0;  // main thread: what Bridge already told the page (Bridge::checkLate)
+    bool live() const { return live_; }
 
     // I/O thread (or the native engine's link thread).
     void push(std::vector<uint8_t> block);
@@ -166,6 +170,10 @@ public:
     bool takeStops() { return stops_.exchange(0) > 0; }
     // Main thread: each metered slot's levels since the last call, oldest first.
     std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> takeLevels();
+
+    // A controller played live on this track (pick 1): played by the first plug-in with the next block, at its
+    // start. Any thread; the audio side never waits for it.
+    void liveMidi(const uint8_t* d, size_t n);
 
 private:
     void run();
@@ -258,6 +266,9 @@ private:
     std::atomic<int> late_{0};
     std::atomic<int> stops_{0};
     std::atomic<double> lastBlock_{0};
+    std::mutex liveMutex_;
+    MidiEvent liveQ_[64] = {};
+    int nLive_ = 0;
 };
 
 }  // namespace bridge

@@ -197,6 +197,19 @@ bool readSnapshot(const uint8_t* data, std::size_t size, Snapshot& s) {
                     s.notes.push_back(n);
                 break;
             }
+            case 13: {  // a controller change for a track's instrument (CtrlPlay)
+                CtrlPlay c;
+                c.track = f.i32();
+                c.frame = f.frame();
+                c.status = f.u8();
+                c.data1 = f.u8();
+                c.data2 = f.u8();
+                if (!f.ok) return false;
+                const int k = c.status & 0xF0;
+                if (c.track >= 0 && c.track < int(s.tracks.size()) && c.frame >= 0 && (k == 0xB0 || k == 0xD0 || k == 0xE0))
+                    s.ctrls.push_back(c);
+                break;
+            }
             default:
                 break;  // a later version's record
         }

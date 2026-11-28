@@ -144,6 +144,7 @@ private:
         // all render 1,024 frames in the same quantum (Ardour comparison
         // 2026-10-29: that quantum took 9x the others with a Master plug-in).
         int part = 0;
+        int64_t evNext = -1;  // where the instrument's events left off: anywhere else, its controllers are chased
         // For a lane that takes other lanes' processed audio: where the open
         // block reads each of them, -1 for dry (see gather).
         int32_t srcAt[kBridgeLinks];

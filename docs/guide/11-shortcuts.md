@@ -104,7 +104,8 @@ Duplicate in every set where the DAW's own key can't be used.
 | Back One Bar | , or Keypad 1 |
 | Forward One Bar | . or Keypad 2 |
 | Play Selection | Option+[ |
-| Record (on the track with Record Enable, else the selected or a new track) | R or F9 |
+| Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R or F9 |
+| Capture MIDI (what you just played on a controller, without Record) | Cmd+Shift+C |
 | Stop Returns to Play Start On or Off | Control+N (Mac) |
 | Go to Section 1 to 9 | 1 to 9 |
 | Go to Previous / Next Section | Option+, / Option+. |

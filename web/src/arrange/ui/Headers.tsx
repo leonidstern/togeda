@@ -437,7 +437,8 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
             {t.timebase === "time" && <span className="timebase chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
               data-info="Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase">Time</span>}
           </div>
-          {RECORDING && !t.midi && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
+          {/* MIDI tracks too (pick 1): an armed MIDI track records and plays what a controller plays. */}
+          {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />
           </ToggleButton>}

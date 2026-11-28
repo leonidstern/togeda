@@ -142,6 +142,9 @@ public:
         (void)epoch, (void)pos, (void)frames, (void)live;
     }
     virtual bool maySleep() const { return true; }
+    // Outboard gear in a render (an export, Commit): blocks that came after their moment to go out through the
+    // interface (a CPU hiccup), so the print has a gap. Counted since the plug-in was made; any thread.
+    virtual int lateBlocks() const { return 0; }
     // Instruments (Leo 2026-11-28): the block's MIDI messages, frames within the block that follows, right
     // before process() on the chain thread. The pointer lives until that process() returns.
     virtual bool instrument() const { return false; }

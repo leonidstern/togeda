@@ -185,7 +185,7 @@ class TestSynth final : public Plugin {
 public:
     int latency() override { return 0; }
     double tailSeconds() override { return 0; }
-    void reset() override { std::fill(std::begin(on_), std::end(on_), 0.0); }
+    void reset() override { std::fill(std::begin(on_), std::end(on_), 0.0); volume_ = 1.0f; bend_ = 0.0; }
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override { ev_ = e, nev_ = n; }
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
@@ -193,13 +193,17 @@ public:
         for (int i = 0; i < frames; ++i) {
             for (; e < nev_ && ev_[e].frame <= i; ++e) {
                 const int kind = ev_[e].status & 0xF0, key = ev_[e].data1 & 0x7F;
+                if (kind == 0xB0 && key == 7) { volume_ = float(ev_[e].data2 & 0x7F) / 127.0f; continue; }  // CC7 Volume
+                if (kind == 0xE0) { bend_ = (double((ev_[e].data2 & 0x7F) << 7 | key) - 8192.0) / 8192.0 * 2.0; continue; }  // ±2 semitones
+                if (kind != 0x90 && kind != 0x80) continue;
                 on_[key] = kind == 0x90 && ev_[e].data2 > 0 ? std::pow(2.0, (key - 69) / 12.0) * 440.0 / t.rate : 0.0;
                 if (on_[key] > 0) ph_[key] = 0;
             }
             float v = 0;
+            const double bend = std::pow(2.0, bend_ / 12.0);
             for (int k = 0; k < 128; ++k)
-                if (on_[k] > 0) { v += ph_[k] < 0.5 ? 0.25f : -0.25f; ph_[k] = std::fmod(ph_[k] + on_[k], 1.0); }
-            left[i] = right[i] = v;
+                if (on_[k] > 0) { v += ph_[k] < 0.5 ? 0.25f : -0.25f; ph_[k] = std::fmod(ph_[k] + on_[k] * bend, 1.0); }
+            left[i] = right[i] = v * volume_;
         }
         nev_ = 0;
         return true;
@@ -214,7 +218,8 @@ public:
     void closeEditor() override {}
 
 private:
-    double on_[128] = {}, ph_[128] = {};
+    double on_[128] = {}, ph_[128] = {}, bend_ = 0.0;  // bend in semitones
+    float volume_ = 1.0f;
     const MidiEvent* ev_ = nullptr;
     int nev_ = 0;
 };

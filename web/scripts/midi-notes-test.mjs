@@ -7,7 +7,7 @@
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { transformWithEsbuild } from "vite";
 
-const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "model"];
+const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "ccLanes", "model"];
 const tmps = [];
 const strip = async (name, edit = (c) => c) => {
   const src = readFileSync(new URL(`../src/arrange/${name}.ts`, import.meta.url), "utf8");

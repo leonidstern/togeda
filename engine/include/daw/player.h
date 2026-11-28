@@ -115,6 +115,14 @@ struct NotePlay {
     bool out = false;
 };
 
+// A control change, channel pressure or pitch bend for a track's instrument (Leo 2026-11-28, the roll's
+// controller lanes): the page samples each lane into these where its 7- or 14-bit value changes.
+struct CtrlPlay {
+    int track = 0;
+    int64_t frame = 0;  // timeline frame
+    uint8_t status = 0xB0, data1 = 0, data2 = 0;
+};
+
 // A note on or off for an instrument, at a frame of the block it comes with (bridge Protocol.h MidiEvent).
 struct NoteEvent {
     int32_t frame;
@@ -171,6 +179,7 @@ struct Snapshot {
     std::vector<ClipPlay> clips;
     std::vector<NotePlay> notes;  // sorted by track, then start (prepare)
     std::vector<int64_t> noteEndMax;  // per note, the latest end among its track's notes up to it (prepare): renderNotes skips the ones over
+    std::vector<CtrlPlay> ctrls;  // sorted by track, then frame (prepare)
     std::vector<Source> sources;
     std::vector<GainEnv> envs;  // clip gain lines (ClipPlay::env)
     std::vector<AutoLane> lanes;  // volume and pan automation (TrackPlay::volLane, panLane, masterLane)
@@ -249,7 +258,9 @@ struct Transport {
 
 // Track t's instrument notes that start or end in [pos, pos + frames), in time order, into out (at most max):
 // note on at a note's start, off at its end. Returns how many.
-int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max);
+// Controller changes come with them, after a frame's note offs and before its note ons. With chase (playback
+// jumped to pos), first each controller's value at pos: its last change before pos, else its first.
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase = false);
 
 class Player {
 public:

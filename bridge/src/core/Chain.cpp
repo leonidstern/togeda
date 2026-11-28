@@ -85,6 +85,12 @@ void Chain::setSlots(SlotList slots) {
     // the chain no longer uses is never destroyed mid-block.
 }
 
+int Chain::lateForRender() const {
+    int n = missed_.load(std::memory_order_relaxed);
+    for (const auto& s : slots()) n += s->plugin->lateBlocks();
+    return n;
+}
+
 Chain::SlotList Chain::slots() const {
     std::lock_guard<std::mutex> lock(slotsMutex_);
     return slots_;
@@ -276,7 +282,26 @@ void Chain::setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes) {
     for (auto& a : slot.automation) a.last = NAN;
 }
 
+void Chain::liveMidi(const uint8_t* d, size_t n) {
+    if (n < 2) return;
+    std::lock_guard<std::mutex> lock(liveMutex_);
+    if (nLive_ >= int(std::size(liveQ_))) return;
+    liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
+}
+
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
+    // Played live (pick 1): at the block's start, ahead of the block's own events.
+    MidiEvent merged[kMaxEvents];
+    {
+        std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
+        if (live.owns_lock() && nLive_ > 0) {
+            int k = 0;
+            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
+            for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
+            nLive_ = 0;
+            events = merged, nEvents = k;
+        }
+    }
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
     // being preempted by other apps isn't the plug-ins' load.
     const double t0 = threadCpuMs();
