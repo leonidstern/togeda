@@ -232,10 +232,14 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   };
 
   /** Claude Code on this project and comment, as the app's Ask Agent (only togeda commands, no web). */
-  const ask = (thread: string, text: string) => {
+  const ask = async (thread: string, text: string) => {
     if (agentRun) { msg = "Claude is still working on the last ask"; return draw(); }
-    const prompt = `You were asked from togeda tui about comment ${thread} in the project in this folder. Work only through the \`togeda\` command line on \`.\`; read the whole thread with \`togeda comments . --all\` first. Show progress with \`togeda reply . ${thread} --progress "..."\`, finish with \`togeda reply . ${thread} --done "..."\` in one to three short lines, or ask with --choice. The newest words: ${text}`;
-    agentRun = spawn("claude", ["-p", prompt, "--output-format", "json", "--allowedTools", "Bash(togeda:*)", "Bash(togeda *)", "--disallowedTools", "WebFetch", "WebSearch"],
+    const prompt = `You were asked from togeda tui about comment ${thread} in the project in this folder. Work only through the \`togeda\` command line on \`.\`: your system prompt has its guide and every command; use them before answering, and never say togeda can't do something before trying \`togeda help\`. Read the whole thread with \`togeda comments . --all\` first. Show progress with \`togeda reply . ${thread} --progress "..."\`, finish with \`togeda reply . ${thread} --done "..."\` in one to three short lines, or ask with --choice. The newest words: ${text}`;
+    // The same brief as the app's Ask Agent (togeda agent-brief: the rules, the guide, every command), from this CLI.
+    let brief = "";
+    try { brief = await host.run(["agent-brief"]); } catch { /* the prompt alone */ }
+    agentRun = spawn("claude", ["-p", prompt, "--output-format", "json", "--allowedTools", "Bash(togeda:*)", "Bash(togeda *)", "--disallowedTools", "WebFetch", "WebSearch",
+      ...(brief ? ["--append-system-prompt", brief] : [])],
       { cwd: o.dir, env: { ...process.env, TOGEDA_AGENT: "claude", PATH: `${join(homedir(), ".togeda", "bin")}:${process.env.PATH}` }, stdio: "ignore" });
     agentRun.on("error", () => { msg = "Claude Code isn't installed (claude.com/claude-code)"; agentRun = null; draw(); });
     agentRun.on("exit", (code) => { agentRun = null; msg = code === 0 ? "Claude answered" : `Claude stopped (exit ${code})`; draw(); });
@@ -315,7 +319,12 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
         const id = (await host.run(["comment", o.dir, text, "--by", "you", ...(view !== "talk" && t ? ["--track", t.name, "--at", String(bar0 + 1), "--to", String(bar0 + 9)] : [])])).trim().split(" ")[1];
         o = await host.open(path); view = "talk"; pick = host.comments(o).filter((x) => !x.resolved).findIndex((x) => x.id === id); msg = "commented: a asks Claude"; draw();
       });
-      case "\r": if (view === "talk" && th) return prompt("reply:", async (text) => { if (text) await act(["reply", th.id, text, "--by", "you"]); else draw(); }); return;
+      // A reply in a thread with the agent goes to it too, as in the app (it answered there).
+      case "\r": if (view === "talk" && th) return prompt("reply:", async (text) => {
+        if (!text) return draw();
+        await act(["reply", th.id, text, "--by", "you"]);
+        if (th.replies.some((r) => r.author.startsWith("agent:") && r.author !== "agent:you")) await ask(th.id, text);
+      }); return;
       case "a": if (th) return ask(th.id, th.replies.length ? th.replies[th.replies.length - 1].body : th.body); msg = "no comment to ask about: c writes one"; return draw();
       case "k": case "r": {
         try { msg = (await host.run(["taste", "decide", o.dir, key === "k" ? "keep" : "revert", "last"])).split("\n")[0]; } catch (e) { msg = `! ${(e as Error).message}`; }
