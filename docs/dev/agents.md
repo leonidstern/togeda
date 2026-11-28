@@ -74,6 +74,15 @@ own tempo (its name, else measured). MIDI clips (the
 piano roll's notes) bounce through the same snapshot code, so a bounce
 matches the app's Export with them too.
 
+**Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
+(bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
+timecode (the timecode track), cuts found as the window's video worker finds
+them (16-bin histograms at 32x18, a cut where the change is far above the
+last 8 frames', half a second apart) and a still per shot. `--to` gives each
+cut's bar; `--attach` sets the project's picture (meta `video`, its cut
+marks; the window shows Link Video… to play it); `--markers` adds a section
+per shot. VP9 doesn't decode on a Mac: it says so.
+
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
 bands, dynamics, tempo (`findBeats`) and key (a chroma against the
 Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;

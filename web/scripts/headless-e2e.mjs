@@ -146,6 +146,16 @@ try {
   ok(tp.tracks.map((t) => t.name).join() === json("info", P).result.tracks.map((t) => t.name).join() && tp.tracks.every((t) => !t.clips.length) && !tp.files.length
     && tp.bpm === json("info", P).result.bpm && tp.sections.length === json("info", P).result.sections.length, "new --from: the tracks, tempo and sections, no audio");
 
+  // A video (Mac): rate, cuts, a still per shot; cuts as bars, the project's picture, sections at the cuts.
+  const picBin = join(HERE, "..", "..", "build-bridge", "togeda-picture");
+  if (process.platform === "darwin" && existsSync(picBin)) {
+    const V = join(tmp, "Film");
+    togeda("new", V);
+    const pv = json("picture", join(HERE, "fixtures", "picture-h264-pcm.mov"), "--frames", join(tmp, "stills"), "--to", V, "--attach", "--markers").result;
+    const vi = json("info", V).result;
+    ok(pv.cuts.length === 2 && Math.abs(pv.cuts[0].at - 2.002) < 0.05 && pv.frames.length === 3 && vi.sections.length === 3, `picture: cuts (${pv.cuts.map((c) => c.at).join(", ")} s), stills, sections at the cuts`);
+  } else console.log("skip picture (Mac with togeda-picture only)");
+
   // Analyze, compare, level.
   const a = json("analyze", P).result;
   ok(a.lufs !== null && a.balance.highPercent > 5 && a.balance.lowPercent > 5 && a.tracks.length === 3, "analyze: loudness, balance, tracks");

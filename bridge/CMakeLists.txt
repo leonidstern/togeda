@@ -212,6 +212,13 @@ elseif(NOT WIN32)
   target_link_options(togeda-render PRIVATE -Wl,--gc-sections -s)
   target_compile_options(togeda-render PRIVATE -ffunction-sections -fdata-sections)
 endif()
+# togeda-picture: a video's size, rate, timecode, cuts and stills for agents (Mac: AVFoundation; togeda.ts picture).
+if(APPLE)
+  add_executable(togeda-picture src/tools/togeda-picture.mm)
+  target_compile_options(togeda-picture PRIVATE -fobjc-arc)
+  target_link_libraries(togeda-picture PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+    "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
+endif()
 add_executable(native-out-test tests/native-out-test.cpp)  # the real sound output; passes with none (CI)
 target_link_libraries(native-out-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
