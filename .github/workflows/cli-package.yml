@@ -168,6 +168,7 @@ jobs:
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -R "$GITHUB_WORKSPACE/pkg/togeda-cli/." .
           mkdir -p platforms && cp -R "$GITHUB_WORKSPACE/pkg/togeda-cli-platforms/." platforms/
+          chmod +x platforms/*/bin/*
           git config user.name "togeda-cli bot"
           git config user.email "noreply@togeda.app"
           git add -A
@@ -179,6 +180,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+          # The artifact download drops the execute bit (0.1.0 went out without it).
+          chmod +x pkg/togeda-cli-platforms/*/bin/*
           # The tools packages first: the main one names them as optionalDependencies at this version.
           for p in pkg/togeda-cli-platforms/*; do (cd "$p" && npm publish --access public); done
           cd pkg/togeda-cli && npm publish --access public
