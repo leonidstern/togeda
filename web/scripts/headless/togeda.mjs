@@ -24,6 +24,8 @@ if (!(await fresh())) {
   const r = await esbuild.build({
     entryPoints: [join(HERE, "togeda.ts")], bundle: true, platform: "node", format: "esm", outfile: out, absWorkingDir: WEB,
     alias: { "loro-crdt/web": "loro-crdt" }, external: ["loro-crdt"], metafile: true, logLevel: "warning",
+    // Small (rec 8): minified, code nothing reaches left out; dev builds (TOGEDA_DEV=1) stay readable.
+    minify: !process.env.TOGEDA_DEV, treeShaking: true, legalComments: "none", target: "node20",
     // The page's modules read a few browser globals at load (feature flags, saved settings): plain stand-ins.
     banner: { js: [
       "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",

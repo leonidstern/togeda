@@ -16,8 +16,7 @@ agents", "trully headless fast access", "no mcp"). Two ways:
 ## togeda
 
 ```sh
-cmake --build build --target daw-media                  # probes imported audio (frames, rate)
-cmake --build build-bridge --target togeda-render       # the bounce
+cmake --build build-bridge --target togeda-render       # bounce, and imports of files that aren't WAV
 pnpm togeda new ~/Music/Togeda/Beat --name Beat
 pnpm togeda import ~/Music/Togeda/Beat drums.wav bass.wav   # a new track per file at bar 1 (--track, --at)
 pnpm togeda mix ~/Music/Togeda/Beat bass --volume -4 --pan 0.2
@@ -26,26 +25,60 @@ pnpm togeda info ~/Music/Togeda/Beat                    # tracks, clips with #id
 pnpm togeda bounce ~/Music/Togeda/Beat                  # Bounced Files/<name> - mix.wav, LUFS, true peak
 ```
 
-`pnpm togeda help` lists every command: info, json, import, track, return,
-rename, delete, mix, move, copy, split, gain, fade, tempo, section, bounce.
+**Fastest: `togeda serve`** keeps projects open in memory (opened again
+only when their file changed on disk) and takes each command as a JSON array
+over HTTP on 127.0.0.1 (port 47870, `--port`; `~/.togeda/serve.json` says
+which): about 2 ms an edit (saved to the file each time, so the window
+picks it up) and 0.3 ms a read, against about 50 ms for a `togeda` process.
+One command at a time, as from a shell; a batch's lines go in `stdin`:
+
+```sh
+pnpm togeda serve &
+curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "-4", "--agent", "Claude"]'
+curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
+```
+
+`pnpm togeda help` lists every command: info, json, history, import, track,
+return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,
+bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
+`--stems` for all, `--heard` for As Heard), and `batch` (many commands in one open and save: 21 edits in 0.07 s
+against 1.3 s one by one). `--agent <name>` (or `TOGEDA_AGENT`) names the
+run.
+
+**Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
+edits too, versioning, smart undo"): every commit of a run is named
+"<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;
+`togeda history` lists them. Before each run the file is copied to
+`Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
+minutes, the newest 10, the CLI keeps to it). The open window saves a version
+before each run it brings in, named after it ("Before Claude: tempo 98"), so
+History › Versions goes back to just before any agent's edit. Edit's Revert
+Agent Edit (the window's smart undo) reads the same names.
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
 The bounce is the same audio as the app's Export (sample for sample on a
 plain mix), without plug-ins (dry) and with warped clips unwarped for now.
+`togeda-render` renders as the page's Export does (`exportView`,
+`daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
+same as the app's, mono stems for mono tracks), decodes the files on all
+cores, renders stems side by side, and Audio Files' hashes are kept in
+`Bounced Files/.render/hashes.json`: 20 × 3 min, the mix in 0.9 s, all 21
+stems in 1.0 s. `TOGEDA_RENDER_TIMES=1` says where the time went.
 `togeda.mjs` bundles `togeda.ts` with the page's modules (esbuild from vite,
-cached in `.build/` until a source changes) and gives them stand-ins for
+minified, cached in `.build/` until a source changes; `TOGEDA_DEV=1` keeps
+it readable) and gives them stand-ins for
 `location` and `localStorage`. The snapshot is the page's own
 `Engine.prototype.fill` on an Engine with no audio.
 
 **With the project open in the Togeda window** (Leo 2026-11-28, "do 1"):
 work on the folder the window keeps (`~/Music/Togeda/<name>`, File › Show
 in Finder). The app remembers the song file as it last wrote it
-(`SongFolders::seenTime`/`seenSize`); every 4 s the page asks `songCheck`
+(`SongFolders::seenTime`/`seenSize`); every 0.5 s the page asks `songCheck`
 and, when the file changed outside, reads it with the token and brings the
-edits in (`songMerge.ts takeOutside`: no question for a project only on
-this Mac, a version "Before edits to the project file" at most every 10
-minutes; an online project asks as Open does, CD-55). Sounds an agent put
+edits in, in about a second (`songMerge.ts takeOutside`: no question for a
+project only on this Mac, a version before each run; an online project asks
+as Open does, CD-55). Sounds an agent put
 in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)
 until the page has brought it in, so nothing is lost; both sides' edits
