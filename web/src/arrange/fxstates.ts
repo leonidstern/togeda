@@ -31,11 +31,12 @@ export async function storeFxState(project: string, b64: string): Promise<string
   const bytes = toBytes(b64);
   if (!bytes.length || bytes.length > MAX_FX_STATE_BYTES) throw new Error("size");
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
-  known.set(hash, b64);
   // Kept on this computer too, so a song plays with its settings offline and
   // before it's online (../kept.ts); the server's copy goes up through the
-  // outbox, which waits for the network and for Share (../outbox.ts).
-  void putKept(`fx:${hash}`, b64);
+  // outbox, which waits for the network and for Share (../outbox.ts). Once per
+  // settings: an open plug-in window's settings are read every 3 s.
+  if (!known.has(hash)) void putKept(`fx:${hash}`, b64);
+  known.set(hash, b64);
   if (!stored.has(`${project}|${hash}`)) {
     await sendOrKeep({ kind: "fx", method: "PUT", path: `/v1/projects/${project}/fx-states/${hash}`, project, bytes, what: "Save plug-in settings" });
     stored.add(`${project}|${hash}`);
