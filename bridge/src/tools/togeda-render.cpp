@@ -114,6 +114,22 @@ bool decode(const fs::path& path, Decoded& d) {
 }
 
 std::string esc(const std::string& s);
+// A decoded file made into a warped clip's render (NativeEngine::render: daw::media::renderClip), in place.
+bool warp(Decoded& d, const std::vector<daw::media::WarpPoint>& map, const daw::media::WarpSettings& settings) {
+    if (map.size() < 2 || d.frames <= 0) return false;
+    const auto ch = std::size_t(d.channels), n = std::size_t(d.frames);
+    std::vector<float> inter(n * ch);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t c = 0; c < ch; ++c) inter[i * ch + c] = d.planar[c * n + i];
+    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), uint32_t(kRate), map, settings);
+    if (out.empty()) return false;
+    d.frames = int64_t(out.size() / ch);
+    d.planar.assign(out.size(), 0.0f);
+    for (int64_t i = 0; i < d.frames; ++i)
+        for (std::size_t c = 0; c < ch; ++c) d.planar[c * std::size_t(d.frames) + std::size_t(i)] = out[std::size_t(i) * ch + c];
+    return true;
+}
+
 int listAu() {
 #ifdef __APPLE__
     const auto cc = [](OSType t) { std::string s(4, ' '); for (int i = 0; i < 4; ++i) s[size_t(i)] = char((t >> (24 - 8 * i)) & 0xff); return s; };
@@ -216,20 +232,37 @@ int main(int argc, char** argv) {
         std::printf("{\"error\":\"not a snapshot\"}\n");
         return 2;
     }
+    // A line: id, hash, file; a warped clip's render adds "render", mode, transpose, formants and the map's
+    // [out, src] pairs, comma separated (web/src/arrange/warp.ts RenderSpec, made as NativeEngine::render does).
     struct Src {
         int id;
         std::string hash;
         fs::path path;
+        bool render = false;
+        std::vector<daw::media::WarpPoint> map;
+        daw::media::WarpSettings settings;
     };
     std::vector<Src> list;
     {
         std::ifstream f(argv[2]);
         for (std::string line; std::getline(f, line);) {
+            std::vector<std::string> col;
             std::istringstream in(line);
-            std::string id, hash, path;
-            if (!std::getline(in, id, '\t') || !std::getline(in, hash, '\t')) continue;
-            std::getline(in, path);
-            list.push_back({std::stoi(id), hash, path});
+            for (std::string c; std::getline(in, c, '\t');) col.push_back(c);
+            if (col.size() < 2) continue;
+            Src s{std::stoi(col[0]), col[1], col.size() > 2 ? col[2] : ""};
+            if (col.size() >= 8 && col[3] == "render") {
+                s.render = true;
+                const int mode = std::atoi(col[4].c_str());
+                s.settings.mode = mode == 1 ? daw::media::WarpMode::Repitch : mode == 2 ? daw::media::WarpMode::Beats : daw::media::WarpMode::Complex;
+                s.settings.transpose = std::clamp(std::atof(col[5].c_str()), -48.0, 48.0);
+                s.settings.formants = col[6] == "1";
+                std::vector<double> v;
+                std::istringstream nums(col[7]);
+                for (std::string n; std::getline(nums, n, ',');) v.push_back(std::atof(n.c_str()));
+                for (size_t i = 0; i + 1 < v.size(); i += 2) s.map.push_back({v[i], v[i + 1]});
+            }
+            list.push_back(std::move(s));
         }
     }
     // The files on all cores at once.
@@ -244,6 +277,7 @@ int main(int argc, char** argv) {
                 for (size_t i; (i = next++) < list.size();) {
                     std::error_code ec;
                     ok[i] = !list[i].path.empty() && fs::is_regular_file(list[i].path, ec) && decode(list[i].path, decoded[i]);
+                    if (ok[i] && list[i].render) ok[i] = warp(decoded[i], list[i].map, list[i].settings);
                 }
             });
         for (auto& t : pool) t.join();

@@ -15,7 +15,7 @@ import { Model, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
-import { Warps } from "../../src/arrange/warp";
+import { Warps, type RenderSpec } from "../../src/arrange/warp";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -174,21 +174,40 @@ function audioFiles(o: Open): Map<string, string> {
  * the same code: an Engine with no audio, only its snapshot writer), and
  * which engine source id is which file.
  */
-function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][] } {
+function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; renders: RenderSpec[] } {
   const m = o.model;
   const frames = new Map(m.files().map((f) => [f.hash, f.frames]));
-  const ids = new Map<string, number>();
+  const renderFrames = new Map<string, number>(); // warped clips' renders (warp.ts), by key
+  let ids = new Map<string, number>();
+  const warps = new Warps() as unknown as { ready: Map<string, unknown>; request: (media: unknown, job: { key: string }) => void; renderSpec: (media: unknown, key: string) => RenderSpec | null };
+  // A render asked for is made by togeda-render (as the app's engine makes it): here it counts as ready at once.
+  warps.request = (_media, job) => { warps.ready.set(job.key, job); };
   const eng = Object.create(Engine.prototype) as Record<string, unknown>;
   Object.assign(eng, {
-    writer: new SnapshotWriter(), warps: new Warps(), trackIndex: new Map(), returnIndex: new Map(), pagedIds: new Set(), exportSpans: [], diskSpans: [],
-    source: (_media: unknown, key: string | null) => { if (!key || !frames.get(key)) return -1; if (!ids.has(key)) ids.set(key, ids.size); return ids.get(key)!; },
+    writer: new SnapshotWriter(), warps, trackIndex: new Map(), returnIndex: new Map(), pagedIds: new Set(), exportSpans: [], diskSpans: [],
+    source: (_media: unknown, key: string | null) => {
+      if (!key || !(frames.get(key) || renderFrames.get(key))) return -1;
+      if (!ids.has(key)) ids.set(key, ids.size);
+      return ids.get(key)!;
+    },
     release: () => {},
   });
-  const media = { get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : undefined), keep: () => {} };
+  const media = {
+    get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : renderFrames.has(h) ? { frames: renderFrames.get(h)!, version: 1 } : undefined),
+    keep: () => {}, dropRender: () => {},
+  };
   const fill = (Engine.prototype as unknown as { fill: (...a: unknown[]) => SnapshotWriter }).fill;
-  const w = m.reading(() => fill.call(eng, null, m, media, { solo: new Set(), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  const pass = () => m.reading(() => fill.call(eng, null, m, media, { solo: new Set(), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  let w = pass();
+  // Warped clips: the first pass asked for their renders; their lengths known, the second plays them.
+  const renders = [...warps.ready.keys()].map((k) => warps.renderSpec(media, k)).filter((r): r is RenderSpec => !!r);
+  if (renders.length) {
+    for (const r of renders) renderFrames.set(r.key, Math.round(r.map[r.map.length - 2] - r.map[0]));
+    ids = new Map();
+    w = pass();
+  }
   w.master(dbToGain(m.master().volumeDb));
-  return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]) };
+  return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
 type BounceOpts = { out?: string; tail: number; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean };
@@ -196,18 +215,23 @@ type BounceOpts = { out?: string; tail: number; from?: string; to?: string; trac
 /**
  * The mix (or stems) to WAVs through the engine (bridge tools/togeda-render): the
  * whole project, or bars `from`–`to`; one track's stem (`track`) or every
- * track's (`stems`, For Mixing as the app's Export, or As Heard). No plug-ins
- * yet, warped clips unwarped.
+ * track's (`stems`, For Mixing as the app's Export, or As Heard). Warped clips
+ * play their renders, made by togeda-render as the app makes them. No plug-ins yet.
  */
 function bounce(o: Open, b: BounceOpts) {
   const bin = renderBin();
   const m = o.model;
-  const { bytes, sources } = snapshot(o);
+  const { bytes, sources, renders } = snapshot(o);
   const files = audioFiles(o);
+  const recipe = new Map(renders.map((r) => [r.key, r]));
   const tmp = join(o.dir, "Bounced Files", ".render");
   mkdirSync(tmp, { recursive: true });
   writeFileSync(join(tmp, "song.esn1"), bytes);
-  writeFileSync(join(tmp, "sources.tsv"), sources.map(([i, h]) => `${i}\t${h}\t${files.get(h) ?? ""}`).join("\n") + "\n");
+  writeFileSync(join(tmp, "sources.tsv"), sources.map(([i, h]) => {
+    // A warped clip's render: its file, then how to make it (mode, transpose, formants, the map's [out, src] pairs).
+    const r = recipe.get(h);
+    return r ? `${i}\t${h}\t${files.get(r.blob) ?? ""}\trender\t${r.mode}\t${r.transpose}\t${r.formants ? 1 : 0}\t${r.map.join(",")}` : `${i}\t${h}\t${files.get(h) ?? ""}`;
+  }).join("\n") + "\n");
   const end = Math.max(0, ...m.clips().filter((c) => !c.mute && !c.lane).map((c) => m.ticksToFrames(m.clipEnd(c))));
   const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
   const to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
@@ -234,7 +258,7 @@ function bounce(o: Open, b: BounceOpts) {
     ...(i >= 0 ? { track: all[i]?.name } : {}), ...r,
     ...(missing?.length ? { missing: missing.map((h: string) => m.files().find((f) => f.hash === h)?.name ?? h) } : {}),
   }));
-  const notes = [m.clips().some((c) => c.warp?.on) && "warped clips played unwarped", m.tracks().some((t) => t.fx.length) && "plug-ins left out (dry): they come later"].filter(Boolean);
+  const notes = [m.tracks().some((t) => t.fx.length) && "plug-ins left out (dry): they come later"].filter(Boolean);
   return named.length === 1 ? { ...named[0], ...(notes.length ? { notes } : {}) } : { files: named, ...(notes.length ? { notes } : {}) };
 }
 
@@ -518,6 +542,24 @@ export const OPS: Record<string, Op> = {
       });
       if (!m.editAuto(node, target, { remove, put })) throw new Error("the track is protected, or too many points");
       return show();
+    },
+  },
+  warp: {
+    usage: "warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose st] [--formants]",
+    write: true, help: "Warp on a clip (it follows the project's tempo from its own --bpm), its mode and transpose",
+    run: (o, a) => {
+      const onOff = a.pos.pop();
+      if (onOff !== "on" && onOff !== "off") throw new Error("warp: end with on or off");
+      const mode = String(a.flags.mode ?? "complex");
+      if (!["complex", "repitch", "beats"].includes(mode)) throw new Error("--mode complex, repitch or beats");
+      return a.pos.map((ref) => {
+        const c = clip(o, ref.replace(/^#/, ""));
+        const bpm = a.flags.bpm !== undefined ? num(a.flags.bpm, "bpm") : c.wb ?? null;
+        if (onOff === "on" && !bpm) throw new Error(`${c.name}: say its tempo with --bpm (Warp needs the clip's own tempo)`);
+        o.model.setWarp(c.id, { on: onOff === "on", mode: mode as "complex", transpose: a.flags.transpose !== undefined ? num(a.flags.transpose, "transpose") : c.warp?.transpose ?? 0,
+          formants: !!a.flags.formants }, bpm);
+        return `${c.name}: Warp ${onOff}${onOff === "on" ? ` (${mode}, its tempo ${bpm})` : ""}`;
+      }).join("\n");
     },
   },
   tempo: { usage: "tempo <project> <bpm>", write: true, help: "the project's tempo", run: (o, a) => { o.model.setTempo(num(a.pos[0], "bpm")); return `${o.model.bpm()} BPM`; } },
