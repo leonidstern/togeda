@@ -30,8 +30,9 @@ import { LIBRARY_READERS, type LibEntry } from "./libraries";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
-import { overall, tonicOf, contrast, hook, tension } from "./taste";
+import { overall, tonicOf, contrast, hook, tension, shapeOf, type Shape } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
+import { arrangeLike, type LikeSong } from "../../generative/like";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
@@ -978,7 +979,7 @@ function earlyReading(file: string): string {
  * count). Closing a player's window stops the run; what finished is kept.
  */
 async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
-  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures }) => void, how: string[], failed: string[]) {
+  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures; shape?: Shape }) => void, how: string[], failed: string[]) {
   const tracks: { url: string; title: string; site: string; key: string }[] = [];
   for (const l of links) {
     if (l.why) say(`${l.url}: played silently (${l.why})`);
@@ -987,7 +988,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       const key = `played:${t.url.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`;
       if (tracks.some((x) => x.key === key)) continue;
       const kept = store.songs[key];
-      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
+      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures, shape: kept.shape }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
       tracks.push({ url: t.url, title: t.title || t.url, site, key });
     }
   }
@@ -1010,10 +1011,10 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       let child: import("node:child_process").ChildProcess | null = null;
       try {
         const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
-        const h = heardFile(r.title, r.music), measures = measure(h, h.pitched ? harmonyOf(r.music)?.barsPerChord ?? null : null);
-        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: "played" };
+        const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null), shape = shapeOf(h, r.music, harm);
+        store.songs[t.key] = { title: r.title, url: t.url, measures, shape, at: new Date().toISOString(), via: "played" };
         saveLinks(store);
-        put({ url: t.url, title: r.title, measures });
+        put({ url: t.url, title: r.title, measures, shape });
         how.push(`${r.title}: played silently, whole`);
         say(`${r.title}: sound ✓ form ✓`);
       } catch (e) {
@@ -1031,6 +1032,35 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
   await Promise.all(Array.from({ length: Math.min(players, tracks.length) }, (_, k) => worker(k)));
   process.removeListener("SIGINT", onInt);
   if (stopped && tracks.length) failed.push(`${tracks.length} track${tracks.length === 1 ? "" : "s"} not played (stopped)`);
+}
+
+/**
+ * arrange --like <profile> (Leo 2026-11-28, "ok" to a whole draft from a profile, "why not drums/melody?", named
+ * --like): generative/like.ts draws the form, energy, builds, transitions, chords, drums and a top line from the
+ * profile's song shapes; the tempo is the profile's (--bpm overrides), the key the project's scale, --key, or A in
+ * the profile's mode. Writes sections and MIDI tracks Drums, Bass, Chords and Melody as arrange does.
+ */
+function arrangeFromProfile(o: Open, a: Args, name: string): string {
+  const p = loadProfile(name);
+  if (!p) throw new Error(`no taste profile "${name}" (togeda taste list)`);
+  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => ({ ...x.shape!, fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: x.measures.introBars, contrastDb: x.measures.contrastDb, longestStill: x.measures.longestStill, fullEnergyBar: x.measures.fullEnergyBar }));
+  if (!songs.length) throw new Error(`${name} has no song shapes yet: taste add its songs again (they're measured from the cache)`);
+  const m = o.model;
+  if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
+  if (typeof a.flags.sig === "string") { const [n, d] = a.flags.sig.split("/").map(Number); if (!(n > 0) || ![2, 4, 8, 16].includes(d)) throw new Error("--sig like 4/4, 3/4, 6/8, 7/8"); m.setSig(n, d); }
+  const minorMost = songs.filter((x) => x.minor).length > songs.length / 2;
+  if (!m.scale()) { const sc = parseScale(minorMost ? "A minor" : "C major"); if (sc) m.setScale(sc); }
+  const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : minorMost };
+  const plan = arrangeLike(songs, key, { bars: a.flags.bars ? num(a.flags.bars, "bars") : undefined, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1, time: timeOf(m.sig()) });
+  m.setTempo(a.flags.bpm !== undefined && a.flags.bpm !== true ? num(a.flags.bpm, "bpm") : plan.bpm);
+  const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();
+  for (const sec of plan.sections) m.addMarker(start + sec.at * tpb, sec.name);
+  const trackFor = (part: string) => m.tracks().find((x) => x.midi && x.name === part)?.id ?? midiTrack(m, part, { by: by(a, o) });
+  for (const c of plan.clips) midiClip(m, trackFor(c.part), start + c.at * tpb, c.bars, c.notes, { name: c.name, by: by(a, o) });
+  const total = plan.sections.reduce((x, y) => x + y.bars, 0);
+  return [`like ${p.name} (${songs.length} song${songs.length === 1 ? "" : "s"}): ${m.bpm()} BPM, ${sc ? scaleName(sc) : ""}, ${total} bars:`,
+    ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy}, ${x.db} dB against the loudest)`), ...plan.notes.map((x) => `  ${x}`),
+    `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
 }
 
 /** `togeda taste …`: profiles (add, list, show, remove, check), decisions (decide, learn) and rank. */
@@ -1066,7 +1096,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
         try {
           const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
           measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
-            : { file: f, title: h.name, measures: measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null), added: new Date().toISOString(), via: "file" });
+            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), added: new Date().toISOString(), via: "file" as const }; })());
         } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
         say(`taste add: ${++done} of ${files.length} files read`);
       }
@@ -1079,7 +1109,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     if (links.length) {
       const store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
       await playQueue(links.map((url) => ({ url, why: "" })), store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
-        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, added: new Date().toISOString(), via: "link" }); }, how, failed);
+        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, shape: song.shape, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
     saveProfile(p);
     return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
@@ -2363,10 +2393,11 @@ export const OPS: Record<string, Op> = {
     },
   },
   arrange: {
-    usage: "arrange <project> <genre> [--key Am] [--bars n | --form \"intro 8, drop 16, break 4…\"] [--bpm [n]] [--sig 7/8] [--steps n] [--melody] [--seed n] [--at <bar>]", write: true,
+    usage: "arrange <project> <genre> [--key Am] [--bars n | --form \"intro 8, drop 16, break 4…\"] [--bpm [n]] [--sig 7/8] [--steps n] [--melody] [--seed n] [--at <bar>] | arrange <project> --like <profile> [--key Am] [--bars n] [--bpm n] [--seed n]", write: true,
     help: "a whole song from the generative side: the genre's form as sections, drums with fills, builds, drops and breaks, a bass locked to the kick, chords, arps (and a melody): house, techno, trance, garage, breakbeat, dnb, dubstep, trap, electro",
     run: (o, a) => {
       const m = o.model, genre = String(a.pos[0] ?? "").toLowerCase();
+      if (typeof a.flags.like === "string") return arrangeFromProfile(o, a, String(a.flags.like));
       if (!FORMS[genre]) throw new Error(`arrange <project> <genre>: ${Object.keys(FORMS).join(", ")}`);
       if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
       const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : true };

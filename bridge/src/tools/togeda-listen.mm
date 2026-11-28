@@ -293,7 +293,7 @@ pid_t webkitPid(WKWebView* w, const char* name) {
         NSString* html = [NSString stringWithFormat:@"<!doctype html><html><body style='margin:0'><iframe id='p' width='100%%' height='300' allow='autoplay' src='%@'></iframe>"
             "<script src='https://w.soundcloud.com/player/api.js'></script><script>"
             "const w = SC.Widget(document.getElementById('p')); window.__sc = { t: 0, d: 0, ended: false, playing: false, title: '' };"
-            "w.bind(SC.Widget.Events.READY, () => { w.getDuration((d) => window.__sc.d = d / 1000); w.getCurrentSound((x) => window.__sc.title = x ? x.title : ''); w.play(); });"
+            "w.bind(SC.Widget.Events.READY, () => { w.getDuration((d) => window.__sc.d = d / 1000); w.getCurrentSound((x) => { window.__sc.title = x ? x.title : ''; window.__sc.url = x ? x.permalink_url : ''; window.__sc.none = !x; }); w.play(); });"
             "w.bind(SC.Widget.Events.PLAY, () => window.__sc.playing = true); w.bind(SC.Widget.Events.PAUSE, () => window.__sc.playing = false);"
             "w.bind(SC.Widget.Events.PLAY_PROGRESS, (e) => window.__sc.t = e.currentPosition / 1000);"
             "w.bind(SC.Widget.Events.FINISH, () => { window.__sc.ended = true; window.__sc.playing = false; w.pause(); });"
@@ -324,7 +324,7 @@ pid_t webkitPid(WKWebView* w, const char* name) {
         "const sc = q('.playbackTimeline__duration span[aria-hidden]'), scNow = q('.playbackTimeline__timePassed span[aria-hidden]');"
         "const secs = (t) => t ? t.innerText.split(':').reduce((a, x) => a * 60 + Number(x), 0) : 0;"
         "const playing = m ? !m.paused && !m.ended : !!q('.playControl.playing, .sc-button-pause, .playButton.playing');"
-        "if (window.__sc) { const x = window.__sc; return JSON.stringify({ ad: false, playing: x.playing, ended: x.ended, t: x.t, d: x.d, title: x.title }); }"
+        "if (window.__sc) { const x = window.__sc; return JSON.stringify({ ad: false, playing: x.playing, ended: x.ended, t: x.t, d: x.d, title: x.title, sound: x.url || '', none: !!x.none }); }"
         "return JSON.stringify({ ad, playing, ended: m ? m.ended : false, t: m ? m.currentTime : secs(scNow), d: m && isFinite(m.duration) ? m.duration : secs(sc), title: document.title });"
         "})()"];
     [self.web evaluateJavaScript:js completionHandler:^(id r, NSError* jsErr) {
@@ -332,6 +332,14 @@ pid_t webkitPid(WKWebView* w, const char* name) {
         if (![r isKindOfClass:NSString.class]) return;
         NSDictionary* j = [NSJSONSerialization JSONObjectWithData:[(NSString*)r dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         if (!j) return;
+        // A link that isn't there (2026-11-28: a 404 played SoundCloud's other tracks, a missing Bandcamp track its
+        // artist's page): the player's sound must be the one asked for, else nothing is kept.
+        if (!self.listOnly) {
+            NSString* asked = self.url.path.lowercaseString ?: @"";
+            if ([self.site isEqualToString:@"soundcloud"] && ([j[@"none"] boolValue] || ([j[@"sound"] length] && ![[[NSURL URLWithString:j[@"sound"]].path lowercaseString] isEqualToString:asked]))) { [self finish:@"not found: SoundCloud has no such track (or it's private)"]; return; }
+            NSString* now = self.web.URL.path.lowercaseString ?: @"";
+            if ([self.site isEqualToString:@"bandcamp"] && ([asked hasPrefix:@"/track/"] || [asked hasPrefix:@"/album/"]) && self.web.URL && ![now isEqualToString:asked]) { [self finish:@"not found: Bandcamp sent its own page instead of this track"]; return; }
+        }
         if (std::getenv("TOGEDA_LISTEN_DEBUG")) {
             say((NSString*)r);
             if (self->_polls == 16) {

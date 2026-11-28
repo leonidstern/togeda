@@ -202,6 +202,27 @@ try {
     ok(/2 new decisions measured/.test(ln) && /too few to learn from/.test(ln) && readFileSync(join(TD, "decisions.jsonl"), "utf8").trim().split("\n").length === 2, "taste learn: both measured and logged, nothing learned under 10");
     ok(/too few to rank/.test(togeda("taste", "rank", E, E)), "taste rank: in the order given under 10 decisions");
     ok(fails("taste", "check", E, "Nobody"), "taste check: an unknown profile is an error");
+    // arrange --like (Leo 2026-11-28): a profile of three arranged songs (bounced), then a fresh draft from it; its
+    // taste check should find it inside the profile on most measures.
+    {
+      const refs = [];
+      for (const [g, seed] of [["house", 1], ["house", 2], ["trance", 3]]) {
+        const R = join(tmp, `Ref-${g}-${seed}`);
+        togeda("new", R, "--name", `Ref ${seed}`);
+        togeda("arrange", R, g, "--bpm", "--seed", String(seed), "--melody");
+        togeda("bounce", R, join(tmp, `ref-${seed}.wav`), "--dry");
+        refs.push(join(tmp, `ref-${seed}.wav`));
+      }
+      togeda("taste", "add", "Arranged", ...refs);
+      const D = join(tmp, "Draft");
+      togeda("new", D, "--name", "Draft");
+      const made = togeda("arrange", D, "--like", "Arranged", "--seed", "4");
+      const tc = json("taste", "check", D, "Arranged").result;
+      // (Three songs make narrow ranges: most measures inside is the bar, not all.)
+      const compared = Object.keys(tc.measures).length, outside = tc.outside.filter((l) => !/^inside|^(the start|the first|before|after|the last|the end)/.test(l)).length;
+      ok(/like Arranged \(3 songs\)/.test(made) && /chords: /.test(made) && json("info", D).result.tracks.some((t) => t.name === "Melody") && outside <= compared / 2,
+        `arrange --like: a draft from a profile, ${compared - outside} of ${compared} measures inside its ranges`);
+    }
     {
       // Links only ever played (muted players): a stand-in player (no sound at all) that logs when each slot starts and ends.
       const player = join(tmp, "togeda-listen"), log = join(tmp, "players.log");

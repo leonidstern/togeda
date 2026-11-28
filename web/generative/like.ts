@@ -1,0 +1,203 @@
+// A whole draft from a taste profile (Leo 2026-11-28, "arrange --like", "why not drums/melody?"): the form, the
+// energy over the song, builds and transitions, the chords' rhythm and a progression, the drums and a top line, each
+// drawn from the profile songs' numbers (their shapes, togeda's taste.ts shapeOf), never from their notes: the chords
+// are a new loop walked through the numerals the songs move between (and never one song's own loop), the drums are
+// each step's chance of a hit across the songs, the top line a new one with their range, steps and leaps, density,
+// off-beat share and how often a bar's phrase comes back. Pure: returns the plan; the command line writes it.
+import { CH, CRASH, fitTime, K, S, seeded, TIME_44, type Key, type NoteIn, type Time } from "./common";
+import type { PartClip, Section } from "./arrange";
+
+/** What like.ts needs of a profile song (taste.ts Shape and a few measures). */
+export type LikeSong = {
+  bpm: number; minor: boolean; sections: { bars: number; db: number }[];
+  drums: { kick: number[]; snare: number[]; hats: number[] } | null; swing: number | null; feel: Record<string, number>;
+  chords: { loop: string[]; barsPerChord: number; outside: number } | null;
+  melody: { range: number; steps: number; leaps: number; notesPerBar: number; offbeat: number; comesBack: number; rising: number } | null;
+  fillShare?: number | null; gapShare?: number | null; impactShare?: number | null; tensionBuilt?: number | null; introBars?: number | null;
+  contrastDb?: number | null; longestStill?: number | null; fullEnergyBar?: number | null;
+};
+
+const median = (v: number[]) => { const s = v.filter((x) => Number.isFinite(x)).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+const NUM = ["I", "bII", "II", "bIII", "III", "IV", "#IV", "V", "bVI", "VI", "bVII", "VII"];
+/** A numeral (as harmonyOf writes them: bVI, iv, V) to semitones over the tonic and minor or not. */
+function numeral(n: string): { semis: number; minor: boolean } | null {
+  const up = n.replace(/[iv]+/i, (r) => r.toUpperCase()), i = NUM.indexOf(up);
+  return i < 0 ? null : { semis: i, minor: n !== up };
+}
+
+export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; seed?: number; time?: Time } = {}):
+  { bpm: number; minor: boolean; sections: (Section & { at: number; db: number })[]; clips: PartClip[]; notes: string[] } {
+  if (!songs.length) throw new Error("arrange --like: the profile has no song shapes yet (taste add again to measure them)");
+  const rand = seeded((opts.seed ?? 1) * 7919 + 17), time = opts.time ?? TIME_44, said: string[] = [];
+  const med = (get: (s: LikeSong) => number | null | undefined) => median(songs.map(get).filter((x): x is number => typeof x === "number"));
+  // ---- The form: sections, each one's bars, the intro's, the total; rounded to 4-bar phrases.
+  const four = (x: number) => Math.max(4, Math.round(x / 4) * 4);
+  const total = opts.bars ?? four(med((s) => s.sections.reduce((a, x) => a + x.bars, 0)));
+  const count = Math.max(2, Math.round(med((s) => s.sections.length)));
+  const intro = four(med((s) => s.introBars ?? s.sections[0]?.bars));
+  const body = four(med((s) => median(s.sections.slice(1).map((x) => x.bars))));
+  // The songs' count of sections exactly: the intro, then the rest of the bars shared out in 4-bar phrases.
+  const rest = Math.max(4 * (count - 1), total - intro), each = Math.max(4, Math.floor(rest / (count - 1) / 4) * 4);
+  const lens = [intro, ...Array.from({ length: count - 1 }, () => each)];
+  lens[lens.length - 1] += Math.max(0, total - lens.reduce((a, x) => a + x, 0));
+  void body;
+  // ---- Energy along the song: the profile's sections' loudness against their own loudest, at each point in time.
+  const dbAt = (x: number) => median(songs.map((s) => { const all = s.sections.reduce((a, y) => a + y.bars, 0); let at = 0; for (const y of s.sections) { if ((at + y.bars) / all >= x) return y.db; at += y.bars; } return s.sections.at(-1)?.db ?? 0; }));
+  let at = 0;
+  const sections = lens.map((bars, i) => {
+    const db = dbAt((at + bars / 2) / lens.reduce((a, x) => a + x, 0));
+    const energy: Section["energy"] = db >= -2.5 ? "high" : db <= -7 && i > 0 && i < lens.length - 1 ? "break" : "low";
+    const sec = { name: "", bars, energy, at, db: Math.round(db * 10) / 10 };
+    at += bars;
+    return sec;
+  });
+  // Full energy where the songs reach it: the sections before that bar are low ones.
+  const fullAt = med((s) => s.fullEnergyBar);
+  if (Number.isFinite(fullAt)) for (const x of sections) if (x.at + x.bars < fullAt - 1 && x.energy === "high") x.energy = "low";
+  // Contrast: when the songs' loudest section stands 1 dB or more over their quietest, the quietest-placed inner
+  // section here plays as a low one (fewer parts), so the draft has a dip too.
+  if (med((s) => s.contrastDb) >= 1 && sections.length >= 3 && !sections.slice(1, -1).some((x) => x.energy !== "high")) {
+    const inner = sections.slice(1, -1).sort((a, b) => a.db - b.db)[0];
+    if (inner) inner.energy = "low";
+  }
+  // Builds before peaks when the profile's peaks are built up to (half the time or more): the section before a high
+  // one that isn't high itself becomes a build.
+  const built = med((s) => s.tensionBuilt);
+  if (built >= 0.5) for (let i = 1; i < sections.length; i++) if (sections[i].energy === "high" && sections[i - 1].energy === "low" && i - 1 > 0) sections[i - 1].energy = "build";
+  const names: Record<Section["energy"], string> = { low: "Verse", build: "Build", high: "Main", break: "Break" };
+  const seen = new Map<string, number>();
+  sections.forEach((s, i) => {
+    const base = i === 0 ? "Intro" : i === sections.length - 1 && s.energy !== "high" ? "Outro" : names[s.energy];
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    s.name = n > 1 ? `${base} ${n}` : base;
+  });
+  // ---- Chords: a new loop walked through the numerals the songs move between (first order), at their rhythm.
+  const loops = songs.map((s) => s.chords?.loop).filter((l): l is string[] => !!l && l.length > 1);
+  const minor = songs.filter((s) => s.minor).length > songs.length / 2;
+  const perChord = Math.max(0.5, Math.round(med((s) => s.chords?.barsPerChord) * 2) / 2 || 1);
+  const loopLen = Math.max(2, Math.min(8, Math.round(median(loops.map((l) => l.length))) || 4));
+  const moves = new Map<string, Map<string, number>>();
+  for (const l of loops) for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if (a === b) continue; const m = moves.get(a) ?? new Map(); m.set(b, (m.get(b) ?? 0) + 1); moves.set(a, m); }
+  const tonic = minor ? "i" : "I";
+  const pick = (m: Map<string, number>) => { const all = [...m]; const sum = all.reduce((a, x) => a + x[1], 0); let r = rand() * sum; for (const [k, w] of all) if ((r -= w) <= 0) return k; return all[0]?.[0]; };
+  let prog: string[] = [];
+  for (let tries = 0; tries < 12; tries++) {
+    prog = [tonic];
+    while (prog.length < loopLen) { const m = moves.get(prog.at(-1)!); const nx = m?.size ? pick(m) : (minor ? ["bVI", "bIII", "bVII", "iv"] : ["IV", "V", "vi", "ii"])[Math.floor(rand() * 4)]; prog.push(nx ?? tonic); }
+    // Never one profile song's own loop (rotations included).
+    const same = loops.some((l) => l.length === prog.length && l.some((_, r) => l.slice(r).concat(l.slice(0, r)).join(" ") === prog.join(" ")));
+    if (!same && new Set(prog).size > 1) break;
+  }
+  const chordAt = (barPos: number) => prog[Math.floor(barPos / perChord) % prog.length];
+  const chordNotes = (n: string, octave: number) => {
+    const p = numeral(n) ?? { semis: 0, minor };
+    const root = octave + key.root + p.semis - (key.root + p.semis >= 12 ? 12 : 0);
+    return [root, root + (p.minor ? 3 : 4), root + 7];
+  };
+  said.push(`chords: ${prog.join(" ")} (${perChord} bar${perChord === 1 ? "" : "s"} each), a new loop from the numerals the songs move between`);
+  // ---- Drums: each step's chance of a hit across the songs; swing and each drum's feel against the kick.
+  const drumSongs = songs.filter((s) => s.drums);
+  const chance = (k: "kick" | "snare" | "hats") => Array.from({ length: 16 }, (_, i) => median(drumSongs.map((s) => s.drums![k][i])));
+  const ch = drumSongs.length ? { kick: chance("kick"), snare: chance("snare"), hats: chance("hats") } : null;
+  const drumsPlay = !!ch && Math.max(...ch.kick, ...ch.snare) >= 0.3;
+  const swing = med((s) => s.swing), bpm = Math.round(med((s) => s.bpm));
+  const feelBeats = (k: string) => { const v = med((s) => (s.feel[k] !== undefined && s.feel.kick !== undefined ? s.feel[k] - s.feel.kick : null)); return Number.isFinite(v) ? (v / 1000) * (bpm / 60) : 0; };
+  const offset = { kick: 0, snare: feelBeats("snare"), hats: feelBeats("hats") };
+  // Swing as music measures it: where the off-beat 8th falls within the beat (50% straight); off-beat 16ths half as much.
+  const swingAt = (step: number) => (!Number.isFinite(swing) ? 0 : step % 4 === 2 ? swing / 100 - 0.5 : step % 2 === 1 ? (swing / 100 - 0.5) / 2 : 0);
+  // A bar's pattern is drawn once and kept for a stretch as long as the songs' longest without change (8 bars or
+  // more), so the draft repeats as they do; a new draw after that.
+  const still = Math.max(4, Math.round(med((s) => s.longestStill) || 8));
+  let pattern: { rows: NoteIn[]; from: number } | null = null;
+  const drumBar = (b: number, energy: Section["energy"], last: boolean, fill: boolean, songBar: number): NoteIn[] => {
+    if (!ch) return [];
+    if (!pattern || songBar - pattern.from >= still || energy !== (pattern as unknown as { energy?: string }).energy) {
+      pattern = { rows: drawBar(energy), from: songBar };
+      (pattern as unknown as { energy?: string }).energy = energy;
+    }
+    const out: NoteIn[] = pattern.rows.map((n) => ({ ...n, at: n.at + b * 4 }));
+    if (last && fill) for (let st = 12; st < 16; st++) out.push({ pitch: S, at: b * 4 + st / 4, length: 0.2, velocity: 70 + st * 3 });
+    return out;
+  };
+  const drawBar = (energy: Section["energy"]): NoteIn[] => {
+    if (!ch) return [];
+    const out: NoteIn[] = [];
+    const b = 0;
+    const rows: [keyof typeof ch, number][] = energy === "high" ? [["kick", K], ["snare", S], ["hats", CH]] : energy === "build" ? [["kick", K], ["hats", CH]] : [["hats", CH]];
+    for (const [k, pitch] of rows) for (let st = 0; st < 16; st++) {
+      const c = ch[k][st];
+      if (c >= 0.5 || (c >= 0.4 && rand() < c / 2)) out.push({ pitch, at: b * 4 + st / 4 + swingAt(st) + offset[k], length: 0.2, velocity: Math.round((c >= 0.5 ? 104 : 82) + (rand() - 0.5) * 16) });
+    }
+    return out;
+  };
+  const fills = med((s) => s.fillShare) >= 0.3, gaps = med((s) => s.gapShare) >= 0.3, impacts = med((s) => s.impactShare) >= 0.3;
+  said.push(drumsPlay ? `drums: each step's chance across ${drumSongs.length} songs, swing ${Number.isFinite(swing) ? swing : 50}%${fills ? ", fills into changes" : ""}` : "drums: the songs barely have any, so none");
+  // ---- The top line: new phrases with the songs' range, steps and leaps, density, off-beat share, comebacks.
+  const mel = songs.map((s) => s.melody).filter((m): m is NonNullable<LikeSong["melody"]> => !!m);
+  const M = mel.length ? { range: median(mel.map((m) => m.range)), steps: median(mel.map((m) => m.steps)), leaps: median(mel.map((m) => m.leaps)), notes: median(mel.map((m) => m.notesPerBar)), off: median(mel.map((m) => m.offbeat)), back: median(mel.map((m) => m.comesBack)), rising: median(mel.map((m) => m.rising)) } : null;
+  const scale = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+  const center = 72 + key.root - (key.root > 6 ? 12 : 0), halfRange = Math.max(5, (M?.range ?? 12) * 0.7);  // the songs' range is their 10-90%: the walk reaches a bit past it
+  const deg = (d: number) => center + Math.floor(d / 7) * 12 + scale[((d % 7) + 7) % 7];
+  const motifs: { pos: number[]; degs: number[] }[] = [];
+  const newMotif = () => {
+    const n = Math.max(1, Math.round((M?.notes ?? 4) + (rand() - 0.5)));
+    const slots = [...Array(16).keys()].sort(() => rand() - 0.5).filter((s) => (s % 2 === 1 ? rand() < (M?.off ?? 0.3) * 2 : true)).slice(0, n).sort((a, b) => a - b);
+    let d = Math.floor(rand() * 5) - 2;
+    const degs = slots.map(() => {
+      const r = rand(), up = rand() < (M?.rising ?? 0.5) ? 1 : -1;
+      // Steps (a scale degree), leaps (a fourth or fifth), else a third or a repeat: the songs' own shares.
+      d += r < (M?.steps ?? 0.5) * 0.8 ? up : r < (M?.steps ?? 0.5) * 0.8 + (M?.leaps ?? 0.2) ? up * (3 + Math.floor(rand() * 2)) : up * 2;
+      while (Math.abs(deg(d) - center) > halfRange) d -= Math.sign(deg(d) - center) * 2;
+      return d;
+    });
+    return { pos: slots, degs };
+  };
+  // Phrases as long as the chord loop (or 2 bars): each one again (now and then a step higher) as often as the songs'
+  // bars come back, else a new one; so the mix repeats on the loop as theirs does.
+  const phraseBars = Math.max(1, Math.min(4, Math.round(loopLen * perChord)));
+  let phrase: { start: number; bars: { pos: number[]; degs: number[] }[] } | null = null;
+  const phrases: { pos: number[]; degs: number[] }[][] = [];
+  const melodyAt = (songBar: number, b: number): NoteIn[] => {
+    const k = (songBar - (phrase?.start ?? songBar)) ;
+    if (!phrase || k >= phraseBars) {
+      const again = phrases.length && rand() < (M?.back ?? 0.5);
+      const bars = again ? phrases[Math.floor(rand() * phrases.length)] : Array.from({ length: phraseBars }, () => newMotif());
+      if (!again) phrases.push(bars);
+      phrase = { start: songBar, bars };
+    }
+    const mm = phrase.bars[(songBar - phrase.start) % phraseBars];
+    return mm.pos.map((p, i) => ({ pitch: deg(mm.degs[i]), at: b * 4 + p / 4, length: Math.max(0.25, Math.min(1, ((mm.pos[i + 1] ?? 16) - p) / 4)), velocity: 96 }));
+  };
+  const melodyBar = (b: number): NoteIn[] => {
+    let m: { pos: number[]; degs: number[] };
+    if (motifs.length && rand() < (M?.back ?? 0.5)) { const o = motifs[Math.floor(rand() * motifs.length)], shift = rand() < 0.3 ? (rand() < 0.5 ? 1 : -1) : 0; m = { pos: o.pos, degs: o.degs.map((x) => x + shift) }; }
+    else { m = newMotif(); motifs.push(m); }
+    return m.pos.map((p, i) => ({ pitch: deg(m.degs[i]), at: b * 4 + p / 4, length: Math.max(0.25, Math.min(1, ((m.pos[i + 1] ?? 16) - p) / 4)), velocity: 96 }));
+  };
+  if (M) said.push(`top line: about ${Math.round(M.range)} semitones, ${Math.round(M.steps * 100)}% steps, ${Math.round(M.notes * 10) / 10} notes a bar, ${Math.round(M.back * 100)}% of bars a phrase again (new phrases, none of the songs' own)`);
+  // ---- The parts, section by section.
+  const clips: PartClip[] = [];
+  sections.forEach((sec, i) => {
+    const next = sections[i + 1], intoPeak = next?.energy === "high" && sec.energy !== "high";
+    const drums: NoteIn[] = [], bass: NoteIn[] = [], chords: NoteIn[] = [], melody: NoteIn[] = [];
+    for (let b = 0; b < sec.bars; b++) {
+      const song = sec.at + b, last = b === sec.bars - 1;
+      if (drumsPlay && sec.energy !== "break") drums.push(...drumBar(b, sec.energy, last, fills && intoPeak, song));
+      for (let half = 0; half < (perChord < 1 ? 2 : 1); half++) {
+        const name = chordAt(song + half * 0.5), len = perChord < 1 ? 2 : 4;
+        // Pads hold the chord; full sections play it on the beats too.
+        for (const p of chordNotes(name, 48)) chords.push({ pitch: p, at: b * 4 + half * 2, length: len, velocity: sec.energy === "high" ? 84 : 70 });
+        if (sec.energy === "high" || sec.energy === "build") { const r = chordNotes(name, 36)[0]; for (const q of [0, 2]) if (q >= half * 2 && q < half * 2 + len) bass.push({ pitch: r, at: b * 4 + q, length: 1.6, velocity: 100 }); }
+      }
+      if (M && i > 0 && sec.energy !== "low") melody.push(...melodyAt(song, b));
+    }
+    // A gap on the last beat before a peak; an impact on its one.
+    if (gaps && intoPeak) for (const list of [drums, bass, chords, melody]) for (let k = list.length - 1; k >= 0; k--) if (list[k].at >= (sec.bars - 1) * 4 + 3) list.splice(k, 1); else if (list[k].at + list[k].length > (sec.bars - 1) * 4 + 3) list[k].length = Math.max(0.1, (sec.bars - 1) * 4 + 3 - list[k].at);
+    if (impacts && sec.energy === "high" && sections[i - 1]?.energy !== "high" && i > 0) drums.push({ pitch: CRASH, at: 0, length: 2, velocity: 120 }, { pitch: K, at: 0, length: 0.5, velocity: 127 });
+    const add = (part: PartClip["part"], notes: NoteIn[]) => { if (notes.length) clips.push({ part, at: sec.at, bars: sec.bars, name: `${sec.name} ${part.toLowerCase()}`, notes: notes.map((n) => ({ ...n, at: Math.max(0, Math.round(n.at * 1000) / 1000) })) }); };
+    add("Drums", drums); add("Bass", bass); add("Chords", chords); add("Melody", melody);
+  });
+  for (const c of clips) c.notes = fitTime(c.notes, c.bars, time);
+  return { bpm, minor, sections, clips, notes: said };
+}
