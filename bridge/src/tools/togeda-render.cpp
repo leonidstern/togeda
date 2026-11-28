@@ -53,6 +53,10 @@
 #include "daw/player.h"
 #include "daw/snapshot_io.h"
 
+#ifndef M_PI  // MSVC defines it only with _USE_MATH_DEFINES
+#define M_PI 3.14159265358979323846
+#endif
+
 namespace fs = std::filesystem;
 
 namespace {
