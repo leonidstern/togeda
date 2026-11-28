@@ -379,3 +379,62 @@ project's Notes and Credits.txt. Other installed plug-ins mapped on this Mac
 (2026-11-28): 31 of 146 give sounds (Melda's numbered program slots and
 VST3 "ProgramChan" placeholders are dropped); readers for Omnisphere's
 library, Arturia's preset database (SQLite) and FabFilter's .ffp files.
+
+**Patterns** (Leo 2026-11-28, "groove midi plus rules", "yes"):
+`web/scripts/headless/patterns.ts`. Rules: drums by genre on 16-step grids
+in General MIDI (fill: toms into the next bar; build: a snare roll that
+doubles each bar; drop: a crash; break: no kick), basslines and chords from
+a 4-bar progression in the key (minor i VI III VII, major I V vi IV).
+Groove MIDI (Magenta, CC BY 4.0) is fetched to ~/.togeda/patterns only on
+`patterns fetch` (3 MB zip, the system's unzip/tar) and indexed from its
+info.csv (4/4 takes: 1,138); its Roland TD-11 notes are mapped to General
+MIDI. `--feel` takes a take's median per-16th timing and relative velocity
+and lays them on any pattern. Credits go to the project's Notes and
+Credits.txt once per take.
+Expanded Groove MIDI (Leo 2026-11-28, "use expanded as side connector",
+"no audio just midi"): `patterns fetch --expanded` takes its MIDI set
+(107 MB); of each take's 43 kit files only the distinct ones are kept
+(4,473 of 45,537, about 55 MB), tagged with the kits that use them (808
+Simple, 909 Simple, Acoustic Kit…), credited as E-GMD (CC BY 4.0).
+Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"):
+`markRepeats` fingerprints every bar of every take (kick, snare, hats on the
+16th grid, ghost notes under velocity 40 left out), finds each take's main
+1- or 2-bar loop (non-overlapping repeats) and groups takes sharing one
+(only loops with a kick or snare count). Nothing is deleted: the index gets
+`loop` and `group`; `patterns` shows one take per group (`--all` every
+one); `pattern … --loop` places the main loop, repeated. Runs after every
+fetch, or `patterns repeats`.
+Rhythm algorithms (Leo 2026-11-28, "which algos like euclidean", "do recs
+and all other"): `pattern … algo` with a spec per drum (patterns.ts
+algoRows: Euclidean with the first hit on step 0, additive groups of 2/3/4,
+every n, deep rhythms, complements, elementary cellular automata, a seeded
+shift-register "Turing machine", per-style probability grids and beat-cell
+Markov chains learned from the fetched loops). Measured on the 493 distinct
+loops (exact matches, every bar): Euclidean kick 197 / snare 270 / hats
+322 (whole loop 61), additive 70 / 28 / 161, every n 86 / 191 / 125,
+complements 4 / 6 / 5, deep 88 / 26 / 66, cellular automata 237 / 291 /
+376 (whole 103, mostly the simple rows the others make too); every drum of
+a loop made by some rule: 145 (112 without cellular automata), so 348 loops
+are the drummers' own; necklaces 474; style probability grids 35; beat-cell
+Markov moves seen in other loops 436.
+`algo --style <style>` (Leo 2026-11-28, "yes"): styleRules counts, per
+drum, which rule specs make the style's loop bars (Euclidean, every n,
+additive) and how many bars no rule makes; styleSpecs draws a spec by
+those shares (common ones only), else that style's Markov chain as often as
+its bars aren't rule-made (funk and hip-hop kicks: nearly always). Togeda's
+own electronic styles are their rule rows. The choice goes into Credits.
+
+**The generative side as one package** (Leo 2026-11-28, "add algos and
+midi patterns too, we need to add it all as generative side thing so easy
+to fill or clean"): `web/generative/` (README there): a registry of sources
+(rules, algos, groove-midi, e-gmd), each with its licence and credit;
+`togeda patterns sources | fill <source> | clean <source> | repeats`
+(`fetch` still works). Out of the page's build (Node parts: files and
+downloads); its own paths are in optimize.yml's filters.
+The lean source (Leo 2026-11-28, "keep lean source as we done here"):
+`patterns fill lean` distills whatever drummers' sets are here into
+lean.json: the distinct loops no rule makes on every drum (Euclidean, every
+n, additive, deep, complement; 381 of 493) and the distinct fills (1,262),
+each with its notes inside (timing and velocity of the first take playing
+it) and its own credit, 1.2 MB. It works with groove-midi and e-gmd
+cleaned.

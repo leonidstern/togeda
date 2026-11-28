@@ -123,6 +123,23 @@ try {
   const stems = json("bounce", P, "--stems").result.files;
   ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
 
+  // Patterns (Leo 2026-11-28, "groove midi plus rules"): a rule pattern in the project's key, a fill, a bassline.
+  {
+    const Y = join(tmp, "Patterns");
+    togeda("new", Y);
+    togeda("scale", Y, "F minor");
+    ok(/techno on Drums at 1\.1\.1, 4 bars, 104 notes/.test(togeda("pattern", Y, "techno", "--bars", "4")), "pattern: 4 bars of techno drums on a new Drums track");
+    const bass = json("pattern", Y, "bass-offbeat", "--bars", "1").result;
+    const notes = json("info", Y).result.tracks.find((t) => t.name === "Bass").clips[0].notes;
+    ok(/4 notes/.test(bass) && notes === 4, "pattern bass-offbeat: four offbeat roots in F minor");
+    ok(/arp-up/.test(togeda("patterns", "arp")) && fails("pattern", Y, "no-such-pattern"), "patterns lists them; an unknown one fails");
+    // Rhythm algorithms: Euclidean 4 on the kick, E(2,16) moved to the backbeat, every 2nd step on the hats: 4 + 2 + 8 notes a bar.
+    ok(/1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--kick", "e4", "--snare", "e2+4", "--hats", "n2", "--bars", "1", "--at", "3")), "pattern algo: Euclidean, rotated and every-n parts");
+    // The lean source, when this computer has built it (togeda patterns fill lean): a loop with its own notes.
+    if (/lean\s+here/.test(togeda("patterns", "sources"))) { const lf = togeda("patterns", "--source", "lean", "--max", "1").split("\n")[0].split(/\s+/)[0]; ok(/notes/.test(togeda("pattern", Y, lf, "--bars", "2", "--at", "5", "--track", "Lean")), `pattern from the lean source (${lf})`); }
+    ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
+  }
+
   // Sends, section edits, exports (Leo 2026-11-28, "do recs, 9, 10").
   {
     const X = join(tmp, "Edits");
