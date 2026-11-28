@@ -206,6 +206,17 @@ follow, add one line here in the same PR.
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
   Stop row and mixer (Leo 2026-10-29).
+- Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
+  auditioning agents' variant scenes): the clip launcher sits between the
+  track headers and the timeline on the same rows (ui/Launcher.tsx), shown
+  while the project has scenes unless the person hides it (View, localStorage
+  `togeda.launcher`); launching overrides those tracks (their clips grey,
+  Back to Arrangement); a scene's head or a cell dragged onto the timeline
+  becomes arrangement clips one loop long at the drop (`Session.toArrangement`,
+  one undo). MIDI tracks' slots hold MIDI clips (kind "session" + `midi`,
+  notes `n:<id>`, `ml`, as on the timeline; `Session.addMidiClip`), played by
+  the launcher through the engine's note path; DAWproject export still skips
+  them.
 - **Recording is back** (Leo 2026-11-10, "add it back", for outboard gear;
   hidden 2026-10-27 to 2026-11-10): Record, Record Enable, R/F9 and a
   track's Input show by default, `?record=0` hides them
@@ -357,7 +368,7 @@ follow, add one line here in the same PR.
   on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
   setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
   left on an audio track, audio dropped on a MIDI track gets its own track);
-  MIDI tracks have no Input or Session View slots (Record Enable came
+  MIDI tracks have no Input (their Session View slots hold MIDI clips since 2026-11-28; Record Enable came
   back for MIDI recording, pick 1); + Audio,
   + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
   REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.

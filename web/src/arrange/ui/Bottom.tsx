@@ -83,7 +83,8 @@ function Detail() {
   const { st, act, model, trackColor, commands, bridge, session, canEdit, ui } = app;
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
-  const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
+  // In the arrangement, a cell picked in the clip launcher (ui/Launcher.tsx) while no timeline clip is selected.
+  const sclip = (st.view === "session" || !st.selection.length) && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
   // Several MIDI clips selected (on up to 8 tracks, Live's Multi-Clip Editing, pick 14): one piano roll shows them all
   // and edits the focused one.
@@ -170,8 +171,8 @@ function Detail() {
       {view === "track"
         ? st.selectedTrack === "master" ? <MasterView />
         : track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
-        : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
-          : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
+        : sclip ? <SessionClipProps key={sclip.id} c={sclip} />
+        : st.view === "session" ? <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
         : pts ? <PointProps sel={pts} />
         // MIDI and audio stay apart (Leo 2026-11-28): a MIDI clip left on an audio track from before gets no piano roll there.
         : clip?.notes && !model.track(clip.span.t)?.midi ? <div className={emptyCls}>This MIDI clip is on an audio track. Drag it onto a MIDI track to edit its notes.</div>
@@ -537,10 +538,15 @@ function SessionClipProps({ c }: { c: SessionClip }) {
             <input id="sclip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-sm px-2 rounded-2")}
               onChange={(e) => setName(e.target.value)} onBlur={commitName}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
-            <span className={label}>Audio</span>
-            <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
-            <span className={label}>Source</span>
-            <span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            {c.notes ? <>
+              <span className={label}>Notes</span>
+              <span>{c.notes.length} in {fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars</span>
+            </> : <>
+              <span className={label}>Audio</span>
+              <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
+              <span className={label}>Source</span>
+              <span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            </>}
             <span className={label}>By</span><span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.by || "?"}</span>
           </div>
         </div>

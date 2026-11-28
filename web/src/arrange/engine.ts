@@ -689,7 +689,15 @@ export class Engine {
     };
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
-      if (c.notes) { midiNotes(ti, local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : withTake(c, local.tryTake), s, e); return; } // a MIDI clip: its notes, as the test tone
+      if (c.notes) { // a MIDI clip: its notes (an instrument's, else the test tone)
+        const played = local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : withTake(c, local.tryTake);
+        const cut = cuts?.get(c.span.t);
+        if (!cut) { midiNotes(ti, played, s, e); return; }
+        // Bars a launched Session clip takes over are left out, as on audio.
+        const f0 = model.ticksToFrames(s), f1 = model.ticksToFrames(e);
+        for (const [a, b] of uncut(f0, f1 - f0, cut)) midiNotes(ti, played, a === f0 ? s : model.framesToTicks(a), b === f1 ? e : model.framesToTicks(b));
+        return;
+      }
       // A Time clip's start to the frame (model.ts Clip.tf).
       const start = s === c.span.s ? model.clipFrame(c) : model.ticksToFrames(s);
       const bpm = isWarped(c) ? model.warpTempo(c, media.get(c.blob!)?.frames ?? c.span.o + c.span.n) : 0;
@@ -789,6 +797,13 @@ export class Engine {
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
       if (ti === undefined || off.has(p.track)) continue;
+      if (p.notes) {
+        // A launched MIDI clip: this pass's notes, as if a MIDI clip sat on the timeline from the piece's start.
+        const s = model.framesToTicks(p.start), e = model.framesToTicks(p.start + p.length);
+        const at = { id: p.id, notes: p.notes, ...(p.ml ? { ml: p.ml } : {}), span: { t: p.track, s, o: p.offset, n: (e - s) * fpt } } as unknown as Clip;
+        if (e > s) midiNotes(ti, at, s, e);
+        continue;
+      }
       const w = isWarped(p) ? this.warps.play(media, p, model.bpmAt(model.framesToTicks(p.start))) : null;
       const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
       const d = declick(key, ro, p.length);

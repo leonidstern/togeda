@@ -13,7 +13,7 @@ import { useSignal } from "../../ui/store";
 import { cx, Push, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { autoValueAt, holdsClips, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
-import { LAUNCH_Q, type SessionClip } from "../session";
+import { LAUNCH_Q, SESSION_DRAG, type SessionClip } from "../session";
 import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
@@ -38,7 +38,7 @@ const HEAD_H = 35;         // the column heads' row
 const COMPACT_BELOW = 214; // mixer heights below this show the compact boxes
 const ACTIVE = "var(--color-orange)";  // a playing track's number, as in Live
 /** Dragging a Session clip between slots. */
-const CLIP_DRAG = "application/x-togeda-session-clip";
+const CLIP_DRAG = SESSION_DRAG.clip;
 
 export type Col = { id: string; kind: "audio" | "return"; name: string; color: string; label: string; t: Track };
 
@@ -251,8 +251,8 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
  */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
   const { st, session, canEdit, others, media } = useApp();
-  // A group sums its tracks and holds no clips of its own, like a return; a MIDI track's notes are in Arrangement View only.
-  if (!holdsClips(c.t) || c.t.midi) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  // A group sums its tracks and holds no clips of its own, like a return. A MIDI track's slots hold MIDI clips.
+  if (!holdsClips(c.t)) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
@@ -339,11 +339,11 @@ function ClipFace({ clip, color, track, scene, renaming, wave }: { clip: Session
         </Button>
         {renaming ? <ClipRename clip={clip} /> : <span>{clip.name}</span>}
       </div>
-      <Wave clip={clip} color={color} wave={wave} />
+      {clip.notes ? <NotesPicture clip={clip} color={color} w={COL - 8} h={SLOT_H - 22} /> : <Wave clip={clip} color={color} wave={wave} />}
     </>
   );
 }
-function ClipRename({ clip }: { clip: SessionClip }) {
+export function ClipRename({ clip }: { clip: SessionClip }) {
   const { session } = useApp();
   const [v, setV] = useState(clip.name);
   const done = useRef(false);
@@ -357,11 +357,27 @@ function ClipRename({ clip }: { clip: SessionClip }) {
 }
 
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
-type WaveData = { peaks: ArrayLike<number>; perPeak: number };
-function Wave({ clip, color, wave }: { clip: SessionClip; color: string; wave: WaveData | undefined }) {
+export type WaveData = { peaks: ArrayLike<number>; perPeak: number };
+export function Wave({ clip, color, wave, w = COL - 8, h = SLOT_H - 22 }: { clip: SessionClip; color: string; wave: WaveData | undefined; w?: number; h?: number }) {
   // A dark wave on the clip color, light on the darkest colors, as in the arrangement (look D).
-  const url = wave ? waveImage(wave, clip, inkOn(color) === C.white ? C.white : C.ink) : "";
-  return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: COL - 8, height: SLOT_H - 22, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
+  const url = wave && h > 2 ? waveImage(wave, clip, inkOn(color) === C.white ? C.white : C.ink, w, h) : "";
+  return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: w, height: h, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
+}
+
+/** A MIDI clip's notes over its loop, as small bars (lowest to highest note fills the height). */
+export function NotesPicture({ clip, color, w, h, className = "mx-1 mt-[3px]" }: { clip: SessionClip; color: string; w: number; h: number; className?: string }) {
+  const { model } = useApp();
+  const notes = clip.notes ?? [], o = clip.o / model.midiFramesPerTick(), L = Math.max(1, clip.len);
+  const ns = notes.filter((n) => n.t >= o && n.t < o + L && !n.off);
+  const lo = Math.min(...ns.map((n) => n.p), 127), hi = Math.max(...ns.map((n) => n.p), 0), span = Math.max(1, hi - lo + 1);
+  const rh = Math.max(1, Math.min(3, h / span));
+  const ink = inkOn(color) === C.white ? C.white : C.ink;
+  return (
+    <svg className={className} width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" data-notes={ns.length}>
+      {ns.slice(0, 600).map((n) => <rect key={n.id} x={((n.t - o) / L) * w} width={Math.max(1, (Math.min(n.d, o + L - n.t) / L) * w - 0.5)}
+        y={h - ((n.p - lo + 1) / span) * (h - rh) - rh} height={rh} fill={ink} opacity={0.85} />)}
+    </svg>
+  );
 }
 
 // Waveforms are pictures, not a canvas per slot: each canvas is a GPU layer
@@ -369,9 +385,9 @@ function Wave({ clip, color, wave }: { clip: SessionClip; color: string; wave: W
 // rerun P1). Drawn once per look on one scratch canvas, kept by key.
 const waves = new Map<string, string>();
 let scratch: HTMLCanvasElement | null = null;
-function waveImage(wave: WaveData, clip: SessionClip, color: string): string {
-  const dpr = devicePixelRatio || 1, w = Math.round((COL - 8) * dpr), h = Math.round((SLOT_H - 22) * dpr);
-  const key = `${clip.blob}|${clip.o}|${clip.n}|${clip.gainDb}|${color}|${wave.peaks.length}|${dpr}`;
+function waveImage(wave: WaveData, clip: SessionClip, color: string, cw: number, ch: number): string {
+  const dpr = devicePixelRatio || 1, w = Math.round(cw * dpr), h = Math.round(ch * dpr);
+  const key = `${clip.blob}|${clip.o}|${clip.n}|${clip.gainDb}|${color}|${wave.peaks.length}|${dpr}|${w}x${h}`;
   const got = waves.get(key);
   if (got) return got;
   scratch ??= document.createElement("canvas");
@@ -419,7 +435,7 @@ function SceneCell({ id, name, named }: { id: string; name: string; named: boole
     </MainCell>
   );
 }
-function SceneRename({ name }: { name: string }) {
+export function SceneRename({ name }: { name: string }) {
   const { session } = useApp();
   const [v, setV] = useState(name);
   const done = useRef(false);
@@ -455,7 +471,7 @@ const FILL_SLOTS = [ // an empty slot (lane fill, head-colored edge) every SLOT_
 function FillCell({ c }: { c: Col }) {
   const { session, canEdit } = useApp();
   const [over, setOver] = useState(false);
-  if (!holdsClips(c.t) || c.t.midi) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
+  if (!holdsClips(c.t)) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
     <div data-fill={c.id} aria-hidden="true" className="flex-none"
