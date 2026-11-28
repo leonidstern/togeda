@@ -46,6 +46,12 @@ if (!(await fresh())) {
   const text = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fileURLToPath(import.meta.url))} "$@"\n`;
   try { if (!existsSync(shim) || fs.readFileSync(shim, "utf8") !== text) { mkdirSync(bin, { recursive: true }); fs.writeFileSync(shim, text, { mode: 0o755 }); } } catch { /* read-only home: Ask Agent says so */ }
 }
+// A running `togeda serve` on this same bundle takes the command: no start, projects already open (client.mjs).
+{
+  const { viaServe } = await import("./client.mjs");
+  const r = await viaServe(process.argv.slice(2), out);
+  if (r) { (r.code ? process.stderr : process.stdout).write(r.out); process.exit(r.code); }
+}
 // loro-crdt resolves from web/node_modules: the bundle sits under web/.
 const { main } = await import(pathToFileURL(out).href);
 try {

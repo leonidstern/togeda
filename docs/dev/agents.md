@@ -558,3 +558,24 @@ the window asks "Do it: <its words>"). The agent's task (Bridge.cpp) tells
 it to read the whole thread first, answer in one to three short lines, use
 --progress past a minute, ask with choices, and leave at most 8 suggestions.
 Args keep every flag in order (`order`) for the repeated --choice/--hint.
+
+**Faster loops** (Leo 2026-11-28, "do recs" on headless speed 1-4):
+1. A running `togeda serve` takes the launcher's commands (`client.mjs`: a
+   plain socket, not node:http, to start fast): its folder, agent name and
+   stdin go along, and only a serve of this same bundle (path and time in
+   `~/.togeda/serve-<bundle hash>.json`) is used; `TOGEDA_NO_SERVE=1` runs
+   here. `info` on a 64-bar project: 73 → 26 ms.
+2. Under `serve` the plug-in host stays up between bounces (`warmHost`,
+   ended with the server; a host that died is started again next time).
+   A bounce after an edit: about 1.0 → 0.75 s on 5 chains of Apple AUs.
+3. Print cache: a chain's print is kept in Bounced Files/.render/print-cache
+   by its input samples and everything about the chain (plug-ins, settings,
+   state, automation, bypass, start, tempo), newest 2 GB; only chains whose
+   input or plug-ins changed print again, and the host isn't started when
+   none do. A bounce with nothing changed: 0.99 → 0.45 s; output identical
+   to a fresh print (`TOGEDA_FRESH_PRINTS=1`). MIDI tracks on the test tone
+   print again after any MIDI edit (note chance is seeded by the song).
+4. togeda-render's file reads (music, features, analyze-wav, beats, probe)
+   are kept in ~/.togeda/cache/analysis by the file's path, size, time and
+   togeda-render's own (newest 2,000; temp files and bounces aren't kept):
+   `music` on a 3-minute song again 0.5 → 0.06 s, the same answer.

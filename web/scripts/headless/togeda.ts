@@ -11,6 +11,7 @@ import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtemp
 import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxSlot, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
@@ -185,9 +186,35 @@ function renderBin(): string {
   if (!existsSync(bin)) throw new Error(`no togeda-render at ${bin}: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)`);
   return bin;
 }
-/** A togeda-render command's JSON answer (one JSON value on stdout). */
+/**
+ * A togeda-render command's JSON answer (one JSON value on stdout). Reading a file (music, features, analyze-wav,
+ * beats, probe) is kept by the file's path, size and time and togeda-render's own (headless speed rec 4), in
+ * ~/.togeda/cache/analysis: a reference read twice costs nothing. Files in temp folders and bounces aren't kept.
+ */
+const READS = new Set(["music", "features", "analyze-wav", "beats", "probe"]);
 function renderJson<T = any>(args: string[], maxBuffer?: number): T {
-  return JSON.parse(execFileSync(renderBin(), args, { encoding: "utf8", ...(maxBuffer ? { maxBuffer } : {}) }));
+  const bin = renderBin(), file = args[1];
+  const keep = READS.has(args[0]) && file && !resolve(file).startsWith(resolve(tmpdir())) && !/\/(Bounced Files|\.render)\//.test(resolve(file)) ? (() => {
+    try {
+      const st = statSync(file), bs = statSync(bin);
+      return join(KEEP, "cache", "analysis", `${createHash("sha1").update(JSON.stringify([args, resolve(file), st.size, st.mtimeMs, bs.size, bs.mtimeMs])).digest("hex")}.json`);
+    } catch { return null; }
+  })() : null;
+  if (keep) { try { return JSON.parse(readFileSync(keep, "utf8")); } catch { /* not kept yet */ } }
+  const out = execFileSync(bin, args, { encoding: "utf8", ...(maxBuffer ? { maxBuffer } : {}) });
+  const j = JSON.parse(out);
+  if (keep) {
+    try {
+      mkdirSync(dirname(keep), { recursive: true });
+      writeFileSync(keep, out);
+      // Now and then, only the newest 2,000 answers stay.
+      if (Math.random() < 0.02) {
+        const d = dirname(keep), all = readdirSync(d).map((f) => ({ f, t: statSync(join(d, f)).mtimeMs })).sort((x, y) => y.t - x.t);
+        for (const x of all.slice(2000)) rmSync(join(d, x.f), { force: true });
+      }
+    } catch { /* a full disk: just not kept */ }
+  }
+  return j;
 }
 /** A file's samples through togeda-render decode (planar float32 in `out`), a view per channel. */
 function decodeF32(file: string, out: string): { frames: number; channels: Float32Array[] } {
@@ -764,14 +791,34 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
   if (main && mainT && plays(mainT)) jobs.push([-1, mainT]);
 
-  const { ws, close } = await openHost(dbg);
+  // The plug-in host only when a chain isn't in the print cache; under `serve` it stays up between bounces
+  // (headless speed rec 2), its plug-in list and pairing kept.
+  let opened: Awaited<ReturnType<typeof openHost>> | null = null;
+  const hostWs = async () => {
+    if (!opened) { dbg(serving ? (warmHost ? "warm host" : "starting the warm host") : "starting the host"); opened = serving ? (warmHost ??= await openHost(dbg)) : await openHost(dbg); }
+    return opened.ws;
+  };
+  // The print cache (rec 3): a chain's print kept by its input's samples and everything about the chain (plug-ins,
+  // their settings and state, automation, bypass, the time it starts and its tempo), so after an edit only the
+  // chains whose input or plug-ins changed print again. TOGEDA_FRESH_PRINTS=1 prints every chain.
+  const cache = join(o.dir, "Bounced Files", ".render", "print-cache");
+  const fresh = !!process.env.TOGEDA_FRESH_PRINTS;
+  // A chain's MIDI events (an instrument's notes, ev<i>.bin) are part of what it plays: in the key too.
+  const keyOf = (j: { slots: unknown; frames: number; at: number; bpm: number; sigNum: number; sigDen: number; input: string; events?: string }) => {
+    const h = createHash("sha256").update(JSON.stringify([j.slots, j.frames, j.at, j.bpm, j.sigNum, j.sigDen])).update(readFileSync(j.input));
+    if (j.events && existsSync(j.events)) h.update("events").update(readFileSync(j.events));
+    return h.digest("hex");
+  };
+  let hits = 0;
+  const run = randomUUID().slice(0, 8);
   try {
     const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
     const jobOf = (n: number, index: number, t: Track) => {
       const auto = fxAutomation(m, t.id);
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
-      return { id: `render:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+      // Each bounce's own ids: on a warm host's connection a reply for an earlier bounce's chain never matches.
+      return { id: `render:${run}:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
         input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
         ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
     };
@@ -788,7 +835,16 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       // Side by side on this connection, within the budget: a chain waits while the ones printing hold too
       // many plug-ins (the host takes 256 a connection). Workers with a connection each were tried (option 6):
       // slower here, 7.2 → 9.7 s on 32 chains, so not used.
-      const list = group.map(([index, t]) => jobOf(n++, index, t)), queue = [...list];
+      const list = group.map(([index, t]) => jobOf(n++, index, t));
+      const keys = new Map(list.map((j) => [j, fresh ? null : keyOf(j)] as const));
+      const queue = list.filter((j) => {
+        const k = keys.get(j), hit = k && join(cache, `${k}.f32`);
+        if (!hit || !existsSync(hit)) return true;
+        copyFileSync(hit, j.output);
+        hits++;
+        return false;
+      });
+      const ws = queue.length ? await hostWs() : null;
       const MAX_CHAINS = 8, MAX_PLUGINS = 192;
       await new Promise<void>((done, fail) => {
         let running = 0, busy = 0, failed = false;
@@ -798,7 +854,11 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
           while (queue.length && running < MAX_CHAINS && (running === 0 || busy + queue[0].slots.length <= MAX_PLUGINS)) {
             const j = queue.shift()!, size = Math.max(1, j.slots.length);
             running++; busy += size;
-            printChain(ws, j).then(() => { running--; busy -= size; pump(); }, (e) => { failed = true; fail(e); });
+            printChain(ws, j).then(() => {
+              const k = keys.get(j);
+              if (k) { try { mkdirSync(cache, { recursive: true }); copyFileSync(j.output, join(cache, `${k}.f32`)); } catch { /* not kept */ } }
+              running--; busy -= size; pump();
+            }, (e) => { failed = true; fail(e); });
           }
         };
         pump();
@@ -806,8 +866,20 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       dbg(`printed level ${lv}: ${list.length} chains`);
     }
     rmSync(join(dir, "input.f32"), { force: true });
+    if (hits) dbg(`${hits} chains from the print cache`);
+    // The cache keeps its newest prints up to 2 GB.
+    try {
+      const all = readdirSync(cache).map((f) => { const st = statSync(join(cache, f)); return { f, t: st.mtimeMs, b: st.size }; }).sort((x, y) => y.t - x.t);
+      let sum = 0;
+      for (const x of all) { sum += x.b; if (sum > 2 * 1024 ** 3) rmSync(join(cache, x.f), { force: true }); }
+    } catch { /* none yet */ }
+  } catch (e) {
+    // A warm host that went away (a crash, a quit): the next bounce starts a new one.
+    dbg(`print failed: ${(e as Error)?.message}`);
+    if (serving && opened) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); }
+    throw e;
   } finally {
-    await close();
+    if (opened && !serving) await opened.close();
   }
   return { dir, at, host: Date.now() - t0 };
 }
@@ -1752,7 +1824,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => {
       const file = resolve(String(a.pos[0] ?? "").replace(/^~(?=\/|$)/, homedir()));
       if (!existsSync(file)) throw new Error("usage: togeda match-groove <project> <reference audio> [--at <bar>]");
-      const r = JSON.parse(execFileSync(renderBin(), ["music", file], { encoding: "utf8", maxBuffer: 64 << 20 }).trim());
+      const r = renderJson(["music", file], 64 << 20);
       const m = matchReference(o.model, r, a.flags.at ? num(a.flags.at, "at") : 1);
       if (a.flags.json) return m;
       const pc = (v: number | null) => (v === null ? "—" : `${v}%`);
@@ -2267,6 +2339,8 @@ function nameCommits(o: Open, agent: string, what: string): () => void {
 // its file changed on disk since (the window wrote it, another togeda).
 
 let serving = false;
+/** Under `serve`: the plug-in host kept up between bounces (headless speed rec 2). */
+let warmHost: Awaited<ReturnType<typeof openHost>> | null = null;
 const kept = new Map<string, { o: Open; mtime: number; size: number }>();
 const stamp = (file: string) => { try { const st = statSync(file); return { mtime: st.mtimeMs, size: st.size }; } catch { return { mtime: 0, size: -1 }; } };
 
@@ -2848,6 +2922,10 @@ async function watch(path: string, o: { json: boolean; once: boolean; timeout: n
 /** togeda serve: projects kept open; each request a command line as a JSON array, the answer its output (400: the error). */
 async function serve(port: number) {
   serving = true;
+  // The warm plug-in host ends with the server, never left behind.
+  const stop = () => { const h = warmHost; warmHost = null; void h?.close().finally(() => process.exit(0)); if (!h) process.exit(0); };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
   const { createServer } = await import("node:http");
   let queue: Promise<unknown> = Promise.resolve(); // one command at a time, as from a shell
   const server = createServer((req, res) => {
@@ -2858,8 +2936,19 @@ async function serve(port: number) {
         try {
           const j = JSON.parse(body || "[]");
           const args: string[] = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
-          const out = await run(args, () => String(Array.isArray(j) ? "" : j.stdin ?? ""));
-          res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(out + "\n");
+          // From the launcher (client.mjs): its folder, so relative paths mean what they did there, and its agent's name.
+          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON };
+          if (!Array.isArray(j) && typeof j.cwd === "string") process.chdir(j.cwd);
+          const env = (!Array.isArray(j) && j.env) || {};
+          const put = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+          put("TOGEDA_AGENT", typeof env.TOGEDA_AGENT === "string" ? env.TOGEDA_AGENT : undefined);
+          put("TOGEDA_AGENT_ICON", typeof env.TOGEDA_AGENT_ICON === "string" ? env.TOGEDA_AGENT_ICON : undefined);
+          try {
+            const out = await run(args, () => String(Array.isArray(j) ? "" : j.stdin ?? ""));
+            res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(out + "\n");
+          } finally {
+            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon);
+          }
         } catch (e) {
           res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end(`${e instanceof Error ? e.message : e}\n`);
         }
@@ -2869,7 +2958,12 @@ async function serve(port: number) {
   await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
   const at = (server.address() as { port: number }).port;
   mkdirSync(KEEP, { recursive: true });
-  writeFileSync(join(KEEP, "serve.json"), JSON.stringify({ port: at, pid: process.pid }));
+  // The bundle it runs (path and time): launchers on the same bundle hand their commands over (client.mjs).
+  const bundle = fileURLToPath(import.meta.url);
+  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs });
+  writeFileSync(join(KEEP, "serve.json"), me);
+  // One per bundle as well, so a serve from another checkout or the npm package doesn't take this one's launchers.
+  writeFileSync(join(KEEP, `serve-${createHash("sha1").update(bundle).digest("hex").slice(0, 12)}.json`), me);
   process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -d '["info","<project>"]')\n`);
   await new Promise(() => {});
 }
