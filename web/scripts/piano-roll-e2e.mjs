@@ -27,7 +27,7 @@ await sleep(1000);
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+await page.goto(`${APP}arrange.html?project=${randomUUID()}&steps=1&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
 await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 const PPQ = await page.evaluate(() => __arrange.model.ticksPerBar() / 4);

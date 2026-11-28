@@ -4,6 +4,7 @@
 // when none are selected. Each tool is one Undo step. Agents run the same
 // tools (midiOps.ts transformNotes, `togeda transform`).
 
+import { DRUM_STEPS } from "../features";
 import { useState } from "react";
 import { ToggleButton } from "react-aria-components";
 import { cx, Push, Seg, segItemSm, segOn, Select } from "../../ui/kit";
@@ -80,7 +81,7 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
             onChange={(v) => undo.step("Scale", () => model.setScale({ root: scale.root, mode: v }))} />}
         </span>
         {/* Pick 4: a drum track's clip as steps or in the roll. */}
-        {drums && <>
+        {drums && DRUM_STEPS && <>
         <span className={rowLabel}>View</span>
         <Seg role="radiogroup" aria-label="Drum clip view" className="w-fit">
           {(["steps", "roll"] as const).map((v) => (

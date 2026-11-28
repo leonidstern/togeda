@@ -891,17 +891,6 @@ On a Drums track the piano roll names its rows (kick, snare, hat, open hat,
 crash…), and agents write drums by those names. Agents read roles too, and the
 harmony check leaves drums out.
 
-**Program beats step by step.** A Drums track's clip opens in the step
-sequencer: a row per drum, a column per step, as on a drum machine. Click a
-step to add a hit, click it again to take it out, and drag along a row to
-paint a run of hits. **Cmd**-drag a hit up or down for its velocity; brighter
-is louder. Pick **1/8**, **1/16** or **1/32** steps over the grid. The steps
-cover the clip's loop, or the whole clip, four bars at a time. To see the
-same notes in the piano roll, open **Notes** in the clip's panel and pick
-**View › Piano Roll**.
-
-![The step sequencer on a Drums track](images/step-sequencer.png)
-
 **Agents propose, you decide.** Turn on **Agents propose changes** in Project
 Settings, and an agent's note edits don't change the project: each arrives
 as a comment on the bars it would change, with its version as take **A**.

@@ -4,6 +4,7 @@
 // plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Cmd+=), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
+import { DRUM_STEPS } from "../features";
 import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
@@ -178,7 +179,7 @@ function Detail() {
         : clip?.notes && !model.track(clip.span.t)?.midi ? <div className={emptyCls}>This MIDI clip is on an audio track. Drag it onto a MIDI track to edit its notes.</div>
         : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} />
             {/* A drum track's clip opens in the step sequencer (pick 4); Notes › View switches to the roll. */}
-            {model.track(clip.span.t)?.role === "drums" && st.drumView === "steps" ? <StepSeq clip={clip} color={color} />
+            {model.track(clip.span.t)?.role === "drums" && DRUM_STEPS && st.drumView === "steps" ? <StepSeq clip={clip} color={color} />
             : <PianoRoll clip={clip} color={color} others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} />}</div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : followed ? `${model.track(followed)?.name ?? "This track"} has no clips yet.` : "Select a clip or a track to see its details."}</div>}
