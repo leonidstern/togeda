@@ -39,6 +39,40 @@ function tones(o, bpm, bars, root) {
 // lead's register, a shaker on every 16th, a tom fill every 4th bar, a reverb (a few feedback delays) and
 // a loud master (driven into a soft clip), as a finished track has.
 const BUSY = !!process.env.BUSY;
+// BUSY=edm (Leo 2026-11-28, "make them busy electronic ones"): an electronic track over it instead: a
+// supersaw pad ducked by the kick on every beat (sidechain), a rolling 16th bass (off-beat octaves), a
+// clap on 2 and 4, open hats on the off-beats, a noise riser into every 4th bar, and a hard limiter.
+const EDM = process.env.BUSY === "edm";
+function edmLayers(o, bpm, bars, root, salt = 0) {
+  const beat = (60 / bpm) * R, bar = 4 * beat, prog = [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]];
+  let x = 77 + salt; const nz = () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
+  const detune = [-0.011, -0.006, 0, 0.005, 0.012];
+  for (let b = 0; b < bars; b++) {
+    const ch = prog[b % 4], s0 = Math.round(b * bar);
+    for (let i = 0; i < bar; i++) {
+      const t = i / R, inBeat = (i % beat) / beat;
+      const duck = Math.min(1, 0.15 + inBeat * 2.2);  // sidechain: down at each beat, back by ~40% of it
+      let v = 0;
+      for (const k of ch) for (const d of detune) { const f = root * 2 * 2 ** (k / 12) * (1 + d); v += ((t * f + d * 13) % 1) * 2 - 1; }
+      o[s0 + i] += v * 0.006 * duck;
+      // rolling bass: 16ths, root and its octave off the beat
+      const s16 = Math.floor(i / (beat / 4)), tt = (i % (beat / 4)) / R, f = root / 2 * 2 ** (ch[0] / 12) * (s16 % 2 ? 2 : 1);
+      o[s0 + i] += (((tt * f) % 1) * 2 - 1) * 0.12 * Math.exp(-tt * 14) * duck;
+    }
+    for (let q = 0; q < 4; q++) {
+      const at = Math.round(s0 + q * beat);
+      if (q % 2) for (let k = 0; k < 3; k++) for (let i = 0; i < R * 0.12; i++) o[at + k * 300 + i] += nz() * 0.18 * Math.exp(-(i / R) * 35);  // clap
+      const oh = Math.round(at + beat / 2); let prev = 0, hp = 0;
+      for (let i = 0; i < R * 0.18; i++) { const n = nz(); hp = 0.55 * (hp + n - prev); prev = n; o[oh + i] += hp * 0.12 * Math.exp(-(i / R) * 14); }  // open hat
+    }
+    if (b % 4 === 3) for (let i = 0; i < bar; i++) o[s0 + i] += nz() * 0.05 * (i / bar) ** 2;  // riser
+  }
+}
+function edmMaster(o) {
+  let pk = 0; for (let i = 0; i < o.length; i++) pk = Math.max(pk, Math.abs(o[i]));
+  for (let i = 0; i < o.length; i++) o[i] = Math.max(-1, Math.min(1, (o[i] / pk) * 4)) * 0.95;  // brickwall: hard clip at +12 dB of drive
+}
+
 function busyLayers(o, bpm, bars, root, salt = 0) {
   const beat = (60 / bpm) * R, bar = 4 * beat, prog = [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]];
   let x = 99 + salt; const nz = () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
@@ -87,7 +121,8 @@ for (const p of pats) for (const sn of [0, 1, 2, 3]) {
     if (p.s[s] === "S") snare(o, at, sn);
     if (p.h[s] === "H") hat(o, at, s === 14 && b % 2 === 1);
   }
-  if (BUSY) { busyLayers(o, bpm, bars, 110 * 2 ** ((ci % 5) / 12), ci); busyMaster(o); }
+  if (EDM) { edmLayers(o, bpm, bars, 110 * 2 ** ((ci % 5) / 12), ci); edmMaster(o); }
+  else if (BUSY) { busyLayers(o, bpm, bars, 110 * 2 ** ((ci % 5) / 12), ci); busyMaster(o); }
   const f = join(DIR, `c${ci}.wav`), b = Buffer.alloc(44 + len * 4);
   b.write("RIFF", 0); b.writeUInt32LE(36 + len * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(R, 24); b.writeUInt32LE(R * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(len * 4, 40);
   let pk = 0; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(o[i]));

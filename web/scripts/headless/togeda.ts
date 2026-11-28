@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { Model, PPQ, type Track } from "../../src/arrange/model";
+import { Model, PPQ, returnLetter, SEND_OFF_DB, type FxSlot, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxOff } from "../../src/arrange/model";
@@ -827,6 +827,86 @@ function slot(o: Open, t: Track, ref: string) {
 }
 
 /**
+ * A plug-in's own presets (Leo 2026-11-28, rec 6): listed (`want` null; `words` narrow it) or one loaded
+ * by its name or number, its settings then saved into the project as the app's Load Preset does.
+ */
+async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, words: string): Promise<string> {
+  if (!hostBin()) throw new Error("no plug-in host: cmake --build build-bridge --target daw-bridge-headless");
+  const { ws, close } = await openHost();
+  try {
+    const id = `presets:${t.id}`;
+    ws.send({ t: "chain", track: id, trackName: `${t.name} (presets)`, project: o.project, projectName: o.name, rate: 48000,
+      slots: [{ key: s.key, plugin: s.plugin, bypass: true, by: s.by, params: s.params, state: s.state ?? (s.stateHash ? o.parts.plugins.get(s.stateHash) ?? null : null) }] });
+    for (;;) {
+      const c = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
+      if (c.t === "error") throw new Error(`${s.name}: ${c.message ?? c.code}`);
+      const st = c.slots?.[0]?.status;
+      if (st === "ok") break;
+      if (st && st !== "loading") throw new Error(`${s.name} didn't load here (${st})`);
+    }
+    ws.send({ t: "presets", track: id, key: s.key });
+    const list: { name: string; folder?: string }[] = (await ws.next((x: { t: string; track?: string }) => x.t === "presets" && x.track === id, false, 30_000)).list ?? [];
+    const label = (p: { name: string; folder?: string }) => (p.folder ? `${p.folder}/${p.name}` : p.name);
+    if (want === null) {
+      const w = words.toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = list.map((p, i) => ({ p, i })).filter(({ p }) => w.every((x) => label(p).toLowerCase().includes(x)));
+      o.readOnly = true;
+      return shown.slice(0, 200).map(({ p, i }) => `${i + 1} ${label(p)}`).join("\n") || `${s.name} lists no presets${w.length ? " with those words" : ""}`;
+    }
+    const i = /^\d+$/.test(want) ? Number(want) - 1 : list.findIndex((p) => p.name.toLowerCase() === want.toLowerCase() || label(p).toLowerCase() === want.toLowerCase());
+    const j = i >= 0 ? i : list.findIndex((p) => label(p).toLowerCase().includes(want.toLowerCase()));
+    if (j < 0 || !list[j]) throw new Error(`${s.name} has no preset "${want}" (fx … presets ${t.fx.indexOf(s) + 1} lists them)`);
+    ws.send({ t: "loadPreset", track: id, key: s.key, i: j });
+    const r = await ws.next((x: { t: string; track?: string }) => (x.t === "presetLoaded" && x.track === id) || x.t === "error", false, 30_000);
+    if (r.t === "error") throw new Error(r.message ?? `${s.name} didn't load that preset`);
+    o.model.setFxState(t.id, s.key, s.plugin, r.data, r.params ?? []);
+    for (const pr of (r.params ?? []) as { id: string; v: number }[]) if (typeof pr.v === "number") o.model.setFxParam(t.id, s.key, pr.id, pr.v);
+    ws.send({ t: "unchain", track: id });
+    return `${s.name}: preset ${label(list[j])} loaded`;
+  } finally {
+    await close();
+  }
+}
+
+/** A section's time, as the app has it: the last one ends at the project's end, on a whole bar. */
+function sectionSpan(o: Open, key: string) {
+  const m = o.model, sec = m.sections().find((x) => x.key === key), mk = m.markers().find((x) => x.id === key);
+  if (!sec || !mk) return null;
+  const e = Number.isFinite(sec.end) ? sec.end : m.tempoMap().tickOfBar(Math.ceil(m.tempoMap().barAt(Math.max(m.songEndTick(), sec.start + 1)) - 1e-9));
+  return e > sec.start ? { s: sec.start, e, m: mk } : null;
+}
+
+/** export --m4a (afconvert, the Mac's AAC encoder) or --dawproject (dawproject/write.ts, the audio decoded by togeda-render). */
+async function exportAs(o: Open, a: Args): Promise<string> {
+  if (a.flags.m4a) {
+    if (process.platform !== "darwin") throw new Error("export --m4a uses the Mac's own AAC encoder (afconvert); on this computer bounce a WAV instead");
+    const wav = join(o.dir, "Bounced Files", ".render", "for-m4a.wav");
+    const r = await bounce(o, { out: wav, tail: 0, tailGiven: false, from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined, stems: false, heard: false, dry: false, app: false });
+    const out = a.pos[0] ? resolve(a.pos[0]) : join(o.dir, "Bounced Files", `${o.name} - mix.m4a`);
+    execFileSync("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "256000", wav, out]);
+    rmSync(wav, { force: true });
+    return JSON.stringify({ file: out, lufs: (r as { lufs?: number }).lufs, kbps: 256 }, null, 2);
+  }
+  if (a.flags.dawproject) {
+    const { writeDawproject } = await import("../../src/arrange/dawproject/write");
+    const files = audioFiles(o), tmp = mkdtempSync(join(tmpdir(), "togeda-dawproject-")), pcm = new Map<string, { channels: Float32Array[]; frames: number }>();
+    try {
+      for (const [hash, path] of files) {
+        const out = join(tmp, `${hash}.f32`), info = JSON.parse(execFileSync(renderBin(), ["decode", path, out], { encoding: "utf8" }));
+        const buf = readFileSync(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+        pcm.set(hash, { frames: info.frames, channels: Array.from({ length: info.channels }, (_, c) => all.subarray(c * info.frames, (c + 1) * info.frames)) });
+      }
+      const names = new Map(o.model.files().map((f) => [f.hash, f.name]));
+      const r = writeDawproject(o.model, { title: o.name, audio: (h) => pcm.get(h), audioName: (h) => names.get(h), format: "int24", app: "Togeda (headless)", fxState: (h) => o.parts.plugins.get(h) });
+      const out = a.pos[0] ? resolve(a.pos[0]) : join(o.dir, "Bounced Files", `${o.name}.dawproject`);
+      writeFileSync(out, Buffer.from(await r.blob.arrayBuffer()));
+      return JSON.stringify({ file: out, audioFiles: r.files, plugins: r.plugins, automationLanes: r.lanes, report: r.report }, null, 2);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  }
+  throw new Error("export: --m4a or --dawproject");
+}
+
+/**
  * A lane's target from what an agent writes: vol, pan, or a plug-in
  * parameter as "<plug-in>/<parameter>" (the plug-in by number, name or key;
  * the parameter by id or name, as `fx <p> <track> show <n>` lists them).
@@ -1330,9 +1410,9 @@ export const OPS: Record<string, Op> = {
     }),
   },
   fx: {
-    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n>]",
+    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n> | presets <n> [words] | preset <n> <name|number>]",
     write: true,
-    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet)",
+    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet), list its own presets or load one by name",
     run: async (o, a) => {
       const [tname, action, ...args] = a.pos;
       const m = o.model;
@@ -1368,6 +1448,9 @@ export const OPS: Record<string, Op> = {
         return [`${s.name} (${s.vendor} ${s.format})${s.bypass ? " bypassed" : ""}`, ...(info.length
           ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? x.text ?? "?"}${x.unit && p[x.id] !== undefined ? ` ${x.unit}` : ""}`)
           : ["  no parameter names: the plug-in host couldn't load it here (set by id meanwhile)"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
+      } else if (action === "presets" || action === "preset") {
+        // The plug-in's own presets (its factory list and preset files), through the headless plug-in host.
+        return pluginPresets(o, m.track(t.id) ?? m.masterTrack() ?? t, s, action === "preset" ? args.slice(1).join(" ") : null, action === "presets" ? args.slice(1).join(" ") : "");
       } else throw new Error(`no fx action "${action}"`);
       return lines();
     },
@@ -1428,14 +1511,68 @@ export const OPS: Record<string, Op> = {
         if (onOff === "on" && !bpm) throw new Error(`${c.name}: say its tempo with --bpm (Warp needs the clip's own tempo)`);
         o.model.setWarp(c.id, { on: onOff === "on", mode: mode as "complex", transpose: a.flags.transpose !== undefined ? num(a.flags.transpose, "transpose") : c.warp?.transpose ?? 0,
           formants: !!a.flags.formants }, bpm);
-        return `${c.name}: Warp ${onOff}${onOff === "on" ? ` (${mode}, its tempo ${bpm})` : ""}`;
+        const st = a.flags.transpose !== undefined ? num(a.flags.transpose, "transpose") : 0;
+        return `${c.name}: Warp ${onOff}${onOff === "on" ? ` (${mode}, its tempo ${bpm}${st ? `, ${st > 0 ? "+" : ""}${st} semitones` : ""})` : ""}`;
       }).join("\n");
     },
   },
   tempo: { usage: "tempo <project> <bpm>", write: true, help: "the project's tempo", run: (o, a) => { o.model.setTempo(num(a.pos[0], "bpm")); return `${o.model.bpm()} BPM`; } },
   section: {
-    usage: "section <project> <bar> <name>", write: true, help: "a section (marker) at a bar",
-    run: (o, a) => { const [at, ...n] = a.pos; o.model.addMarker(tick(o, at), n.join(" ") || "Section"); return `section ${n.join(" ")} at ${at}`; },
+    usage: "section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
+    help: "sections: add one at a bar; list them; duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
+    run: (o, a) => {
+      const m = o.model, [first, op, ...rest] = a.pos;
+      const list = () => m.sections().filter((x) => x.key !== "all" && x.key !== "start");
+      if (first === "list" || first === undefined) {
+        o.readOnly = true;
+        return list().map((x, i) => { const t = sectionSpan(o, x.key); return `${i + 1} ${x.name}  bars ${bar(o, x.start)}-${t ? bar(o, t.e) : "end"}`; }).join("\n") || "no sections";
+      }
+      if (!["duplicate", "delete", "move", "copy"].includes(op ?? "")) {
+        m.addMarker(tick(o, first), [op, ...rest].filter(Boolean).join(" ") || "Section");
+        return `section ${[op, ...rest].join(" ")} at ${first}`;
+      }
+      const find = (ref: string) => {
+        const all = list(), x = /^\d+$/.test(ref) ? all[Number(ref) - 1] : all.find((y) => y.name.toLowerCase() === ref.toLowerCase());
+        if (!x) throw new Error(`no section ${ref}; there are: ${all.map((y, i) => `${i + 1} ${y.name}`).join(", ") || "none"}`);
+        return x;
+      };
+      const sec = find(first), t = sectionSpan(o, sec.key);
+      if (!t) throw new Error(`${sec.name} has no length`);
+      if (op === "duplicate") m.copySongRange(t.s, t.e, t.e, t.m);
+      else if (op === "delete") m.deleteSongRange(sec.key, t.s, t.e);
+      else {
+        const to = String(a.flags.to ?? "");
+        if (!to) throw new Error(`${op}: say where with --to <section|bar|end>`);
+        const at = to === "end" ? m.tempoMap().tickOfBar(Math.ceil(m.tempoMap().barAt(m.songEndTick()) - 1e-9))
+          : /^\d+(\.\d+){0,2}$/.test(to) && !list().some((y) => y.name === to) && Number(to) > list().length ? tick(o, to)
+          : (() => { try { return find(to).start; } catch { return tick(o, to); } })();
+        if (at > t.s && at < t.e) throw new Error(`--to is inside ${sec.name}`);
+        m.copySongRange(t.s, t.e, at, t.m);
+        if (op === "move") { const len = t.e - t.s, s0 = t.s >= at ? t.s + len : t.s; m.deleteSongRange(sec.key, s0, s0 + len); }
+      }
+      return `${op === "duplicate" ? "duplicated" : op === "delete" ? "deleted" : op === "move" ? "moved" : "copied"} ${sec.name}\n` + list().map((x, i) => `${i + 1} ${x.name}  bar ${bar(o, x.start)}`).join("\n");
+    },
+  },
+  send: {
+    usage: "send <project> <track> [<return> <dB>|off] [--pre]", write: true,
+    help: "a track's sends to the returns (A-D, by letter, number or name): list (no return), set one's level in dB (pre-fader with --pre), or off",
+    run: (o, a) => {
+      const m = o.model, [tname, rref, level] = a.pos, t = track(o, tname ?? ""), rets = m.returns();
+      const show = () => { const tr = m.track(t.id)!; return rets.map((r, i) => { const v = tr.sends[r.id]; return `${returnLetter(i)} ${r.name}: ${v && v[0] > SEND_OFF_DB ? `${v[0]} dB${v[1] ? " pre" : ""}` : "off"}`; }).join("\n") || "no returns (togeda return <project>)"; };
+      if (!rref) { o.readOnly = true; return show(); }
+      const ri = /^[A-Da-d]$/.test(rref) ? rref.toUpperCase().charCodeAt(0) - 65 : /^\d$/.test(rref) ? Number(rref) - 1 : rets.findIndex((r) => r.name.toLowerCase() === rref.toLowerCase());
+      const r = rets[ri];
+      if (!r) throw new Error(`no return ${rref}; there are: ${rets.map((x, i) => `${returnLetter(i)} ${x.name}`).join(", ") || "none (togeda return <project>)"}`);
+      if (level === undefined) throw new Error("send: a level in dB, or off");
+      if (level === "off") m.setSend(t.id, r.id, -Infinity, false);
+      else m.setSend(t.id, r.id, num(level, "dB"), !!a.flags.pre);
+      return show();
+    },
+  },
+  export: {
+    usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
+    help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export",
+    run: async (o, a) => exportAs(o, a),
   },
 };
 
@@ -1540,7 +1677,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
-      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo",
+      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
@@ -1824,12 +1961,28 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const proj = (await openKept(String(a.flags.import))).model.bpm();
       const ids = [...done.matchAll(/#([\w-]+)/g)].map((x) => x[1]);
       const lines = [done];
+      // ...and the project's key (Leo 2026-11-28, rec 10): a loop with a key (its name, else heard) moves by the
+      // fewest semitones to the project's key (Project Settings' scale; a minor loop into a major key goes to its
+      // relative minor), as Warp's transpose. --no-key leaves the pitch alone.
+      const projScale = (await openKept(String(a.flags.import))).model.scale();
+      const minorish = (mode: string) => ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(mode);
       ids.forEach((id, i) => {
         const x = list[pick[i]];
         let bpm = x?.bpm ?? null;
         if (bpm === null && x) { try { const j = JSON.parse(execFileSync(renderBin(), ["beats", x.path], { encoding: "utf8" })); if (j.bpm > 0 && j.confidence > 2) bpm = Math.round(j.bpm * 10) / 10; } catch { /* none */ } }
-        if (bpm === null || Math.abs(bpm - proj) < 0.5 || (x?.seconds ?? 0) < 1) return;
-        lines.push(run(["warp", String(a.flags.import), `#${id}`, "on", "--bpm", String(bpm), "--agent", agent]) as unknown as string);
+        let shift = 0;
+        if (projScale && x && !a.flags["no-key"] && (x.seconds ?? 0) >= 1) {
+          let key = x.key;
+          if (!key) { try { const j = JSON.parse(execFileSync(renderBin(), ["analyze-wav", x.path], { encoding: "utf8" })); if (j.key?.confidence > 0.6) key = j.key.name; } catch { /* none */ } }
+          const ls = key ? parseScale(key) : null;
+          if (ls) {
+            const target = minorish(ls.mode) === minorish(projScale.mode) ? projScale.root : minorish(ls.mode) ? (projScale.root + 9) % 12 : (projScale.root + 3) % 12;
+            shift = ((((target - ls.root) % 12) + 18) % 12) - 6;
+          }
+        }
+        const tempoOff = bpm !== null && Math.abs(bpm - proj) >= 0.5 && (x?.seconds ?? 0) >= 1;
+        if (!tempoOff && !shift) return;
+        lines.push(run(["warp", String(a.flags.import), `#${id}`, "on", "--bpm", String(bpm ?? proj), ...(shift ? ["--transpose", String(shift)] : []), "--agent", agent]) as unknown as string);
       });
       const out = (await Promise.all(lines)).join("\n");
       return asJson ? text(out) : out;

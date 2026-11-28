@@ -1139,6 +1139,17 @@ int main(int argc, char** argv) {
         std::printf("%s\n", analyzeBuffers(l, r, 0, d.frames, secs, "", "").c_str());
         return 0;
     }
+    // togeda-render decode <file> <out.f32>: the file at 48 kHz as planar float32 (for DAWproject export).
+    if (argc == 4 && std::string(argv[1]) == "decode") {
+        Decoded d;
+        if (!decode(argv[2], d)) return std::fprintf(stderr, "can't read %s\n", argv[2]), 2;
+        std::FILE* o = std::fopen(argv[3], "wb");
+        if (!o) return 2;
+        std::fwrite(d.planar.data(), sizeof(float), d.planar.size(), o);
+        std::fclose(o);
+        std::printf("{\"frames\":%lld,\"channels\":%d}\n", (long long)d.frames, d.channels);
+        return 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "music") {
         Decoded d;
         if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
