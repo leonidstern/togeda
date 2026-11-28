@@ -417,7 +417,7 @@ void Bridge::saveState() const {
         p.push_back({{"id", e.id}, {"token", e.token}, {"origin", e.origin}, {"name", e.name}, {"created", e.created}});
     writeFile(options_.dataDir / "pairings.json", p.dump(2), true);
     json places = json::array();
-    for (const auto& p : places_) places.push_back({{"id", p.id}, {"name", p.name}, {"path", p.path.string()}});
+    for (const auto& pl : places_) places.push_back({{"id", pl.id}, {"name", pl.name}, {"path", pl.path.string()}});
     writeFile(options_.dataDir / "settings.json",
               json{{"hiddenFormats", hiddenFormats_}, {"pluginWindowsInFront", pluginWindowsInFront_}, {"places", places},
                    {"midiOff", {{"in", midiOffIn_}, {"out", midiOffOut_}}}}
@@ -944,7 +944,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
                 m = placesMessage();
                 if (!id.empty()) m["added"] = id;
             }
-            if (auto s = weak.lock()) send(*s, m);  // also answers a cancel
+            if (auto live = weak.lock()) send(*live, m);  // also answers a cancel
         });
         return true;
     }
@@ -1556,16 +1556,16 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
         onMain([this, out, hash, error] {
             const auto them = std::move(quickWaiting_[hash]);
             quickWaiting_.erase(hash);
-            for (const auto& [conn, req] : them) {
+            for (const auto& [conn, asked] : them) {
                 const auto it = sessions_.find(conn);
                 if (it == sessions_.end()) continue;
                 std::vector<uint8_t> data;
                 uint64_t size = 0;
                 if (!error.empty() || !readOpenedChunk(out, 0, data, size))
-                    send(*it->second, {{"t", "error"}, {"code", "quick"}, {"for", "songQuick"}, {"req", req},
+                    send(*it->second, {{"t", "error"}, {"code", "quick"}, {"for", "songQuick"}, {"req", asked},
                                        {"message", error.empty() ? "The quick copy can't be read." : error}});
                 else
-                    send(*it->second, {{"t", "songQuick"}, {"req", req}, {"offset", 0}, {"size", size}, {"data", base64Encode(data)}});
+                    send(*it->second, {{"t", "songQuick"}, {"req", asked}, {"offset", 0}, {"size", size}, {"data", base64Encode(data)}});
             }
         });
     }).detach();
@@ -1922,27 +1922,27 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                     } else {
                         // Default settings when the saved ones don't load; the page is told.
                         if (!state.empty() && !holder->setState(state)) t.stateFailed.insert(key);
-                        auto slot = std::make_shared<Slot>();
-                        slot->key = key;
-                        slot->pluginId = plugin;
-                        slot->name = name;
-                        slot->plugin = holder;
+                        auto made = std::make_shared<Slot>();
+                        made->key = key;
+                        made->pluginId = plugin;
+                        made->name = name;
+                        made->plugin = holder;
                         for (const auto& pi : holder->params()) {
-                            if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
-                            slot->paramIds[size_t(pi.index)] = pi.id;
+                            if (pi.index >= int(made->paramIds.size())) made->paramIds.resize(size_t(pi.index) + 1);
+                            made->paramIds[size_t(pi.index)] = pi.id;
                         }
                         for (auto& [id, v] : values.items()) {
                             if (!v.is_number()) continue;
-                            int i = paramIndex(*slot, id);
-                            if (i >= 0) holder->setParam(i, std::clamp(v.get<float>(), 0.0f, 1.0f));
+                            int at = paramIndex(*made, id);
+                            if (at >= 0) holder->setParam(at, std::clamp(v.get<float>(), 0.0f, 1.0f));
                         }
                         Session* raw = sess.get();
-                        slot->plugin->onParamChanged = [weak, raw, track, key](int index) {
+                        made->plugin->onParamChanged = [weak, raw, track, key](int index) {
                             if (weak.expired()) return;
                             std::lock_guard<std::mutex> lock(raw->paramMutex);
                             raw->changed[{track, key}].insert(index);
                         };
-                        slot->plugin->onLatencyChanged = [this, weak, alive, track] {
+                        made->plugin->onLatencyChanged = [this, weak, alive, track] {
                             platform_.postMain([this, weak, alive, track] {
                                 auto a2 = alive.lock();
                                 auto s2 = weak.lock();
@@ -1954,7 +1954,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                                            {"lead", it2->second.chain->lead()}});
                             });
                         };
-                        slot->plugin->onEditorClosed = [this, weak, alive, track, key] {
+                        made->plugin->onEditorClosed = [this, weak, alive, track, key] {
                             platform_.postMain([this, weak, alive, track, key] {
                                 auto a2 = alive.lock();
                                 auto s2 = weak.lock();
@@ -1963,7 +1963,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                                 send(*s2, {{"t", "dirty"}, {"track", track}, {"key", key}});
                             });
                         };
-                        t.ready[key] = slot;
+                        t.ready[key] = made;
                     }
                     applyChain(sess, track);
                 });
@@ -2046,21 +2046,21 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array(), sp = json::array(), c = json::array();
+                json w = json::array(), bands = json::array(), c = json::array();
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
                     w.push_back({l.epoch, l.pos, l.frames, db(l.in), db(l.out), g});
                     // Band levels in and out, dB, one pair per block (null without).
                     if (l.spectrum)
-                        sp.push_back({std::vector<int>(l.bandsIn, l.bandsIn + Spectrum::kBands),
+                        bands.push_back({std::vector<int>(l.bandsIn, l.bandsIn + Spectrum::kBands),
                                       std::vector<int>(l.bandsOut, l.bandsOut + Spectrum::kBands)});
                     else
-                        sp.push_back(nullptr);
+                        bands.push_back(nullptr);
                     c.push_back(std::isnan(l.corr) ? json(nullptr) : json(std::round(l.corr * 100.0) / 100.0));
                 }
                 json item = {{"key", slot->key}, {"w", w}};
-                if (slot->spectrumOn) item["s"] = sp;
+                if (slot->spectrumOn) item["s"] = bands;
                 if (slot->stereoOn) item["c"] = c;
                 slots.push_back(item);
             }

@@ -255,8 +255,22 @@ Claude read of those numbers and the diff. Locally:
 pnpm dlx knip@5.88.1                                      # unused TypeScript
 (cd services && cargo machete)                            # unused crates
 node .github/optimize/optimize.mjs cpp /tmp/cpp.json      # unused C++ (Linux: binutils, cmake, ninja)
+node .github/optimize/optimize.mjs tidy /tmp/tidy.json    # clang-tidy bug, speed and threading checks
+cmake -S bridge -B build-strict -G Ninja -DDAW_WERROR=ON  # warnings as errors, as CI's Linux builds
 node .github/optimize/optimize.mjs web /tmp/web.json      # after pnpm build in web/
 node .github/optimize/optimize.mjs report web /tmp/web.json /tmp/main-web.json
+```
+
+CI also builds our C++ with `-DDAW_WERROR=ON` (warnings in engine/ and
+bridge/ code fail the build on Linux) and runs the engine's and the app
+core's tests a second time under AddressSanitizer and
+UndefinedBehaviorSanitizer (ci.yml's engine-native job, bridge.yml's Linux
+job). The same with sanitizers, locally on Linux:
+
+```sh
+SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"
+cmake -S engine -B build-san -G Ninja "-DCMAKE_CXX_FLAGS=$SAN" "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+cmake --build build-san && ASAN_OPTIONS=alloc_dealloc_mismatch=0 ctest --test-dir build-san
 ```
 
 ## Tests on your computer

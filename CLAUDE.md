@@ -116,6 +116,13 @@ follow, add one line here in the same PR.
   instruction-count and unused-code changes (TypeScript, Rust crates, C++
   functions) against main (`.github/optimize/`, docs/dev/setup.md); the
   unused code found on 2026-11-28 was removed, so each list starts at zero.
+- C++ checks (Leo 2026-11-28, "do 2,3,1"): warnings fail CI's Linux builds
+  of our own C++ (`-DDAW_WERROR=ON`: -Wall -Wextra -Wshadow
+  -Wimplicit-fallthrough; deprecations stay warnings; local builds don't set
+  it), the engine's and the app core's tests also run under AddressSanitizer
+  and UndefinedBehaviorSanitizer (real failures), and clang-tidy's bug,
+  speed and threading checks report only what a PR adds, in the optimize
+  comment. Not taken: RealtimeSanitizer, ThreadSanitizer, clang-format, cppcheck.
   Advice only, never a failing check; it rides in the existing Linux jobs
   (optimize.yml only for engine/, bridge/, headless changes). Timings are
   instruction counts, not wall time. `/review` adds a Claude optimize read.

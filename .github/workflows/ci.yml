@@ -80,12 +80,26 @@ jobs:
           key: engine-native-${{ hashFiles('engine/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: sudo apt-get install -y ninja-build
+      # DAW_WERROR: warnings in our own C++ fail the build (Leo 2026-11-28).
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAW_WERROR=ON
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cmake --build build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: ctest --test-dir build --output-on-failure
+      # The same tests built with AddressSanitizer and UndefinedBehaviorSanitizer:
+      # memory errors, leaks and undefined behavior fail them. alloc_dealloc_mismatch
+      # is off for libstdc++'s stable_sort buffer (new, then free), a known false alarm.
+      - name: Engine tests with sanitizers
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          ASAN_OPTIONS: alloc_dealloc_mismatch=0:detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: |
+          SAN="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+          cmake -S engine -B build-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_CXX_FLAGS=$SAN" "-DCMAKE_C_FLAGS=$SAN" "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+          cmake --build build-san
+          ctest --test-dir build-san --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
           name: daw-media

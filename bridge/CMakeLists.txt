@@ -372,3 +372,7 @@ elseif(WIN32)
     target_link_options(TogedaBridge PRIVATE /MANIFEST:NO)
   endif()
 endif()
+
+# Warnings are errors in our own code with -DDAW_WERROR=ON (CI on Linux;
+# engine/CMakeLists.txt has the flags and daw_strict).
+daw_strict(daw_bridge_core togeda-render daw-bridge-headless)

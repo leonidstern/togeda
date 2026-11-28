@@ -57,7 +57,9 @@ FetchContent_MakeAvailable(opus flac)
 add_library(daw_media STATIC
   src/media/sha256.cpp src/media/decode.cpp src/media/peaks.cpp src/media/resample.cpp
   src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp src/media/stretch.cpp src/media/beats.cpp)
-target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs third_party/signalsmith)
+target_include_directories(daw_media PUBLIC include)
+# Vendored headers as system headers: their warnings aren't ours (DAW_WERROR below).
+target_include_directories(daw_media SYSTEM PRIVATE third_party/dr_libs third_party/signalsmith)
 # Stretch is heavy number crunching: optimise it even in Debug builds.
 set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
@@ -165,3 +167,20 @@ else()
   add_executable(daw-media tools/daw_media.cpp)
   target_link_libraries(daw-media PRIVATE daw_media)
 endif()
+
+# Warnings are errors in our own code (Leo 2026-11-28, C++ check 1): CI's Linux
+# builds pass -DDAW_WERROR=ON; local Mac and Windows builds keep warnings as
+# warnings. Deprecations stay warnings (std::filesystem::u8path until C++20's
+# char8_t paths are sorted out on every platform).
+option(DAW_WERROR "Warnings are errors in Togeda's own C++ (CI on Linux)" OFF)
+set(DAW_STRICT_FLAGS -Wall -Wextra -Wshadow -Wimplicit-fallthrough -Werror -Wno-error=deprecated-declarations)
+function(daw_strict)
+  if(DAW_WERROR AND NOT MSVC)
+    foreach(t ${ARGN})
+      if(TARGET ${t})
+        target_compile_options(${t} PRIVATE ${DAW_STRICT_FLAGS})
+      endif()
+    endforeach()
+  endif()
+endfunction()
+daw_strict(daw_core daw_media daw-media)

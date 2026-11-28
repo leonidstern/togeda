@@ -53,7 +53,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y ninja-build
-      - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      # DAW_WERROR: warnings in our own C++ fail the build (Leo 2026-11-28; Linux only).
+      - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAW_WERROR=ON
       - run: cmake --build build
       - run: build/update-test
       - run: build/panel-test
@@ -74,6 +75,18 @@ jobs:
       - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/open-file-e2e.mjs build/daw-bridge-headless
+      # The core's own tests again with AddressSanitizer and UndefinedBehaviorSanitizer
+      # (memory errors, leaks, undefined behavior). alloc_dealloc_mismatch is off for
+      # libstdc++'s stable_sort buffer, a known false alarm.
+      - name: Core tests with sanitizers
+        env:
+          ASAN_OPTIONS: alloc_dealloc_mismatch=0:detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: |
+          SAN="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined"
+          cmake -S bridge -B build-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_CXX_FLAGS=$SAN" "-DCMAKE_C_FLAGS=$SAN" "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+          cmake --build build-san --target update-test panel-test web-pack-test uploads-test app-server-test remote-host-test native-engine-test
+          for t in update-test panel-test web-pack-test uploads-test app-server-test remote-host-test native-engine-test; do build-san/$t; done
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
   # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.

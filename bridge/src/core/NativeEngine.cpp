@@ -32,7 +32,7 @@ private:
 
 }  // namespace
 
-NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move(locate)), cacheDir_(std::move(cacheDir)) {
+NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : cacheDir_(std::move(cacheDir)), locate_(std::move(locate)) {
     player_.declick = true;
     player_.live = &liveControls_;
     links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off

@@ -10,12 +10,13 @@
 //   node .github/optimize/optimize.mjs native <out.json> <togeda-render>
 //                                                           togeda-render's size and the headless togeda's instruction counts (valgrind)
 //   node .github/optimize/optimize.mjs cpp <out.json>      C++ functions in engine/ and bridge/ that no Linux build links (Linux only)
+//   node .github/optimize/optimize.mjs tidy <out.json>     clang-tidy's bug, speed and threading checks on engine/ and bridge/ (Linux)
 //   node .github/optimize/optimize.mjs baseline <part> <out.json>   main's last <part>.json (artifact optimize-<part>), if any
 //   node .github/optimize/optimize.mjs report <part> <pr.json> [<main.json>]
 //                                                           the part's section: the run's summary, and the PR comment on a pull request
 //
 // Locally: run a part, then `report` without GITHUB_TOKEN prints the section.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -25,7 +26,7 @@ import { gzipSync } from "node:zlib";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const MARK = "<!-- togeda-optimize -->";
 // Sections in the comment, in this order.
-const PARTS = { web: "Web app size", native: "togeda-render and headless speed", unused: "Unused TypeScript", rust: "Unused Rust crates", cpp: "Unused C++" };
+const PARTS = { web: "Web app size", native: "togeda-render and headless speed", unused: "Unused TypeScript", rust: "Unused Rust crates", cpp: "Unused C++", tidy: "C++ bug and speed checks (clang-tidy)" };
 // What counts as worth a line: sizes from 1 KB (and 0.5%), instruction counts from 1%; over 2% is flagged.
 const MIN_BYTES = 1024;
 const MIN_SHARE = 0.005;
@@ -232,7 +233,7 @@ function cpp(out) {
   const used = new Set();
   const objects = new Map(); // object path → { source, dir }
   for (const [part, dir] of builds) {
-    execFileSync("cmake", ["-S", join(ROOT, part), "-B", dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=", `-DCMAKE_CXX_FLAGS=${flags}`, `-DCMAKE_C_FLAGS=${flags}`, "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--gc-sections -Wl,-M"], { stdio: "ignore" });
+    execFileSync("cmake", ["-S", join(ROOT, part), "-B", dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=", `-DCMAKE_CXX_FLAGS=${flags}`, `-DCMAKE_C_FLAGS=${flags}`, "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--gc-sections -Wl,-M", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], { stdio: "ignore" });
     // Each link prints its map; read the kept input sections out of the build's output.
     const log = join(work, `${part}.log`);
     spawnSync("sh", ["-c", `cmake --build "${dir}" > "${log}" 2>&1`]);
@@ -299,6 +300,58 @@ function cpp(out) {
   });
   const seen = new Set();
   write(out, { part: "cpp", sha, items: items.filter((i) => !seen.has(i.key) && seen.add(i.key)).sort((a, b) => a.key.localeCompare(b.key)) });
+}
+
+// ---------- tidy: clang-tidy on our own C++ ----------
+
+// Bug, speed and threading checks only, never style (Leo 2026-11-28, C++ check 2). Left out:
+// checks that flag code on purpose here (swappable parameters, narrowing in DSP math, switch
+// defaults, enum sizes). Lines aren't in the key, so moving code doesn't make it "new".
+const TIDY_CHECKS = [
+  "-*", "bugprone-*", "performance-*", "concurrency-*",
+  "-bugprone-easily-swappable-parameters", "-bugprone-narrowing-conversions", "-bugprone-implicit-widening-of-multiplication-result",
+  "-bugprone-switch-missing-default-case", "-performance-enum-size", "-bugprone-branch-clone", "-bugprone-integer-division",
+  "-performance-avoid-endl", "-concurrency-mt-unsafe",
+].join(",");
+
+async function tidy(out) {
+  const work = join(ROOT, "build-unused");
+  const dbs = [];
+  for (const part of ["engine", "bridge"]) {
+    const dir = join(work, part);
+    if (!existsSync(join(dir, "compile_commands.json")))
+      execFileSync("cmake", ["-S", join(ROOT, part), "-B", dir, "-G", "Ninja", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], { stdio: "ignore" });
+    dbs.push([dir, JSON.parse(readFileSync(join(dir, "compile_commands.json"), "utf8"))]);
+  }
+  // Our own sources, each once (the bridge's build has the engine's too): no tests, vendored or fetched code.
+  const files = new Map();
+  for (const [dir, db] of dbs)
+    for (const e of db) {
+      const f = relative(ROOT, resolve(e.directory, e.file));
+      if (/^(engine|bridge)\/(src|tools)\//.test(f) && !/third_party|_deps|\/tests?\//.test(f) && !files.has(f)) files.set(f, dir);
+    }
+  const items = [];
+  const queue = [...files];
+  const run = async () => {
+    for (let next; (next = queue.shift()); ) {
+      const [f, dir] = next;
+      const r = await new Promise((ok) => {
+        const p = spawn("clang-tidy", ["-p", dir, `--checks=${TIDY_CHECKS}`, "--quiet", join(ROOT, f)], { stdio: ["ignore", "pipe", "ignore"] });
+        let o = "";
+        p.stdout.on("data", (d) => (o += d));
+        p.on("close", () => ok(o));
+      });
+      for (const m of r.matchAll(/^(\S+?):(\d+):\d+: warning: (.+?) \[([\w.,-]+)\]$/gm)) {
+        const where = relative(ROOT, m[1]);
+        if (!/^(engine|bridge)\//.test(where) || /third_party|_deps/.test(where)) continue;
+        const text = m[3].replace(/'/g, "`");
+        items.push({ key: `${where}:${m[4]}:${text}`, where: `${where}:${m[2]}`, what: `${m[4]}: ${text}` });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(2, (await import("node:os")).cpus().length) }, run));
+  const seen = new Set();
+  write(out, { part: "tidy", sha, items: items.filter((i) => !seen.has(i.key) && seen.add(i.key)).sort((a, b) => a.key.localeCompare(b.key)) });
 }
 
 // ---------- baseline: main's last run of a part ----------
@@ -441,13 +494,13 @@ async function upsert(number, part, body, mainSha) {
 
 // ---------- main ----------
 
-const PART_CMDS = { web, unused, rust, native, cpp };
+const PART_CMDS = { web, unused, rust, native, cpp, tidy };
 try {
   if (PART_CMDS[cmd]) {
-    try { PART_CMDS[cmd](...args); } catch (e) { write(args[0], { part: cmd, sha, error: String(e?.message ?? e) }); throw e; }
+    try { await PART_CMDS[cmd](...args); } catch (e) { write(args[0], { part: cmd, sha, error: String(e?.message ?? e) }); throw e; }
   } else if (cmd === "baseline") baseline(...args);
   else if (cmd === "report") await report(...args);
-  else { console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 17).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(cmd ? 1 : 0); }
+  else { console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 18).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(cmd ? 1 : 0); }
 } catch (e) {
   // Advice only: say what went wrong, never fail the job.
   console.log(`optimize ${cmd}: ${e?.message ?? e}`);

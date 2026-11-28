@@ -620,7 +620,7 @@ void Chain::cycle(int64_t io, int frames) {
     std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);
     for (int i = 0; !lock && i < 64; ++i) {
         std::this_thread::yield();
-        lock.try_lock();
+        (void)lock.try_lock();  // checked by the loop
     }
     if (!lock) {
         missed_.fetch_add(1, std::memory_order_relaxed);

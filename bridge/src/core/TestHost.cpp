@@ -182,8 +182,8 @@ class TestHost final : public Host {
 public:
     std::string format() const override { return "Test"; }
     std::vector<PluginDesc> list(const std::atomic<bool>&) override {
-        return {{"Test:Bridge:Delay:1", "Test", "Test Delay", "DAW Bridge", "1.0", "Effect"},
-                {"Test:Bridge:Gain:1", "Test", "Test Gain", "DAW Bridge", "1.0", "Effect"}};
+        return {{"Test:Bridge:Delay:1", "Test", "Test Delay", "DAW Bridge", "1.0", "Effect", ""},
+                {"Test:Bridge:Gain:1", "Test", "Test Gain", "DAW Bridge", "1.0", "Effect", ""}};
     }
     void create(const std::string& id, double, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
