@@ -16,6 +16,7 @@ import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/so
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { Warps } from "../../src/arrange/warp";
+import { midiClip, midiTrack, readNotes, setNotes, type NoteIn } from "../../src/arrange/midiOps";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -261,9 +262,9 @@ function clip(o: Open, ref: string) {
 function data(o: Open) {
   const m = o.model;
   const trk = (t: Track) => ({
-    id: t.id, name: t.name, kind: t.kind, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, out: t.out,
+    id: t.id, name: t.name, kind: t.kind, ...(t.midi ? { midi: true } : {}), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, out: t.out,
     plugins: t.fx.map((f) => ({ name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass })),
-    clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
+    clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.notes ? { notes: c.notes.length } : {}), ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
   });
   return {
     project: o.project, name: o.name, file: o.file, bpm: m.bpm(), sig: m.sig(),
@@ -278,8 +279,8 @@ function info(o: Open): string {
   const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}  ends ${d.end}  ${o.file}`];
   if (d.sections.length) lines.push(`sections: ${d.sections.map((s) => `${s.at} ${s.name}`).join(" · ")}`);
   d.tracks.forEach((t, i) => {
-    lines.push(`${i + 1} ${t.name}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
-    for (const c of t.clips) lines.push(`    ${c.at}-${c.to}  ${c.name}  ${c.seconds}s${c.gainDb ? `  ${c.gainDb} dB` : ""}${c.muted ? "  muted" : ""}  #${c.id}`);
+    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
+    for (const c of t.clips) lines.push(`    ${c.at}-${c.to}  ${c.name}  ${c.notes !== undefined ? `${c.notes} notes` : `${c.seconds}s`}${c.gainDb ? `  ${c.gainDb} dB` : ""}${c.muted ? "  muted" : ""}  #${c.id}`);
   });
   for (const r of d.returns) lines.push(`return ${r.name}  ${r.volumeDb.toFixed(1)} dB`);
   return lines.join("\n");
@@ -290,6 +291,16 @@ function info(o: Open): string {
 type Args = { pos: string[]; flags: Record<string, string | true> };
 type Op = { help: string; usage: string; write?: boolean; run: (o: Open, a: Args) => unknown };
 
+/** Notes from --notes '<json>' or --file <notes.json>: [{ pitch: "C3" | 60, at: beats, length: beats, velocity? }]. */
+const notesArg = (a: Args, key = "notes"): NoteIn[] => {
+  const raw = a.flags.file ? readFileSync(resolve(String(a.flags.file)), "utf8") : a.flags[key];
+  if (raw === undefined || raw === true) return [];
+  let v: unknown;
+  try { v = JSON.parse(String(raw)); } catch { throw new Error(`--${a.flags.file ? "file" : key}: JSON, like [{"pitch":"A1","at":0,"length":1}]`); }
+  if (!Array.isArray(v)) throw new Error(`--${key}: a list of notes`);
+  return v as NoteIn[];
+};
+const by = (a: Args) => String(a.flags.by ?? process.env.TOGEDA_AGENT ?? "Agent");
 const num = (v: unknown, what: string) => { const n = Number(v); if (!Number.isFinite(n)) throw new Error(`${what}: a number, not "${v}"`); return n; };
 
 export const OPS: Record<string, Op> = {
@@ -313,6 +324,29 @@ export const OPS: Record<string, Op> = {
   track: {
     usage: "track <project> <name> [--after <track>]", write: true, help: "a new audio track",
     run: (o, a) => { const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null); return `track ${o.model.track(id)?.name}  ${id}`; },
+  },
+  "midi-track": {
+    usage: "midi-track <project> <name> [--after <track>]", write: true, help: "a new MIDI track (notes play a test tone for now)",
+    run: (o, a) => { const id = midiTrack(o.model, a.pos.join(" ") || "MIDI", { after: a.flags.after ? track(o, String(a.flags.after)).id : null, by: by(a) }); return `MIDI track ${o.model.track(id)?.name}  ${id}`; },
+  },
+  midi: {
+    usage: "midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n]", write: true,
+    help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start)",
+    run: (o, a) => {
+      const t = track(o, a.pos.join(" "));
+      const id = midiClip(o.model, t.id, tick(o, String(a.flags.at ?? "1")), a.flags.bars ? num(a.flags.bars, "bars") : 1, notesArg(a), { name: a.flags.name ? String(a.flags.name) : undefined, by: by(a) });
+      return `MIDI clip on ${t.name} at ${bar(o, o.model.clipById(id)!.span.s)}, ${o.model.clipById(id)!.notes!.length} notes  #${id}`;
+    },
+  },
+  notes: {
+    usage: "notes <project> <#clip> [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
+    help: "a MIDI clip's notes: read (no flags), add, remove or replace (--clear --add)",
+    run: (o, a) => {
+      const c = clip(o, a.pos[0].replace(/^#/, ""));
+      if (!a.flags.add && !a.flags.file && !a.flags.remove && !a.flags.clear) { (o as { readOnly?: boolean }).readOnly = true; return readNotes(o.model, c.id); }
+      const ids = setNotes(o.model, c.id, { add: notesArg(a, "add"), remove: a.flags.remove ? String(a.flags.remove).split(",") : [], clear: !!a.flags.clear }, { by: by(a) });
+      return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
+    },
   },
   return: { usage: "return <project>", write: true, help: "a new return track (up to 4)", run: (o) => { o.model.addReturn(); return "return added"; } },
   rename: {
@@ -545,8 +579,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const off = op.write ? nameCommits(o, agent, o.what) : () => {};
   const before = o.doc.oplogVersion();
   let r: unknown;
+  const flags = o as { readOnly?: boolean; commentsChanged?: boolean };
+  flags.readOnly = false; flags.commentsChanged = false; // a kept project (serve) carries them from the last run
   try { r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
-  if (op.write) {
+  if (op.write && !flags.readOnly) {
     if (o.doc.oplogVersion().compare(before) === 0) throw new Error("nothing changed (a protected track, or the same value)");
     await saveKept(o);
   }
