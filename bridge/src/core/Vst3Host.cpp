@@ -467,18 +467,21 @@ public:
         if (unpackState(prior, pc, pk)) applyState(pc, pk);  // best effort: the failure is reported either way
         return false;
     }
-    // Component state, then (a separate controller) the same state for the controller and its own. A controller may
-    // say kNotImplemented; anything else but kResultOk is a refusal.
+    // Component state, then (a separate controller) the same state for the controller and its own. Only the
+    // component's refusal fails the restore: many plug-ins answer kResultFalse from the controller for a state that
+    // loaded fine (Leo 2026-11-28, "do recs"), so a controller refusal is logged and the plug-in keeps its sound.
     bool applyState(const std::vector<uint8_t>& c, const std::vector<uint8_t>& k) {
         MemoryStream comp(const_cast<uint8_t*>(c.data()), TSize(c.size()));
         if (component_->setState(&comp) != kResultOk) return false;
         if (separateController_) {
             const auto fine = [](tresult r) { return r == kResultOk || r == kNotImplemented; };
             comp.seek(0, IBStream::kIBSeekSet, nullptr);
-            if (!fine(controller_->setComponentState(&comp))) return false;
+            if (const tresult r = controller_->setComponentState(&comp); !fine(r))
+                std::fprintf(stderr, "[vst3] controller refused the component state (%d), kept the component's\n", int(r));
             if (!k.empty()) {
                 MemoryStream ctrl(const_cast<uint8_t*>(k.data()), TSize(k.size()));
-                if (!fine(controller_->setState(&ctrl))) return false;
+                if (const tresult r = controller_->setState(&ctrl); !fine(r))
+                    std::fprintf(stderr, "[vst3] controller refused its saved state (%d)\n", int(r));
             }
         }
         return true;
