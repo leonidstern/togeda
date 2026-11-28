@@ -137,7 +137,7 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     const rows: [keyof typeof ch, number][] = energy === "break" ? [["kick", K], ["hats", CH]] : [["kick", K], ["snare", S], ["hats", CH]];
     for (const [k, pitch] of rows) for (let st = 0; st < 16; st++) {
       const c = ch[k][st];
-      if (c >= 0.5 || (c >= 0.4 && rand() < c / 2)) out.push({ pitch, at: b * 4 + st / 4 + swingAt(st) + offset[k], length: 0.2, velocity: energy === "break" ? 44 : Math.round((c >= 0.5 ? 100 : 92) + (rand() - 0.5) * 8) });
+      if (c >= 0.55 || (c >= 0.45 && rand() < c / 2)) out.push({ pitch, at: b * 4 + st / 4 + swingAt(st) + offset[k], length: 0.2, velocity: energy === "break" ? 44 : Math.round((c >= 0.5 ? 100 : 92) + (rand() - 0.5) * 8) });
     }
     return out;
   };
