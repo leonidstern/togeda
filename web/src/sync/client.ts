@@ -254,16 +254,31 @@ export async function openProject<P extends { colorIdx: number }>(
   let writeChain: Promise<void> = Promise.resolve();
   let queued: { e: LogEntry; ok: () => void }[] = [];
   let durableOwn = ownNow; // own edits up to here are on disk and may go out (CD-1)
+  let writePending = false; // a flush is queued and hasn't started
+  let writeFailed = false;  // the last write didn't reach the disk: its batch is still in `queued`
+  const scheduleFlush = () => { if (!writePending) { writePending = true; writeChain = writeChain.then(flush).catch(() => {}); } };
   async function flush() {
+    writePending = false;
     const batch = queued;
     queued = [];
+    if (!batch.length) return;
     // The batch goes into the log first, as one record, so a burst is on
     // disk at once (stress Y3: 2000 records took over a second to write, and
     // a reload a second after 2000 edits could keep none of them). The
     // slower compaction comes after.
-    const add = idb.transaction("log", "readwrite");
-    add.objectStore("log").add(batch.length === 1 ? batch[0].e : { b: batch.map((x) => x.e) } satisfies LogRecord);
-    await done(add);
+    try {
+      const add = idb.transaction("log", "readwrite");
+      add.objectStore("log").add(batch.length === 1 ? batch[0].e : { b: batch.map((x) => x.e) } satisfies LogRecord);
+      await done(add);
+    } catch (e) {
+      // Not on disk (quota, a closed database): the edits stay queued, in order, and go again with the next write or in a moment.
+      console.warn("sync: couldn't write to disk", e);
+      queued = [...batch, ...queued];
+      writeFailed = true;
+      setTimeout(() => { if (!stale && queued.length) scheduleFlush(); }, 2000);
+      return;
+    }
+    writeFailed = false;
     for (const { e, ok } of batch) { if (e.own !== null && e.own > durableOwn) durableOwn = e.own; ok(); }
     logCount += batch.length;
     logBytes += batch.reduce((n, x) => n + x.e.u.length, 0);
@@ -271,21 +286,28 @@ export async function openProject<P extends { colorIdx: number }>(
     // record, and replaying it as updates on every reload cost seconds,
     // where a snapshot opens in a few ms (Ardour comparison 2026-10-29).
     if (logCount > 500 || logBytes > LOG_BYTES) {
-      // Other tabs write to the same log: take their entries into this doc
-      // first, so the snapshot that replaces the log keeps them.
-      const tx = idb.transaction(["kv", "log"], "readwrite");
-      const log = entries(await req(tx.objectStore("log").getAll()));
-      if (log.length) doc.importBatch(log.map((e) => e.u));
-      tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
-      tx.objectStore("log").clear();
-      logCount = 0; logBytes = 0;
-      await done(tx);
+      // The edits are on disk already: a compaction that fails is tried again with a later write, and never holds the log back.
+      try {
+        // Other tabs write to the same log and may have compacted it first: take their snapshot and entries into
+        // this doc, so the snapshot that replaces the log keeps them.
+        const tx = idb.transaction(["kv", "log"], "readwrite");
+        const other: Uint8Array | undefined = await req(tx.objectStore("kv").get("snap"));
+        const log = entries(await req(tx.objectStore("log").getAll()));
+        const blobs = [...(other ? [other] : []), ...log.map((e) => e.u)];
+        if (blobs.length) doc.importBatch(blobs);
+        tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
+        tx.objectStore("log").clear();
+        await done(tx);
+        logCount = 0; logBytes = 0;
+      } catch (e) {
+        console.warn("sync: couldn't compact the log", e);
+      }
     }
   }
   function persist(u: Uint8Array, own: number | null): Promise<void> {
     return new Promise((ok) => {
       queued.push({ e: own === null ? { u, own } : { u, own, p: me }, ok });
-      if (queued.length === 1) writeChain = writeChain.then(flush);
+      scheduleFlush();
     });
   }
   const ownCounter = () => doc.oplogVersion().get(me) ?? 0;
@@ -441,7 +463,7 @@ export async function openProject<P extends { colorIdx: number }>(
       if (!navigator.onLine) { netState = "offline"; changed(); return; }
       if (publishing) return;
       publishing = true;
-      void opts.local!.publish().then((ok) => {
+      void opts.local!.publish().catch(() => false).then((ok) => {
         publishing = false;
         if (ok) { published = true; connect(); return; }
         changed();
@@ -566,9 +588,21 @@ export async function openProject<P extends { colorIdx: number }>(
         // can't be saved, so they don't go out after a later promotion (Y4).
         canEdit = false;
         pendingEnds = [];
+        // The log and the snapshot are shared with the project's other tabs: only what this peer wrote goes
+        // (its own log entries); other peers' edits, and what is already compacted, stay.
         const tx = idb.transaction(["kv", "log"], "readwrite");
-        tx.objectStore("log").clear();
-        tx.objectStore("kv").delete("snap");
+        const cur = tx.objectStore("log").openCursor();
+        cur.onsuccess = () => {
+          const c = cur.result;
+          if (!c) return;
+          const mine = (x: LogEntry) => x.own !== null && (x.p ?? legacyPeer) === me;
+          const rec = c.value as LogRecord;
+          if ("b" in rec) {
+            const keep = rec.b.filter((x) => !mine(x));
+            if (!keep.length) c.delete(); else if (keep.length !== rec.b.length) c.update({ b: keep } satisfies LogRecord);
+          } else if (mine(rec)) c.delete();
+          c.continue();
+        };
         // And the peer that made them: its dropped counters must not be used
         // again, so this browser's next tab starts a new one (test 2026-10-28).
         peers = peers.filter((p) => p !== me);
@@ -646,7 +680,8 @@ export async function openProject<P extends { colorIdx: number }>(
       // A commit's update reaches persist() from Loro's callback; wait until the queue is idle.
       await new Promise((ok) => setTimeout(ok, 0));
       let w: Promise<void>;
-      do { w = writeChain; await w; } while (w !== writeChain || queued.length > 0);
+      do { w = writeChain; await w; } while ((w !== writeChain || queued.length > 0) && !writeFailed);
+      if (writeFailed) throw new Error("Couldn't save your last changes to this computer.");
     },
     auth: async (): Promise<Record<string, string>> => {
       const link = linkToken(opts.project);
@@ -685,18 +720,27 @@ export async function openProject<P extends { colorIdx: number }>(
       if (slowTimer !== null) clearTimeout(slowTimer);
       listeners.length = 0;
       blobListeners.length = 0;
-      doc.commit();
-      await new Promise((ok) => setTimeout(ok, 0));
-      let w: Promise<void>;
-      do { w = writeChain; await w; } while (w !== writeChain || queued.length > 0);
-      sendOwn(true); // a batch still waiting
-      saveMeta(true);
-      const sock = ws;
-      ws = null; joined = false;
-      sock?.close();
-      unlock();
-      // The last writes finish before IndexedDB closes.
-      setTimeout(() => idb.close(), 1000);
+      let failure: Error | null = null;
+      try {
+        doc.commit();
+        await new Promise((ok) => setTimeout(ok, 0));
+        let w: Promise<void>;
+        do { w = writeChain; await w; } while ((w !== writeChain || queued.length > 0) && !writeFailed);
+        if (writeFailed) failure = new Error("Couldn't save your last changes to this computer.");
+        sendOwn(true); // a batch still waiting
+      } catch (e) {
+        failure = e instanceof Error ? e : new Error(String(e));
+      } finally {
+        // The socket and the peer's lock go even when the last write didn't: another tab may need that peer.
+        saveMeta(true);
+        const sock = ws;
+        ws = null; joined = false;
+        sock?.close();
+        unlock();
+        // The last writes finish before IndexedDB closes.
+        setTimeout(() => idb.close(), 1000);
+      }
+      if (failure) throw failure;
     },
   };
 }
