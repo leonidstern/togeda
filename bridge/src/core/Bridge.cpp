@@ -6,6 +6,10 @@
 #endif
 
 #include <algorithm>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <thread>
 #include <fstream>
 #include <future>
 #include <stdexcept>
@@ -78,6 +82,68 @@ int paramIndex(const Slot& slot, const std::string& id) {
         if (slot.paramIds[i] == id) return int(i);
     return -1;
 }
+
+// What a new plug-in needs before it goes in a slot: its saved settings, the
+// values the project keeps per parameter id on top (the state blob can be older),
+// and its parameter list. For an instrument that loads its samples in setState
+// (Omnisphere: about a second each) this is the slow part of opening a song.
+struct SetUp {
+    bool stateFailed = false;
+    std::vector<ParamInfo> params;
+};
+void setUpPlugin(Plugin& p, const std::vector<uint8_t>& state, const json& values, SetUp& out) {
+    if (!state.empty() && !p.setState(state)) out.stateFailed = true;  // default settings; the page is told
+    out.params = p.params();
+    std::map<std::string, int> byId;
+    for (const auto& pi : out.params)
+        if (!pi.id.empty()) byId.emplace(pi.id, pi.index);
+    for (auto& [id, v] : values.items()) {
+        auto i = byId.find(id);
+        if (v.is_number() && i != byId.end()) p.setParam(i->second, std::clamp(v.get<float>(), 0.0f, 1.0f));
+    }
+}
+
+// Sets up new plug-ins that allow it (Plugin::setUpAnyThread: each in its own
+// process) off the main thread, so a song with many heavy instruments opens
+// with the window still answering (Leo 2026-11-28: 11 Omnisphere held it for
+// 3 s). kSetUps at a time: each helper loads its own samples, and more at once
+// only fight over the disk. Threads end when the queue is empty.
+class SetUps {
+public:
+    static constexpr int kSetUps = 4;
+    static SetUps& shared() {
+        static auto* s = new SetUps;  // never destroyed: a set-up may still finish while the app quits
+        return *s;
+    }
+    void post(std::function<void()> job) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(job));
+        if (threads_ >= kSetUps) return;
+        ++threads_;
+        std::thread([this] { run(); }).detach();
+    }
+
+private:
+    void run() {
+        audio_priority::userInitiated();  // the person waits for it, but it never takes time from sound
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (queue_.empty()) {
+                    --threads_;
+                    return;
+                }
+                job = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            job();
+        }
+    }
+    std::mutex mutex_;
+    std::deque<std::function<void()>> queue_;
+    int threads_ = 0;
+};
 
 // A slot's automation from the page (Leo 2026-11-28): {"<param id>": [[timeline frame, 0..1], ...]},
 // points in time order. Parameters it doesn't have are left out.
@@ -2174,9 +2240,13 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             host->create(plugin, rate, kMaxFrames,
                          [this, weak, onMain, track, key, plugin, name, state, values, request](std::unique_ptr<Plugin> p,
                                                                                                   std::string err) {
-                // Always continue on a fresh main-thread turn: some hosts call back inline.
                 std::shared_ptr<Plugin> holder(std::move(p));
-                onMain([this, weak, onMain, track, key, plugin, name, state, values, request, holder, err] {
+                auto setUp = std::make_shared<SetUp>();
+                // A plug-in in its own process is set up on a set-up thread first (setUpPlugin), then
+                // goes in on the main thread; others are set up there, once they're still wanted.
+                const bool apart = holder && holder->setUpAnyThread();
+                // Always continue on a fresh main-thread turn: some hosts call back inline.
+                auto install = [this, weak, onMain, track, key, plugin, name, state, values, request, holder, err, setUp, apart] {
                     auto sess = weak.lock();
                     if (!sess) return;
                     auto it = sess->tracks.find(track);
@@ -2191,22 +2261,17 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         t.errors[key] = err.empty() ? "could not load" : err;
                         t.errorPlugin[key] = plugin;
                     } else {
-                        // Default settings when the saved ones don't load; the page is told.
-                        if (!state.empty() && !holder->setState(state)) t.stateFailed.insert(key);
+                        if (!apart) setUpPlugin(*holder, state, values, *setUp);
+                        if (setUp->stateFailed) t.stateFailed.insert(key);
                         auto slot = std::make_shared<Slot>();
                         slot->key = key;
                         slot->pluginId = plugin;
                         slot->name = name;
                         slot->plugin = holder;
                         slot->serial = ++nextSlotSerial_;
-                        for (const auto& pi : holder->params()) {
+                        for (const auto& pi : setUp->params) {
                             if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
                             slot->paramIds[size_t(pi.index)] = pi.id;
-                        }
-                        for (auto& [id, v] : values.items()) {
-                            if (!v.is_number()) continue;
-                            int i = paramIndex(*slot, id);
-                            if (i >= 0) holder->setParam(i, std::clamp(v.get<float>(), 0.0f, 1.0f));
                         }
                         // Any thread: hold the session (not just look at it) while its list is changed.
                         slot->plugin->onParamChanged = [weak, track, key, serial = slot->serial](int index) {
@@ -2237,6 +2302,11 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         t.ready[key] = slot;
                     }
                     applyChain(sess, track);
+                };
+                if (!apart) return onMain(install);
+                SetUps::shared().post([holder, state, values, setUp, onMain, install] {
+                    setUpPlugin(*holder, state, values, *setUp);
+                    onMain(install);
                 });
             });
         } else {

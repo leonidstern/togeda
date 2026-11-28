@@ -206,6 +206,17 @@ follow, add one line here in the same PR.
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
   Stop row and mixer (Leo 2026-10-29).
+- Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
+  auditioning agents' variant scenes): the clip launcher sits between the
+  track headers and the timeline on the same rows (ui/Launcher.tsx), shown
+  while the project has scenes unless the person hides it (View, localStorage
+  `togeda.launcher`); launching overrides those tracks (their clips grey,
+  Back to Arrangement); a scene's head or a cell dragged onto the timeline
+  becomes arrangement clips one loop long at the drop (`Session.toArrangement`,
+  one undo). MIDI tracks' slots hold MIDI clips (kind "session" + `midi`,
+  notes `n:<id>`, `ml`, as on the timeline; `Session.addMidiClip`), played by
+  the launcher through the engine's note path; DAWproject export still skips
+  them.
 - **Recording is back** (Leo 2026-11-10, "add it back", for outboard gear;
   hidden 2026-10-27 to 2026-11-10): Record, Record Enable, R/F9 and a
   track's Input show by default, `?record=0` hides them
@@ -357,10 +368,12 @@ follow, add one line here in the same PR.
   on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
   setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
   left on an audio track, audio dropped on a MIDI track gets its own track);
-  MIDI tracks have no Input or Session View slots (Record Enable came
+  MIDI tracks have no Input (their Session View slots hold MIDI clips since 2026-11-28; Record Enable came
   back for MIDI recording, pick 1); + Audio,
   + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
   REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
+  The drum step sequencer was removed (Leo 2026-11-28, "remove drum midi
+  for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -498,7 +511,13 @@ follow, add one line here in the same PR.
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
 - Project loader (Leo 2026-10-29, pick 19 of the loader page; R2 of the
   moving logo page 2026-10-30): the Slab over "Opening the project", no
-  progress line or made-up steps (`ui/ProjectLoader.tsx`). While it's open the
+  progress line or made-up steps (`ui/ProjectLoader.tsx`). In the Mac app it
+  waits for the project's plug-ins and counts them ("Loading plug-ins: 7 of
+  17 (Omnisphere)", a 1 px bar; Leo 2026-11-28, "finish loading plug-ins
+  first, loading state with progress, then the full responsive UI";
+  `arrange/openWait.ts`, at most 60 s, browsers don't wait), and the app
+  sets new plug-ins up (saved settings, parameters) off its main thread,
+  4 at a time (`Bridge.cpp` SetUps; in-process plug-ins stay on main). While it's open the
   logo's four motions take turns back to back: Together, Playhead, the stereo
   meter with peak marks that hold and fall (one round), Speaker, again. The
   browser's Web Animations play them, no animation library (Leo 2026-10-29:

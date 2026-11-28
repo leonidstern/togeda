@@ -9,11 +9,13 @@ import { DRAG, placeFiles, type JamDrag, type LibraryFile } from "./browser";
 import type { Media } from "./media";
 import { RATE } from "./media";
 import type { Model } from "./model";
-import type { Session, SessionClip } from "./session";
+import { SESSION_DRAG, type Session, type SessionClip } from "./session";
 import { boundary, type LaunchClip, type Launcher } from "./launcher";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 
 type Deps = {
+  /** Selects arrangement clips (what Scene to Arrangement made). */
+  selectClips: (ids: string[]) => void;
   model: Model; data: Session; sync: SyncClient<Presence>; undo: Undo; media: Media; st: LocalState;
   canEdit: () => boolean; toast: (t: string) => void; invalidate: () => void;
   openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => void;
@@ -29,7 +31,7 @@ export const MIXER_MIN = 84, MIXER_DEFAULT = 300;
 const LEAD = Math.round(0.05 * 48000);
 
 export function sessionActions(d: Deps): Ctx["session"] {
-  const { model, data, sync, undo, media, st, canEdit, toast, invalidate, openMenu, launcher, transport } = d;
+  const { model, data, sync, undo, media, st, canEdit, toast, invalidate, openMenu, launcher, transport, selectClips } = d;
   let hovered = "";
 
   const select = (ids: string[], slot: LocalState["slot"]) => {
@@ -74,6 +76,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
   /** Items go into the slot, then the slots below on the same track (as in Live), adding scenes as needed. */
   function placeItems(items: Item[], track: string, scene: string | null) {
     if (!canEdit() || !items.length) return;
+    if (model.track(track)?.midi) { toast("A MIDI track's slots hold MIDI clips: drop audio on an audio track"); return; }
     // Checked after the files came in, before any slot is written: the scene may be gone, the audio may have no length.
     if (scene && !data.scenes().some((s) => s.id === scene)) { toast("That scene was deleted while the files came in. Drop them again."); return; }
     const bad = items.find((it) => !((media.get(it.hash)?.frames ?? it.frames) > 0));
@@ -140,7 +143,8 @@ export function sessionActions(d: Deps): Ctx["session"] {
   const launchable = (c: SessionClip): LaunchClip =>
     ({ id: c.id, blob: c.blob, o: c.o, n: c.n, ch: c.ch, gainDb: c.gainDb, len: model.ticksToFrames(c.len), loop: c.loop,
       out: Math.floor(model.ticksToFrames(model.srcToTicks(c, c.n, c.o))),
-      srcAt: (into) => c.o + model.ticksToSrc(c, model.framesToTicks(into), c.o), warp: c.warp, wb: c.wb, wm: c.wm });
+      srcAt: (into) => c.o + model.ticksToSrc(c, model.framesToTicks(into), c.o), warp: c.warp, wb: c.wb, wm: c.wm,
+      ...(c.notes ? { notes: c.notes, ...(c.ml ? { ml: c.ml } : {}) } : {}) });
   /** The frame a launch with quantise `q` (ticks) lands on: the next boundary, or the playhead when stopped. */
   function when(q: number): number {
     if (!transport.playing()) return transport.position();
@@ -155,6 +159,17 @@ export function sessionActions(d: Deps): Ctx["session"] {
   function stopTrack(track: string) {
     launcher.stopTrack(track, when(data.quantTicks("global")));
     go(false);
+  }
+
+  /** Session clips onto the timeline at `tick` (Bitwig's drag from the launcher): one clip on `track`, or a whole scene. */
+  function toArrangement(clips: { id: string; track?: string }[], tick: number, what: string): boolean {
+    if (!canEdit() || !clips.length) return false;
+    const made = undo.step(what, () => data.toArrangement(clips, Math.max(0, Math.round(tick))));
+    if (!made.length) { toast("Nothing to put there: a MIDI clip goes on a MIDI track, audio on an audio track"); return true; }
+    if (made.length < clips.length) toast(`Put ${made.length} of ${clips.length} clips on the timeline (protected tracks skipped)`);
+    st.sessionSel = [];
+    selectClips(made);
+    return true;
   }
 
   function fromSections() {
@@ -203,6 +218,13 @@ export function sessionActions(d: Deps): Ctx["session"] {
       }
     },
     fromSections,
+    dropOnTimeline(dt, track, tick) {
+      const clip = dt.getData(SESSION_DRAG.clip), scene = dt.getData(SESSION_DRAG.scene);
+      if (clip) return toArrangement([{ id: clip, ...(track ? { track } : {}) }], tick, "Clip to Arrangement");
+      if (scene) return toArrangement(data.sceneClips(scene).map((c) => ({ id: c.id })), tick, "Scene to Arrangement");
+      return false;
+    },
+    sceneToArrangement(scene, tick) { toArrangement(data.sceneClips(scene).map((c) => ({ id: c.id })), tick, "Scene to Arrangement"); },
     setLaunchQ(v) { if (canEdit()) data.setLaunchQ(v); },
     slotMenu(track, scene, x, y) {
       const clip = data.at(track, scene);
@@ -215,6 +237,8 @@ export function sessionActions(d: Deps): Ctx["session"] {
       openMenu(x, y, [
         ...(scene ? [
           { id: "sc-launch", label: "Launch Scene", run: () => launchScene(scene) },
+          { id: "sc-to-arrange", label: "Copy Scene to Arrangement at Playhead", edit: true,
+            run: () => toArrangement(data.sceneClips(scene).map((c) => ({ id: c.id })), model.framesToTicks(transport.position()), "Scene to Arrangement") },
           "-",
           { id: "sc-rename", label: "Rename Scene…", edit: true, run: () => rename(`scene:${scene}`) },
           { id: "sc-insert", label: "Insert Scene Above", edit: true, run: () => insertSceneAt(scene) },

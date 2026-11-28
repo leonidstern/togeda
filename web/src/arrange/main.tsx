@@ -32,7 +32,7 @@ import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type Export
 import { loadFxState, storeFxState } from "./fxstates";
 import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
-import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
+import { dragEnded, dragging, dragStarted, fileDrag, sessionDrag } from "./drags";
 import { audioLoad, Media, RATE, type Audio } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
@@ -81,6 +81,7 @@ import { moveSongFolder, onSongFolderOpen, renameSongFolder, showSongInFinder, s
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
+import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from "./openWait";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
 import { bringIn, takeOutside, type PeerOwners } from "./songMerge";
 import { readSongFile, type SongParts } from "./songFile";
@@ -92,6 +93,8 @@ import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles
 import { pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
 import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
+import { launcherShown } from "./ui/Launcher";
+const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
 import { framesToTc, rateLabel } from "./timecode";
@@ -276,7 +279,6 @@ const freshState = (): LocalState => ({
   rollFold: "off",
   rollDraw: false,
   trackClick: null,
-  drumView: "steps",
   rollLane: "vel",
   noteSel: { clip: "", ids: [] },
   rollFocus: null,
@@ -299,6 +301,7 @@ const freshState = (): LocalState => ({
   dropRow: null,
   trackDrop: null,
   loading: true,
+  opening: null,
   menu: null,
   shortcuts: false,
   renaming: null,
@@ -310,6 +313,7 @@ const freshState = (): LocalState => ({
   sessionSel: [],
   slot: null,
   sessionMixerH: savedMixerHeight(),
+  launcher: (() => { try { const v = localStorage.getItem(LAUNCHER_KEY); return v === "1" ? true : v === "0" ? false : null; } catch { return null; } })(),
   sessionRename: null,
   mono: false,
   bypass: false,
@@ -427,6 +431,8 @@ let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
 let fileGhost: { row: number; s: number; e: number } | null = null;
+/** Where a Session clip or scene dragged from the clip launcher would land, one per clip. */
+let launchGhosts: { row: number; s: number; e: number }[] = [];
 /** A press on a locked clip: if it turns into a drag, a toast says why nothing moves. */
 let lockedPress: { x0: number; y0: number; n: number } | null = null;
 window.addEventListener("pointerup", () => { lockedPress = null; });
@@ -780,6 +786,7 @@ const stripApi: Ctx["strip"] = {
 function newSession() {
   return sessionActions({
     model, data: sessionData, sync, undo, media, st, canEdit, toast,
+    selectClips: (ids) => select(ids),
     invalidate: () => invalidate(),
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
     launcher,
@@ -1182,6 +1189,14 @@ let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 // ---------- Song overview (./overview.ts) ----------
 
 const OVERVIEW_KEY = "daw.overview";
+/** Show or hide the clip launcher beside the timeline (ui/Launcher.tsx), mine; the frame loop sees the width change. */
+function toggleLauncher() {
+  st.launcher = !launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length);
+  try { localStorage.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
+  if (st.view === "session") setView("arrange");
+  ui.bump();
+  invalidate(false);
+}
 let overviewOn = (() => { try { return localStorage.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
 const overview = new Overview($<HTMLCanvasElement>("#overview"), { setView: setViewRange, fit: fitSong });
 $("#overview-row").hidden = !overviewOn || !!REVIEW;
@@ -1597,6 +1612,7 @@ function sceneNow(): Scene {
 
   const { ghosts, cursors, others: playheads } = scenePeople(clips, rowOf);
   if (fileGhost) ghosts.push({ ...fileGhost, color: C.accent }); // drop marks are the app's blue (Leo 2026-10-28)
+  for (const g of launchGhosts) ghosts.push({ ...g, color: C.accent });
   peopleSel = peopleSelKey();
   syncMonitor(); // the armed track or its Input may have changed
   return {
@@ -1825,6 +1841,7 @@ function frame() {
     if (!rebuild) {
       Object.assign(scene, scenePeople());
       if (fileGhost) scene.ghosts.push({ ...fileGhost, color: C.accent });
+      for (const g of launchGhosts) scene.ghosts.push({ ...g, color: C.accent });
     } else scene = buildScene();
     const k = people ? presenceKey() : lastPresenceKey;
     if (k !== lastPresenceKey) { lastPresenceKey = k; ui.shared(); }
@@ -1881,9 +1898,12 @@ function frame() {
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
+  const lr = document.getElementById("launcher-rows"); // the clip launcher's cells follow the rows (ui/Launcher.tsx)
+  if (lr) lr.style.transform = `translateY(${-st.scrollY}px)`;
   const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
   hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
+  if (lr) { lr.style.setProperty("--pin", `${pin?.shift ?? 0}px`); lr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent"); }
   if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
   if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
@@ -2329,7 +2349,7 @@ function frameLaunches(playing: boolean) {
   }
   const sum = JSON.stringify(launcher.summary(pos));
   if (sum !== launchSent) { launchSent = sum; sync.setPresence({ launch: JSON.parse(sum) }); }
-  if (st.view === "session") showLaunches(launcher, pos);
+  if (st.view === "session" || document.getElementById("launcher")) showLaunches(launcher, pos);
 }
 /** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
 function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
@@ -3899,6 +3919,11 @@ canvasEl.addEventListener("wheel", (ev) => {
 }, { passive: false });
 // A control under the pointer that took the wheel (a pan knob, a value box) keeps it: the list doesn't scroll too.
 $("#header-viewport").addEventListener("wheel", (ev) => { if (ev.defaultPrevented) return; ev.preventDefault(); scrollYBy(ev.deltaY); }, { passive: false });
+// The clip launcher's cells scroll with the tracks; sideways the wheel moves its columns.
+$("#arrangement").addEventListener("wheel", (ev) => {
+  if (ev.defaultPrevented || !(ev.target as HTMLElement).closest?.("#launcher-viewport") || Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || ev.shiftKey) return;
+  ev.preventDefault(); scrollYBy(ev.deltaY);
+}, { passive: false });
 
 function scrollYBy(dy: number) { scrollYTo(st.scrollY + dy); }
 function scrollYTo(v: number) {
@@ -4236,6 +4261,7 @@ const selectedClips = () => { const ids = new Set(clipIds()); return model.clips
 function select(keys: string[], range: LocalState["range"] = null) {
   keepPrev(keys, range);
   mark = null;
+  if (st.view !== "session" && keys.length && st.sessionSel.length) st.sessionSel = []; // a clip launcher cell gives way to the timeline's
   st.laneSel = null;
   st.selection = keys;
   st.range = range;
@@ -5938,6 +5964,7 @@ commands.push(
     run: () => { const sel = selectedClips().filter((x) => !x.lane); if (sel.length) moveClipsBy(sel, playheadTick() - Math.max(...sel.map((x) => x.span.s + model.lengthTicks(x)))); } },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
   { id: "overview", label: "Show or Hide Overview", group: "View", keys: ["Mod+Alt+O"], run: toggleOverview, viewer: true },
+  { id: "clip-launcher", label: "Show or Hide Clip Launcher", group: "View", keys: [], run: toggleLauncher, viewer: true },
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
@@ -5997,6 +6024,7 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "tempo-track": { menuLabel: () => (tempoEdit.shown() ? "Hide Tempo Track" : "Show Tempo Track") },
   "detail-view": { menuLabel: () => (st.detailHidden ? "Show Detail View" : "Hide Detail View") },
   "overview": { menuLabel: () => (overviewOn ? "Hide Overview" : "Show Overview") },
+  "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length) ? "Hide Clip Launcher" : "Show Clip Launcher") },
   "detail": { menuLabel: () => (st.fx ? "Show Clip View" : "Show Track View") },
   "view": { menuLabel: () => (st.view === "session" ? "Show Arrangement View" : "Show Session View") },
   "snap": { menuLabel: "Snap to Grid", checked: () => st.snap !== "off" },
@@ -7409,15 +7437,33 @@ timeline.addEventListener("dragover", (ev) => {
   // A Project Audio file shows where its clip will land and how long it is (C3).
   const a = fileDrag.blob ? media.get(fileDrag.blob) : undefined;
   const g = a && d.row !== null ? { row: d.row, s: d.tick, e: d.tick + model.ticksFor(d.tick, a.frames) } : null;
+  if (sessionDrag.clip || sessionDrag.scene) {
+    const lg = launchGhostsAt(d.trackId, d.tick), k = JSON.stringify(lg);
+    if (k !== JSON.stringify(launchGhosts)) { launchGhosts = lg; st.dropRow = null; invalidate(); }
+    return;
+  }
   if (st.dropRow !== d.row || g?.s !== fileGhost?.s || g?.row !== fileGhost?.row) { st.dropRow = d.row; fileGhost = g; invalidate(); }
 });
-timeline.addEventListener("dragleave", () => { st.dropRow = null; fileGhost = null; invalidate(); });
+/** The clips a launcher drag would make, as ghosts on their rows: a clip on the track under the pointer when it fits, a scene's on their own. */
+function launchGhostsAt(track: string | null, tick: number): { row: number; s: number; e: number }[] {
+  const all = sessionData.clips();
+  const list = sessionDrag.clip ? all.filter((c) => c.id === sessionDrag.clip).map((c) => ({ c, t: track && sessionData.fits(c, track) ? track : c.track }))
+    : sessionDrag.scene ? sessionData.sceneClips(sessionDrag.scene).map((c) => ({ c, t: c.track })) : [];
+  return list.flatMap(({ c, t }) => {
+    const row = rows.findIndex((r) => r.kind === "track" && r.trackId === t);
+    return row < 0 ? [] : [{ row, s: tick, e: tick + Math.max(1, c.len) }];
+  });
+}
+timeline.addEventListener("dragleave", () => { st.dropRow = null; fileGhost = null; launchGhosts = []; invalidate(); });
 timeline.addEventListener("drop", (ev) => {
   ev.preventDefault();
   st.dropRow = null;
   fileGhost = null;
+  launchGhosts = [];
   invalidate();
   const d = dropTarget(ev);
+  // A Session clip or scene from the clip launcher (ui/Launcher.tsx): onto the timeline at the drop's bar.
+  if (ev.dataTransfer && ctx.session.dropOnTimeline(ev.dataTransfer, d.trackId, d.tick)) return;
   if (ev.dataTransfer) dropItem(ev.dataTransfer, d.trackId, d.tick);
 });
 
@@ -7864,6 +7910,30 @@ bridge.onChange = () => {
   invalidate(false);
 };
 
+/**
+ * In the Mac app, opening a project waits for its plug-ins under the loader, with a count (./openWait.ts):
+ * #boot on a page load, ui/ProjectLoader.tsx (st.opening) on a switch. `gone`: another switch took over.
+ */
+function untilPluginsLoaded(gone?: () => boolean): Promise<void> {
+  if (!inApp || REVIEW) return Promise.resolve();
+  const show = (p: OpenProgress | null) => {
+    st.opening = p?.total ? p : null;
+    const boot = document.getElementById("boot");
+    if (boot) showBootProgress(boot, st.opening);
+    ui.bump();
+  };
+  return waitForPlugins({ progress: () => pluginProgress(bridge, model), bridgeState: () => bridge.state, show, gone })
+    .then(() => { st.opening = null; });
+}
+/** The count under arrange.html's loader: the same line and bar as ui/ProjectLoader.tsx. */
+function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
+  const line = boot.querySelector<HTMLElement>("[data-progress]"), bar = boot.querySelector<HTMLElement>("[data-bar]");
+  if (!line || !bar) return; // a page from before the count (an old app's own copy)
+  line.textContent = progressText(p);
+  bar.style.visibility = p ? "visible" : "hidden";
+  (bar.firstElementChild as HTMLElement).style.width = `${p ? (100 * p.done) / p.total : 0}%`;
+}
+
 // ---------- Canvas, engine, layout ----------
 
 [canvas] = await Promise.all([
@@ -7875,8 +7945,13 @@ if (engine.module()) bridge.attach(engine.module()!);
 // engine, so after attach); the first time is the user's click.
 if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
-st.loading = false;
-document.getElementById("boot")?.remove(); // the page's own loader (arrange.html, ./boot.ts): the arrangement shows at once
+// The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
+// ./openWait.ts), then the whole arrangement shows at once.
+void untilPluginsLoaded().then(() => {
+  st.loading = false;
+  document.getElementById("boot")?.remove();
+  ui.bump();
+});
 if (params.has("empty")) { // ./boot.ts opened this empty project because the last one couldn't open
   setTimeout(() => toast("Couldn't open the last project, so this is a new empty one. Your projects are in Projects."), 500);
   history.replaceState(history.state, "", location.pathname + location.search.replace(/([?&])empty=1&?/, "$1").replace(/[?&]$/, ""));
@@ -8083,7 +8158,7 @@ const menuBar = (() => {
         cmdItem("commit-track"), cmdItem("save-as-project"),
       ] },
       { title: "View", items: [
-        cmdItem("view"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("overview"),
+        cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("overview"),
         act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
         act("view:comments", panel("comments", "comments") ? "Hide Comments" : "Show Comments", () => showPanel("comments", "comments"), { enabled: !!collab }),
         act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),
@@ -8521,6 +8596,7 @@ startSongFolder(bridge, () => {
   await untilFree();
   if (p !== project || !sync) return;
   const parts: SongParts = changed ? await readSongFile(await bridge.openRead(token)) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
+  if (p !== project || !sync || switching) return; // another project opened while the file was read
   await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
     saveVersion: async (name) => { await collab?.saveNamedVersion(name); },
@@ -8587,12 +8663,24 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
   },
 } : undefined;
 
+/** Counts switches: a wait for plug-ins ends when another switch starts. */
+let switchSerial = 0;
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
-  const load = () => { if (push) location.assign(projectUrl(id)); else location.reload(); };
+  // The loader covers the window at once, from the click (ui/ProjectLoader.tsx), until the new project has drawn.
+  st.loading = true;
+  ui.bump();
+  const load = () => {
+    if (push) location.assign(projectUrl(id)); else location.reload();
+    // Staying (the page asked about unsent edits and the person said no): this project again after a while.
+    setTimeout(() => { if (!switching) { st.loading = false; ui.bump(); } }, 4000);
+  };
   // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
   if (REVIEW || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
   switching = true;
+  // A switch that never finishes (Leo 2026-11-28, "it hangs": a step waited for ever, the page idle under the loader)
+  // loads the project's page instead, as a reload opens it from scratch.
+  const stuck = setTimeout(() => { console.warn("switch project: stuck, loading the page"); location.assign(projectUrl(id)); }, 12_000);
   try {
     saveView();
     if (engine.playing()) stop();
@@ -8602,11 +8690,14 @@ async function switchProject(id: string, push = true) {
     if (wasNative) setTimeout(() => void setPlaybackEngine("native"), 1500);
     preview.stop();
     st.menu = null; st.inlineEdit = null;
-    // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before.
+    // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before. A project
+    // only on this computer has no server to answer: once flush has it on disk it's saved (before, every switch
+    // from one waited 3 s on the old project and then reloaded the page).
     await sync.flush();
+    const local = isLocalProject(project);
     const until = performance.now() + 3000;
-    while (sync.unacked() > 0 && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
-    if (sync.unacked() > 0) { switching = false; load(); return; }
+    while (!local && sync.unacked() > 0 && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
+    if (!local && sync.unacked() > 0) { switching = false; load(); return; }
     st.loading = true;
     ui.bump();
     const next = await openProject<Presence>({ project: id, relayUrl, devUser, local: localSync(id) }, initialOf());
@@ -8653,17 +8744,27 @@ async function switchProject(id: string, push = true) {
     root.render(<App ctx={ctx} project={project} />);
     sync.connect();
     collab = await mountCollab(collabHooks());
-    st.loading = false;
     if (st.loop.e > st.loop.s) applyLoop();
     dirtyModel = dirtyEngine = true;
     invalidate();
+    ui.bump();
+    // The loader goes once the new project has drawn (two frames: the layout, then the canvas), so it shows whole.
+    // In the Mac app the new project's plug-ins load first (./openWait.ts); the switch itself is done, so the
+    // stuck timer stops here.
+    clearTimeout(stuck);
+    const mine = ++switchSerial;
+    await untilPluginsLoaded(() => mine !== switchSerial || project !== id);
+    await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); if (document.hidden) setTimeout(r, 250); }); // no frames in a hidden tab
+    st.loading = false;
     ui.bump();
     window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
   } catch (e) {
     console.warn("switch project", e);
     load();
   } finally {
+    clearTimeout(stuck);
     switching = false;
+    invalidate(); // the scene again with edits allowed (it was built while switching, as if read only)
   }
 }
 addEventListener("popstate", () => { const id = projectFromUrl(); if (id && id !== project) void switchProject(id, false); });
