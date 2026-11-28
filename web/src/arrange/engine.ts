@@ -3,7 +3,7 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, isWarped, Model, notesIn, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
 import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
@@ -657,8 +657,19 @@ export class Engine {
       head: boolean; tail: boolean; pre: number; after: number };
     const pieces: Part[] = [];
     const spans: DiskSpan[] = [], keep = new Set<string>();
+    // A MIDI clip's notes between ticks s and e, each as the engine's test tone (stage 1).
+    const rate = model.rate(), fpt = model.midiFramesPerTick();
+    const midiNotes = (ti: number, c: Clip, s: number, e: number) => {
+      const o = c.span.o / fpt, a = o + (s - c.span.s), b = Math.min(o + c.span.n / fpt, o + (e - c.span.s));
+      for (const n of notesIn(c, a, b)) {
+        const t0 = c.span.s + Math.max(n.t, a) - o, t1 = c.span.s + Math.min(n.t + n.d, b) - o;
+        const f0 = model.ticksToFrames(t0), f1 = model.ticksToFrames(t1);
+        if (f1 > f0) sw.note(ti, f0, f1 - f0, 440 * Math.pow(2, (n.p - 69) / 12) / rate, 0.3 * (n.v / 127));
+      }
+    };
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
+      if (c.notes) { midiNotes(ti, c, s, e); return; } // a MIDI clip: its notes, as the test tone
       // A Time clip's start to the frame (model.ts Clip.tf).
       const start = s === c.span.s ? model.clipFrame(c) : model.ticksToFrames(s);
       const bpm = isWarped(c) ? model.warpTempo(c, media.get(c.blob!)?.frames ?? c.span.o + c.span.n) : 0;

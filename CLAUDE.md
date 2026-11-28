@@ -225,8 +225,21 @@ follow, add one line here in the same PR.
   by default", "not microphone"): `in` null is None, "mic" the microphone;
   Record with no armed track or an Input of None says to pick one (no new
   track is made).
-- **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
-  Togeda Bridge (not Web MIDI); mappings are private per user.
+- **MIDI tracks and the piano roll** (Leo 2026-11-28, "midi piano roll like
+  in ableton", the agent-first plan: agents write notes, you refine them).
+  Stage 1: a MIDI track is an audio track with `midi: true`; a MIDI clip is a
+  clip with `midi: true`, blob null, a steady 120 BPM "source" (warp on,
+  `wb` 120, so trims, splits and copies work as on warped audio) and one key
+  per note `n:<id>` = [pitch, tick, length, velocity] in source ticks (two
+  people's edits of different notes merge), loop `ml`. The piano roll is in
+  the Clip View (fixed 304 px, ui/PianoRoll.tsx), Live's mouse moves. No
+  instruments for now ("no need synths now maybe s1 for tests"): notes play
+  the engine's test tone (snapshot op 12, `renderNotes`). Agents write notes
+  through `arrange/midiOps.ts` (beats from the clip's start, pitch names, C3 =
+  60), one named commit per call. Later stages: changed bars tinted, comments
+  on ranges, agent edits wait while you edit, A/B/C versions; instruments
+  stay parked. MIDI *controllers* work through Togeda Bridge (not Web MIDI);
+  mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
@@ -553,7 +566,7 @@ follow, add one line here in the same PR.
   Hardware Insert (Pro Tools' H/W Insert: Output/Input pairs, Send, Return,
   Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and
   Start/Stop to a synth's own sequencer, its audio back into an audio track;
-  no MIDI notes, MIDI tracks stay parked) are built-in plug-ins of the Togeda
+  no MIDI notes to the synth yet) are built-in plug-ins of the Togeda
   app (`bridge/src/core/Hardware.h`, docs/dev/bridge.md), Mac only, with the
   Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
   Export) run through the gear in real time; the gear stays on the Mac it was
@@ -674,8 +687,8 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), MIDI tracks and instruments
-(parked), the timeline playhead layer, meters on the Clip FX card, Apple
+Capture/BPM-detect-when-stopped (dropped), MIDI instruments (parked; MIDI
+tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
 an Electron app (2026-11-08: the Mac app is Togeda Bridge's own window),

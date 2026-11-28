@@ -1,0 +1,553 @@
+// Piano roll (Leo 2026-11-28, "midi piano roll like in ableton", stage 1):
+// a MIDI clip's notes in the Clip View, as Live's MIDI editor works, drawn in
+// Togeda's own look. Keys down the left (click one to hear it), bars on the
+// ruler, notes on the grid, velocity under it.
+//
+// - Double-click the grid: a note there, one grid step long (the last length
+//   you gave one, as Live). Double-click a note: it goes.
+// - Drag a note to move it (time on the grid, pitch by rows); its right edge
+//   to change its length, its left edge to move its start. Option-drag copies.
+// - Drag on the empty grid: box-select (Shift adds). Delete removes the
+//   selection, Up/Down move it a semitone (Shift: an octave), Left/Right a
+//   grid step, Cmd+A selects every note.
+// - Velocity: drag a note's stem in the lane under the grid (all selected
+//   notes move by as much).
+// - The loop brace on the ruler (Loop on in the clip's settings): drag its
+//   ends to set the loop, its middle to move it.
+// Edits snap to the toolbar's grid (a sixteenth when it's Bar, Frame or Off);
+// Cmd held puts them where you let go. Each gesture is one Undo step.
+// Cmd+scroll or a pinch zooms, scroll moves through the pitches, Shift+scroll
+// along the clip. Notes are in the clip's source ticks (model.ts Clip.notes);
+// the view and the snap are in the timeline's ticks.
+
+import { useEffect, useRef, useState } from "react";
+import { dark } from "../canvas";
+import { C } from "../../palette";
+import { dragEnded, dragStarted } from "../drags";
+import { PPQ, notesIn, type Clip, type Note } from "../model";
+import { info } from "../info";
+import { isMac } from "../keys";
+import { rulerMarks } from "../rulerMarks";
+import { fmtBars } from "../values";
+import { useApp } from "./ctx";
+
+const RULER = 24;
+const KEYS = 44;
+const VEL = 52;
+const ROW = 10;
+const EDGE = 5; // px of a note's ends that change its length
+const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
+const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const BLACK = new Set([1, 3, 6, 8, 10]);
+/** C3 is middle C (60), as in Live and Logic. */
+export const noteName = (p: number) => `${NAMES[p % 12]}${Math.floor(p / 12) - 2}`;
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+// A short tone for the keys and new notes, as the engine's test tone sounds (no instruments yet).
+let audition: AudioContext | null = null;
+export function hearNote(p: number, v = 100) {
+  try {
+    audition ??= new AudioContext();
+    const t = audition.currentTime, o = audition.createOscillator(), g = audition.createGain();
+    o.frequency.value = 440 * Math.pow(2, (p - 69) / 12);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.3 * (v / 127), t + 0.003);
+    g.gain.setValueAtTime(0.3 * (v / 127), t + 0.25);
+    g.gain.linearRampToValueAtTime(0, t + 0.3);
+    o.connect(g).connect(audition.destination);
+    o.start(t); o.stop(t + 0.32);
+  } catch { /* no audio here: the note is still written */ }
+}
+
+type Grab =
+  | { kind: "move" | "len" | "start"; id: string; x0: number; y0: number; t0: number; p0: number; copy: boolean; moved: boolean }
+  | { kind: "box"; x0: number; y0: number; x1: number; y1: number; add: boolean; moved: boolean }
+  | { kind: "vel"; id: string; y0: number; v0: number; moved: boolean }
+  | { kind: "loop-s" | "loop-e" | "loop-move"; x0: number; l0: [number, number]; moved: boolean }
+  | { kind: "ruler"; x0: number; moved: boolean };
+
+export function PianoRoll({ clip, color }: { clip: Clip; color: string }) {
+  const app = useApp();
+  const { model, canEdit, undo } = app;
+  const box = useRef<HTMLDivElement>(null);
+  const cv = useRef<HTMLCanvasElement>(null);
+  const grab = useRef<Grab | null>(null);
+  // Notes as they are mid-drag (by id; copies under new keys), and the loop mid-drag.
+  const [draft, setDraft] = useState<{ notes?: Map<string, Note>; loop?: [number, number] }>({});
+  const [sel, setSel] = useState<{ clip: string; ids: Set<string> }>({ clip: clip.id, ids: new Set() });
+  const selIds = sel.clip === clip.id ? sel.ids : new Set<string>();
+  const select = (ids: Iterable<string>) => setSel({ clip: clip.id, ids: new Set(ids) });
+  const [zoom, setZoom] = useState<{ clip: string; v0: number; v1: number } | null>(null);
+  const lastLen = useRef(0);
+  useEffect(() => { if (!grab.current) setDraft({}); }, [clip]);
+
+  const fpt = model.midiFramesPerTick();
+  const o = clip.span.o / fpt, len = clip.span.n / fpt;
+  /** Timeline tick of a source tick, and back. */
+  const shift = clip.span.s - o;
+  const s = clip.span.s, e = s + len;
+  const base = clip.notes ?? [];
+  const notes: Note[] = draft.notes
+    ? [...base.filter((n) => !draft.notes!.has(n.id)), ...draft.notes.values()]
+    : base;
+  const loop = draft.loop ?? clip.ml ?? null;
+
+  // Pitches shown: the clip's notes in the middle at first (C3 up an octave for an empty clip).
+  const [top, setTop] = useState<{ clip: string; p: number } | null>(null);
+  const span0 = base.length ? [Math.min(...base.map((n) => n.p)), Math.max(...base.map((n) => n.p))] : [60, 72];
+  const rows = () => Math.max(1, Math.floor(((box.current?.clientHeight ?? 200) - RULER - VEL) / ROW));
+  const topP = top && top.clip === clip.id ? top.p : clamp(Math.round((span0[0] + span0[1]) / 2 + rows() / 2), rows() - 1, 127);
+  // Kept once shown, so adding or moving notes never scrolls the keys under the pointer.
+  useEffect(() => { if (!top || top.clip !== clip.id) setTop({ clip: clip.id, p: topP }); });
+
+  // The view: the clip with a beat on either side, or where it was zoomed to.
+  const f0 = Math.max(0, s - PPQ), f1 = e + PPQ;
+  const zoomed = zoom && zoom.clip === clip.id ? zoom : null;
+  const v0 = zoomed?.v0 ?? f0, v1 = zoomed?.v1 ?? f1;
+  const view = (a: number, b: number) => {
+    const l = clamp(b - a, PPQ / 4, Math.max(PPQ, (f1 - f0) * 4));
+    const st = clamp(a + (b - a - l) / 2, 0, Math.max(0, f1 + (f1 - f0) * 3 - l));
+    setZoom({ clip: clip.id, v0: st, v1: st + l });
+  };
+
+  const geom = () => {
+    const w = box.current?.clientWidth ?? 1, h = box.current?.clientHeight ?? 1;
+    const gw = Math.max(1, w - KEYS);
+    const x = (t: number) => KEYS + ((t - v0) / (v1 - v0)) * gw;
+    const tick = (px: number) => v0 + ((px - KEYS) / gw) * (v1 - v0);
+    const gridBottom = h - VEL;
+    const y = (p: number) => RULER + (topP - p) * ROW;
+    const pitch = (py: number) => topP - Math.floor((py - RULER) / ROW);
+    return { w, h, x, tick, y, pitch, gridBottom };
+  };
+
+  /** The grid step in ticks: the toolbar's note value, a sixteenth for Bar, Frame or Off. */
+  const step = () => {
+    const sn = app.st.snap;
+    if (/^\d+t$/.test(sn)) return ((PPQ * 4) / Number(sn.slice(0, -1))) * (2 / 3);
+    if (/^\d+$/.test(sn)) return (PPQ * 4) / Number(sn);
+    return PPQ / 4;
+  };
+  const free = (ev: { metaKey: boolean; ctrlKey: boolean }) => (isMac ? ev.metaKey : ev.ctrlKey);
+  /** A timeline tick on the grid (counted from the bar lines), unless free. */
+  const snapT = (t: number, off: boolean) => {
+    if (off) return Math.round(t);
+    const g = step(), bar = model.ticksPerBar();
+    const b0 = Math.floor(t / bar) * bar;
+    return b0 + Math.round((t - b0) / g) * g;
+  };
+
+  // ---------- Writing ----------
+  const editable = canEdit();
+  const write = (name: string, put: Note[], remove: string[] = []) => {
+    if (!editable) return [] as string[];
+    let ids: string[] = [];
+    undo.step(name, () => { ids = model.editNotes(clip.id, { put, remove }) ?? []; });
+    return ids;
+  };
+  const addNote = (px: number, py: number, off: boolean) => {
+    const { tick, pitch } = geom();
+    const p = clamp(pitch(py), 0, 127);
+    const t = snapT(tick(px), off);
+    const d = lastLen.current || step();
+    const ids = write("Add Note", [{ p, t: Math.max(0, t - shift), d, v: 100 } as Note]);
+    if (ids.length) select(ids);
+    hearNote(p);
+  };
+
+  // ---------- Hit tests ----------
+  const noteAt = (px: number, py: number): { n: Note; part: "move" | "len" | "start" } | null => {
+    const { x, y } = geom();
+    if (py < RULER || py >= geom().gridBottom || px < KEYS) return null;
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i], nx0 = x(n.t + shift), nx1 = x(n.t + n.d + shift), ny = y(n.p);
+      if (py < ny || py >= ny + ROW || px < nx0 - 1 || px > nx1 + 1) continue;
+      const wide = nx1 - nx0 > EDGE * 3;
+      return { n, part: wide && px > nx1 - EDGE ? "len" : wide && px < nx0 + EDGE ? "start" : "move" };
+    }
+    return null;
+  };
+  const velAt = (px: number): Note | null => {
+    const { x } = geom();
+    let best: Note | null = null, d = 5;
+    for (const n of notes) { const k = Math.abs(x(n.t + shift) - px); if (k < d) { d = k; best = n; } }
+    return best;
+  };
+  const loopPart = (px: number): "loop-s" | "loop-e" | "loop-move" | null => {
+    if (!loop) return null;
+    const { x } = geom(), a = x(loop[0] + shift), b = x(loop[0] + loop[1] + shift);
+    if (Math.abs(px - a) < 5) return "loop-s";
+    if (Math.abs(px - b) < 5) return "loop-e";
+    return px > a && px < b ? "loop-move" : null;
+  };
+
+  // ---------- Drawing ----------
+  function draw() {
+    const el = cv.current, b = box.current;
+    if (!el || !b) return;
+    const { w, h, x, y, gridBottom } = geom();
+    const dpr = devicePixelRatio || 1;
+    if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+      el.width = Math.round(w * dpr); el.height = Math.round(h * dpr);
+      el.style.width = `${w}px`; el.style.height = `${h}px`;
+    }
+    const g = el.getContext("2d")!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.font = font;
+    g.textBaseline = "middle";
+    // Rows: black keys' rows a step darker, C rows with a line above.
+    g.fillStyle = C.track;
+    g.fillRect(KEYS, RULER, w - KEYS, gridBottom - RULER);
+    const lowP = topP - rows() + 1;
+    for (let p = topP; p >= Math.max(0, lowP - 1); p--) {
+      const ry = y(p);
+      if (ry >= gridBottom) break;
+      if (BLACK.has(p % 12)) { g.fillStyle = C.lane; g.fillRect(KEYS, ry, w - KEYS, ROW); }
+      if (p % 12 === 0) { g.fillStyle = C.panel; g.fillRect(KEYS, ry + ROW - 1, w - KEYS, 1); }
+    }
+    // The clip's part of its source: outside it the grid is dimmed (Live's clip region).
+    // Bars, beats and grid steps.
+    const sigs = model.tempoMap().sigStarts().map((sg) => ({ bar: sg.bar, tick: sg.tick, tpb: (PPQ * 4 * sg.n) / sg.d, beat: (PPQ * 4) / sg.d }));
+    const gstep = step(), px = (w - KEYS) / (v1 - v0);
+    if (gstep * px >= 6) {
+      for (let t = Math.ceil(v0 / gstep) * gstep; t <= v1; t += gstep) {
+        g.fillStyle = C.beat; g.fillRect(Math.round(x(t)), RULER, 1, gridBottom - RULER);
+      }
+    }
+    const { marks } = rulerMarks(sigs, v0, v1, px, (t) => g.measureText(t).width);
+    g.fillStyle = C.panel;
+    g.fillRect(KEYS, 0, w - KEYS, RULER);
+    for (const m of marks) {
+      const bx = Math.round(x(m.t)) + 0.5;
+      if (bx < KEYS) continue;
+      if (!m.sub) { g.fillStyle = C.bar; g.fillRect(bx, RULER, 1, gridBottom - RULER); g.fillStyle = C.sel; g.fillRect(bx, RULER, 1, gridBottom - RULER); }
+      g.fillStyle = C.ctl;
+      g.fillRect(bx, m.sub ? RULER / 2 : 0, 1, m.sub ? RULER / 2 : RULER);
+      g.fillStyle = C.text2;
+      g.fillText(m.text, bx + 4, RULER / 2);
+    }
+    // Outside the clip: dimmed.
+    g.fillStyle = "rgba(0,0,0,0.35)";
+    const xs = Math.max(KEYS, x(s)), xe = Math.min(w, x(e));
+    if (xs > KEYS) g.fillRect(KEYS, RULER, xs - KEYS, h - RULER);
+    if (xe < w) g.fillRect(xe, RULER, w - xe, h - RULER);
+    g.fillStyle = C.line;
+    g.fillRect(0, RULER - 1, w, 1);
+    // The loop brace (Live's), on the ruler.
+    if (loop) {
+      const a = x(loop[0] + shift), bb = x(loop[0] + loop[1] + shift);
+      g.fillStyle = C.ctl;
+      g.fillRect(a, 2, bb - a, 6);
+      g.fillStyle = C.text;
+      g.fillRect(a, 2, 2, RULER - 4); g.fillRect(bb - 2, 2, 2, RULER - 4);
+    }
+    // Repeats of the loop past its end: faint, not editable.
+    const ink = dark(color) ? C.white : C.ink;
+    if (loop) {
+      const ghosts = notesIn({ notes, ml: loop }, o, o + len).filter((n) => n.t >= loop[0] + loop[1] || n.t < loop[0]);
+      g.globalAlpha = 0.35;
+      g.fillStyle = color;
+      for (const n of ghosts) {
+        const nx0 = x(n.t + shift), nx1 = x(n.t + n.d + shift), ny = y(n.p);
+        if (ny < RULER || ny >= gridBottom || nx1 < KEYS || nx0 > w) continue;
+        g.fillRect(Math.max(KEYS, nx0), ny + 1, Math.max(2, nx1 - Math.max(KEYS, nx0) - 1), ROW - 2);
+      }
+      g.globalAlpha = 1;
+    }
+    // Notes: the track's color, selected ones blue (the accent means selected).
+    g.save();
+    g.beginPath(); g.rect(KEYS, RULER, w - KEYS, gridBottom - RULER); g.clip();
+    for (const n of notes) {
+      const nx0 = x(n.t + shift), nx1 = x(n.t + n.d + shift), ny = y(n.p);
+      if (ny + ROW < RULER || ny >= gridBottom || nx1 < KEYS || nx0 > w) continue;
+      const on = selIds.has(n.id);
+      const outside = n.t + n.d <= o || n.t >= o + len;
+      g.globalAlpha = outside ? 0.45 : 0.55 + 0.45 * (n.v / 127);
+      g.fillStyle = on ? C.accent : color;
+      g.beginPath(); g.roundRect(nx0 + 0.5, ny + 1, Math.max(2, nx1 - nx0 - 1), ROW - 2, 1); g.fill();
+      g.globalAlpha = 1;
+      if (nx1 - nx0 > 34) { g.fillStyle = on ? C.white : ink; g.fillText(noteName(n.p), nx0 + 4, ny + ROW / 2 + 0.5); }
+    }
+    g.restore();
+    // A box being dragged.
+    const gb = grab.current;
+    if (gb?.kind === "box" && gb.moved) {
+      g.fillStyle = "rgba(10,132,255,0.14)";
+      g.fillRect(Math.min(gb.x0, gb.x1), Math.min(gb.y0, gb.y1), Math.abs(gb.x1 - gb.x0), Math.abs(gb.y1 - gb.y0));
+      g.fillStyle = C.accent;
+      g.strokeStyle = C.accent; g.lineWidth = 1;
+      g.strokeRect(Math.min(gb.x0, gb.x1) + 0.5, Math.min(gb.y0, gb.y1) + 0.5, Math.abs(gb.x1 - gb.x0), Math.abs(gb.y1 - gb.y0));
+    }
+    // Velocity lane.
+    g.fillStyle = C.lane;
+    g.fillRect(KEYS, gridBottom, w - KEYS, VEL);
+    g.fillStyle = C.line;
+    g.fillRect(0, gridBottom, w, 1);
+    for (const n of notes) {
+      const nx = x(n.t + shift);
+      if (nx < KEYS || nx > w) continue;
+      const hh = ((VEL - 10) * n.v) / 127, vy = h - 4 - hh;
+      g.fillStyle = selIds.has(n.id) ? C.accent : color;
+      g.fillRect(Math.round(nx), vy, 2, hh);
+      g.fillRect(Math.round(nx) - 2, vy, 6, 2);
+    }
+    // Keys: white keys full width, black keys shorter, C named on its key (C3 is middle C).
+    g.fillStyle = C.panel;
+    g.fillRect(0, 0, KEYS, h);
+    g.save();
+    g.beginPath(); g.rect(0, RULER, KEYS, gridBottom - RULER); g.clip();
+    for (let p = topP; p >= Math.max(0, lowP - 1); p--) {
+      const ry = y(p);
+      if (BLACK.has(p % 12)) continue;
+      g.fillStyle = C.text2;
+      g.fillRect(0, ry, KEYS - 1, ROW);
+      // A line between white keys that meet with no black key between (B-C, E-F).
+      if (p % 12 === 0 || p % 12 === 5) { g.fillStyle = C.sel; g.fillRect(0, ry + ROW - 1, KEYS - 1, 1); }
+      if (p % 12 === 0) { g.fillStyle = C.ink; g.fillText(noteName(p), KEYS - 4 - g.measureText(noteName(p)).width, ry + ROW / 2 + 0.5); }
+    }
+    for (let p = topP; p >= Math.max(0, lowP - 1); p--) {
+      if (!BLACK.has(p % 12)) continue;
+      g.fillStyle = C.ink;
+      g.fillRect(0, y(p), Math.round(KEYS * 0.58), ROW);
+    }
+    g.restore();
+    g.fillStyle = C.panel; g.fillRect(0, 0, KEYS, RULER);
+    g.fillStyle = C.panel; g.fillRect(0, gridBottom, KEYS, VEL);
+    g.fillStyle = C.text3; g.fillText("Vel", 8, gridBottom + VEL / 2);
+    g.fillStyle = C.line; g.fillRect(KEYS - 1, 0, 1, h);
+    // The playhead.
+    const ph = app.playhead();
+    if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
+  }
+  useEffect(() => { draw(); });
+  useEffect(() => {
+    let raf = 0, last = "";
+    const loopFn = () => {
+      const key = `${app.playhead()}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
+      if (key !== last) { last = key; draw(); }
+      raf = requestAnimationFrame(loopFn);
+    };
+    raf = requestAnimationFrame(loopFn);
+    return () => cancelAnimationFrame(raf);
+  });
+
+  // ---------- Wheel ----------
+  const wheel = useRef<(ev: WheelEvent) => void>(() => {});
+  wheel.current = (ev) => {
+    ev.preventDefault();
+    const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left;
+    const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+      const k = Math.exp(-clamp(d, -25, 25) * 0.01), { tick } = geom(), at = tick(px), l = (v1 - v0) / k;
+      const f = (px - KEYS) / Math.max(1, r.width - KEYS);
+      view(at - f * l, at - f * l + l);
+      return;
+    }
+    if (ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+      const by = ((ev.shiftKey ? ev.deltaY : ev.deltaX) / r.width) * (v1 - v0);
+      view(v0 + by, v1 + by);
+      return;
+    }
+    const by = Math.round(-ev.deltaY / 12) || -Math.sign(ev.deltaY);
+    setTop({ clip: clip.id, p: clamp(topP + by, rows() - 1, 127) });
+  };
+  useEffect(() => {
+    const el = cv.current;
+    if (!el) return;
+    const on = (ev: WheelEvent) => wheel.current(ev);
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  }, []);
+
+  // ---------- Pointer ----------
+  function onDown(ev: React.PointerEvent) {
+    if (ev.button !== 0) return;
+    cv.current?.focus();
+    const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+    const { pitch, gridBottom } = geom();
+    if (px < KEYS && py >= RULER && py < gridBottom) { hearNote(clamp(pitch(py), 0, 127)); return; }
+    if (py < RULER) {
+      const lp = editable ? loopPart(px) : null;
+      grab.current = lp && loop ? { kind: lp, x0: px, l0: [...loop] as [number, number], moved: false } : { kind: "ruler", x0: px, moved: false };
+    } else if (py >= gridBottom) {
+      const n = editable ? velAt(px) : null;
+      if (!n) return;
+      if (!selIds.has(n.id)) select([n.id]);
+      grab.current = { kind: "vel", id: n.id, y0: py, v0: n.v, moved: false };
+    } else {
+      const hit = noteAt(px, py);
+      if (hit && editable) {
+        if (ev.shiftKey) { const next = new Set(selIds); if (next.has(hit.n.id)) next.delete(hit.n.id); else next.add(hit.n.id); select(next); }
+        else if (!selIds.has(hit.n.id)) select([hit.n.id]);
+        grab.current = { kind: hit.part, id: hit.n.id, x0: px, y0: py, t0: hit.n.t, p0: hit.n.p, copy: ev.altKey, moved: false };
+        if (hit.part === "move") hearNote(hit.n.p, hit.n.v);
+      } else {
+        grab.current = { kind: "box", x0: px, y0: py, x1: px, y1: py, add: ev.shiftKey, moved: false };
+      }
+    }
+    (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
+    dragStarted(() => { grab.current = null; setDraft({}); });
+  }
+
+  function onMove(ev: React.PointerEvent) {
+    const gb = grab.current;
+    const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+    if (!gb) {
+      const hit = noteAt(px, py), lp = py < RULER ? loopPart(px) : null;
+      cv.current!.style.cursor = hit?.part === "len" || hit?.part === "start" || lp === "loop-s" || lp === "loop-e" ? "ew-resize" : hit ? "grab" : "default";
+      info.dom(hit ? `${noteName(hit.n.p)} · velocity ${hit.n.v} · ${model.barsText(hit.n.t + shift)}` : px < KEYS ? "Click a key to hear it" : py >= geom().gridBottom ? "Drag a stem to set its note's velocity" : "Double-click to add a note, drag to select");
+      return;
+    }
+    const { tick, pitch } = geom(), off = free(ev);
+    const per = (v1 - v0) / Math.max(1, r.width - KEYS);
+    if (gb.kind === "box") {
+      gb.x1 = px; gb.y1 = py; gb.moved ||= Math.abs(px - gb.x0) + Math.abs(py - gb.y0) > 3;
+      const ta = tick(Math.min(gb.x0, px)) - shift, tb = tick(Math.max(gb.x0, px)) - shift;
+      const pa = pitch(Math.max(gb.y0, py)), pb = pitch(Math.min(gb.y0, py));
+      const inBox = notes.filter((n) => n.t < tb && n.t + n.d > ta && n.p >= pa && n.p <= pb).map((n) => n.id);
+      select(gb.add ? [...selIds, ...inBox] : inBox);
+      draw();
+      return;
+    }
+    if (gb.kind === "vel") {
+      gb.moved = true;
+      const dv = Math.round(((gb.y0 - py) / (VEL - 10)) * 127);
+      const m = new Map<string, Note>();
+      for (const n of base) if (selIds.has(n.id) || n.id === gb.id) m.set(n.id, { ...n, v: clamp(n.v + dv, 1, 127) });
+      setDraft({ notes: m });
+      const me = m.get(gb.id);
+      if (me) info.drag(`Velocity ${me.v}`);
+      return;
+    }
+    if (gb.kind === "ruler") { gb.moved ||= Math.abs(px - gb.x0) > 3; return; }
+    if (gb.kind === "loop-s" || gb.kind === "loop-e" || gb.kind === "loop-move") {
+      gb.moved = true;
+      const dt = (px - gb.x0) * per, [a, l] = gb.l0;
+      let next: [number, number];
+      if (gb.kind === "loop-move") { const ns = snapT(a + dt + shift, off) - shift; next = [Math.max(0, ns), l]; }
+      else if (gb.kind === "loop-s") { const ns = clamp(snapT(a + dt + shift, off) - shift, 0, a + l - step()); next = [ns, a + l - ns]; }
+      else { const ne = Math.max(a + step(), snapT(a + l + dt + shift, off) - shift); next = [a, ne - a]; }
+      setDraft({ loop: next });
+      info.drag(`Loop ${model.barsText(next[0] + shift)} to ${model.barsText(next[0] + next[1] + shift)}`);
+      return;
+    }
+    // Notes: move, length or start; the grabbed note leads, the other selected notes keep their place to it.
+    if (!("id" in gb)) return;
+    const lead = base.find((n) => n.id === gb.id);
+    if (!lead) return;
+    if (!gb.moved && Math.abs(px - gb.x0) + Math.abs(py - gb.y0) < 3) return;
+    gb.moved = true;
+    const ids = selIds.has(gb.id) ? selIds : new Set([gb.id]);
+    const m = new Map<string, Note>();
+    if (gb.kind === "move") {
+      const t = snapT(lead.t + shift + (px - gb.x0) * per, off) - shift, dt = t - lead.t;
+      const dp = pitch(py) - pitch(gb.y0);
+      for (const n of base) {
+        if (!ids.has(n.id)) continue;
+        const moved = { ...n, t: Math.max(0, n.t + dt), p: clamp(n.p + dp, 0, 127) };
+        m.set(gb.copy ? `copy:${n.id}` : n.id, gb.copy ? { ...moved, id: `copy:${n.id}` } : moved);
+      }
+      const nl = m.get(gb.copy ? `copy:${gb.id}` : gb.id);
+      if (nl && nl.p !== (draft.notes?.get(gb.copy ? `copy:${gb.id}` : gb.id)?.p ?? lead.p)) hearNote(nl.p, nl.v);
+      if (nl) info.drag(`${gb.copy ? "Copy " : ""}${noteName(nl.p)} · ${model.barsText(nl.t + shift)}`);
+    } else if (gb.kind === "len") {
+      const end = snapT(lead.t + lead.d + shift + (px - gb.x0) * per, off) - shift, dd = end - (lead.t + lead.d);
+      for (const n of base) if (ids.has(n.id)) m.set(n.id, { ...n, d: Math.max(off ? 1 : step() / 4, n.d + dd) });
+      const nl = m.get(gb.id);
+      if (nl) info.drag(`Length ${fmtBars(nl.d, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)}`);
+    } else {
+      const start = snapT(lead.t + shift + (px - gb.x0) * per, off) - shift, dt = start - lead.t;
+      for (const n of base) {
+        if (!ids.has(n.id)) continue;
+        const t = clamp(n.t + dt, 0, n.t + n.d - 1);
+        m.set(n.id, { ...n, t, d: n.t + n.d - t });
+      }
+    }
+    setDraft({ notes: m });
+  }
+
+  function onUp() {
+    const gb = grab.current;
+    grab.current = null;
+    if (gb) { dragEnded(); info.drag(""); }
+    if (!gb) return;
+    if (gb.kind === "ruler") { if (!gb.moved) app.act.locate(Math.max(0, app.snap(geom().tick(gb.x0), false))); return; }
+    if (gb.kind === "box") { if (!gb.moved && !gb.add) select([]); draw(); return; }
+    if (!gb.moved) { setDraft({}); return; }
+    if (gb.kind === "loop-s" || gb.kind === "loop-e" || gb.kind === "loop-move") {
+      const l = draft.loop;
+      if (l && editable) undo.step("Move Loop", () => model.setMidiLoop(clip.id, l));
+      return;
+    }
+    const m = draft.notes;
+    if (!m || !editable || !("id" in gb)) { setDraft({}); return; }
+    if (gb.kind === "move" && gb.copy) {
+      const ids = write("Copy Notes", [...m.values()].map(({ id: _, ...n }) => n as Note));
+      select(ids);
+    } else {
+      write(gb.kind === "vel" ? "Change Velocity" : gb.kind === "move" ? "Move Notes" : "Change Note Length", [...m.values()]);
+      if (gb.kind === "len") { const nl = m.get(gb.id); if (nl) lastLen.current = nl.d; }
+    }
+  }
+
+  function onDouble(ev: React.MouseEvent) {
+    if (!editable) return;
+    const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+    if (py < RULER) { setZoom(null); return; }
+    if (px < KEYS || py >= geom().gridBottom) return;
+    const hit = noteAt(px, py);
+    if (hit) { write("Delete Note", [], [hit.n.id]); select([]); return; }
+    addNote(px, py, free(ev));
+  }
+
+  function onKey(ev: React.KeyboardEvent) {
+    if (!editable) return;
+    const ids = [...selIds];
+    if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA") { ev.preventDefault(); select(base.map((n) => n.id)); return; }
+    if (!ids.length) return;
+    const chosen = base.filter((n) => selIds.has(n.id));
+    if (ev.key === "Delete" || ev.key === "Backspace") {
+      ev.preventDefault();
+      write(ids.length > 1 ? "Delete Notes" : "Delete Note", [], ids);
+      select([]);
+    } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+      ev.preventDefault();
+      const dp = (ev.key === "ArrowUp" ? 1 : -1) * (ev.shiftKey ? 12 : 1);
+      if (chosen.some((n) => n.p + dp < 0 || n.p + dp > 127)) return;
+      write("Transpose Notes", chosen.map((n) => ({ ...n, p: n.p + dp })));
+      if (chosen.length === 1) hearNote(chosen[0].p + dp, chosen[0].v);
+    } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      ev.preventDefault();
+      const dt = (ev.key === "ArrowRight" ? 1 : -1) * step();
+      if (chosen.some((n) => n.t + dt < 0)) return;
+      write("Move Notes", chosen.map((n) => ({ ...n, t: n.t + dt })));
+    }
+  }
+
+  function onMenu(ev: React.MouseEvent) {
+    ev.preventDefault();
+    if (!editable) return;
+    const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+    const hit = noteAt(px, py);
+    if (hit && !selIds.has(hit.n.id)) select([hit.n.id]);
+    const ids = hit && !selIds.has(hit.n.id) ? [hit.n.id] : [...selIds];
+    const chosen = base.filter((n) => ids.includes(n.id));
+    app.act.openMenu(ev.clientX, ev.clientY, [
+      { id: "notes-select-all", label: "Select All Notes", keys: isMac ? "⌘A" : "Ctrl+A", run: () => select(base.map((n) => n.id)) },
+      { id: "notes-quantize", label: "Quantize Notes to Grid", disabled: !chosen.length, run: () => {
+        write("Quantize Notes", chosen.map((n) => ({ ...n, t: Math.max(0, snapT(n.t + shift, false) - shift) })));
+      } },
+      { id: "notes-delete", label: chosen.length > 1 ? "Delete Notes" : "Delete Note", disabled: !chosen.length, run: () => { write(chosen.length > 1 ? "Delete Notes" : "Delete Note", [], ids); select([]); } },
+    ]);
+  }
+
+  return (
+    <div ref={box} id="piano-roll" data-notes={notes.length} data-selected={selIds.size} data-view={`${Math.round(v0)}:${Math.round(v1)}`} data-top={topP}
+      className="flex-1 min-w-0 relative overflow-hidden bg-lane">
+      <canvas ref={cv} tabIndex={0} className="absolute inset-0 touch-none outline-none" aria-label={`Piano roll of ${clip.name}: ${notes.length} notes`} role="img"
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} onContextMenu={onMenu} onKeyDown={onKey}
+        onPointerLeave={() => { if (!grab.current) info.dom(""); }} />
+    </div>
+  );
+}

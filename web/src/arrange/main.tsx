@@ -38,7 +38,7 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
-import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
@@ -1403,6 +1403,11 @@ function sceneNow(): Scene {
     const p = theirs.get(key);
     return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
   };
+  /** A MIDI clip's notes as they sit on the timeline (its loop repeated), for drawing. */
+  const midiDraw = (c: Clip, span: Span) => {
+    const fpt = model.midiFramesPerTick(), o = span.o / fpt;
+    return notesIn(c, o, o + span.n / fpt).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
+  };
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
     if (!w) return null;
@@ -1486,7 +1491,8 @@ function sceneNow(): Scene {
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
       pending: missing(c.blob), loading: ld, quick, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
-      dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && !!c.blob,
+      dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && (!!c.blob || !!c.notes),
+      notes: c.notes ? midiDraw(c, span) : undefined,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     };
@@ -3668,6 +3674,8 @@ canvasEl.addEventListener("dblclick", (ev) => {
   // A take lane: select the take under the pointer, whole, ready for Copy Selection to Main.
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
   if (row?.kind === "lane" && row.laneId) { selectTakeAt(row.trackId, row.laneId, h.tick); return; }
+  // An empty spot of a MIDI track: a one-bar MIDI clip on that bar (Live).
+  if (h.area === "lane" && !h.clip && row?.kind === "track" && model.track(row.trackId)?.midi) { insertMidiClip({ track: row.trackId, tick: Math.max(0, model.tempoMap().tickOfBar(Math.floor(model.tempoMap().barAt(h.tick) + 1e-9))) }); return; }
   if (h.area !== "markers") return;
   const near = model.markers()[canvas.markerAt(scene, view(), x)];
   if (near) renameSection(near.id);
@@ -5080,6 +5088,48 @@ function newTrack() {
   ui.bump();
   requestAnimationFrame(() => reveal(id, null)); // again once heights that follow the headers have settled
 }
+/** New MIDI Track (Leo 2026-11-28, piano roll stage 1): as New Audio Track, named "MIDI N". */
+function newMidiTrack() {
+  if (!canEdit()) return;
+  const sel = selectedTracks().filter((x) => { const t = model.track(x); return !!t && t.kind === "audio" && !t.vca; });
+  let id = "";
+  undo.step("New MIDI Track", () => { id = model.addMidiTrack(`MIDI ${model.tracks().filter((t) => t.midi).length + 1}`, undefined, sel.at(-1) ?? null); });
+  if (!id) return;
+  st.selectedTrack = id;
+  st.trackSel = [];
+  st.renaming = id;
+  reveal(id, null);
+  ui.bump();
+  requestAnimationFrame(() => reveal(id, null));
+}
+/**
+ * Insert MIDI Clip (Live's, Cmd+Shift+M): an empty MIDI clip over the selected
+ * time on each selected MIDI track, else one bar at the insert line on its
+ * track, else at the playhead on the selected track. Double-clicking an empty
+ * spot of a MIDI track does the same there.
+ */
+function insertMidiClip(at?: { track: string; tick: number }) {
+  if (!canEdit()) return;
+  const bar = model.ticksPerBar();
+  const want: { track: string; s: number; e: number }[] = [];
+  if (at) want.push({ track: at.track, s: at.tick, e: at.tick + bar });
+  else if (st.range) for (const t of st.range.tracks) want.push({ track: t, s: st.range.s, e: st.range.e });
+  else if (mark) { const r = rows.find((x) => x.key === mark!.row); if (r) want.push({ track: r.trackId, s: mark.tick, e: mark.tick + bar }); }
+  else if (st.selectedTrack) { const s0 = snap(playheadTick()); want.push({ track: st.selectedTrack, s: s0, e: s0 + bar }); }
+  const ok = want.filter((w) => model.track(w.track)?.midi && w.e > w.s);
+  if (!ok.length) { toast("Insert MIDI Clip works on a MIDI track: Track › New MIDI Track makes one."); return; }
+  const made: string[] = [];
+  undo.step(ok.length > 1 ? "Insert MIDI Clips" : "Insert MIDI Clip", () => {
+    for (const w of ok) { const id = model.addMidiClip({ track: w.track, tick: w.s, ticks: w.e - w.s }, false); if (id) made.push(id); }
+    model.doc.commit();
+  });
+  if (!made.length) return;
+  st.selection = made;
+  st.range = null;
+  st.fx = false; st.process = false; st.detailHidden = false;
+  sync.setPresence({ sel: st.selection });
+  invalidate();
+}
 /** Deletes the selected tracks (Logic's Cmd+Delete), one undo step. */
 function deleteTracks(ids = selectedTracks()) {
   const list = ids.filter((x) => x !== "master" && model.track(x));
@@ -5586,6 +5636,9 @@ commands.push(
   { id: "new-mix-group", label: "New Mix Group", group: "Tracks", keys: [], run: () => newMixGroup(), enabled: () => holdsClips(model.track(st.selectedTrack)) || !!model.track(st.selectedTrack)?.group },
   { id: "new-vca", label: "New VCA", group: "Tracks", keys: [], run: () => newVca(), enabled: () => model.track(st.selectedTrack)?.kind === "audio" && !model.track(st.selectedTrack)?.vca },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
+  { id: "new-midi-track", label: "New MIDI Track", group: "Tracks", keys: [], run: newMidiTrack },
+  { id: "insert-midi-clip", label: "Insert MIDI Clip", group: "Edit", keys: ["Mod+Shift+M"], run: () => insertMidiClip(),
+    enabled: () => model.tracks().some((t) => t.midi) },
   { id: "delete-track", label: "Delete Selected Tracks", group: "Tracks", keys: ["Mod+Delete"], run: () => deleteTracks(), enabled: () => !!model.track(st.selectedTrack) },
   // Pro Tools' Scroll to Track (Cmd+Option+F): type part of a name.
   { id: "find-track", label: "Find Track…", group: "Tracks", keys: ["Mod+Alt+F"], run: () => { st.findTrack = true; ui.bump(); }, viewer: true },
@@ -5974,6 +6027,8 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
       || (/^[0-5]$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !!t.closest("#browser-list[data-plugin-row]"));
   }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
+  // The piano roll keeps the keys that edit its notes (ui/PianoRoll.tsx); Space, Cmd+Z and the rest still work.
+  if (t.closest("#piano-roll")) return /^(Arrow|Delete$|Backspace$)/.test(ev.key) || ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyA");
   // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
   if (ev.code === "Space" && t.matches("input[inputmode=decimal]")) return false;
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
@@ -6231,7 +6286,8 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(tick) },
     { id: "comment-here", label: "Add Comment Here", disabled: !commenting, run: () => collab?.commentAt(tick) },
     "-",
-    cmd("new-track"),
+    cmd("new-track"), cmd("new-midi-track"),
+    ...(track && model.track(track)?.midi ? [cmd("insert-midi-clip", { run: () => insertMidiClip({ track, tick: snap(tick) }) })] : []),
   ];
 }
 
@@ -7701,7 +7757,7 @@ const menuBar = (() => {
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
       ] },
       { title: "Track", items: [
-        cmdItem("new-track"), cmdItem("new-return"), cmdItem("new-vca"), cmdItem("new-mix-group"), "-",
+        cmdItem("new-track"), cmdItem("new-midi-track"), cmdItem("new-return"), cmdItem("new-vca"), cmdItem("new-mix-group"), "-",
         cmdItem("duplicate-track"), cmdItem("delete-track"), "-",
         cmdItem("group-fx"), cmdItem("ungroup-fx"), "-",
         cmdItem("rename-track"),

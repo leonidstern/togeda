@@ -2,7 +2,7 @@
 // one pass, and the engine reads it with one call (daw_project_load). The
 // layout is in engine/include/daw/snapshot_io.h; keep the two in step.
 
-const enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip }
+const enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note }
 
 export class SnapshotWriter {
   private buf = new ArrayBuffer(1 << 16);
@@ -52,6 +52,11 @@ export class SnapshotWriter {
     env = -1, xfade = 0, stream = -1, streamAt = 0) {
     this.op(Op.Clip, 81).i32(track).f64(start).f64(length).i32(source).f64(offset).i32(channel).f32(gain)
       .i32(fadeIn).i32(fadeOut).f32(inShape).f32(outShape).f64(order).i32(env).u8(xfade).i32(stream).f64(streamAt).done();
+  }
+
+  /** A MIDI note as the engine's test tone: frames, cycles per frame, linear gain. */
+  note(track: number, start: number, length: number, inc: number, gain: number) {
+    this.op(Op.Note, 32).i32(track).f64(start).f64(length).f64(inc).f32(gain).done();
   }
 
   // A record: its op, then (once its fields are written) their length. n: room for the fields.

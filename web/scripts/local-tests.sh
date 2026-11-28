@@ -308,6 +308,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e arrange-e2e "$R" "$M" "$D"
   run_e2e dawproject-e2e "$R"
   run_e2e warp-e2e "$R"
+  run_e2e piano-roll-e2e "$R"
   run_e2e engine-memory-e2e "$R"
   run_e2e streaming-e2e "$R"
   run_e2e clip-gain-e2e "$R"

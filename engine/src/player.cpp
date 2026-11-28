@@ -72,6 +72,9 @@ void Snapshot::prepare() {
         if (a.track != b.track) return a.track < b.track;
         return a.order > b.order;
     });
+    std::sort(notes.begin(), notes.end(), [](const NotePlay& a, const NotePlay& b) {
+        return a.track != b.track ? a.track < b.track : a.start < b.start;
+    });
     prepareRouting(*this);
 }
 
@@ -152,6 +155,31 @@ void readPages(const Source& src, int64_t f, int m, int channel, float* l, float
         j += run;
     }
     if (missed) gDiskMisses.fetch_add(missed, std::memory_order_relaxed);
+}
+
+// The test tone of track t's MIDI notes heard in this block, added to tl/tr.
+void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, float* tr) {
+    if (s.notes.empty()) return;
+    constexpr int64_t kIn = 144, kOut = 480;  // 3 ms, 10 ms at 48 kHz
+    const int64_t blockEnd = pos + frames;
+    auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t,
+                               [](const NotePlay& n, int track) { return n.track < track; });
+    for (; it != s.notes.end() && it->track == t && it->start < blockEnd; ++it) {
+        const NotePlay& n = *it;
+        const int64_t lo = std::max(pos, n.start), hi = std::min(blockEnd, n.start + n.length);
+        if (lo >= hi) continue;
+        const int64_t in = std::min(kIn, n.length / 2), out = std::min(kOut, n.length / 2);
+        for (int64_t f = lo; f < hi; ++f) {
+            const int64_t k = f - n.start, rem = n.length - k;
+            float g = n.gain;
+            if (k < in) g *= float(k) / float(in);
+            if (rem < out) g *= float(rem) / float(out);
+            const double ph = std::fmod(n.inc * double(k), 1.0) * 6.283185307179586;
+            const float v = g * (float(std::sin(ph)) + 0.25f * float(std::sin(2.0 * ph)));
+            tl[f - pos] += v;
+            tr[f - pos] += v;
+        }
+    }
 }
 
 // Clips of track t from clip index ci (the track's first) into tl/tr.
@@ -275,6 +303,7 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
             R[j] += r[j] * g[j];
         }
     }
+    renderNotes(s, t, pos, frames, tl, tr);
 }
 
 }  // namespace

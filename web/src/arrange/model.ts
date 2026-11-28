@@ -232,6 +232,12 @@ export type Track = {
   /** Inactive (Pro Tools' Make Inactive): plays nothing, its plug-ins don't run, it can't solo. Shared. */
   off?: boolean;
   /**
+   * A MIDI track (Leo 2026-11-28, piano roll stage 1): an audio track whose
+   * clips are MIDI clips (notes, no audio). Its notes play the engine's test
+   * tone for now; inserts, fader, sends and Output work as on any track.
+   */
+  midi?: boolean;
+  /**
    * Protect Track (Logic's, Leo 2026-10-29): locked for everyone, nothing on
    * it moves (clips, gain, fades, automation, plug-ins, fader, mute) until
    * someone who can edit unprotects it. Who did it, by name for the toast.
@@ -291,7 +297,47 @@ export type Clip = {
   color?: number;
   /** A repeat made by dragging the loop corner (Logic's loop pointer): the id of the clip it repeats. */
   lg?: string;
+  /**
+   * A MIDI clip's notes (keys `n:<id>` on the clip, one per note, so two
+   * people editing different notes of one clip both keep theirs). Their
+   * ticks count from the clip's source start: a MIDI clip's "source" is
+   * MIDI_BPM steady time, so trims, splits, slips and copies work on it as
+   * on warped audio (its span is in those frames). Absent on audio clips.
+   */
+  notes?: Note[];
+  /** A MIDI clip's loop (Live's clip loop): source ticks [start, start + length) repeat over the whole clip. */
+  ml?: [number, number];
 };
+/** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
+export type Note = { id: string; p: number; t: number; d: number; v: number };
+/** A MIDI clip's source runs at this tempo: its frames and ticks are one fixed ratio apart. */
+export const MIDI_BPM = 120;
+export const NOTES_PER_CLIP_MAX = 20_000;
+/** The warp a MIDI clip carries so the clip follows the project's tempo (no audio is warped). */
+export const MIDI_WARP: Warp = { on: true, mode: "repitch", transpose: 0, formants: false };
+export const isMidi = (c: Pick<Clip, "notes"> | undefined): boolean => !!c?.notes;
+export function readNote(id: string, v: unknown): Note | null {
+  if (!Array.isArray(v) || v.length < 4) return null;
+  const [p, t, d, vel] = v as number[];
+  if (![p, t, d, vel].every(Number.isFinite) || p < 0 || p > 127 || t < 0 || d <= 0) return null;
+  return { id, p: Math.round(p), t, d, v: Math.max(1, Math.min(127, Math.round(vel))) };
+}
+/** The notes a clip plays in source ticks [a, b): its own, or its loop's repeated across. Each keeps its id (repeats share it). */
+export function notesIn(c: Pick<Clip, "notes" | "ml">, a: number, b: number): Note[] {
+  const notes = c.notes ?? [];
+  if (!c.ml) return notes.filter((n) => n.t < b && n.t + n.d > a);
+  const [ls, ll] = c.ml;
+  const out: Note[] = [];
+  if (ll <= 0) return out;
+  const inLoop = notes.filter((n) => n.t >= ls && n.t < ls + ll);
+  for (let k = Math.floor((a - ls) / ll) - 1; ls + k * ll < b; k++) {
+    for (const n of inLoop) {
+      const t = n.t + k * ll, d = Math.min(n.d, ls + ll - n.t);
+      if (t < b && t + d > a && t >= 0) out.push({ ...n, t, d });
+    }
+  }
+  return out;
+}
 /**
  * Process Clip (Pro Tools' AudioSuite, Leo 2026-10-28): plug-ins rendered
  * onto a clip's audio, one step at a time, the original kept. Each step is a
@@ -886,6 +932,7 @@ export class Model {
       mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
       ...(d.get("safe") === true ? { safe: true } : {}),
       ...(d.get("off") === true ? { off: true } : {}),
+      ...(kind === "audio" && d.get("midi") === true ? { midi: true } : {}),
       ...(peer.protection.safeParse(d.get("protect")).success ? { protect: d.get("protect") as Protection } : {}),
     };
   }
@@ -1018,7 +1065,20 @@ export class Model {
       ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
       ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
       ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
+      ...(c.get("midi") === true ? this.readNotes(c) : {}),
     };
+  }
+  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml"> {
+    const notes: Note[] = [];
+    for (const k of c.keys()) {
+      if (!k.startsWith("n:")) continue;
+      const n = readNote(k.slice(2), c.get(k));
+      if (n) notes.push(n);
+    }
+    notes.sort((a, b) => a.t - b.t || a.p - b.p || (a.id < b.id ? -1 : 1));
+    const ml = c.get("ml");
+    const loop = Array.isArray(ml) && ml.length === 2 && ml.every(Number.isFinite) && ml[0] >= 0 && ml[1] > 0 ? { ml: [ml[0], ml[1]] as [number, number] } : {};
+    return { notes, ...loop };
   }
 
   // ---------- Time shifts (Delete Time, Insert Silence) ----------
@@ -2477,6 +2537,69 @@ export class Model {
     return id;
   }
 
+  // ---------- MIDI (piano roll stage 1, Leo 2026-11-28) ----------
+
+  /** A new MIDI track: an audio track marked `midi`, at the end or after `after`. */
+  addMidiTrack(name: string, color?: number, after?: string | null): string {
+    const id = this.addTrack(name, color, after);
+    this.trackNode(id)?.data.set("midi", true);
+    this.doc.commit();
+    return id;
+  }
+  /** Source frames per tick of a MIDI clip (its steady MIDI_BPM source). */
+  midiFramesPerTick(): number { return (60 / MIDI_BPM / PPQ) * this.rate(); }
+  /** An empty MIDI clip on a MIDI track from tick to tick + ticks (or one with notes, for agents and paste). */
+  addMidiClip(c: { track: string; tick: number; ticks: number; name?: string; notes?: Omit<Note, "id">[]; lane?: string | null }, commit = true): string | null {
+    const t = this.track(c.track);
+    if (!t?.midi || !holdsClips(t) || this.shut(c.track) || !(c.ticks > 0)) return null;
+    const id = this.addClip({ track: c.track, tick: c.tick, blob: null, frames: Math.round(c.ticks * this.midiFramesPerTick()), name: c.name ?? "MIDI", lane: c.lane }, false);
+    const m = this.clip(id);
+    if (!m) return null;
+    m.set("midi", true);
+    m.set("warp", warpValue(MIDI_WARP));
+    m.set("wb", MIDI_BPM);
+    for (const n of (c.notes ?? []).slice(0, NOTES_PER_CLIP_MAX)) {
+      const note = readNote(newId(), [n.p, n.t, n.d, n.v]);
+      if (note) m.set(`n:${note.id}`, [note.p, note.t, note.d, note.v]);
+    }
+    if (commit) this.doc.commit();
+    return id;
+  }
+  /**
+   * Note edits on one MIDI clip, written together (one commit; the caller's
+   * undo.step makes them one step): `put` adds a note (no id) or changes one,
+   * `remove` takes notes out. Ticks are the clip's source ticks. Returns the
+   * ids put, in order, or null when the clip can't change.
+   */
+  editNotes(clipId: string, edit: { put?: (Partial<Note> & Pick<Note, "p" | "t" | "d" | "v">)[]; remove?: string[] }, commit = true): string[] | null {
+    const c = this.clipById(clipId), m = this.clip(clipId);
+    if (!c?.notes || !m || !this.free([clipId]).length) return null;
+    for (const id of edit.remove ?? []) if (m.get(`n:${id}`) !== undefined) m.delete(`n:${id}`);
+    const ids: string[] = [];
+    let count = c.notes.length;
+    for (const n of edit.put ?? []) {
+      const id = n.id ?? newId();
+      const note = readNote(id, [n.p, Math.max(0, n.t), n.d, n.v]);
+      if (!note) continue;
+      if (m.get(`n:${id}`) === undefined && ++count > NOTES_PER_CLIP_MAX) break;
+      m.set(`n:${id}`, [note.p, note.t, note.d, note.v]);
+      ids.push(id);
+    }
+    if (commit) this.doc.commit();
+    return ids;
+  }
+  /** A MIDI clip's loop (source ticks), or null for none. */
+  setMidiLoop(clipId: string, loop: [number, number] | null, commit = true) {
+    const m = this.clip(clipId);
+    if (!m || m.get("midi") !== true || !this.free([clipId]).length) return;
+    if (loop && loop[1] > 0) m.set("ml", [Math.max(0, loop[0]), loop[1]]);
+    else if (m.get("ml") !== undefined) m.delete("ml");
+    if (commit) this.doc.commit();
+  }
+  /** Where a MIDI clip's source tick sits on the timeline (ticks), and back. */
+  midiTickOnTimeline(c: Clip, srcTick: number): number { return c.span.s + srcTick - c.span.o / this.midiFramesPerTick(); }
+  midiSourceTick(c: Clip, tick: number): number { return tick - c.span.s + c.span.o / this.midiFramesPerTick(); }
+
   /** A copy or a cut piece keeps how the clip sounds: gain, fades, warp and its markers. */
   private copySound(id: string, src: Clip) {
     const m = this.clip(id);
@@ -2493,6 +2616,11 @@ export class Model {
     if (src.spot) m.set("spot", true);
     if (src.mute) m.set("mute", true);
     if (src.color !== undefined) m.set("color", src.color);
+    if (src.notes) {
+      m.set("midi", true);
+      for (const n of src.notes) m.set(`n:${n.id}`, [n.p, n.t, n.d, n.v]);
+      if (src.ml) m.set("ml", src.ml);
+    }
   }
 
   /**

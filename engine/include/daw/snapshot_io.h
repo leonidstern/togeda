@@ -25,6 +25,8 @@
 //             f32 gain, i32 fadeIn, i32 fadeOut, f32 inShape, f32 outShape, f64 order,
 //             i32 env, u8 xfade (bit 1 in, bit 2 out), i32 stream, f64 streamAt
 //             shape: 2 equal power, otherwise a linear fade's bend -1..1
+//  12 note    i32 track, f64 start, f64 length, f64 inc, f32 gain
+//             a MIDI note as the test tone: inc is cycles per frame, gain linear
 //
 // Sources, seq and streams are the shell's to set.
 #pragma once

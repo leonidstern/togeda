@@ -701,6 +701,50 @@ track's own clip, as Pro Tools' main playlist keeps copies.
 
 ![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 
+## MIDI clips and the piano roll
+
+**Write notes right on the track.** A MIDI track holds MIDI clips: notes, not
+audio. Open one in Clip View and its piano roll shows the notes on a grid,
+with the keys down the left, the bars along the top and each note's velocity
+underneath. Agents can write notes too, through the same project file, and
+you refine them here.
+
+For now a MIDI track plays a plain test tone, so you can hear the notes'
+pitches and timing. Instruments come later.
+
+![A bass line in the piano roll, with the Bass and Keys MIDI tracks above](images/piano-roll.png)
+
+To start:
+
+1. Choose **Track › New MIDI Track**.
+2. Double-click an empty spot on it, or press **Cmd+Shift+M** (Insert MIDI
+   Clip). You get a one-bar clip there, or a clip across the selected time.
+3. Double-click the grid in Clip View to add a note.
+
+In the piano roll:
+
+- **Click a key** to hear it.
+- **Double-click** the grid to add a note one grid step long, and
+  **double-click a note** to delete it.
+- **Drag a note** to move it in time and pitch. Drag its **right edge** to
+  change its length, or its **left edge** to move its start. **Option**-drag
+  copies it.
+- **Drag on the empty grid** to select notes in a box, and **Shift** adds to
+  the selection. **Delete** removes the selected notes, **↑ ↓** move them a
+  semitone (with **Shift**, an octave), **← →** move them a grid step, and
+  **Cmd+A** selects every note.
+- **Drag a stem** in the velocity lane to set that note's velocity. With
+  several notes selected, they all change by the same amount.
+- Notes snap to the toolbar's grid, or to sixteenths when the grid is Bar,
+  Frame or Off. Hold **Cmd** to place them freely.
+- **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
+  **Shift+scroll** to move along the clip.
+
+**Loop** in the clip's settings repeats part of the clip to its end, like a
+clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
+or change its length. The clip itself moves, trims, splits, copies and
+repeats like any audio clip, and its notes go with it.
+
 ## Moving around
 
 **Get anywhere in a keystroke.**
