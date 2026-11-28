@@ -58,6 +58,15 @@ printed bounce); `togeda sounds` (Places from the app's settings.json, ~/Music,
 presence in the window (`songMerge.ts` `noteAgents`/`agentsAtWork`, an
 avatar per agent in the toolbar for 2 minutes after its last run).
 
+**A reference as music** (Leo 2026-11-28): `togeda music <file>`
+(`togeda-render music`: findBeats bars, a chroma per bar against major and
+minor triads with a bass chroma for the root, sections where the bars'
+harmony and loudness change, lettered by likeness, tempo and key every 8
+bars); `--sections-to <project>` sets the project's tempo and those sections.
+`togeda brief` writes the plan into the project's Notes. MIDI clips (the
+piano roll's notes) bounce through the same snapshot code, so a bounce
+matches the app's Export with them too.
+
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
 bands, dynamics, tempo (`findBeats`) and key (a chroma against the
 Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;

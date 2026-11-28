@@ -190,6 +190,12 @@ try {
     togeda("new", Cp);
     togeda("music", join(tmp, "prog.wav"), "--sections-to", Cp);
     ok(json("info", Cp).result.sections.length >= 2, "music --sections-to: the reference's sections in the project");
+    // MIDI in bounce (the piano roll's test tone): a clip of Am then F is heard as Am | F.
+    togeda("midi-track", Cp, "Keys");
+    togeda("midi", Cp, "Keys", "--at", "1", "--bars", "2", "--notes", JSON.stringify([["A3", 0], ["C4", 0], ["E4", 0], ["F3", 4], ["A3", 4], ["C4", 4]].map(([pitch, at]) => ({ pitch, at, length: 4 }))));
+    const mb = json("bounce", Cp, join(tmp, "midi.wav"), "--to", "3").result;
+    const heard = json("music", join(tmp, "midi.wav")).result.chords.slice(0, 2).join(" ");
+    ok(mb.lufs !== null && heard === "Am F", `MIDI notes in bounce (heard: ${heard})`);
     togeda("brief", Cp, "Like prog.wav: 120 BPM, Am F C G");
     togeda("brief", Cp, "--add", "Mood: bright");
     ok(/Am F C G[\s\S]*Mood: bright/.test(togeda("brief", Cp)), "brief: the plan in the project's Notes");
