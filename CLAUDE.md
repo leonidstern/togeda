@@ -709,6 +709,10 @@ follow, add one line here in the same PR.
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by
   groove-bench and melody-bench in local-tests (docs/dev/agents.md).
+- Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
+  library map` maps a plug-in's sounds only when the person asks, kept on
+  the computer (~/.togeda/libraries); readable library files (Omnisphere's)
+  are names, tags and descriptions to suggest, never loaded from outside.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

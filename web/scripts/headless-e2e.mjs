@@ -153,6 +153,8 @@ try {
     const pb = json("bounce", G, join(tmp, "gain.wav")).result;
     const printed = samples(join(tmp, "gain.wav"));
     ok(pb.plugins === "printed (plug-in host)" && Math.abs(peakOf(printed) / peakOf(src) - 0.5) < 0.002, `plug-ins printed by the host (Test Gain 0.5x: ${(peakOf(printed) / peakOf(src)).toFixed(3)})`);
+    // Plug-in libraries (on request): the test plug-in lists no presets, so there is nothing to map.
+    ok(fails("library", "map", "Test:Bridge:Gain:1"), "library map: a plug-in with nothing to map says so");
     togeda("fx", G, "tone", "bypass", "1", "on");
     json("bounce", G, join(tmp, "byp.wav"));
     ok(samples(join(tmp, "byp.wav")).every((v, i) => v === src[i]), "a bypassed plug-in leaves the audio as it was");

@@ -830,6 +830,122 @@ function slot(o: Open, t: Track, ref: string) {
  * A plug-in's own presets (Leo 2026-11-28, rec 6): listed (`want` null; `words` narrow it) or one loaded
  * by its name or number, its settings then saved into the project as the app's Load Preset does.
  */
+// ---------- Plug-in libraries (Leo 2026-11-28, "1 map on user request", "make it as a feature") ----------
+// `togeda library map <plug-in>` maps a plug-in's sounds when asked: what the plug-in lists to the host
+// (its factory presets and preset files: these load by name with `fx … preset`), and, where a plug-in keeps
+// its library in readable files on this computer, those too (names, folders, tags, descriptions; picked in
+// the plug-in's own browser). Kept per plug-in in ~/.togeda/libraries/. Nothing leaves the computer.
+type LibEntry = { name: string; folder: string; tags?: Record<string, string[]>; description?: string; source: "host" | "files" };
+type Library = { plugin: string; name: string; vendor: string; mappedAt: string; entries: LibEntry[] };
+const LIB_DIR = join(homedir(), ".togeda", "libraries");
+const libFile = (id: string) => join(LIB_DIR, `${id.replace(/[^\w.-]+/g, "_")}.json`);
+
+const unXml = (t: string) => t.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+/** Spectrasonics (Omnisphere, Keyscape, Trilian): STEAM/<product>/Settings Library/**.db, each a file table then the patches. */
+function spectrasonicsLibrary(product: string): LibEntry[] {
+  const roots = [join(homedir(), "Library/Application Support/Spectrasonics/STEAM"), "/Library/Application Support/Spectrasonics/STEAM"];
+  const root = roots.map((r) => join(r, product, "Settings Library")).find((p) => existsSync(p));
+  if (!root) return [];
+  const out: LibEntry[] = [];
+  const walk = (dir: string) => {
+    for (const n of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, n.name);
+      if (n.isDirectory()) walk(p);
+      else if (n.name.endsWith(".db")) {
+        const raw = readFileSync(p), end = raw.indexOf("</FileSystem>");
+        if (raw.subarray(0, 12).toString() !== "<FileSystem>" || end < 0) continue;
+        const head = raw.subarray(0, end).toString("utf8"), bodyAt = end + "</FileSystem>".length + 1, stack: string[] = [];
+        for (const m of head.matchAll(/<DIR name="([^"]*)">|<\/DIR>|<FILE name="([^"]*)" offset="(\d+)" size="(\d+)"/g)) {
+          if (m[1] !== undefined) stack.push(m[1]);
+          else if (m[0] === "</DIR>") stack.pop();
+          else if (m[2] && /\.(prt|mlt)_omn$|\.(prt|mlt)_[a-z]+$/.test(m[2])) {
+            const chunk = raw.subarray(bodyAt + Number(m[3]), bodyAt + Number(m[3]) + Math.min(Number(m[4]), 200_000)).toString("utf8");
+            const a = /ATTRIB_VALUE_DATA="([^"]*)"/.exec(chunk);
+            const tags: Record<string, string[]> = {};
+            let description = "";
+            for (const kv of a ? a[1].split(";") : []) {
+              const i = kv.indexOf("=");
+              if (i < 0) continue;
+              const k = kv.slice(0, i), v = kv.slice(i + 1);
+              if (k.startsWith("_") || k === "size" || k === "URL") continue;
+              if (k === "Description") description = unXml(v); else (tags[k] ??= []).push(unXml(v));
+            }
+            out.push({ name: unXml(m[2].replace(/\.(prt|mlt)_[a-z]+$/, "")), folder: unXml([n.name.replace(/\.db$/, ""), ...stack].join("/")), tags, description, source: "files" });
+          }
+        }
+      }
+    }
+  };
+  walk(root);
+  return out;
+}
+/** Readers for plug-ins whose library is readable files, by vendor and name. */
+const LIBRARY_READERS: { match: (vendor: string, name: string) => string | null; read: (product: string) => LibEntry[] }[] = [
+  { match: (v, n) => (/spectrasonics/i.test(v) || /omnisphere|keyscape|trilian/i.test(n) ? (/keyscape/i.test(n) ? "Keyscape" : /trilian/i.test(n) ? "Trilian" : "Omnisphere") : null), read: spectrasonicsLibrary },
+];
+
+async function library(a: Args, asJson: boolean): Promise<string> {
+  const [op, ...words] = a.pos;
+  mkdirSync(LIB_DIR, { recursive: true });
+  const all = (): Library[] => readdirSync(LIB_DIR).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as Library);
+  if (!op) {
+    const libs = all();
+    return asJson ? text(libs.map((l) => ({ plugin: l.plugin, name: l.name, entries: l.entries.length, mappedAt: l.mappedAt })))
+      : libs.map((l) => `${l.name} (${l.vendor})  ${l.entries.length} sounds  mapped ${l.mappedAt.slice(0, 10)}`).join("\n") || "no libraries mapped yet: togeda library map <plug-in>";
+  }
+  if (op === "map") {
+    const q = words.join(" ");
+    if (!q) throw new Error("library map <plug-in>");
+    let info: PluginInfo | null = null;
+    try { info = findPlugin(q); } catch { /* an instrument or a plug-in the host doesn't list: its files may still be readable */ }
+    const name = info?.name ?? q, vendor = info?.vendor ?? "";
+    const entries: LibEntry[] = [];
+    if (info && hostBin()) {
+      // What it lists to the host: loaded once, its presets asked for.
+      const { ws, close } = await openHost();
+      try {
+        ws.send({ t: "chain", track: "map", trackName: "map", project: "library", projectName: "library", rate: 48000, slots: [{ key: "m", plugin: info.id, bypass: true }] });
+        let ok = false;
+        for (;;) {
+          const c = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === "map") || x.t === "error", false, 120_000);
+          const st = c.slots?.[0]?.status;
+          if (c.t === "error" || (st && st !== "loading")) { ok = st === "ok"; break; }
+        }
+        if (ok) {
+          ws.send({ t: "presets", track: "map", key: "m" });
+          const list = (await ws.next((x: { t: string; track?: string }) => x.t === "presets" && x.track === "map", false, 60_000)).list ?? [];
+          for (const p of list as { name: string; folder?: string }[]) entries.push({ name: p.name, folder: p.folder ?? "", source: "host" });
+        }
+      } finally { await close(); }
+    }
+    for (const r of LIBRARY_READERS) { const product = r.match(vendor, name); if (product) entries.push(...r.read(product)); }
+    if (!entries.length) throw new Error(`${name}: nothing to map (it lists no presets to the host, and Togeda can't read its library files)`);
+    const lib: Library = { plugin: info?.id ?? name, name, vendor: vendor || (LIBRARY_READERS.some((r) => r.match(vendor, name)) ? "Spectrasonics" : ""), mappedAt: new Date().toISOString(), entries };
+    writeFileSync(libFile(lib.plugin), JSON.stringify(lib));
+    const byFolder = new Map<string, number>();
+    for (const e of entries) { const top = e.folder.split("/")[0] || "(presets)"; byFolder.set(top, (byFolder.get(top) ?? 0) + 1); }
+    const host = entries.filter((e) => e.source === "host").length;
+    return asJson ? text({ plugin: lib.plugin, name, entries: entries.length, loadableByName: host, folders: Object.fromEntries(byFolder) })
+      : [`${name}: ${entries.length} sounds mapped (${host} load by name with fx … preset; ${entries.length - host} from its library files, picked in its own browser)`,
+        ...[...byFolder].sort((x, y) => y[1] - x[1]).slice(0, 30).map(([f, n]) => `  ${String(n).padStart(5)}  ${f}`)].join("\n");
+  }
+  if (op === "search") {
+    const w = words.map((x) => x.toLowerCase()), only = a.flags.plugin ? String(a.flags.plugin).toLowerCase() : null, limit = a.flags.max ? num(a.flags.max, "max") : 40;
+    const hits: (LibEntry & { plugin: string })[] = [];
+    for (const l of all()) {
+      if (only && !l.name.toLowerCase().includes(only)) continue;
+      for (const e of l.entries) {
+        const hay = `${e.name} ${e.folder} ${JSON.stringify(e.tags ?? {})} ${e.description ?? ""}`.toLowerCase();
+        if (w.every((x) => hay.includes(x))) hits.push({ ...e, plugin: l.name });
+      }
+    }
+    if (asJson) return text({ found: hits.length, sounds: hits.slice(0, limit) });
+    return [...hits.slice(0, limit).map((e) => `${e.plugin}: ${e.name}  [${e.folder}]${e.source === "host" ? "  (loads by name)" : ""}${e.description ? `  ${e.description.slice(0, 100)}` : ""}`), `${hits.length} found`].join("\n");
+  }
+  if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
+  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]");
+}
+
 async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, words: string): Promise<string> {
   if (!hostBin()) throw new Error("no plug-in host: cmake --build build-bridge --target daw-bridge-headless");
   const { ws, close } = await openHost();
@@ -855,7 +971,13 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
     }
     const i = /^\d+$/.test(want) ? Number(want) - 1 : list.findIndex((p) => p.name.toLowerCase() === want.toLowerCase() || label(p).toLowerCase() === want.toLowerCase());
     const j = i >= 0 ? i : list.findIndex((p) => label(p).toLowerCase().includes(want.toLowerCase()));
-    if (j < 0 || !list[j]) throw new Error(`${s.name} has no preset "${want}" (fx … presets ${t.fx.indexOf(s) + 1} lists them)`);
+    if (j < 0 || !list[j]) {
+      // A sound from its mapped library files (togeda library map): only its own browser loads those.
+      const lib = existsSync(libFile(s.plugin)) ? (JSON.parse(readFileSync(libFile(s.plugin), "utf8")) as Library) : null;
+      const hit = lib?.entries.find((e) => e.source === "files" && e.name.toLowerCase().includes(want.toLowerCase()));
+      if (hit) throw new Error(`${s.name} loads "${hit.name}" only from its own browser (${hit.folder}): ask the person to pick it there`);
+      throw new Error(`${s.name} has no preset "${want}" (fx … presets ${t.fx.indexOf(s) + 1} lists them)`);
+    }
     ws.send({ t: "loadPreset", track: id, key: s.key, i: j });
     const r = await ws.next((x: { t: string; track?: string }) => (x.t === "presetLoaded" && x.track === id) || x.t === "error", false, 30_000);
     if (r.t === "error") throw new Error(r.message ?? `${s.name} didn't load that preset`);
@@ -1683,6 +1805,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
+      "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
@@ -1941,6 +2064,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       ...(r.swingPercent ? [`swing ${r.swingPercent}% (50 straight, 67 triplet)`] : []),
       `bass: ${(r.bass as { pitch: number }[]).length} notes, top line: ${(r.top as { pitch: number }[]).length} notes${(out as { built?: string[] }).built ? `\nbuilt: ${(out as { built: string[] }).built.join(", ")}` : ""}`].join("\n");
   }
+  if (cmd === "library") return library(parse(rest), asJson);
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
     const a = parse(rest);

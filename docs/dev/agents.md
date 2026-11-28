@@ -351,3 +351,16 @@ re-laid beats sit where hits are heard (0.85 of a window in, as the hits);
 benches now kick 0.81 / snare 0.83 / hats 0.79 clean, 0.78 / 0.78 / 0.86
 busy, 0.63 / 0.61 / 0.80 electronic (`BUSY=edm`); top line 0.98 / 0.83 /
 0.79. Left: syncopated hip-hop at 96 read as 128; half time on DnB.
+
+**Plug-in libraries** (Leo 2026-11-28, "1 map on user request", "making it
+as a feature"): `togeda library map <plug-in>`, run only when the person
+asks, keeps a plug-in's sounds in `~/.togeda/libraries/<plug-in>.json`:
+what it lists to the headless plug-in host (factory presets and preset
+files; these load by name with `fx … preset`) and, through
+`LIBRARY_READERS`, library files it keeps in a readable form
+(Spectrasonics' STEAM `Settings Library/**.db`: an XML file table, then each
+patch with its `ATTRIB_VALUE_DATA` tags and description; Omnisphere here:
+36,159 patches in 1.3 s). `library search` reads them all. Omnisphere's
+patches can't be loaded from outside (the instrument isn't hosted; FX-
+Omnisphere's state ignores a patch written into it), so those are picked in
+its own browser; agents suggest them by name. Nothing is sent anywhere.
