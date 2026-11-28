@@ -94,7 +94,9 @@ function readTrak(b: Uint8Array, trak: Box, base: number): SoundTrack | null {
   }
   let pcm: SoundTrack["pcm"] = null;
   const known = PCM[entry.type];
-  if (known) pcm = { bytes: known.bytes, frame: known.bytes * ch, float: !!known.float, be: known.be && !little };
+  // `twos` also holds 8-bit signed sound: one byte a sample, as its sample description says.
+  const width = entry.type === "twos" && bits === 8 ? 1 : known?.bytes ?? 0;
+  if (known) pcm = { bytes: width, frame: width * ch, float: !!known.float, be: known.be && !little };
   else if (entry.type === "lpcm" && bits % 8 === 0 && bits >= 16 && bits <= 64) {
     // Version 2 (Final Cut, Resolve, QuickTime): the format is in the flags.
     const bytes = bits / 8;
@@ -172,6 +174,7 @@ export async function readPcm(file: File, t: SoundTrack, progress: (done: number
     for (let f = 0; f < n; f++, o++) for (let k = 0; k < ch; k++) {
       const p = f * fmt.frame + k * fmt.bytes, le = !fmt.be;
       out[k][o] = fmt.float ? (fmt.bytes === 8 ? dv.getFloat64(p, le) : dv.getFloat32(p, le))
+        : fmt.bytes === 1 ? dv.getInt8(p) / 128
         : fmt.bytes === 2 ? dv.getInt16(p, le) / 32768
         : fmt.bytes === 4 ? dv.getInt32(p, le) / 2147483648
         : fmt.bytes === 3 ? ((le ? dv.getUint8(p) | (dv.getUint8(p + 1) << 8) | (dv.getUint8(p + 2) << 16)

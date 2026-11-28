@@ -116,6 +116,8 @@ function bytes(n: number, fill: (dv: DataView) => void): Uint8Array {
 const u16 = (v: number) => bytes(2, (d) => d.setUint16(0, v));
 const u32 = (...v: number[]) => bytes(4 * v.length, (d) => v.forEach((x, i) => d.setUint32(i * 4, x >>> 0)));
 const u64 = (v: number) => bytes(8, (d) => d.setBigUint64(0, BigInt(v)));
+/** A table of 64-bit values as one piece (never one argument each: a long movie has hundreds of thousands of chunks). */
+const u64s = (v: number[]) => bytes(8 * v.length, (d) => v.forEach((x, i) => d.setBigUint64(i * 8, BigInt(x))));
 const f64 = (v: number) => bytes(8, (d) => d.setFloat64(0, v));
 const fourcc = (s: string) => new Uint8Array([...s].map((c) => c.charCodeAt(0)));
 const pascal = (s: string) => new Uint8Array([s.length, ...[...s].map((c) => c.charCodeAt(0))]);
@@ -163,7 +165,7 @@ function soundTrak(id: number, movieScale: number, rate: number, ch: number, bit
     full("stts", 0, 0, u32(1, frames, 1)),
     stsc,
     full("stsz", 0, 0, u32(frame, frames)),
-    full("co64", 0, 0, u32(chunks), ...offsets.map(u64)));
+    full("co64", 0, 0, u32(chunks), u64s(offsets)));
   const minf = box("minf",
     full("smhd", 0, 0, u16(0), u16(0)),
     full("hdlr", 0, 0, fourcc("dhlr"), fourcc("alis"), u32(0, 0, 0), pascal("")),
@@ -220,7 +222,7 @@ export async function writeMov(src: MovSource, wav: Blob, sound: { rate: number;
   const id = Math.max(0, ...src.tracks.map((t) => t.id)) + 1;
   const mvhd = b.slice(src.mvhd!.at, src.mvhd!.at + src.mvhd!.size);
   new DataView(mvhd.buffer).setUint32(mvhd.length - 4, id + 1); // next track id
-  const traks = src.tracks.map((t, i) => rebuild(b, t.trak, new Map([[t.offsets.at, full("co64", 0, 0, u32(moved[i].length), ...moved[i].map(u64))]])));
+  const traks = src.tracks.map((t, i) => rebuild(b, t.trak, new Map([[t.offsets.at, full("co64", 0, 0, u32(moved[i].length), u64s(moved[i]))]])));
   const moovBox = box("moov", mvhd, ...traks, soundTrak(id, src.timescale, sound.rate, sound.ch, sound.bits, frames, per, soundAt));
   return new Blob([ftyp, mdat, ...items.map((i) => i.part), moovBox] as BlobPart[], { type: "video/quicktime" });
 }
