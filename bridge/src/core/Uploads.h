@@ -101,6 +101,7 @@ private:
     std::vector<UploadJob> jobs_;
     bool paused_ = false;
     std::atomic<bool> stop_{false};
+    std::atomic<bool> cancel_{false};  // stop_ or paused_: what an upload in the air watches
     std::thread thread_;
 };
 
