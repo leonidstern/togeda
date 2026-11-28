@@ -79,6 +79,8 @@ export type LocalState = {
   noteSel: { clip: string; ids: string[] };
   /** Multi-clip editing (Leo 2026-11-28, pick 14, Live's): the selected MIDI clip the piano roll edits; the others show. */
   rollFocus: string | null;
+  /** Before on an agent's edit (ui/Collab.tsx): the MIDI clips it changed play and show their notes from before it. Its key: the edit's id. */
+  notesOver: { key: string; map: Map<string, import("../model").Note[]> } | null;
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */
