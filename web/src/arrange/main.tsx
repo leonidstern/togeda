@@ -119,6 +119,9 @@ import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
 import { SmoothClock } from "./smoothClock";
+// Made before anything runs: panels read the playhead (heardTick) while the module is still loading, and a
+// const further down threw "before initialization", so no project opened (2026-11-28).
+const heardClock = new SmoothClock(); // the engine's position runs on the display's clock: the playhead glides
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -1331,7 +1334,6 @@ function heardLagMs(): number {
  * (Ardour aligns its clock with the output latency). Just after Play or a
  * jump it waits at the start until the sound gets there.
  */
-const heardClock = new SmoothClock(); // the engine's position runs on the display's clock: the playhead glides
 function heardTick(): number {
   const playing = engine.playing();
   if (!playing) { heardClock.read(0, false, 0); return st.stopTick; }
@@ -7775,6 +7777,10 @@ if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 document.getElementById("boot")?.remove(); // the page's own loader (arrange.html, ./boot.ts): the arrangement shows at once
+if (params.has("empty")) { // ./boot.ts opened this empty project because the last one couldn't open
+  setTimeout(() => toast("Couldn't open the last project, so this is a new empty one. Your projects are in Projects."), 500);
+  history.replaceState(history.state, "", location.pathname + location.search.replace(/([?&])empty=1&?/, "$1").replace(/[?&]$/, ""));
+}
 if (st.loop.e > st.loop.s) applyLoop(); // a loop kept from before the reload
 
 function resize() {
