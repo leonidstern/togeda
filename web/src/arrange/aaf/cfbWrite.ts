@@ -4,6 +4,8 @@
 // own, so an export of several GB is never copied into memory.
 
 const SECTOR = 4096, MINI = 64, CUTOFF = 4096, PER = SECTOR / 4;
+/** The sector that holds byte 0x7FFFFF00, the range-lock offset: no data, its FAT entry ENDOFCHAIN (MS-CFB 2.1). */
+const LOCK = 0x7fffff00 / SECTOR - 1;
 const END = 0xfffffffe, FREE = 0xffffffff, FATSECT = 0xfffffffd, DIFSECT = 0xfffffffc, NONE = 0xffffffff;
 
 export type WEntry = {
@@ -67,16 +69,40 @@ export function writeCfb(root: WEntry): Blob {
   }
 
   // Sectors in order: the mini stream, big streams, directory, mini FAT, FAT, DIFAT.
+  // Past 2 GiB the range-lock sector comes up: it gets no data, and a stream that meets it goes round it.
   const parts: BlobPart[] = [];
   const fat: number[] = [];
   let sectors = 0;
+  const skipLock = () => {
+    if (sectors !== LOCK) return;
+    fat.push(END); parts.push(new Uint8Array(SECTOR)); sectors++;
+  };
+  /** `data`'s bytes from `from` to `to`, as parts (a Blob is sliced, never read). */
+  const cutParts = (data: BlobPart[], from: number, to: number): BlobPart[] => {
+    const out: BlobPart[] = [];
+    let at = 0;
+    for (const d of data) {
+      const size = d instanceof Blob ? d.size : (d as Uint8Array).byteLength, a = Math.max(from, at), b = Math.min(to, at + size);
+      if (b > a) out.push(d instanceof Blob ? d.slice(a - at, b - at) : (d as Uint8Array).subarray(a - at, b - at));
+      at += size;
+    }
+    return out;
+  };
   const place = (bytes: number, data: BlobPart[]): number => {
-    const k = Math.max(1, Math.ceil(bytes / SECTOR)), first = sectors;
-    for (let i = 0; i < k; i++) fat.push(i === k - 1 ? END : first + i + 1);
-    parts.push(...data);
-    const pad = k * SECTOR - bytes;
-    if (pad) parts.push(new Uint8Array(pad));
-    sectors += k;
+    const k = Math.max(1, Math.ceil(bytes / SECTOR));
+    const all = k * SECTOR - bytes ? [...data, new Uint8Array(k * SECTOR - bytes)] : data;
+    let first = -1, left = k, done = 0;
+    while (left > 0) {
+      skipLock();
+      if (first < 0) first = sectors;
+      const run = sectors < LOCK ? Math.min(left, LOCK - sectors) : left;
+      for (let i = 0; i < run; i++) {
+        const s = sectors + i;
+        fat.push(i === left - 1 ? END : s + 1 === LOCK ? LOCK + 1 : s + 1);
+      }
+      parts.push(...(run === k ? all : cutParts(all, done * SECTOR, (done + run) * SECTOR)));
+      sectors += run; done += run; left -= run;
+    }
     return first;
   };
   const rootNode = nodes[0];
@@ -107,32 +133,38 @@ export function writeCfb(root: WEntry): Blob {
     miniFatStart = place(b.length, [b]);
   }
 
-  // The FAT covers every sector, its own and the DIFAT's included.
+  // The FAT covers every sector, its own and the DIFAT's included (and the range-lock sector, if they reach it).
+  const span = (n: number) => n + (sectors <= LOCK && sectors + n > LOCK ? 1 : 0);
   let fatN = 1, difN = 0;
   for (;;) {
     const d = Math.max(0, Math.ceil((fatN - 109) / (PER - 1)));
-    const f = Math.ceil((sectors + fatN + d) / PER);
+    const f = Math.ceil((sectors + span(fatN + d)) / PER);
     if (f === fatN && d === difN) break;
     fatN = Math.max(f, fatN); difN = d;
   }
-  const fatStart = sectors;
-  for (let i = 0; i < fatN; i++) fat.push(FATSECT);
-  for (let i = 0; i < difN; i++) fat.push(DIFSECT);
+  const order: ("F" | "D" | "L")[] = [], fatAt: number[] = [], difAt: number[] = [];
+  const take = (kind: "F" | "D") => {
+    if (sectors === LOCK) { order.push("L"); fat.push(END); sectors++; }
+    order.push(kind); fat.push(kind === "F" ? FATSECT : DIFSECT);
+    (kind === "F" ? fatAt : difAt).push(sectors++);
+  };
+  for (let i = 0; i < fatN; i++) take("F");
+  for (let i = 0; i < difN; i++) take("D");
   const fatBytes = new Uint8Array(fatN * SECTOR).fill(255), fv = new DataView(fatBytes.buffer);
   fat.forEach((x, i) => fv.setUint32(i * 4, x, true));
-  parts.push(fatBytes);
-  sectors += fatN;
-  const difStart = sectors;
-  if (difN) {
-    const b = new Uint8Array(difN * SECTOR).fill(255), v = new DataView(b.buffer);
-    for (let i = 109; i < fatN; i++) {
-      const k = i - 109, s = Math.floor(k / (PER - 1)), slot = k % (PER - 1);
-      v.setUint32(s * SECTOR + slot * 4, fatStart + i, true);
-    }
-    for (let s = 0; s < difN; s++) v.setUint32(s * SECTOR + (PER - 1) * 4, s === difN - 1 ? END : difStart + s + 1, true);
-    parts.push(b);
-    sectors += difN;
+  const difBytes = new Uint8Array(difN * SECTOR).fill(255), dv2 = new DataView(difBytes.buffer);
+  for (let i = 109; i < fatN; i++) {
+    const k = i - 109, s = Math.floor(k / (PER - 1)), slot = k % (PER - 1);
+    dv2.setUint32(s * SECTOR + slot * 4, fatAt[i], true);
   }
+  for (let s = 0; s < difN; s++) dv2.setUint32(s * SECTOR + (PER - 1) * 4, s === difN - 1 ? END : difAt[s + 1], true);
+  let nf = 0, nd = 0;
+  for (const kind of order) {
+    if (kind === "L") parts.push(new Uint8Array(SECTOR));
+    else if (kind === "F") parts.push(fatBytes.subarray(nf * SECTOR, ++nf * SECTOR));
+    else parts.push(difBytes.subarray(nd * SECTOR, ++nd * SECTOR));
+  }
+  const difStart = difAt[0];
 
   const head = new Uint8Array(SECTOR), hv = new DataView(head.buffer);
   head.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -142,6 +174,6 @@ export function writeCfb(root: WEntry): Blob {
   hv.setUint32(0x2c, fatN, true); hv.setUint32(0x30, dirStart, true); hv.setUint32(0x38, CUTOFF, true);
   hv.setUint32(0x3c, miniFatStart, true); hv.setUint32(0x40, miniFatSectors, true);
   hv.setUint32(0x44, difN ? difStart : END, true); hv.setUint32(0x48, difN, true);
-  for (let i = 0; i < 109; i++) hv.setUint32(0x4c + i * 4, i < fatN ? fatStart + i : FREE, true);
+  for (let i = 0; i < 109; i++) hv.setUint32(0x4c + i * 4, i < fatN ? fatAt[i] : FREE, true);
   return new Blob([head, ...parts], { type: "application/octet-stream" });
 }
