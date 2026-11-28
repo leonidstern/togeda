@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -65,7 +66,7 @@ std::atomic<daw::Snapshot*> gPending{nullptr};
 daw::Snapshot* gCurrent = nullptr;  // audio thread only
 std::atomic<daw::Snapshot*> gRetired[kRetired];
 std::atomic<uint32_t> gRetireW{0};  // audio thread writes
-uint32_t gRetireR = 0;              // main thread reads
+std::atomic<uint32_t> gRetireR{0};  // main thread writes (release), audio thread reads (acquire)
 
 // Local commands (ENG-117) and state for the shell.
 std::atomic<int> gPlayCmd{0};          // 1 play, 2 stop
@@ -136,9 +137,12 @@ void streamWorker(int index) {
 void freeRetired() {
     gWarp.collect();
     const uint32_t w = gRetireW.load(std::memory_order_acquire);
-    while (gRetireR != w) {
-        delete gRetired[gRetireR % kRetired].exchange(nullptr);
-        ++gRetireR;
+    uint32_t r = gRetireR.load(std::memory_order_relaxed);  // only this thread writes it
+    while (r != w) {
+        delete gRetired[r % kRetired].exchange(nullptr);
+        ++r;
+        // The slot is empty now: hand it back to the audio thread.
+        gRetireR.store(r, std::memory_order_release);
     }
     const uint64_t playing = gPlayingSeq.load(std::memory_order_acquire);
     std::erase_if(gPendingFrees, [&](const PendingFree& f) {
@@ -179,7 +183,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
 
     if (daw::Snapshot* next = gPending.exchange(nullptr, std::memory_order_acq_rel)) {
         const uint32_t w = gRetireW.load(std::memory_order_relaxed);
-        if (gCurrent && w - gRetireR < kRetired) {  // ring full: leak it rather than free here
+        if (gCurrent && w - gRetireR.load(std::memory_order_acquire) < kRetired) {  // ring full: leak it rather than free here
             gRetired[w % kRetired].store(gCurrent, std::memory_order_relaxed);
             gRetireW.store(w + 1, std::memory_order_release);
         }
@@ -332,7 +336,12 @@ EMSCRIPTEN_KEEPALIVE void daw_force_handoff() {
 // Sources: the shell allocates one per decoded file and writes planar float
 // samples at daw_source_data(id). Returns -1 when out of slots or memory.
 EMSCRIPTEN_KEEPALIVE int daw_source_new(double frames, int channels) {
-    if ((gFreeSlots.empty() && gSourceCount >= kMaxSources) || frames <= 0 || channels < 1) return -1;
+    if ((gFreeSlots.empty() && gSourceCount >= kMaxSources) || channels < 1) return -1;
+    // A whole, positive frame count whose byte size fits size_t (32 bits on
+    // Wasm32): otherwise the product wraps and malloc returns a small block.
+    if (!(frames >= 1) || frames != std::floor(frames)) return -1;
+    const double bytes = frames * double(channels) * double(sizeof(float));
+    if (!(bytes <= double(std::numeric_limits<std::size_t>::max()))) return -1;
     freeRetired();  // memory of sources freed earlier, if the audio thread is done with it
     auto* data = static_cast<float*>(std::malloc(std::size_t(frames) * std::size_t(channels) * sizeof(float)));
     if (!data) return -1;
@@ -517,25 +526,31 @@ EMSCRIPTEN_KEEPALIVE double daw_export_position() { return gExporter ? double(gE
 // Renders up to `frames` engine frames and writes the file's frames they
 // complete as WAV sample data at `out` (frames x channels x 2, 3 or 4 bytes;
 // format 0 Int24, 1 Float32, 2 Int16). Returns the file frames written, 0 at
-// the end. Resampled, a call's last input brings out the rest of the file.
+// the end (never while the resampler is only buffering input). Resampled, a
+// call's last input brings out the rest of the file.
 EMSCRIPTEN_KEEPALIVE int daw_export_render(int frames, int format, float gain, uint8_t* out) {
     if (!gExporter || frames <= 0) return 0;
     gExportL.resize(std::size_t(frames));
     gExportR.resize(std::size_t(frames));
-    int n = gExporter->render(gExportL.data(), gExportR.data(), frames, gPrints.frames ? &gPrints : nullptr);
     const int ch = gExporter->channels();
     float* l = gExportL.data();
     float* r = gExportR.data();
-    if (gResampler) {
+    int n = 0;
+    for (;;) {
+        n = gExporter->render(gExportL.data(), gExportR.data(), frames, gPrints.frames ? &gPrints : nullptr);
+        if (!gResampler) break;
         const int room = gResampler->maxOut(frames) * 2;
         gResL.resize(std::size_t(room));
         gResR.resize(std::size_t(room));
-        int got = n ? gResampler->process(l, r, n, gResL.data(), gResR.data(), room) : 0;
+        int got = n ? gResampler->process(gExportL.data(), gExportR.data(), n, gResL.data(), gResR.data(), room) : 0;
         if (!gFlushed && gExporter->position() >= gExporter->length()) {
             got += gResampler->flush(gResL.data() + got, gResR.data() + got, room - got);
             gFlushed = true;
         }
         n = got, l = gResL.data(), r = gResR.data();
+        // The resampler can hold a small request back while it waits for
+        // later input: render on, so 0 only ever means the end of the export.
+        if (n > 0 || gFlushed) break;
     }
     if (gain != 1.0f)
         for (int i = 0; i < n; ++i) l[i] *= gain, r[i] *= gain;
