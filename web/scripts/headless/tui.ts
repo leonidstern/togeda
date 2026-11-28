@@ -60,7 +60,9 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("togeda tui needs a terminal");
   // Edits made here are yours: named "you: …", not an agent's (no tint, and the app shows them under you).
   process.env.TOGEDA_AGENT = "you";
-  let view: "arr" | "mix" | "talk" | "notes" = "arr";
+  let view: "arr" | "mix" | "talk" | "notes" | "fx" = "arr";
+  // The plug-ins view (5): the selected track's chain, one plug-in a row; enter opens one's parameters.
+  let fxSel = 0, fxOpen = false, parSel = 0;
   // The notes view (4): the selected MIDI track's notes in the bars in view, as `togeda grid` writes them.
   let roll = { key: "", text: "" }, rollBar = 0;
   let sel = 0, bar0 = 0, pick = 0, msg = "", input: { label: string; text: string; done: (t: string) => Promise<void> } | null = null;
@@ -112,7 +114,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     const right = `${busy ? `${rgb("#34c759")}●${reset} ${busy}` : agentRun ? `${rgb("#34c759")}●${reset} Claude working` : ""}${mainLoud ? `  ${dim(mainLoud)}` : ""} `;
     return pad(left, cols - width(right)) + right;
   }
-  const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"], ["notes", "4 Notes"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
+  const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"], ["notes", "4 Notes"], ["fx", "5 Plug-ins"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
 
   function arrangement(cols: number, rows: number): string[] {
     const nameW = 10, metaW = 22, cellW = Math.max(8, cols - nameW - metaW - 4);
@@ -211,6 +213,45 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     return lines;
   }
 
+  /** A plug-in's parameters as the project knows them (no plug-in loaded): name, value, unit. */
+  const paramsOf = (f: any) => (f.info ?? []).map((x: any) => ({ id: x.id, name: x.name, value: f.params?.[x.id] ?? x.text ?? "", unit: x.unit ?? "" }))
+    .concat(Object.entries(f.params ?? {}).filter(([k]) => !(f.info ?? []).some((x: any) => x.id === k)).map(([k, v]) => ({ id: k, name: k, value: v, unit: "" })));
+  const val = (v: unknown) => (typeof v === "number" ? (Math.abs(v) >= 100 || Number.isInteger(v) ? String(Math.round(v * 10) / 10) : v.toFixed(2)) : String(v));
+  /** A value with its unit once: the plug-in's own text often has the unit in it already ("1 Secs"). */
+  const shown = (x: { value: unknown; unit: string }) => { const t = val(x.value); return x.unit && !t.endsWith(x.unit) ? `${t} ${x.unit}` : t; };
+  // The settings a person looks for first, by name: gain, ratio, mix, decay, time…
+  const MAIN = /mix|wet|gain|thresh|ratio|attack|release|decay|time|size|freq|cutoff|drive|ceiling|feedback|output/i;
+  function plugins(cols: number, rows: number): string[] {
+    const t = tracks()[sel], lines: string[] = [];
+    if (!t) return lines;
+    const fx = t.fx as any[];
+    fxSel = Math.max(0, Math.min(fxSel, fx.length - 1));
+    lines.push(` ${bold(t.name)} ${dim(`· ${fx.length} plug-in${fx.length === 1 ? "" : "s"}`)}`);
+    if (!fx.length) lines.push(dim(" No plug-ins. a adds one by name (togeda plugins lists them)."));
+    if (!fxOpen) {
+      fx.forEach((f, i) => {
+        const ps = paramsOf(f), main = ps.filter((x: any) => MAIN.test(x.name)).slice(0, 3);
+        const summary = f.bypass ? "(bypassed)" : main.map((x: any) => `${x.name} ${shown(x)}`).join(" · ") || dim("—");
+        const row = ` ${String(i + 1).padStart(2)}  ${pad(cut(f.name, 18), 18)} ${dim(pad(cut(f.vendor ?? "", 12), 12))} ${pad(f.format ?? "", 5)} ${f.bypass ? dim("off") : `${rgb("#34c759")}on${reset} `}  ${summary}`;
+        lines.push(i === fxSel ? `${inv(row.slice(0, 5))}${row.slice(5)} ◀` : row);
+      });
+    } else if (fx[fxSel]) {
+      const f = fx[fxSel], ps = paramsOf(f);
+      parSel = Math.max(0, Math.min(parSel, ps.length - 1));
+      lines.push(` ${dim(`${fxSel + 1}`)} ${bold(f.name)} ${dim(`${f.vendor} ${f.format}`)}${f.bypass ? dim("  bypassed") : ""}`);
+      if (!ps.length) lines.push(dim(" No parameters known yet: run `togeda fx <project> <track> show <n>` once to read them from the plug-in."));
+      const top = Math.max(0, Math.min(parSel - Math.floor((rows - 4) / 2), ps.length - (rows - 4)));
+      ps.slice(top, top + rows - 4).forEach((x: any, k: number) => {
+        const i = top + k, row = `   ${pad(cut(x.name, 32), 32)} ${shown(x)}`;
+        lines.push(i === parSel ? `${inv(row)} ◀` : row);
+      });
+    }
+    while (lines.length < rows - 1) lines.push("");
+    lines.push(dim(fxOpen ? ` ? help  q quit  ↑↓ parameter  enter set a value (0-1)  esc back to the chain`
+      : ` ? help  q quit  ↑↓ plug-in  space bypass  [ ] move  enter parameters  d remove  a add  ←→ track`));
+    return lines;
+  }
+
   function talk(cols: number, rows: number): string[] {
     const list = host.comments(o).filter((t) => !t.resolved);
     const lines: string[] = [];
@@ -246,6 +287,8 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     ` ${bold("Mix")}           ↑ ↓  tracks           - +  fader         [ ]  pan`,
     `               m    mute             b    bounce: LUFS and peak per track`, "",
     ` ${bold("Notes")}         ← →  a bar            ↑ ↓  MIDI track    enter on a MIDI track in Arrangement opens it`,
+    ` ${bold("Plug-ins")}      ↑ ↓  plug-in          ← →  track         space  bypass    [ ]  move    d  remove    a  add`,
+    `               enter  its parameters (↑ ↓, enter sets a value 0-1, esc back)`,
     ` ${bold("Comments")}      ← →  comment          enter  reply       1-6  pick the agent's choice`,
     `               c    comment          a    ask Claude    k / r  keep / revert its last edit`, "",
     dim(" Edits made here are saved at once and are yours (\"you\"). Esc closes this."),
@@ -257,7 +300,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     if (cols < 70 || rows < 12) lines = ["", ` togeda tui needs at least 70 × 12 (this is ${cols} × ${rows}).`, " Make the window larger, or q to quit."];
     else if (help) lines = [header(cols), dim("─".repeat(cols)), ...HELP];
     else {
-      const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : view === "notes" ? notes(cols, rows - 5) : talk(cols, rows - 5);
+      const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : view === "notes" ? notes(cols, rows - 5) : view === "fx" ? plugins(cols, rows - 5) : talk(cols, rows - 5);
       lines = [header(cols), tabs(), dim("─".repeat(cols)), ...body, input ? `${bold(input.label)} ${input.text}▏` : msg ? ` ${cut(msg, cols - 2)}` : ""];
     }
     // Synchronized output (rec 6): the terminal shows the whole frame at once, so fast edits never tear.
@@ -338,11 +381,12 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     const open = host.comments(o).filter((x) => !x.resolved), th = open[Math.max(0, Math.min(pick, open.length - 1))];
     switch (key) {
       case "q": case "\x03": return quit();
-      case "\t": view = view === "arr" ? "mix" : view === "mix" ? "talk" : view === "talk" ? "notes" : "arr"; return draw();
+      case "\t": view = view === "arr" ? "mix" : view === "mix" ? "talk" : view === "talk" ? "notes" : view === "notes" ? "fx" : "arr"; return draw();
       case "1": if (view !== "talk") { view = "arr"; return draw(); } break;
       case "2": if (view !== "talk") { view = "mix"; return draw(); } break;
       case "3": if (view !== "talk") { view = "talk"; return draw(); } break;
       case "4": if (view !== "talk") { view = "notes"; rollBar = bar0; return draw(); } break;
+      case "5": if (view !== "talk") { view = "fx"; fxOpen = false; return draw(); } break;
     }
     if (view === "talk" && /^[1-6]$/.test(key) && th) {
       const last = th.replies[th.replies.length - 1], c = last?.choices?.[Number(key) - 1];
@@ -350,6 +394,29 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       const text = `Picked ${c.replace(/ \(recommended\)$/, "")}`;
       await act(["reply", th.id, text, "--by", "you"], text);
       return ask(th.id, text);
+    }
+    if (view === "fx" && t) {
+      const fx = t.fx as any[], f = fx[fxSel], n = String(fxSel + 1);
+      if (fxOpen) {
+        const ps = f ? paramsOf(f) : [];
+        if (key === "\x1b") { fxOpen = false; return draw(); }
+        if (key === "\x1b[A") { parSel = Math.max(0, parSel - 1); return draw(); }
+        if (key === "\x1b[B") { parSel = Math.min(ps.length - 1, parSel + 1); return draw(); }
+        if (key === "\r" && ps[parSel]) return prompt(`${ps[parSel].name} (0-1):`, async (v) => { if (v) await act(["fx", t.name, "param", n, ps[parSel].id, v]); else draw(); });
+        return;
+      }
+      switch (key) {
+        case "\x1b[A": fxSel = Math.max(0, fxSel - 1); return draw();
+        case "\x1b[B": fxSel = Math.min(fx.length - 1, fxSel + 1); return draw();
+        case "\x1b[C": sel = Math.min(tracks().length - 1, sel + 1); fxSel = 0; return draw();
+        case "\x1b[D": sel = Math.max(0, sel - 1); fxSel = 0; return draw();
+        case " ": if (f) return act(["fx", t.name, "bypass", n, f.bypass ? "off" : "on"]); return;
+        case "[": if (f && fxSel > 0) { fxSel--; return act(["fx", t.name, "move", n, String(fxSel + 1)]); } return;
+        case "]": if (f && fxSel < fx.length - 1) { fxSel++; return act(["fx", t.name, "move", n, String(fxSel + 1)]); } return;
+        case "\r": if (f) { fxOpen = true; parSel = 0; return draw(); } return;
+        case "d": if (f) return act(["fx", t.name, "remove", n]); return;
+        case "a": return prompt("add plug-in (name):", async (name) => { if (name) await act(["fx", t.name, "add", name]); else draw(); });
+      }
     }
     switch (key) {
       case "\x1b[A": sel = Math.max(0, sel - 1); return draw();
