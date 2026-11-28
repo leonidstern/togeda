@@ -447,7 +447,15 @@ if (seen) {
   await page.mouse.move(X(se), b.y + 19);
   await page.mouse.down();
   await page.mouse.move(X(se + (se - ss)), b.y + 19, { steps: 6 });
+  await sleep(100);
+  // While dragging, the marker is drawn where the pointer is (Leo 2026-11-28, "should be visible while moving").
+  const blue = await page.evaluate(({ x, y }) => {
+    const cv = document.querySelector("#piano-roll canvas"), r = cv.getBoundingClientRect(), k = cv.width / r.width;
+    const [R, G, B] = cv.getContext("2d").getImageData(Math.round((x - r.left) * k), Math.round((y - r.top) * k), 1, 1).data;
+    return B > 180 && R < 80;
+  }, { x: X(se + (se - ss)), y: b.y + 24 - 6 });
   await page.mouse.up();
+  ok("the Note Stretch marker moves with the drag", blue);
   await sleep(200);
   const st2 = (await ns()).filter((n) => two.some((x) => x.id === n.id));
   ok("dragging the Note Stretch marker stretches the selection", Math.max(...st2.map((n) => n.t + n.d)) - Math.min(...st2.map((n) => n.t)) > (se - ss) * 1.5, JSON.stringify(st2.map((n) => [n.t, n.d])));

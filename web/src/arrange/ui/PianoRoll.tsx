@@ -228,9 +228,9 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     setDraft({ notes: new Map([...made.values()].map((n) => [n.id, n])) });
   };
 
-  /** The selected notes' span (source ticks), with two or more selected (Note Stretch, pick 42). */
+  /** The selected notes' span (source ticks), with two or more selected (Note Stretch, pick 42): as they are mid-drag, so the markers move with a stretch. */
   const selSpan = (): [number, number] | null => {
-    const sel = base.filter((n) => selIds.has(n.id));
+    const sel = notes.filter((n) => selIds.has(n.id));
     return sel.length > 1 ? [Math.min(...sel.map((n) => n.t)), Math.max(...sel.map((n) => n.t + n.d))] : null;
   };
   const stretchAt = (px: number): "s" | "e" | null => {
