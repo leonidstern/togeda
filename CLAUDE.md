@@ -828,6 +828,10 @@ follow, add one line here in the same PR.
   AU parameters (`PID="p<part>_E<unit>_P<n>"`, `fx … omni link`) so lanes,
   knobs, Touch/Latch and prints use them; measured setting names are
   guesses ("?") until a knob assigned in Omnisphere confirms them.
+  Story (Leo 2026-11-28, "do recs" on story 1, 2, 3, 6; 3 held, an
+  independent review: story in ambient lives in timbre, density, register):
+  curves per 4-8 bars, acts, peak, ending, returns; `taste check` compares
+  the shapes. Bass balance by the low band's share of the mix.
   FX-Omnisphere (the effect plug-in, Leo "i mean fx-omnisphere vst") the
   same on its one rack, the Master's (`PID="FX_MSTR0_<slot>_P<n>"`).
   `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not

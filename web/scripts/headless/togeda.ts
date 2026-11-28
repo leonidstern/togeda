@@ -26,7 +26,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, guessRole, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
-import { vibeLine, vibeOf, type Vibe } from "./vibe";
+import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
@@ -1006,7 +1006,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       const earFile = linkMusicFile(key);
       if (kept && !o.refresh && existsSync(earFile)) {
         const mu = JSON.parse(readFileSync(earFile, "utf8")) as Music, h = heardFile(kept.title, mu), harm = h.pitched ? harmonyOf(mu) : null;
-        const again = { title: kept.title, url: t.url, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion } };
+        const again = { title: kept.title, url: t.url, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion, story: h.vibe.story } };
         store.songs[key] = { ...kept, ...again };
         put(again); how.push(`${kept.title}: measured again from its kept numbers (played ${kept.at.slice(0, 10)})`); continue;
       }
@@ -1034,7 +1034,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       try {
         const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
         const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null), shape = shapeOf(h, r.music, harm);
-        const vibe = h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion };
+        const vibe = h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion, story: h.vibe.story };
         store.songs[t.key] = { title: r.title, url: t.url, measures, shape, vibe, at: new Date().toISOString(), via: "played" };
         // Music's numbers (beats, chords, the ear: no audio) kept, so a new measure needs no second play.
         mkdirSync(dirname(linkMusicFile(t.key)), { recursive: true });
@@ -1144,7 +1144,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
           const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
           measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
             : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm),
-              vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion }, added: new Date().toISOString(), via: "file" as const }; })());
+              vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion, story: h.vibe.story }, added: new Date().toISOString(), via: "file" as const }; })());
         } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
         say(`taste add: ${++done} of ${files.length} files read`);
       }
@@ -1211,7 +1211,10 @@ async function tasteCheck(target: string, name: string): Promise<[unknown, strin
   const r = check(ms, p, { project: heard.project, transitionsOf: tr, monotonyOf: mono, drumTrack: heard.drumTrack });
   // The vibe (rec 12): yours and theirs in the browser's words, and the words theirs have that yours lacks.
   const theirs = profileWords(p), mine = heard.vibe?.words;
-  const vibeLines = mine && theirs ? [`  vibe: yours ${vibeLine(mine)}; ${p.name} ${vibeLine(theirs)}`,
+  // The story (rec 6): yours and theirs in a line, and the gaps between the curves' shapes.
+  const theirStory = p.songs.map((x) => x.vibe?.story).find((x) => !!x) ?? null, myStory = heard.vibe?.story ?? null;
+  const storyLines = myStory && theirStory ? [`  story: yours ${myStory.line}`, `         ${p.name}: ${theirStory.line}`, ...storyGaps(myStory, theirStory).map((g) => `  story: ${g}`)] : [];
+  const vibeLines = mine && theirs ? [...storyLines, `  vibe: yours ${vibeLine(mine)}; ${p.name} ${vibeLine(theirs)}`,
     ...((): string[] => { const have = new Set([...mine.mood, ...mine.timbre, ...mine.genre]), miss = [...theirs.mood, ...theirs.timbre, ...theirs.genre].filter((w) => !have.has(w)); return miss.length ? [`  missing from yours: ${miss.join(", ")}`] : []; })()] : [];
   return [{ ...r, vibe: mine ?? null, theirVibe: theirs }, [`${heard.name} against ${p.name} (${p.songs.length} song${p.songs.length === 1 ? "" : "s"}):`, ...(r.note ? [`  (${r.note})`] : []), ...vibeLines, ...r.outside.map((l) => `  ${l}`),
     ...(r.suggested.length ? ["", "to try (not run):", ...r.suggested.map((l) => `  ${l}`)] : [])].join("\n")];

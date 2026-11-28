@@ -448,7 +448,7 @@ export function shapeOf(h: Heard, m: Music, harm: Harmony): Shape {
 
 export type Song = { file: string; title: string; measures: Measures; added: string; via: "file" | "link"; shape?: Shape;
   /** The vibe read's words, layers and felt tempo (for `patch --like` and the profile's vibe line). */
-  vibe?: Pick<Vibe, "words" | "layers" | "tempo" | "harmony"> & { motion?: Vibe["motion"] } };
+  vibe?: Pick<Vibe, "words" | "layers" | "tempo" | "harmony"> & { motion?: Vibe["motion"]; story?: Vibe["story"] } };
 export type Profile = { name: string; made: string; songs: Song[] };
 export type Range = { median: number; p10: number; p90: number; n: number; values: number[] };
 const profileFile = (name: string) => join(TASTE(), `${name.replace(/[^\w .-]+/g, "_").trim()}.json`);

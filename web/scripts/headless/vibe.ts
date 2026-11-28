@@ -29,6 +29,7 @@ export type Vibe = {
   texture: { floorDb: Sure<number>; hiss: Sure<number>; grit: Sure<number>; field: Sure<number> };
   harmony: { mode: Sure<string>; drone: Sure<string>; voicing: Sure<string> };
   motion: Motion;
+  story: Story | null;
   words: { mood: string[]; timbre: string[]; genre: string[] };
 };
 export type Layer = "kick" | "percussion" | "bass" | "pad" | "pluck" | "drone";
@@ -215,6 +216,71 @@ export function motionOf(m: MusicLike, bpm: number): Motion {
   };
 }
 
+/**
+ * The story (Leo 2026-11-28, "do recs" on story 1 and 6; an independent review: in ambient and film music the story
+ * lives in timbre, density and register over time): curves over 4-bar windows, each normalized to 0-1 within the
+ * song: loudness, brightness, low-end weight, density (hits), width, wetness (how little the mids fall between hits)
+ * and register (tone height). From them: an energy curve (loudness, density, brightness and width together), acts
+ * (cut where the energy moves most), the peak's place, whether the ending resolves (quieter, darker, sparser,
+ * narrower than the peak) and returns (a window like the opening's, after the middle).
+ */
+export type Story = { windows: number; barsPer: number; curves: Record<string, number[]>; energy: number[]; acts: { from: number; to: number; level: number }[];
+  peakAt: number; resolves: Sure<string>; returns: Sure<number>; line: string; sure: number };
+export function storyOf(m: MusicLike): Story | null {
+  const bars = m.ear.bars;
+  if (bars.length < 24) return null;
+  const per = bars.length >= 96 ? 8 : 4, n = Math.floor(bars.length / per);
+  const win = (f: (b: MusicLike["ear"]["bars"][number]) => number) => Array.from({ length: n }, (_, i) => { const s2 = bars.slice(i * per, (i + 1) * per).filter((b) => b.level > -70); return s2.length ? s2.reduce((a, b) => a + f(b), 0) / s2.length : NaN; });
+  const lowShare = (b: MusicLike["ear"]["bars"][number]) => { const p = b.band.map((x) => 10 ** (x / 10)); return p[0] / (p[0] + p[1] + p[2] || 1); };
+  const raw: Record<string, number[]> = {
+    loud: win((b) => b.level), bright: win((b) => (b.bright ? b.bright.reduce((a, x) => a + x, 0) / 16 : 0)), low: win(lowShare),
+    density: win((b) => b.on.reduce((a, x) => a + x, 0)), width: win((b) => b.width ?? 0), wet: win((b) => (typeof b.dip === "number" && b.dip >= 0 ? -Math.min(40, b.dip) : NaN)),
+    register: win((b) => (b.cen ? Math.log2(Math.max(50, b.cen)) : NaN)),
+  };
+  const norm = (v: number[]) => { const f = v.filter(Number.isFinite); if (!f.length) return v.map(() => 0.5); const lo = Math.min(...f), hi = Math.max(...f); return v.map((x) => (Number.isFinite(x) ? (hi - lo > 1e-9 ? (x - lo) / (hi - lo) : 0.5) : 0.5)); };
+  const curves = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, norm(v).map((x) => r(x, 2))]));
+  const energy = curves.loud.map((_, i) => r((curves.loud[i] * 2 + curves.density[i] + curves.bright[i] + curves.width[i]) / 5, 2));
+  // Acts: cut at the biggest moves of the smoothed energy, 2-4 cuts, each act at least 2 windows.
+  const sm = energy.map((_, i) => (energy[Math.max(0, i - 1)] + energy[i] + energy[Math.min(n - 1, i + 1)]) / 3);
+  const moves = sm.slice(1).map((x, i) => ({ at: i + 1, d: Math.abs(x - sm[i]) })).sort((a, b) => b.d - a.d);
+  const cuts: number[] = [];
+  for (const mv of moves) { if (cuts.length >= Math.min(4, Math.floor(n / 3))) break; if (mv.d < 0.08) break; if (cuts.every((c) => Math.abs(c - mv.at) >= 2) && mv.at >= 2 && mv.at <= n - 2) cuts.push(mv.at); }
+  cuts.sort((a, b) => a - b);
+  const edges = [0, ...cuts, n], acts = edges.slice(0, -1).map((a, i) => ({ from: a * per + 1, to: edges[i + 1] * per, level: r(energy.slice(a, edges[i + 1]).reduce((x, y) => x + y, 0) / (edges[i + 1] - a), 2) }));
+  const peakI = energy.indexOf(Math.max(...energy)), peakAt = r((peakI + 0.5) / n, 2);
+  // The ending: the last window(s) against the peak's.
+  const endI = n - 1, pk = (k: string) => curves[k][peakI], en = (k: string) => (curves[k][endI] + curves[k][Math.max(0, endI - 1)]) / 2;
+  const ways = [["quieter", pk("loud") - en("loud")], ["darker", pk("bright") - en("bright")], ["sparser", pk("density") - en("density")], ["narrower", pk("width") - en("width")]].filter(([, d]) => (d as number) >= 0.25).map(([w]) => w as string);
+  const resolves = ok(ways.length ? `thins: ${ways.join(", ")}` : "ends at full", Math.min(1, n / 8));
+  // Returns: the last third's most opening-like window (all curves), against the middle's.
+  const vec = (i: number) => Object.values(curves).map((c) => c[i]), dist = (a: number[], b: number[]) => Math.sqrt(a.reduce((x, v, k) => x + (v - b[k]) ** 2, 0) / a.length);
+  const open = vec(0), lateBest = Math.min(...Array.from({ length: Math.max(1, Math.floor(n / 3)) }, (_, k) => dist(open, vec(n - 1 - k)))), midAvg = Array.from({ length: n }, (_, i) => i).filter((i) => i > n * 0.3 && i < n * 0.7).map((i) => dist(open, vec(i)));
+  const mid = midAvg.length ? midAvg.reduce((a, b) => a + b, 0) / midAvg.length : 1;
+  const returns = ok(r(Math.max(0, 1 - lateBest / Math.max(0.05, mid)), 2), Math.min(1, n / 10));
+  // Layers come in: windows until density reaches 80% of its top.
+  const fullAt = curves.density.findIndex((x) => x >= 0.8), opening = fullAt <= 1 ? "everything in at once" : fullAt / n < 0.25 ? "a quick build" : `a slow open (full by ${Math.round((fullAt / n) * 100)}%)`;
+  const line = `${opening}, ${acts.length} acts, peak at ${Math.round(peakAt * 100)}%, ${resolves?.v === "ends at full" ? "ends at full" : `a ${ways.length >= 3 ? "long " : ""}thinning end (${ways.join(", ")})`}${(returns?.v ?? 0) >= 0.5 ? ", the opening returns" : ""}`;
+  return { windows: n, barsPer: per, curves, energy, acts, peakAt, resolves, returns, line, sure: r(Math.min(1, n / 10), 2) };
+}
+
+/** Two stories' shapes compared (rec 6): the gaps, in words, from the curves' shapes, not their levels. */
+export function storyGaps(mine: Story, theirs: Story): string[] {
+  const res = (v: number[], k = 16) => Array.from({ length: k }, (_, i) => v[Math.min(v.length - 1, Math.floor((i / k) * v.length))]);
+  const a = res(mine.energy), b = res(theirs.energy), mu = (v: number[]) => v.reduce((x, y) => x + y, 0) / v.length;
+  const ma = mu(a), mb = mu(b), cov = a.reduce((x, v, i) => x + (v - ma) * (b[i] - mb), 0), sd = Math.sqrt(a.reduce((x, v) => x + (v - ma) ** 2, 0) * b.reduce((x, v) => x + (v - mb) ** 2, 0));
+  const corr = sd > 0 ? cov / sd : 0, out: string[] = [];
+  const dp = Math.round((mine.peakAt - theirs.peakAt) * 100);
+  if (Math.abs(dp) >= 15) out.push(`peak ${Math.abs(dp)}% ${dp < 0 ? "earlier" : "later"} than theirs (${Math.round(mine.peakAt * 100)}% against ${Math.round(theirs.peakAt * 100)}%)`);
+  const full = (s2: Story) => s2.curves.density.findIndex((x) => x >= 0.8) / s2.windows;
+  if (full(mine) < full(theirs) - 0.2) out.push(`layers all in by ${Math.round(full(mine) * 100)}% (theirs build to ${Math.round(full(theirs) * 100)}%)`);
+  if (full(mine) > full(theirs) + 0.25) out.push(`a slower build than theirs (full at ${Math.round(full(mine) * 100)}%, theirs ${Math.round(full(theirs) * 100)}%)`);
+  if ((theirs.resolves?.v ?? "").startsWith("thins") && (mine.resolves?.v ?? "") === "ends at full") out.push(`no thinning end (theirs: ${theirs.resolves!.v})`);
+  if ((theirs.returns?.v ?? 0) >= 0.5 && (mine.returns?.v ?? 0) < 0.5) out.push("the opening never returns (theirs comes back near the end)");
+  if (Math.abs(mine.acts.length - theirs.acts.length) >= 2) out.push(`${mine.acts.length} acts against their ${theirs.acts.length}`);
+  if (corr < 0.3) out.push(`the energy's shape differs (correlation ${Math.round(corr * 100) / 100})`);
+  return out;
+}
+
 /** The whole read for one song. */
 export function vibeOf(m: MusicLike): Vibe {
   const tempo = feltTempo(m), s = m.ear.space, c = m.ear.character, x = m.ear.texture;
@@ -242,8 +308,8 @@ export function vibeOf(m: MusicLike): Vibe {
     // (hiss is the quiet moments' top band against the song's median level, dB: -60 is none, -30 a lot.)
     field: x ? ok(r(Math.max(0, Math.min(1, (x.hiss + 50) / 20)) * Math.max(0, Math.min(1, (x.floorDb + 20) / 10)), 2), x.sure * 0.6) : null,
   };
-  const layers = layersOf(m, tempo), harmony = harmonyColour(m), motion = motionOf(m, m.bpm);
-  return { tempo, space, character, layers, texture, harmony, motion, words: wordsOf({ tempo, space, character, layers, texture, harmony, motion }, m) };
+  const layers = layersOf(m, tempo), harmony = harmonyColour(m), motion = motionOf(m, m.bpm), story = storyOf(m);
+  return { tempo, space, character, layers, texture, harmony, motion, story, words: wordsOf({ tempo, space, character, layers, texture, harmony, motion, story }, m) };
 }
 
 const SURE = 0.5;

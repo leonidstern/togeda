@@ -676,6 +676,15 @@ It adds the words Evolving, Pulsing, Wobble, Sweep and Swell. `auto <p> <track> 
 - a pan drift when they move in pan
 - a tremolo at their rate
 
+The story (Leo 2026-11-28, "do recs" on story 1 and 6; motif development held): vibe.ts `storyOf` reads the song as curves over 4-bar windows (8 for long songs), each normalized within the song: loudness, brightness, low-end weight, density, width, wetness and register. From them:
+- an energy curve, and acts cut where it moves most
+- the peak's place (% of the song)
+- whether the end thins (quieter, darker, sparser, narrower than the peak)
+- whether the opening returns (a late window like the first)
+- a line such as "a slow open (full by 40%), 3 acts, peak at 70%, a long thinning end"
+
+`taste check` prints yours and theirs and compares the shapes, not the levels (`storyGaps`): "peak 30% earlier", "layers all in by 10%", "no thinning end", "the opening never returns", "the energy's shape differs".
+
 Choosing sounds by measuring them (Leo 2026-11-28, "u dont measure patches after?", "map patches by primitives then map fx to vibes", "do 2"):
 - `fx <p> <track> patch 1 --like <profile> --audition 40 [--dry]` takes the top 40 patches by the profile's words. Each plays this track's busiest 8 bars, silently, as heard (stereo), with `--dry` its own effects off (a primitive). Music's vibe read of it is kept in `~/.togeda/libraries/sounds` per patch, pitch range and role. The patch nearest the profile's numbers for the part wins: tone in octaves (a bass about 1.5 under the mix, a lead 1 over), wet (not for bass), width in the part's band, and the layer kind heard. About 2.5 s a patch the first time, 0 after.
 - `library fx-vibes Omnisphere [--only "ambient spaces,tape"] [--sources pad,pluck,drum,bass]` runs each FX rack and effect preset over dry test sources and keeps its change to the vibe numbers in `~/.togeda/libraries/fx-vibes`: wet, decay, pre-delay, width per band, tone, harshness, motion, grit, level. About 6 s an item a source.
