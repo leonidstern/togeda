@@ -276,8 +276,10 @@ export class Engine {
    * the old context must be opened again (the caller's onChange does that).
    */
   async setMode(mode: LatencyMode): Promise<void> {
+    // A switch still waiting for its worklet decides the context: another choice now would be shown and saved but never played.
+    if (this.switching) return;
     saveMode(mode);
-    if (mode === this.mode || this.switching) { this.mode = mode; return; }
+    if (mode === this.mode) return;
     this.mode = mode;
     const m = this.mod, old = this.ctx;
     if (!m || !old) { this.changed(); return; }
@@ -534,7 +536,8 @@ export class Engine {
   prepareExport(model: Model, media: Media, until?: number): DawArrange | null {
     const m = this.mod;
     if (!m) return null;
-    this.publish(m, model.reading(() => this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map())), 1);
+    // The engine turned the snapshot down: no export pass may run on whatever it held before (callers say it isn't ready).
+    if (this.publish(m, model.reading(() => this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map())), 1) < 0) return null;
     this.exportIndex = new Map(this.trackIndex);
     return m;
   }
@@ -615,7 +618,7 @@ export class Engine {
       const v = vcaOf(t);
       // An inactive track (Make Inactive) plays nothing and can't solo.
       sw.track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, !!(t.mute || t.off || v?.mute),
-        !t.off && (local.solo.has(t.id) || (!!v && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT))), linkOf(t.id));
+        !t.off && (local.solo.has(t.id) || (!!v && !v.off && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT))), linkOf(t.id));
       if (v) sw.vca(i, gain(v));
     });
     returns.forEach((r, ri) => {
@@ -717,7 +720,8 @@ export class Engine {
       const keyFrames = (key && media.get(key)?.frames) || Infinity;
       for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
         const ro = r0 + (a - start), fo = f0 + (a - start), d = declick(key, fo, b - a);
-        const head = a === start && c.fades, tail = b === start + length && c.fades;
+        // The saved fades belong to the clip's own edges; a comp piece cut inside the clip takes the cut's fade there.
+        const head = a === start && s === c.span.s && c.fades, tail = b === start + length && toEnd && c.fades;
         const f: Fades = [head ? fin : d[0], tail ? fout : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
         // A crossfade's part before the edit, as far as the audio reaches back.
         const whole = a === start && s === c.span.s;
@@ -798,7 +802,7 @@ export class Engine {
   private writer = new SnapshotWriter();
   private loadBuf = { ptr: 0, size: 0 };
   /** Hands the written snapshot to the engine in one call (ENG-123); playback skips one that didn't change. */
-  private publish(m: DawArrange, w: SnapshotWriter, mode: 0 | 1) {
+  private publish(m: DawArrange, w: SnapshotWriter, mode: 0 | 1): number {
     const b = w.bytes();
     if (this.loadBuf.size < b.length) {
       if (this.loadBuf.ptr) m._free(this.loadBuf.ptr);
@@ -806,11 +810,13 @@ export class Engine {
       this.loadBuf.ptr = m._malloc(this.loadBuf.size);
     }
     m.HEAPU8.set(b, this.loadBuf.ptr);
-    if (m._daw_project_load(this.loadBuf.ptr, b.length, mode) < 0) console.error("engine: bad snapshot");
+    const r = m._daw_project_load(this.loadBuf.ptr, b.length, mode);
+    if (r < 0) console.error("engine: bad snapshot");
     if (mode === 0) {
       this.lastSong = b.slice();
       this.sendSong();
     }
+    return r;
   }
 
   // Commands take effect on the next audio quantum; until the worklet has
