@@ -373,21 +373,21 @@ std::string musicOf(const Decoded& d) {
     // when another wins clearly.
     if (grid.beats.size() >= 8 && grid.confidence > 2) {
         constexpr size_t TN = 2048, TH = 512;
-        std::vector<double> tw(TN), tr(TN), ti(TN), prevL(TN / 2, 0.0), env;
+        std::vector<double> tw(TN), tr(TN), ti(TN), prevL(TN / 2, 0.0), env, envLow, envMid;
         for (size_t i = 0; i < TN; ++i) tw[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(TN - 1));
         for (long long at = 0; at + (long long)TN <= frames; at += TH) {
             for (size_t i = 0; i < TN; ++i) tr[i] = mono[size_t(at) + i] * tw[i], ti[i] = 0;
             fft(tr, ti);
-            double fl = 0;
+            double fl = 0, fLow = 0, fMid = 0;
             for (size_t k = 1; k < TN / 2; ++k) {
                 const double f = double(k) * kRate / double(TN);
                 const bool low = f >= 30 && f < 150, mid = f >= 1500 && f < 5000;
                 if (!low && !mid) continue;
                 const double lg = std::log10(tr[k] * tr[k] + ti[k] * ti[k] + 1e-9), d = lg - prevL[k];
-                if (d > 0) fl += (low ? 1.0 : 0.5) * d;
+                if (d > 0) fl += (low ? 1.0 : 0.5) * d, (low ? fLow : fMid) += d;
                 prevL[k] = lg;
             }
-            env.push_back(fl);
+            env.push_back(fl), envLow.push_back(fLow), envMid.push_back(fMid);
         }
         double mean = 0;
         for (double v : env) mean += v / double(std::max<size_t>(1, env.size()));
@@ -401,9 +401,23 @@ std::string musicOf(const Decoded& d) {
         };
         const double period = (double(grid.beats.back()) - double(grid.beats.front())) / double(grid.beats.size() - 1);
         const double bpm0 = 60.0 * kRate / period;
+        // How much a bar's worth of kick and snare onsets falls in the same places bar after bar (folded over
+        // 4 beats into 48 slots; the share of the 8 fullest): a drum pattern repeats exactly at the right
+        // tempo (or twice it), and smears at 4/3, 2/3 or 4/5 of it (syncopated beats fool the plain score).
+        const auto repeats = [&](const std::vector<double>& e, double barFrames) {
+            std::array<double, 48> h{};
+            double tot = 0, mn = 0;
+            for (double v : e) mn += v / double(std::max<size_t>(1, e.size()));
+            for (size_t i = 0; i < e.size(); ++i) { const double v = std::max(0.0, e[i] - mn); h[size_t(std::fmod(double(i), barFrames) / barFrames * 48) % 48] += v; tot += v; }
+            std::sort(h.begin(), h.end(), std::greater<>());
+            double top = 0;
+            for (int k = 0; k < 8; ++k) top += h[size_t(k)];
+            return tot > 0 ? top / tot : 0.0;
+        };
         const auto score = [&](double bpm) {
             const double T = 60.0 * kRate / bpm / double(TH), prior = std::exp(-0.5 * std::pow(std::log2(bpm / 120.0) / 1.0, 2));
-            return (ac(T) + ac(2 * T) + ac(4 * T)) * (0.5 + prior);
+            const double rep = repeats(envLow, 4 * T) + repeats(envMid, 4 * T);
+            return (ac(T) + ac(2 * T) + ac(4 * T)) * (0.5 + prior) * rep * rep;
         };
         double best = bpm0, bestS = score(bpm0);
         const double base = bestS;
@@ -427,8 +441,10 @@ std::string musicOf(const Decoded& d) {
                 }
             }
             grid.beats.clear();
-            // An onset is heard about a frame into its window: the phase found is a frame late.
-            for (double t = std::max(0.0, bestPh - double(TN) / 2 + double(TH)); t < double(frames); t += T) grid.beats.push_back(uint32_t(t));
+            // A rise shows once the onset is well into its window (as the hits below count it): 0.85 of it.
+            double t0 = bestPh + 0.85 * double(TN);
+            while (t0 - T >= 0) t0 -= T;
+            for (double t = t0; t < double(frames); t += T) grid.beats.push_back(uint32_t(t));
             grid.bpm = best;
             grid.downbeat = 0;
         }

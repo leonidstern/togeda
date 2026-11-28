@@ -12,8 +12,8 @@ const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
 const BIN = ["build-bridge", "build", "build/Release"].map((d) => join(ROOT, d, process.platform === "win32" ? "togeda-render.exe" : "togeda-render")).find((p) => existsSync(p));
 if (!BIN) { console.log("skip: no togeda-render (cmake --build build-bridge --target togeda-render)"); process.exit(0); }
 const DIR = mkdtempSync(join(tmpdir(), "groove-bench-"));
-// 2026-11-28 after the fix: kick 0.76, snare 0.83, hats 0.76 (before: 0.48, 0.38, 0.78).
-const FLOOR = process.env.BUSY ? { K: 0, S: 0, H: 0 } : { K: 0.7, S: 0.78, H: 0.7 };
+// 2026-11-28: kick 0.81, snare 0.83, hats 0.79 (first: 0.48, 0.38, 0.78); BUSY=1 0.78, 0.78, 0.86; BUSY=edm 0.63, 0.61, 0.80.
+const FLOOR = process.env.BUSY ? { K: 0, S: 0, H: 0 } : { K: 0.76, S: 0.78, H: 0.74 };
 const R = 48000;
 let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
 function kick(o, at, kind) { const n = R * 0.4; for (let i = 0; i < n; i++) { const t = i / R, f = kind ? 45 + 120 * Math.exp(-t * 40) : 50 + 90 * Math.exp(-t * 25); o[at + i] += Math.sin(2 * Math.PI * f * t * (1 + 0)) * Math.exp(-t * (kind ? 9 : 6)) * 0.9 + (i < 200 ? rnd() * 0.3 * (1 - i / 200) : 0); } }

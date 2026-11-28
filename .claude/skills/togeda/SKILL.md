@@ -45,19 +45,19 @@ command; `pnpm togeda guide` prints this page.
 |---|---|
 | Audio in | `import <p> drums.wav bass.wav` (a track each, bar 1) · `--track Bass --at 9` |
 | Tracks | `track <p> "Lead Vox"` · `return <p>` · `rename <p> Bass "Sub Bass"` · `delete <p> Bass` |
-| Mix | `mix <p> Bass --volume -4 --pan 0.2 --mute off` · `mix <p> main --volume -1` |
+| Mix | `mix <p> Bass --volume -4 --pan 0.2 --mute off` · `mix <p> main --volume -1` · sends: `return <p>`, then `send <p> Vocals A -12` (`--pre`, `off`; `send <p> Vocals` lists them) |
 | Clips | `move <p> '#id' --at 9 --track Keys` · `copy <p> '#id' --at 17` · `split <p> '#id' --at 5` · `gain <p> '#id' -3` · `fade <p> '#id' --in 0.01 --out 2` · `delete <p> '#id'` |
 | Warp | `warp <p> '#id' on --bpm 92` (the clip follows the project's tempo) · `--mode repitch` · `--transpose -2` |
-| Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` (reads its parameters) · `fx <p> Vocals show 1` (names and values) · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 <id> 0.5` · `remove 1` |
+| Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` (reads its parameters) · `fx <p> Vocals show 1` (names and values) · `fx <p> Vocals presets 1 hall` · `fx <p> Vocals preset 1 "Large Hall"` (its own presets) · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 <id> 0.5` · `remove 1` |
 | Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` · any plug-in parameter (0 to 1): `auto <p> Vocals "Pro-Q 3/Gain" 1=0.2 9=0.8` or `"1/gain"` · `auto <p> Bass` (every lane it has) · shapes over bars: `--shape duck --from 9 --to 17` (sidechain pump each beat, `--every 1/8`, `--depth 6`), `--shape ramp --start 0.1 --end 0.9` (a riser, a filter opening), `--shape sine --every 1/2 --low 0.2 --high 0.8` (also triangle, saw, square) |
-| Song | `tempo <p> 96` · `section <p> 9 Chorus` · `history <p>` |
+| Song | `tempo <p> 96` · `section <p> 9 Chorus` · `section <p> list` · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `history <p>` |
 | Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
-| Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
+| Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) · `export <p> --m4a` (AAC 256 kbps, Mac) · `export <p> --dawproject` (for other DAWs) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
 | A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A, each section's drum groove on a 16th grid with accents 1-9, drum fills, snare rolls and breaks by bar, swing, the energy map: loudness, brightness, width and low end per section with its builds and drops, bass and top line as notes, the top line's motifs and where they come back) · `--sections-to <p>` (its tempo and sections into the project) · `--build <p>` (a skeleton: tempo, sections, MIDI tracks Chords, Bass, Drums, Melody, to edit from) |
 | The plan | `brief <p> "Like ref.wav: 124 BPM, Am F C G, 3 min"` · `brief <p> --add "Mood: dark"` · `brief <p>` (read it): the project's Notes, shared with the person |
 | Picture (Mac) | `picture film.mov --frames <dir>` (rate, start timecode, cuts, a still per shot: look at them) · `--to <p>` (each cut's bar) · `--attach` (the project's picture with its cut marks) · `--markers` (a section per shot) |
-| Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` (loops follow the project's tempo; `--no-warp` keeps them as they are) |
+| Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` (loops follow the project's tempo, and its key when Project Settings has a scale (`scale <p> "E minor"`); `--no-warp`, `--no-key` keep them as they are) |
 | Look back | `diff <p>` (what the last run changed) · `--runs 3` · `--since 10m` · `history <p>` |
 | Follow the person | `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |
 

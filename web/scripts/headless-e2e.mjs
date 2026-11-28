@@ -123,6 +123,24 @@ try {
   const stems = json("bounce", P, "--stems").result.files;
   ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
 
+  // Sends, section edits, exports (Leo 2026-11-28, "do recs, 9, 10").
+  {
+    const X = join(tmp, "Edits");
+    togeda("new", X);
+    togeda("import", X, join(tmp, "tone.wav"));
+    togeda("return", X);
+    ok(/A Return: -9 dB pre/.test(togeda("send", X, "tone", "A", "-9", "--pre")), "send: a track's send to a return, pre-fader");
+    // The tone is 4 s: 2 bars at 120. A verse of a bar, a chorus of a bar.
+    togeda("section", X, "1", "Verse"); togeda("section", X, "2", "Chorus");
+    const after = togeda("section", X, "Chorus", "duplicate");
+    ok(/Chorus\s+bar 2\.1\.1[\s\S]*Chorus\s+bar 3\.1\.1/.test(after) && json("info", X).result.tracks.find((t) => t.name === "tone").clips.length >= 2, "section duplicate: the chorus and its audio again right after it");
+    togeda("section", X, "Verse", "move", "--to", "end");
+    ok(/1 Chorus[\s\S]*Verse/.test(togeda("section", X, "list")), "section move --to end: the verse after the choruses");
+    const dp = JSON.parse(togeda("export", X, "--dawproject"));
+    ok(existsSync(dp.file) && dp.audioFiles === 1, "export --dawproject: a .dawproject with its audio");
+    if (process.platform === "darwin") { const m4 = JSON.parse(togeda("export", X, "--m4a")); ok(existsSync(m4.file) && readFileSync(m4.file).includes(Buffer.from("ftyp")), "export --m4a: an M4A of the mix"); }
+  }
+
   // Plug-ins printed by the headless plug-in host (its built-in Test Gain at 0.25: half the level).
   const host = ["build-bridge", "build"].map((d) => join(HERE, "..", "..", d, process.platform === "win32" ? "daw-bridge-headless.exe" : "daw-bridge-headless")).find((p) => existsSync(p));
   if (host) {

@@ -1543,7 +1543,9 @@ export const OPS: Record<string, Op> = {
       else {
         const to = String(a.flags.to ?? "");
         if (!to) throw new Error(`${op}: say where with --to <section|bar|end>`);
-        const at = to === "end" ? m.tempoMap().tickOfBar(Math.ceil(m.tempoMap().barAt(m.songEndTick()) - 1e-9))
+        // The end: after the last section (or the project's last bar, if later).
+        const lastEnd = Math.max(...list().map((y) => sectionSpan(o, y.key)?.e ?? 0));
+        const at = to === "end" ? Math.max(lastEnd, m.tempoMap().tickOfBar(Math.ceil(m.tempoMap().barAt(m.songEndTick()) - 1e-9)))
           : /^\d+(\.\d+){0,2}$/.test(to) && !list().some((y) => y.name === to) && Number(to) > list().length ? tick(o, to)
           : (() => { try { return find(to).start; } catch { return tick(o, to); } })();
         if (at > t.s && at < t.e) throw new Error(`--to is inside ${sec.name}`);

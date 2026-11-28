@@ -334,3 +334,20 @@ Real loops (88 Loopcloud exports in ~/Music, their tempo from their length):
 tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
 and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
+
+**More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
+(returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
+(Model.copySongRange / deleteSongRange, as the Sections list; a section ends
+at the next one, the last at the project's end on a whole bar), `fx …
+presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
+settings and every parameter value saved as Load Preset does), `export
+--m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
+(dawproject/write.ts, audio decoded by `togeda-render decode`), and `sounds
+--import` moving a loop into the project's key (Project Settings' scale;
+fewest semitones, a minor loop to the relative minor of a major key) with
+Warp's transpose. Tempo: each related tempo is also scored by how well a
+bar's kick and snare onsets repeat bar after bar (fold over 4 beats), and
+re-laid beats sit where hits are heard (0.85 of a window in, as the hits);
+benches now kick 0.81 / snare 0.83 / hats 0.79 clean, 0.78 / 0.78 / 0.86
+busy, 0.63 / 0.61 / 0.80 electronic (`BUSY=edm`); top line 0.98 / 0.83 /
+0.79. Left: syncopated hip-hop at 96 read as 128; half time on DnB.
