@@ -51,7 +51,7 @@ command; `pnpm togeda guide` prints this page.
 | Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 <id> 0.5` · `remove 1` |
 | Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` |
 | Song | `tempo <p> 96` · `section <p> 9 Chorus` · `history <p>` |
-| Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav` (next to a reference) |
+| Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
 | Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` |
@@ -73,7 +73,15 @@ samples, the low/mid/high balance (percent of energy under 250 Hz, 250 Hz to
 4 kHz, above 4 kHz), silent stretches, mono compatibility (correlation and
 how many LU quieter in mono), each section's loudness and each track's share
 of the mix. With plug-ins on, the mix's numbers are from the printed bounce.
-Read it before and after a change.
+Read it before and after a change. `analyze` also gives ten octave bands
+(dB against the whole), dynamics (peak-to-loudness, crest, punch, transients
+a second), and the tempo and key it hears.
+
+`togeda compare` puts all of that next to references (or the project before
+your last run, `--before`), says what differs in words, how Spotify, Apple
+Music and YouTube would play it, and suggests commands. The suggestions are
+not run: try one with `--dry-run`, then run it, then `compare --before` to
+see if it helped.
 
 Or bounce and read the numbers:
 

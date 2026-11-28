@@ -228,6 +228,110 @@ Biquad rbj(bool high, double f, double rate) {
 }
 std::string num1(double v) { return std::isfinite(v) ? std::to_string(std::round(v * 10) / 10) : std::string("null"); }
 
+// More of what an agent can't hear (Leo 2026-11-28, compare recs): the tone in ten
+// octave bands (31 Hz to 16 kHz, dB against the whole), dynamics (crest factor,
+// transients a second, "punch": the median peak over RMS of 50 ms pieces), the
+// tempo (daw::media::findBeats) and the key (a chroma of the spectrum against
+// the Krumhansl-Kessler profiles). A JSON fragment, starting with a comma.
+void fft(std::vector<double>& re, std::vector<double>& im) {
+    const size_t n = re.size();
+    for (size_t i = 1, j = 0; i < n; ++i) {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
+    }
+    for (size_t len = 2; len <= n; len <<= 1) {
+        const double a = -2 * M_PI / double(len);
+        for (size_t i = 0; i < n; i += len)
+            for (size_t k = 0; k < len / 2; ++k) {
+                const double wr = std::cos(a * double(k)), wi = std::sin(a * double(k));
+                const size_t u = i + k, v = u + len / 2;
+                const double tr = re[v] * wr - im[v] * wi, ti = re[v] * wi + im[v] * wr;
+                re[v] = re[u] - tr, im[v] = im[u] - ti, re[u] += tr, im[u] += ti;
+            }
+    }
+}
+std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r, long long frames) {
+    constexpr size_t N = 8192;
+    std::vector<double> power(N / 2, 0.0), re(N), im(N), win(N);
+    for (size_t i = 0; i < N; ++i) win[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
+    const long long cap = std::min<long long>(frames, 10LL * 60 * kRate);
+    for (long long at = 0; at + (long long)N <= cap; at += N / 2) {
+        for (size_t i = 0; i < N; ++i) re[i] = 0.5 * (l[size_t(at) + i] + r[size_t(at) + i]) * win[i], im[i] = 0;
+        fft(re, im);
+        for (size_t k = 0; k < N / 2; ++k) power[k] += re[k] * re[k] + im[k] * im[k];
+    }
+    double total = 0;
+    for (double p : power) total += p;
+    const double centers[10] = {31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+    std::string bands;
+    for (double c : centers) {
+        double e = 0;
+        for (size_t k = 1; k < N / 2; ++k) {
+            const double f = double(k) * kRate / double(N);
+            if (f >= c / std::sqrt(2.0) && f < c * std::sqrt(2.0)) e += power[k];
+        }
+        bands += (bands.empty() ? "" : ",") + std::string("{\"hz\":") + std::to_string(int(c)) + ",\"db\":" + num1(total > 0 && e > 0 ? 10 * std::log10(e / total) : -INFINITY) + "}";
+    }
+    // Key: a chroma of 65 Hz to 2 kHz, correlated with the major and minor profiles in each of the 12 keys.
+    double chroma[12] = {};
+    for (size_t k = 1; k < N / 2; ++k) {
+        const double f = double(k) * kRate / double(N);
+        if (f < 65 || f > 2000) continue;
+        const int pc = int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12;
+        chroma[(pc + 12) % 12] += std::sqrt(power[k]);
+    }
+    const double major[12] = {6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88};
+    const double minor[12] = {6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17};
+    const char* names[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+    const auto corr = [&](const double* prof, int root) {
+        double mx = 0, my = 0;
+        for (int i = 0; i < 12; ++i) mx += chroma[(i + root) % 12], my += prof[i];
+        mx /= 12, my /= 12;
+        double sxy = 0, sxx = 0, syy = 0;
+        for (int i = 0; i < 12; ++i) {
+            const double x = chroma[(i + root) % 12] - mx, y = prof[i] - my;
+            sxy += x * y, sxx += x * x, syy += y * y;
+        }
+        return sxx > 0 && syy > 0 ? sxy / std::sqrt(sxx * syy) : 0.0;
+    };
+    double best = -2;
+    std::string key = "";
+    for (int root = 0; root < 12; ++root)
+        for (int m = 0; m < 2; ++m) {
+            const double c = corr(m ? minor : major, root);
+            if (c > best) best = c, key = std::string(names[root]) + (m ? "m" : "");
+        }
+    // Dynamics: crest factor, transients a second, and punch.
+    double sum = 0, pk = 0;
+    for (long long i = 0; i < frames; ++i) {
+        const double a = l[size_t(i)], b = r[size_t(i)];
+        sum += 0.5 * (a * a + b * b), pk = std::max(pk, std::max(std::fabs(a), std::fabs(b)));
+    }
+    const double rmsDb = frames > 0 && sum > 0 ? 10 * std::log10(sum / double(frames)) : -INFINITY, crest = pk > 0 ? 20 * std::log10(pk) - rmsDb : 0;
+    std::vector<double> punches;
+    for (long long at = 0; at + kRate / 20 <= frames; at += kRate / 20) {
+        double e = 0, p = 0;
+        for (long long i = at; i < at + kRate / 20; ++i) {
+            const double v = 0.5 * (l[size_t(i)] + r[size_t(i)]);
+            e += v * v, p = std::max(p, std::fabs(v));
+        }
+        if (e > 1e-9) punches.push_back(20 * std::log10(p) - 10 * std::log10(e / double(kRate / 20)));
+    }
+    std::sort(punches.begin(), punches.end());
+    const double punch = punches.empty() ? 0 : punches[punches.size() / 2];
+    const long long tcap = std::min<long long>(frames, 4LL * 60 * kRate);
+    std::vector<float> inter(size_t(tcap) * 2);
+    for (long long i = 0; i < tcap; ++i) inter[size_t(i) * 2] = l[size_t(i)], inter[size_t(i) * 2 + 1] = r[size_t(i)];
+    const auto onsets = daw::media::findOnsets(inter.data(), size_t(tcap), 2, kRate);
+    const auto beats = daw::media::findBeats(inter.data(), size_t(tcap), 2, kRate);
+    char out[400];
+    std::snprintf(out, sizeof out, ",\"dynamics\":{\"crestDb\":%s,\"punchDb\":%s,\"transientsPerSecond\":%.2f},\"tempo\":{\"bpm\":%.1f,\"confidence\":%.2f},\"key\":{\"name\":\"%s\",\"confidence\":%.2f}",
+                  num1(crest).c_str(), num1(punch).c_str(), tcap > 0 ? double(onsets.size()) / (double(tcap) / kRate) : 0.0, beats.bpm, beats.confidence, key.c_str(), best);
+    return ",\"bands\":[" + bands + "]" + out;
+}
+
 template <class S>
 std::string analyzeBuffers(const std::vector<float>& l, const std::vector<float>& r, long long from, long long frames, const std::vector<S>& sections,
                            const std::string& miss, const std::string& tracks) {
@@ -286,7 +390,8 @@ std::string analyzeBuffers(const std::vector<float>& l, const std::vector<float>
                   from, frames, double(frames) / kRate, num1(all.integrated()).c_str(), num1(all.range()).c_str(), num1(all.truePeakDb()).c_str(),
                   num1(all.samplePeakDb()).c_str(), clipped, num1(eLow * share).c_str(), num1(eMid * share).c_str(), num1(eHigh * share).c_str(), corr,
                   num1(mono.integrated()).c_str(), num1(all.integrated() - mono.integrated()).c_str());
-    return std::string(head) + "\"silent\":[" + silent + "],\"sections\":[" + secs + "],\"tracks\":[" + tracks + "],\"missing\":[" + miss + "]}";
+    return std::string(head) + "\"silent\":[" + silent + "],\"sections\":[" + secs + "],\"tracks\":[" + tracks + "],\"missing\":[" + miss + "]" +
+           toneAndTime(l, r, frames) + "}";
 }
 
 template <class S>

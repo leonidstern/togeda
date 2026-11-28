@@ -53,6 +53,15 @@ printed bounce); `togeda sounds` (Places from the app's settings.json, ~/Music,
 presence in the window (`songMerge.ts` `noteAgents`/`agentsAtWork`, an
 avatar per agent in the toolbar for 2 minutes after its last run).
 
+**compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
+bands, dynamics, tempo (`findBeats`) and key (a chroma against the
+Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;
+`compare` averages several references, or compares the project with itself
+(`before()`: `--before`, `--runs`, `--since`) or another project or backup
+(`--with`; a backup reads its project's Audio Files), adds a streaming
+preview (Spotify -14 normal, raises only to -1 dBTP; Apple Music -16; YouTube
+-14, down only) and suggested commands, never run.
+
 **Plug-ins and automation** (Leo 2026-11-28, "4-5"): `togeda plugins
 [<search>]` lists what's on this Mac as the app does (Audio Units from the
 system through `togeda-render au`; VST3 and CLAP from the app's scan,

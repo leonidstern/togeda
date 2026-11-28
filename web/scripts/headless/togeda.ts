@@ -48,7 +48,11 @@ async function open(path: string): Promise<Open> {
   doc.import(parts.song);
   const model = new Model(doc as never, "agent");
   const name = (model.meta.get("name") as string) || parts.name || basename(file, ".togeda");
-  return { file, dir: dirname(file), parts, doc, model, project: parts.project ?? randomUUID(), name };
+  // A backup (Backups/ or Backups/Agents/) reads its project's Audio Files.
+  let dir = dirname(file);
+  if (basename(dir) === "Agents" && basename(dirname(dir)) === "Backups") dir = dirname(dirname(dir));
+  else if (basename(dir) === "Backups") dir = dirname(dir);
+  return { file, dir, parts, doc, model, project: parts.project ?? randomUUID(), name };
 }
 
 /** Writes the project back: a backup of what was there first (Backups/, the newest 10), then the new file in one move. */
@@ -298,6 +302,8 @@ type Analysis = {
   balance: { lowPercent: number; midPercent: number; highPercent: number }; mono: { correlation: number; lufs: number | null; dropLu: number | null };
   silent: [number, number][]; sections: { name: string; start: number; end: number; lufs: number | null; peak: number | null }[];
   tracks: { track: number; lufs: number | null; peak: number | null; energyPercent: number }[];
+  bands: { hz: number; db: number | null }[]; dynamics: { crestDb: number | null; punchDb: number | null; transientsPerSecond: number };
+  tempo: { bpm: number; confidence: number }; key: { name: string; confidence: number };
 };
 
 /**
@@ -331,6 +337,8 @@ async function analyze(o: Open, b: { from?: string; to?: string }) {
   const at = (f: number) => bar(o, m.framesToTicks(f));
   return {
     range: `${at(from)}-${at(to)}`, seconds: a.seconds, lufs: a.lufs, loudnessRange: a.range, truePeak: a.truePeak, samplePeak: a.samplePeak, clippedSamples: a.clippedSamples,
+    bands: a.bands, dynamics: { plrDb: a.truePeak !== null && a.lufs !== null ? Math.round((a.truePeak - a.lufs) * 10) / 10 : null, ...a.dynamics },
+    tempo: a.tempo.confidence > 2 ? a.tempo.bpm : null, key: a.key.confidence > 0.5 ? a.key.name : null, project: { bpm: m.bpm() },
     balance: a.balance, mono: a.mono, plugins: printed ? "printed (the mix's numbers); track shares without them" : playingPlugins(o).length ? "left out" : "none",
     silent: a.silent.map(([x, y]) => `${at(x)}-${at(y)}`),
     sections: a.sections.map((x) => ({ name: x.name, range: `${at(x.start)}-${at(x.end)}`, lufs: x.lufs, peak: x.peak })),
@@ -338,37 +346,109 @@ async function analyze(o: Open, b: { from?: string; to?: string }) {
   };
 }
 
-/**
- * The mix next to a reference track (idea 2 of "what else"): loudness, range,
- * peaks, low/mid/high balance and stereo width side by side, and what to move
- * toward it, in plain words.
- */
-async function compare(o: Open, ref: string, b: { from?: string; to?: string }) {
-  const mine = await analyze(o, b);
-  const file = resolve(ref.replace(/^~(?=\/|$)/, homedir()));
-  if (!existsSync(file)) throw new Error(`no reference file ${ref}`);
-  const r: Analysis = JSON.parse(execFileSync(renderBin(), ["analyze-wav", file], { encoding: "utf8" }).trim());
-  const d = (x: number | null, y: number | null) => (x === null || y === null ? null : Math.round((x - y) * 10) / 10);
-  const rows = {
-    lufs: [mine.lufs, r.lufs, d(mine.lufs, r.lufs)], loudnessRange: [mine.loudnessRange, r.range, d(mine.loudnessRange, r.range)],
-    truePeak: [mine.truePeak, r.truePeak, d(mine.truePeak, r.truePeak)],
-    lowPercent: [mine.balance.lowPercent, r.balance.lowPercent, d(mine.balance.lowPercent, r.balance.lowPercent)],
-    midPercent: [mine.balance.midPercent, r.balance.midPercent, d(mine.balance.midPercent, r.balance.midPercent)],
-    highPercent: [mine.balance.highPercent, r.balance.highPercent, d(mine.balance.highPercent, r.balance.highPercent)],
-    correlation: [mine.mono.correlation, r.mono.correlation, d(mine.mono.correlation, r.mono.correlation)],
+type Look = Awaited<ReturnType<typeof analyze>>;
+
+/** A reference file in the same numbers as analyze (togeda-render analyze-wav). */
+function lookAtFile(file: string): Look {
+  const a: Analysis = JSON.parse(execFileSync(renderBin(), ["analyze-wav", file], { encoding: "utf8" }).trim());
+  return {
+    range: "", seconds: a.seconds, lufs: a.lufs, loudnessRange: a.range, truePeak: a.truePeak, samplePeak: a.samplePeak, clippedSamples: a.clippedSamples,
+    bands: a.bands, dynamics: { plrDb: a.truePeak !== null && a.lufs !== null ? Math.round((a.truePeak - a.lufs) * 10) / 10 : null, ...a.dynamics },
+    tempo: a.tempo.confidence > 2 ? a.tempo.bpm : null, key: a.key.confidence > 0.5 ? a.key.name : null, project: { bpm: 0 },
+    balance: a.balance, mono: a.mono, plugins: "", silent: [], sections: [], tracks: [],
   };
-  const say: string[] = [];
-  const lu = rows.lufs[2] as number | null;
-  if (lu !== null && Math.abs(lu) >= 1) say.push(`${Math.abs(lu)} LU ${lu < 0 ? "quieter" : "louder"} than the reference${lu < 0 ? " (Togeda adds no limiter: a master would bring it up)" : ""}`);
-  for (const [k, word] of [["lowPercent", "low end (under 250 Hz)"], ["midPercent", "mids (250 Hz to 4 kHz)"], ["highPercent", "highs (over 4 kHz)"]] as const) {
-    const x = rows[k][2] as number | null;
-    if (x !== null && Math.abs(x) >= 5) say.push(`${Math.abs(x)} points ${x > 0 ? "more" : "less"} ${word}`);
+}
+
+/**
+ * How streaming services would play the mix (idea 6): the gain each applies to
+ * reach its loudness, and whether a true peak over -1 dBTP may clip after
+ * their lossy encoding. Spotify (normal, -14 LUFS) raises only while the peak
+ * stays under -1 dBTP; Apple Music (Sound Check, -16) and YouTube (-14, only
+ * turns down) as they document it.
+ */
+function streaming(l: Look) {
+  if (l.lufs === null || l.truePeak === null) return null;
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  const spotify = Math.min(-14 - l.lufs, Math.max(0, -1 - l.truePeak));
+  const apple = -16 - l.lufs, youtube = Math.min(0, -14 - l.lufs);
+  const clip = l.truePeak > -1;
+  return {
+    spotify: { gainDb: r1(-14 - l.lufs > 0 ? spotify : -14 - l.lufs), plays: r1(l.lufs + (-14 - l.lufs > 0 ? spotify : -14 - l.lufs)) },
+    appleMusic: { gainDb: r1(apple), plays: r1(l.lufs + apple) }, youtube: { gainDb: r1(youtube), plays: r1(l.lufs + youtube) },
+    clipRisk: clip ? `true peak ${l.truePeak} dBTP: may clip after encoding (keep it under -1)` : null,
+  };
+}
+
+/**
+ * The mix next to a reference (Leo 2026-11-28, compare and "do recs and
+ * 6,7,8,9"): one or more reference files (averaged), or the project itself
+ * before the last run (--before, --runs n, --since 10m) or another project
+ * file (--with: a backup, another version). Loudness, dynamics, ten bands,
+ * width, tempo and key side by side, what differs in words, how streaming
+ * services would play it, and suggested commands (not run: try them with
+ * --dry-run).
+ */
+async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string }) {
+  const mine = await analyze(o, b);
+  let theirs: Look[] = [], label: string;
+  if (b.before || b.runs || b.since) {
+    theirs = [await analyze(before(o, { runs: b.runs ?? 1, since: b.since }), b)];
+    label = b.since ? `the project ${b.since} ago` : `before the last ${b.runs && b.runs > 1 ? `${b.runs} runs` : "run"}`;
+  } else if (b.with) {
+    const other = await open(b.with);
+    theirs = [await analyze(other, b)];
+    label = basename(other.file);
+  } else {
+    if (!refs.length) throw new Error("compare: a reference file (or several), or --before / --with <project>");
+    theirs = refs.map((f) => {
+      const file = resolve(f.replace(/^~(?=\/|$)/, homedir()));
+      if (!existsSync(file)) throw new Error(`no reference file ${f}`);
+      return lookAtFile(file);
+    });
+    label = theirs.length === 1 ? basename(refs[0]) : `the average of ${theirs.length} references`;
   }
-  const w = rows.correlation[2] as number | null;
-  if (w !== null && Math.abs(w) >= 0.1) say.push(w > 0 ? "narrower (more mono) than the reference" : "wider than the reference");
-  const dr = rows.loudnessRange[2] as number | null;
-  if (dr !== null && Math.abs(dr) >= 2) say.push(`${Math.abs(dr)} LU ${dr > 0 ? "more" : "less"} loudness range (dynamics)`);
-  return { reference: basename(file), columns: ["mix", "reference", "difference"], ...rows, summary: say.length ? say : ["close to the reference"], plugins: mine.plugins };
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  const avg = (get: (l: Look) => number | null) => { const v = theirs.map(get).filter((x): x is number => x !== null && Number.isFinite(x)); return v.length ? r1(v.reduce((a2, c) => a2 + c, 0) / v.length) : null; };
+  const row = (get: (l: Look) => number | null) => { const x = get(mine), y = avg(get); return [x, y, x === null || y === null ? null : r1(x - y)] as const; };
+  const rows = {
+    lufs: row((l) => l.lufs), loudnessRange: row((l) => l.loudnessRange), truePeak: row((l) => l.truePeak), plrDb: row((l) => l.dynamics.plrDb),
+    crestDb: row((l) => l.dynamics.crestDb), punchDb: row((l) => l.dynamics.punchDb), transientsPerSecond: row((l) => l.dynamics.transientsPerSecond),
+    correlation: row((l) => l.mono.correlation), lowPercent: row((l) => l.balance.lowPercent), midPercent: row((l) => l.balance.midPercent), highPercent: row((l) => l.balance.highPercent),
+  };
+  const bands = mine.bands.map((bd, i) => ({ hz: bd.hz, mix: bd.db, reference: avg((l) => l.bands[i]?.db ?? null), difference: bd.db === null ? null : r1(bd.db - (avg((l) => l.bands[i]?.db ?? null) ?? bd.db)) }));
+  const say: string[] = [];
+  const lu = rows.lufs[2];
+  if (lu !== null && Math.abs(lu) >= 1) say.push(`${Math.abs(lu)} LU ${lu < 0 ? "quieter" : "louder"} than ${label}`);
+  const hz = (x: number) => (x >= 1000 ? `${x / 1000} kHz` : `${x} Hz`);
+  for (const bd of [...bands].filter((x) => x.difference !== null && Math.abs(x.difference) >= 2).sort((x, y) => Math.abs(y.difference!) - Math.abs(x.difference!)).slice(0, 3))
+    say.push(`${Math.abs(bd.difference!)} dB ${bd.difference! > 0 ? "more" : "less"} around ${hz(bd.hz)}`);
+  const plr = rows.plrDb[2];
+  if (plr !== null && Math.abs(plr) >= 2) say.push(plr > 0 ? `more open: ${plr} dB more peak over loudness` : `more squashed: ${-plr} dB less peak over loudness`);
+  const w = rows.correlation[2];
+  if (w !== null && Math.abs(w) >= 0.1) say.push(w > 0 ? "narrower (more mono)" : "wider");
+  // Suggested moves (idea 9): commands to try, never run here.
+  const moves: string[] = [];
+  const P = JSON.stringify(o.dir);
+  if (lu !== null && lu <= -1 && mine.truePeak !== null) {
+    const room = -1 - mine.truePeak;
+    if (room >= 0.5) moves.push(`togeda mix ${P} main --volume ${r1(Math.min(-lu, room) + (o.model.masterTrack()?.volumeDb ?? 0))} --dry-run   # louder by ${r1(Math.min(-lu, room))} dB, keeping the true peak under -1 dBTP`);
+    if (-lu > room + 0.5) {
+      const lim = (() => { try { return findPlugin("Pro-L 2").name; } catch { try { return findPlugin("AUPeakLimiter").name; } catch { return null; } } })();
+      if (lim) moves.push(`togeda fx ${P} main add ${JSON.stringify(lim)} --dry-run   # the rest (${r1(-lu - Math.max(0, room))} dB) needs a limiter on Main`);
+    }
+  }
+  const big = bands.filter((x) => x.difference !== null && Math.abs(x.difference) >= 3).sort((x, y) => Math.abs(y.difference!) - Math.abs(x.difference!));
+  if (big.length) {
+    const eq = (() => { for (const n of ["Pro-Q 3", "Pro-Q 4", "AUNBandEQ"]) { try { return findPlugin(n).name; } catch { /* next */ } } return null; })();
+    if (eq) moves.push(`togeda fx ${P} main add ${JSON.stringify(eq)} --dry-run   # then ${big.slice(0, 3).map((x) => `${x.difference! > 0 ? "cut" : "boost"} ~${Math.min(6, Math.abs(Math.round(x.difference! / 2)))} dB at ${hz(x.hz)}`).join(", ")}`);
+  }
+  const tempos = theirs.map((l) => l.tempo).filter((x): x is number => !!x);
+  if (refs.length && tempos.length && mine.project.bpm && Math.abs(tempos[0] - mine.project.bpm) > 1) moves.push(`togeda tempo ${P} ${Math.round(tempos[0])} --dry-run   # the reference's tempo`);
+  return {
+    comparedWith: label, columns: ["mix", "reference", "difference"], ...rows, bands,
+    tempo: { project: mine.project.bpm, mix: mine.tempo, reference: theirs.map((l) => l.tempo) }, key: { mix: mine.key, reference: theirs.map((l) => l.key) },
+    summary: say.length ? say : [`close to ${label}`], streaming: streaming(mine), suggested: moves, plugins: mine.plugins,
+  };
 }
 
 /**
@@ -908,9 +988,11 @@ export const OPS: Record<string, Op> = {
     },
   },
   compare: {
-    usage: "compare <project> <reference.wav> [--from <bar>] [--to <bar>]",
-    help: "the mix next to a reference track: loudness, range, peaks, low/mid/high, stereo width, and what differs",
-    run: (o, a) => compare(o, a.pos[0] ?? "", { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined }),
+    usage: "compare <project> <reference.wav…> | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]",
+    help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands",
+    run: (o, a) => compare(o, a.pos, { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
+      before: !!a.flags.before, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined, since: a.flags.since ? String(a.flags.since) : undefined,
+      with: a.flags.with ? String(a.flags.with) : undefined }),
   },
   level: {
     usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,

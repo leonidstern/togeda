@@ -35,6 +35,27 @@ function wav(path, seconds, hz = 220, amp = 0.5) {
   }
   writeFileSync(path, b);
 }
+// A 48 kHz 24-bit stereo WAV of several sines, or of clicks on a beat.
+function chord(path, seconds, hzs, amp = 0.2) {
+  const frames = Math.round(48000 * seconds), b = Buffer.alloc(44 + frames * 6);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + frames * 6, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * 6, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write("data", 36); b.writeUInt32LE(frames * 6, 40);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.round(hzs.reduce((a, hz) => a + Math.sin((2 * Math.PI * hz * i) / 48000), 0) * amp * 8388607);
+    for (let c = 0; c < 2; c++) b.writeIntLE(v, 44 + i * 6 + c * 3, 3);
+  }
+  writeFileSync(path, b);
+}
+function clicks(path, seconds, bpm) {
+  const frames = Math.round(48000 * seconds), b = Buffer.alloc(44 + frames * 6), every = Math.round((48000 * 60) / bpm);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + frames * 6, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * 6, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write("data", 36); b.writeUInt32LE(frames * 6, 40);
+  for (let i = 0; i < frames; i++) {
+    const k = i % every, v = k < 2400 ? Math.round(Math.sin((2 * Math.PI * 1000 * k) / 48000) * Math.exp(-k / 300) * 0.8 * 8388607) : 0;
+    for (let c = 0; c < 2; c++) b.writeIntLE(v, 44 + i * 6 + c * 3, 3);
+  }
+  writeFileSync(path, b);
+}
 // The samples of a 24-bit WAV (after its header's data chunk).
 function samples(path) {
   const b = readFileSync(path);
@@ -131,8 +152,19 @@ try {
   wav(join(tmp, "ref.wav"), 4, 220, 0.9);
   const c = json("compare", P, join(tmp, "ref.wav")).result;
   ok(c.lufs[2] < 0 && c.summary.some((x) => /quieter/.test(x)), "compare: quieter than a louder reference");
+  // compare, further: ten bands, dynamics, streaming, several references, itself before the last run, key and tempo.
+  wav(join(tmp, "ref2.wav"), 4, 220, 0.3);
+  const c2 = json("compare", P, join(tmp, "ref.wav"), join(tmp, "ref2.wav")).result;
+  ok(/average of 2/.test(c2.comparedWith) && c2.bands.length === 10 && c2.plrDb.length === 3 && c2.streaming?.spotify && Array.isArray(c2.suggested), "compare: two references averaged, ten bands, dynamics, streaming, suggestions");
+  chord(join(tmp, "am.wav"), 6, [220, 261.63, 329.63]);
+  clicks(join(tmp, "clicks.wav"), 16, 120);
+  const ck = json("compare", P, join(tmp, "am.wav")).result, bt = json("compare", P, join(tmp, "clicks.wav")).result;
+  ok(ck.key.reference[0] === "Am" || ck.key.reference[0] === "C", `the reference's key (A minor triad: ${ck.key.reference[0]})`);
+  ok(bt.tempo.reference[0] !== null && Math.abs(bt.tempo.reference[0] - 120) < 2, `the reference's tempo (clicks at 120: ${bt.tempo.reference[0]})`);
   togeda("level", P, "--target", "-24");
   const after = json("analyze", P).result.tracks.filter((t) => t.lufs !== null);
+  const self = json("compare", P, "--before").result;
+  ok(/before the last run/.test(self.comparedWith) && self.lufs[2] !== 0, "compare --before: the mix against itself before the last run (level)");
   ok(after.every((t) => Math.abs(t.lufs - -24) < 0.6), `level: every track at the target (${after.map((t) => t.lufs).join(", ")})`);
 
   // serve: a command over HTTP; watch: a change by someone else.
