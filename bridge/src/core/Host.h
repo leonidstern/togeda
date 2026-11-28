@@ -130,6 +130,11 @@ public:
     virtual bool hasEditor() = 0;
     virtual void openEditor(const std::string& title) = 0;
     virtual void closeEditor() = 0;
+    // A plug-in in its own process (RemoteHost) can be set up from any thread: its saved
+    // settings and parameters go to the helper and back. A new one is then set up off the
+    // main thread, so a slow setState (an instrument loading its samples) never holds the
+    // window (Leo 2026-11-28, the demo score's 11 Omnisphere). In-process ones stay on main.
+    virtual bool setUpAnyThread() const { return false; }
 
     // Outboard gear (Hardware.h) runs in real time. The chain calls pace()
     // before each block, outside its locks, with the block's epoch, stream

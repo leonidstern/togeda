@@ -80,6 +80,7 @@ import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, st
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
+import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from "./openWait";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
 import { bringIn, takeOutside, type PeerOwners } from "./songMerge";
 import { readSongFile, type SongParts } from "./songFile";
@@ -296,6 +297,7 @@ const freshState = (): LocalState => ({
   dropRow: null,
   trackDrop: null,
   loading: true,
+  opening: null,
   menu: null,
   shortcuts: false,
   renaming: null,
@@ -7764,6 +7766,30 @@ bridge.onChange = () => {
   invalidate(false);
 };
 
+/**
+ * In the Mac app, opening a project waits for its plug-ins under the loader, with a count (./openWait.ts):
+ * #boot on a page load, ui/ProjectLoader.tsx (st.opening) on a switch. `gone`: another switch took over.
+ */
+function untilPluginsLoaded(gone?: () => boolean): Promise<void> {
+  if (!inApp || REVIEW) return Promise.resolve();
+  const show = (p: OpenProgress | null) => {
+    st.opening = p?.total ? p : null;
+    const boot = document.getElementById("boot");
+    if (boot) showBootProgress(boot, st.opening);
+    ui.bump();
+  };
+  return waitForPlugins({ progress: () => pluginProgress(bridge, model), bridgeState: () => bridge.state, show, gone })
+    .then(() => { st.opening = null; });
+}
+/** The count under arrange.html's loader: the same line and bar as ui/ProjectLoader.tsx. */
+function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
+  const line = boot.querySelector<HTMLElement>("[data-progress]"), bar = boot.querySelector<HTMLElement>("[data-bar]");
+  if (!line || !bar) return; // a page from before the count (an old app's own copy)
+  line.textContent = progressText(p);
+  bar.style.visibility = p ? "visible" : "hidden";
+  (bar.firstElementChild as HTMLElement).style.width = `${p ? (100 * p.done) / p.total : 0}%`;
+}
+
 // ---------- Canvas, engine, layout ----------
 
 [canvas] = await Promise.all([
@@ -7775,8 +7801,13 @@ if (engine.module()) bridge.attach(engine.module()!);
 // engine, so after attach); the first time is the user's click.
 if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
-st.loading = false;
-document.getElementById("boot")?.remove(); // the page's own loader (arrange.html, ./boot.ts): the arrangement shows at once
+// The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
+// ./openWait.ts), then the whole arrangement shows at once.
+void untilPluginsLoaded().then(() => {
+  st.loading = false;
+  document.getElementById("boot")?.remove();
+  ui.bump();
+});
 if (params.has("empty")) { // ./boot.ts opened this empty project because the last one couldn't open
   setTimeout(() => toast("Couldn't open the last project, so this is a new empty one. Your projects are in Projects."), 500);
   history.replaceState(history.state, "", location.pathname + location.search.replace(/([?&])empty=1&?/, "$1").replace(/[?&]$/, ""));
@@ -8486,6 +8517,8 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
   },
 } : undefined;
 
+/** Counts switches: a wait for plug-ins ends when another switch starts. */
+let switchSerial = 0;
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
   // The loader covers the window at once, from the click (ui/ProjectLoader.tsx), until the new project has drawn.
@@ -8570,6 +8603,11 @@ async function switchProject(id: string, push = true) {
     invalidate();
     ui.bump();
     // The loader goes once the new project has drawn (two frames: the layout, then the canvas), so it shows whole.
+    // In the Mac app the new project's plug-ins load first (./openWait.ts); the switch itself is done, so the
+    // stuck timer stops here.
+    clearTimeout(stuck);
+    const mine = ++switchSerial;
+    await untilPluginsLoaded(() => mine !== switchSerial || project !== id);
     await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); if (document.hidden) setTimeout(r, 250); }); // no frames in a hidden tab
     st.loading = false;
     ui.bump();
