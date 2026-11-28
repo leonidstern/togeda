@@ -244,6 +244,9 @@ jobs:
       - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
         run: node scripts/launcher-test.mjs
         working-directory: web
+      - name: MIDI clips in Session slots, scenes onto the timeline
+        run: node scripts/session-midi-test.mjs
+        working-directory: web
       - name: Waveform levels (peaks and loudness over any range)
         run: node scripts/peaks-test.mjs
         working-directory: web

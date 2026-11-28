@@ -115,6 +115,8 @@ export type LocalState = {
   slot: { track: string; scene: string } | null; // the Session View's focused slot; track "main" is the scene's own cell
   sessionMixerH: number;                     // the Session View's mixer height, this browser's
   sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
+  /** The clip launcher beside the timeline (ui/Launcher.tsx), this person's: null shows it while there are scenes. */
+  launcher: boolean | null;
   mono: boolean;                             // Main folded to mono, for me only (a mono check)
   bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
   autoShow: boolean;                         // automation shown on the tracks (A, as in Live), more lanes under them
@@ -285,6 +287,10 @@ export type Ctx = {
     resetPeak(id: string): void;
     deleteSelected(): void;
     fromSections(): void;
+    /** A Session clip or a scene dropped on the timeline (SESSION_DRAG): arrangement clips at `tick`; false when the drop carried neither. */
+    dropOnTimeline(dt: DataTransfer, track: string | null, tick: number): boolean;
+    /** A scene's clips onto the timeline at `tick`, each on its track. */
+    sceneToArrangement(scene: string, tick: number): void;
     setLaunchQ(v: string): void;
     slotMenu(track: string, scene: string, x: number, y: number): void;
     sceneMenu(scene: string | null, x: number, y: number): void;
