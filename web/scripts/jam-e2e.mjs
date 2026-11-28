@@ -11,7 +11,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
@@ -59,7 +59,8 @@ function wav24(seconds, freq, rate = 48000) {
 
 const procs = [];
 function start(cmd, args, env, cwd) {
-  const p = spawn(cmd, args, { env: { ...process.env, ...env }, cwd, stdio: ["ignore", "inherit", "inherit"] });
+  // Its own process group: wrangler runs under pnpm, and stopping the group stops the child too.
+  const p = spawn(cmd, args, { env: { ...process.env, ...env }, cwd, stdio: ["ignore", "inherit", "inherit"], detached: true });
   procs.push(p);
   return p;
 }
@@ -75,6 +76,9 @@ async function waitFor(url, ms = 60000) {
 }
 
 const dir = mkdtempSync(join(tmpdir(), "jam-e2e-"));
+let browser = null;
+// Whatever happens below, the services this run started stop and its scratch state goes.
+try {
 const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
 start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
@@ -130,7 +134,7 @@ r = await call("/v1/apps/jam", jam, app);
 ok("sending it again is fine", r.status === 202);
 
 // 3. Someone from the room opens the link, signed out: the jam is there.
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const page = await (await browser.newContext()).newPage();
 page.on("pageerror", (e) => { failed++; console.log("[visitor] error", e.message); });
 await page.goto(`${APP}p/${project}?link=${linked.link}`);
@@ -146,8 +150,14 @@ ok("each player's clip plays their file where it started", clips.length === 2
 ok("the project takes the jam's tempo", (await page.evaluate(() => window.__arrange?.model.bpm())) === 100);
 ok("the visitor can view, not edit", (await page.evaluate(() => window.__arrange?.sync.role())) === 3);
 
-await browser.close();
-for (const p of procs) p.kill();
-await sleep(500);
+} catch (e) {
+  failed++;
+  console.log("the run", e?.stack ?? e);
+} finally {
+  await browser?.close().catch(() => {});
+  for (const p of procs) { try { process.kill(-p.pid, "SIGTERM"); } catch { try { p.kill(); } catch {} } }
+  await sleep(500);
+  rmSync(dir, { recursive: true, force: true });
+}
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
