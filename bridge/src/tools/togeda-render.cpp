@@ -49,8 +49,19 @@ class FileReader : public daw::media::Reader {
 public:
     explicit FileReader(std::FILE* f) : f_(f) {}
     size_t read(void* dst, size_t n) override { return std::fread(dst, 1, n, f_); }
-    bool seek(int64_t off, int origin) override { return fseeko(f_, off, origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END) == 0; }
+    bool seek(int64_t off, int origin) override {
+        const int whence = origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END;
+#ifdef _WIN32
+        return _fseeki64(f_, off, whence) == 0;
+#else
+        return fseeko(f_, off, whence) == 0;
+#endif
+    }
+#ifdef _WIN32
+    int64_t tell() override { return _ftelli64(f_); }
+#else
     int64_t tell() override { return ftello(f_); }
+#endif
 
 private:
     std::FILE* f_;
@@ -64,7 +75,7 @@ struct Decoded {
 };
 
 bool decode(const fs::path& path, Decoded& d) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::FILE* f = std::fopen(path.string().c_str(), "rb");
     if (!f) return false;
     FileReader reader(f);
     std::string error;
