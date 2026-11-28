@@ -629,6 +629,40 @@ int main() {
         expect(started && pulled > 12000, "the sound output pulls the engine (" + std::to_string(pulled.load()) + " frames in 0.5 s" +
                                              (error.empty() ? "" : ", " + error) + ")");
     }
+    // ---- A take of a track's output: it starts with the first block that plays, a second take after it holds
+    // only its own audio, and stopping returns once the block in the air is done with the first.
+    {
+        NativeEngine rec(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kHash ? file : fs::path(); }));
+        rec.setSong(snapshot({{0, 0, 3 * kRate, 0, 0, 0}}, 0.0f), {{0, kHash}});
+        for (int i = 0; i < 400 && rec.held() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::atomic<bool> go{true};
+        std::thread audio([&] {
+            std::vector<float> a(256), b(256);
+            while (go) {
+                rec.render(a.data(), b.data(), 256);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+        std::string error;
+        expect(rec.recordStart(0, -1, nullptr, 0, error), "a take starts");
+        rec.play(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        const auto take = rec.recordStop();
+        float peak = 0;
+        for (float v : take.pcm) peak = std::max(peak, std::fabs(v));
+        expect(take.start >= 0 && take.pcm.size() >= 2 * 4800 && peak > 0.1f && !rec.recording(),
+               "the take holds what played (" + std::to_string(take.pcm.size() / 2) + " frames from " + std::to_string(take.start) + ")");
+        // Stopped: a new take with nothing playing stays empty (no block of the old one writes into it).
+        rec.stop();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        expect(rec.recordStart(0, -1, nullptr, 0, error), "a second take starts");
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const auto none = rec.recordStop();
+        expect(none.start < 0 && none.pcm.empty(), "a take armed while stopped holds nothing of the last");
+        rec.monitor(-1, -1, nullptr);
+        go = false;
+        audio.join();
+    }
     fs::remove_all(dir);
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
