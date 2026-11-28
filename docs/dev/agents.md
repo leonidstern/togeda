@@ -837,10 +837,10 @@ and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
 package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
 are the package's: bin/ for togeda-render, the plug-in host and
 togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
-loro-crdt as its one dependency, PolyForm Small Business 1.0.0 (as labit),
+loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
 Mac (universal) and Linux x64 and arm64 (Leo, "linux build for ci machines
 or claude cloud"), each platform's tools in bin/<platform>. About 2 MB a
-platform to download, 26 MB installed.
+platform to download, 8.4 MB installed.
 `.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
 "Run workflow" builds and tries without publishing) builds the Mac tools
 universal, signs and notarizes them, builds Linux on x64 and arm64 runners,

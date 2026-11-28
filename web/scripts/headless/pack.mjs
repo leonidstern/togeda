@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The npm package `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks: a public repo with the
-// built package only, labit's licence): the CLI as one bundle, loro-crdt as its one dependency, and the native
+// built package only, labit's licence): the CLI as one bundle with loro-crdt's Node build in vendor/ (no dependencies), and the native
 // tools (togeda-render, the headless plug-in host, togeda-picture on the Mac) per platform in bin/. About 8 MB instead of
 // a checkout with its dev packages. The public repo leonidstern/togeda-cli holds what this writes.
 //
@@ -9,7 +9,7 @@
 // Platforms: darwin (universal: CMAKE_OSX_ARCHITECTURES="arm64;x86_64"), linux-x64, linux-arm64 (Leo
 // 2026-11-28, "linux build for ci machines or claude cloud"): each goes to bin/<platform>/. Without --bin,
 // darwin=build-bridge/ (this Mac's build).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,10 @@ rmSync(out, { recursive: true, force: true });
 const esbuild = createRequire(createRequire(join(WEB, "package.json")).resolve("vite"))("esbuild");
 await esbuild.build({
   entryPoints: [join(HERE, "togeda.ts")], bundle: true, platform: "node", format: "esm", outfile: join(out, "togeda-main.mjs"), absWorkingDir: WEB,
-  alias: { "loro-crdt/web": "loro-crdt" }, external: ["loro-crdt"], minify: true, treeShaking: true, legalComments: "none", target: "node20",
+  // loro-crdt from the package's own vendor/ copy of its Node build (Leo 2026-11-28, "ok" on rec 1): npm would
+  // install all five of its builds (21 MB) for the one the CLI uses (4 MB).
+  plugins: [{ name: "loro-vendor", setup(b) { b.onResolve({ filter: /^loro-crdt(\/web)?$/ }, () => ({ path: "./vendor/loro-crdt/index.js", external: true })); } }],
+  minify: true, treeShaking: true, legalComments: "none", target: "node20",
   define: { "process.env.TOGEDA_PACKAGED": '"1"' }, logLevel: "warning",
   banner: { js: [
     "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
@@ -66,13 +69,17 @@ for (const [platform, dir] of bins) {
   }
 }
 
-const loro = JSON.parse(readFileSync(join(WEB, "package.json"), "utf8")).dependencies["loro-crdt"];
+// loro-crdt's Node build (CommonJS, its wasm beside it) and its MIT licence, in vendor/loro-crdt.
+const loroDir = dirname(createRequire(join(WEB, "package.json")).resolve("loro-crdt/package.json"));
+const loro = JSON.parse(readFileSync(join(loroDir, "package.json"), "utf8")).version;
+cpSync(join(loroDir, "nodejs"), join(out, "vendor", "loro-crdt"), { recursive: true, filter: (f) => !f.endsWith(".map") && !f.endsWith(".d.ts") });
+copyFileSync(join(loroDir, "LICENSE"), join(out, "vendor", "loro-crdt", "LICENSE"));
+writeFileSync(join(out, "vendor", "loro-crdt", "package.json"), `${JSON.stringify({ name: "loro-crdt", version: loro, type: "commonjs", license: "MIT" })}\n`);
 writeFileSync(join(out, "package.json"), `${JSON.stringify({
   name: "@leonidstern/togeda", version,
   description: "Togeda's headless command line: make, edit, mix and bounce Togeda projects from a terminal or an AI agent, no app or window",
   type: "module", bin: { togeda: "togeda.mjs" },
-  files: ["togeda.mjs", "togeda-main.mjs", "bin/", "SKILL.md", "README.md", "LICENSE"],
-  dependencies: { "loro-crdt": loro },
+  files: ["togeda.mjs", "togeda-main.mjs", "bin/", "vendor/", "SKILL.md", "README.md", "LICENSE"],
   os: [...new Set(bins.map(([p]) => p.split("-")[0]))], engines: { node: ">=20" },
   keywords: ["togeda", "daw", "music", "audio", "agent", "cli", "headless", "mix", "midi"],
   repository: { type: "git", url: "git+https://github.com/leonidstern/togeda-cli.git" },
