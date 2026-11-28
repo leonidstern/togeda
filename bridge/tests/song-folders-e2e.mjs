@@ -28,9 +28,13 @@ const ok = (cond, what) => {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-songs-"));
 const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
 fs.mkdirSync(data, { recursive: true });
+// A folder an agent made (a copy of a project, under another name), opened from the Finder at start.
+const agentCopy = path.join(songs, "Agent copy (take 2)");
+fs.mkdirSync(agentCopy, { recursive: true });
+fs.writeFileSync(path.join(agentCopy, "Agent copy.togeda"), "an agent's copy");
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test" },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_OFFER: path.join(agentCopy, "Agent copy.togeda") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -186,6 +190,39 @@ try {
     ok(w.done && fs.readFileSync(file, "utf8") === "merged", "then the window writes again");
     const sneaky = await ask(browser, { t: "songCheck", project: "p8" });
     ok(sneaky.t === "error" && sneaky.code === "unsupported", "a browser can't ask");
+  }
+  // A project opened from a folder no project keeps stays in it, its file named after the folder (no "Agent copy 2").
+  {
+    const o = await ask(app, { t: "songOpen", project: "p-copy", name: "Agent copy" });
+    ok(o.folder === agentCopy && fs.existsSync(path.join(agentCopy, "Agent copy (take 2).togeda")) && !fs.existsSync(path.join(songs, "Agent copy")),
+      "a project opened from an agent's folder keeps that folder");
+  }
+  // Agents and the open window (SongFolders.h heartbeat, inbox): a heartbeat while it's open, asks listed, answered.
+  {
+    const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
+    const beat = JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8"));
+    ok(beat.pid > 0 && Math.abs(beat.at - Date.now() / 1000) < 5, "the open window's folder has a heartbeat");
+    const box = path.join(o.folder, ".togeda-inbox");
+    fs.mkdirSync(box, { recursive: true });
+    fs.writeFileSync(path.join(box, "a1.flush"), "");
+    fs.writeFileSync(path.join(box, "b2.togeda"), "an agent's edit");
+    fs.writeFileSync(path.join(box, "../x.flush"), "");
+    fs.writeFileSync(path.join(box, "NOTHEX.flush"), "");
+    const c = await ask(app, { t: "songCheck", project: "p8" });
+    const items = (c.inbox ?? []).map((x) => `${x.id}:${x.kind}`).sort();
+    ok(items.join(",") === "a1:flush,b2:edit", "songCheck lists the agents' asks, nothing else");
+    const edit = c.inbox.find((x) => x.id === "b2");
+    const read = await ask(app, { t: "openRead", token: edit.token, offset: 0 });
+    ok(Buffer.from(read.data, "base64").toString() === "an agent's edit", "…an edit reads with its token");
+    await ask(app, { t: "songInboxDone", project: "p8", id: "a1" });
+    await ask(app, { t: "songInboxDone", project: "p8", id: "b2", error: "busy" });
+    ok(!fs.existsSync(path.join(box, "a1.flush")) && fs.readFileSync(path.join(box, "a1.done"), "utf8") === "ok", "a done ask goes, answered ok");
+    ok(!fs.existsSync(path.join(box, "b2.togeda")) && fs.readFileSync(path.join(box, "b2.done"), "utf8") === "busy", "…or with why not");
+    const no = await ask(browser, { t: "songInboxDone", project: "p8", id: "a1" });
+    ok(no.t === "error", "a browser can't answer for the window");
+    app.send({ t: "songClose", project: "p8" });
+    await ask(app, { t: "songCheck", project: "p8" }); // after the close, in order
+    ok(!fs.existsSync(path.join(o.folder, ".togeda-window")), "closed: the heartbeat goes");
   }
   // The picture an agent attached (togeda picture --attach puts it in Picture/): the window reads it by name, nothing else.
   {

@@ -196,6 +196,31 @@ std::string SongFolders::projectAt(const fs::path& dir) const {
     return "";
 }
 
+bool SongFolders::adopt(const std::string& project, const fs::path& dir, const std::string& name) {
+    if (project.empty() || songs_.count(project) || !projectAt(dir).empty()) return false;
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) || !fs::equivalent(dir.parent_path(), root_, ec) || ec) return false;
+    const std::string folder = dir.filename().string();
+    if (folder.empty() || folder[0] == '.') return false;
+    // Its song file takes the folder's name (one .togeda in it; more than one: leave it alone).
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (e.is_regular_file(ec) && e.path().extension() == ".togeda" && e.path().filename().string()[0] != '.') files.push_back(e.path());
+    if (files.size() > 1) return false;
+    const fs::path want = dir / (folder + ".togeda");
+    if (files.size() == 1 && files[0] != want) {
+        fs::rename(files[0], want, ec);
+        if (ec) return false;
+    }
+    Song s;
+    s.folder = folder;
+    s.name = safeName(name, "Untitled");
+    auto it = songs_.emplace(project, std::move(s)).first;
+    markSeen(it->second);
+    save();
+    return true;
+}
+
 fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error) {
     if (project.empty() || project.size() > 100 || safeName(project, "") != project) {
         error = "That isn't a project Togeda knows.";
@@ -377,7 +402,8 @@ void SongFolders::heartbeat(const std::string& project) {
     if (dir.empty()) return;
     const double t = now();
     static std::map<std::string, double> last;
-    if (t - last[project] < 1.0) return;
+    std::error_code e0;
+    if (t - last[project] < 1.0 && fs::exists(dir / ".togeda-window", e0)) return;
     last[project] = t;
 #ifdef _WIN32
     const long pid = long(_getpid());

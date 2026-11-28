@@ -1530,7 +1530,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const bool changed = songs_->changedOutside(project);
         json r = {{"t", "songChecked"}, {"req", req}, {"changed", changed}, {"audio", audio}};
         // The window has it open (agents ask through the inbox, SongFolders.h): the heartbeat, and what they asked.
-        songs_->heartbeat(project);
+        if (songConn_ == s.conn->id && songProject_ == project) songs_->heartbeat(project);
         json inbox = json::array();
         for (const auto& it : songs_->inbox(project)) {
             json x = {{"id", it.id}, {"kind", it.kind}};
@@ -1584,6 +1584,11 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     }
     if (t == "songOpen") {
         std::string error;
+        // A project opened from a folder no project here keeps (an agent's copy): it stays in that folder.
+        const std::string named = str(msg, "name", 500), dirName = openedDir_.filename().string();
+        if (!openedDir_.empty() && double(nowMs()) / 1000 - openedAt_ < 600 && songs_->folder(project).empty() &&
+            (named == openedName_ || dirName.rfind(named, 0) == 0) && songs_->adopt(project, openedDir_, named))
+            openedDir_.clear();
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error);
         if (dir.empty()) return fail("song-folder", error);
         songConn_ = s.conn->id;
@@ -1659,6 +1664,7 @@ void Bridge::offerFile(const fs::path& given) {
     Offer o{randomHex(12), ext.substr(1), file.stem().string(), file};
     offers_[o.token] = o;
     offersWaiting_.push_back(o.token);
+    if (ext == ".togeda") { openedDir_ = file.parent_path(); openedName_ = file.stem().string(); openedAt_ = double(nowMs()) / 1000; }
     bool told = false;
     for (auto& [id, sp] : sessions_)
         if (sp->authed && !options_.appOrigin.empty() && sp->conn->origin == options_.appOrigin) {

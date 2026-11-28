@@ -61,6 +61,11 @@ public:
     // of a locked song (Bridge::handleUploads, handleQuick).
     void setLocked(const std::string& project, bool on);
     bool locked(const std::string& project) const;
+    // A .togeda opened from a folder under the root that no project here keeps: a project this app
+    // has no folder for yet takes that folder, instead of a new "<name> 2" beside it (Leo 2026-11-28: opening a
+    // folder an agent made gave "labit demo score 2" … "8", so edits went where the agent wasn't looking). Its
+    // song file is named after the folder, as every project's here. False when it can't.
+    bool adopt(const std::string& project, const fs::path& dir, const std::string& name);
     // The song whose folder `dir` is (a .togeda opened from the Finder), "" for none.
     std::string projectAt(const fs::path& dir) const;
     const fs::path& root() const { return root_; }
