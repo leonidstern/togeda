@@ -242,7 +242,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
   const change = (k: number) => {
     const s = pv!.steps[k - 1];
     if (!ready) { toast(`Edit Settings runs the plug-in in ${BRIDGE}. Connect to it in Track View.`); return; }
-    if (!bridge.plugins.some((p) => p.id === s.p.id)) { toast(`${s.p.name} isn't among the plug-ins ${BRIDGE} lists, so this version can't be edited here.`); return; }
+    if (!bridge.installed(s.p.id)) { toast(`${s.p.name} isn't among the plug-ins ${BRIDGE} lists, so this version can't be edited here.`); return; }
     choose(s.p, k);
   };
 

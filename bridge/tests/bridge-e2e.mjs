@@ -480,6 +480,7 @@ try {
     // The bridge's own "Test CLAP Delay": output = input exactly `Delay` seconds later (default 1 s).
     const id = "CLAP:com.dawbridge.test-delay";
     ok(!list.some((p) => p.format === "CLAP"), "a hidden format is left out of the DAW's list");
+    ok(plugins.hidden?.includes(id), "but still named as installed, so a project's slot isn't called missing");
     b.send({ t: "chain", track: "c3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id }] });
     const next = () => b.next((m) => (m.t === "chain" && m.track === "c3") || m.t === "error", false, 30000);
     let chain = await next();

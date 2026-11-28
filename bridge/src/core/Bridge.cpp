@@ -421,12 +421,17 @@ void Bridge::setFormatShown(const std::string& format, bool shown) {
 }
 
 void Bridge::sendPlugins(const Session& s) {
-    json list = json::array();
+    // list: what the page offers (the formats shown in Settings › Plug-ins). hidden: the ids of
+    // plug-ins this computer has in a hidden format. Hiding a format only shortens the picker: a
+    // project's slot in that format still loads and plays, so the page must not call it missing.
+    json list = json::array(), hidden = json::array();
     for (const auto& d : catalog())
         if (formatShown(d.format))
             list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
                             {"version", d.version}, {"category", d.category}, {"tags", d.tags}});
-    send(s, {{"t", "plugins"}, {"list", list}, {"scanning", scanning_}});
+        else
+            hidden.push_back(d.id);
+    send(s, {{"t", "plugins"}, {"list", list}, {"hidden", hidden}, {"scanning", scanning_}});
 }
 
 bool Bridge::trustForSafari(std::string& error) {
