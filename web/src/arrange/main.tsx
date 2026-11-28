@@ -8566,7 +8566,7 @@ async function switchProject(id: string, push = true) {
     invalidate();
     ui.bump();
     // The loader goes once the new project has drawn (two frames: the layout, then the canvas), so it shows whole.
-    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); setTimeout(r, 250); }); // no frames in a hidden tab
     st.loading = false;
     ui.bump();
     window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
