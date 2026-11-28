@@ -154,8 +154,9 @@ edits too, versioning, smart undo"): every commit of a run is named
 `togeda history` lists them. Before each run the file is copied to
 `Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
 minutes, the newest 10, the CLI keeps to it). The open window saves a version
-before each run it brings in, named after it ("Before Claude: tempo 98"), so
-History › Versions goes back to just before any agent's edit.
+before an agent's run it brings in, named after it ("Before Claude: tempo
+98"), at most one per agent every 10 minutes (Leo 2026-11-28, "30 versions too
+much"), so History › Versions goes back to just before a burst of its edits.
 
 **The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
 app): while the Togeda window has a project open, the app writes a heartbeat in

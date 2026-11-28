@@ -139,16 +139,28 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
  * web/scripts/headless/togeda.ts; Leo 2026-11-28, "do 1", then "versioning"):
  * the app saw the file change (./songFolder.ts). A song only on this computer
  * takes them at once, without asking: they're this Mac's own. Togeda saves a
- * version before each run it brings in, named after it ("Before agent: tempo
- * 100"), so History › Versions goes back to just before any agent's edit. An
+ * version before an agent's run, named after it ("Before agent: tempo 100"),
+ * at most one per agent every 10 minutes, so History › Versions goes back to
+ * just before a burst of an agent's edits. An
  * online song asks as Open does (bringIn): edits by another writer can't go up
  * as this account's (CD-55).
  */
+const VERSION_EVERY_MS = 10 * 60_000;
+const versionedAt = new Map<string, number>();
+/** The agents a run's commits name ("Claude: tempo 98" → Claude); "" for edits with no name. */
+const agentsOf = (messages: string[]) => [...new Set(messages.length ? messages.map((m) => (m.includes(": ") ? m.slice(0, m.indexOf(": ")) : "")) : [""])];
+
 export async function takeOutside(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept"> {
   if (!h.local) return bringIn(h, parts, name);
   const add = bothNew(h.song, h.comments, parts);
   if (add.total) {
-    await h.saveVersion(versionName(add.song.messages));
+    // One version per agent every 10 minutes (Leo 2026-11-28, "30 versions too much"): the first run of a burst
+    // saves "Before Claude: …", the runs after it go back to that one.
+    const now = Date.now(), who = agentsOf(add.song.messages);
+    if (who.some((a) => now - (versionedAt.get(`${h.project}|${a}`) ?? 0) >= VERSION_EVERY_MS)) {
+      await h.saveVersion(versionName(add.song.messages));
+      for (const a of who) versionedAt.set(`${h.project}|${a}`, now);
+    }
     h.song.take(parts.song); // kept on this computer too: doc.import alone was gone after a reload
     if (h.comments && parts.comments) h.comments.take(parts.comments);
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
