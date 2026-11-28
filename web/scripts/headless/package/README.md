@@ -45,6 +45,21 @@ command.
 
 `togeda help` lists every command.
 
+## Bugs and ideas
+
+**Tell us what broke, or what you'd like it to do.** Open an issue at
+[github.com/leonidstern/togeda-cli/issues](https://github.com/leonidstern/togeda-cli/issues).
+
+- **A bug:** the command you ran, what it printed, and what you expected.
+  `togeda <command> --json` output helps. Leave out anything private: no
+  project files, paths or API keys unless you want to share them.
+- **An idea:** what you want to make, and how you'd like to ask for it.
+- **For agents:** if your agent hit something it couldn't do, paste the
+  command and its answer.
+
+Togeda's own source is private; this repo holds the built package, its
+releases and the issues.
+
 ## Your data
 
 Projects stay in their folders on your Mac. Fingerprints, mapped plug-in

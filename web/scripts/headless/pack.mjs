@@ -77,4 +77,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
 copyFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), join(out, "SKILL.md"));
 copyFileSync(join(HERE, "package", "README.md"), join(out, "README.md"));
 copyFileSync(join(HERE, "package", "LICENSE"), join(out, "LICENSE"));
+// The public repo's issue forms (not in the npm package: `files` leaves .github out).
+mkdirSync(join(out, ".github", "ISSUE_TEMPLATE"), { recursive: true });
+for (const f of ["bug.yml", "idea.yml", "config.yml"]) copyFileSync(join(HERE, "package", "ISSUE_TEMPLATE", f), join(out, ".github", "ISSUE_TEMPLATE", f));
 console.log(`togeda ${version} in ${out}`);

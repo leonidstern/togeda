@@ -1,0 +1,30 @@
+name: Bug
+description: Something togeda did wrong or couldn't do
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "npm ls -g @leonidstern/togeda"
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: What you ran
+      description: The command, and what it printed (--json helps). No private files, paths or keys unless you want to share them.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and Node
+      description: "e.g. macOS 26.1, Apple Silicon, Node 22"
