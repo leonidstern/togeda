@@ -1184,10 +1184,10 @@ function toggleOverview() {
   $("#overview-row").hidden = !overviewOn || !!REVIEW;
   invalidate(false);
 }
-/** Shows ticks s to e across the timeline (the overview's box). */
-function setViewRange(s: number, e: number) {
+/** Shows ticks s to e across the timeline (the overview's box); past the zoom's limits the `keep` end stays put. */
+function setViewRange(s: number, e: number, keep: "s" | "e" = "s") {
   st.pxPerTick = clampZoom(size.w / Math.max(PPQ / 4, e - s));
-  st.scrollTick = Math.max(0, s);
+  st.scrollTick = Math.max(0, keep === "e" ? e - size.w / st.pxPerTick : s);
   if (engine.playing()) followPaused = true; // as a scroll: Follow waits until the playhead is back in view
   invalidate(false);
 }
