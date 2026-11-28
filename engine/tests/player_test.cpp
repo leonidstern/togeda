@@ -442,6 +442,49 @@ int main() {
         out = render(s, 0, 1024);
         check(near(out[100], 1.75f * sine[100], 1e-5f), "solo bus: an unrelated track goes");
     }
+    {  // A soloed return keeps the routes that feed its senders: A into B, B sends to the return.
+        daw::Snapshot s;
+        s.sources.push_back({sine.data(), int64_t(sine.size()), 1});
+        s.tracks.resize(3);  // 0: A plays into B (1); 1: B sends 1.0 to return A; 2: the return
+        s.tracks[0].out = 1;
+        s.tracks[1].send[0] = 1.0f;
+        s.tracks[2].ret = 0;
+        s.clips.push_back({.track = 0, .start = 0, .length = 4096, .source = 0, .gain = 0.5f});
+        s.clips.push_back({.track = 1, .start = 0, .length = 4096, .source = 0, .gain = 0.25f});
+        s.tracks[2].solo = true;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], 0.75f * sine[100], 1e-5f), "solo return: a route into a sender still feeds it, the dry outputs stay out");
+        s.tracks[2].solo = false;
+        out = render(s, 0, 1024);
+        check(near(out[100], (0.75f + 0.75f) * sine[100], 1e-5f), "no solo: B and its send, both with A");
+    }
+    {  // A send raised live from zero reaches a return that sits before its sender, and one with nothing else in.
+        static daw::LiveControls live;
+        daw::Snapshot s;
+        s.sources.push_back({sine.data(), int64_t(sine.size()), 1});
+        s.tracks.resize(2);  // 0: the return, 1: a track with its send at zero
+        s.tracks[0].ret = 0;
+        s.clips.push_back({.track = 1, .start = 0, .length = 4096, .source = 0});
+        s.seq = 3;
+        s.prepare();
+        check(s.order.size() == 2 && s.order[0] == 1, "a return renders after every track that could send to it");
+        daw::Player p;
+        p.declick = true;
+        p.live = &live;
+        daw::Transport t;
+        t.playing = true;
+        float l[128], r[128], peaks[3] = {}, master = 0;
+        auto heard = [&] {  // 30 blocks from the start (the sends settle), the last block's frame 64
+            t.position = 0;
+            for (int k = 0; k < 30; ++k) RT(p.process(s, t, l, r, 128, peaks, master));
+            return l[64];
+        };
+        const float dry = heard();
+        live.set(1, 2, 1.0f, 3);
+        check(near(heard(), 2.0f * dry, 2e-3f), "a live send from zero is heard");
+        live.set(1, 2, 0.0f, 3);
+        check(near(heard(), dry, 2e-3f), "and fades out again");
+    }
     {  // A chain (0 -> 1 -> 2) and a loop (2 -> 0 dropped: track 2 plays to the master).
         auto s = routed();
         s.tracks[0].out = 1;
