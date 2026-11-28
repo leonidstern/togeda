@@ -14,7 +14,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
     "canvaskit-wasm": "0.42.0",
-    "loro-crdt": "1.17.1",
+    "loro-crdt": "1.19.1",
     "mp4-muxer": "5.2.2",
     "mp4box": "2.4.1",
     "react": "^19.3.1",
