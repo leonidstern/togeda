@@ -839,6 +839,15 @@ follow, add one line here in the same PR.
   Backups/Agents before each run and the window saves a version before each
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
+  Sync with the open window (Leo 2026-11-28, "do recs" 1-3): while the window
+  has a project open, the app keeps a heartbeat in its folder
+  (`.togeda-window`) and `togeda` asks the window through `.togeda-inbox/`:
+  to save first (so agents read unsaved edits) and to take its edits (the
+  window is the song file's only writer). Settings changed in a plug-in's own
+  window count (read on close and every 3 s while open); a preset picked there
+  is a named edit ("Rhodes: Omnisphere preset → Humble Rhodes") and diff, info
+  and fx name the loaded preset. A .togeda opened from a folder no project
+  keeps stays in that folder (no "name 2" copies).
   docs/dev/agents.md.
   An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
   picture --attach` copies the video into the project folder's Picture/ and
