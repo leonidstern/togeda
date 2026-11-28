@@ -14,7 +14,7 @@ collaborators see the picture too.
 
 ## Add a video
 
-**Drop in the cut and start.** Click **Add Video…** above the track headers and choose an **.mp4**, **.mov**
+**Drop in the cut and start.** Click **+ Video** above the track headers and choose an **.mp4**, **.mov**
 or **.m4v** file. Togeda reads its frame rate, size, length and start
 timecode from the file's timecode track. With none, it starts at 00:00:00:00.
 

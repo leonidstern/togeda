@@ -488,12 +488,26 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 
 **Build and organize your session.**
 
-- **Cmd+Option+T** adds an audio track with its name open for typing. Type a
+**Audio or MIDI, you pick.** An audio track holds recordings and audio files.
+A MIDI track holds MIDI clips: notes you edit in the piano roll and play
+through an instrument. Each keeps to its own kind, so the piano roll and the
+note tools are only ever on MIDI tracks, and audio never lands on a MIDI
+track. A MIDI track's header says **MIDI**.
+
+![+ Audio and + MIDI above the track headers, a MIDI track under an audio track](images/add-tracks.png)
+
+- **+ Audio** above the headers (**Cmd+Option+T**) adds an audio track, and
+  **+ MIDI** (**Cmd+Option+Shift+T**) a MIDI track. Both are in the **Track**
+  menu too, and in the timeline's right-click menu. The new track's name
+  opens for typing. Type a
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header
   to reorder. Right-click a header to rename, color or delete the track.
   Dropping files on an empty "Audio N" track names it after the first file,
-  and the whole drop is one **Cmd+Z**.
+  and the whole drop is one **Cmd+Z**. Audio dropped or pasted onto a MIDI
+  track gets a new audio track of its own, as in Live.
+- Clips move and paste only onto tracks of their kind. Dragged over the other
+  kind of track, a clip stays on its own track.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
   copy right under the track, named like "Bass.dup1", as Pro Tools does. The
   copy has the track's clips, takes, Session View clips, plug-ins with their
@@ -619,7 +633,8 @@ To record:
 1. Pick what the track records: its **Input** (see below). A new track's
    Input is **None**, so nothing records by accident.
 2. Click the red dot on the track's header (**Record Enable**). With none
-   picked, Togeda records on the selected track if it's empty.
+   picked, Togeda records on the selected track if it's empty. Takes are
+   audio, so they go on audio tracks: MIDI tracks have no red dot.
 3. Click **Record** in the toolbar, or press **R** or **F9**. The project
    plays from the playhead and the take records.
 4. Click **Record** again, or press **R**, to stop.
@@ -721,7 +736,8 @@ plain test tone so you can still hear the pitches and timing.
 
 To start:
 
-1. Choose **Track › New MIDI Track**.
+1. Click **+ MIDI** above the track headers, or choose **Track › New MIDI
+   Track** (**Cmd+Option+Shift+T**).
 2. Double-click an empty spot on it, or press **Cmd+Shift+M** (Insert MIDI
    Clip). You get a one-bar clip there, or a clip across the selected time.
 3. Double-click the grid in Clip View to add a note.

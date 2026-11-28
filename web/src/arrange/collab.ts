@@ -95,7 +95,8 @@ export type CollabHooks = {
   canvasEl: HTMLCanvasElement;
   rows: () => Row[];
   hit: (x: number, y: number) => HitInfo;
-  reveal: (tick: number) => void;
+  /** Scrolls the view to the tick and moves the playhead there; with keepPlaying, while playing only the view moves. */
+  reveal: (tick: number, o?: { keepPlaying?: boolean }) => void;
   /** Next Comment: selects what the comment is about (a range's bars on its track, or its clip), ready to loop. */
   selectFor?: (a: Anchor) => void;
   /** Where a new comment from + Comment can go: the selection, the playhead. */
@@ -426,12 +427,16 @@ export async function mountCollab(h: CollabHooks) {
         h.changed();
       }, (o) => o === `t:${c.openThread}` && id !== c.openThread);
     },
-    /** Click on a thread card: open or close it; view and playhead go to the comment (PUX-133). */
+    /**
+     * Click on a thread card: open or close it; the view goes to the comment, and the playhead too while stopped
+     * (PUX-133). While playing it never moves the playhead: only Listen plays a moment (Leo 2026-11-28, "ask
+     * agent should not replay moment on click, other comments too, only on listen").
+     */
     toggleThread(id: string) {
       void leaveVoice(() => {
         c.openThread = c.openThread === id ? null : id;
         const t = c.threads().find((x) => x.id === c.openThread);
-        if (t && t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor));
+        if (t && t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor), { keepPlaying: true });
         if (t) markRead([t.id], [t]);
         h.changed();
       }, (o) => o === `t:${c.openThread}`);

@@ -331,6 +331,14 @@ follow, add one line here in the same PR.
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
   ones.
+  MIDI and audio stay apart (Leo 2026-11-28, "make midi tools not work in
+  audio tracks", "ui for adding midi track vs audio track"): MIDI clips only
+  on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
+  setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
+  left on an audio track, audio dropped on a MIDI track gets its own track);
+  MIDI tracks have no Record Enable, Input or Session View slots; + Audio,
+  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
+  REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -410,6 +418,9 @@ follow, add one line here in the same PR.
   time's start, else the insert line, else the playhead, as in Live (Leo
   2026-11-03, picks 1 and 2); a playhead moved after the click wins until
   the next click (`playFromCursor`).
+- Comments while playing (Leo 2026-11-28, "ask agent should not replay moment on click, other
+  comments too, only on listen"): opening a comment card while playing scrolls the view only; the
+  playhead moves only when stopped, and only Listen plays a moment.
 - Version History shows name and time only, no per-edit summaries. A version's
   ··· menu has Rename… (an auto version renamed counts as named, so it's kept)
   and Delete Version… for editors; a version a review was sent from can't be

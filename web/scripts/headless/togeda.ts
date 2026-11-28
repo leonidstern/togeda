@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
@@ -2470,6 +2470,10 @@ function track(o: Open, ref: string): Track {
   if (!t) throw new Error(`no track "${ref}"; tracks: ${all.map((x, i) => `${i + 1} ${x.name}`).join(", ")}`);
   return t;
 }
+/** Why a clip can't go onto a track: MIDI and audio stay apart (Leo 2026-11-28); groups, VCAs and returns hold none. */
+const kindClash = (c: Clip, t: Track | undefined) => !t || t.kind !== "audio" || t.group || t.vca ? `${t?.name ?? "that track"} holds no clips`
+  : c.notes ? `${c.name} is a MIDI clip: it goes only onto MIDI tracks, and ${t.name} is an audio track`
+  : `${c.name} is an audio clip: it goes only onto audio tracks, and ${t.name} is a MIDI track`;
 function clip(o: Open, ref: string) {
   const c = o.model.clipById(ref) ?? o.model.clips().find((x) => x.name === ref);
   if (!c) throw new Error(`no clip "${ref}"`);
@@ -2541,6 +2545,7 @@ export const OPS: Record<string, Op> = {
       for (const f of a.pos) {
         const file = addAudio(o, resolve(f));
         const t = a.flags.track && a.flags.track !== "new" ? track(o, String(a.flags.track)).id : o.model.addTrack(file.name);
+        if (o.model.track(t)?.midi) throw new Error(`${o.model.track(t)!.name} is a MIDI track: audio goes on audio tracks (--track new)`);
         const id = o.model.addClip({ track: t, tick: at, blob: file.hash, frames: file.frames, name: file.name });
         out.push(`${file.name} → ${o.model.track(t)?.name} at ${bar(o, at)}  #${id}`);
       }
@@ -2879,6 +2884,7 @@ export const OPS: Record<string, Op> = {
       for (const ref of a.pos) {
         const c = clip(o, ref.replace(/^#/, ""));
         const span = { ...c.span, ...(a.flags.at ? { s: tick(o, String(a.flags.at)) } : {}), ...(a.flags.track ? { t: track(o, String(a.flags.track)).id } : {}) };
+        if (!o.model.fitsAt(c.id, span.t)) throw new Error(kindClash(c, o.model.track(span.t)));
         o.model.setSpan(c.id, span);
         out.push(`${c.name} → ${o.model.track(span.t)?.name} at ${bar(o, span.s)}`);
       }
@@ -2890,6 +2896,13 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => {
       const c = clip(o, a.pos[0].replace(/^#/, ""));
       const t = a.flags.track ? track(o, String(a.flags.track)).id : c.span.t;
+      if (!o.model.fitsAt(c.id, t)) throw new Error(kindClash(c, o.model.track(t)));
+      // A MIDI clip's copy keeps its notes (copyClip copies them over what's there; addClip makes an audio clip).
+      if (c.notes) {
+        const id = o.model.copyClip(c.id, { ...c.span, t, s: tick(o, String(a.flags.at)) });
+        if (!id) throw new Error(`${o.model.track(t)?.name} is protected`);
+        return `${c.name} copied to ${o.model.track(t)?.name} at ${a.flags.at}  #${id}`;
+      }
       const id = o.model.addClip({ track: t, tick: tick(o, String(a.flags.at)), blob: c.blob, frames: c.span.n, name: c.name, offset: c.span.o, ch: c.ch });
       if (c.gainDb) o.model.setClip(id, { gainDb: c.gainDb });
       return `${c.name} copied to ${o.model.track(t)?.name} at ${a.flags.at}  #${id}`;
