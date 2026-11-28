@@ -354,7 +354,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     }
     // My playhead, and collaborators' cursors on this track.
     const ph = app.playhead();
-    if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
+    if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph) * dpr) / dpr, RULER, 1, h - RULER); } // on device pixels: it glides
     // A Clip FX preview of this clip (./ProcessView.tsx): its part washed yellow, and a yellow line where it plays, ruler included.
     const pv = clipPreviewAt();
     if (pv && pv.clip === clip.id) {

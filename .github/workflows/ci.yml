@@ -253,6 +253,9 @@ jobs:
       - name: Dropout log (lines, counts per Play)
         run: node scripts/dropouts-test.mjs
         working-directory: web
+      - name: Gliding playhead (steady moves from a stepping engine)
+        run: node scripts/playhead-smooth-test.mjs
+        working-directory: web
       - name: Feedback trace (lines, flags, compaction, fingerprint)
         run: node scripts/trace-test.mjs
         working-directory: web

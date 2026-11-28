@@ -428,7 +428,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     g.fillStyle = C.line; g.fillRect(KEYS - 1, 0, 1, h);
     // The playhead.
     const ph = app.playhead();
-    if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
+    if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph) * dpr) / dpr, RULER, 1, h - RULER); } // on device pixels: it glides
   }
   useEffect(() => { draw(); });
   useEffect(() => {

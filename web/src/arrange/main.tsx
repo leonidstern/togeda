@@ -117,6 +117,7 @@ import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMen
 import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
+import { SmoothClock } from "./smoothClock";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -1329,13 +1330,17 @@ function heardLagMs(): number {
  * (Ardour aligns its clock with the output latency). Just after Play or a
  * jump it waits at the start until the sound gets there.
  */
+const heardClock = new SmoothClock(); // the engine's position runs on the display's clock: the playhead glides
 function heardTick(): number {
-  if (!engine.playing()) return st.stopTick;
-  const pos = engine.position(), lag = heardLagMs() / 1000 * model.rate();
+  const playing = engine.playing();
+  if (!playing) { heardClock.read(0, false, 0); return st.stopTick; }
+  const raw = engine.position(), pos = heardClock.read(raw, playing, model.rate()), lag = heardLagMs() / 1000 * model.rate();
   if (pos >= engine.from && pos - engine.from < lag) return model.framesToTicks(engine.from);
-  let t = model.framesToTicks(pos - lag);
   const L = st.loop;
-  if (L.on && L.e > L.s && !launcher.active() && t < L.s && model.framesToTicks(engine.position()) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
+  let t = model.framesToTicks(pos - lag);
+  // The glide runs a little ahead of a stepping engine: it waits at the loop's end for the wrap.
+  if (L.on && L.e > L.s && !launcher.active() && model.framesToTicks(raw) < L.e) t = Math.min(t, L.e);
+  if (L.on && L.e > L.s && !launcher.active() && t < L.s && model.framesToTicks(raw) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
   return Math.max(0, t);
 }
 
