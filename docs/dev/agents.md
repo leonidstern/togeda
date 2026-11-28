@@ -74,6 +74,11 @@ own tempo (its name, else measured). MIDI clips (the
 piano roll's notes) bounce through the same snapshot code, so a bounce
 matches the app's Export with them too.
 
+**Speed** (Leo 2026-11-28, "do 7 too"): `web/scripts/perf-headless.mjs` in
+local-tests' performance stage records togeda's times in perf.json (a
+command, batch and one by one, serve, bounce dry and printed, stems, analyze,
+compare, music; 12 tracks of 60 s), so perf-compare flags a slowdown.
+
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
