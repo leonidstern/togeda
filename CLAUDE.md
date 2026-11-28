@@ -806,6 +806,14 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+  Live agent edits (Leo 2026-11-28, "do recs" on live agent edits 1, 2, 3): the window never writes its folder
+  copy over history its doc doesn't hold (the file's oplog version not <= the doc's): it imports the file's new
+  changes first, else (unreadable, another project's: no shared start, `sameProject`) keeps the file, says so and
+  stops writing (songFolder.ts `held`); the app counts a never-seen file as changed; a .togeda opened as a new
+  project is listed only once its history is stored (`seeded`, never a fresh start). Folder edits import as
+  updates, while playing at the next bar line (tempo, sections, tracks, clip places: the next section), info bar
+  "Claude: Bass −6 dB, from bar 17"; Before / After on an agent's thread is take A / B for the engine
+  (`st.tryEdit`, any edit, while playing). Test: web/scripts/live-agent-e2e.mjs.
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio

@@ -21,7 +21,7 @@ import { createdReply } from "./replies";
  *   (Send for Review still sends the mix only); the app keeps the lock too
  *   and uploads nothing of it (bridge core/SongFolders.h).
  */
-export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean; locked?: boolean };
+export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean; locked?: boolean; seeded?: boolean };
 
 /** Locked to this Mac: Put Online, Import Tracks into an online project and the app's uploads refuse it. */
 export function isLocked(id: string): boolean {
@@ -52,8 +52,9 @@ export function isLocalProject(id: string): boolean {
   return localProjects().some((p) => p.id === id);
 }
 
-export function addLocalProject(name: string, id: string = crypto.randomUUID()): LocalProject {
-  const p = { id, name, at: Date.now() };
+/** `seeded`: it started from a file's history (../arrange/openFile.ts), so it never starts empty (localSync). */
+export function addLocalProject(name: string, id: string = crypto.randomUUID(), o: { seeded?: boolean } = {}): LocalProject {
+  const p: LocalProject = { id, name, at: Date.now(), ...(o.seeded ? { seeded: true } : {}) };
   save([...localProjects(), p]);
   return p;
 }
@@ -163,6 +164,10 @@ export function startSong(doc: import("loro-crdt/web").LoroDoc): void {
 
 /** SyncOptions.local for a song made here (the song doc makes its start; the comments doc only waits). */
 export function localSync(id: string, song = true): { start?: (doc: import("loro-crdt/web").LoroDoc) => void; publish: () => Promise<boolean> } | undefined {
-  if (!isLocalProject(id)) return undefined;
-  return { ...(song ? { start: startSong } : {}), publish: () => publishLocalProject(id) };
+  const p = localProjects().find((x) => x.id === id);
+  if (!p) return undefined;
+  // A project opened from a .togeda has its history in storage: with none there it fails loudly instead of starting
+  // an empty one under its name (Leo 2026-11-28, "do recs" 0).
+  const start = p.seeded ? () => { throw new Error(`“${p.name}” has no history on this computer. Open its .togeda file again.`); } : startSong;
+  return { ...(song ? { start } : {}), publish: () => publishLocalProject(id) };
 }

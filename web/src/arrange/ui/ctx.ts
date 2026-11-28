@@ -86,6 +86,12 @@ export type LocalState = {
   rollFocus: string | null;
   /** Before on an agent's edit (ui/Collab.tsx): the MIDI clips it changed play and show their notes from before it. Its key: the edit's id. */
   notesOver: { key: string; map: Map<string, import("../model").Note[]> } | null;
+  /**
+   * Before on an agent's edit as take A (Leo 2026-11-28, live agent edits 3): the engine plays this, the project
+   * now without the edit (levels, plug-ins, tempo too, not only notes), in place and never saved; B (After) is the
+   * project. `at`: the doc's frontiers it was made from, so later edits come into it too.
+   */
+  tryEdit: { edit: import("../agentEdits").AgentEdit; model: Model; at: string } | null;
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */

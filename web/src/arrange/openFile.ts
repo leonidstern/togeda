@@ -39,9 +39,13 @@ export type Offer = { token: string; name: string; audio: string[] };
 
 /** A .togeda as a separate new song on this computer, with its history, comments and sounds. */
 export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) => void): Promise<void> {
-  const p = addLocalProject(song.name ?? f.name);
-  await seed(`daw-${p.id}`, song.song);
-  if (song.comments) await seed(`daw-${p.id}-comments`, song.comments);
+  // Its history goes in first, and only then is it a project here (Leo 2026-11-28, "do recs" 0): a project listed
+  // with nothing in storage opened as a new empty one named after the file, and its folder copy then replaced the
+  // file. If the history can't go in, opening fails and says why (takeOpens); nothing is listed.
+  const id = crypto.randomUUID();
+  await seed(`daw-${id}`, song.song);
+  if (song.comments) await seed(`daw-${id}-comments`, song.comments);
+  const p = addLocalProject(song.name ?? f.name, id, { seeded: true });
   await putKept(`open:${p.id}`, { token: f.token, kind: "togeda", name: f.name, audio: f.audio, plugins: [...song.plugins.keys()] } satisfies Pending);
   go(p.id);
 }

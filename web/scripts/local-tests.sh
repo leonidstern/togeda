@@ -347,6 +347,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e solo-sync-e2e
   run_e2e offline-history-e2e
   run_e2e song-merge-e2e
+  # Live agent edits (Leo 2026-11-28): an agent's edit while playing (muted) lands on the next bar, Before / After
+  # flips it, a corrupt or foreign project file never empties the song.
+  run_e2e live-agent-e2e
   run_e2e offline-project-e2e
   run_e2e share-copy-e2e
   run_e2e browser-e2e

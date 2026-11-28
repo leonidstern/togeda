@@ -41,7 +41,7 @@ import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid } from "./midiOps";
-import { revertAgentEdits } from "./ui/agentRevert";
+import { revertAgentEdits, withoutEdit } from "./ui/agentRevert";
 import { playedIn, withTake, TRACK_ROLES, type TrackRole } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, fitsTrack, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, fxNames, fxTarget, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
@@ -82,8 +82,9 @@ import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
-import { bringIn, takeOutside, type PeerOwners } from "./songMerge";
+import { bringIn, holds, takeOutside, type PeerOwners } from "./songMerge";
 import { readSongFile, type SongParts } from "./songFile";
+import { LoroDoc } from "loro-crdt/web";
 import { BridgePlayback, BUFFER_SIZES } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, reloadWouldStop, watchForUpdates } from "../update";
@@ -281,6 +282,7 @@ const freshState = (): LocalState => ({
   noteSel: { clip: "", ids: [] },
   rollFocus: null,
   notesOver: null,
+  tryEdit: null,
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -1829,7 +1831,10 @@ function frame() {
   if (ak !== autoSelSeen) { autoSelSeen = ak; ui.bump(); } // the Detail View shows the selected points
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    engine.sync(model, media, localPlay(), st.liveVol, st.livePan, linkFor);
+    // Before on an agent's edit (take A): the project without it, made again when the project changed since.
+    const tried = st.tryEdit;
+    if (tried) { const at = JSON.stringify(doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
+    engine.sync(st.tryEdit?.model ?? model, media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
   if (playing !== tracedPlay) { tracedPlay = playing; trace.event("play", { to: playing ? "start" : "stop" }); }
@@ -8226,6 +8231,11 @@ function browserMenus(inWin = false): MenuEntry[] {
   collab: () => collab,
   /** Tests: Share's Put Online for a song that's only here. */
   putOnline: () => putOnline(project),
+  /** Tests: a newer copy of the project's folder file (bytes), brought in as an agent's edit to the folder is. */
+  folderEdit: (bytes: Uint8Array) => folderEdits(project, "", true, [], async () => bytes),
+  lastLanded: () => lastLanded,
+  /** Tests: a .togeda opened as a new project on this computer (./openFile.ts), as the Finder's Open does for one from elsewhere. */
+  openAsNew: async (bytes: Uint8Array, name: string) => openAsNewSong(await readSongFile(bytes), { token: "", name, audio: [] }, (id) => location.assign(projectUrl(id))),
   /** Tests: a .togeda's bytes brought into the open song as if opened from the Finder (./songMerge.ts); the window only. */
   bringIn: async (bytes: Uint8Array, name: string) => {
     const { readSongFile } = await import("./songFile");
@@ -8506,29 +8516,75 @@ startAgentAsk(bridge, () => ui.bump(), toast);
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
-}, async (p, token, changed, audio) => {
-  // Edits to the project's folder from outside the window (headless agents, ./songMerge.ts takeOutside).
-  if (p !== project || !sync) return;
+}, (p, token, changed, audio) => folderEdits(p, token, changed, audio));
+
+/**
+ * Edits to the project's folder from outside the window (headless agents, ./songMerge.ts takeOutside). True when
+ * the song now holds all the file holds; false keeps the window from writing over the file (./songFolder.ts).
+ * `read` reads the file (the app's token; tests hand the bytes in).
+ */
+async function folderEdits(p: string, token: string, changed: boolean, audio: string[], read = () => bridge.openRead(token)): Promise<boolean> {
+  if (p !== project || !sync) return false;
   await untilFree();
-  if (p !== project || !sync) return;
-  const parts: SongParts = changed ? await readSongFile(await bridge.openRead(token)) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
+  if (p !== project || !sync) return false;
+  const name = `${collab?.info?.name ?? "the project"}.togeda`;
+  let parts: SongParts;
+  try {
+    parts = changed ? await readSongFile(await read()) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
+  } catch {
+    toast(`Couldn't read ${name} in the project's folder, so Togeda left it as it is and stopped saving there. This window keeps your project.`);
+    return false;
+  }
   await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
-    saveVersion: async (name) => { await collab?.saveNamedVersion(name); },
+    saveVersion: async (n) => { await collab?.saveNamedVersion(n); },
     storeSetting: (b64) => storeFxState(project, b64),
     importSounds: async () => {
       let n = 0;
-      for (const name of audio) {
-        try { await media.importFile(new File([await bridge.openRead(token, name) as BlobPart], name)); n++; } catch { /* the rest still come */ }
+      for (const a of audio) {
+        try { await media.importFile(new File([await bridge.openRead(token, a) as BlobPart], a)); n++; } catch { /* the rest still come */ }
       }
       return n;
     },
     openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => location.assign(projectUrl(id))),
     ask: (o) => askConfirm(o),
     say: toast,
-    agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
-  }, parts, `${collab?.info?.name ?? "the project"}.togeda`);
-});
+    agentIcon: (n) => { const v = model.meta.get(`agentIcon:${n}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
+    when: onNextBar,
+  }, parts, name);
+  if (p !== project || !changed) return p === project;
+  try { const f = new LoroDoc(); f.import(parts.song); return holds(sync.doc.oplogVersion(), f.oplogVersion()); } catch { return false; }
+}
+
+/** The last edit from the folder that waited for a bar: where it went in (tests read it). */
+let lastLanded: { label: string; tick: number; bar: number; queued: number } | null = null;
+/**
+ * On the next bar (Leo 2026-11-28, live agent edits 2): while playing, an edit from the project's folder goes in
+ * at the next bar line, or at the next section's start when it moves things (tempo, signature, sections, tracks,
+ * clips), so it never lands mid-bar or makes a jump; the loop's end counts as its start. When stopped it goes in at
+ * once. The info bar says what comes and from where: "Claude: Bass −6 dB, from bar 17".
+ */
+async function onNextBar(structural: boolean, label: string): Promise<void> {
+  if (!engine.playing()) return;
+  const map = model.tempoMap(), queued = model.framesToTicks(engine.position());
+  let target = map.tickOfBar(map.pos(queued).bar + 1);
+  if (structural) target = model.markers().find((m) => m.tick > queued)?.tick ?? target;
+  const wraps = st.loop.on && st.loop.e > st.loop.s && queued < st.loop.e && target >= st.loop.e;
+  if (wraps) target = st.loop.s;
+  const bar = map.pos(target).bar + 1;
+  const text = `${label}, from bar ${bar}`;
+  info.drag(text);
+  let last = queued;
+  while (engine.playing()) {
+    const now = model.framesToTicks(engine.position());
+    if (wraps ? now < last : now >= target) break;
+    last = now;
+    await new Promise((r) => setTimeout(r, 4));
+  }
+  lastLanded = { label, tick: target, bar, queued };
+  setTimeout(() => { if (info.text() === text) info.drag(""); }, 3000);
+}
+
 
 // ---------- Another project in this page ----------
 // Opening a project from the browser panel's Projects swaps the project

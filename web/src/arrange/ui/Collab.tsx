@@ -16,7 +16,7 @@ import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
 import { TakesRow } from "./Takes";
-import { notesBefore, revertAgentEdits } from "./agentRevert";
+import { notesBefore, revertAgentEdits, withoutEdit } from "./agentRevert";
 import { editPlaces, keepEdits, noteDecision } from "../agentEdits";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
@@ -756,8 +756,9 @@ export function Pins() {
 
 /**
  * Listen, Before / After, Revert and Keep on an agent's edit shown as a thread (../agentEdits.ts). Listen
- * loops the bars it changed and plays; Before plays them as they were before it, in place and unsaved
- * (st.notesOver), After as they are. Revert or Keep takes it off the list.
+ * loops the bars it changed and plays; Before plays the project without the edit as take A, in place and
+ * unsaved (st.tryEdit for what's heard, st.notesOver for the notes shown), After as it is (take B); both flip
+ * while playing (live agent edits 3). Revert or Keep takes it off the list.
  */
 function AgentActions({ t }: { t: Thread }) {
   const app = useApp();
@@ -767,6 +768,7 @@ function AgentActions({ t }: { t: Thread }) {
   const before = st.notesOver?.key === e.id;
   const hear = (prior: boolean) => {
     st.notesOver = prior ? { key: e.id, map: notesBefore(model, e) } : null;
+    st.tryEdit = prior ? { edit: e, model: withoutEdit(model, e), at: JSON.stringify(model.doc.frontiers()) } : null;
     act.invalidate(); ui.bump();
   };
   const listen = () => {
@@ -774,7 +776,7 @@ function AgentActions({ t }: { t: Thread }) {
     const a = Math.min(...places.map((x) => x.s)), b = Math.max(...places.map((x) => x.e));
     act.setLoop(a, b); act.locate(a); act.play();
   };
-  const done = () => { if (before) st.notesOver = null; act.invalidate(); ui.bump(); };
+  const done = () => { if (before) { st.notesOver = null; st.tryEdit = null; } act.invalidate(); ui.bump(); };
   return (
     <div className="acts flex flex-wrap items-center gap-1.5 pl-7">
       <Push small data-agent-listen={e.id} isDisabled={!places.length} onPress={listen}>Listen</Push>

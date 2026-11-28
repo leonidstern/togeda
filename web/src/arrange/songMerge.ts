@@ -23,6 +23,7 @@
 
 import { LoroDoc, type VersionVector } from "loro-crdt/web";
 import type { SyncClient } from "../sync/client";
+import { readable } from "./agentEdits";
 import type { SongParts } from "./songFile";
 
 /** What a file's history has that a doc doesn't: edits (ops) by peer. */
@@ -48,6 +49,57 @@ export function newEdits(have: VersionVector, file: Uint8Array): NewEdits {
     if (msg && !out.messages.includes(msg)) out.messages.push(msg);
   }
   return out;
+}
+
+/** Every change `file` holds is in `have` too (Loro version vectors: file <= have). */
+export function holds(have: VersionVector, file: VersionVector): boolean {
+  for (const [peer, n] of file.toJSON()) if ((have.get(peer) ?? 0) < n) return false;
+  return true;
+}
+
+/**
+ * The file is this project: its history has the project's start (a commit of the doc's with nothing before it).
+ * A doc with no history yet takes any file. Another project's file (a new one an agent made in this folder, a
+ * copy put there) shares none, and merging it would put two projects in one (two Mains, two of each track).
+ */
+export function sameProject(doc: LoroDoc, file: LoroDoc): boolean {
+  const roots = [...doc.getAllChanges().values()].flat().filter((c) => !c.deps.length);
+  if (!roots.length) return true;
+  const fv = file.oplogVersion();
+  return roots.some((c) => (fv.get(c.peer) ?? 0) > c.counter);
+}
+
+/** Whose and what, for the info bar: "Claude: Bass −6 dB" (one run), else "Claude: 3 edits". */
+export function editLabel(messages: string[]): string {
+  const runs = messages.map((m) => /^([\w .'-]{1,40}): (.+)$/s.exec(m)).filter((m): m is RegExpExecArray => !!m);
+  if (!runs.length) return "An edit to the project file";
+  const by = runs[0][1];
+  if (runs.length > 1) return `${by}: ${runs.length} edits`;
+  const w = readable(runs[0][2]);
+  // "mix Bass --volume -6" reads as a fader: "Bass −6 dB".
+  const mix = /^mix (.+?) --volume (-?[\d.]+)$/.exec(w);
+  return `${by}: ${mix ? `${mix[1]} ${mix[2].replace("-", "−")} dB` : w}`;
+}
+
+/**
+ * What the file's new changes move: "structural" ones (tempo, signature, sections, tracks added, removed or
+ * moved, clips placed, moved or removed) change where things are, so while playing they wait for a section's
+ * start; the rest (levels, plug-ins, notes) only for the next bar line.
+ */
+export function structural(doc: LoroDoc, update: Uint8Array): boolean {
+  const f = doc.fork();
+  f.import(update);
+  const timing = new Set(["bpm", "sig", "ppq", "rate"]);
+  for (const [cid, d] of f.diff(doc.frontiers(), f.frontiers(), false)) {
+    if (d.type === "tree") return true;
+    const path = f.getPathToContainer(cid) ?? [];
+    if (path[0] === "tempo" || path[0] === "sigs" || path[0] === "markers") return true;
+    if (d.type !== "map") continue;
+    const keys = Object.keys(d.updated);
+    if (path[0] === "meta" && path.length === 1 && keys.some((k) => timing.has(k))) return true;
+    if (path[0] === "clips" && (path.length === 1 || keys.includes("span") || keys.includes("deleted"))) return true;
+  }
+  return false;
 }
 
 /** Song and comments together. */
@@ -81,6 +133,11 @@ export type MergeHost = {
   say: (text: string) => void;
   /** An agent's own icon (a data: URL it set with togeda --icon), read after its edits are in. */
   agentIcon?: (name: string) => string | null;
+  /**
+   * Edits from the folder wait for this before they go in (Leo 2026-11-28, live agent edits 2): while playing,
+   * the next bar line, or the next section for `structural` ones; at once when stopped. `label` names the edit.
+   */
+  when?: (structural: boolean, label: string) => Promise<void>;
 };
 
 const list = (names: string[]) => names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -144,12 +201,26 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
  * online song asks as Open does (bringIn): edits by another writer can't go up
  * as this account's (CD-55).
  */
-export async function takeOutside(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept"> {
+export async function takeOutside(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept" | "refused"> {
+  // A file that can't be read, or another project's, never goes into this one (Leo 2026-11-28, "do recs" 0): the
+  // file stays as it is, and the window stops saving over it (./songFolder.ts: its history isn't in the doc).
+  const file = new LoroDoc();
+  try { file.import(parts.song); } catch {
+    h.say(`Couldn't read ${name} in the project's folder, so Togeda left it as it is and stopped saving there. This window keeps your project.`);
+    return "refused";
+  }
+  if (!sameProject(h.song.doc, file)) {
+    h.say(`${name} in the project's folder is a different project, so Togeda left it as it is and stopped saving there. This window keeps your project.`);
+    return "refused";
+  }
   if (!h.local) return bringIn(h, parts, name);
   const add = bothNew(h.song, h.comments, parts);
   if (add.total) {
     await h.saveVersion(versionName(add.song.messages));
-    h.song.doc.import(parts.song);
+    // Only the changes this project doesn't have, as a collaborator's update comes in (live agent edits 1).
+    const update = file.export({ mode: "update", from: h.song.doc.oplogVersion() });
+    await h.when?.(structural(h.song.doc, update), editLabel(add.song.messages));
+    h.song.doc.import(update);
     if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
     if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);

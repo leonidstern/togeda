@@ -11,9 +11,20 @@ import { createServer } from "vite";
 
 const loro = await import("loro-crdt/web");
 loro.initSync({ module: readFileSync(new URL("../node_modules/loro-crdt/web/loro_wasm_bg.wasm", import.meta.url)) });
+// The song folder's page side (songFolder.ts) without the page: the project list and plug-in settings it reads
+// stand in (they reach the account and the page's document).
+const stubs = {
+  localProjects: "export const localProjects = () => []; export const setLocalProject = () => {};",
+  fxstates: "export const loadFxState = async () => null;",
+};
 const vite = await createServer({
   root: new URL("..", import.meta.url).pathname, configFile: false, appType: "custom", logLevel: "error",
   server: { middlewareMode: true }, optimizeDeps: { noDiscovery: true, include: [] },
+  plugins: [{
+    name: "song-folder-stubs", enforce: "pre",
+    resolveId(id, importer) { const k = /(localProjects|fxstates)$/.exec(id)?.[1]; return k && importer?.endsWith("songFolder.ts") ? `\0stub:${k}` : null; },
+    load(id) { return id.startsWith("\0stub:") ? stubs[id.slice(6)] : null; },
+  }],
 });
 const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
 const { songFileBlob, readSongFile } = await vite.ssrLoadModule("/src/arrange/songFile.ts");
@@ -107,6 +118,131 @@ test("an agent's run comes with its name, for the version saved before it", () =
   assert.equal(versionName(n.messages), "Before Claude: tempo 90 and 1 more");
   assert.equal(versionName(["Claude: tempo 90"]), "Before Claude: tempo 90");
   assert.equal(versionName([]), "Before edits to the project file");
+});
+
+// ---------- The window never writes over history it doesn't have (Leo 2026-11-28, "do recs" 0) ----------
+// What happened: a window had a .togeda an agent made open as a new project whose doc was only a fresh start named
+// after it (120 BPM, one empty Audio 1). An agent edited the folder's file, which still held the whole song, and the
+// window's next write replaced it with its own doc: the song's tracks, plug-ins and tempo were gone from the file.
+// Here the page's SongFolder (../src/arrange/songFolder.ts) runs against a stand-in for the app's song folder, with
+// the app's rule: a write is refused only while the file changed since the window's last look.
+const { SongFolder } = await vite.ssrLoadModule("/src/arrange/songFolder.ts");
+const { takeOutside, holds, sameProject, structural, editLabel } = await vite.ssrLoadModule("/src/arrange/songMerge.ts");
+/** The empty start every new project has (../src/localProjects.ts startSong): Main and one empty "Audio 1", 120 BPM. */
+function startSong(d) {
+  const meta = d.getMap("meta");
+  meta.set("schema", 1); meta.set("ppq", 960); meta.set("rate", 48000); meta.set("bpm", 120); meta.set("sig", [4, 4]);
+  const tree = d.getTree("structure"), master = tree.createNode();
+  master.data.set("kind", "master"); master.data.set("name", "Master"); meta.set("masterId", master.id);
+  const t = tree.createNode();
+  t.data.set("kind", "audio"); t.data.set("name", "Audio 1"); t.data.set("color", 0); t.data.set("volumeDb", 0); t.data.set("pan", 0); t.data.set("mute", false);
+  d.commit({ origin: "sys:genesis" });
+}
+const bytesOf = async (b) => new Uint8Array(await b.arrayBuffer());
+// The page sends the file in base64 pieces through a FileReader (the browser's; Node has none).
+globalThis.FileReader ??= class {
+  readAsDataURL(b) { b.arrayBuffer().then((a) => { this.result = `data:;base64,${Buffer.from(a).toString("base64")}`; this.onload(); }, (e) => { this.error = e; this.onerror(); }); }
+};
+const fileOf = (d, name = "Song") => songFileBlob({ project: "p1", name, song: d.export({ mode: "snapshot" }), comments: null, plugins: new Map() });
+/** The app's song folder for one project: the file, and whether it changed since the window last wrote or read it. */
+function folderApp(file) {
+  const app = { file, changed: false, writes: 0, state: "ready" };
+  Object.assign(app, {
+    songOpen: async () => ({ have: [], locked: false }),
+    songCheck: async () => { const r = { changed: app.changed, audio: [], token: app.changed ? "t" : undefined }; app.changed = false; return r; },
+    openRead: async () => bytesOf(app.file),
+    songLock: async () => {},
+    songWrite: async (c) => {
+      if (c.kind === "song" && c.offset === 0 && app.changed) throw Object.assign(new Error("changed"), { code: "song-changed" });
+      app.file = new Blob([Buffer.from(c.data, "base64")]); app.writes++;
+      return { done: true };
+    },
+  });
+  return app;
+}
+const host = (d, said) => ({
+  project: "p1", local: true, owners: async () => new Map(), song: { doc: d, ownPeers: () => [], adoptPeers: async () => {} }, comments: null,
+  saveVersion: async () => {}, storeSetting: async () => {}, importSounds: async () => 0, openAsNew: async () => {}, ask: async () => true, say: (t) => said.push(t),
+});
+/** The agent's song: a project made headless, its tempo and a Bass track, then one run on the Bass fader. */
+function agentSong() {
+  const d = new LoroDoc(); d.setPeerId(7n); startSong(d);
+  d.setNextCommitMessage("Claude: arrange"); const am = new Model(d, "agent"); am.setTempo(93); const bass = am.addTrack("Bass"); d.commit();
+  return { d, bass };
+}
+const agentEdit = (d, bass, db) => {
+  const e = new LoroDoc(); e.import(d.export({ mode: "snapshot" })); e.setPeerId(8n);
+  e.setNextCommitMessage(`Claude: mix Bass --volume ${db}`); new Model(e, "agent").setTrack(bass, { volumeDb: db }); e.commit();
+  return e;
+};
+/** The page's SongFolder on one open song, its edits from outside brought in by takeOutside, as main.tsx does. */
+function window_(d, app, said) {
+  const sf = new SongFolder(app, () => ({ project: "p1", name: "Song", doc: d, comments: null, model: new Model(d, "me"), media: null }), async (p, token, changed) => {
+    const parts = await readSongFile(await app.openRead(token));
+    await takeOutside(host(d, said), parts, "Song.togeda");
+    const f = new LoroDoc(); f.import(parts.song);
+    return holds(d.oplogVersion(), f.oplogVersion());
+  });
+  sf.openFor = "p1";
+  return sf;
+}
+const songIn = async (app) => { const d = new LoroDoc(); d.import((await readSongFile(await bytesOf(app.file))).song); return new Model(d, "x"); };
+
+await test("the window with a fresh start never replaces a file that holds a whole song", async () => {
+  const { d: agent, bass } = agentSong();
+  const app = folderApp(fileOf(agent));
+  const mine = new LoroDoc(); startSong(mine); // the window's doc: a fresh start, not the file's history
+  const said = [];
+  const sf = window_(mine, app, said);
+  app.file = fileOf(agentEdit(agent, bass, -6)); app.changed = true; // the agent edits the folder's file
+  await sf.check("p1");
+  await sf.writeSong({ project: "p1", name: "Song", doc: mine, comments: null, model: new Model(mine, "me"), media: null });
+  assert.equal(app.writes, 0, "the window wrote over the file");
+  const m = await songIn(app);
+  assert.equal(m.bpm(), 93);
+  assert.equal(m.tracks().find((t) => t.name === "Bass")?.volumeDb, -6);
+  assert.equal(new Model(mine, "me").tracks().length, 1, "another project went into the window's");
+  assert.ok(said.some((t) => /different project/.test(t)), said.join(" | "));
+});
+
+await test("the window's own project takes only the agent's new changes, then writes them back", async () => {
+  const { d: agent, bass } = agentSong();
+  const app = folderApp(fileOf(agent));
+  const mine = new LoroDoc(); mine.import(agent.export({ mode: "snapshot" })); mine.setPeerId(9n);
+  const said = [];
+  const sf = window_(mine, app, said);
+  const edited = agentEdit(agent, bass, -6);
+  assert.ok(!holds(mine.oplogVersion(), edited.oplogVersion()) && sameProject(mine, edited));
+  app.file = fileOf(edited); app.changed = true;
+  await sf.check("p1");
+  assert.equal(new Model(mine, "me").track(bass)?.volumeDb, -6);
+  await sf.writeSong({ project: "p1", name: "Song", doc: mine, comments: null, model: new Model(mine, "me"), media: null });
+  assert.equal(app.writes, 1);
+  const m = await songIn(app);
+  assert.equal(m.bpm(), 93); assert.equal(m.track(bass)?.volumeDb, -6);
+});
+
+await test("a corrupt file in the folder is kept and never written over", async () => {
+  const { d: agent } = agentSong();
+  const mine = new LoroDoc(); mine.import(agent.export({ mode: "snapshot" }));
+  const app = folderApp(new Blob([Buffer.from("PK\u0003\u0004 not a project")]));
+  const sf = new SongFolder(app, () => null, async () => { try { await readSongFile(await app.openRead("t")); return true; } catch { return false; } });
+  sf.openFor = "p1"; app.changed = true;
+  await sf.check("p1");
+  await sf.writeSong({ project: "p1", name: "Song", doc: mine, comments: null, model: new Model(mine, "me"), media: null });
+  assert.equal(app.writes, 0);
+  assert.equal(new Model(mine, "me").bpm(), 93);
+});
+
+await test("what an edit moves: a fader waits for a bar, tempo and new tracks for a section", () => {
+  const { d: agent, bass } = agentSong();
+  const upd = (f) => { const e = new LoroDoc(); e.import(agent.export({ mode: "snapshot" })); e.setPeerId(5n); f(new Model(e, "a")); e.commit(); return e.export({ mode: "update", from: agent.oplogVersion() }); };
+  assert.equal(structural(agent, upd((m) => m.setTrack(bass, { volumeDb: -6 }))), false);
+  assert.equal(structural(agent, upd((m) => m.setTempo(100))), true);
+  assert.equal(structural(agent, upd((m) => m.addTrack("Keys"))), true);
+  assert.equal(structural(agent, upd((m) => m.addMarker(960 * 16, "Chorus"))), true);
+  assert.equal(editLabel(["Claude: mix Bass --volume -6"]), "Claude: Bass −6 dB");
+  assert.equal(editLabel(["Claude: tempo 98", "Claude: section 9 Bridge"]), "Claude: 2 edits");
 });
 
 await vite.close();

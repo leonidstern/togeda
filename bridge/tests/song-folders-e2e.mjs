@@ -187,6 +187,18 @@ try {
     const sneaky = await ask(browser, { t: "songCheck", project: "p8" });
     ok(sneaky.t === "error" && sneaky.code === "unsupported", "a browser can't ask");
   }
+  // A file in a folder the window opened but never wrote (an agent's `togeda new` there, Leo 2026-11-28 "do recs" 0):
+  // someone else's, so the window reads it first and never writes over it unseen.
+  {
+    const o = await ask(app, { t: "songOpen", project: "p9", name: "Fresh" });
+    const file = path.join(o.folder, "Fresh.togeda");
+    fs.writeFileSync(file, "an agent's new project");
+    const refused = await ask(app, { t: "songWrite", project: "p9", kind: "song", offset: 0, size: 3, data: Buffer.from("old").toString("base64") });
+    ok(refused.t === "error" && refused.code === "song-changed" && fs.readFileSync(file, "utf8") === "an agent's new project",
+      "a file the window never wrote or read isn't written over");
+    const seen = await ask(app, { t: "songCheck", project: "p9" });
+    ok(seen.changed && seen.token, "…songCheck hands it to the window to read first");
+  }
   app.close();
   browser.close();
 } catch (e) {
