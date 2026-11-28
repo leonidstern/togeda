@@ -233,6 +233,27 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.
 
+## Could this PR be lighter?
+
+Every pull request gets one comment, edited on each push, that compares it
+with main's last build of each part: the web app's size (gzip, by kind and by
+built file, and the source files that grew), the togeda CLI's bundle and
+Loro, togeda-render's size and the functions that grew, the headless
+`togeda`'s instruction counts (valgrind: the same on every run within about
+0.1%, so a 2% change is real), and unused TypeScript (knip, `knip.json`) and
+Rust crates (cargo machete) that the PR adds. It only advises: CI never fails
+on it. The web and services jobs in ci.yml write their parts, optimize.yml
+the native one (only when engine/, bridge/ or the headless CLI changed); main
+keeps its numbers 90 days as `optimize-<part>` artifacts. `/review` adds a
+Claude read of those numbers and the diff. Locally:
+
+```sh
+pnpm dlx knip@5.88.1                                      # unused TypeScript
+(cd services && cargo machete)                            # unused crates
+node .github/optimize/optimize.mjs web /tmp/web.json      # after pnpm build in web/
+node .github/optimize/optimize.mjs report web /tmp/web.json /tmp/main-web.json
+```
+
 ## Tests on your computer
 
 CI runs only the quick checks (unit tests, builds, smoke, two-browser sync and

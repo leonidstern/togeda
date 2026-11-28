@@ -1,0 +1,77 @@
+name: Optimize check
+
+# Could this PR be lighter? (Leo 2026-11-28, .github/optimize/): togeda-render's
+# size and which functions grew, and the headless togeda's speed as
+# instruction counts under valgrind (the same on every run within ~0.1%,
+# where a shared runner's time varies 10 to 20%), against main's last run, in
+# the same PR comment as CI's web and services parts. Advice only: the job
+# never fails on it. Runs only when the native engine, the app's core or the
+# headless CLI changed; togeda-render comes from the cache while bridge/ and
+# engine/ are unchanged.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "bridge/**"
+      - "web/scripts/headless/**"
+      - ".github/optimize/**"
+      - ".github/workflows/optimize.yml"
+      - "!**/*.md"
+  pull_request:
+    paths:
+      - "engine/**"
+      - "bridge/**"
+      - "web/scripts/headless/**"
+      - ".github/optimize/**"
+      - ".github/workflows/optimize.yml"
+      - "!**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: optimize-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y ninja-build valgrind
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: build/togeda-render
+          key: togeda-render-${{ hashFiles('bridge/**', 'engine/**', '!**/*.md') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Measure (size, instruction counts)
+        continue-on-error: true
+        run: node .github/optimize/optimize.mjs native optimize/native.json build/togeda-render
+      - name: Compare with main, PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node .github/optimize/optimize.mjs baseline native optimize/main/native.json
+          node .github/optimize/optimize.mjs report native optimize/native.json optimize/main/native.json
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: optimize-native
+          path: optimize/native.json
+          retention-days: 90
