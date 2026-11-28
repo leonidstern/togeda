@@ -24,7 +24,9 @@ command; `pnpm togeda guide` prints this page.
   work; your initial otherwise. Only use a picture you may use.
 - **Which project:** a project folder or its `.togeda`. The person's projects
   are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
-  Show in Finder). A new one: `pnpm togeda new <folder> --name "<name>"`.
+  Show in Finder). A new one: `pnpm togeda new <folder> --name "<name>"`; from
+  a template (its tracks, plug-ins and mix, no audio): `--from <project>`
+  (`--sections` for its sections too).
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
   their `#id`, sections. `togeda json <project>` gives the same as JSON.
 

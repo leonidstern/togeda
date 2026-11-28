@@ -1135,7 +1135,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return plain(v);
   };
   if (!cmd || cmd === "help") {
-    return ["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)",
+    return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar]]   find audio in your Places, ~/Music, ~/Splice",
@@ -1186,6 +1186,46 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const doc = new LoroDoc();
     genesis(doc, name);
     const o: Open = { file: join(dir, `${basename(dir)}.togeda`), dir, parts: { project: null, name, song: new Uint8Array(), comments: null, plugins: new Map() }, doc, model: new Model(doc as never, "agent"), project: randomUUID(), name };
+    // --from <project>: a template (idea 5): its tracks, returns, groups, faders, pans, plug-ins with their
+    // settings, routing, Main's plug-ins and level, tempo and signature; no clips, audio or automation.
+    // --sections brings its sections too.
+    if (a.flags.from) {
+      const src = await open(String(a.flags.from));
+      const sm = src.model, m = o.model;
+      m.setTempo(sm.bpm());
+      const [n, d] = sm.sig();
+      if (n !== 4 || d !== 4) m.setSig(n, d);
+      // The empty "Audio 1" goes first, so the template's own "Audio 1" keeps its name.
+      if (sm.tracks().length) for (const t of m.tracks()) m.deleteTrack(t.id);
+      // Returns (also ones no send uses yet), with their level and plug-ins, before the tracks: their sends find them by name.
+      const copyFx = (from: Track, to: string) => {
+        for (const f of from.fx) {
+          m.addFx(to, { key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format });
+          for (const [pid, v] of Object.entries(f.params)) m.setFxParam(to, f.key, pid, v);
+          if (f.bypass) m.setFxBypass(to, f.key, true);
+          const st = f.state ?? (f.stateHash ? src.parts.plugins.get(f.stateHash) : undefined);
+          if (st) m.setFxState(to, f.key, f.plugin, st, (f.info ?? []).map((x) => ({ ...x, v: f.params[x.id] ?? 0 })));
+        }
+      };
+      for (const r of sm.returns()) {
+        const id = m.addReturn(r.name);
+        if (!id) continue;
+        m.setTrack(id, { volumeDb: r.volumeDb, pan: r.pan, mute: r.mute, color: r.color });
+        copyFx(r, id);
+      }
+      if (sm.tracks().length) m.copyTracksFrom(sm, { ids: sm.tracks().map((t) => t.id), range: [0, 0], groups: true });
+      // No audio in a template: the copy's file list goes too.
+      const files = m.files().filter((f) => !f.deleted).map((f) => f.hash);
+      if (files.length) m.deleteFiles(files);
+      const sMain = sm.masterTrack(), dMain = m.masterTrack();
+      if (sMain && dMain) {
+        m.setMasterVolume(sMain.volumeDb);
+        copyFx(sMain, dMain.id);
+      }
+      if (a.flags.sections) for (const k of sm.markers()) m.addMarker(k.tick, k.name);
+      o.parts.plugins = new Map(src.parts.plugins); // plug-in settings stored by hash travel with the file
+      doc.commit();
+    }
     await saveKept(o);
     return info(o);
   }

@@ -118,6 +118,13 @@ try {
     ok(samples(join(tmp, "byp.wav")).every((v, i) => v === src[i]), "a bypassed plug-in leaves the audio as it was");
   } else console.log("skip printed plug-ins (no daw-bridge-headless)");
 
+  // A template: tracks, mix and plug-ins, no audio.
+  const T = join(tmp, "Template");
+  togeda("new", T, "--from", P, "--sections");
+  const tp = json("info", T).result;
+  ok(tp.tracks.map((t) => t.name).join() === json("info", P).result.tracks.map((t) => t.name).join() && tp.tracks.every((t) => !t.clips.length) && !tp.files.length
+    && tp.bpm === json("info", P).result.bpm && tp.sections.length === json("info", P).result.sections.length, "new --from: the tracks, tempo and sections, no audio");
+
   // Analyze, compare, level.
   const a = json("analyze", P).result;
   ok(a.lufs !== null && a.balance.highPercent > 5 && a.balance.lowPercent > 5 && a.tracks.length === 3, "analyze: loudness, balance, tracks");
