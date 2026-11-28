@@ -1219,7 +1219,9 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.section));
       c.drawRect(rect, p);
       p.setColor(hex(ck, C.marker));
-      for (let x = Math.floor(x0 / 12) * 12 - (y1 - y0); x < x1; x += 12) {
+      // Only the stripes that reach the view, on the clip's own 12 px phase.
+      const h = y1 - y0, first = Math.floor(x0 / 12) * 12 - h, from = first + Math.max(0, Math.ceil((-h - 12 - first) / 12)) * 12;
+      for (let x = from; x < Math.min(x1, view.width + 12); x += 12) {
         const path = this.poly([x, y1, x + 6, y1, x + 6 + (y1 - y0), y0, x + (y1 - y0), y0]);
         c.drawPath(path, p);
         path.delete();
