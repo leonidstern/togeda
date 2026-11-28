@@ -163,6 +163,32 @@ try {
     ok(dp && Array.isArray(dp.sections) && dp.groove.length === 3 && typeof dp.lowEnd.duckAfterBeatDb.mix === "number" && dp.arrangement.bars.length === 2 && (typeof dp.harmony === "string" || typeof dp.harmony?.mix?.barsPerChord === "number"), "compare --deep: sections, arrangement, groove, low end; harmony");
   }
 
+  // The taste ear (Leo 2026-11-28, "do recs as well"): listen, monotony and transitions on a project made here (a
+  // drum pattern copied 16 bars, sections), a taste profile from files, taste check, and decisions learned from.
+  {
+    const E = join(tmp, "Ear"), TD = join(tmp, "taste");
+    process.env.TOGEDA_TASTE_DIR = TD;
+    togeda("new", E, "--name", "Ear");
+    togeda("section", E, "1", "Intro"); togeda("section", E, "9", "Drop");
+    togeda("pattern", E, "techno", "--bars", "16", "--agent", "Claude");
+    togeda("pattern", E, "techno-fill", "--at", "16", "--bars", "1", "--track", "Drums 2", "--agent", "Claude");
+    const ls = json("listen", E, "--every", "4").result;
+    ok(ls.notes.length === 4 && /^1-4 /.test(ls.notes[0]) && ls.sections.length === 2 && ls.transitions.changes === 1 && ls.monotony.repeats.some((r) => r.track === "Drums" && r.toBar - r.fromBar >= 7),
+      `listen: a line per 4 bars, the project's sections, its one change, the drums repeated note for note (${ls.monotony.said.slice(0, 1)})`);
+    for (const [n, bpm] of [["r1", 120], ["r2", 126], ["r3", 132]]) clicks(join(tmp, `${n}.wav`), 32, bpm);
+    ok(/3 added, 3 songs/.test(togeda("taste", "add", "Clicks", join(tmp, "r1.wav"), join(tmp, "r2.wav"), join(tmp, "r3.wav"))) && existsSync(join(TD, "Clicks.json")), "taste add: three files into a profile (~/.togeda/taste)");
+    ok(/introBars/.test(togeda("taste", "show", "Clicks")) && /Clicks\s+3 songs/.test(togeda("taste", "list")), "taste show and list");
+    const tc = json("taste", "check", E, "Clicks").result;
+    ok(tc.profile === "Clicks" && Array.isArray(tc.outside) && typeof tc.measures === "object", `taste check: where the project falls outside the profile (${tc.outside[0]})`);
+    ok(json("compare", E, "--taste", "Clicks").result.taste?.profile === "Clicks", "compare --taste");
+    ok(/kept Claude: pattern/.test(togeda("taste", "decide", E, "keep")) && /reverted Claude: pattern/.test(togeda("taste", "decide", E, "revert")), "taste decide: keep one agent edit, revert another");
+    const ln = togeda("taste", "learn", E);
+    ok(/2 new decisions measured/.test(ln) && /too few to learn from/.test(ln) && readFileSync(join(TD, "decisions.jsonl"), "utf8").trim().split("\n").length === 2, "taste learn: both measured and logged, nothing learned under 10");
+    ok(/too few to rank/.test(togeda("taste", "rank", E, E)), "taste rank: in the order given under 10 decisions");
+    ok(fails("taste", "check", E, "Nobody"), "taste check: an unknown profile is an error");
+    delete process.env.TOGEDA_TASTE_DIR;
+  }
+
   // A/B at equal loudness, and an EQ match (Mac, the plug-in host): both against the clicks reference.
   {
     const ab = JSON.parse(togeda("ab", P, join(tmp, "deep-clicks.wav")));

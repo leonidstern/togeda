@@ -17,7 +17,7 @@ import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
 import { TakesRow } from "./Takes";
 import { notesBefore, revertAgentEdits } from "./agentRevert";
-import { editPlaces, keepEdits } from "../agentEdits";
+import { editPlaces, keepEdits, noteDecision } from "../agentEdits";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -686,7 +686,7 @@ function AgentActions({ t }: { t: Thread }) {
       <span className="flex-1" />
       {app.canEdit() && <>
         <Push small data-agent-revert={e.id} onPress={() => { app.toast(revertAgentEdits(app, [e])); done(); }}>Revert</Push>
-        <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); done(); }}>Keep</Push>
+        <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now() }); model.doc.commit(); done(); }}>Keep</Push>
       </>}
     </div>
   );

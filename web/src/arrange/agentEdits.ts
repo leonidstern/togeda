@@ -161,6 +161,14 @@ export function markReverted(ids: string[]) { for (const id of ids) reverted.add
 /** Changes whenever an edit is kept or reverted here (the Comments panel reads its threads again). */
 let stamp = 0;
 export const agentStamp = () => stamp;
+/**
+ * Keep, Revert and Keep Take, kept in the project (Leo 2026-11-28, taste ear 5): `togeda taste learn` measures
+ * each one (the edit's bars before and after, or the kept take against the others) and learns what the person
+ * keeps. A list in the song (`agentDecisions`), so a revert's record goes with its Undo step.
+ */
+export type AgentDecision = { kind: "keep" | "revert" | "take"; edit?: string; by: string; what: string; at: number; before?: OpId[]; comment?: string; reply?: string; kept?: string };
+export function noteDecision(doc: LoroDoc, d: AgentDecision) { doc.getList("agentDecisions").push(d); }
+export function decisionsOf(doc: LoroDoc): AgentDecision[] { return doc.getList("agentDecisions").toJSON() as AgentDecision[]; }
 const keptKey = (project: string) => `togeda.agentKept.${project}`;
 const kept = new Map<string, string[]>();
 /** Edits kept with Keep (by id), this browser's own memory. */

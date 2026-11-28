@@ -4,7 +4,7 @@
 // Edit too. A revert is one Undo step, so Cmd+Z brings the agent's edit back.
 // Values someone changed after the agent stay, and the toast says how many.
 
-import { editPlaces, markReverted, revertEdit, type AgentEdit } from "../agentEdits";
+import { editPlaces, markReverted, noteDecision, revertEdit, type AgentEdit } from "../agentEdits";
 import { Model, type Note } from "../model";
 import { useApp } from "./ctx";
 
@@ -17,6 +17,7 @@ export function revertAgentEdits(app: ReturnType<typeof useApp>, list: AgentEdit
   const name = list.length === 1 ? `Revert ${list[0].by}: ${list[0].what}` : `Revert ${list.length} Agent Edits`;
   undo.step(name, () => {
     for (const e of list) { const r = revertEdit(model.doc, e); put += r.put; kept += r.kept; }
+    for (const e of list) noteDecision(model.doc, { kind: "revert", edit: e.id, by: e.by, what: e.what, at: Date.now() });
     model.doc.commit();
   });
   markReverted(list.map((e) => e.id));

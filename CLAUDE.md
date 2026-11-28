@@ -717,6 +717,12 @@ follow, add one line here in the same PR.
   `compare --deep` adds sections, arrangement, groove, low end and harmony,
   `match` an Apple AUNBandEQ from the band gaps, `ab` level-matched clips.
   Genre targets (compare 8) not built: no measured references.
+- Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
+  (listening notes, monotony, transitions), taste profiles in
+  ~/.togeda/taste (measurements only; links are listened to in real time in a
+  hidden web view, only its own sound, nothing downloaded, no yt-dlp or page
+  scraping), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
+  only from 10 decisions. Rules and plain TypeScript, no outside models.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files (Omnisphere's)

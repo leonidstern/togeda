@@ -492,6 +492,74 @@ shortest loop of 1-8 bars that 80% of bars repeat, the share of bars with a
 chord outside the key. Loops compare from the relative major, so one
 progression read in A minor and in C major still matches.
 
+**The taste ear** (Leo 2026-11-28, "do recs as well": recs 1-5): what an agent
+should hear before it judges. `togeda-render music` gives each bar an `ear`
+(earOf): in 16 steps its loudness, brightness (share over 4 kHz) and hits (mean
+spectral flux against the song's median), onsets a second in three bands
+(30-150 Hz, to 4 kHz, over; flux a bin over a floor 50 dB under the song's
+average, smoothed over 6 frames so a saw bass's ripple isn't a hit, a peak 0.6
+of its spread over the local mean, 80 ms apart) and each band's onsets by step,
+band levels, noise (flatness), width. A bar-by-bar distance (chroma, hit
+pattern, loudness, brightness, band balance, loudness shape) gives Foote's
+novelty (a 4-bar checkerboard), `still` runs (every bar within 0.09 of every
+other, 8 bars or more) and `copies` (runs of 4 bars or more within 0.035 of the
+bar `lag` earlier, longest first). `togeda-render ear <file> --bars s0,…,end`
+does it on a project's own bars. `web/scripts/headless/taste.ts` reads it:
+`listen` (a line per 4 or 8 bars: a project's tracks in and out, a file's bands,
+lifts, drops, brighter, wider, the harmony's main chord moving, something new,
+nothing new for 16 bars); monotony (still runs of 16 bars or more, exact copies,
+a project's tracks playing one bar or 2 or 4 note for note 8 bars or more);
+transitions at each section change against the section before (a fill: 3 more
+mid onsets or 5 more in all in the last half bar; a riser: brightness in dB, or
+level with noise, or drum onsets, climbing quarter by quarter over the last 2
+or 4 bars; a gap: the last beat 10 dB under the usual, a quiet bar before a
+louder one, or the low end out; an impact: a downbeat over its bar by 4 dB, 3
+more than usual and than the next bars'; a reverse: a bright swell over the
+last beat that cuts at the line). A file's sections are the ear's novelty
+peaks (8 bars apart); a project's are its markers. `compare --deep` adds
+`ear` (listen, monotony and transitions next to the reference's) with fills
+and gaps to try. `web/scripts/ear-bench.mjs` (local-tests) builds a 72-bar
+song with a known form: transitions 6 of 6 (busy: 5), still and copies right.
+Measured on Leo's mixes in ~/Downloads (9 songs): changes there mostly have
+nothing the rules hear; dense mixes keep their changes subtle.
+
+Taste profiles: `taste add <name> <files | folders | links…>` keeps each song's
+measures (taste.ts `measure`: sections, intro, bars, full energy's bar, bars per
+chord, onsets a second per band, swing, break and drop-out shares, longest still
+run, copied share, transition shares, loudness, brightness and width over 8
+parts of the song) in ~/.togeda/taste/<name>.json (no audio), and `ranges`
+gives each one's median and 10-90%. `taste check` and `compare --taste` say
+where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
+songs…") with commands to try, never run. Files are read through `music`
+(cached in ~/.togeda/taste/music-1 by path, size, time). Links: `togeda-listen`
+(bridge/src/tools/togeda-listen.mm, Mac) opens the page in a WKWebView in a
+transparent window (a page plays only while visible), presses play (SoundCloud
+through its embed player and Widget API, which play without a sign-in and
+say the track's length and end; YouTube's ads aren't
+kept and Skip is pressed), declines cookie banners, and takes only its own
+sound in real time: a Core Audio process tap on the web view's new WebKit
+processes, muted while tapped (macOS 14.2+; ScreenCaptureKit with every other
+app left out on 13-14.1). The WAV goes to a temp folder, `music` reads it, and
+it's deleted. macOS asks once for System Audio Recording for the app togeda
+runs from; with none, the tap hears silence and it says so. Taps come in about
+20 dB under the page's level (measures are relative, so it doesn't matter).
+
+Learning from Keep and Revert: the window keeps each Keep, Revert (Comments
+panel, Edit › Revert Last Agent Edit) and Keep Take in the song
+(`agentDecisions`, agentEdits.ts `noteDecision`; a revert's record is in its
+Undo step); `taste decide <p> keep|revert` does the same from a terminal. `taste
+learn [<project>…]` (default: every folder in ~/Music/Togeda) measures each new
+one: the edit's bars (one either side) before and after (Loro forks at the
+edit's first and last change), or the kept take against each other take,
+bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
+width, novelty, copies, transition events, the mix's LUFS, notes changed), into
+~/.togeda/taste/decisions.jsonl. A logistic fit in plain TypeScript (features
+scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
+round, no bias) says the weights in words; `taste rank` scores candidates by
+it. Below 10 decisions it says how many it has and ranks nothing. Checked: 13
+decisions on an arranged house project (busier kept, sparser reverted) learned
+"clearly keeps edits that make it busier".
+
 **match and ab** (Leo 2026-11-28, "more on 5", "and 6"): `togeda match`
 puts Apple's AUNBandEQ (every Mac) on Main or a track from compare's
 octave-band differences: bands from 62 Hz to 8 kHz off by 2 dB or more, at
