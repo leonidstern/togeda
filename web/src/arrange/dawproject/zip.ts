@@ -90,6 +90,9 @@ export class Zip {
    * passes the cap (or the size it declared). A stored entry is a lazy slice of the file, read once to check it.
    */
   async read(e: ZipEntry, limit = LIMIT_MEDIA): Promise<Blob> {
+    // Stored (uncompressed) media can't expand past the file it sits in, so it has no cap: a big ZIP64 project's audio
+    // opens (Leo 2026-11-28, "do recs"). Deflated media and the smaller limits for presets and metadata stay.
+    if (e.method === 0 && limit === LIMIT_MEDIA) limit = Math.max(limit, e.csize);
     if (e.usize > limit) throw new Error(`${e.name}: too large to open here`);
     const head = await bytes(this.blob, e.local, e.local + 30);
     if (u32(head, 0) !== 0x04034b50) throw new Error(`broken ZIP entry ${e.name}`);
