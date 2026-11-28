@@ -84,7 +84,8 @@ jobs:
           # The plug-in host loads people's plug-ins: the app's entitlements.
           codesign --force --options runtime --timestamp --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
           codesign --force --options runtime --timestamp --sign "$IDENTITY" build/togeda-render build/togeda-picture
-          ditto -c -k build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize.zip"
+          mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize/"
+          ditto -c -k --keepParent "$RUNNER_TEMP/notarize" "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_PASSWORD" --wait --output-format json > "$RUNNER_TEMP/notarize.json" || true
           cat "$RUNNER_TEMP/notarize.json"
