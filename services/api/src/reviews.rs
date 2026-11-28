@@ -285,7 +285,13 @@ pub async fn create(
         _ => e.into(),
     })?;
     let links = insert_reviewers(&mut tx, &secret, &id, &req.reviewers, 0).await?;
-    tx.commit().await?;
+    // The version must still be there at commit (reviews_version_fkey).
+    tx.commit().await.map_err(|e| match &e {
+        sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+            ApiError(StatusCode::CONFLICT, "try again")
+        }
+        _ => e.into(),
+    })?;
     Ok(Json(
         json!({ "id": id, "n": n, "version": version, "reviewers": links }),
     ))

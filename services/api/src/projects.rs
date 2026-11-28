@@ -135,7 +135,10 @@ pub async fn access(
     }
 }
 
-async fn notify_roles(db: &PgPool, project: &str) -> Result<()> {
+/// Runs inside the transaction that changes the access (Postgres delivers a
+/// notification on commit and drops it on rollback), so a failure here undoes
+/// the change instead of leaving it unannounced.
+async fn notify_roles<'e>(db: impl sqlx::PgExecutor<'e>, project: &str) -> Result<()> {
     sqlx::query("select pg_notify('role_change', $1)")
         .bind(project)
         .execute(db)
@@ -509,18 +512,20 @@ pub async fn patch(
             return Err(forbidden("owner only"));
         }
         // A project past its 30 days (or deleted now by Stop Sharing) can't come back.
+        let mut tx = db.begin().await?;
         let r = sqlx::query(
             "update projects set trashed_at = case when $2 then now() end
              where id = $1::uuid and (trashed_at is null or trashed_at > now() - interval '30 days')",
         )
         .bind(&project)
         .bind(trashed)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
         if r.rows_affected() == 0 {
             return Err(ApiError(StatusCode::GONE, "deleted"));
         }
-        notify_roles(db, &project).await?;
+        notify_roles(&mut *tx, &project).await?;
+        tx.commit().await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -568,8 +573,8 @@ pub async fn stop_sharing(
     .bind(req.delete)
     .execute(&mut *tx)
     .await?;
+    notify_roles(&mut *tx, &project).await?;
     tx.commit().await?;
-    notify_roles(db, &project).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -618,23 +623,27 @@ pub async fn add_member(
     .fetch_optional(db)
     .await?;
     let status = if let Some(user) = known {
-        // An existing member keeps a higher role; the owner stays owner.
+        let mut tx = db.begin().await?;
+        // An existing member keeps a higher role (an invite only promotes;
+        // lowering is the owner's role change); the owner stays owner. Role
+        // order is the enum's: owner, editor, commenter, viewer.
         sqlx::query(
             "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, $3::role)
              on conflict (project, \"user\") do update set role = excluded.role
-             where members.role <> 'owner'",
+             where members.role <> 'owner' and excluded.role < members.role",
         )
         .bind(&project)
         .bind(&user)
         .bind(new_role)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
         // Another member opens the project: its files get their proxies.
         sqlx::query("select queue_proxies($1::uuid)")
             .bind(&project)
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
-        notify_roles(db, &project).await?;
+        notify_roles(&mut *tx, &project).await?;
+        tx.commit().await?;
         "added"
     } else {
         let mut token = [0u8; 16];
@@ -643,7 +652,8 @@ pub async fn add_member(
             "insert into invites (token_hash, project, email, role, invited_by, expires_at)
              values ($1, $2::uuid, $3, $4::role, $5::uuid, now() + interval '14 days')
              on conflict (project, lower(email)) do update
-               set role = excluded.role, invited_by = excluded.invited_by, expires_at = excluded.expires_at",
+               set role = least(excluded.role, invites.role), invited_by = excluded.invited_by,
+                   expires_at = excluded.expires_at",
         )
         .bind(link_hash(&hex::encode(token)))
         .bind(&project)
@@ -687,7 +697,7 @@ pub async fn patch_member(
         return Err(bad("bad user"));
     }
     let new_role = grantable(&req.role)?;
-    let db = state.db()?;
+    let mut tx = state.db()?.begin().await?;
     sqlx::query(
         "update members set role = $3::role
          where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
@@ -695,9 +705,10 @@ pub async fn patch_member(
     .bind(&project)
     .bind(&member)
     .bind(new_role)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    notify_roles(db, &project).await?;
+    notify_roles(&mut *tx, &project).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -714,20 +725,21 @@ pub async fn remove_member(
     if role != Role::Owner && me.as_deref() != Some(member.as_str()) {
         return Err(forbidden("owner only"));
     }
-    let db = state.db()?;
+    let mut tx = state.db()?.begin().await?;
     sqlx::query(
         "delete from members where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
     )
     .bind(&project)
     .bind(&member)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("delete from link_users where project = $1::uuid and \"user\" = $2::uuid")
         .bind(&project)
         .bind(&member)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    notify_roles(db, &project).await?;
+    notify_roles(&mut *tx, &project).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -802,8 +814,8 @@ pub(crate) async fn set_link(
             .bind(project)
             .fetch_one(&mut *tx)
             .await?;
+    notify_roles(&mut *tx, project).await?;
     tx.commit().await?;
-    notify_roles(db, project).await?;
     let on = mode != "off";
     Ok(Json(
         json!({ "mode": mode, "token": on.then_some(token), "code": on.then_some(code) }),
@@ -1143,7 +1155,7 @@ pub async fn rename_version(
 }
 
 /// Delete Version…: one saved by mistake. A version a review was sent from stays, since reviewers listen to it
-/// (reviews.version only nulls on delete, so the check is here).
+/// (the database holds it too: reviews_version_fkey).
 pub async fn delete_version(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1165,11 +1177,19 @@ pub async fn delete_version(
     if used {
         return Err(ApiError(StatusCode::CONFLICT, "a review uses this version"));
     }
+    // The database refuses it too (reviews_version_fkey, checked at commit),
+    // for a review inserted after the check above.
     let n = sqlx::query("delete from versions where project = $1::uuid and id = $2::uuid")
         .bind(&project)
         .bind(&version)
         .execute(db)
-        .await?
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(d) if d.is_foreign_key_violation() => {
+                ApiError(StatusCode::CONFLICT, "a review uses this version")
+            }
+            _ => e.into(),
+        })?
         .rows_affected();
     if n == 0 {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such version"));
