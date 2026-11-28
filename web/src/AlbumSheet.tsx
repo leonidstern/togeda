@@ -35,7 +35,7 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
   /** A2: that project's Send for Review, for this album (../albumMix.ts). */
   sendMix: (id: string) => void;
 }) {
-  const [mixes, setMixes] = useState<Map<string, Mix[] | "none">>(new Map());
+  const [mixes, setMixes] = useState<Map<string, Mix[] | "none" | "error">>(new Map());
   const [pick, setPick] = useState<Record<string, string>>({});
   const [gaps, setGaps] = useState<Record<string, string>>({});
   const [rows, setRows] = useState<Row[]>([{ name: "", email: "" }]);
@@ -57,8 +57,13 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
       void api(`/v1/projects/${s.id}/reviews`, { project: s.id, schema: reviewsReply }).then((r) => {
         const list = r.reviews.map((v) => ({ id: v.id, title: `Mix v${v.n}${v.label ? ` · ${v.label}` : ""}, sent ${whenAt(v.at * 1000)} · ${clock(v.duration)}` }));
         setMixes((m) => new Map(m).set(s.id, list.length ? list : "none"));
-        setPick((p) => (p[s.id] || !list.length ? p : { ...p, [s.id]: list[0].id }));
-      }).catch(() => setMixes((m) => new Map(m).set(s.id, "none")));
+        // Keep a choice only while it is still in the refreshed list; a project with no mix has no choice.
+        setPick((p) => {
+          const { [s.id]: old, ...rest } = p;
+          if (!list.length) return rest;
+          return { ...rest, [s.id]: list.some((x) => x.id === old) ? old : list[0].id };
+        });
+      }).catch(() => setMixes((m) => new Map(m).set(s.id, "error")));
     }
   }, [isOpen, album.id]);
 
@@ -72,6 +77,8 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
   const ready = album.songs.filter((s) => pick[s.id]);
   const send = async () => {
     const people = rows.map((r) => ({ name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
+    if (album.songs.some((s) => mixes.get(s.id) === undefined)) { setMsg({ text: "Still looking up each project's mixes. Try again in a moment.", err: true }); return; }
+    if (album.songs.some((s) => mixes.get(s.id) === "error")) { setMsg({ text: "Couldn't look up every project's mixes, so nothing was sent. Close this window and open it again.", err: true }); return; }
     if (!ready.length) { setMsg({ text: "No project on this album has a mix yet. Use Send Mix… on each one first.", err: true }); return; }
     if (!people.length || people.some((r) => !r.name)) { setMsg({ text: "Enter each reviewer's name. The email is optional.", err: true }); return; }
     if (people.some((r) => r.email && !r.email.includes("@"))) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
@@ -120,6 +127,7 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
                 <span className="flex-1 min-w-0 flex flex-col gap-1">
                   <span className="break-words">{s.name}</span>
                   {m === undefined ? <span className={muted}>Loading its mixes…</span>
+                    : m === "error" ? <span className="text-xs text-yellow" data-mix-error>Couldn't load its mixes. Close this window and open it again.</span>
                     : m === "none" ? <span className="text-xs text-yellow" data-no-mix>No mix yet, so it's left out until you send one</span>
                     : <Select small className="w-full" name={`album-mix-${i}`} data-name={`album-mix-${i}`} label={`${s.name}: mix`} value={pick[s.id] ?? ""} onChange={(v) => setPick((p) => ({ ...p, [s.id]: v }))}
                         options={m.map((x) => ({ id: x.id, label: x.title }))} />}
