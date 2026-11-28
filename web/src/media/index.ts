@@ -126,7 +126,7 @@ export interface OpenItem {
   visible: boolean;
 }
 
-type Task = { phase: 0 | 1 | 2; hash: string; distance: number };
+type Task = { phase: 0 | 1 | 2; hash: string; distance: number; tries?: number };
 
 const PARALLEL = 6;
 const POLL_MS = 2000;
@@ -149,6 +149,10 @@ export class MediaPipeline extends EventTarget {
   private heldSize: { bytes: number; files: number } | null = null;
   private released = false;
   private sizes = new Map<string, number>();
+  /** Bumped when the held originals change (open adds some): a weigh() that started before it starts over. */
+  private heldRev = 0;
+  /** Per blob, how often it turned ready: a download that began before the last turn may have been refused just before it. */
+  private readyEpoch = new Map<string, number>();
   private closed = false;
   private life = new AbortController();
 
@@ -552,8 +556,9 @@ export class MediaPipeline extends EventTarget {
   /** refresh, also for a song that's only here: a review's mix goes up from one (cloud upload pick 2). */
   private async ask(hashes: string[]): Promise<void> {
     const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes }, blobStatusReply);
+    let learned = false;
     for (const [hash, b] of Object.entries(r.blobs)) {
-      if (typeof b.size === "number") this.sizes.set(hash, b.size);
+      if (typeof b.size === "number") { learned ||= !this.sizes.has(hash); this.sizes.set(hash, b.size); }
       // A quick copy came first (cloud upload pick 5): play it while the file is on its way.
       if (b.quick && b.state !== "ready" && this.quick.get(hash) !== b.quick) {
         this.quick.set(hash, b.quick);
@@ -576,10 +581,13 @@ export class MediaPipeline extends EventTarget {
         if (state === "ready") this.requeue(hash);
       }
     }
+    // Sizes that weren't known when the originals were weighed: weigh them again.
+    if (learned && this.held) void this.weigh();
   }
 
   /** The downloads that waited for a blob this project may now read go back in the queue. */
   private requeue(hash: string): void {
+    this.readyEpoch.set(hash, (this.readyEpoch.get(hash) ?? 0) + 1);
     this.queue.push(...this.deferred.filter((d) => d.hash === hash));
     this.deferred = this.deferred.filter((d) => d.hash !== hash);
     this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
@@ -691,6 +699,7 @@ export class MediaPipeline extends EventTarget {
     const ask = this.opts.askAbove;
     const hold = !this.released && !!ask && !ask.ok() && !this.opts.localOnly?.();
     if (hold && !this.held) this.held = [];
+    this.heldRev++;
     for (const it of items) {
       if (it.visible) tasks.push({ phase: 0, hash: it.hash, distance: it.distance });
       tasks.push({ phase: 1, hash: it.hash, distance: it.distance });
@@ -729,14 +738,20 @@ export class MediaPipeline extends EventTarget {
   // Small enough (or all here): they go; else the page asks ("originals").
   private async weigh(): Promise<void> {
     if (!this.held || !this.opts.askAbove) return;
-    let bytes = 0, files = 0;
+    const rev = this.heldRev;
+    let bytes = 0, files = 0, unknown = false;
     for (const h of new Set(this.held.map((t) => t.hash))) {
       const meta = await this.call<Meta | null>({ op: "meta", hash: h }).catch(() => null);
       if (meta?.decoded.includes(this.opts.rate)) continue;
-      bytes += this.sizes.get(h) ?? 0;
+      const size = this.sizes.get(h);
+      // Not known because the status request hasn't answered (failed): held. Answered without a size (not on the server yet): nothing to download, as before.
+      if (size === undefined) { if (!this.status.has(h)) unknown = true; } else bytes += size;
       files++;
     }
     if (!this.held) return;
+    if (rev !== this.heldRev) return this.weigh(); // more originals were added while this waited: weigh all of them
+    // A size not known yet is not zero: the originals stay held until it is (a later status answer weighs again) or the person says yes.
+    if (unknown) return;
     if (bytes <= this.opts.askAbove.bytes) { this.releaseOriginals(); return; }
     this.heldSize = { bytes, files };
     this.dispatchEvent(new CustomEvent("originals"));
@@ -749,10 +764,17 @@ export class MediaPipeline extends EventTarget {
       if (this.loaded.has(key)) continue;
       this.loaded.add(key);
       this.running++;
+      const epoch = this.readyEpoch.get(t.hash) ?? 0;
       void this.load(t)
         .catch(() => {
           // Retried when refresh() sees the blob ready, or on the next open().
           this.loaded.delete(key);
+          if ((this.readyEpoch.get(t.hash) ?? 0) !== epoch && (t.tries ?? 0) < 3) {
+            // The blob turned ready while this was running, so requeue() found nothing waiting: go again now.
+            this.queue.push({ ...t, tries: (t.tries ?? 0) + 1 });
+            this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+            return;
+          }
           this.deferred.push(t);
           if (t.phase === 1) this.retryProxies();
         })
@@ -810,9 +832,8 @@ export class MediaPipeline extends EventTarget {
         if (!blob) throw new Error("no proxy yet");
         bytes = new Uint8Array(await blob.arrayBuffer());
       }
-      if (await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} }, [bytes.buffer])) {
-        this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "proxy" } }));
-      }
+      if (!await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} }, [bytes.buffer])) throw new Error("unusable proxy"); // tried again like a proxy that isn't there yet
+      this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "proxy" } }));
       return;
     }
     const res = await this.download(t.hash, "");

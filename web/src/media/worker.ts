@@ -108,15 +108,21 @@ async function opfsStore(): Promise<Store | null> {
       async write(path) {
         const fh = await handle(path, true);
         const sh = await (fh as unknown as { createSyncAccessHandle(): Promise<SyncHandle> }).createSyncAccessHandle();
-        sh.truncate(0);
+        // The exclusive handle must not outlive a failure here: a later import of the same file needs it.
+        try { sh.truncate(0); } catch (e) { sh.close(); throw e; }
         let at = 0;
         return {
           write(b) {
-            at += sh.write(b, { at });
+            // A write may take only part of what it was given: the rest goes on from where it stopped.
+            for (let done = 0; done < b.byteLength;) {
+              const n = sh.write(done ? b.subarray(done) : b, { at });
+              if (!(n > 0)) throw new Error("the disk took only part of the audio");
+              done += n;
+              at += n;
+            }
           },
           close() {
-            sh.flush();
-            sh.close();
+            try { sh.flush(); } finally { sh.close(); }
           },
         };
       },
@@ -198,8 +204,7 @@ async function readMeta(hash: string): Promise<Meta | null> {
 }
 async function writeMeta(meta: Meta): Promise<void> {
   const w = await store.write(`cache/${meta.hash}.json`);
-  w.write(new TextEncoder().encode(JSON.stringify(meta)));
-  w.close();
+  try { w.write(new TextEncoder().encode(JSON.stringify(meta))); } finally { w.close(); }
 }
 
 // ---------- Operations ----------
@@ -227,10 +232,11 @@ async function keepOriginal(hash: string, blob: Blob): Promise<void> {
   if (have && have.size === blob.size) return;
   const w = await store.write(`originals/${hash}`);
   const chunk = 8 << 20;
-  for (let at = 0; at < blob.size; at += chunk) {
-    w.write(new Uint8Array(new FileReaderSync().readAsArrayBuffer(blob.slice(at, at + chunk))));
-  }
-  w.close();
+  try {
+    for (let at = 0; at < blob.size; at += chunk) {
+      w.write(new Uint8Array(new FileReaderSync().readAsArrayBuffer(blob.slice(at, at + chunk))));
+    }
+  } finally { w.close(); }
 }
 
 // Decodes to cache/<hash>@<rate>.f32 and builds peaks; returns the meta.
@@ -243,7 +249,8 @@ async function decode(hash: string, blob: Blob, rate: number, name: string, prog
   sources.set(src, blob);
   current = {
     onInfo: (j) => (info = JSON.parse(j)),
-    onPcm: (p, n) => out.write(mod.HEAPU8.slice(p, p + n * 4)),
+    // A failed write ends the import (below): its error is kept, not thrown into the decoder.
+    onPcm: (p, n) => { try { out.write(mod.HEAPU8.slice(p, p + n * 4)); } catch (e) { error ||= e instanceof Error ? e.message : String(e); } },
     onPeaks: (p, n) => (peaks = mod.HEAPU8.slice(p, p + n)),
     onError: (m) => (error = m),
     onProgress: progress,
@@ -253,15 +260,14 @@ async function decode(hash: string, blob: Blob, rate: number, name: string, prog
   } finally {
     current = null;
     sources.delete(src);
-    out.close();
+    try { out.close(); } catch (e) { error ||= e instanceof Error ? e.message : String(e); }
   }
   if (error || !info || !peaks) {
     await store.remove(`cache/${hash}@${rate}.f32`);
     throw new Error(error || "could not decode");
   }
   const pw = await store.write(`cache/${hash}.peaks-v1`);
-  pw.write(peaks);
-  pw.close();
+  try { pw.write(peaks); } finally { pw.close(); }
   const old = await readMeta(hash);
   const meta: Meta = {
     ...(info as Omit<Meta, "hash" | "name" | "size" | "decoded" | "proxies">),
@@ -303,10 +309,17 @@ async function pcm(hash: string, rate: number, start: number, frames: number): P
     }
   }
   if (!meta.decoded.includes(rate)) {
-    const original = await store.file(`originals/${hash}`);
-    if (original?.size) {
-      try { meta = await decode(hash, original, rate, meta.name, () => {}); } catch { /* the proxy, if any, still plays */ }
-    }
+    // Behind the writes: an import of the same file and rate may be decoding into the same cache file this moment, and two can't hold its handle.
+    const known = meta;
+    meta = await exclusive(async () => {
+      const now = (await readMeta(hash)) ?? known;
+      if (now.decoded.includes(rate) && (await store.file(`cache/${hash}@${rate}.f32`))?.size) return now; // the import finished meanwhile
+      const original = await store.file(`originals/${hash}`);
+      if (original?.size) {
+        try { return await decode(hash, original, rate, now.name, () => {}); } catch { /* the proxy, if any, still plays */ }
+      }
+      return now;
+    });
   }
   const kind = meta.decoded.includes(rate) ? "f32" : meta.proxies.includes(rate) ? "pxy" : null;
   if (!kind) return null;
@@ -452,6 +465,12 @@ function post(reply: Reply, transfer: Transferable[] = []): void {
 // Writes run one at a time (one sync handle owner, ENG-122); reads do not
 // wait behind a long import.
 let chain: Promise<unknown> = Promise.resolve();
+/** Runs `f` in turn with the writes. */
+function exclusive<T>(f: () => Promise<T>): Promise<T> {
+  const r = chain.then(f);
+  chain = r.catch(() => {});
+  return r;
+}
 const writes = new Set(["import", "take", "warp", "storePeaks", "storeProxy"]);
 
 self.onmessage = (ev: MessageEvent<Request>) => {
@@ -482,8 +501,7 @@ self.onmessage = (ev: MessageEvent<Request>) => {
         }
         case "storePeaks": {
           const w = await store.write(`cache/${req.hash}.peaks-v1`);
-          w.write(req.bytes);
-          w.close();
+          try { w.write(req.bytes); } finally { w.close(); }
           return post({ id: req.id, result: true });
         }
         case "storeProxy":

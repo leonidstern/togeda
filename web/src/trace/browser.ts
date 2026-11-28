@@ -497,8 +497,10 @@ const ownText = (el: Element) => [...el.childNodes].filter((n) => n.nodeType ===
 const WORDY = "button,a,label,h1,h2,h3,h4,h5,h6,[role=button],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=tab],[role=heading],[role=switch],[role=checkbox],[role=radio]";
 export function nameOf(el: Element): string {
   if (ownId(el)) return `#${el.id}`;
-  const role = el.getAttribute("role"), label = el.getAttribute("aria-label");
-  const own = el.closest(WORDY) && !el.closest("[data-trace-private]") ? ownText(el) : null;
+  // Marked private (what people wrote): neither its label nor its words, only its role or tag.
+  const priv = !!el.closest("[data-trace-private]");
+  const role = el.getAttribute("role"), label = priv ? null : el.getAttribute("aria-label");
+  const own = el.closest(WORDY) && !priv ? ownText(el) : null;
   const words = (label ?? own ?? "").slice(0, 40);
   return `${role ?? el.tagName.toLowerCase()}${words ? ` ${JSON.stringify(words)}` : ""}`;
 }

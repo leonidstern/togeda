@@ -16,6 +16,7 @@ const W = { on: 0, epoch: 1, sendW: 2, sendR: 3, latency: 4, horizon: 5, dropout
 const RET_WORD = 6;                         // int64 word at byte 48
 const BASE_HORIZON = 14400;                  // 300 ms at 48 kHz, on top of the chain latency
 const MAX_HORIZON = RET - 4 * BLOCK;
+const LIVE_QUEUE = 32 * (64 + 8 * BLOCK);    // live audio the socket may hold unsent: about 0.7 s, then newer audio is worth more than older
 
 export type ToWorker =
   | { type: "init"; buffer: SharedArrayBuffer; links: number; linkSize: number }
@@ -76,6 +77,8 @@ function pump() {
     let r = Atomics.load(i32, word(k, W.sendR));
     if (w - r > SLOTS) r = w - SLOTS; // engine lapped us (tab was asleep): skip to what's still there
     for (; r < w; r++) {
+      // A socket that drains slower than the engine plays: drop what is queued behind and restart the stream, so current audio isn't waiting behind old blocks.
+      if (ws.bufferedAmount > LIVE_QUEUE) { r = w; Atomics.store(i32, word(k, W.resetReq), 1); break; }
       const slot = linksPtr + k * linkSize + 64 + (r % SLOTS) * SLOT_BYTES;
       const h = new Int32Array(buf, slot, 8);
       if (h[0] !== epoch) continue; // an old epoch's block: the bridge would only reset twice
@@ -172,7 +175,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       views();
       break;
     case "connect": {
-      ws?.close();
+      if (ws) { ws.close(); streamOfLink.clear(); linkOfStream.clear(); renderStreams.clear(); } // the old bridge's stream ids mean nothing to the new one
       const s = new WebSocket(m.url);
       s.binaryType = "arraybuffer";
       s.onopen = () => post({ type: "open", url: m.url });

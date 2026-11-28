@@ -47,7 +47,7 @@ const KEEP_MS = 2000;     // a page nobody asked for this long gives its slot ba
 const RESERVE = 96;
 
 let u32: Uint32Array, f32: Float32Array;
-let pool = 0, slotFloats = 0;
+let pool = 0, slotFloats = 0, slotCount = 0;
 const files = new Map<string, Promise<File | null>>();
 type Src = { key: string; stride: number; channels: number; frames: number; table: number; pages: Map<number, number>; broken: boolean };
 const sources = new Map<number, Src>();
@@ -201,6 +201,7 @@ self.onmessage = async (e: MessageEvent<StreamerIn>) => {
       views(m.heap);
       pool = m.pool;
       slotFloats = PAGE_FRAMES * m.channels;
+      slotCount = m.slots;
       free = Array.from({ length: m.slots }, (_, i) => m.slots - 1 - i);
       setInterval(() => { post({ t: "stats", ...stats, broken: [...sources.values()].filter((x) => x.broken).length }); stats.reads = stats.bytes = stats.ms = stats.failed = 0; }, 1000);
       return;
@@ -224,6 +225,8 @@ self.onmessage = async (e: MessageEvent<StreamerIn>) => {
         sources.delete(m.id);
       }
       post({ t: "dropped", id: m.id });
+      answer(); // a wait that was only on this source is over (a missing source counts as done)
+      pump();
       return;
     }
     case "want": {
@@ -244,7 +247,22 @@ self.onmessage = async (e: MessageEvent<StreamerIn>) => {
         }
       }
       // Waited for (Play, a locate, an export): first in line, but the playing window stays as it was.
-      if (m.ready !== undefined) { waiters.push({ ready: m.ready, need: list, keys: seen }); answer(); pump(); return; }
+      if (m.ready !== undefined) {
+        // More pages than the cache can hold besides its reserve would never all be in: the most urgent ones are what it waits for.
+        const cap = Math.max(1, slotCount - RESERVE);
+        if (list.length / 2 > cap) {
+          list.length = cap * 2;
+          seen.clear();
+          for (let i = 0; i + 1 < list.length; i += 2) seen.add(pk(list[i], list[i + 1]));
+        }
+        // The window that plays now still holds its pages: when both together don't fit, the new place takes over.
+        let extra = 0;
+        for (const k of wantedNow) if (!seen.has(k)) extra++;
+        if (seen.size + extra > cap) { wantedNow = seen; order = list; }
+        waiters.push({ ready: m.ready, need: list, keys: seen });
+        answer(); pump();
+        return;
+      }
       order = list;
       wantedNow = seen;
       // Pages nobody wants any more give their slots back after a while, or at once when slots run short.

@@ -58,6 +58,7 @@ export type CalibrationResult =
 
 const DRAIN_MS = 50;
 const PROGRESS_MS = 250; // ENG-80 recording_progress, CD-45 `rec` at 4 Hz
+const CAL_STALL_MS = 5000; // how long past its length a calibration sweep may take before the audio is taken as stopped
 const CAL_TAIL_MS = 700; // the longest lag calibrate() looks for, plus margin
 
 export class ScratchRecorder extends EventTarget {
@@ -71,6 +72,8 @@ export class ScratchRecorder extends EventTarget {
   private channels = 1;
   private fromTrack = false;
   channel = 0;
+  /** The latest openInput(); closeInput() ends it, so an answer that comes after can't leave a stream open. */
+  private inputReq = 0;
 
   constructor(private engine: EngineHandle, private media: MediaPipeline) {
     super();
@@ -84,8 +87,9 @@ export class ScratchRecorder extends EventTarget {
 
   /** Opens the input with every voice processing step off (ENG-74). Needs a user gesture on phones. */
   async openInput(deviceId?: string): Promise<string> {
-    this.closeInput();
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const req = ++this.inputReq;
+    this.release();
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
         echoCancellation: false,
@@ -94,16 +98,31 @@ export class ScratchRecorder extends EventTarget {
         channelCount: 2,
       },
     });
-    const node = this.engine.emscriptenGetAudioObject(this.engine._daw_node()) as AudioNode | undefined;
-    if (!node) throw new Error("Start the audio engine first");
-    this.source = this.context.createMediaStreamSource(this.stream);
-    this.source.connect(node);
-    return this.stream.getAudioTracks()[0]?.label ?? "input";
+    const label = stream.getAudioTracks()[0]?.label ?? "input";
+    // Held here until this request is still the current one and its source is connected: a newer click or a close made this one stale.
+    if (req !== this.inputReq) { stream.getTracks().forEach((t) => t.stop()); return label; }
+    try {
+      const node = this.engine.emscriptenGetAudioObject(this.engine._daw_node()) as AudioNode | undefined;
+      if (!node) throw new Error("Start the audio engine first");
+      const source = this.context.createMediaStreamSource(stream);
+      source.connect(node);
+      this.stream = stream;
+      this.source = source;
+    } catch (e) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw e;
+    }
+    return label;
   }
 
   get hasInput(): boolean { return !!this.stream; }
 
   closeInput(): void {
+    this.inputReq++;
+    this.release();
+  }
+
+  private release(): void {
     this.source?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.source = null;
@@ -246,10 +265,21 @@ export class ScratchRecorder extends EventTarget {
     const signal = await this.media.calibrationSignal();
     const ptr = e._malloc(signal.length * 4);
     e.HEAPF32.set(signal, ptr >> 2);
+    let stalled = false;
     try {
       this.begin();
       e._daw_test_signal(ptr, signal.length);
-      while (!e._daw_test_signal_done()) await new Promise((r) => setTimeout(r, 100));
+      // A context that stops rendering never finishes the sweep: wait as long as it takes to play, and a little more.
+      const until = performance.now() + (signal.length / this.context.sampleRate) * 1000 + CAL_STALL_MS;
+      while (!e._daw_test_signal_done()) {
+        if (performance.now() > until) {
+          // The engine has no way to cancel the sweep and reads its buffer until it is done: stop the capture and leave the buffer allocated.
+          stalled = true;
+          await this.end().catch(() => undefined);
+          throw new Error("The audio stopped while measuring. Check the output device and try again.");
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
       await new Promise((r) => setTimeout(r, CAL_TAIL_MS));
       const rec = await this.end();
       // Both on the frames-rendered clock: the take's timeline frame stands still while stopped.
@@ -265,7 +295,7 @@ export class ScratchRecorder extends EventTarget {
       }
       return { status: "ok", latencyMs: (r.latencyFrames * 1000) / this.context.sampleRate, spreadMs: r.spreadMs };
     } finally {
-      e._free(ptr);
+      if (!stalled) e._free(ptr);
     }
   }
 }

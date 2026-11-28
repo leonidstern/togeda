@@ -99,7 +99,10 @@ export function reloadWouldStop(): string[] {
 }
 
 async function flushEdits(): Promise<void> {
-  await Promise.all(flushes.map((f) => f().catch((e) => console.warn("before reload:", e))));
+  // Every flush runs to its end; if one failed, the reload stops so the unwritten edits stay on this page.
+  const done = await Promise.allSettled(flushes.map((f) => f()));
+  const bad = done.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (bad) { console.warn("before reload:", bad.reason); throw bad.reason; }
 }
 
 /** Writes pending edits to disk, then reloads (in the Togeda window: Bridge restarts with its update). */

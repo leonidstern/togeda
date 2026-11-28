@@ -46,46 +46,43 @@ self.onmessage = async (e: MessageEvent<Job>) => {
   const job = e.data;
   const post = (msg: object, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(msg, transfer);
   const ch = job.channels.length, frames = job.channels[0]?.length ?? 0;
+  // Everything this job takes from the heap is freed at the end, whether it finished or failed, so a failed big job leaves room for a small retry.
+  let mod: MediaModule | null = null;
+  const held = new Set<number>();
+  const take = (p: number) => { if (p) held.add(p); return p; };
   try {
-    const mod = await ready;
-    const src = interleave(mod, job.channels), info = mod._malloc(32);
+    mod = await ready;
+    const m = mod;
+    const src = take(interleave(m, job.channels)), info = take(m._malloc(32));
     if (!info) throw new Error("out of memory");
     error = "";
     if (job.kind === "beats") {
-      const out = mod._media_beats(src, frames, ch, job.rate, job.perBar, info);
-      mod._free(src);
-      const [n, bpm, downbeat, confidence] = mod.HEAPF64.slice(info >> 3, (info >> 3) + 4);
-      mod._free(info);
-      const beats = out ? mod.HEAPU32.slice(out >> 2, (out >> 2) + n) : new Uint32Array(0);
-      if (out) mod._free(out);
+      const out = take(m._media_beats(src, frames, ch, job.rate, job.perBar, info));
+      const [n, bpm, downbeat, confidence] = m.HEAPF64.slice(info >> 3, (info >> 3) + 4);
+      const beats = out ? m.HEAPU32.slice(out >> 2, (out >> 2) + n) : new Uint32Array(0);
       post({ key: job.key, beats, bpm, downbeat, confidence }, [beats.buffer]);
       return;
     }
     if (job.kind === "onsets") {
-      const out = mod._media_onsets(src, frames, ch, job.rate, info);
-      mod._free(src);
-      const n = mod.HEAPU32[info >> 2];
-      mod._free(info);
-      const onsets = out ? mod.HEAPU32.slice(out >> 2, (out >> 2) + n) : new Uint32Array(0);
-      if (out) mod._free(out);
+      const out = take(m._media_onsets(src, frames, ch, job.rate, info));
+      const n = m.HEAPU32[info >> 2];
+      const onsets = out ? m.HEAPU32.slice(out >> 2, (out >> 2) + n) : new Uint32Array(0);
       post({ key: job.key, onsets }, [onsets.buffer]);
       return;
     }
-    const map = mod._malloc(job.map.length * 8);
+    const map = take(m._malloc(job.map.length * 8));
     if (!map) throw new Error("out of memory");
-    mod.HEAPF64.set(job.map, map >> 3);
-    const out = mod._media_warp_clip(src, frames, ch, job.rate, map, job.map.length / 2, job.mode, job.transpose, job.formants ? 1 : 0, info);
-    mod._free(src);
-    mod._free(map);
-    const n = mod.HEAPU32[info >> 2];
-    mod._free(info);
+    m.HEAPF64.set(job.map, map >> 3);
+    const out = take(m._media_warp_clip(src, frames, ch, job.rate, map, job.map.length / 2, job.mode, job.transpose, job.formants ? 1 : 0, info));
+    const n = m.HEAPU32[info >> 2];
     if (!out) throw new Error(error || "could not warp this audio");
-    const heap = mod.HEAPF32; // memory may have grown
+    const heap = m.HEAPF32; // memory may have grown
     const result = Array.from({ length: ch }, () => new Float32Array(n));
     for (let c = 0; c < ch; c++) { const to = result[c], base = out >> 2; for (let i = 0; i < n; i++) to[i] = heap[base + i * ch + c]; }
-    mod._free(out);
     post({ key: job.key, channels: result }, result.map((r) => r.buffer));
   } catch (err) {
     post({ key: job.key, channels: null, onsets: null, error: err instanceof Error ? err.message : String(err) });
+  } finally {
+    if (mod) for (const p of held) mod._free(p);
   }
 };

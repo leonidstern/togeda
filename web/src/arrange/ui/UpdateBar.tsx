@@ -14,7 +14,9 @@ async function reloadNow() {
     message: `${busy.join(" and ")} ${busy.length === 1 ? "is" : "are"} still running, and ${inApp ? "restarting" : "reloading"} stops ${busy.length === 1 ? "it" : "them"}.`,
     ok: inApp ? "Restart" : "Reload",
   })) return;
-  await reload();
+  try { await reload(); } catch {
+    await askConfirm({ title: "Your edits didn't save", message: `${inApp ? "Restarting" : "Reloading"} would lose them, so this page stays open. Try again in a moment.`, ok: "OK", cancel: null });
+  }
 }
 
 export function UpdateBar() {

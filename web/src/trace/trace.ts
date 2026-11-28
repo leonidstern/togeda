@@ -277,7 +277,8 @@ export function compact(evs: Ev[], o: CompactOpts): string[] {
     let j = i;
     for (; j < evs.length && !keep(evs[j]) && evs[j].t < end; j++) {
       const e = evs[j];
-      const what = e.k === "cmd" ? `cmd ${e.d.id}` : e.k === "step" || e.k === "undo" || e.k === "redo" ? `${e.k} ${word(String(e.d.name ?? ""))}` : e.k;
+      // A step's name can be a track's or clip's: it goes through the same hiding as a full line.
+      const what = e.k === "cmd" ? `cmd ${e.d.id}` : e.k === "step" || e.k === "undo" || e.k === "redo" ? `${e.k} ${word((o.redact ?? ((x: string) => x))(String(e.d.name ?? "")))}` : e.k;
       counts.set(what, (counts.get(what) ?? 0) + 1);
     }
     const top = [...counts].sort((a, b) => b[1] - a[1]);
@@ -400,7 +401,8 @@ export function hexOf(c: ArrayLike<number>, unit = 255): string {
  * only how many letters ("‹6›").
  */
 export function canvasWords(s: string, names: boolean, redact: (s: string) => string): string {
-  return s.replace(/‹([^›]*)›/g, (_, w: string) => {
+  return s.replace(/‹([^›]*)›/g, (_, escaped: string) => {
+    const w = unescapeWord(escaped);
     if (names) return JSON.stringify(w);
     const r = redact(w);
     return r !== w ? r : `‹${w.length}›`;
@@ -411,8 +413,11 @@ export const drawnWord = (w: string) => {
   if (/^-?[\d.]+\s?(dB|ms|s|Hz|kHz|bpm|%)$/.test(w)) return w.replace(/\s+/g, "");
   // numbers drawn as one piece with spaces in it (a date and a time) stay one quoted word, never run together
   if (/^[\d\s.,:;+\-−–/%|×xX()#]*$/.test(w)) { const t = w.trim().replace(/\s+/g, " "); return t.includes(" ") ? JSON.stringify(t) : t; }
-  return `‹${w.slice(0, 40)}›`;
+  return `‹${escapeWord(w.slice(0, 40))}›`;
 };
+// A word may hold ‹ or ›: they are written as %XXXX (and % too), so no word can close its own marker early and leave a tail showing.
+const escapeWord = (w: string) => w.replace(/[%‹›]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const unescapeWord = (w: string) => w.replace(/%([0-9a-f]{4})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
 
 // ---------- Fingerprint ----------
 

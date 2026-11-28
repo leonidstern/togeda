@@ -31,7 +31,11 @@ export const LOCKED_TEXT = "This project is locked to this Mac. Unlock it in Pro
 
 const KEY = "togeda.localProjects";
 
+// When the browser won't store the list (full or blocked), this page keeps it, so a new project is still known as local here.
+let memory: LocalProject[] | null = null;
+
 export function localProjects(): LocalProject[] {
+  if (memory) return memory;
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "[]") as unknown;
     return Array.isArray(v) ? v.filter((p): p is LocalProject => typeof p?.id === "string" && typeof p?.name === "string") : [];
@@ -39,7 +43,7 @@ export function localProjects(): LocalProject[] {
 }
 
 function save(list: LocalProject[]): void {
-  try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* storage blocked: the song still opens this time */ }
+  try { localStorage.setItem(KEY, JSON.stringify(list)); memory = null; } catch { memory = list; /* storage refused: this page still knows the project */ }
   window.dispatchEvent(new Event("togeda:projects"));
 }
 
