@@ -21,6 +21,7 @@ APP="$1"; OUT="$2"
 WEB="$(cd "$(dirname "$0")/.." && pwd)"
 P="${PERF_PORT:-8106}"
 mkdir -p "$OUT/perf"
+OUT="$(cd "$OUT" && pwd)" # absolute: the children run in web/, where a relative path would point elsewhere
 export PERF_JSON="$OUT/perf.json"
 rm -f "$PERF_JSON"
 RESULTS=()
