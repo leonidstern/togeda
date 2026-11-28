@@ -8,6 +8,7 @@ import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentEdits, editPlaces } from "../../src/arrange/agentEdits";
+import { readBars } from "../../src/arrange/midiOps";
 
 /** What togeda.ts hands over: its own way to open a kept project and to run a command line, as `serve` does. */
 export type TuiHost = {
@@ -59,7 +60,9 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("togeda tui needs a terminal");
   // Edits made here are yours: named "you: …", not an agent's (no tint, and the app shows them under you).
   process.env.TOGEDA_AGENT = "you";
-  let view: "arr" | "mix" | "talk" = "arr";
+  let view: "arr" | "mix" | "talk" | "notes" = "arr";
+  // The notes view (4): the selected MIDI track's notes in the bars in view, as `togeda grid` writes them.
+  let roll = { key: "", text: "" }, rollBar = 0;
   let sel = 0, bar0 = 0, pick = 0, msg = "", input: { label: string; text: string; done: (t: string) => Promise<void> } | null = null;
   let loud: Record<string, { lufs: number | null; peak: number | null }> = {}, mainLoud = "";
   let busy = "";
@@ -68,6 +71,12 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   let stamp = statSync(o.file).mtimeMs;
 
   const tracks = () => o.model.tracks() as any[];
+  /** Notes starting in each bar of a MIDI track (the whole song), and its busiest bar. */
+  const density = (track: string) => {
+    const per: number[] = [], beatsPerBar = (o.model.sig()[0] * 4) / o.model.sig()[1];
+    try { for (const n of readBars(o.model, track, `1-${songBars() + 1}`)) { const b = Math.floor(n.at / beatsPerBar); per[b] = (per[b] ?? 0) + 1; } } catch { /* no notes */ }
+    return { per, max: Math.max(0, ...per.filter((x) => x !== undefined)) };
+  };
   const tpb = () => o.model.ticksPerBar() as number;
   const barOf = (tick: number) => Math.floor(tick / tpb());
   const songBars = () => Math.max(1, Math.ceil(o.model.songEndTick() / tpb()));
@@ -103,7 +112,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     const right = `${busy ? `${rgb("#34c759")}●${reset} ${busy}` : agentRun ? `${rgb("#34c759")}●${reset} Claude working` : ""}${mainLoud ? `  ${dim(mainLoud)}` : ""} `;
     return pad(left, cols - width(right)) + right;
   }
-  const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
+  const tabs = () => ` ${[["arr", "1 Arrangement"], ["mix", "2 Mix"], ["talk", "3 Comments"], ["notes", "4 Notes"]].map(([k, l]) => (view === k ? inv(` ${l} `) : dim(` ${l} `))).join(" ")}`;
 
   function arrangement(cols: number, rows: number): string[] {
     const nameW = 10, metaW = 22, cellW = Math.max(8, cols - nameW - metaW - 4);
@@ -129,11 +138,17 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
       const ch = tint.get(t.id) ?? new Set<number>();
       const on = new Set<number>();
       for (const c of clips) if (c.span.t === t.id && !c.lane) for (let b = barOf(c.span.s); b <= barOf(o.model.clipEnd(c) - 1); b++) on.add(b);
+      // A MIDI track shows how many notes each bar has (Leo 2026-11-28, "how tui shows midi"): a quiet bar ▁, then
+      // ▃ ▅ █ against the track's busiest bar, so a fill, a break or a thinned build shows at a glance.
+      const dens = t.midi ? density(t.id) : null;
       let cells = "";
       for (let x = 0; x < cellW; x++) {
         const b = bar0 + x;
         if (ch.has(b)) cells += `${rgb("#c9c3ff")}${rgb("#3a2f6b", true)}▓${reset}`;
-        else cells += on.has(b) ? `${rgb(col)}${t.mute ? "▒" : "█"}${reset}` : dim("░");
+        else if (!on.has(b)) cells += dim("░");
+        else if (t.mute) cells += `${rgb(col)}▒${reset}`;
+        else if (dens) { const n = dens.per[b] ?? 0, f = n / Math.max(1, dens.max); cells += n === 0 ? dim("·") : `${rgb(col)}${f > 0.75 ? "█" : f > 0.45 ? "▅" : f > 0.2 ? "▃" : "▁"}${reset}`; }
+        else cells += `${rgb(col)}█${reset}`;
       }
       const meta = ` ${t.volumeDb.toFixed(1).padStart(5)} ${t.mute ? inv("M") : dim("M")}${t.fx.length ? ` ${dim(cut(`[${t.fx.map((f: any) => f.name).join(", ")}]`, metaW - 9))}` : ""}`;
       // The selected track: its name inverted and a ◀, readable on dark and light themes alike (rec 3).
@@ -162,6 +177,37 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     });
     while (lines.length < rows - 1) lines.push("");
     lines.push(dim(` ? help  q quit  ↑↓ tracks  -/+ fader  [ ] pan  m mute  b bounce  tab views`));
+    return lines;
+  }
+
+  /** The bars of the notes view that fit the window: a label, then 17 columns a bar. */
+  const rollBars = (cols: number) => Math.max(1, Math.floor((cols - 14) / 17));
+  /** Asks `togeda grid` for the notes view's bars when they changed, then redraws. */
+  const fetchRoll = async () => {
+    const t = tracks()[sel], cols = process.stdout.columns || 100;
+    if (!t?.midi) return;
+    const a = rollBar + 1, b = Math.min(songBars(), rollBar + rollBars(cols));
+    const key = `${t.id}|${a}-${b}|${stamp}`;
+    if (roll.key === key) return;
+    try { roll = { key, text: await host.run(["grid", o.dir, `${a}-${b}`, "--tracks", t.name]) }; } catch (e) { roll = { key, text: `! ${(e as Error).message}` }; }
+    draw();
+  };
+  function notes(cols: number, rows: number): string[] {
+    const t = tracks()[sel];
+    const lines: string[] = [];
+    if (!t?.midi) lines.push(dim(" Pick a MIDI track (↑↓): this view shows its notes."));
+    else {
+      const col = PALETTE[(t.color ?? sel) % PALETTE.length];
+      void fetchRoll();
+      // grid's text, coloured: X loud, x medium, o soft in the track's colour, holds and rests dim.
+      for (const l of roll.text.split("\n").slice(1)) {
+        const m = /^(.*?\|)(.*)$/.exec(l);
+        if (!m || !/[Xxo.\-]/.test(m[2])) { lines.push(` ${bold(l)}`); continue; }
+        lines.push(` ${m[1]}${m[2].replace(/[Xxo.\-|]/g, (c) => (c === "X" ? `${rgb(col)}█${reset}` : c === "x" ? `${rgb(col)}▓${reset}` : c === "o" ? `${rgb(col)}▒${reset}` : c === "-" ? dim(`${rgb(col)}─${reset}`) : c === "|" ? dim("│") : dim("·")))}`);
+      }
+    }
+    while (lines.length < rows - 1) lines.push("");
+    lines.push(dim(` ? help  q quit  ←→ bars  ↑↓ track  1 arrangement  tab views   █ loud  ▓ medium  ▒ soft  ─ held`));
     return lines;
   }
 
@@ -199,6 +245,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     `               c    comment on the selected track's bars in view`, "",
     ` ${bold("Mix")}           ↑ ↓  tracks           - +  fader         [ ]  pan`,
     `               m    mute             b    bounce: LUFS and peak per track`, "",
+    ` ${bold("Notes")}         ← →  a bar            ↑ ↓  MIDI track    enter on a MIDI track in Arrangement opens it`,
     ` ${bold("Comments")}      ← →  comment          enter  reply       1-6  pick the agent's choice`,
     `               c    comment          a    ask Claude    k / r  keep / revert its last edit`, "",
     dim(" Edits made here are saved at once and are yours (\"you\"). Esc closes this."),
@@ -210,7 +257,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     if (cols < 70 || rows < 12) lines = ["", ` togeda tui needs at least 70 × 12 (this is ${cols} × ${rows}).`, " Make the window larger, or q to quit."];
     else if (help) lines = [header(cols), dim("─".repeat(cols)), ...HELP];
     else {
-      const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : talk(cols, rows - 5);
+      const body = view === "arr" ? arrangement(cols, rows - 5) : view === "mix" ? mix(cols, rows - 5) : view === "notes" ? notes(cols, rows - 5) : talk(cols, rows - 5);
       lines = [header(cols), tabs(), dim("─".repeat(cols)), ...body, input ? `${bold(input.label)} ${input.text}▏` : msg ? ` ${cut(msg, cols - 2)}` : ""];
     }
     // Synchronized output (rec 6): the terminal shows the whole frame at once, so fast edits never tear.
@@ -291,10 +338,11 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     const open = host.comments(o).filter((x) => !x.resolved), th = open[Math.max(0, Math.min(pick, open.length - 1))];
     switch (key) {
       case "q": case "\x03": return quit();
-      case "\t": view = view === "arr" ? "mix" : view === "mix" ? "talk" : "arr"; return draw();
+      case "\t": view = view === "arr" ? "mix" : view === "mix" ? "talk" : view === "talk" ? "notes" : "arr"; return draw();
       case "1": if (view !== "talk") { view = "arr"; return draw(); } break;
       case "2": if (view !== "talk") { view = "mix"; return draw(); } break;
       case "3": if (view !== "talk") { view = "talk"; return draw(); } break;
+      case "4": if (view !== "talk") { view = "notes"; rollBar = bar0; return draw(); } break;
     }
     if (view === "talk" && /^[1-6]$/.test(key) && th) {
       const last = th.replies[th.replies.length - 1], c = last?.choices?.[Number(key) - 1];
@@ -306,8 +354,8 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     switch (key) {
       case "\x1b[A": sel = Math.max(0, sel - 1); return draw();
       case "\x1b[B": sel = Math.min(tracks().length - 1, sel + 1); return draw();
-      case "\x1b[C": if (view === "talk") pick++; else bar0 += 4; return draw();
-      case "\x1b[D": if (view === "talk") pick = Math.max(0, pick - 1); else bar0 = Math.max(0, bar0 - 4); return draw();
+      case "\x1b[C": if (view === "talk") pick++; else if (view === "notes") rollBar = Math.min(Math.max(0, songBars() - 1), rollBar + 1); else bar0 += 4; return draw();
+      case "\x1b[D": if (view === "talk") pick = Math.max(0, pick - 1); else if (view === "notes") rollBar = Math.max(0, rollBar - 1); else bar0 = Math.max(0, bar0 - 4); return draw();
       case "m": if (t) return act(["mix", t.name, "--mute", t.mute ? "off" : "on"]); return;
       case "-": if (t) return act(["mix", t.name, "--volume", String(Math.round((t.volumeDb - 1) * 10) / 10)]); return;
       case "+": case "=": if (t) return act(["mix", t.name, "--volume", String(Math.min(6, Math.round((t.volumeDb + 1) * 10) / 10))]); return;
@@ -320,7 +368,8 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
         o = await host.open(path); view = "talk"; pick = host.comments(o).filter((x) => !x.resolved).findIndex((x) => x.id === id); msg = "commented: a asks Claude"; draw();
       });
       // A reply in a thread with the agent goes to it too, as in the app (it answered there).
-      case "\r": if (view === "talk" && th) return prompt("reply:", async (text) => {
+      case "\r": if (view === "arr" && t?.midi) { view = "notes"; rollBar = bar0; return draw(); }
+        if (view === "talk" && th) return prompt("reply:", async (text) => {
         if (!text) return draw();
         await act(["reply", th.id, text, "--by", "you"]);
         if (th.replies.some((r) => r.author.startsWith("agent:") && r.author !== "agent:you")) await ask(th.id, text);
