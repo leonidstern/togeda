@@ -1028,6 +1028,121 @@ std::string musicOf(const Decoded& d) {
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "]}";
 }
 
+std::string featuresOf(const Decoded& d) {
+    const long long all = d.frames, len = std::min<long long>(all, 120LL * kRate), from = all > len ? std::min<long long>(all - len, (long long)(all * 0.15)) : 0;
+    std::vector<float> mono(static_cast<size_t>(len)), inter(static_cast<size_t>(len) * 2);
+    for (long long i = 0; i < len; ++i) {
+        const float a = d.planar[size_t(from + i)], b = d.channels > 1 ? d.planar[size_t(all + from + i)] : a;
+        mono[size_t(i)] = 0.5f * (a + b), inter[size_t(i) * 2] = a, inter[size_t(i) * 2 + 1] = b;
+    }
+    constexpr size_t N = 2048, H = 1024, MEL = 40, NC = 13;
+    std::vector<double> w(N), re(N), im(N), mag(N / 2);
+    for (size_t i = 0; i < N; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
+    // Mel filters, 40 Hz to 16 kHz.
+    const auto hz2mel = [](double f) { return 2595 * std::log10(1 + f / 700); };
+    const auto mel2hz = [](double m) { return 700 * (std::pow(10, m / 2595) - 1); };
+    std::vector<double> edges(MEL + 2);
+    for (size_t i = 0; i < MEL + 2; ++i) edges[i] = mel2hz(hz2mel(40) + (hz2mel(16000) - hz2mel(40)) * double(i) / double(MEL + 1));
+    std::array<double, NC> mSum{}, mSq{};
+    std::array<double, 12> chroma{};
+    std::array<double, 10> bands{};
+    std::array<double, 3> onsetBand{};
+    std::vector<double> prev(N / 2, 0.0), flux;
+    size_t frames = 0;
+    // Spectral flatness 100 Hz-5 kHz (0 a pure tone, 1 noise): how much the file has notes, not hits and hiss.
+    double flatLog = 0, flatLin = 0, flatness = 0;
+    int flatN = 0, flatFrames = 0;
+    for (long long at = 0; at + (long long)N <= len; at += H) {
+        for (size_t i = 0; i < N; ++i) re[i] = mono[size_t(at) + i] * w[i], im[i] = 0;
+        fft(re, im);
+        double fl = 0;
+        for (size_t k = 1; k < N / 2; ++k) {
+            mag[k] = std::sqrt(re[k] * re[k] + im[k] * im[k]);
+            const double f = double(k) * kRate / double(N), p2 = mag[k] * mag[k];
+            if (f >= 31 && f < 22000) bands[size_t(std::min(9.0, std::floor(std::log2(f / 31.25))))] += p2;
+            if (f >= 55 && f < 4000) chroma[size_t(((int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12) + 12) % 12)] += mag[k];
+            const double lg = std::log10(p2 + 1e-9), dd = lg - prev[k];
+            // Each band's rises per bin, so the many high bins don't outweigh the few low ones.
+            if (dd > 0) { fl += dd; onsetBand[f < 200 ? 0 : f < 4000 ? 1 : 2] += dd / (f < 200 ? 8.0 : f < 4000 ? 162.0 : 853.0); }
+            prev[k] = lg;
+            if (f >= 100 && f < 5000) { flatLog += std::log(mag[k] + 1e-9); flatLin += mag[k]; ++flatN; }
+        }
+        flux.push_back(fl);
+        // Silent frames say nothing about it.
+        if (flatN && flatLin / flatN > 1e-4) { flatness += std::min(1.0, std::exp(flatLog / flatN) / (flatLin / flatN)); ++flatFrames; }
+        flatLog = flatLin = 0, flatN = 0;
+        std::array<double, MEL> melE{};
+        for (size_t m = 0; m < MEL; ++m)
+            for (size_t k = size_t(edges[m] * N / kRate); k <= size_t(edges[m + 2] * N / kRate) && k < N / 2; ++k) {
+                const double f = double(k) * kRate / double(N);
+                const double wgt = f < edges[m + 1] ? (f - edges[m]) / (edges[m + 1] - edges[m]) : (edges[m + 2] - f) / (edges[m + 2] - edges[m + 1]);
+                if (wgt > 0) melE[m] += wgt * mag[k] * mag[k];
+            }
+        for (size_t c = 0; c < NC; ++c) {
+            double v = 0;
+            for (size_t m = 0; m < MEL; ++m) v += std::log(melE[m] + 1e-10) * std::cos(M_PI * double(c) * (double(m) + 0.5) / double(MEL));
+            mSum[c] += v, mSq[c] += v * v;
+        }
+        ++frames;
+    }
+    if (!frames) return "{\"error\":\"too short\"}";
+    // The key (Krumhansl-Kessler profiles): its tonic first, so a song and its transposition read the same.
+    const double maj[12] = {6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88}, mnr[12] = {6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17};
+    double cs = 0;
+    for (double v : chroma) cs += v;
+    int tonic = 0; bool minor = false; double best = -1e9;
+    for (int r = 0; r < 12; ++r)
+        for (int mode = 0; mode < 2; ++mode) {
+            double c = 0;
+            for (int i = 0; i < 12; ++i) c += chroma[size_t((i + r) % 12)] / std::max(1e-9, cs) * (mode ? mnr[i] : maj[i]);
+            if (c > best) best = c, tonic = r, minor = mode == 1;
+        }
+    const auto grid = daw::media::findBeats(inter.data(), size_t(len), 2, kRate, 4);
+    // Low end (Leo 2026-11-28, compare recs 4): how much of what's under 120 Hz is side (not mono), and how
+    // far the mids (200 Hz-2 kHz) duck just after each beat against just before the next (sidechain room).
+    double lowMid = 0, lowSide = 0, duckDb = 0;
+    {
+        Biquad ll = rbj(false, 120, kRate), lr = rbj(false, 120, kRate), h1 = rbj(true, 200, kRate), l1 = rbj(false, 2000, kRate);
+        std::vector<float> mids(static_cast<size_t>(len));
+        for (long long i = 0; i < len; ++i) {
+            const double a = ll.run(inter[size_t(i) * 2]), b = lr.run(inter[size_t(i) * 2 + 1]);
+            lowMid += (a + b) * (a + b) / 4, lowSide += (a - b) * (a - b) / 4;
+            mids[size_t(i)] = float(l1.run(h1.run(mono[size_t(i)])));
+        }
+        const auto rms = [&](long long a, long long b) { double e = 0; long long n = 0; for (long long i = std::max(0LL, a); i < std::min(len, b); ++i) e += double(mids[size_t(i)]) * mids[size_t(i)], ++n; return n ? 10 * std::log10(e / double(n) + 1e-12) : -120.0; };
+        double sum = 0; int n = 0;
+        const long long ms1 = kRate / 1000;
+        for (size_t q = 0; q + 1 < grid.beats.size(); ++q) {
+            const long long b0 = grid.beats[q], b1 = grid.beats[q + 1];
+            if (b1 - b0 < 150 * ms1) continue;
+            sum += rms(b0 + 20 * ms1, b0 + 80 * ms1) - rms(b1 - 80 * ms1, b1 - 20 * ms1), ++n;
+        }
+        duckDb = n ? sum / n : 0;
+    }
+    double tot = 0;
+    for (double b : bands) tot += b;
+    double peak = 0, ms = 0;
+    for (float x : mono) peak = std::max(peak, double(std::fabs(x))), ms += double(x) * x;
+    ms /= double(std::max<long long>(1, len));
+    // Onsets a second: flux peaks over a running threshold.
+    double fm = 0;
+    for (double v : flux) fm += v / double(flux.size());
+    int onsets = 0;
+    for (size_t i = 1; i + 1 < flux.size(); ++i) if (flux[i] > 1.5 * fm && flux[i] >= flux[i - 1] && flux[i] > flux[i + 1]) ++onsets;
+    const double ob = onsetBand[0] + onsetBand[1] + onsetBand[2] + 1e-9;
+    std::string o = "{";
+    const auto arr = [&](const char* name, auto&& vals, int n, auto&& f) { o += std::string("\"") + name + "\":["; for (int i = 0; i < n; ++i) { char b[32]; std::snprintf(b, sizeof b, "%s%.4f", i ? "," : "", double(f(vals, i))); o += b; } o += "],"; };
+    arr("mfccMean", mSum, int(NC), [&](auto& v, int i) { return v[size_t(i)] / double(frames); });
+    arr("mfccStd", mSq, int(NC), [&](auto& v, int i) { const double mu = mSum[size_t(i)] / double(frames); return std::sqrt(std::max(0.0, v[size_t(i)] / double(frames) - mu * mu)); });
+    arr("chroma", chroma, 12, [&](auto& v, int i) { return v[size_t((i + tonic) % 12)] / std::max(1e-9, cs); });
+    arr("bands", bands, 10, [&](auto& v, int i) { return 10 * std::log10(v[size_t(i)] / std::max(1e-12, tot) + 1e-9); });
+    char tail[480];
+    std::snprintf(tail, sizeof tail, "\"tonic\":%d,\"minor\":%s,\"bpm\":%.2f,\"beatStrength\":%.2f,\"onsetsPerSecond\":%.3f,\"onsetLow\":%.3f,\"onsetMid\":%.3f,\"onsetHigh\":%.3f,\"rmsDb\":%.2f,\"crestDb\":%.2f,\"flatness\":%.4f,\"lowSidePercent\":%.2f,\"duckDb\":%.2f,\"seconds\":%.2f}",
+                  tonic, minor ? "true" : "false", grid.bpm, grid.confidence, double(onsets) / (double(len) / kRate), onsetBand[0] / ob, onsetBand[1] / ob, onsetBand[2] / ob,
+                  10 * std::log10(ms + 1e-12), 20 * std::log10((peak + 1e-9) / std::sqrt(ms + 1e-12)), flatFrames ? flatness / flatFrames : 1.0, 100 * lowSide / std::max(1e-12, lowMid + lowSide), duckDb, double(all) / kRate);
+    return o + tail;
+}
+
 template <class S>
 std::string analyzeBuffers(const std::vector<float>& l, const std::vector<float>& r, long long from, long long frames, const std::vector<S>& sections,
                            const std::string& miss, const std::string& tracks) {
@@ -1153,6 +1268,16 @@ int main(int argc, char** argv) {
         std::vector<float> l(d.planar.begin(), d.planar.begin() + d.frames), r(d.channels > 1 ? d.planar.begin() + d.frames : d.planar.begin(),
                                                                               d.channels > 1 ? d.planar.begin() + 2 * d.frames : d.planar.begin() + d.frames);
         std::printf("%s\n", analyzeBuffers(l, r, 0, d.frames, secs, "", "").c_str());
+        return 0;
+    }
+    // togeda-render features <file>: a fingerprint for "find similar" (Leo 2026-11-28, "what algos there to find
+    // similar music", "do recs"): timbre (13 MFCCs' mean and spread), harmony (chroma turned so the key's
+    // tonic is first, and major or minor), rhythm (tempo, beat strength, onsets a second and where in the
+    // spectrum they are), 10 octave bands and dynamics, over up to 2 minutes from its 15% mark.
+    if (argc >= 3 && std::string(argv[1]) == "features") {
+        Decoded d;
+        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        std::printf("%s\n", featuresOf(d).c_str());
         return 0;
     }
     // togeda-render decode <file> <out.f32>: the file at 48 kHz as planar float32 (for DAWproject export).
