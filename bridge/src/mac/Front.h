@@ -59,6 +59,14 @@ inline void closePluginWindowsOnCmdW() {
                                                                               (NSEventModifierFlagCommand | NSEventModifierFlagOption |
                                                                                NSEventModifierFlagControl | NSEventModifierFlagShift);
                                             NSWindow* w = e.window ?: NSApp.keyWindow;
+                                            // The helper is in front with no window holding the keyboard
+                                            // (just shown again): the front plug-in window.
+                                            if (!w)
+                                                for (NSWindow* o in NSApp.orderedWindows)
+                                                    if (o.visible && [o.identifier isEqualToString:kPluginWindowId]) {
+                                                        w = o;
+                                                        break;
+                                                    }
                                             if (mods == NSEventModifierFlagCommand && [e.charactersIgnoringModifiers isEqualToString:@"w"] &&
                                                 [w.identifier isEqualToString:kPluginWindowId]) {
                                                 [w performClose:nil];
