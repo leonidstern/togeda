@@ -61,7 +61,7 @@ for (const [name, need] of [["togeda-render", true], ["daw-bridge-headless", fal
 
 const loro = JSON.parse(readFileSync(join(WEB, "package.json"), "utf8")).dependencies["loro-crdt"];
 writeFileSync(join(out, "package.json"), `${JSON.stringify({
-  name: "togeda", version,
+  name: "@togeda/cli", version,
   description: "Togeda's headless command line: make, edit, mix and bounce Togeda projects from a terminal or an AI agent, no app or window",
   type: "module", bin: { togeda: "togeda.mjs" },
   files: ["togeda.mjs", "togeda-main.mjs", "bin/", "SKILL.md", "README.md", "LICENSE"],

@@ -834,7 +834,7 @@ playback.
 
 **On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
 and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
-package `togeda` (the bundle built with `TOGEDA_PACKAGED=1`, so its paths
+package `@togeda/cli`, command `togeda` (pick 1b; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
 are the package's: bin/ for togeda-render, the plug-in host and
 togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
 loro-crdt as its one dependency, PolyForm Small Business 1.0.0 (as labit),

@@ -1,9 +1,9 @@
-# The npm package `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks 2a, 4a, 5a and
+# The npm package `@togeda/cli`, command `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks 2a, 4a, 5a and
 # labit's licence): a tag cli-vX.Y.Z builds it here, hands the built package to the public repo
 # leonidstern/togeda-cli (with a GitHub release vX.Y.Z) and publishes it to npm with NPM_TOKEN. This repo stays
 # private: the public one gets only the built package (web/scripts/headless/pack.mjs).
 #
-# One-time setup (Leo), as this repo's Actions secrets: NPM_TOKEN (an npm automation token) and
+# One-time setup (Leo), as this repo's Actions secrets: NPM_TOKEN (an npm automation token that can publish in the @togeda org) and
 # CLI_REPO_TOKEN (a fine-grained GitHub token with Contents: write on leonidstern/togeda-cli).
 name: CLI package
 
@@ -66,8 +66,8 @@ jobs:
       - name: Try it as installed, outside the repo
         run: |
           (cd "$RUNNER_TEMP/togeda-cli" && npm pack --silent)
-          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/togeda-cli/togeda-$VERSION.tgz"
-          rm "$RUNNER_TEMP/togeda-cli/togeda-$VERSION.tgz"
+          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/togeda-cli/togeda-cli-$VERSION.tgz"
+          rm "$RUNNER_TEMP/togeda-cli/togeda-cli-$VERSION.tgz"
           cd "$RUNNER_TEMP" && T="$RUNNER_TEMP/try/bin/togeda"
           "$T" new "$RUNNER_TEMP/P" && "$T" pattern "$RUNNER_TEMP/P" techno --bars 4 && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
       - name: Hand it to leonidstern/togeda-cli (its publish.yml puts it on npm)
@@ -84,7 +84,7 @@ jobs:
           git add -A
           git commit -m "togeda $V"
           git push origin HEAD:main
-          gh release create "v$V" --repo leonidstern/togeda-cli --title "togeda $V" --notes "npm i -g togeda@$V"
+          gh release create "v$V" --repo leonidstern/togeda-cli --title "togeda $V" --notes "npm i -g @togeda/cli@$V"
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

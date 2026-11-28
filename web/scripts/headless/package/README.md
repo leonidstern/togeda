@@ -1,4 +1,4 @@
-# togeda
+# togeda (@togeda/cli)
 
 **Make music from a terminal. Or let your agent do it.** `togeda` is the
 command line of [Togeda](https://togeda.app), the DAW for working together.
@@ -7,7 +7,7 @@ mixes, bounces and listens, with no app or window. Your open Togeda window
 brings the edits in by itself within about a second.
 
 ```sh
-npm i -g togeda
+npm i -g @togeda/cli
 togeda new ~/Music/Togeda/Night\ Drive
 togeda arrange ~/Music/Togeda/Night\ Drive techno --key Am --bars 64
 togeda bounce ~/Music/Togeda/Night\ Drive
