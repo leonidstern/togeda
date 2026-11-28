@@ -272,8 +272,6 @@ export function homeUrl(): string {
   return `/${dev ? `?dev_user=${encodeURIComponent(dev)}` : ""}`;
 }
 
-export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
 export function ago(ms: number): string {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return "just now";

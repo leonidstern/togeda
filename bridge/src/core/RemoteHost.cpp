@@ -837,16 +837,6 @@ void setPluginHelperSetting(const std::string& name, bool on) {
     }
     for (const auto& h : live) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
 }
-const char* pluginProcessName(PluginProcess p) {
-    switch (p) {
-        case PluginProcess::Off: return "off";
-        case PluginProcess::PerInstance: return "instance";
-        case PluginProcess::PerPlugin: return "plugin";
-        case PluginProcess::Together: return "together";
-    }
-    return "plugin";
-}
-
 bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHooks& hooks) {
     if (argc < 4 || std::strcmp(argv[1], "--plugins") != 0) return false;
     const std::string format = argv[2];

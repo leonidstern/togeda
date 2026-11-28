@@ -860,11 +860,6 @@ int NativeEngine::dropouts() const {
     for (int k = 0; k < daw::kBridgeLinks; ++k) n += links_[k].dropouts.load(std::memory_order_relaxed);
     return n;
 }
-int NativeEngine::warmups() const {
-    int n = 0;
-    for (int k = 0; k < daw::kBridgeLinks; ++k) n += links_[k].warmup.load(std::memory_order_relaxed);
-    return n;
-}
 
 NativeEngine::State NativeEngine::take() {
     freeRetired();

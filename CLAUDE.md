@@ -111,9 +111,11 @@ follow, add one line here in the same PR.
   only. Phones stay emulated.
 - During scheduled or overnight runs never ask or wait for Leo: pick the
   documented defaults, note each call, and leave a morning summary.
-- PR optimize check (Leo 2026-11-28, "do recs" 1, 2, 3, 4, 6, 7, 10, 15):
-  every PR gets one comment, edited per push, with size, instruction-count
-  and unused-code changes against main (`.github/optimize/`, docs/dev/setup.md).
+- PR optimize check (Leo 2026-11-28, "do recs" 1, 2, 3, 4, 6, 7, 10, 15, then
+  "do 8 and 9 too"): every PR gets one comment, edited per push, with size,
+  instruction-count and unused-code changes (TypeScript, Rust crates, C++
+  functions) against main (`.github/optimize/`, docs/dev/setup.md); the
+  unused code found on 2026-11-28 was removed, so each list starts at zero.
   Advice only, never a failing check; it rides in the existing Linux jobs
   (optimize.yml only for engine/, bridge/, headless changes). Timings are
   instruction counts, not wall time. `/review` adds a Claude optimize read.

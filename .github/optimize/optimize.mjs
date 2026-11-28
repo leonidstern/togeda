@@ -9,6 +9,7 @@
 //   node .github/optimize/optimize.mjs rust <out.json>      unused Rust crates (cargo machete, in services/)
 //   node .github/optimize/optimize.mjs native <out.json> <togeda-render>
 //                                                           togeda-render's size and the headless togeda's instruction counts (valgrind)
+//   node .github/optimize/optimize.mjs cpp <out.json>      C++ functions in engine/ and bridge/ that no Linux build links (Linux only)
 //   node .github/optimize/optimize.mjs baseline <part> <out.json>   main's last <part>.json (artifact optimize-<part>), if any
 //   node .github/optimize/optimize.mjs report <part> <pr.json> [<main.json>]
 //                                                           the part's section: the run's summary, and the PR comment on a pull request
@@ -24,7 +25,7 @@ import { gzipSync } from "node:zlib";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const MARK = "<!-- togeda-optimize -->";
 // Sections in the comment, in this order.
-const PARTS = { web: "Web app size", native: "togeda-render and headless speed", unused: "Unused TypeScript", rust: "Unused Rust crates" };
+const PARTS = { web: "Web app size", native: "togeda-render and headless speed", unused: "Unused TypeScript", rust: "Unused Rust crates", cpp: "Unused C++" };
 // What counts as worth a line: sizes from 1 KB (and 0.5%), instruction counts from 1%; over 2% is flagged.
 const MIN_BYTES = 1024;
 const MIN_SHARE = 0.005;
@@ -217,6 +218,89 @@ function native(out, renderBin) {
   write(out, { part: "native", sha, rows, symbols });
 }
 
+// ---------- cpp: functions in engine/ and bridge/ nothing links ----------
+
+// Every function in its own section (-ffunction-sections, -O0 so nothing is inlined away), each link
+// drops the sections nothing reaches (--gc-sections) and prints its map (-M): a function of ours that
+// no executable of the engine's or the app's Linux build keeps is unused. Tests count as users. Code
+// that only the Wasm, Mac or Windows builds call isn't built here, so a function whose name is
+// written more than twice in engine/ or bridge/ is left out (it may be called from there).
+function cpp(out) {
+  const work = join(ROOT, "build-unused");
+  const flags = "-O0 -ffunction-sections -fdata-sections";
+  const builds = [["engine", join(work, "engine")], ["bridge", join(work, "bridge")]];
+  const used = new Set();
+  const objects = new Map(); // object path → { source, dir }
+  for (const [part, dir] of builds) {
+    execFileSync("cmake", ["-S", join(ROOT, part), "-B", dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=", `-DCMAKE_CXX_FLAGS=${flags}`, `-DCMAKE_C_FLAGS=${flags}`, "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--gc-sections -Wl,-M"], { stdio: "ignore" });
+    // Each link prints its map; read the kept input sections out of the build's output.
+    const log = join(work, `${part}.log`);
+    spawnSync("sh", ["-c", `cmake --build "${dir}" > "${log}" 2>&1`]);
+    const text = readFileSync(log, "utf8");
+    let inMap = false, pending = null;
+    for (const line of text.split("\n")) {
+      if (line.startsWith("Discarded input sections")) { inMap = false; continue; }
+      if (line.startsWith("Linker script and memory map")) { inMap = true; continue; }
+      if (!inMap) continue;
+      const one = line.match(/^ (\.text\.\S+)\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+(\S.*)$/);
+      if (one) { used.add(`${one[2]}|${one[1]}`); pending = null; continue; }
+      const head = line.match(/^ (\.text\.\S+)$/);
+      if (head) { pending = head[1]; continue; }
+      const tail = pending && line.match(/^\s+0x[0-9a-f]+\s+0x[0-9a-f]+\s+(\S.*)$/);
+      if (tail) used.add(`${tail[1]}|${pending}`);
+      pending = null;
+    }
+    // Our own objects (not fetched libraries, not tests): engine/src, bridge/src and tools.
+    for (const o of walk(dir).filter((f) => f.endsWith(".o") && f.includes("/CMakeFiles/") && !f.includes("/_deps/"))) {
+      const rel = relative(dir, o);
+      const m = rel.match(/^(?:(engine)\/)?CMakeFiles\/([^/]+)\.dir\/(.+)\.o$/);
+      if (!m) continue;
+      const source = `${m[1] ? "engine" : part}/${m[3]}`;
+      if (!/\/(src|tools)\//.test(source) || /\/tests?\//.test(source)) continue;
+      objects.set(o, { source, rel, lib: m[2], base: basename(rel) });
+    }
+  }
+  // A map names an archive's member as lib<target>.a(<file>.o), and an executable's own object by path.
+  const keyOf = (o) => [`${o.rel}`, `lib${o.lib}.a(${o.base})`, `engine/lib${o.lib}.a(${o.base})`];
+  const usedBy = (o, section) => keyOf(o).some((k) => used.has(`${k}|${section}`)) || [...used].some((u) => u.endsWith(`|${section}`) && u.includes(o.base));
+  const byName = new Map();
+  for (const [file, o] of objects) {
+    const r = spawnSync("readelf", ["-SW", file], { encoding: "utf8", maxBuffer: 64 << 20 });
+    // Only functions of our own: templates and inline functions sit in COMDAT groups (flag G), one copy
+    // kept for the whole link from whichever object came first, so their other copies aren't "unused".
+    for (const m of (r.stdout ?? "").matchAll(/\] (\.text\.\S+)\s+PROGBITS\s+\S+\s+\S+\s+\S+\s+\S+\s+([A-Z]*)\s/g)) {
+      const section = m[1];
+      if (m[2].includes("G")) continue;
+      if (/^\.text\.(unlikely|startup|hot|exit)\b/.test(section) || usedBy(o, section)) continue;
+      byName.set(section.slice(6), o.source);
+    }
+  }
+  const mangled = [...byName.keys()];
+  const names = mangled.length ? execFileSync("c++filt", { input: mangled.join("\n"), encoding: "utf8", maxBuffer: 64 << 20 }).trim().split("\n") : [];
+  // Every text file of engine/ and bridge/ but fetched code, once, for the name check.
+  const texts = ["engine", "bridge"].flatMap((d) => walk(join(ROOT, d)).filter((f) => /\.(c|cc|cpp|h|hpp|mm|m|js|mjs|ts)$/.test(f))).map((f) => [relative(ROOT, f), readFileSync(f, "utf8")]);
+  const items = [];
+  mangled.forEach((sym, i) => {
+    const full = names[i].replace(/\(anonymous namespace\)/g, "{anon}");
+    const short = full.replace(/\(.*$/, "").split("::").pop().replace(/[<\[].*$/, "");
+    const source = byName.get(sym);
+    if (/\b(std|__gnu_cxx|nlohmann)::/.test(full)) return; // library templates made for our types
+    if (!short || /^(operator|~|_)/.test(short) || /\[(clone|abi)/.test(full) || /^(typeinfo|vtable|non-virtual thunk|guard variable)/.test(full)) return;
+    // Its name written more than twice (its definition and one declaration) anywhere in engine/ or
+    // bridge/ means something may call it: a build this one doesn't make, or another overload.
+    const word = new RegExp(`\\b${short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
+    let seen = 0;
+    for (const [f, t] of texts) {
+      const n = (t.match(word) ?? []).length;
+      if (n && f.includes("/third_party/")) return; // a vendored library's (dr_libs in decode.cpp): not ours to trim
+      if ((seen += n) > 2) return;
+    }
+    items.push({ key: `${source}:${full.replace(/\(.*$/, "")}`, where: `${source} · ${full.replace(/\(.*$/, "")}`, what: "function nothing calls" });
+  });
+  const seen = new Set();
+  write(out, { part: "cpp", sha, items: items.filter((i) => !seen.has(i.key) && seen.add(i.key)).sort((a, b) => a.key.localeCompare(b.key)) });
+}
+
 // ---------- baseline: main's last run of a part ----------
 
 // The newest successful run on main that kept optimize-<part> (artifacts stay 90 days). A job runs on
@@ -357,13 +441,13 @@ async function upsert(number, part, body, mainSha) {
 
 // ---------- main ----------
 
-const PART_CMDS = { web, unused, rust, native };
+const PART_CMDS = { web, unused, rust, native, cpp };
 try {
   if (PART_CMDS[cmd]) {
     try { PART_CMDS[cmd](...args); } catch (e) { write(args[0], { part: cmd, sha, error: String(e?.message ?? e) }); throw e; }
   } else if (cmd === "baseline") baseline(...args);
   else if (cmd === "report") await report(...args);
-  else { console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 16).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(cmd ? 1 : 0); }
+  else { console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 17).map((l) => l.replace(/^\/\/ ?/, "")).join("\n")); process.exit(cmd ? 1 : 0); }
 } catch (e) {
   // Advice only: say what went wrong, never fail the job.
   console.log(`optimize ${cmd}: ${e?.message ?? e}`);

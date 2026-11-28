@@ -45,7 +45,6 @@ std::unique_ptr<Host> makeRemoteHost(std::unique_ptr<Host> inner, std::string he
 // start value; "plugin" when unset.
 void setPluginProcess(PluginProcess p);
 PluginProcess pluginProcess();
-const char* pluginProcessName(PluginProcess p);
 
 // A setting every helper follows, now and when it starts ("front": keep
 // plug-in windows in front, Front.h). Any thread.

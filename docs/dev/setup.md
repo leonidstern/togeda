@@ -239,9 +239,13 @@ Every pull request gets one comment, edited on each push, that compares it
 with main's last build of each part: the web app's size (gzip, by kind and by
 built file, and the source files that grew), the togeda CLI's bundle and
 Loro, togeda-render's size and the functions that grew, the headless
-`togeda`'s instruction counts (valgrind: the same on every run within about
-0.1%, so a 2% change is real), and unused TypeScript (knip, `knip.json`) and
-Rust crates (cargo machete) that the PR adds. It only advises: CI never fails
+`togeda`'s instruction counts (valgrind, Node in V8's predictable mode: the
+same on every run within about 0.01%, so a 2% change is real), and unused
+TypeScript (knip, `knip.json`), Rust crates (cargo machete) and C++ functions
+that the PR adds. The C++ list comes from an -O0 Linux build of engine/ and
+bridge/ whose links print what they keep; a function whose name is written
+more than twice in engine/ or bridge/ is left out, since a Wasm, Mac or
+Windows build may call it. It only advises: CI never fails
 on it. The web and services jobs in ci.yml write their parts, optimize.yml
 the native one (only when engine/, bridge/ or the headless CLI changed); main
 keeps its numbers 90 days as `optimize-<part>` artifacts. `/review` adds a
@@ -250,6 +254,7 @@ Claude read of those numbers and the diff. Locally:
 ```sh
 pnpm dlx knip@5.88.1                                      # unused TypeScript
 (cd services && cargo machete)                            # unused crates
+node .github/optimize/optimize.mjs cpp /tmp/cpp.json      # unused C++ (Linux: binutils, cmake, ninja)
 node .github/optimize/optimize.mjs web /tmp/web.json      # after pnpm build in web/
 node .github/optimize/optimize.mjs report web /tmp/web.json /tmp/main-web.json
 ```
