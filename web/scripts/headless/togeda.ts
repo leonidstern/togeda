@@ -1936,6 +1936,7 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     return [...hits.slice(0, max).map((e, i) => `${i + 1} ${entryLine(e)}`), `${hits.length} found`].join("\n");
   }
   if (op === "fx-vibes") return fxVibes(words[0] ?? "Omnisphere", a);
+  if (op === "omni-units") return omniUnits(a);
   if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
   throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
@@ -1996,6 +1997,128 @@ async function fxVibes(product: string, a: Args): Promise<string> {
   } finally { rmSync(work, { recursive: true, force: true }); }
   const secs = Math.round((Date.now() - t0) / 1000);
   return `${product} FX to vibes: ${items.length} items × ${sources.length} sources, ${done} measured, ${cached} from before, in ${secs} s (${done ? Math.round((secs / done) * 10) / 10 : 0} s each)`;
+}
+
+// ---------- Omnisphere's FX units by name (Leo 2026-11-28, "1-2") ----------
+// Each unit type's P0-P14 named by what it does, measured: the unit alone on the Master of a dry pluck, each P set to
+// 0.15 and 0.85, the vibe numbers' change read (wet, decay, pre-delay, width, tone, harshness, level, motion).
+// Kept per unit type in ~/.togeda/libraries/omni-units/<type>.json; `fx … omni show` and `omni set` use the names.
+const UNIT_DIR = join(LIB_DIR, "omni-units");
+const KNOB: Record<string, [string, string]> = { wet: ["Mix", "Mix"], decay: ["Decay", "Decay"], predelay: ["Pre-delay", "Pre-delay"], wm: ["Width", "Width"], cen: ["Tone", "Tone"],
+  harsh: ["Drive", "Drive"], level: ["Level", "Level"], motion: ["Rate", "Rate"], grit: ["Grit", "Grit"] };
+const unitNames = (type: string): Record<string, string> => { const f = join(UNIT_DIR, `${type.replace(/[^\w .+-]+/g, "_")}.json`); return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as { names: Record<string, string> }).names : {}; };
+async function omniUnits(a: Args): Promise<string> {
+  const lib = mappedLibrary("Omnisphere");
+  if (!lib) throw new Error("togeda library map Omnisphere first");
+  const all = [...new Set(lib.entries.filter((e) => e.kind === "effect").map((e) => e.folder.split("/")[0]))];
+  const want = typeof a.flags.units === "string" ? a.flags.units.split(",").map((x) => x.trim()) : all;
+  mkdirSync(UNIT_DIR, { recursive: true });
+  const work = mkdtempSync(join(tmpdir(), "togeda-omniunits-")), proj = join(work, "pluck"), t0 = Date.now(), said: string[] = [];
+  const A = ["--agent", "omni-units"];
+  try {
+    await run(["new", proj, "--name", "pluck", ...A]); await run(["tempo", proj, "90", ...A]); await run(["midi-track", proj, "Keys", ...A]);
+    await run(["midi", proj, "Keys", "--at", "1", "--bars", "8", "--notes", JSON.stringify(FX_SOURCES.pluck.notes()), ...A]);
+    await run(["fx", proj, "Keys", "add", "AU:aumu:Ambr:GOSW", ...A]); await run(["fx", proj, "Keys", "patch", "1", FX_SOURCES.pluck.patch, ...A]);
+    await run(["fx", proj, "Keys", "fxrack", "1", "00. Empty Rack", "--to", "part", ...A]);
+    const read = async () => {
+      const out = join(work, "o.wav"), b = JSON.parse(await run(["bounce", proj, out, "--json", ...A])) as { result?: { lufs?: number }; lufs?: number };
+      const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never), e = mu.ear as unknown as { space?: { decay: number[]; predelay: number[] }; texture?: { grit: number } };
+      const v = (x: { v: number } | null) => (x ? x.v : null);
+      return { wet: v(vb.space.wet), decay: e.space && e.space.decay[1] > 0 ? e.space.decay[1] : null, predelay: e.space && e.space.predelay[1] > 0 ? e.space.predelay[1] : null, wm: vb.space.width?.v[1] ?? null,
+        cen: v(vb.character.centroid), harsh: v(vb.character.harsh), level: (b.result?.lufs ?? b.lufs) ?? null, motion: v(vb.motion.moving), grit: e.texture?.grit ?? null } as Record<string, number | null>;
+    };
+    const unitScale: Record<string, number> = { wet: 0.06, decay: 40, predelay: 10, wm: 10, cen: 0.2, harsh: 0.015, level: 1.5, motion: 0.15, grit: 0.05 };
+    for (const type of want) {
+      const f = join(UNIT_DIR, `${type.replace(/[^\w .+-]+/g, "_")}.json`);
+      if (existsSync(f) && !a.flags.refresh) { said.push(`${type}: mapped before`); continue; }
+      await run(["fx", proj, "Keys", "fxrack", "1", "00. Empty Rack", "--to", "master", ...A]);
+      try { await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]); } catch { said.push(`${type}: no preset to load it from`); continue; }
+      const names: Record<string, string> = {}, effects: Record<string, Record<string, number>> = {};
+      const used = new Set<string>();
+      for (let pn = 0; pn <= 14; pn++) {
+        const r: Record<string, number | null>[] = [];
+        for (const v of [0.15, 0.85]) { await run(["fx", proj, "Keys", "effect", "1", "--slot", "1", "--to", "master", "--set", `P${pn}=${v}`, ...A]); r.push(await read()); }
+        const eff: Record<string, number> = {};
+        for (const k of Object.keys(unitScale)) { const x = r[0][k], y = r[1][k]; if (x !== null && y !== null) eff[k] = Math.round(((k === "cen" ? Math.log2(Math.max(1, y) / Math.max(1, x)) : y - x) / unitScale[k]) * 100) / 100; }
+        effects[`P${pn}`] = eff;
+        const [k, e] = Object.entries(eff).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0] ?? ["", 0];
+        let nm = Math.abs(e) >= 1 ? KNOB[k][0] : `P${pn}`;
+        if (used.has(nm)) nm = `${nm} ${pn}`;
+        used.add(nm);
+        names[`P${pn}`] = nm;
+        await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]);  // back to its default
+      }
+      writeFileSync(f, JSON.stringify({ type, names, effects, mappedAt: new Date().toISOString() }));
+      said.push(`${type}: ${Object.entries(names).filter(([p, n]) => n !== p).map(([p, n]) => `${p} ${n}`).join(", ") || "no clear controls"}`);
+    }
+  } finally { rmSync(work, { recursive: true, force: true }); }
+  return [`Omnisphere FX units named by measuring, ${Math.round((Date.now() - t0) / 1000)} s:`, ...said.map((x) => `  ${x}`)].join("\n");
+}
+
+/**
+ * `fx <p> <track> omni <n> show [--part n]` lists the insert's Omnisphere controls by name: layer A's synth (its XML
+ * names: filter cutoff, amp attack…) and every effect unit in the part's layers and rack, the Aux and Master racks,
+ * with its settings named as measured (omni-units) or P-numbers. `omni <n> set "<where> > <unit> > <setting>" <0-1>`
+ * sets one, for example "Master > Super Verb > Mix" 0.3, "Part > Vintage Enhancer > Drive" 0.2 or "Layer A > Filter Cutoff" 0.6.
+ */
+async function omniCmd(o: Open, t: Track, s: FxSlot, args: string[], a: Args): Promise<string> {
+  if (!/omnisphere/i.test(s.name)) throw new Error(`${s.name} isn't Omnisphere`);
+  const [verb, path, value] = args, part = partOf(a);
+  const state = await currentState(o, t, s), xml = spectrasonicsXml(state.data);
+  type Place = { where: string; unit: string; slot: number; to: string };
+  const places: Place[] = [];
+  for (const to of ["part", "layer:a", "layer:b", "layer:c", "layer:d", "aux:1", "aux:2", "aux:3", "aux:4", "master"]) {
+    let r: { a: number; b: number };
+    try { r = omniRack(xml, to, part); } catch { continue; }
+    [...xml.slice(r.a, r.b).matchAll(/<EFFMODULE\b[^>]*Type="([^"]*)"/g)].forEach((m, i) => { if (m[1] !== "No Effect") places.push({ where: to === "part" ? "Part" : to.replace(/^layer:/, "Layer ").replace(/^aux:/, "Aux ").replace("master", "Master").replace(/Layer (\w)/, (_, x) => `Layer ${x.toUpperCase()}`), unit: m[1], slot: i, to }); });
+  }
+  const synth = omniControls(xml, part).filter((c) => c.id.startsWith("layerA."));
+  const values = (pl: Place) => { const r = omniRack(xml, pl.to, part), mod = [...xml.slice(r.a, r.b).matchAll(/<EFFMODULE\b[^>]*>/g)][pl.slot][0]; return Object.fromEntries([...mod.matchAll(/ (P\d+)="([0-9a-f]+)"/g)].map((m) => [m[1], Math.round(omniValue(m[2]) * 1000) / 1000])); };
+  if (!verb || verb === "show") {
+    o.readOnly = true;
+    return [`Omnisphere part ${part} on ${t.name}:`, "  Layer A:", ...synth.map((c) => `    ${c.name.replace(/^layer A /, "").replace(/ \(.*\)$/, "")}  ${Math.round((c.get(xml) ?? 0) * 1000) / 1000}`),
+      ...places.map((pl) => { const names = unitNames(pl.unit), vs = values(pl); return `  ${pl.where} > ${pl.unit} (slot ${pl.slot + 1}): ${Object.entries(vs).map(([p, v]) => `${names[p] && names[p] !== p ? `${names[p]} (${p})` : p} ${v}`).join(", ")}${Object.keys(names).length ? "" : "  (not named yet: library omni-units --units \"" + pl.unit + "\")"}`; })].join("\n");
+  }
+  if (verb === "link") {
+    // Host automation for the part's own FX (Leo 2026-11-28: his one knob showed the form, <ML ID="192" Ch="-1"
+    // Kind="16" PID="p0_E1_P13"> = part 1, its rack's unit 1, P13): every unit in the part's rack linked to the free
+    // AU parameters from 192 up (Omnisphere has 512), named settings only when the unit is named (all 15 else), so
+    // Togeda's lanes and knobs show them by name ("Part 1 Super Verb Mix") and automation plays them.
+    const used = new Set([...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"\s+PID="([^"]+)"/g)].map((m) => m[2]));
+    let next = Math.max(191, ...[...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"/g)].map((m) => Number(m[1]))) + 1;
+    const add: string[] = [], said: string[] = [];
+    for (const pl of places.filter((x) => x.to === "part")) {
+      const names = unitNames(pl.unit), ps = Object.keys(names).length ? Object.entries(names).filter(([pp, nm]) => nm !== pp).map(([pp]) => pp) : Array.from({ length: 15 }, (_, i) => `P${i}`);
+      for (const pp of ps) {
+        const pid = `p${part - 1}_E${pl.slot + 1}_${pp}`;
+        if (used.has(pid) || next > 511) continue;
+        add.push(`<ML ID="${next}"  Ch="-1"  Kind="16"  PID="${pid}">\n</ML>\n `);
+        said.push(`Param ${next}: ${pl.unit} ${names[pp] ?? pp}`); next++;
+      }
+    }
+    if (!add.length) return `${t.name}: nothing new to link (the part's rack units are linked already, or it has none)`;
+    editSpectrasonicsState(o, t, s, state, (x) => x.replace("</MIDIlearn2>", `${add.join("")}</MIDIlearn2>`));
+    // The names the plug-in host gives them from now on, into the project too.
+    const fresh = o.model.track(t.id);
+    if (fresh) await learnParams(o, fresh, [s.key]).catch(() => 0);
+    return [`${t.name}: ${add.length} Omnisphere FX settings linked to host automation (lanes and knobs):`, ...said.map((x) => `  ${x}`)].join("\n");
+  }
+  if (verb !== "set" || !path || value === undefined) throw new Error('omni <n> show | link | set "<where> > <unit> > <setting>" <0-1>');
+  const v = Math.max(0, Math.min(1, num(value, "value")));
+  const bits = path.split(">").map((x) => x.trim().toLowerCase());
+  if (bits.length === 2 && /^layer a$/.test(bits[0])) {
+    const c = synth.find((x) => x.name.toLowerCase().includes(bits[1]));
+    if (!c) throw new Error(`no layer A control "${bits[1]}" (${synth.map((x) => x.name.replace(/^layer A /, "")).join(", ")})`);
+    editSpectrasonicsState(o, t, s, state, (x) => c.set(x, v));
+    return `${t.name}: Layer A ${c.name.replace(/^layer A /, "")} → ${v}`;
+  }
+  if (bits.length !== 3) throw new Error('omni set "<where> > <unit> > <setting>", e.g. "Master > Super Verb > Mix"');
+  const pl = places.find((x) => x.where.toLowerCase() === bits[0] && x.unit.toLowerCase() === bits[1]);
+  if (!pl) throw new Error(`no ${bits[1]} on ${bits[0]} (${places.map((x) => `${x.where} > ${x.unit}`).join(", ") || "no units"})`);
+  const names = unitNames(pl.unit), pn = /^p\d+$/.test(bits[2]) ? bits[2].toUpperCase() : Object.entries(names).find(([, n]) => n.toLowerCase() === bits[2])?.[0];
+  if (!pn) throw new Error(`${pl.unit} has no setting "${bits[2]}"${Object.keys(names).length ? ` (${Object.values(names).join(", ")})` : ` (not named yet: library omni-units --units "${pl.unit}")`}`);
+  await run(["fx", o.dir, t.name, "effect", String(t.fx.indexOf(s) + 1), "--slot", String(pl.slot + 1), "--to", pl.to, "--set", `${pn}=${v}`, "--part", String(part)]).catch((e) => { throw e; });
+  return `${t.name}: ${pl.where} > ${pl.unit} > ${names[pn] ?? pn} (${pn}) → ${v}`;
 }
 
 // ---------- Freesound (Leo 2026-11-28, "use freesound for now") ----------
@@ -2525,7 +2648,8 @@ async function omnisphereFx(o: Open, t: Track, s: FxSlot, action: "fxrack" | "ef
     const r = spectrasonicsFx("Omnisphere", "rack", name);
     if (!r) throw new Error(`no Omnisphere FX rack "${name}" in this Mac's library files`);
     mods = r.modules; said = `rack ${r.name} [${r.folder}]`;
-  } else if (!a.flags.off) {
+  } else if (!a.flags.off && (name || typeof a.flags.set !== "string")) {
+    // (No name with --set: the unit already in the slot keeps its place and only the settings change.)
     if (!name) throw new Error("fx … effect <n> <effect name> [--preset …] (library filters Omnisphere --filter library lists the effects)");
     const r = spectrasonicsFx("Omnisphere", "effect", typeof a.flags.preset === "string" ? a.flags.preset : "Default Preset", name) ?? spectrasonicsFx("Omnisphere", "effect", "", name);
     if (!r) throw new Error(`no Omnisphere effect "${name}" in this Mac's library files`);
@@ -3455,6 +3579,9 @@ export const OPS: Record<string, Op> = {
       } else if (action === "fxrack" || action === "effect") {
         // Omnisphere's own effects (Leo 2026-11-28, "omnisphere fx as well?"): a rack preset, or one unit and its settings.
         return omnisphereFx(o, m.track(t.id) ?? t, s, action, args.slice(1).join(" "), a);
+      } else if (action === "omni") {
+        // Omnisphere's own controls by name (Leo 2026-11-28, "1-2" on its FX control): show, or set one.
+        return omniCmd(o, m.track(t.id) ?? t, s, args.slice(1), a);
       } else if (action === "map" || action === "tweak") {
         // The parameter map (Leo 2026-11-28, "do 2"): what each control does to the sound, measured; tweak uses it.
         return action === "map" ? paramMap(o, m.track(t.id) ?? t, s, a) : tweak(o, m.track(t.id) ?? t, s, a);
