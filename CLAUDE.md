@@ -410,6 +410,9 @@ follow, add one line here in the same PR.
   time's start, else the insert line, else the playhead, as in Live (Leo
   2026-11-03, picks 1 and 2); a playhead moved after the click wins until
   the next click (`playFromCursor`).
+- Comments while playing (Leo 2026-11-28, "ask agent should not replay moment on click, other
+  comments too, only on listen"): opening a comment card while playing scrolls the view only; the
+  playhead moves only when stopped, and only Listen plays a moment.
 - Version History shows name and time only, no per-edit summaries. A version's
   ··· menu has Rename… (an auto version renamed counts as named, so it's kept)
   and Delete Version… for editors; a version a review was sent from can't be
