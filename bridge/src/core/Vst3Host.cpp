@@ -103,6 +103,68 @@ bool readVstPreset(const std::string& file, std::vector<uint8_t>& comp, std::vec
     return !comp.empty();
 }
 
+// Parameter changes for one block, in storage made once: the SDK's ParameterChanges allocates when a queue gets
+// its first point and when a block names more ids than it has queues, and process() must not allocate. Past its
+// room a queue keeps the newest value (a parameter's latest edit is what counts) and a block drops new ids.
+class FixedQueue final : public U::ImplementsNonDestroyable<U::Directly<IParamValueQueue>> {
+public:
+    static constexpr int kPoints = 8;
+    ParamID PLUGIN_API getParameterId() override { return id_; }
+    int32 PLUGIN_API getPointCount() override { return n_; }
+    tresult PLUGIN_API getPoint(int32 index, int32& sampleOffset, ParamValue& value) override {
+        if (index < 0 || index >= n_) return kResultFalse;
+        sampleOffset = offset_[index];
+        value = value_[index];
+        return kResultTrue;
+    }
+    tresult PLUGIN_API addPoint(int32 sampleOffset, ParamValue value, int32& index) override {
+        int32 at = n_;
+        if (n_ == kPoints) at = kPoints - 1;  // full: the newest replaces the last
+        else ++n_;
+        offset_[at] = sampleOffset;
+        value_[at] = value;
+        index = at;
+        return kResultTrue;
+    }
+    void start(ParamID id) {
+        id_ = id;
+        n_ = 0;
+    }
+
+private:
+    ParamID id_ = 0;
+    int32 n_ = 0;
+    int32 offset_[kPoints] = {};
+    ParamValue value_[kPoints] = {};
+};
+
+class FixedChanges final : public U::ImplementsNonDestroyable<U::Directly<IParameterChanges>> {
+public:
+    explicit FixedChanges(int maxIds) : max_(maxIds), queues_(new FixedQueue[std::size_t(maxIds)]) {}
+    int32 PLUGIN_API getParameterCount() override { return used_; }
+    IParamValueQueue* PLUGIN_API getParameterData(int32 index) override {
+        return index >= 0 && index < used_ ? &queues_[index] : nullptr;
+    }
+    IParamValueQueue* PLUGIN_API addParameterData(const ParamID& id, int32& index) override {
+        for (int32 i = 0; i < used_; ++i)
+            if (queues_[i].getParameterId() == id) {
+                index = i;
+                return &queues_[i];
+            }
+        if (used_ >= max_) return nullptr;
+        queues_[used_].start(id);
+        index = used_;
+        return &queues_[used_++];
+    }
+    void clearQueue() { used_ = 0; }
+    int capacity() const { return max_; }
+
+private:
+    int32 max_;
+    int32 used_ = 0;
+    std::unique_ptr<FixedQueue[]> queues_;
+};
+
 class Vst3Plugin;
 
 // What the plug-in calls back into: edits from its own window, and restarts
@@ -278,11 +340,20 @@ public:
         {
             std::unique_lock<std::mutex> lock(pendingMutex_, std::try_to_lock);  // never wait here
             if (lock.owns_lock()) {
-                for (const auto& [id, v] : pending_) {
+                // One point per parameter, its latest value (in storage made at construction). Edits for ids past the
+                // room of one block wait in pending_ for the next; no allocation either way.
+                std::size_t kept = 0;
+                for (std::size_t i = 0; i < pending_.size(); ++i) {
                     int32 index = 0;
-                    if (auto* q = inChanges_.addParameterData(id, index)) q->addPoint(0, v, index);
+                    IParamValueQueue* q = inChanges_.addParameterData(pending_[i].first, index);
+                    if (!q) {
+                        pending_[kept++] = pending_[i];
+                        continue;
+                    }
+                    if (q->getPointCount() > 0) static_cast<FixedQueue*>(q)->start(pending_[i].first);  // a later edit of the same id this block
+                    q->addPoint(0, pending_[i].second, index);
                 }
-                pending_.clear();
+                pending_.resize(kept);
             }
         }
 
@@ -389,14 +460,25 @@ public:
     bool setState(const std::vector<uint8_t>& data) override {
         std::vector<uint8_t> c, k;
         if (!unpackState(data, c, k)) return false;
-        MemoryStream comp(c.data(), TSize(c.size()));
+        // The state the plug-in holds now, so a controller that refuses the new one can be put back with it.
+        const std::vector<uint8_t> prior = state();
+        if (applyState(c, k)) return true;
+        std::vector<uint8_t> pc, pk;
+        if (unpackState(prior, pc, pk)) applyState(pc, pk);  // best effort: the failure is reported either way
+        return false;
+    }
+    // Component state, then (a separate controller) the same state for the controller and its own. A controller may
+    // say kNotImplemented; anything else but kResultOk is a refusal.
+    bool applyState(const std::vector<uint8_t>& c, const std::vector<uint8_t>& k) {
+        MemoryStream comp(const_cast<uint8_t*>(c.data()), TSize(c.size()));
         if (component_->setState(&comp) != kResultOk) return false;
         if (separateController_) {
+            const auto fine = [](tresult r) { return r == kResultOk || r == kNotImplemented; };
             comp.seek(0, IBStream::kIBSeekSet, nullptr);
-            controller_->setComponentState(&comp);
+            if (!fine(controller_->setComponentState(&comp))) return false;
             if (!k.empty()) {
-                MemoryStream ctrl(k.data(), TSize(k.size()));
-                controller_->setState(&ctrl);
+                MemoryStream ctrl(const_cast<uint8_t*>(k.data()), TSize(k.size()));
+                if (!fine(controller_->setState(&ctrl))) return false;
             }
         }
         return true;
@@ -546,7 +628,7 @@ private:
     bool separateController_ = false;
     Handler handler_{this};
     HostProcessData data_;
-    ParameterChanges inChanges_{64}, outChanges_{64};
+    FixedChanges inChanges_{256}, outChanges_{128};
     EventList inEvents_{kMaxEvents};
     bool instrument_ = false;
     ProcessContext context_{};
