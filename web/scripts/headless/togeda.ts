@@ -719,13 +719,13 @@ const LINK = /^https?:\/\//i;
 /**
  * A link played silently (taste 1b, the fallback without yt-dlp): togeda-listen (bridge/src/tools/togeda-listen.mm,
  * Mac) opens it in a hidden WKWebView and takes only that web view's sound through a muted Core Audio process tap
- * (macOS 14.2+; nothing reaches the speakers), at 2x with no pitch kept and relabelled, into a temp file read here
+ * (macOS 14.2+; nothing reaches the speakers), at 1x (--speed 2: twice as fast, relabelled), into a temp file read here
  * and deleted at once. TOGEDA_LISTEN_OFF=1 turns it off (tests).
  */
 const listenBin = () => process.env.TOGEDA_LISTEN_BIN ?? [join(ROOT, "build-bridge", "togeda-listen"), join(ROOT, "build", "togeda-listen")].find((p) => existsSync(p));
 const STOPPED = "stopped";
 /**
- * One track played by a player (slot of of): the whole track, muted, at 2x; `early` gets the growing file after 30 s
+ * One track played by a player (slot of of): the whole track, muted, at 1x (or --speed); `early` gets the growing file after 30 s
  * of it (a first reading), `live` the process (to stop it). Rejects with "closed" when the person closed the player.
  */
 async function listenToLink(url: string, maxSeconds: number, say: (w: string) => void, o: { speed?: number; slot?: number; of?: number; early?: (file: string) => void; live?: (p: import("node:child_process").ChildProcess) => void } = {}):
@@ -791,7 +791,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
   }
   if (!tracks.length) return;
   const players = Math.max(1, Math.min(5, Math.round(o.players)));
-  say(`playing ${tracks.length} track${tracks.length === 1 ? "" : "s"} silently, whole, ${Math.min(players, tracks.length)} at a time (muted players at 2x; close a player window to stop)`);
+  say(`playing ${tracks.length} track${tracks.length === 1 ? "" : "s"} silently, whole, ${Math.min(players, tracks.length)} at a time (muted players at ${o.speed ?? 1}x; Ctrl+C stops)`);
   const running = new Set<import("node:child_process").ChildProcess>(), perSite = new Map<string, number>();
   let next = 0, stopped = false;
   const onInt = () => { stopped = true; for (const p of running) p.kill("SIGTERM"); };
@@ -2810,7 +2810,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda listen <project | audio file> [--every 4|8]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new), then monotony and what happens at each section change",
-      "togeda taste add <name> <files|folders|links… --on-request> [--play] [--players 5] [--refresh] [--limit 50] [--speed 2] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links: rendered with your own yt-dlp when installed (audio only, deleted after measuring; each song once ever, 8-12 s apart, 2 MB/s, 50 a day per site, a site that answers 429 or a bot check left alone 24 h; no cookies or sign-in), else played silently on the Mac at 2x (--speed)",
+      "togeda taste add <name> <files|folders|links… --on-request> [--play] [--players 5] [--speed 1|2] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links: rendered with your own yt-dlp when installed (audio only, deleted after measuring; each song once ever, 8-12 s apart, 2 MB/s, 50 a day per site, a site that answers 429 or a bot check left alone 24 h; no cookies or sign-in), else played through the sites' own players, muted, whole tracks, 5 at once at 1x (--speed 2: twice as fast, section cuts rough)",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",

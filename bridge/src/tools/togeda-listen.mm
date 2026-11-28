@@ -447,9 +447,9 @@ pid_t webkitPid(WKWebView* w, const char* name) {
     });
     if (AudioDeviceStart(_agg, _io) != noErr) fail(@"the tap didn't start");
     _tapping = true;
-    // 2x by default: the mix is at 48 kHz, so a song played N times faster keeps 24/N kHz after the relabel; at 2x
-    // that's 12 kHz (every band compare and similar use up to 8 kHz, brightness over 4 kHz), at 3x only 8 kHz.
-    double sp = std::clamp(self.speed > 0 ? self.speed : 2, 1.0, 4.0);
+    // 1x by default (Leo 2026-11-28, "1x, exact form"): the song as it is, section cuts exact. --speed 2 is twice as
+    // fast: the mix is at 48 kHz, so N times faster keeps 24/N kHz after the relabel (2x: 12 kHz; section cuts rough).
+    double sp = std::clamp(self.speed > 0 ? self.speed : 1, 1.0, 4.0);
     if ([self.site isEqualToString:@"soundcloud"]) sp = 1;  // its embed player has no speed
     [self setSpeed:sp restart:NO];
     say([NSString stringWithFormat:@"togeda-listen: silent: only this web view's sound (%zu process%@, muted for every output); %u Hz", ours.size(), ours.size() == 1 ? @"" : @"es", _wav.rate]);

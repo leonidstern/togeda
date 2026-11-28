@@ -588,8 +588,9 @@ be banned"; web/scripts/headless/links.ts):
   `brew install deno`. A yt-dlp over 60 days old (its version is a date) gets
   `brew upgrade yt-dlp`.
 - **Muted players** (Leo 2026-11-28, "muted players, 5 at once at 2x", "listen full
-  tracks"): `--play` (or no yt-dlp) plays each track through the site's own page
-  player, whole, in up to 5 players at once (`--players`, 5 per site at most),
+  tracks", then "1x, exact form"): `--play` (or no yt-dlp) plays each track through
+  the site's own page player, whole, at 1x by default (`--speed 2` twice as fast,
+  with section cuts and brightness rougher, as measured below), in up to 5 players at once (`--players`, 5 per site at most),
   each its own app with its own muted tap on exactly its web view's WebKit
   processes (by pid: WKWebView's `_gpuProcessIdentifier` and
   `_webProcessIdentifier`, not in its public header; without them one player at a
@@ -607,7 +608,8 @@ be banned"; web/scripts/headless/links.ts):
   Ctrl+C the same.
   Checked 2026-11-28 on Viatrium's The Fallen (Bandcamp, 17 tracks), 5 players out
   of sight: all 17 finished in 449 s (7.5 min), each played whole at 2x; nothing
-  heard (Leo listened to the first check) and nothing on screen.
+  heard (Leo listened to the first check) and nothing on screen. At 1x (the default
+  since) it takes about twice that, about 15 min.
 - **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
   Mac) opens the page in a WKWebView in a transparent window (a page plays only
   while visible), presses play (SoundCloud through its embed player and Widget API,
@@ -620,7 +622,7 @@ be banned"; web/scripts/headless/links.ts):
   once. Other apps are never in the tap: not muted, not taken. (2026-11-28 Leo
   heard ticking from a first version that tapped "every new process" and changed
   its list as other apps made sound.) On 13-14.1 it's ScreenCaptureKit, and it
-  says you will hear it. It plays at 2x with no pitch kept
+  says you will hear it. With `--speed 2` it plays at 2x with no pitch kept
   (`preservesPitch` off: a plain resample) and the WAV's header rate is halved, so
   it reads back as the song; the speed is checked against the page's clock and it
   starts again at 1x when a site holds it (SoundCloud's embed: always 1x). The mix
