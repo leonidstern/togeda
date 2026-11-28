@@ -793,6 +793,11 @@ follow, add one line here in the same PR.
   record them (a parameter with a lane; the lane lets go while held, Leo
   "do recs"). `togeda auto` writes them; `fx add`/`show` read parameter
   names from the headless plug-in host.
+- iLok pop-ups (Leo 2026-11-28): plug-in scans are shared by every Togeda on
+  the computer (`core/Scan.cpp` shared cache, docs/dev/bridge.md), so agents,
+  the headless host and tests never open a plug-in the app already read;
+  `daw-bridge-headless` defaults to the test plug-ins; helpers end with their
+  bridge. Agents and tests keep to existing plug-ins, no extra tools.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

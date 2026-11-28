@@ -1021,6 +1021,12 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             while (!instances.empty()) stop(instances.begin()->first);
             if (quit) quit();
         });
+        // The bridge is gone. A main thread stuck in a plug-in (a copy
+        // protection's licence or sign-in window, iLok's) would keep this
+        // process, and that window, up forever (Leo 2026-11-28: one stayed
+        // four hours): it ends anyway.
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        std::_Exit(0);
     });
     hooks.runMain([&quit](std::function<void()> q) { quit = std::move(q); });  // then its loop
     // runMain returned: the bridge is gone. Plug-ins end with the process.
