@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Note, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
@@ -26,7 +26,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { addAlt, checkBrief, copyBars, matchReference, type RefAnalysis, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, guessRole, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replySoundTakes, replyTakes, replyTo } from "./comments";
-import { average, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
+import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
 import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { tui } from "./tui";
@@ -2341,7 +2341,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       if (!patch) continue;
       // --dry (Leo 2026-11-28, "map patches by primitives"): the patch's own effects off, only its source heard.
       const engine = dry ? patch.engine.replace(/(<EFFMODULE\b[^>]*?)Active="[^"]*"/g, '$1Active="0"') : patch.engine;
-      const key = createHash("sha1").update(`${product}|${patch.name}|${patch.folder}|${lo}-${hi}|${role}${dry ? "|dry" : ""}|${gate}|v4`).digest("hex").slice(0, 20), cf = join(cacheDir, `${key}.json`);
+      const key = createHash("sha1").update(`${product}|${patch.name}|${patch.folder}|${lo}-${hi}|${role}${dry ? "|dry" : ""}|${gate}|v5`).digest("hex").slice(0, 20), cf = join(cacheDir, `${key}.json`);
       const f = fork(), ft = f.model.track(t.id)!, fs = ft.fx.find((x) => x.key === s.key)!;
       editSpectrasonicsState(f, ft, fs, state, (xml) => withPatch(xml, part, engine));
       let read: Record<string, number | string | null>;
@@ -2354,7 +2354,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         const v = (x: { v: number; sure: number } | null) => (x ? x.v : null);
         // Its own bars' worst second (spikes, harshness, roughness of a held part): the probe below can't say, its
         // soft and loud notes are a spike by design.
-        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate), { pure, held: roughOk, hit: drum, spike: gate !== "impact" });
+        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate), { pure, held: roughOk, hit: drum, spike: gate !== "impact", cen: v(vb.character.centroid) });
         read = { soloVetoes: solo.why.join("; "), soloLevel: solo.worst.level, patch: patch.name, folder: patch.folder, pitches: `${lo}-${hi}`, role, cen: v(vb.character.centroid), wet: v(vb.space.wet), wl: vb.space.width?.v[0] ?? null, wm: vb.space.width?.v[1] ?? null, wh: vb.space.width?.v[2] ?? null,
           noisy: v(vb.character.noisy), attack: v(vb.character.attackMs), sustain: v(vb.character.sustainMs), harsh: v(vb.character.harsh), rich: v(vb.character.saturation),
           rough: (mu.ear as unknown as { dirt?: { rough: number[] } }).dirt?.rough.join("/") ?? null, mud: (mu.ear as unknown as { dirt?: { mud: number } }).dirt?.mud ?? null,
@@ -2362,12 +2362,12 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         writeFileSync(cf, JSON.stringify(read));
       }
       // The probe: three registers and three velocities (a bar each), then a held note for parts that hold.
-      const pk = createHash("sha1").update(`${key}|probe|${gate}|v3`).digest("hex").slice(0, 20), pf = join(cacheDir, `${pk}.json`);
+      const pk = createHash("sha1").update(`${key}|probe|${gate}|v4`).digest("hex").slice(0, 20), pf = join(cacheDir, `${pk}.json`);
       let probe: Record<string, number | string | null>;
       if (existsSync(pf)) probe = JSON.parse(readFileSync(pf, "utf8"));
       else {
         const regs = drum ? [mid - 5, mid, mid + 5] : [mid - 12, mid, mid + 12], vels = [50, 90, 120], notes: NoteIn[] = [];
-        regs.forEach((r, i) => vels.forEach((v, k) => notes.push({ pitch: Math.max(0, Math.min(127, r)), at: (i * 3 + k) * 4, length: drum ? 0.5 : 2, velocity: v })));
+        regs.forEach((r, i) => vels.forEach((v, k) => notes.push({ pitch: Math.max(0, Math.min(127, r)), at: (i * 3 + k) * 4, length: gate === "impact" ? 4 : drum ? 0.5 : 2, velocity: v })));
         if (holds) notes.push({ pitch: mid, at: 9 * 4, length: 6 * 4, velocity: 90 });
         const pm = f.model;
         pm.softDelete(pm.clips().filter((x) => x.span.t === t.id).map((x) => x.id));
@@ -2406,8 +2406,8 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       if (w[1] !== null && n(read[w[0] as string]) !== null) parts.push(["width", Math.abs(n(read[w[0] as string])! - (w[1] as number)) / 60]);
       // Dirt (Leo 2026-11-28, "chords are dirty with fx?"): for a pure profile, roughness over a clean bowed
       // section's (mids 1.0, top 1.2 dB of 20-90 Hz flutter) and mud over 45% of the energy at 200-500 Hz count against.
-      // (Not for hits: a hit's attack is its flutter.)
-      if (pure && !drum && typeof read.rough === "string") {
+      // (Not for hits: a hit's attack is its flutter; nor a sub: its own period ripples the frames.)
+      if (pure && !drum && gate !== "sub" && typeof read.rough === "string") {
         const [, rm, rt] = read.rough.split("/").map(Number), mud = typeof read.mud === "number" ? read.mud : 0;
         parts.push(["dirt", Math.max(0, rm - 1.0) + Math.max(0, rt - 1.2) + Math.max(0, mud - 0.45) * 4]);
       }
@@ -2418,7 +2418,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       if (gate === "rim") g(att <= 30 && sus <= 300 && cen >= 700, `attack ${att} ms, ring ${sus} ms, tone ${cen} Hz`);
       if (gate === "top") g(att <= 30 && sus <= 250 && cen >= 2500, `attack ${att} ms, ring ${sus} ms, tone ${cen} Hz`);
       // (An impact is one long hit: its shape from the probe's loud middle note, not the ear's per-hit ring.)
-      if (gate === "impact") g((n(probe.hitAttackMs) ?? 99) <= 40 && (n(probe.hitTailMs) ?? 0) >= 600, `attack ${probe.hitAttackMs} ms, tail ${probe.hitTailMs} ms`);
+      if (gate === "impact") g((n(probe.hitAttackMs) ?? 99) <= 60 && (n(probe.hitTailMs) ?? 0) >= 400, `attack ${probe.hitAttackMs} ms, tail ${probe.hitTailMs} ms`);
       // (A drone's notes are held for phrases: how the probe's held note holds says it, not the hits' ring.)
       if (gate === "drone") g((n(probe.holdDb) ?? -99) >= -6 && (n(read.motion) ?? 0) <= 0.6, `held note ${probe.holdDb} dB after 5 bars, motion ${read.motion}`);
       // A texture: noisy, or a held sound that keeps moving (an evolving bed).
@@ -2877,10 +2877,12 @@ async function eqMatch(o: Open, a: Args): Promise<string> {
     const hz = num(a.flags.cut, "cut"), gain = a.flags.db !== undefined ? num(a.flags.db, "db") : -4, width = a.flags.width !== undefined ? num(a.flags.width, "width") : 0.66;
     if (!(hz >= 20 && hz <= 20000) || !(gain >= -24 && gain <= 12)) throw new Error("--cut 20-20000 Hz, --db -24 to 12");
     const eq = findPlugin("AU:aufx:nbeq:appl");
+    // (Main isn't one of the tracks: its slots come from masterTrack.)
+    const fxOf = () => (m.track(target.id) ?? m.masterTrack())!.fx;
     let slot = target.fx.find((x) => x.plugin === eq.id);
-    if (!slot) { const key = newKey(); m.addFx(target.id, { key, plugin: eq.id, name: eq.name, vendor: eq.vendor, format: eq.format }, true); slot = m.track(target.id)!.fx.find((x) => x.key === key)!; for (let i = 0; i < 16; i++) m.setFxParam(target.id, slot.key, String(1000 + i), 1); }
+    if (!slot) { const key = newKey(); m.addFx(target.id, { key, plugin: eq.id, name: eq.name, vendor: eq.vendor, format: eq.format }, true); slot = fxOf().find((x) => x.key === key)!; for (let i = 0; i < 16; i++) m.setFxParam(target.id, slot.key, String(1000 + i), 1); }
     const lin = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
-    const fresh = m.track(target.id)!.fx.find((x) => x.key === slot!.key)!;
+    const fresh = fxOf().find((x) => x.key === slot!.key)!;
     // The band already at this frequency (within a third), else the first one off.
     let i = [...Array(16).keys()].find((k) => fresh.params[String(1000 + k)] === 0 && Math.abs(Math.log2((10 + (fresh.params[String(3000 + k)] ?? 0) * 23510) / hz)) < 1 / 3);
     if (i === undefined) i = [...Array(16).keys()].find((k) => (fresh.params[String(1000 + k)] ?? 1) !== 0);
@@ -2993,7 +2995,7 @@ async function maskingCmd(o: Open, a: Args): Promise<string> {
     const gateFor = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); return t ? gateOf(t, t.role ?? guessRole(t.name) ?? "") : ""; };
     const per = live.map((x) => {
       const g = gateFor(x.name), mo = monoOf(x.w.ch), secs = thirdsPerSecond(mo, rate), abs = average(secs);
-      const v = vetoes(seconds(mo, rate, secs), { pure, held: ["pad", "drone", "texture", "chords", "sub"].includes(g), hit: ["kick", "rim", "top", "drums", "impact"].includes(g) });
+      const v = vetoes(seconds(mo, rate, secs), { pure, held: ["pad", "drone", "texture", "chords"].includes(g), hit: ["kick", "rim", "top", "drums", "impact"].includes(g), cen: centroidOf(abs) });
       return { name: x.name, abs, rel: relative(abs), worst: v.worst, veto: v.why, mo };
     });
     const mm = maskingMap(per.map((x) => ({ name: x.name, db: x.abs })));
@@ -3524,7 +3526,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip | track> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|transpose> [--semitones n] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    usage: "transform <project> <#clip | track> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|transpose|thin|hold> [--semitones n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -3551,6 +3553,44 @@ export const OPS: Record<string, Op> = {
           n += ns.length;
         }
         return `transpose ${st > 0 ? "+" : ""}${st}: ${n} notes on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
+      }
+      // Hold (Leo 2026-11-28, "a legato or hold option"): a run of the same pitch repeated (each next one starting
+      // within --gap beats of the last one's end, 0.5 by default) becomes one held note at the run's first velocity,
+      // so a slow patch (bowed strings) speaks; different pitches stay apart.
+      if (tool === "hold") {
+        const gap = Math.round(num(f.gap ?? 0.5, "gap") * PPQ), m = o.model;
+        let merged = 0;
+        for (const id of ids) {
+          const c = m.clipById(id)!, ns = [...c.notes!].filter((x) => !x.lk).sort((x, y) => x.t - y.t), drop: string[] = [], put: Omit<Note, "id">[] = [];
+          const open = new Map<number, typeof ns>();
+          const close = (run: typeof ns) => { if (run.length < 2) return; drop.push(...run.map((x) => x.id)); const { id: _, ...first } = run[0]; put.push({ ...first, d: Math.max(...run.map((x) => x.t + x.d)) - first.t }); merged += run.length - 1; };
+          for (const x of ns) {
+            const run = open.get(x.p);
+            if (run && x.t - Math.max(...run.map((r) => r.t + r.d)) <= gap) run.push(x);
+            else { if (run) close(run); open.set(x.p, [x]); }
+          }
+          for (const run of open.values()) close(run);
+          if (drop.length) m.editNotes(id, { remove: drop, put: put as Note[] }, false, "agent");
+        }
+        return `hold: ${merged} repeated notes joined into the notes before them on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
+      }
+      // Thin (a busy part made sparser by rule, not by chance): keep the notes that start on --grid (1/8 keeps the
+      // 8ths of a 16ths shaker), drop the rest; --bars a-b limits it to those bars of the project.
+      if (tool === "thin") {
+        const g = gridOf(String(f.grid ?? "1/8")), m = o.model, [b0, b1] = typeof f.bars === "string" ? f.bars.split("-").map(Number) : [1, 1e9];
+        let gone = 0;
+        for (const id of ids) {
+          const c = m.clipById(id)!, drop = c.notes!.filter((x) => {
+            if (x.lk) return false;
+            const at = m.midiTickOnTimeline(c, x.t), barNo = Math.floor(m.tempoMap().barAt(at) + 1e-9) + 1;
+            // (Within an eighth of the grid: a grooved note an off-grid tick or ten away still counts as on it.)
+            const r = ((at % g) + g) % g;
+            return barNo >= b0 && barNo <= (b1 || b0) && r > g / 8 && g - r > g / 8;
+          });
+          if (drop.length) m.editNotes(id, { remove: drop.map((x) => x.id), put: [] }, false, "agent");
+          gone += drop.length;
+        }
+        return `thin to ${f.grid ?? "1/8"}: ${gone} notes off the grid removed on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
       }
       let n = 0;
       for (const id of ids) n += transformNotes(o.model, id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
@@ -3602,7 +3642,7 @@ export const OPS: Record<string, Op> = {
       return [...(a.flags.like ? [] : [`drums against ${label}: kick ${pc(m.drums.kick)}, snare ${pc(m.drums.snare)}, hats ${pc(m.drums.hats)}`, `bass: ${pc(m.bass)} on the same notes`]),
         `step chances against ${label}: kick ${pc(m.steps.kick)}, snare/rim ${pc(m.steps.snare)}, hats/shaker ${pc(m.steps.hats)} alike${m.timingMs !== null ? `; timing ${m.timingMs} ms off its groove template a step` : ""}${r.swingPercent ? `; its swing ${r.swingPercent}%` : ""}`,
         ...(a.flags.like && a.flags.keep ? [`groove "${label}" kept in the project (togeda transform … quantize --groove "${label}" --feel 1)`] : []),
-        ...(m.bars.length ? [`most different bars: ${m.bars.map((b) => `${b.bar} (${b.score}%)`).join(", ")}`] : [])].join("\n");
+        ...(m.bars.length && !a.flags.like ? [`most different bars: ${m.bars.map((b) => `${b.bar} (${b.score}%)`).join(", ")}`] : [])].join("\n");
     },
   },
   check: {

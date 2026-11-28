@@ -31,7 +31,7 @@ const base = (o = {}) => ({
   drums: o.noDrums ? null : { kick: [0.5, 0.4, 0.4, 0.4, 0.4, 0.4, 0.3, 0.3, 0.4, 0.3, 0.3, 0.3, 0.3, 0.2, 0.4, 0.2], snare: [0.2, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.2, 0.1, 0.2, 0.1, 0.1, 0.2, 0.1, 0.2], hats: [0.3, 0.2, 0.3, 0.2, 0.3, 0.1, 0.4, 0.2, 0.4, 0.2, 0.4, 0.2, 0.5, 0.2, 0.5, 0.2] },
   swing: 50, feel: {}, chords: { loop: ["i", "bVI", "bVII", "i"], barsPerChord: 1.1, outside: 0 },
   melody: { range: 15, steps: 0.4, leaps: 0.2, notesPerBar: 2, offbeat: 0.3, comesBack: 0.6, rising: 0.5 },
-  fillShare: o.fill ?? 0, gapShare: 0, impactShare: 0, tensionBuilt: 0.3, introBars: 2, contrastDb: 10, longestStill: 0, fullEnergyBar: 31, busyLow: 6.4, busyMid: 5.5, busyHigh: 4, breakShare: 0.2, mode: "Phrygian",
+  fillShare: o.fill ?? 0, gapShare: 0, impactShare: o.impacts ?? 0, tensionBuilt: 0.3, introBars: 2, contrastDb: 10, longestStill: 0, fullEnergyBar: 31, busyLow: 6.4, busyMid: 5.5, busyHigh: 4, breakShare: 0.2, mode: "Phrygian",
   story: { energy: o.energy ?? curve((x) => (x < 0.68 ? 0.2 + x : 0.9 + 0.1 * (x < 0.75 ? 1 : 0.5))), density: o.density ?? curve((x) => Math.min(1, 0.2 + x * 1.2)), resolves: o.resolves ?? "ends at full", atOnce: !!o.atOnce },
   layers: o.layers ?? [{ kind: "bass", score: 1 }, { kind: "pad", score: 0.93 }, { kind: "kick", score: 0.8 }, { kind: "pluck", score: 0.77 }],
   words: o.words ?? ["Dark", "Tense", "Warm", "Ambient", "Reverberant", "Pure", "Film"],
@@ -40,7 +40,11 @@ const KEY = { root: 9, minor: true };
 const plan = (o, seed = 2) => arrangeLike([base(o)], KEY, { seed, roles: true });
 const W = plan({});
 const names = W.roles.map((r) => r.name);
-for (const want of ["Pad", "Drone", "Texture", "Bass", "Motif", "Kick", "Rim", "Shaker", "Sub", "Impacts"]) hit("roles", names.includes(want), `Windhover-like: no ${want} (${names})`);
+for (const want of ["Pad", "Drone", "Texture", "Bass", "Motif", "Kick", "Rim", "Shaker", "Sub"]) hit("roles", names.includes(want), `Windhover-like: no ${want} (${names})`);
+// Impacts only where the reference has them (Windhover's impact share is 0).
+hit("roles", !names.includes("Impacts"), `Impacts with an impact share of 0 (${names})`);
+const IMP = plan({ impacts: 0.3 });
+hit("roles", IMP.roles.some((r) => r.name === "Impacts") && IMP.phrases.some((p) => p.on.includes("Impacts")), "no Impacts with an impact share of 0.3");
 hit("roles", names[0] === "Pad", `first role ${names[0]}`);
 // One at a time where it builds: never more than one new layered role a phrase before the peak.
 const layered = (p) => p.on.filter((n) => n !== "Impacts");
@@ -62,7 +66,7 @@ const layered = (p) => p.on.filter((n) => n !== "Impacts");
   const firstKick = W.phrases.find((p) => p.on.includes("Kick"));
   hit("roles", !!firstKick && (firstKick.at + 2) / total >= pulse, `the kick before the pulse: bar ${firstKick?.at + 1}`);
   // Most are silent most of the time: the sparse roles play in under half the phrases.
-  const sparse = ["Sub", "Impacts", "Texture"].map((n) => W.clips.filter((c) => c.part === n).reduce((a, c) => a + c.bars, 0) / total);
+  const sparse = ["Sub", "Texture"].map((n) => W.clips.filter((c) => c.part === n).reduce((a, c) => a + c.bars, 0) / total);
   hit("roles", sparse.every((x) => x < 0.5), `sparse roles play ${sparse.map((x) => Math.round(x * 100))}% of the bars`);
 }
 // Half-time at 85: the rim on beat 3 only (step 8); at 120 on 2 and 4.

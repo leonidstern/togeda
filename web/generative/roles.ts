@@ -18,13 +18,13 @@ export type RoleCtx = {
   chordNotes: (numeral: string, octave: number) => number[]; scale: number[];
   M: MotifStats | null; bassSteps: number; ch: { kick: number[]; snare: number[]; hats: number[] } | null;
   story: { energy: number[]; density: number[]; resolves: string | null; atOnce?: boolean } | null;
-  layers: { kind: string; score: number }[]; words: string[]; fillShare: number; rand: () => number;
+  layers: { kind: string; score: number }[]; words: string[]; fillShare: number; impactShare?: number | null; rand: () => number;
   /** How hard a section plays (like.ts energyAt): its level, the energy curve on top, the peak section fullest. */
   hard: (sec: Sec) => number;
 };
 
 /** The roles a reference asks for, in the order they enter (tonal first; the kit from where the pulse comes in). */
-export function rolesOf(c: Pick<RoleCtx, "layers" | "words" | "ch" | "M" | "bpm">): Role[] {
+export function rolesOf(c: Pick<RoleCtx, "layers" | "words" | "ch" | "M" | "bpm" | "impactShare">): Role[] {
   const has = (k: string, min = 0.5) => c.layers.some((l) => l.kind === k && l.score >= min), w = new Set(c.words);
   const ambient = w.has("Ambient") || w.has("Film") || w.has("Cinematic"), out: Role[] = [];
   out.push({ name: "Pad", track: "chords", kind: "pad", why: has("pad") ? "the reference has a pad layer: the chords held as a bed" : "the chords, held" });
@@ -39,7 +39,8 @@ export function rolesOf(c: Pick<RoleCtx, "layers" | "words" | "ch" | "M" | "bpm"
     out.push({ name: "Rim", track: "drums", kind: "rim", why: c.bpm < 95 ? `a half-time backbeat on beat 3 (felt ${c.bpm} BPM)` : "the backbeat" });
   }
   if (has("bass", 0.9)) out.push({ name: "Sub", track: "bass", kind: "sub", why: "the bass is the strongest layer: a sub under it at the loudest phrases only" });
-  if (ambient) out.push({ name: "Impacts", track: "drums", kind: "impact", why: "film words: a hit with a long tail where a louder section starts" });
+  // Impacts only when the reference has them (its impact share; film words alone when it wasn't measured).
+  if (ambient && (c.impactShare ?? 0.2) >= 0.1) out.push({ name: "Impacts", track: "drums", kind: "impact", why: "film words and impacts measured: a hit with a long tail where a louder section starts" });
   return out;
 }
 

@@ -298,7 +298,7 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     const layers = songs.find((x) => x.layers?.length)?.layers ?? [], words = [...new Set(songs.flatMap((x) => x.words ?? []))];
     const fs = med((s) => s.fillShare);
     const r = roleClips({ sections, bpm, key, prog, perChord, tonic, mode, chordNotes, scale, M: M && { range: M.range, steps: M.steps, leaps: M.leaps, notes: M.notes, off: M.off, back: M.back, rising: M.rising },
-      bassSteps, ch, story, layers, words, fillShare: Number.isFinite(fs) ? fs : 0, rand, hard: energyAt });
+      bassSteps, ch, story, layers, words, fillShare: Number.isFinite(fs) ? fs : 0, impactShare: Number.isFinite(med((s) => s.impactShare)) ? med((s) => s.impactShare) : null, rand, hard: energyAt });
     const keep = said.filter((x) => !/^(acts|drums|top line):/.test(x));
     for (const c of r.clips) c.notes = fitTime(c.notes, c.bars, time);
     return { bpm, minor, mode, sections, clips: r.clips, notes: [...keep, ...r.said], roles: r.roles, motif: r.motif, phrases: r.plan };

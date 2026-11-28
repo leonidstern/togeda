@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 
 export const THIRD_HZ = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000];
 
+/** A spectrum's centroid (Hz) from absolute 1/3-octave levels. */
+export const centroidOf = (abs: number[]) => { let w = 0, a = 0; abs.forEach((d, b) => { const p = 10 ** (d / 10); w += p * THIRD_HZ[b]; a += p; }); return a ? w / a : 0; };
 /** A WAV's channels as floats (PCM 16, 24 or 32 bits, or 32-bit float). */
 export function readWav(file: string): { rate: number; ch: Float32Array[] } {
   const b = readFileSync(file);
@@ -121,13 +123,14 @@ export const CEIL = { mud: 0.6, harsh: 0.3, rough: [2.2, 2.6], spikeDb: 12, wobb
  * What is judged where: mud (the 200-500 Hz share) only for a whole mix (`mix`), since a bass or a pad alone
  * lives there; roughness only for held parts (`held`), since a hit's own attack is a flutter; harshness not for hits (`hit`: a rim or a shaker lives at 2-5 kHz).
  */
-export function vetoes(secs: Seconds, o: { pure?: boolean; peak?: number; wobble?: { cents: number } | null; pitched?: boolean; mix?: boolean; held?: boolean; hit?: boolean; spike?: boolean } = {}): { worst: { level: number; mud: number; harsh: number; rough: number }; why: string[] } {
+export function vetoes(secs: Seconds, o: { pure?: boolean; peak?: number; wobble?: { cents: number } | null; pitched?: boolean; mix?: boolean; held?: boolean; hit?: boolean; spike?: boolean; cen?: number | null } = {}): { worst: { level: number; mud: number; harsh: number; rough: number }; why: string[] } {
   const why: string[] = [], mx = (k: keyof Seconds[number]) => (secs.length ? Math.max(...secs.map((s) => s[k])) : 0);
   const levels = secs.map((s) => s.level).sort((a, b) => a - b), p75 = levels[Math.floor(levels.length * 0.75)] ?? -120;
   const worst = { level: Math.round(mx("level") * 10) / 10, mud: Math.round(mx("mud") * 100) / 100, harsh: Math.round(mx("harsh") * 1000) / 1000, rough: Math.round(mx("rough") * 100) / 100 };
   const k = o.pure ? 0.8 : 1;
   if (o.mix && worst.mud > CEIL.mud * k) why.push(`mud ${worst.mud} in its worst second (ceiling ${Math.round(CEIL.mud * k * 100) / 100})`);
-  if (!o.hit && worst.harsh > CEIL.harsh * k) why.push(`harsh ${worst.harsh} in its worst second (ceiling ${Math.round(CEIL.harsh * k * 100) / 100})`);
+  // (A part whose tone sits at 1.5 kHz or over has its own notes at 2-5 kHz: that's its register, not harshness.)
+  if (!o.hit && (o.cen ?? 0) < 1500 && worst.harsh > CEIL.harsh * k) why.push(`harsh ${worst.harsh} in its worst second (ceiling ${Math.round(CEIL.harsh * k * 100) / 100})`);
   if (o.held && worst.rough > CEIL.rough[o.pure ? 0 : 1]) why.push(`rough ${worst.rough} dB in its worst second (ceiling ${CEIL.rough[o.pure ? 0 : 1]})`);
   // A spike: one second far over the loud three quarters (a probe of soft and loud notes, or an impact, passes `spike: false`).
   if (o.spike !== false && worst.level - p75 > CEIL.spikeDb) why.push(`a second ${Math.round(worst.level - p75)} dB over its loudest quarter (a spike)`);
