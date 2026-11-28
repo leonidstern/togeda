@@ -122,14 +122,16 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
   }
 
   function mix(cols: number, rows: number): string[] {
-    const lines = [dim(" track       fader                 pan     plug-ins                         LUFS    peak")];
+    // The header from the same widths as the rows, so each title sits over its column.
+    const lines = [dim(` ${"track".padEnd(11)} ${"fader".padEnd(22)}  ${"pan".padEnd(5)}  ${"plug-ins".padEnd(30)}  ${"LUFS".padStart(6)}  ${"peak".padStart(5)}`)];
     tracks().forEach((t, i) => {
       const col = PALETTE[(t.color ?? i) % PALETTE.length];
       const f = Math.max(0, Math.min(16, Math.round((t.volumeDb + 40) / 46 * 16)));
-      const fader = `${"▇".repeat(f)}${dim("▁".repeat(16 - f))} ${t.volumeDb.toFixed(1).padStart(5)}`;
-      const pan = t.pan === 0 ? " ·C· " : t.pan < 0 ? ` L${Math.round(-t.pan * 100)}`.padEnd(5) : ` R${Math.round(t.pan * 100)}`.padEnd(5);
+      // Full blocks and shades only: every monospace font has them at one cell (▇ and ▁ came from fallback fonts and pushed the columns).
+      const fader = `${"█".repeat(f)}${dim("░".repeat(16 - f))} ${t.volumeDb.toFixed(1).padStart(5)}`;
+      const pan = (t.pan === 0 ? "C" : t.pan < 0 ? `L${Math.round(-t.pan * 100)}` : `R${Math.round(t.pan * 100)}`).padEnd(5);
       const l = loud[t.name], lufs = l?.lufs ?? null, peak = l?.peak ?? null;
-      const meter = lufs === null ? dim("        ") : `${rgb(peak !== null && peak > -1 ? "#e08a1a" : "#34c759")}${"▮".repeat(Math.max(0, Math.min(8, Math.round((lufs + 40) / 5))))}${reset}`;
+      const meter = lufs === null ? dim("        ") : `${rgb(peak !== null && peak > -1 ? "#e08a1a" : "#34c759")}${"█".repeat(Math.max(0, Math.min(8, Math.round((lufs + 40) / 5))))}${reset}`;
       const row = ` ${rgb(col)}${pad(cut(t.name, 11), 11)}${reset} ${fader}  ${pan}  ${pad(cut(t.fx.map((x: any) => x.name).join(" → ") || "—", 30), 30)}  ${lufs === null ? "   —  " : lufs.toFixed(1).padStart(6)}  ${peak === null ? "   — " : peak.toFixed(1).padStart(5)} ${meter}`;
       lines.push(i === sel ? `${ESC}48;5;236m${pad(row, cols)}${reset}` : row);
     });
