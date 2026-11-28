@@ -1340,6 +1340,8 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 }  // namespace
 
 int main(int argc, char** argv) {
+    // The beat finder's FFT frames on all cores (the same beats as one thread finds).
+    daw::media::setParallelFor([](size_t n, const std::function<void(size_t)>& fn) { parallelFor(n, fn, 1); });
     if (argc == 3 && std::string(argv[1]) == "probe") return probe(argv[2]);
     if (argc == 2 && std::string(argv[1]) == "au") return listAu();
     if (argc >= 3 && std::string(argv[1]) == "analyze-wav") {

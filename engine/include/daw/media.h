@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -257,6 +258,12 @@ std::vector<float> renderSpeed(const float* src, size_t srcFrames, uint32_t chan
 // increasing order: where Beats cuts and where warp markers snap. At most
 // one every 30 ms; quiet passages (45 dB under the loudest) have none.
 std::vector<uint32_t> findOnsets(const float* src, size_t frames, uint32_t channels, uint32_t rate);
+
+// How findBeats spreads its independent work (one FFT frame each): fn(0..n-1) in any order and on any
+// thread, each call writing only its own results, so the answer is the same however it runs. The default is a
+// plain loop (the browser's engine stays on its one thread); native tools (togeda-render) set a thread pool.
+using ParallelFor = std::function<void(size_t n, const std::function<void(size_t)>& fn)>;
+void setParallelFor(ParallelFor f);
 
 // Beats of a whole song, for Auto-Warp (warping step 4): each beat as a
 // source frame (on its transient where it has one), the tempo from their
