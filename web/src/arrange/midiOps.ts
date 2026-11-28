@@ -196,7 +196,7 @@ export function readBars(model: Model, track: string, bars: string): (NoteOut & 
   const [a, b] = barsRange(model, bars);
   return clipsOver(model, track, a, b).flatMap((c) => (c.notes ?? []).flatMap((n) => {
     const t = model.midiTickOnTimeline(c, n.t);
-    return t >= a && t < b ? [{ id: n.id, clip: c.id, pitch: nameOn(model, track, n.p), note: n.p, at: round((t - a) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}) }] : [];
+    return t >= a && t < b ? [{ id: n.id, clip: c.id, pitch: nameOn(model, track, n.p), note: n.p, at: round((t - a) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}), ...(n.c !== undefined && n.c < 1 ? { chance: n.c } : {}) }] : [];
   })).sort((x, y) => x.at - y.at || x.note - y.note);
 }
 

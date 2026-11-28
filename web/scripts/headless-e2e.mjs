@@ -99,6 +99,27 @@ try {
   const err = JSON.parse(spawnSync(process.execPath, [CLI, "move", P, "#nope", "--json"], { encoding: "utf8" }).stdout.trim() || "{}");
   ok(err.ok === false && /no clip/.test(err.error), "--json errors: {ok: false, error}");
 
+  // transform strokes: a shaker played as a player moves (push strong, pull soft, the pull's lean the same every
+  // beat, a breath at the phrase end, pulls with a chance, a ruff into what comes next).
+  {
+    const Sh = join(tmp, "Strokes");
+    togeda("new", Sh);
+    togeda("midi-track", Sh, "Shaker");
+    togeda("midi", Sh, "Shaker", "--at", "1", "--bars", "4", "--notes", JSON.stringify(Array.from({ length: 64 }, (_, i) => ({ pitch: "C4", at: i / 4, length: 0.2, velocity: 100 }))));
+    togeda("transform", Sh, "Shaker", "strokes", "--grid", "1/16", "--push", "100", "--pull", "70", "--lean", "0,8,0,8", "--breathe", "2", "--rest", "2", "--ghost", "0.8", "--fill");
+    const ns = json("bars", Sh, "Shaker", "1-4").result.sort((x, y) => x.at - y.at);
+    const pushV = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 0).map((x) => x.velocity), pullV = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.velocity);
+    const avg = (a) => a.reduce((p, q) => p + q, 0) / a.length;
+    ok(avg(pushV) - avg(pullV) > 20 && pullV.length > 20, `strokes: pushes louder than pulls (${Math.round(avg(pushV))} / ${Math.round(avg(pullV))})`);
+    // 8 ms at 120 BPM is 0.016 beats: every pull leans late by about that (±1 ms), pushes stay put.
+    const lean = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.at - Math.round(x.at * 4) / 4);
+    ok(lean.every((d) => d > 0.012 && d < 0.02), `strokes: the pulls lean the same every beat (${Math.min(...lean).toFixed(3)}-${Math.max(...lean).toFixed(3)} beats)`);
+    ok(ns.filter((x) => x.chance !== undefined).every((x) => Math.round(x.at * 4) % 2 === 1 && x.chance === 0.8) && ns.some((x) => x.chance === 0.8), "strokes: the pulls play at the --ghost chance");
+    ok(!ns.some((x) => x.at >= 7.45 && x.at < 8) && ns.some((x) => x.at >= 7 && x.at < 7.45), "strokes: a breath at the phrase's end (bar 2's last two 16ths rest)");
+    const last = ns.filter((x) => x.at >= 15.45);
+    ok(last.length === 4 && last.every((x, i) => i === 0 || x.velocity > last[i - 1].velocity), `strokes: a rising ruff of 32nds into the next bar (${last.map((x) => x.velocity).join(" ")})`);
+  }
+
   // Batch: one save, one name; history, diff, backups.
   writeFileSync(join(tmp, "bad.txt"), "tempo 90\nnot-a-command x\n");
   ok(fails("batch", P, join(tmp, "bad.txt")) && json("info", P).result.bpm === 120, "a batch with a bad line saves nothing");

@@ -24,7 +24,7 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { addAlt, checkBrief, copyBars, matchReference, type RefAnalysis, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, guessRole, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
-import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
+import { parseScale, readGroove, roll, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replySoundTakes, replyTakes, replyTo } from "./comments";
 import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
 import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
@@ -3526,7 +3526,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip | track> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|transpose|thin|hold> [--semitones n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    usage: "transform <project> <#clip | track> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|transpose|thin|hold|strokes> [--semitones n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [strokes: --grid 1/16 --push 100 --pull 62 --lean 0,6,2,9 (ms) --breathe 4 --rest 2 --ghost 0.8 --fill] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -3573,6 +3573,46 @@ export const OPS: Record<string, Op> = {
           if (drop.length) m.editNotes(id, { remove: drop, put: put as Note[] }, false, "agent");
         }
         return `hold: ${merged} repeated notes joined into the notes before them on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
+      }
+      // Strokes (Leo 2026-11-28, "shakers need human drummer touch"): a hand percussion part played as a player moves.
+      // A shaker goes forward and back, so on --grid steps the push (each pair's first) is strong and the pull soft;
+      // the beat's own push gets a little more. Timing: a player's lean per step of the beat, the same every beat, added
+      // to where the note is (so a groove quantized before stays under it): --lean "0,6,2,9" ms for the beat's 16ths
+      // (the pulls late), never random jitter beyond ±1 ms; breathing: every
+      // --breathe bars the phrase's last --rest steps rest; --ghost gives the pulls a chance to sound (0-1); --fill
+      // plays a short rising ruff of 32nds into the clip's next section (its last half beat).
+      if (tool === "strokes") {
+        const m = o.model, g = gridOf(String(f.grid ?? "1/16")), push = num(f.push ?? 100, "push"), pull = num(f.pull ?? 62, "pull");
+        const lean = (typeof f.lean === "string" ? f.lean.split(",").map(Number) : [0, 6, 2, 9]).map((x) => (Number.isFinite(x) ? x : 0));
+        const every = f.breathe !== undefined ? Math.max(1, Math.round(num(f.breathe, "breathe"))) : 0, rest = Math.max(1, Math.round(num(f.rest ?? 2, "rest")));
+        const ghost = f.ghost !== undefined ? Math.max(0, Math.min(1, num(f.ghost, "ghost"))) : 1, perBeat = Math.max(1, Math.round(PPQ / g));
+        const msTicks = (ms: number) => Math.round((ms / 1000) * (m.bpm() / 60) * PPQ);
+        let n = 0, rests = 0, fills = 0;
+        for (const id of ids) {
+          const c = m.clipById(id)!, ns = [...c.notes!].filter((x) => !x.lk).sort((x, y) => x.t - y.t), put: Note[] = [], drop: string[] = [];
+          const tpb = m.ticksPerBar(), endT = Math.max(...ns.map((x) => x.t + x.d), 0);
+          for (const x of ns) {
+            const step = Math.round(x.t / g), inBeat = ((step % perBeat) + perBeat) % perBeat, pushStroke = step % 2 === 0;
+            // Phrases count the song's bars (bar 4, 8, 12 of the timeline), not the clip's.
+            const bar = m.tempoMap().barAt(m.midiTickOnTimeline(c, step * g) + 1), barNo = Math.floor(bar + 1e-9) + 1, stepsPerBar = Math.round(tpb / g);
+            const stepInBar = Math.round((bar - (barNo - 1)) * stepsPerBar);
+            if (every && barNo % every === 0 && stepInBar >= stepsPerBar - rest) { drop.push(x.id); rests++; continue; }
+            const v = Math.round((pushStroke ? push : pull) + (inBeat === 0 ? 6 : 0) + (roll(7, x.id, 0) * 2 - 1) * 4);
+            const t = Math.max(0, x.t + msTicks(lean[inBeat % lean.length] ?? 0) + Math.round((roll(8, x.id, 0) * 2 - 1) * msTicks(1)));
+            put.push({ ...x, t, v: Math.max(1, Math.min(127, v)), c: !pushStroke && ghost < 1 ? ghost : x.c });
+            n++;
+          }
+          if (f.fill && ns.length) {
+            // A ruff into what comes next: four 32nds rising over the last half beat.
+            // (The clip's last bar's last half beat: the strokes there make way.)
+            const p0 = ns[ns.length - 1].p, t0 = Math.ceil(endT / tpb - 1e-6) * tpb - PPQ / 2;
+            for (let i = put.length - 1; i >= 0; i--) if (put[i].t >= t0 - PPQ / 16) put.splice(i, 1);
+            for (let k = 0; k < 4; k++) put.push({ id: `fill${k}`, p: p0, t: t0 + (k * PPQ) / 8, d: PPQ / 8 - 4, v: 55 + k * 14 } as Note);
+            fills++;
+          }
+          m.editNotes(id, { remove: [...drop, ...ns.filter((x) => !drop.includes(x.id)).map((x) => x.id)], put: put.map(({ id: _i, ...rest2 }) => rest2) as Note[] }, false, "agent");
+        }
+        return `strokes: ${n} notes played push ${push} / pull ${pull}, leaning ${lean.join("/")} ms by the beat's steps, ${rests} rested at phrase ends${ghost < 1 ? `, pulls at ${Math.round(ghost * 100)}% chance` : ""}${fills ? `, ${fills} fill${fills === 1 ? "" : "s"}` : ""}`;
       }
       // Thin (a busy part made sparser by rule, not by chance): keep the notes that start on --grid (1/8 keeps the
       // 8ths of a 16ths shaker), drop the rest; --bars a-b limits it to those bars of the project.
