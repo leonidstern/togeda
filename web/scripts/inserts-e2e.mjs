@@ -137,7 +137,8 @@ for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 400);
 await sleep(300);
 main = await box('#headers [data-track="master"]');
 const lastTrack = await page.evaluate(() => { const r = [...document.querySelectorAll("#headers .th[data-track]")].filter((e) => e.dataset.track !== "master").at(-1).getBoundingClientRect(); return r.bottom; });
-ok("scrolled to the end, Main is under the last track", Math.abs(main.top - lastTrack) <= 1, `${main.top} vs ${lastTrack}`);
+ok("scrolled to the end, Main is in view under the last track", main.bottom > vp.top && main.top < vp.bottom && Math.abs(main.top - lastTrack) <= 1,
+  `${main.top} vs ${lastTrack}, view ${vp.top}-${vp.bottom}`);
 await page.evaluate(() => { for (const t of __arrange.model.tracks().filter((t) => t.name.startsWith("Extra"))) __arrange.model.deleteTrack(t.id); });
 await sleep(300);
 

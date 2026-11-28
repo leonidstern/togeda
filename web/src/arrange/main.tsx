@@ -2577,6 +2577,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) saveV
 function restoreView() {
   try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
   try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
+  try { const d = localStorage.getItem(DETAIL_KEY); if (d === "clip" || d === "track") st.fx = d === "track"; } catch { /* private window */ }
   try { for (const id of JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
   try {
     const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
@@ -2597,7 +2598,6 @@ function restoreView() {
   } catch { /* private window or an old value */ }
 }
 restoreView();
-try { const d = localStorage.getItem(DETAIL_KEY); if (d === "clip" || d === "track") st.fx = d === "track"; } catch { /* private window */ }
 /** The recorder on the page's engine, with the input open when `input`; false (and a toast) when the input won't open. */
 async function openRecorder(input: boolean): Promise<boolean> {
   if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
@@ -3152,6 +3152,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   // Clip or Track stays as the person left it (Leo 2026-11-28, "remember if we in track or clip mode"): in Track View a
   // clip shows its track.
   if (st.fx) { const t = model.clipById(clip.clipId)?.span.t; if (t) st.selectedTrack = t; }
+  st.fxSel = []; // Delete then acts on the clip, not a plug-in picked before
   st.range = null;
   mark = null;
   sync.setPresence({ sel: st.selection });

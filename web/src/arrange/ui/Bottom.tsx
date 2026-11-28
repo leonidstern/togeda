@@ -4,7 +4,7 @@
 // plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Cmd+=), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
@@ -46,27 +46,42 @@ export function Bottom() {
   // A smaller window keeps it within reach (the saved height comes back when the window grows again).
   const [, setWin] = useState(0);
   useEffect(() => { const on = () => setWin(innerHeight); addEventListener("resize", on); return () => removeEventListener("resize", on); }, []);
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => endDrag.current?.(), []);
   if (st.detailHidden) return null;
+  const set = (h: number) => { const v = fit(h); setHeight(v); keepHeight(v); };
   const resize = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     const y0 = e.clientY, h0 = fit(height);
     const move = (ev: PointerEvent) => setHeight(fit(h0 + y0 - ev.clientY));
-    const up = (ev: PointerEvent) => {
-      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+    const end = () => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", end);
       document.body.style.cursor = "";
-      keepHeight(fit(h0 + y0 - ev.clientY));
+      endDrag.current = null;
     };
+    const up = (ev: PointerEvent) => { end(); keepHeight(fit(h0 + y0 - ev.clientY)); };
     document.body.style.cursor = "ns-resize";
-    addEventListener("pointermove", move); addEventListener("pointerup", up);
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", end);
+    endDrag.current = end;
+  };
+  // The keyboard too (a window splitter): ↑ ↓ by 16 px, Shift by 64, Enter back to the least height.
+  const key = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === "ArrowUp") set(fit(height) + step);
+    else if (e.key === "ArrowDown") set(fit(height) - step);
+    else if (e.key === "Enter") set(DETAIL_H);
+    else return;
+    e.preventDefault(); e.stopPropagation();
   };
   return (
     <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: fit(height) }}>
       <div role="separator" aria-orientation="horizontal" aria-label="Resize the Clip and Track View" aria-valuenow={fit(height)}
         aria-valuemin={DETAIL_H} aria-valuemax={maxHeight()} data-detail-grip=""
         data-info="Drag to make the Clip and Track View taller. Double-click: back to its least height"
-        className="absolute inset-x-0 -top-[3px] h-[6px] cursor-ns-resize z-20" onPointerDown={resize}
-        onDoubleClick={() => { setHeight(DETAIL_H); keepHeight(DETAIL_H); }} />
+        tabIndex={0} onKeyDown={key}
+        className="absolute inset-x-0 -top-[3px] h-[6px] cursor-ns-resize z-20 outline-none focus-visible:bg-accent" onPointerDown={resize}
+        onDoubleClick={() => set(DETAIL_H)} />
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />
