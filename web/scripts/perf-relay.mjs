@@ -97,6 +97,13 @@ async function main() {
     clearInterval(un);
     return { out, maxUnacked: Math.max(0, ...unacked), drainMs: Date.now() - tEnd };
   }, [track, RATE, SECS]);
+  // The drain gave up after 120 s: edits still unacknowledged mean the relay stalled, not a good run.
+  const left = await A.evaluate(() => __arrange.status().unacked);
+  if (left > 0) {
+    console.error(`relay stalled: ${left} edits still not acknowledged ${Math.round(sent.drainMs / 1000)} s after the last one`);
+    await browser.close();
+    process.exit(1);
+  }
   await sleep(2000);
   const got = await B.evaluate(() => ({ edits: window.__edits, pres: window.__pres }));
   const seen = new Map();
