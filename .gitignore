@@ -11,3 +11,5 @@ docs/site/dist/
 web/test-results/
 web/scenario-fixtures/
 web/scenario-results/
+/optimize/
+/.opt-linux/

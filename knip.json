@@ -1,0 +1,56 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        ".github/**/*.mjs"
+      ],
+      "project": [
+        ".github/**/*.mjs"
+      ]
+    },
+    "web": {
+      "entry": [
+        "*.html",
+        "src/arrange/boot.ts",
+        "src/check.ts",
+        "src/*/main.{ts,tsx}",
+        "src/media/page.ts",
+        "scripts/**/*.{mjs,ts}",
+        "sw/*.js"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx}",
+        "scripts/**/*.{mjs,ts}"
+      ]
+    },
+    "edge/media": {
+      "entry": [
+        "src/index.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "edge/pages": {
+      "entry": [
+        "functions/**/*.ts"
+      ],
+      "project": [
+        "**/*.ts"
+      ]
+    }
+  },
+  "ignoreBinaries": [
+    "build",
+    "typecheck"
+  ],
+  "ignoreDependencies": [
+    "tailwindcss",
+    "@cloudflare/workers-types"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "ignoreUnresolved": [
+    "workers-types"
+  ]
+}

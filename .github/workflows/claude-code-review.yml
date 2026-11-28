@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write # the optimize read below posts one comment
       issues: read
       id-token: write
 
@@ -44,3 +44,23 @@ jobs:
           claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
+
+      # Could it be lighter? (Leo 2026-11-28, rec 15 of the PR optimize check):
+      # reads CI's "Could this PR be lighter?" numbers and the diff, and posts
+      # what to cut or speed up. Only with /review, like the review above.
+      - name: Optimize read
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Pull request ${{ github.repository }}#${{ github.event.issue.number || inputs.pr }}.
+            Read its diff (`gh pr diff`) and its comments (`gh pr view --comments`), above all CI's comment
+            "Could this PR be lighter?" (sizes, instruction counts, unused code against main) if it is there.
+            Find at most 5 concrete ways this change could be smaller, faster or drop code it no longer needs:
+            each names the file and line, what to cut or change, and what it saves, backed by the diff or the
+            numbers, never a guess. Skip style and naming. If you find nothing worth doing, say so in one line.
+            Post it as one comment with `gh pr comment <number> --body-file <file>`, starting with
+            "**Could this be lighter?**", short sentences, no headings.
+          claude_args: '--allowedTools "Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Read,Grep,Glob,Write"'
