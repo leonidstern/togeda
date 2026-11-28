@@ -683,6 +683,14 @@ The story (Leo 2026-11-28, "do recs" on story 1 and 6; motif development held): 
 - whether the opening returns (a late window like the first)
 - a line such as "a slow open (full by 40%), 3 acts, peak at 70%, a long thinning end"
 
+`arrange --like` plays the reference's arc (story 2):
+- Parts enter by its energy curve, one at a time: the first section has one part (unless the reference opens with everything), then at most one more each section. The order is chords, the top line, bass, drums.
+- Each section plays as loud as the reference's.
+- `auto --like` moves a track's level along its energy (−8 to 0 dB).
+- It thins at the end only when the reference does.
+
+vibe-bench has arcs with a known shape: one that builds to the end, an early peak that thins, and an opening that returns.
+
 `taste check` prints yours and theirs and compares the shapes, not the levels (`storyGaps`): "peak 30% earlier", "layers all in by 10%", "no thinning end", "the opening never returns", "the energy's shape differs".
 
 Choosing sounds by measuring them (Leo 2026-11-28, "u dont measure patches after?", "map patches by primitives then map fx to vibes", "do 2"):

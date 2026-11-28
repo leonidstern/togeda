@@ -260,7 +260,8 @@ export function storyOf(m: MusicLike): Story | null {
   const mid = midAvg.length ? midAvg.reduce((a, b) => a + b, 0) / midAvg.length : 1;
   const returns = ok(r(Math.max(0, 1 - lateBest / Math.max(0.05, mid)), 2), Math.min(1, n / 10));
   // Layers come in: windows until density reaches 80% of its top.
-  const fullAt = curves.density.findIndex((x) => x >= 0.8), opening = fullAt <= 1 ? "everything in at once" : fullAt / n < 0.25 ? "a quick build" : `a slow open (full by ${Math.round((fullAt / n) * 100)}%)`;
+  // (Full: the energy within 80% of its top; hits alone count a held chord's articulation as layers.)
+  const eTop = Math.max(...energy), fullAt = energy.findIndex((x) => x >= eTop * 0.8), opening = fullAt <= 1 ? "everything in at once" : fullAt / n < 0.25 ? "a quick build" : `a slow open (full by ${Math.round((fullAt / n) * 100)}%)`;
   const line = `${opening}, ${acts.length} acts, peak at ${Math.round(peakAt * 100)}%, ${resolves?.v === "ends at full" ? "ends at full" : `a ${ways.length >= 3 ? "long " : ""}thinning end (${ways.join(", ")})`}${(returns?.v ?? 0) >= 0.5 ? ", the opening returns" : ""}`;
   return { windows: n, barsPer: per, curves, energy, acts, peakAt, resolves, returns, line, sure: r(Math.min(1, n / 10), 2) };
 }
@@ -273,7 +274,7 @@ export function storyGaps(mine: Story, theirs: Story): string[] {
   const corr = sd > 0 ? cov / sd : 0, out: string[] = [];
   const dp = Math.round((mine.peakAt - theirs.peakAt) * 100);
   if (Math.abs(dp) >= 15) out.push(`peak ${Math.abs(dp)}% ${dp < 0 ? "earlier" : "later"} than theirs (${Math.round(mine.peakAt * 100)}% against ${Math.round(theirs.peakAt * 100)}%)`);
-  const full = (s2: Story) => s2.curves.density.findIndex((x) => x >= 0.8) / s2.windows;
+  const full = (s2: Story) => { const t = Math.max(...s2.energy); return s2.energy.findIndex((x) => x >= t * 0.8) / s2.windows; };
   if (full(mine) < full(theirs) - 0.2) out.push(`layers all in by ${Math.round(full(mine) * 100)}% (theirs build to ${Math.round(full(theirs) * 100)}%)`);
   if (full(mine) > full(theirs) + 0.25) out.push(`a slower build than theirs (full at ${Math.round(full(mine) * 100)}%, theirs ${Math.round(full(theirs) * 100)}%)`);
   if ((theirs.resolves?.v ?? "").startsWith("thins") && (mine.resolves?.v ?? "") === "ends at full") out.push(`no thinning end (theirs: ${theirs.resolves!.v})`);

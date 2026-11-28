@@ -17,7 +17,7 @@ export type LikeSong = {
   contrastDb?: number | null; longestStill?: number | null; fullEnergyBar?: number | null;
   busyLow?: number | null; busyMid?: number | null; busyHigh?: number | null; breakShare?: number | null;
   /** The story's curves (vibe.ts storyOf), 0-1 over the song: energy and density. */
-  story?: { energy: number[]; density: number[]; resolves: string | null } | null;
+  story?: { energy: number[]; density: number[]; resolves: string | null; atOnce?: boolean } | null;
   /** The harmony's mode as the vibe read heard it (Aeolian, Dorian, Phrygian, Ionian, Mixolydian, Lydian). */
   mode?: string | null;
 };
@@ -220,10 +220,24 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
   // scales how hard they play. A song that ends at full doesn't thin out; one that thins does, as its curve does.
   const story = songs.find((x) => x.story)?.story ?? null, total2 = sections.reduce((a, x) => a + x.bars, 0);
   const along = (v: number[], pos: number) => v[Math.min(v.length - 1, Math.max(0, Math.floor(pos * v.length)))];
-  // (Drums last: in an ambient or film reference the beat is the layer that comes in latest.)
-  const ORDER: PartClip["part"][] = ["Chords", "Bass", "Melody", "Drums"];
+  // (The low end and the beat last: a bass entering is the biggest step in energy, drums the latest layer in ambient and film.)
+  const ORDER: PartClip["part"][] = ["Chords", "Melody", "Bass", "Drums"];
+  // One layer at a time (Leo 2026-11-28, "v4 opens with everything too soon"): the first section one part, unless the
+  // reference itself opens with everything; then never more than one more part than the section before.
+  const counts = new Map<number, number>();
   const partsAt = (sec: Section & { at: number }) => {
     if (!story) return new Set(ORDER);
+    if (!counts.size) {
+      let prev = 0;
+      for (const x of sections) {
+        const e2 = along(story.energy, (x.at + x.bars / 2) / total2), lo2 = Math.min(...story.energy), hi2 = Math.max(...story.energy);
+        let k = Math.max(1, Math.min(4, Math.round(1 + (3 * (e2 - lo2)) / Math.max(0.05, hi2 - lo2))));
+        if (!prev && !story.atOnce) k = 1;
+        else if (prev) k = Math.min(k, prev + 1);
+        counts.set(x.at, k); prev = k;
+      }
+    }
+    if (counts.has(sec.at)) return new Set(ORDER.slice(0, counts.get(sec.at)!));
     // The energy curve within its own range: the lowest window one part, the highest all four.
     const e = along(story.energy, (sec.at + sec.bars / 2) / total2), lo = Math.min(...story.energy), hi = Math.max(...story.energy);
     const n = Math.max(1, Math.min(4, Math.round(1 + (3 * (e - lo)) / Math.max(0.05, hi - lo))));
@@ -234,7 +248,7 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
   const energyAt = (sec: Section & { at: number; db: number }) => {
     if (!story) return 1;
     const lvl = Math.max(0, Math.min(1, (sec.db + 20) / 22)), e = along(story.energy, (sec.at + sec.bars / 2) / total2);
-    return 0.3 + 0.5 * lvl + 0.2 * e;
+    return 0.15 + 0.65 * lvl + 0.2 * e;
   };
   if (story) said.push(`acts: parts enter along the reference's energy (${sections.map((x) => partsAt(x).size).join("-")} of 4 by section), its energy setting how hard they play`);
   sections.forEach((sec, i) => {

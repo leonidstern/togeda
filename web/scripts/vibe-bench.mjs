@@ -141,6 +141,20 @@ const kept = [];
   if (existsSync(f)) for (const n of readdirSync(f)) { try { const m = JSON.parse(readFileSync(join(f, n), "utf8")); if (Math.abs(m.seconds - 236) < 30 && m.bars > 100) kept.push(["Windhover (kept numbers)", m, { tempo: 85 }]); } catch { /* not one */ } }
 }
 
+// Story (Leo 2026-11-28, story 1 and 6): arcs with a known shape, built from sections of the parts above.
+const arc = (plan) => {
+  const bpm = 90, beat = 60 / bpm, barLen = Math.round(4 * beat * R), total = plan.length * 8;
+  const o = new Float32Array(total * barLen + R);
+  plan.forEach((sec, k) => {
+    const part = song({ bpm, bars: 8, drums: sec.drums ? "full" : "none", parts: [...(sec.chords ? ["chords"] : []), ...(sec.bass ? ["bass"] : [])], pad: true, pluck: !!sec.pluck });
+    for (let i = 0; i < 8 * barLen && i < part.length; i++) o[k * 8 * barLen + i] += part[i] * (sec.gain ?? 1);
+  });
+  return mono(o);
+};
+add("arc: builds to the end", () => arc([{ chords: 1, gain: 0.5 }, { chords: 1, bass: 1, gain: 0.7 }, { chords: 1, bass: 1, pluck: 1, gain: 0.85 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }]), { peakAfter: 0.6, notAtOnce: true });
+add("arc: early peak, then thins", () => arc([{ chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, bass: 1, pluck: 1, gain: 0.7 }, { chords: 1, bass: 1, gain: 0.5 }, { chords: 1, gain: 0.3 }]), { peakBefore: 0.4, thins: true });
+add("arc: the opening returns", () => arc([{ chords: 1, gain: 0.5 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, gain: 0.5 }]), { returns: true });
+
 // ---- Omnisphere (OMNI=1, Mac with Omnisphere and its mapped library): the same notes through it, as agents use it.
 const omni = [];
 if (process.env.OMNI) {
@@ -215,6 +229,12 @@ for (const c of cases) {
   if (e.hissier) hit("hiss", (val(vb.texture.hiss) ?? 0) > (val(read.get(e.hissier).texture.hiss) ?? 1e9) || (val(vb.texture.floorDb) ?? -1e9) > (val(read.get(e.hissier).texture.floorDb) ?? 1e9) + 3, `${c.name}: hiss ${val(vb.texture.hiss)} floor ${val(vb.texture.floorDb)}`);
   if (e.mode) hit("mode", val(vb.harmony.mode) === e.mode, `${c.name}: ${val(vb.harmony.mode)}`);
   if (e.drone !== undefined) hit("drone", !!val(vb.harmony.drone) === e.drone && (!e.drone || (vb.harmony.drone?.sure ?? 0) >= 0.5), `${c.name}: ${val(vb.harmony.drone)}`);
+  const st = vb.story;
+  if (e.peakAfter !== undefined) hit("story", !!st && st.peakAt >= e.peakAfter, `${c.name}: peak at ${st?.peakAt}`);
+  if (e.peakBefore !== undefined) hit("story", !!st && st.peakAt <= e.peakBefore, `${c.name}: peak at ${st?.peakAt}`);
+  if (e.notAtOnce) hit("story", !!st && !/everything in at once/.test(st.line), `${c.name}: ${st?.line}`);
+  if (e.thins) hit("story", !!st && /^thins/.test(st.resolves?.v ?? ""), `${c.name}: ${st?.resolves?.v}`);
+  if (e.returns) hit("story", !!st && (st.returns?.v ?? 0) >= 0.5, `${c.name}: returns ${st?.returns?.v}`);
   const mo = vb.motion;
   if (e.kind) hit("motion", mo.kind === e.kind, `${c.name}: ${mo.kind} (${val(mo.moving)})`);
   if (e.sweeps) hit("motion", (val(mo.sweeps) ?? 0) >= e.sweeps, `${c.name}: sweeps ${val(mo.sweeps)}`);
@@ -228,7 +248,7 @@ for (const c of cases) {
 }
 if (!process.env.KEEP) rmSync(DIR, { recursive: true, force: true }); else console.log("kept", DIR);
 // Floors (2026-11-28, first run): what each measure reached; a change that drops one fails.
-const FLOOR = { motion: 0.5, "felt tempo": 0.6, wet: 0.5, decay: 0.5, width: 0.5, "pre-delay": 0, layers: 0.6, attack: 0.5, noisy: 0.5, harsh: 0.5, hiss: 0.5, mode: 0.5, drone: 0.5, "vibe words": 0.5 };
+const FLOOR = { story: 0.5, motion: 0.5, "felt tempo": 0.6, wet: 0.5, decay: 0.5, width: 0.5, "pre-delay": 0, layers: 0.6, attack: 0.5, noisy: 0.5, harsh: 0.5, hiss: 0.5, mode: 0.5, drone: 0.5, "vibe words": 0.5 };
 let bad = 0;
 for (const [k, s] of score) {
   const rate = s.ok / s.n, low = rate < (FLOOR[k] ?? 0);
