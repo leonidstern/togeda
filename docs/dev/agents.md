@@ -130,6 +130,12 @@ into the project. `togeda auto <p> <track> "<plug-in>/<parameter>" 1=0.2
 or `auto` on a plug-in with no names yet, load it once in the headless
 plug-in host (`learnParams`) and save its settings and parameter names into
 the project as the app does, so agents and the app's lane names have them.
+`fx param` sets through the host and prints the plug-in's own text ("Compression
+Threshold  -16 dB  (0.7)"); a value in its units (`-16dB`, `4:1`, `30ms`, or a
+word like `Ext.`) is found on the plug-in's scale (21 points, then halving),
+set to the nearest it has, saying so when it's between steps or out of range.
+`fx show` reads the texts from the plug-in each time (Leo 2026-11-28, from
+mastering a score: "Threshold 0.6 dB" said nothing about what was set).
 Touch and Latch record plug-in lanes (`fxAutoMove` in main.tsx, the panel's
 `autoMove`; the held parameter's lane is left out of what Bridge gets,
 `BridgeClient.holdFx`). Checked: headless-e2e (printed

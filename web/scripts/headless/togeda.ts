@@ -57,6 +57,7 @@ const KEEP = join(homedir(), ".togeda");
 const home = (p: string) => resolve(p.replace(/^~(?=\/|$)/, homedir()));
 /** One decimal, as the numbers in reports. */
 const r1 = (x: number) => Math.round(x * 10) / 10;
+const round = (x: number, d: number) => Math.round(x * 10 ** d) / 10 ** d;
 /** Hz as words: 250 Hz, 2 kHz. */
 const hzText = (x: number) => (x >= 1000 ? `${x / 1000} kHz` : `${x} Hz`);
 /** A slot key, as the page makes ids (16 url-safe characters). */
@@ -1463,7 +1464,7 @@ async function openHost(dbg: (w: string) => void = () => {}) {
  * parameters saved into the project as the app saves them, so `fx show`,
  * `auto` and the app's lane names have them. Quietly nothing without a host.
  */
-async function learnParams(o: Open, t: Track, keys?: string[]): Promise<number> {
+async function learnParams(o: Open, t: Track, keys?: string[], read?: Map<string, { id: string; text: string; v: number }[]>): Promise<number> {
   const want = t.fx.filter((s) => (keys ? keys.includes(s.key) : !s.info?.length) && !s.plugin.startsWith("Hardware:"));
   if (!want.length || !hostBin()) return 0;
   const { ws, close } = await openHost();
@@ -1481,13 +1482,110 @@ async function learnParams(o: Open, t: Track, keys?: string[]): Promise<number> 
       if (chain.slots?.find((x: { key: string }) => x.key === s.key)?.status !== "ok") continue;
       ws.send({ t: "state", track: id, key: s.key });
       const st = await ws.next((x: { t: string; key?: string; track?: string }) => x.t === "state" && x.track === id && x.key === s.key, false, 30_000);
-      if (st.params?.length) { o.model.setFxState(t.id, s.key, s.plugin, st.data, st.params); n++; }
+      // `read`: only what the plug-in shows now, nothing saved (fx show).
+      if (st.params?.length) { if (read) read.set(s.key, st.params); else o.model.setFxState(t.id, s.key, s.plugin, st.data, st.params); n++; }
     }
     ws.send({ t: "unchain", track: id });
   } finally {
     await close();
   }
   return n;
+}
+
+/** A number and its unit from a plug-in's text or a value typed in its units ("-16 dB", "4:1", "1.2 kHz", "30ms"). */
+function unitValue(text: string): { n: number; unit: string } | null {
+  const t = text.trim().replace(/,/g, ".");
+  if (/^-?\s*inf/i.test(t) || /^-\s*∞/.test(t)) return { n: -Infinity, unit: t.replace(/^-?\s*(inf(inity)?|∞)\s*/i, "").toLowerCase() };
+  const m = /(-?\d+(?:\.\d+)?)\s*(k(?=hz)|k(?![a-z]))?\s*(:\s*1|[a-z%°]+)?/i.exec(t);
+  if (!m) return null;
+  let n = Number(m[1]), unit = (m[3] ?? "").toLowerCase().replace(/\s/g, "");
+  if (m[2]) n *= 1000;
+  if (unit === "s" || unit === "sec" || unit === "secs") { n *= 1000; unit = "ms"; }
+  if (unit === "khz") { n *= 1000; unit = "hz"; }
+  return { n, unit };
+}
+
+/** A value typed in the plug-in's own units (has a unit, a ratio or a word), not a plain 0-1 number. */
+const inUnits = (v: string) => !/^-?\d*\.?\d+$/.test(v.trim());
+
+/**
+ * A parameter set through the headless plug-in host, so its own text comes back (Leo 2026-11-28, from mastering
+ * a score: "Threshold 0.6 dB" said nothing about the 0-1 value set). A plain number is the 0-1 value; a value in
+ * the plug-in's units ("-16dB", "4:1", "30 ms", "on") is found on the plug-in's own scale: 21 points across,
+ * then halving between the two around it, kept as the closest the plug-in shows. The settings and texts are
+ * saved into the project, as the app saves them.
+ */
+async function setParamShown(o: Open, t: Track, s: FxSlot, want: string, value: string): Promise<{ id: string; name: string; v: number; text: string; asked?: string } | null> {
+  if (!hostBin() || s.plugin.startsWith("Hardware:")) return null;
+  const { ws, close } = await openHost();
+  try {
+    const id = `param:${t.id}`;
+    ws.send({ t: "chain", track: id, trackName: `${t.name} (parameters)`, project: o.project, projectName: o.name, rate: 48000,
+      slots: [{ key: s.key, plugin: s.plugin, bypass: true, by: s.by, params: s.params, state: slotState(o, s) }] });
+    for (;;) {
+      const c = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
+      if (c.t === "error") throw new Error(`${s.name} didn't load in the plug-in host`);
+      const st = c.slots?.find((x: { key: string }) => x.key === s.key)?.status;
+      if (st === "ok") break;
+      if (st !== "loading") throw new Error(`${s.name} didn't load in the plug-in host (${st})`);
+    }
+    ws.send({ t: "params", track: id, key: s.key });
+    const { list } = await ws.next((x: { t: string; track?: string }) => x.t === "params" && x.track === id, false, 30_000) as { list: { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number }[] };
+    const w = want.toLowerCase();
+    const par = list.find((x) => x.id === want) ?? list.find((x) => x.name.toLowerCase() === w) ?? list.find((x) => String(x.i) === want) ?? list.find((x) => x.name.toLowerCase().includes(w));
+    if (!par) throw new Error(`${s.name} has no parameter "${want}": togeda fx <project> ${t.name} show <n> lists them`);
+    const set = async (v: number) => {
+      ws.send({ t: "set", track: id, key: s.key, id: par.id, v });
+      const r = await ws.next((x: { t: string; track?: string; id?: string }) => x.t === "param" && x.track === id && x.id === par.id, false, 10_000) as { v: number; text: string };
+      return { v: r.v, text: r.text };
+    };
+    let best: { v: number; text: string };
+    if (!inUnits(value)) best = await set(Math.max(0, Math.min(1, num(value, "value (0-1)"))));
+    else {
+      const goal = unitValue(value), word = value.trim().toLowerCase();
+      const tried: { v: number; text: string; n: number | null }[] = [];
+      const at = async (v: number) => { const r = await set(v); const u = unitValue(r.text); tried.push({ ...r, n: u ? u.n : null }); return tried[tried.length - 1]; };
+      for (let i = 0; i <= 20; i++) await at(i / 20);
+      // A word ("on", "Opto", "Hard"): the first point whose text is it.
+      const named = tried.find((x) => x.text.trim().toLowerCase() === word) ?? tried.find((x) => x.text.toLowerCase().includes(word));
+      if (!goal || (named && !/\d/.test(word))) {
+        if (!named) throw new Error(`${par.name} never shows "${value}" (it goes ${tried[0].text} to ${tried[tried.length - 1].text})`);
+        best = await set(named.v);
+      } else {
+        const g = goal.n, dist = (x: { n: number | null }) => (x.n === null ? Infinity : x.n === g ? 0 : Math.abs(x.n - g));
+        const num0 = tried.filter((x) => x.n !== null && Number.isFinite(x.n));
+        if (!num0.length) throw new Error(`${par.name} shows no numbers (${tried[0].text}): give a 0-1 value`);
+        // Two neighbours either side of the value: halve between them.
+        let lo: number | null = null;
+        for (let i = 0; i + 1 < tried.length; i++) {
+          const a = tried[i].n, b = tried[i + 1].n;
+          if (a !== null && b !== null && (a - g) * (b - g) <= 0 && a !== b) { lo = i; break; }
+        }
+        if (lo !== null) {
+          let a = tried[lo], b = tried[lo + 1];
+          for (let k = 0; k < 16; k++) {
+            const mid = await at((a.v + b.v) / 2);
+            if (mid.n === null) break;
+            if ((a.n! - g) * (mid.n - g) <= 0) b = mid; else a = mid;
+            if (Math.abs(b.v - a.v) < 1e-5) break;
+          }
+        }
+        const pick = tried.reduce((x, y) => (dist(y) < dist(x) ? y : x));
+        best = { ...(await set(pick.v)) };
+        if (lo === null) (best as { asked?: string }).asked = `${value} is past its range (${num0[0].text} to ${num0[num0.length - 1].text})`;
+        else if (dist(pick) > Math.max(0.05, Math.abs(g) * 0.01)) (best as { asked?: string }).asked = `${value} isn't one of its steps`;
+      }
+    }
+    // The plug-in's settings and every parameter's text now, into the project.
+    ws.send({ t: "state", track: id, key: s.key });
+    const st = await ws.next((x: { t: string; key?: string; track?: string }) => x.t === "state" && x.track === id && x.key === s.key, false, 30_000);
+    o.model.setFxParam(t.id, s.key, par.id, best.v);
+    if (st.params?.length) o.model.setFxState(t.id, s.key, s.plugin, st.data, st.params);
+    ws.send({ t: "unchain", track: id });
+    return { id: par.id, name: par.name, v: best.v, text: best.text, asked: (best as { asked?: string }).asked };
+  } finally {
+    await close();
+  }
 }
 
 /**
@@ -3210,9 +3308,9 @@ export const OPS: Record<string, Op> = {
     }),
   },
   fx: {
-    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
+    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <0-1 | value in its units: -16dB, 4:1, 30ms, a word> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
     write: true,
-    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet), list its own presets or load one by name; Omnisphere (Spectrasonics): load a patch from the person's library, an FX rack preset or one effect",
+    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1, or in the plug-in's own units, found on its scale; prints the plug-in's own text), show one's parameters as the plug-in shows them now, list its own presets or load one by name; Omnisphere (Spectrasonics): load a patch from the person's library, an FX rack preset or one effect",
     run: async (o, a) => {
       const [tname, action, ...args] = a.pos;
       const m = o.model;
@@ -3242,14 +3340,24 @@ export const OPS: Record<string, Op> = {
       else if (action === "bypass") m.setFxBypass(t.id, s.key, args[1] !== "off");
       else if (action === "move") { m.placeFx(t.id, s.key, Math.max(0, num(args[1], "to") - 1)); m.doc.commit(); }
       else if (action === "param") {
-        const want = args[1] ?? "", v = Math.max(0, Math.min(1, num(args[2], "value (0-1)")));
+        const want = args[1] ?? "", value = args.slice(2).join(" ");
+        if (!value) throw new Error("param <n> <parameter> <value>: 0-1, or in the plug-in's units (-16dB, 4:1, 30ms)");
+        // Through the plug-in host: its own text back, and values in its units (Leo 2026-11-28).
+        const r = await setParamShown(o, m.track(t.id) ?? m.masterTrack() ?? t, s, want, value).catch((e) => { if (inUnits(value)) throw e; return null; });
+        if (r) return `${s.name}  ${r.name}  ${r.text}  (${round(r.v, 4)})${r.asked ? `\n  ${r.asked}: set to the nearest` : ""}`;
+        if (inUnits(value)) throw new Error(NO_HOST);
         const info = s.info?.find((p) => p.id === want || p.name.toLowerCase() === want.toLowerCase());
-        m.setFxParam(t.id, s.key, info?.id ?? want, v);
+        m.setFxParam(t.id, s.key, info?.id ?? want, Math.max(0, Math.min(1, num(value, "value (0-1)"))));
       } else if (action === "show") {
+        // The plug-in's own text for each value (Leo 2026-11-28): read again from the plug-in when a value was set
+        // without it (auto, the TUI, an older run), so "Threshold" says -16.0 dB, not 0.6.
+        const cur = s, now = new Map<string, { id: string; text: string; v: number }[]>();
+        if (!learned) await learnParams(o, m.track(t.id) ?? m.masterTrack() ?? t, [s.key], now).catch(() => 0);
+        const live = new Map((now.get(s.key) ?? []).map((x) => [x.id, x]));
         o.readOnly = !learned;
-        const p = s.params, info = s.info ?? [];
-        return [`${s.name} (${s.vendor} ${s.format})${s.bypass ? " bypassed" : ""}`, ...(info.length
-          ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? x.text ?? "?"}${x.unit && p[x.id] !== undefined ? ` ${x.unit}` : ""}`)
+        const p = cur.params, info = (cur.info ?? []).map((x) => ({ ...x, text: live.get(x.id)?.text ?? x.text, v: live.get(x.id)?.v ?? p[x.id] }));
+        return [`${cur.name} (${cur.vendor} ${cur.format})${cur.bypass ? " bypassed" : ""}`, ...(info.length
+          ? info.map((x) => `  ${x.id}  ${x.name}  ${x.text || "?"}${x.unit && x.text && !x.text.toLowerCase().includes(x.unit.toLowerCase()) ? ` ${x.unit}` : ""}${(p[x.id] ?? x.v) !== undefined ? `  (${round(p[x.id] ?? x.v, 4)})` : ""}`)
           : ["  no parameter names: the plug-in host couldn't load it here (set by id meanwhile)"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
       } else if (action === "fxrack" || action === "effect") {
         // Omnisphere's own effects (Leo 2026-11-28, "omnisphere fx as well?"): a rack preset, or one unit and its settings.
