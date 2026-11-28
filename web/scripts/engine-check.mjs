@@ -19,8 +19,9 @@ const now = hash.digest("hex");
 const built = existsSync(join(out, "daw_engine.wasm"));
 if (built && existsSync(stamp) && readFileSync(stamp, "utf8") === now) process.exit(0);
 
+// `emcc --version` exits 0 when the SDK works (`emcmake --version` prints its usage and exits 1); the build step reports any emcmake failure.
 let emcmake = true;
-try { execFileSync("emcmake", ["--version"], { stdio: "ignore" }); } catch { emcmake = false; }
+try { execFileSync("emcc", ["--version"], { stdio: "ignore" }); } catch { emcmake = false; }
 if (!emcmake) {
   if (!built) {
     console.error("No engine in web/public/engine and no Emscripten to build it: install emsdk 4.0.10, or use pnpm dev:staging (staging's engine).");
