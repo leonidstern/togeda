@@ -24,6 +24,7 @@ namespace bridge {
 
 struct Slot {
     std::string key;       // the browser's slot id (stable across reorders)
+    uint64_t serial = 0;   // which plug-in made for the key (a replaced one's late messages are not the new one's)
     std::string pluginId;
     std::string name;
     std::shared_ptr<Plugin> plugin;
