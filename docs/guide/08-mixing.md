@@ -8,8 +8,8 @@ and watch LUFS and true peak.
 ## Mixer
 
 **A full mixer, under your clips.** The mixer is in **Session View**, under
-the clip columns, as in Ableton Live. Press **Cmd+=**, the Mix window key in
-Pro Tools, or **Tab** with Live keys, or **X** with Logic keys.
+the clip columns, as in Ableton Live. Press **Tab**, as in Live, or **Cmd+=**,
+the Mix window key in Pro Tools.
 
 Each strip has the Out pop-up, a knob for each send, the peak level, volume,
 pan, fader and meter, the track number (turns the track on and off) and

@@ -5874,7 +5874,7 @@ commands.push(
   { id: "range-grow-up", label: "Extend Selection to Track Above", group: "Edit", keys: isMac ? ["Ctl+Shift+P"] : [], run: () => rangeTrack(-1, true), viewer: true },
   { id: "range-grow-down", label: "Extend Selection to Track Below", group: "Edit", keys: isMac ? ["Ctl+Shift+;"] : [], run: () => rangeTrack(1, true), viewer: true },
   // Pro Tools' Tab to Transient. Its previous-hit key on Windows (Ctrl+Tab) is the browser's.
-  { id: "hit-next", label: "Go to Next Hit", group: "Edit", keys: ["Tab", "Alt+ArrowRight"], run: () => toTransient(1, false), viewer: true },
+  { id: "hit-next", label: "Go to Next Hit", group: "Edit", keys: ["Alt+ArrowRight"], run: () => toTransient(1, false), viewer: true },
   { id: "hit-prev", label: "Go to Previous Hit", group: "Edit", keys: isMac ? ["Alt+Tab", "Alt+ArrowLeft"] : ["Alt+ArrowLeft"], run: () => toTransient(-1, false), viewer: true },
   { id: "hit-extend", label: "Select to Next Hit", group: "Edit", keys: ["Shift+Tab", "Shift+Alt+ArrowRight"], run: () => toTransient(1, true), viewer: true },
   { id: "hit-extend-back", label: "Select to Previous Hit", group: "Edit", keys: isMac ? ["Shift+Alt+Tab", "Shift+Alt+ArrowLeft"] : ["Shift+Alt+ArrowLeft"], run: () => toTransient(-1, true), viewer: true },
@@ -5974,7 +5974,7 @@ commands.push(
   { id: "mute", label: "Mute Selected Tracks", step: "Mute", group: "Tracks", keys: ["Shift+M", "M", "0"], run: () => { const t = selected(); if (t) ctx.act.mute(t.id); } },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   // Pro Tools' Mix / Edit window key: the Session View is Togeda's mixer.
-  { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
+  { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab", "Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
   // Pro Tools keys: Option+Shift+D is Duplicate Track there, so this one is clicked (Clip | Track) or Shift+Tab in Live keys.
   { id: "detail", label: "Clip View or Track View", group: "View", keys: [], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
@@ -6142,7 +6142,7 @@ const LOGIC_KEYS: Record<string, string[]> = {
   "new-track": ["Mod+Alt+A"],
   "taller": ["Mod+ArrowDown", "Alt+="],
   "shorter": ["Mod+ArrowUp", "Alt+-"],
-  "view": ["Alt+V", "X"],
+  "view": ["Alt+V", "X", "Tab"],
   "detail-view": ["E", "Alt+D"],
   "picture-window": ["Mod+9"],
   "zoom-in": ["Mod+ArrowRight", "="],
@@ -6187,7 +6187,7 @@ const CUBASE_KEYS: Record<string, string[]> = {
   "hit-extend-back": ["Shift+Alt+B"],
   "solo": ["S"],
   "mute": ["M"],
-  "view": ["F3", "Mod+="],
+  "view": ["F3", "Mod+=", "Tab"],
   "detail-view": ["Mod+Alt+E", "Alt+D"],
   "zoom-in": ["H", "="],
   "zoom-out": ["G", "-"],
@@ -6224,7 +6224,7 @@ const S1_KEYS: Record<string, string[]> = {
   "solo": ["S"],
   "mute": ["M", "0"],
   "new-track": ["T", "Mod+Alt+T"],
-  "view": ["F3", "Mod+="],
+  "view": ["F3", "Mod+=", "Tab"],
   "detail-view": ["F2", "Alt+D"],
   "zoom-in": ["E", "="],
   "zoom-out": ["W", "-"],
@@ -6259,7 +6259,7 @@ const REAPER_KEYS: Record<string, string[]> = {
   "hit-prev": ["Shift+Tab", "Alt+ArrowLeft"],
   "hit-extend": ["Shift+Alt+ArrowRight"],
   "hit-extend-back": ["Shift+Alt+ArrowLeft"],
-  "view": isMac ? ["Mod+="] : ["Mod+M", "Mod+="],
+  "view": isMac ? ["Mod+=", "Tab"] : ["Mod+M", "Mod+=", "Tab"],
   "taller": ["PageUp", "Alt+="],
   "shorter": ["PageDown", "Alt+-"],
   "zoom-sel": isMac ? ["Mod+PageUp", "Z"] : ["Z"],
@@ -6321,7 +6321,7 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
     return /^(Arrow|Page)|^(Home|End)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
   }
-  return t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA";
+  return t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable;
 };
 
 // Space: a tap plays or stops; holding it turns the pointer into a hand that
@@ -6415,9 +6415,10 @@ addEventListener("keydown", (ev) => {
     return;
   }
   lastKey = ev.code;
-  // Tab goes to the next hit from anywhere but a control someone tabbed to: there it moves the focus on.
+  // Tab switches Arrangement and Session View (Leo 2026-11-28, every key set) from anywhere but a
+  // control someone tabbed to: there it moves the focus on. A click's focus (a list, the piano roll) isn't :focus-visible.
   const tab = ev.code === "Tab";
-  if (tab && t !== document.body && t.matches(FOCUSABLE)) return;
+  if (tab && t !== document.body && t.matches(FOCUSABLE) && t.matches(":focus-visible")) return;
   if ((c.id === "copy" || c.id === "cut") && getSelection()?.toString()) return; // copying text from a panel
   // Every key that is Togeda's stays Togeda's, even where it does nothing right
   // now: otherwise the browser bookmarks (Cmd+D), opens Downloads (Cmd+J) or, on

@@ -3,7 +3,7 @@
 **Edit the way you already know.** Arrangement View is the project's
 timeline: tracks top to bottom, time left to right. Editing works as in Pro
 Tools: the Selector, Separate, Heal, Batch Fades, Strip Silence, Tab to
-Transients, Beat Detective (Quantize Audio) and clip gain. Zoom all the way
+Transients (on Option+→ here), Beat Detective (Quantize Audio) and clip gain. Zoom all the way
 down to single samples.
 
 ![Arrangement View](images/arrangement.png)
@@ -336,14 +336,12 @@ someone moves meanwhile keeps its move.
 
 ### Going to the next hit
 
-**Jump from hit to hit.** **Tab** moves the playhead to the next hit in the
-selected track's audio, such as a drum hit or the start of a note or word,
-or to the next clip edge. **Option+Tab** goes to the one before, as Tab to
-Transients does in Pro Tools. **Option+→** and **Option+←** do the same. On
-Windows, **Alt+←** is the one before.
+**Jump from hit to hit.** **Option+→** moves the playhead to the next hit in
+the selected track's audio, such as a drum hit or the start of a note or word,
+or to the next clip edge, as Tab to Transients does in Pro Tools. **Option+←**
+or **Option+Tab** goes to the one before. Tab itself switches Arrangement and
+Session View. On Windows, **Alt+→** and **Alt+←**.
 
-- With [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper),
-  Tab switches views, and the Option+arrow keys go to the hits.
 - With Logic keys, **Control+.** and **Control+,** go to the next and
   previous hit, as in Logic.
 - Add **Shift** to select from the playhead up to the hit, or to extend a

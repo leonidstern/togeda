@@ -4,10 +4,8 @@
 while the project plays, as in Ableton Live. Try out arrangements, play
 over the parts of a song, or audition ideas without touching the timeline.
 
-Press **Cmd+=** to open it, as Pro Tools' Mix window, or click the view icon
-at the bottom right. With
-[Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)
-press **Tab**, and with Logic keys **Option+V** or **X**.
+Press **Tab** to open it, as in Live, or **Cmd+=**, as Pro Tools' Mix
+window, or click the view icon at the bottom right.
 
 Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With
@@ -80,4 +78,4 @@ shared like everything else.
 Scenes and their clips travel with **DAWproject** files. An import adds the
 other DAW's clip launcher scenes after yours, and an export writes yours.
 
-**Cmd+=** (Live keys: **Tab**, Logic keys: **Option+V** or **X**) goes back to the arrangement.
+**Tab** or **Cmd+=** goes back to the arrangement.

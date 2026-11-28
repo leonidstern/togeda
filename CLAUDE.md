@@ -134,6 +134,10 @@ follow, add one line here in the same PR.
   for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
   the playhead to where play started (Control+N toggles; other sets don't).
   Point edits (split, paste, fades, trims) use the insert line while stopped.
+- Tab switches Arrangement and Session View in every key set (Leo
+  2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
+  on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps
+  Tab for focus, text fields keep it.
 - Ardour edit picks (Leo 2026-10-29): Lock Clips is Pro Tools' Time Lock
   (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
   shared (Cmd-click S), section edits (duplicate, move, delete with time, the
