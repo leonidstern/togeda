@@ -23,13 +23,17 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -59,7 +63,7 @@ constexpr const wchar_t* kFlyoutClass = L"TogedaBridgeFlyout";
 constexpr const wchar_t* kSettingsClass = L"TogedaBridgeSettings";
 constexpr const wchar_t* kKey = L"Software\\Togeda Bridge";
 constexpr const wchar_t* kGuide = L"https://togeda.app/docs/togeda-app";
-constexpr UINT kRun = WM_APP + 1;   // lParam: a std::function<void()>* from postMain
+constexpr UINT kRun = WM_APP + 1;   // only wakes the thread: the functions wait in a RunQueue (a message's lParam is anyone's to send)
 constexpr UINT kTray = WM_APP + 2;  // the notification-area icon
 constexpr UINT kShow = WM_APP + 3;  // a second start asks this one to show its window
 constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2, kCaptureTimer = 3;
@@ -81,7 +85,8 @@ COLORREF dotColor(PanelDot d) {
     }
 }
 
-HWND gWindow = nullptr, gFlyout = nullptr, gSettings = nullptr;
+std::atomic<HWND> gWindow{nullptr};  // set and cleared on the main thread, read by postMain and the watchdog
+HWND gFlyout = nullptr, gSettings = nullptr;
 std::unique_ptr<Bridge> gBridge;
 std::unique_ptr<Updater> gUpdater;
 int gDpi = 96;
@@ -101,9 +106,42 @@ HFONT font(int size, int weight = FW_NORMAL) {
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
 }
 
+// Functions for another thread's message loop. They wait here, in this process, and kRun
+// only wakes the loop: a pointer in a window message could come from any process on the desktop.
+struct RunQueue {
+    std::mutex mu;
+    std::deque<std::function<void()>> items;
+
+    void add(std::function<void()> fn) {
+        std::lock_guard<std::mutex> lock(mu);
+        items.push_back(std::move(fn));
+    }
+    // Everything waiting runs, outside the lock; what those functions post comes with its own wake.
+    void runAll() {
+        std::deque<std::function<void()>> now;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            now.swap(items);
+        }
+        for (auto& fn : now) fn();
+    }
+    void drop() {
+        std::deque<std::function<void()>> gone;
+        std::lock_guard<std::mutex> lock(mu);
+        gone.swap(items);
+    }
+};
+RunQueue gMainRuns;
+
 void postMain(std::function<void()> fn) {
-    auto* heap = new std::function<void()>(std::move(fn));
-    if (!gWindow || !PostMessageW(gWindow, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+    const HWND h = gWindow.load();
+    if (!h) return;
+    {
+        std::lock_guard<std::mutex> lock(gMainRuns.mu);
+        if (!gWindow.load()) return;  // the window is gone (WM_DESTROY clears the queue after clearing this)
+        gMainRuns.items.push_back(std::move(fn));
+    }
+    PostMessageW(h, kRun, 0, 0);
 }
 
 std::wstring w(const std::string& s) { return toWide(s); }
@@ -1198,7 +1236,9 @@ void registerInstall(const std::wstring& exe) {
 // A downloaded Togeda.exe started from anywhere (Downloads): it copies itself
 // to %LOCALAPPDATA%\Programs\Togeda and starts from there. Local builds and
 // --portable run where they are.
-bool installAndRestart(const std::vector<std::string>& args) {
+// `single` is the one-bridge mutex this start owns: released just before the installed copy starts
+// (which takes it), and taken again if that start fails. True when this start should end.
+bool installAndRestart(const std::vector<std::string>& args, HANDLE& single) {
     if (DAW_BRIDGE_BUILD_NUMBER == 0 || installed() || std::getenv("DAW_BRIDGE_WEB_DIR") || std::getenv("DAW_BRIDGE_SNAPSHOT") ||
         std::getenv("DAW_BRIDGE_STUDIO_SHOT") || std::find(args.begin(), args.end(), "--portable") != args.end())
         return false;
@@ -1210,7 +1250,19 @@ bool installAndRestart(const std::vector<std::string>& args) {
     for (size_t i = 1; i < args.size(); i++) cmd += L" \"" + w(args[i]) + L"\"";
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(target.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) return false;
+    ReleaseMutex(single);
+    CloseHandle(single);
+    single = nullptr;
+    if (!CreateProcessW(target.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+        single = CreateMutexW(nullptr, TRUE, L"Local\\TogedaBridge");
+        if (single && GetLastError() == ERROR_ALREADY_EXISTS) {  // another start took it meanwhile: it runs, this one ends
+            CloseHandle(single);
+            single = nullptr;
+            if (HWND other = FindWindowW(kClass, nullptr)) PostMessageW(other, kShow, 0, 0);
+            return true;
+        }
+        return false;
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
@@ -1297,7 +1349,11 @@ bool confirmStopping(const std::vector<std::string>& busy, const wchar_t* title,
     c.pButtons = buttons;
     c.nDefaultButton = IDCANCEL;
     int pressed = IDCANCEL;
-    if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, nullptr))) return true;
+    if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, nullptr))) {
+        // No dialog is no consent: ask the plain way, with Cancel as the default.
+        const std::wstring plain = std::wstring(title) + L"\n\n" + text;
+        return MessageBoxW(c.hwndParent, plain.c_str(), L"Togeda", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONWARNING) == IDOK;
+    }
     return pressed == IDOK;
 }
 
@@ -1479,12 +1535,24 @@ void reveal(const std::string& path) {
 }
 
 // The main thread didn't answer for 4 s: a line in hangs.log (as the Mac's watchdog).
+// Stopped and joined at exit (stopWatchdog): its wait ends at once on the event.
+std::thread gWatchdog;
+HANDLE gWatchdogStop = nullptr;
+
+void stopWatchdog() {
+    if (gWatchdogStop) SetEvent(gWatchdogStop);
+    if (gWatchdog.joinable()) gWatchdog.join();
+    if (gWatchdogStop) CloseHandle(gWatchdogStop);
+    gWatchdogStop = nullptr;
+}
+
 void startWatchdog(fs::path dir) {
-    std::thread([dir] {
+    gWatchdogStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    gWatchdog = std::thread([dir] {
         bool hung = false;
         for (;;) {
-            Sleep(1000);
-            HWND h = gWindow;
+            if (WaitForSingleObject(gWatchdogStop, 1000) != WAIT_TIMEOUT) return;
+            HWND h = gWindow.load();
             if (!h) return;
             DWORD_PTR r = 0;
             const bool answered = SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 4000, &r) != 0;
@@ -1501,7 +1569,7 @@ void startWatchdog(fs::path dir) {
             }
             hung = !answered;
         }
-    }).detach();
+    });
 }
 
 // ---------- Window procedures ----------
@@ -1556,11 +1624,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     switch (msg) {
-    case kRun: {
-        std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(lp));
-        (*fn)();
+    case kRun:
+        gMainRuns.runAll();
         return 0;
-    }
     case kShow:
         showStudio();
         return 0;
@@ -1639,6 +1705,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(hwnd, kRefreshTimer);
         Shell_NotifyIconW(NIM_DELETE, &gTrayIcon);
         gWindow = nullptr;  // postMain drops what comes in while the bridge stops
+        gMainRuns.drop();
         gBridge.reset();
         PostQuitMessage(0);
         return 0;
@@ -1691,11 +1758,11 @@ void registerLink() {
 bool runPluginsHere(HINSTANCE instance, int argc, const char* const* argv, int& rc) {
     if (argc < 2 || std::strcmp(argv[1], "--plugins") != 0) return false;
     static HWND runner = nullptr;  // runs posted functions on this thread, as postMain does for the app
+    static RunQueue runs;
     WNDCLASSEXW wc{sizeof wc};
     wc.lpfnWndProc = [](HWND h, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
         if (msg == kRun) {
-            std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(lp));
-            (*fn)();
+            runs.runAll();
             return 0;
         }
         return DefWindowProcW(h, msg, wp, lp);
@@ -1708,15 +1775,15 @@ bool runPluginsHere(HINSTANCE instance, int argc, const char* const* argv, int& 
     hooks.makeHost = [](const std::string& format, const fs::path& dataDir) -> std::unique_ptr<Host> {
         if (format == "VST3") return makeVst3Host(dataDir, {});
         if (format == "CLAP") return makeClapHost(dataDir, {}, [](std::function<void()> fn) {
-            auto* heap = new std::function<void()>(std::move(fn));
-            if (!PostMessageW(runner, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+            runs.add(std::move(fn));
+            PostMessageW(runner, kRun, 0, 0);
         });
         if (format == "Test") return makeTestHost();
         return nullptr;
     };
     hooks.post = [](std::function<void()> fn) {
-        auto* heap = new std::function<void()>(std::move(fn));
-        if (!PostMessageW(runner, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+        runs.add(std::move(fn));
+        PostMessageW(runner, kRun, 0, 0);
     };
     hooks.runMain = [](const std::function<void(std::function<void()>)>& setQuit) {
         setQuit([] { PostQuitMessage(0); });
@@ -1752,11 +1819,23 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         // Togeda must not be running: it's asked to quit (its window's questions come first).
         if (HWND other = FindWindowW(kClass, nullptr)) {
             PostMessageW(other, WM_COMMAND, kExit, 0);
+            // Only a confirmed exit goes on: a canceled quit question, a timeout or a failed wait leaves it installed.
+            bool gone = false;
             HANDLE running = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TogedaBridge");
             if (running) {
                 const DWORD r = WaitForSingleObject(running, 60000);
-                if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED) ReleaseMutex(running);
+                if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED) {
+                    gone = true;
+                    ReleaseMutex(running);
+                }
                 CloseHandle(running);
+            } else {
+                gone = GetLastError() == ERROR_FILE_NOT_FOUND;  // no mutex: nothing runs
+            }
+            if (!gone) {
+                MessageBoxW(nullptr, L"Togeda is still running, so it wasn't uninstalled.\n\nQuit Togeda, then choose Uninstall again.", L"Togeda",
+                            MB_OK | MB_ICONINFORMATION);
+                return 1;
             }
         }
         return uninstall();
@@ -1785,11 +1864,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         }
         return 0;
     }
-    // A downloaded Togeda.exe installs itself and starts from there (rec 8a).
-    ReleaseMutex(single);
-    CloseHandle(single);
-    if (installAndRestart(args)) return 0;
-    single = CreateMutexW(nullptr, TRUE, L"Local\\TogedaBridge");
+    // A downloaded Togeda.exe installs itself and starts from there (rec 8a): it lets go of
+    // the one-bridge mutex only at that handoff, so a start that stays here keeps it throughout.
+    if (installAndRestart(args, single)) return 0;
 
     INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&cc);
@@ -1956,6 +2033,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    stopWatchdog();
     gStudio.reset();
     gWebUpdater.reset();
     gAppServer.reset();
