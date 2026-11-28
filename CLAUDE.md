@@ -647,12 +647,12 @@ follow, add one line here in the same PR.
   The style census (every style value on screen counted and named by a design system's words, for a blind
   AI design check) is its own public MIT repo, LeonidStern/census (Leo 2026-11-13, "lets move it as a
   separate thing there", "Public, MIT licence"): it is not in Togeda; the trace keeps layoutLines.
-- Headless for agents (Leo 2026-11-28, "to run headless with agents"):
-  `togeda-agent` (CLI, no MCP: Leo "no mcp", `web/scripts/agent/`, docs/dev/agents.md)
-  runs the real Mac app with `DAW_HEADLESS` (no window on screen, no Dock
-  icon, never in front, own ports and folder) through the test driver, so
-  agents work beside Leo's own Togeda. Mac and local builds only; a cloud
-  version (headless Bridge + Chromium) is not built.
+- Headless for agents (Leo 2026-11-28, "to run headless with agents",
+  "trully headless fast access", "no mcp"): `togeda` (`web/scripts/headless/`)
+  edits a project folder's .togeda in Node with the page's model and bounces
+  through the native engine (`togeda-render`), no app or window; no MCP.
+  `togeda-agent` (the Mac app hidden, `DAW_HEADLESS`) stays for screen
+  checks. docs/dev/agents.md.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

@@ -1,12 +1,47 @@
 # Togeda for agents (headless)
 
-Agents run Togeda with no screen (Leo 2026-11-28, "to run headless with
-agents"). Each agent gets its own Togeda: the Mac app in test mode with
-`DAW_HEADLESS=1`, so it has no window on any screen, no Dock icon and no menu
-bar icon, never comes to the front, and has its own ports and data folder.
-Several agents run at once, beside the person's own Togeda.app (47800/47801
-stay free). It is the real app: the Native engine, AU/VST3/CLAP plug-ins in
-their own processes, project folders and the menu bar's commands.
+Agents use Togeda with no screen (Leo 2026-11-28, "to run headless with
+agents", "trully headless fast access", "no mcp"). Two ways:
+
+- **`togeda`** (`web/scripts/headless/`): no app, no window, no web view. It
+  opens a project folder's `.togeda` in Node with the page's own project code
+  (`src/arrange/model.ts` on Loro), edits it, writes it back (the old file
+  goes to `Backups/`, the newest 10), and bounces the mix through the native
+  engine (`bridge/src/tools/togeda-render.cpp`, `NativeEngine` faster than
+  real time). About 60 ms a command, 0.3 s to bounce 8 s; any number at once.
+  A project it makes opens in the Togeda window as any .togeda does.
+- **`togeda-agent`** (`web/scripts/agent/`, below): the real Mac app with its
+  window hidden, for checks that need the screen (plug-in UIs, layout).
+
+## togeda
+
+```sh
+cmake --build build --target daw-media                  # probes imported audio (frames, rate)
+cmake --build build-bridge --target togeda-render       # the bounce
+pnpm togeda new ~/Music/Togeda/Beat --name Beat
+pnpm togeda import ~/Music/Togeda/Beat drums.wav bass.wav   # a new track per file at bar 1 (--track, --at)
+pnpm togeda mix ~/Music/Togeda/Beat bass --volume -4 --pan 0.2
+pnpm togeda move ~/Music/Togeda/Beat '#<clip id>' --at 5
+pnpm togeda info ~/Music/Togeda/Beat                    # tracks, clips with #ids, sections
+pnpm togeda bounce ~/Music/Togeda/Beat                  # Bounced Files/<name> - mix.wav, LUFS, true peak
+```
+
+`pnpm togeda help` lists every command: info, json, import, track, return,
+rename, delete, mix, move, copy, split, gain, fade, tempo, section, bounce.
+Bars are written as the page writes them (5, 5.1.1); tracks by name, number
+or id; clips by `#id`.
+
+The bounce is the same audio as the app's Export (sample for sample on a
+plain mix), without plug-ins (dry) and with warped clips unwarped for now.
+`togeda.mjs` bundles `togeda.ts` with the page's modules (esbuild from vite,
+cached in `.build/` until a source changes) and gives them stand-ins for
+`location` and `localStorage`. The snapshot is the page's own
+`Engine.prototype.fill` on an Engine with no audio.
+
+Not yet: a Togeda window that has the same project open doesn't pick up
+`togeda`'s edits while open (it writes its own copy over the file).
+
+## togeda-agent (the hidden app)
 
 It is driven through the app's test driver (`bridge/src/mac/TestControl.mm`,
 `web/scripts/app/`), so it needs a **local build** (release builds never open
