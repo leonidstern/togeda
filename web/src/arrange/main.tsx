@@ -8419,6 +8419,7 @@ startSongFolder(bridge, () => {
   await untilFree();
   if (p !== project || !sync) return;
   const parts: SongParts = changed ? await readSongFile(await bridge.openRead(token)) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
+  if (p !== project || !sync || switching) return; // another project opened while the file was read
   await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
     saveVersion: async (name) => { await collab?.saveNamedVersion(name); },
@@ -8498,6 +8499,9 @@ async function switchProject(id: string, push = true) {
   // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
   if (REVIEW || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
   switching = true;
+  // A switch that never finishes (Leo 2026-11-28, "it hangs": a step waited for ever, the page idle under the loader)
+  // loads the project's page instead, as a reload opens it from scratch.
+  const stuck = setTimeout(() => { console.warn("switch project: stuck, loading the page"); location.assign(projectUrl(id)); }, 12_000);
   try {
     saveView();
     if (engine.playing()) stop();
@@ -8566,7 +8570,7 @@ async function switchProject(id: string, push = true) {
     invalidate();
     ui.bump();
     // The loader goes once the new project has drawn (two frames: the layout, then the canvas), so it shows whole.
-    await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); setTimeout(r, 250); }); // no frames in a hidden tab
+    await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); if (document.hidden) setTimeout(r, 250); }); // no frames in a hidden tab
     st.loading = false;
     ui.bump();
     window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
@@ -8574,6 +8578,7 @@ async function switchProject(id: string, push = true) {
     console.warn("switch project", e);
     load();
   } finally {
+    clearTimeout(stuck);
     switching = false;
     invalidate(); // the scene again with edits allowed (it was built while switching, as if read only)
   }
