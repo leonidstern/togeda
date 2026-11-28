@@ -161,10 +161,8 @@ public:
                 else controller_ = nullptr;
             }
         }
-        if (!controller_) {
-            error = "the plug-in has no edit controller";
-            return false;
-        }
+        // No edit controller is allowed (the SDK lets a processor stand alone): it plays, with no
+        // parameters, programs or window of its own here.
         if (separateController_) {
             compPoint_ = U::cast<IConnectionPoint>(component_);
             ctrlPoint_ = U::cast<IConnectionPoint>(controller_);
@@ -178,7 +176,7 @@ public:
                 controller_->setComponentState(&s);
             }
         }
-        controller_->setComponentHandler(&handler_);
+        if (controller_) controller_->setComponentHandler(&handler_);
 
         // Stereo in, stereo out on the main buses; everything else off (no sidechains yet).
         const int32 ins = component_->getBusCount(kAudio, kInput), outs = component_->getBusCount(kAudio, kOutput);
@@ -411,7 +409,7 @@ public:
         programs_.clear();
         programParam_ = kNoParamId;
         std::vector<PresetInfo> out;
-        if (IPtr<IUnitInfo> units = U::cast<IUnitInfo>(controller_)) {
+        if (IPtr<IUnitInfo> units = controller_ ? U::cast<IUnitInfo>(controller_) : IPtr<IUnitInfo>()) {
             ProgramListID list = kNoProgramListId;
             for (int32 i = 0, n = units->getUnitCount(); i < n; ++i) {
                 UnitInfo u{};
@@ -464,7 +462,7 @@ public:
     }
 
     bool hasEditor() override {
-        if (!vst3WindowsSupported()) return false;
+        if (!controller_ || !vst3WindowsSupported()) return false;
         if (hasEditor_ < 0) {
             IPtr<IPlugView> v = owned(controller_->createView(ViewType::kEditor));
             hasEditor_ = v ? 1 : 0;
@@ -473,6 +471,7 @@ public:
     }
     void openEditor(const std::string& title) override {
         if (window_) return vst3FocusWindow(window_);
+        if (!controller_) return;
         view_ = owned(controller_->createView(ViewType::kEditor));
         if (!view_) return;
         window_ = vst3OpenWindow(view_, title, [this] {
@@ -512,6 +511,7 @@ private:
         ids_.clear();
         indexIn_.clear();
         indexOf_.clear();
+        if (!controller_) return;
         const int32 n = controller_->getParameterCount();
         for (int32 i = 0; i < n; ++i) {
             ParameterInfo info{};
@@ -571,7 +571,10 @@ tresult PLUGIN_API Handler::performEdit(ParamID id, ParamValue v) {
 }
 tresult PLUGIN_API Handler::restartComponent(int32 flags) {
     p_->restarted(flags);
-    return kResultOk;
+    // Latency and parameter changes are followed; anything else (kIoChanged: new buses, kReloadComponent)
+    // would need the buses and buffers set up again, so the plug-in is told it wasn't done.
+    constexpr int32 kFollowed = kLatencyChanged | kParamValuesChanged | kParamTitlesChanged;
+    return (flags & ~kFollowed) ? kNotImplemented : kResultOk;
 }
 
 // Bundles are read in helper processes (Scan.h) and cached by path and
