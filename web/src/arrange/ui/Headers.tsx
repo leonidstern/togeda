@@ -58,7 +58,8 @@ export function Headers() {
           <ToggleButton id="automation" className={cx(topButton, "max-[699px]:hidden")} isSelected={app.st.autoShow} onChange={act.toggleAuto}
             data-info={app.st.autoShow ? "Automation is drawn on the tracks (A hides it)" : "Show automation on the tracks; no track changes height (A)"}
             >{lbl("Automation")}</ToggleButton>
-          {!model.video() && app.canEdit() ? <Button id="add-video" className={cx(topButton, "max-[699px]:hidden")} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
+          {!model.video() && app.canEdit() ? <Button id="add-video" className={cx(topButton, "max-[699px]:hidden")} onPress={() => void app.picture.edit.add()}
+            data-info="Add Video…: the picture to work to (.mp4 or .mov)">{lbl("+ Video")}</Button>
             : <span id="track-count" className="lbl ml-1 text-text3 text-xs whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
         </div>
         {/* Tracks I've hidden (the Tracks list): a line of its own under the buttons, so all of them show in full; a click shows them again. */}

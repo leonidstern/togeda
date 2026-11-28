@@ -336,8 +336,8 @@ follow, add one line here in the same PR.
   on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
   setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
   left on an audio track, audio dropped on a MIDI track gets its own track);
-  MIDI tracks have no Record Enable, Input or Session View slots; + Audio and
-  + MIDI above the headers (New MIDI Track Cmd+Option+Shift+T, none in
+  MIDI tracks have no Record Enable, Input or Session View slots; + Audio,
+  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
   REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
