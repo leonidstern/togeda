@@ -11,6 +11,7 @@
 // SmartScreen doesn't ask again.
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,9 +19,19 @@
 
 namespace bridge {
 
+// Lets another thread end a request that is waiting on the network (closing its handle is
+// how WinHTTP's synchronous calls are canceled). Once aborted, requests given it fail at once.
+struct HttpAbort {
+    std::mutex mu;
+    void* request = nullptr;  // the HINTERNET in flight
+    bool aborted = false;
+    void abort();
+};
+
 // HTTPS GET through WinHTTP (the system's TLS and proxy settings): false on
-// any failure, a status other than 200 or more than `max` bytes.
-bool httpGet(const std::string& url, std::vector<uint8_t>& out, size_t max);
+// any failure, a status other than 200 or more than `max` bytes. Each network
+// step and the whole request have deadlines; `abort` can end it sooner.
+bool httpGet(const std::string& url, std::vector<uint8_t>& out, size_t max, HttpAbort* abort = nullptr);
 
 class Updater {
 public:
@@ -38,11 +49,14 @@ public:
 private:
     void run();
     bool check();
+    bool restoreOld();      // the old .exe back under the program's name (kept as .old.exe too if it had to be copied)
+    void resumeChecking();  // after an install that lost the staged file: the worker starts again
 
     std::filesystem::path exe_, next_, old_;
     std::string version_;
     std::atomic<bool> ready_{false}, quit_{false};
     void* wake_ = nullptr;  // event that ends the hourly wait
+    HttpAbort http_;        // ends a download that waits on the network, at shutdown
     std::thread thread_;
 };
 
