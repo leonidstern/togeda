@@ -647,6 +647,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (handleOpens(sp, t, msg)) return;
     if (handleQuick(sp, t, msg)) return;
     if (handleUploads(sp, t, msg)) return;
+    if (handleAgents(sp, t, msg)) return;
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
     if (handleHardware(sp, t, msg)) return;
@@ -1605,6 +1606,105 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
                 else
                     send(*it->second, {{"t", "songQuick"}, {"req", req}, {"offset", 0}, {"size", size}, {"data", base64Encode(data)}});
             }
+        });
+    }).detach();
+    return true;
+#endif
+}
+
+// ---------- Ask Agent (Leo 2026-11-28, "try it") ----------
+//
+// A comment sent to an agent from the Togeda window: the app starts Claude Code
+// (`claude -p`, the person's own install and plan) in the project's folder
+// with the comment as its task, allowed only the `togeda` command line
+// (~/.togeda/bin/togeda, written by the CLI each time it runs) and reads in
+// that folder: no other shell, no web. Its edits and its reply come into the
+// window as any agent's do (songCheck). A reply to the same thread goes on in
+// the same Claude session (`resume`). A browser can't ask: only the window.
+//   agentAsk {project, thread, text, resume?}  ->  agentStarted {thread}, later
+//   agentDone {project, thread, ok, session?, message?}   (also to the window if it reconnected)
+//   agentStop {thread}
+bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "agentAsk" && t != "agentStop") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}, {"req", req}});
+        return true;
+    };
+    if (!songs_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
+        return fail("unsupported", "Only the Togeda app asks agents.");
+    const std::string thread = str(msg, "thread", 100);
+    if (thread.empty() || thread.size() > 64 ||
+        thread.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
+        return fail("bad-request", "No comment to ask about.");
+    if (t == "agentStop") {
+        if (auto it = agentRuns_.find(thread); it != agentRuns_.end()) *it->second = true;
+        return true;
+    }
+#ifdef _WIN32
+    return fail("unsupported", "Ask Agent is on the Mac for now.");
+#else
+    const std::string project = str(msg, "project", 100), text = str(msg, "text", 4000), resume = str(msg, "resume", 100);
+    const fs::path dir = songs_->folder(project);
+    if (dir.empty()) return fail("song-folder", "The project has no folder on this Mac yet.");
+    if (text.empty()) return fail("bad-request", "The comment is empty.");
+    if (resume.find_first_not_of("abcdef0123456789-") != std::string::npos) return fail("bad-request", "Unknown agent session.");
+    if (agentRuns_.count(thread)) return fail("busy", "The agent is still working on this comment.");
+    const fs::path runs = options_.dataDir / "agent-runs";
+    std::error_code ec;
+    fs::create_directories(runs, ec);
+    const std::string prompt =
+        "You were asked from the Togeda app (a DAW) about a comment in the project in this folder. "
+        "Work only through the `togeda` command line, on the project `.`: run `togeda guide` first if you haven't in this session, "
+        "`togeda comments .` shows the comment and where it is (bars, track). Listen with `togeda analyze .`, `togeda music` on a bounce "
+        "or `togeda compare`, edit with togeda commands, then answer in the thread with `togeda reply . " + thread +
+        " \"...\"` in one to three short sentences: what you heard and what you changed (or why you changed nothing). "
+        "The comment says: " + text;
+    // The person's own shell (a login zsh) finds claude and node where their Terminal does.
+    const std::string script =
+        "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude; "
+        "command -v claude >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1 || exit 126; "
+        "a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); "
+        "exec claude -p \"$2\" --output-format json --allowedTools 'Bash(togeda:*)' 'Bash(togeda *)' --disallowedTools WebFetch WebSearch "
+        "\"${a[@]}\" > \"$4\" 2> \"$5\"";
+    const fs::path out = runs / (thread + ".json"), err = runs / (thread + ".err");
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    agentRuns_[thread] = cancel;
+    send(s, {{"t", "agentStarted"}, {"req", req}, {"thread", thread}});
+    auto onMain = onMain_;
+    std::weak_ptr<bool> alive = alive_;
+    const int conn = s.conn->id;
+    std::thread([this, onMain, alive, conn, project, thread, dir, script, prompt, resume, out, err, cancel] {
+        ProcessOptions po;
+        po.cancel = cancel.get();
+        po.background = true;
+        const int rc = runProcess({"/bin/zsh", "-lc", script, "zsh", dir.string(), prompt, resume, out.string(), err.string()},
+                                  15 * 60 * 1000, po);
+        json done = {{"t", "agentDone"}, {"project", project}, {"thread", thread}, {"ok", false}};
+        if (rc == 127) done["message"] = "Claude Code isn't installed on this Mac (claude.com/claude-code).";
+        else if (rc == 126) done["message"] = "The togeda command line isn't set up: run it once from Togeda's repo (docs/dev/agents.md).";
+        else if (rc == kProcessTimedOut) done["message"] = "The agent took over 15 minutes and was stopped.";
+        else if (*cancel) done["message"] = "Stopped.";
+        else {
+            try {
+                const json r = json::parse(readFile(out));
+                if (r.contains("session_id") && r["session_id"].is_string()) done["session"] = r["session_id"];
+                const bool bad = rc != 0 || (r.contains("is_error") && r["is_error"].is_boolean() && r["is_error"].get<bool>());
+                done["ok"] = !bad;
+                if (bad) done["message"] = r.contains("result") && r["result"].is_string() ? r["result"].get<std::string>().substr(0, 300) : "The agent stopped with an error.";
+            } catch (...) {
+                const std::string e = readFile(err);
+                done["message"] = e.empty() ? "The agent stopped with an error." : e.substr(0, 300);
+            }
+        }
+        if (auto a = alive.lock(); !a || !*a) return;
+        onMain([this, conn, done, thread] {
+            agentRuns_.erase(thread);
+            // To the asking window, else to the window's connection now (it reloaded meanwhile).
+            auto it = sessions_.find(conn);
+            if (it == sessions_.end()) it = sessions_.find(songConn_);
+            if (it != sessions_.end()) send(*it->second, done);
         });
     }).detach();
     return true;

@@ -88,6 +88,12 @@ const message = z.discriminatedUnion("t", [
     t: z.literal("songChecked"), req: z.int(), changed: z.boolean(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))),
     audio: z.array(str).check(z.maxLength(5000)),
   }),
+  // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
+  z.object({ t: z.literal("agentStarted"), req: z.int(), thread: str }),
+  z.object({
+    t: z.literal("agentDone"), project: str, thread: str, ok: z.boolean(),
+    session: z.optional(z.string().check(z.regex(/^[0-9a-f-]{1,100}$/))), message: z.optional(z.string().check(z.maxLength(2000))),
+  }),
   // Song files opened from the Finder (bridge Bridge::offerFile): some wait;
   // the list (and each one's Audio Files beside it); a piece of one.
   z.object({ t: z.literal("opensWaiting") }),

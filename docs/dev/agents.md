@@ -502,3 +502,21 @@ to -0.5 dB. `togeda ab` bounces the mix (with plug-ins), takes its loudest
 --seconds (or the bars given) and the reference's loudest stretch, brings
 both to -16 LUFS and writes A, B, A, B with half a second between, plus A
 and B apart, to Bounced Files.
+
+**Ask Agent** (Leo 2026-11-28, "try it"): in the Togeda window on a Mac, a
+comment or reply sent with Ask Agent (`web/src/arrange/agentAsk.ts`, buttons
+in ui/Collab.tsx) writes the song file first, then asks the app
+(`agentAsk {project, thread, text, resume?}`, bridge `Bridge::handleAgents`).
+The app runs `claude -p` through the person's login zsh in the project's
+folder, `TOGEDA_AGENT=claude`, `--allowedTools 'Bash(togeda:*)'`, no
+WebFetch/WebSearch, 15 minutes at most, and answers `agentDone {ok,
+session, message}`; the page keeps the thread's session (localStorage
+`togeda.agentSessions`) and the next ask resumes it. The task tells it to
+answer with `togeda reply . <thread>`, which comes into the window as any
+agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim every
+run of togeda.mjs keeps pointing at this checkout and Node. Output in
+`<app data>/agent-runs/<thread>.json`. Test:
+`bridge/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
+Mac now take comments without signing in (sync client role 0 until they go
+up). The agent hears what is in Audio Files: sounds not yet copied there
+(a Demo Song's) are silent to it.

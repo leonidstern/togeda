@@ -21,9 +21,10 @@ import { editPlaces, keepEdits } from "../agentEdits";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
-import { spoken } from "../voice";
+import { spoken, type Take } from "../voice";
 import { newerUrl } from "../../review/data";
 import { isLocalProject } from "../../localProjects";
+import { agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
 
 const small = "text-text2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
@@ -128,6 +129,7 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
         {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
         <span className="flex-1" />
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
+        <AskAgentButton c={c} body={body} ready={ready} take={rec.take} />
         <Push small primary data-post-new isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
       </div>
     </div>
@@ -285,6 +287,22 @@ function MentionBox({ c, value, onChange, onSend, onCancel, className, above, ..
   );
 }
 
+/**
+ * Ask Agent beside Comment (../agentAsk.ts): the comment goes in as usual, then the Togeda app starts an agent
+ * on it. Only in the app, for people who can edit, with words to ask.
+ */
+function AskAgentButton({ c, body, ready, take }: { c: Collab; body: string; ready: boolean; take: Take | null }) {
+  const app = useApp();
+  if (!canAskAgent() || c.reviewer || !app.canEdit()) return null;
+  const ask = async () => {
+    const text = body.trim();
+    if (!ready || !text || !(await c.post(body, take)) || !c.openThread) return;
+    await askAgent(app.projectId(), c.openThread, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
+  };
+  return <Push small data-ask-agent isDisabled={!ready || !body.trim()} onPress={() => void ask()}
+    data-info="Ask Agent: posts the comment and starts Claude Code on this project to answer it (its edits come in as an agent's, to Revert or Keep)">Ask Agent</Push>;
+}
+
 function Draft({ c }: { c: Collab }) {
   const [body, setBody] = useState("");
   const rec = useRecorder("draft", "for the new comment");
@@ -300,6 +318,7 @@ function Draft({ c }: { c: Collab }) {
         {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
         <span className="flex-1" />
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
+        <AskAgentButton c={c} body={body} ready={ready} take={rec.take} />
         <Push small primary data-post isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
       </div>
     </div>
@@ -309,6 +328,7 @@ function Draft({ c }: { c: Collab }) {
 const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowrap";
 
 function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
+  const app = useApp();
   const open = c.openThread === t.id;
   const canResolve = c.canResolve(t);
   const [reply, setReply] = useState("");
@@ -318,6 +338,15 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
     if (ready && (await c.reply(t.id, reply, rec.take))) { setReply(""); rec.discard(); }
   };
   const fresh = c.newIn(t);
+  const busy = agentWorking(t.id), whyNot = agentFailed(t.id);
+  const agentOk = canAskAgent() && !c.reviewer && app.canEdit() && !t.id.startsWith("rv:");
+  // A reply sent to the agent: in the thread as usual, then the agent goes on in its session for this thread.
+  const askAgain = async () => {
+    const text = reply.trim();
+    if (!ready || !text || !(await c.reply(t.id, reply, rec.take))) return;
+    setReply(""); rec.discard();
+    await askAgent(app.projectId(), t.id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
+  };
   return (
     <div data-open-thread={t.id}
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
@@ -326,6 +355,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
         <span className="num min-w-4 h-4 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</span>
         <span>{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
+        {busy && <span className={cx(tag, "agent-tag bg-ctl text-text")} data-agent-working={t.id}>Agent Working…</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
         <span className="flex-1" />
         {open && c.inDoc(t) && <Button className={linkBtn} data-copy-link={t.id} onPress={() => void c.copyLink(t.id)}>Copy Link</Button>}
@@ -333,6 +363,13 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       </div>
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
+      {open && busy && (
+        <div className={cx("agent-run flex items-center gap-1.5 pl-7", small)}>
+          <span className="flex-1">The agent is listening and working on this. Its reply and edits show here when it's done.</span>
+          <Push small data-agent-stop={t.id} onPress={() => stopAgent(t.id)}>Stop</Push>
+        </div>
+      )}
+      {open && !busy && whyNot && <div className={cx("agent-run pl-7", small)}>The agent stopped: {whyNot}</div>}
       {/* Previous and Next (Leo 2026-10-29), as on a reviewer's phone: go there, select its bars, open it. */}
       {open && t.anchor.k !== "song" && (() => {
         const [at, of] = c.threadPlace();
@@ -357,6 +394,8 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
           {canResolve && <Push small data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Push>}
           <span className="flex-1" />
           {c.canVoice(t) && <RecordButton rec={rec} disabled={!!c.sending} />}
+          {agentOk && c.canComment() && <Push small data-ask-agent={t.id} isDisabled={!ready || !reply.trim() || busy} onPress={() => void askAgain()}
+            data-info="Ask Agent: sends the reply and asks the agent again in this thread (it remembers what it did here)">Ask Agent</Push>}
           {c.canComment() && <Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push>}
         </div>
       </> : (t.replies.length > 0 || canResolve) && (
