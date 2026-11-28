@@ -140,6 +140,7 @@ export class VoiceRecorder {
 
   /** Throws the take away (✕, Cancel, or after it's sent). */
   discard(): void {
+    this.req++; // a permission answer still on its way is stale from here
     if (this.state === "recording" && this.rec) {
       this.rec.onstop = null;
       this.rec.stop();

@@ -744,7 +744,8 @@ export class MediaPipeline extends EventTarget {
       const meta = await this.call<Meta | null>({ op: "meta", hash: h }).catch(() => null);
       if (meta?.decoded.includes(this.opts.rate)) continue;
       const size = this.sizes.get(h);
-      if (size === undefined) unknown = true; else bytes += size;
+      // Not known because the status request hasn't answered (failed): held. Answered without a size (not on the server yet): nothing to download, as before.
+      if (size === undefined) { if (!this.status.has(h)) unknown = true; } else bytes += size;
       files++;
     }
     if (!this.held) return;

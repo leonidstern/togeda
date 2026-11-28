@@ -86,7 +86,7 @@ export function thin(target: string, pts: { tick: number; v: number }[], minTick
     if (!last || (Math.abs(p.v - last.v) >= tol && p.tick - last.tick >= minTicks)) {
       // The last sample of a held value stays, so playback holds up to the move instead of ramping from the first one.
       const prev = pts[i - 1];
-      if (last && prev && prev !== last && prev.tick > last.tick && Math.abs(prev.v - last.v) < tol) out.push(prev);
+      if (last && prev && prev !== last && prev.tick > last.tick && Math.abs(prev.v - last.v) < tol && Math.abs(p.v - prev.v) >= tol) out.push(prev); // not on a slow ramp, where every sample would stay
       out.push(p);
     }
     else if (out.length > 1 && p.tick - out[out.length - 2].tick < minTicks) out[out.length - 1] = p;

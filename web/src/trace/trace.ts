@@ -278,7 +278,7 @@ export function compact(evs: Ev[], o: CompactOpts): string[] {
     for (; j < evs.length && !keep(evs[j]) && evs[j].t < end; j++) {
       const e = evs[j];
       // A step's name can be a track's or clip's: it goes through the same hiding as a full line.
-    const what = e.k === "cmd" ? `cmd ${e.d.id}` : e.k === "step" || e.k === "undo" || e.k === "redo" ? `${e.k} ${word((o.redact ?? ((x: string) => x))(String(e.d.name ?? "")))}` : e.k;
+      const what = e.k === "cmd" ? `cmd ${e.d.id}` : e.k === "step" || e.k === "undo" || e.k === "redo" ? `${e.k} ${word((o.redact ?? ((x: string) => x))(String(e.d.name ?? "")))}` : e.k;
       counts.set(what, (counts.get(what) ?? 0) + 1);
     }
     const top = [...counts].sort((a, b) => b[1] - a[1]);
