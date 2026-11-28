@@ -26,7 +26,9 @@ export function nearestRate(fps: number, df = false): Rate {
   return { fps: best.fps, df: df && dropable(best.fps) };
 }
 export const rateId = (r: Rate) => RATES.find((x) => Math.abs(x.rate.fps - r.fps) < 1e-6 && x.rate.df === r.df)?.id ?? "24";
-export const rateLabel = (r: Rate) => RATES.find((x) => x.id === rateId(r))?.label ?? `${r.fps.toFixed(3)} fps`;
+/** The label of the listed rate that `r` is; a rate that isn't listed shows its own number (rateId's "24" is only a default for callers that need a valid id). */
+export const rateLabel = (r: Rate) => RATES.find((x) => Math.abs(x.rate.fps - r.fps) < 1e-6 && x.rate.df === r.df)?.label
+  ?? `${Number(r.fps.toFixed(3))} fps${r.df ? " Drop" : ""}`;
 /** Frames per timecode second: 24 for 23.976, 30 for 29.97. */
 export const nominal = (fps: number) => Math.round(fps);
 const dropable = (fps: number) => nominal(fps) % 30 === 0 && Math.abs(fps - nominal(fps)) > 0.01;
@@ -107,8 +109,20 @@ export const frameAt = (p: Picture, t: number) => Math.floor((t - p.at) * p.rate
 export const timeOfFrame = (p: Picture, f: number) => p.at + (f + p.offset) / p.rate.fps;
 /** The timecode at song time `t`. */
 export const tcAt = (p: Picture, t: number) => framesToTc(p.tc + frameAt(p, t), p.rate);
-/** The song time of a timecode (frame count), or null before the start of the song. */
-export function timeOfTc(p: Picture, frames: number): number | null {
+/** Frames in 24 hours of timecode at `r`: where labels start again at 00:00:00:00 (a drop frame day has fewer labels' worth of frames). */
+export function dayFrames(r: Rate): number {
+  const n = nominal(r.fps);
+  if (r.df && dropable(r.fps)) return (n * 600 - (n / 30) * 2 * 9) * 144;
+  return n * 86400;
+}
+/**
+ * The song time of a timecode (frame count), or null before the start of the song. `length` is how many frames
+ * the picture (or the song) runs from its first frame: when that crosses midnight, the labels after it count on
+ * from 00:00:00:00, so a small count after a start near 24:00:00:00 is a later frame, not an earlier one.
+ */
+export function timeOfTc(p: Picture, frames: number, length = 0): number | null {
+  const day = dayFrames(p.rate);
+  if (frames < p.tc && length > 0 && p.tc + length > day) frames += day;
   const t = timeOfFrame(p, frames - p.tc);
   return t >= 0 ? t : null;
 }

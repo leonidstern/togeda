@@ -51,7 +51,7 @@ export async function bpmFromAcidFile(f: Blob): Promise<number | null> {
   try {
     const head = await read(0, 12);
     if (head.byteLength < 12 || tag(head, 0) !== "RIFF" || tag(head, 8) !== "WAVE") return null;
-    for (let at = 12, n = 0; at + 8 <= f.size && n < 64; n++) {
+    for (let at = 12; at + 8 <= f.size;) { // chunk headers only: a file may have any number of chunks before acid
       const h = await read(at, 8);
       const size = h.getUint32(4, true);
       if (tag(h, 0) === "acid" && size >= 24) {
@@ -118,7 +118,7 @@ export function bpmFromLoop(channels: Float32Array[], frames: number, rate: numb
   };
   const hopsPerSecond = rate / HOP;
   let best: { bpm: number; score: number } | null = null;
-  for (const beats of [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64]) {
+  for (let beats = 2; beats <= 64; beats++) {
     const bpm = (beats * 60) / seconds;
     if (bpm < MIN_BPM || bpm > MAX_BPM) continue;
     const lag = (60 / bpm) * hopsPerSecond;

@@ -110,7 +110,15 @@ export class TempoMap {
     return s.b0 === s.b1 ? s.b0 : s.b0 + ((s.b1 - s.b0) * (t - s.t0)) / (s.t1 - s.t0);
   }
   /** The tempo in force just before tick t (the value a step at t replaces). */
-  bpmBefore(t: number): number { return t <= 0 ? this.bpm0 : this.bpmAt(t - 1e-6); }
+  bpmBefore(t: number): number {
+    if (t <= 0) return this.bpm0;
+    // The segment that ends at or after t and starts before it, read at t itself: no step back to sample (a ramp gives its end value).
+    const s = this.segs;
+    let lo = 0, hi = s.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (s[m].t0 < t) lo = m; else hi = m - 1; }
+    const g = s[lo];
+    return g.b0 === g.b1 ? g.b0 : g.b0 + ((g.b1 - g.b0) * (Math.min(t, g.t1) - g.t0)) / (g.t1 - g.t0);
+  }
   /** Whether the tempo is the same all the way from tick a to tick b. */
   steadyOver(a: number, b: number): boolean { return !this.between(a, b).length && this.bpmAt(a) === this.bpmAt(b); }
   /** The tempo points that change anything between ticks a and b (for render keys). */
