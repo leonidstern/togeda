@@ -373,7 +373,10 @@ the same plug-in formats, plug-in windows, paired browsers, Places, MIDI, and
 **Open at sign-in**.
 
 Plug-in windows open where you last left them, or on the screen with your
-pointer.
+pointer. On a Mac they stay with Togeda: switch to another app and they
+hide, come back and they're where you left them. With Togeda in a browser,
+they show over that browser too. **Cmd+W** closes the plug-in window you're
+in.
 
 ## Updates
 

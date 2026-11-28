@@ -30,6 +30,10 @@ const AUDIO_EVERY_MS = 30_000;
 const CHECK_MS = 500;        // a look for edits from outside (agents): its own timer, so they show in under a second
 
 let current: SongFolder | null = null;
+let opened: (project: string) => void = () => {};
+
+/** Called each time a project's folder opens (the window links a picture an agent put there). */
+export function onSongFolderOpen(f: (project: string) => void): void { opened = f; }
 
 /**
  * Edits from outside the window (headless agents, Leo 2026-11-28, "do 1"):
@@ -188,6 +192,7 @@ class SongFolder {
         const p = localProjects().find((x) => x.id === s.project);
         if (p && r.locked === true && !p.locked) setLocalProject(s.project, { locked: true });
         if (p?.locked && r.locked === false) await this.bridge.songLock(s.project, true).catch(() => {});
+        opened(s.project);
       });
       return;
     }

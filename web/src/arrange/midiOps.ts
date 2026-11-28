@@ -12,6 +12,7 @@
 
 import { notesIn, PPQ, type Clip, type Model, type Note, type TrackRole } from "./model";
 import { readSmf, writeSmf, type SmfTrack } from "./smf";
+import { CC_NAMED, ccName, isCcLane, type CcPt } from "./ccLanes";
 import { DRUMS, drumName, inScale, parseScale, PLAYS, playsOf, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
 
 /** chance: 0-1 that it plays (1); range: how much softer it may play, at random (0). */
@@ -134,6 +135,47 @@ export function setNotes(model: Model, clipId: string, edit: { add?: NoteIn[]; r
   if (!ids) throw new Error(c.nl ? `${c.name} on ${t?.name ?? "its track"} is locked for agents: its notes stay as they are` : `${t?.name ?? "the track"} is protected`);
   if (model.lockedOut) lockedNote(model.lockedOut);
   return ids;
+}
+
+// ---------- Controller lanes (pick 2) ----------
+
+/** A lane by id or name: "pb", "pitch bend", "mod", "mod wheel", "cc1", "1", "sustain", "pressure"… */
+export function ccLaneOf(v: string): string {
+  const w = v.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+  const named = CC_NAMED.find((x) => x.id === w || x.name.toLowerCase() === w);
+  if (named) return named.id;
+  const alias: Record<string, string> = { bend: "pb", "pitch bend": "pb", pitchbend: "pb", mod: "1", modwheel: "1", expr: "11", sus: "64", pedal: "64", vol: "7", brightness: "74", cutoff: "74", aftertouch: "at", pressure: "at" };
+  if (alias[w]) return alias[w];
+  const n = w.replace(/^cc ?/, "");
+  if (isCcLane(n)) return String(+n);
+  throw new Error(`lane ${v}: pitch bend, pressure, a CC number 0-119, or one of ${CC_NAMED.map((x) => x.name).join(", ")}`);
+}
+/** A clip's controller lanes as beats from its start and values (pitch bend −1..1, the rest 0..127). */
+export function readCc(model: Model, clipId: string): Record<string, [beat: number, value: number][]> {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  const o = c.span.o / model.midiFramesPerTick(), out: Record<string, [number, number][]> = {};
+  for (const [id, pts] of Object.entries(c.cc ?? {}))
+    out[ccName(id)] = pts.map(([t, v]) => [Math.round(((t - o) / PPQ) * 1000) / 1000, id === "pb" ? Math.round((v * 2 - 1) * 1000) / 1000 : Math.round(v * 127)]);
+  return out;
+}
+/**
+ * A clip's controller lane, in one commit: points as [beat from the clip's start, value] (pitch bend −1..1 with 0 the
+ * middle, the rest 0..127), straight lines between; null clears the lane. Only a track's instrument hears it.
+ */
+export function setCc(model: Model, clipId: string, lane: string, points: [number, number][] | null, opts: { by?: string } = {}): number {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  onMidiTrack(model, c);
+  if (c.nl) throw new Error(`${c.name} is locked for agents: its lanes stay as they are`);
+  const id = ccLaneOf(lane), o = c.span.o / model.midiFramesPerTick();
+  const pts: CcPt[] | null = points && points.length ? points.map(([b, v]) => {
+    if (!Number.isFinite(b) || !Number.isFinite(v)) throw new Error(`point [${b}, ${v}]: two numbers, a beat and a value`);
+    return [Math.max(0, o + b * PPQ), id === "pb" ? Math.min(1, Math.max(0, (v + 1) / 2)) : Math.min(1, Math.max(0, v / 127))];
+  }) : null;
+  named(model, opts.by ?? "Agent", `${pts ? "Draw" : "Clear"} ${ccName(id)} on ${model.track(c.span.t)?.name ?? "a track"}`);
+  model.setClipCC(clipId, id, pts);
+  return model.clipById(clipId)?.cc?.[id]?.length ?? 0;
 }
 
 // ---------- Scale and note tools (picks 26, 28, Quantize) ----------

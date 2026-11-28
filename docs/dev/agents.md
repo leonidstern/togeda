@@ -85,7 +85,12 @@ timecode (the timecode track), cuts found as the window's video worker finds
 them (16-bin histograms at 32x18, a cut where the change is far above the
 last 8 frames', half a second apart) and a still per shot. `--to` gives each
 cut's bar; `--attach` sets the project's picture (meta `video`, its cut
-marks; the window shows Link Video… to play it); `--markers` adds a section
+marks) and puts the video in the project's folder, `Picture/<name>`
+(copied whole; a file of the same name and size stays); the Togeda window
+links it from there by itself (Bridge `songPicture`, then `openRead`;
+`PictureTrack.fromFolder`), keeps its copy as for a linked file, and
+plays it with no Link Video… click (Leo 2026-11-28, "build it"). Test:
+`web/scripts/agent-picture-e2e.mjs`. `--markers` adds a section
 per shot. VP9 doesn't decode on a Mac: it says so.
 
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
@@ -204,6 +209,12 @@ Several agents may run `togeda` on one project at once: each write takes a
 lock file next to the .togeda (`.togeda.lock`, taken over after 60 s) and
 merges in whatever another run saved since it read the file, so no run's
 edits are lost (scripts/midi-torture-test.mjs checks 16 at once).
+`togeda cc <project> <#clip> [<lane> --points '[[beat, value], …]' | <lane> --clear]`
+reads or writes a MIDI clip's controller lanes (pitch bend −1..1 with 0 the
+middle, the rest 0..127; lanes by name, `mod`, `sustain`, `cc74`…), beats
+from the clip's start, straight lines between points. Only the track's
+instrument hears them (ccLanes.ts; snapshot op 13; VST3 through the plug-in's
+MIDI mapping, CLAP as MIDI when its note port takes MIDI).
 `togeda alias <project> <#clip> <#clip>…` links MIDI clips as aliases (they
 take the first one's notes; a note edit to one is an edit to all), `--unlink`
 frees them. `togeda transform <project> <#clip> spread --of velocity|chance
@@ -818,7 +829,29 @@ thread, an agent's progress line, its choices picked with 1-6, `c` comment,
 enter reply, `a` asks Claude Code headless as the app's Ask Agent does, `k`
 keep and `r` revert the last agent edit via `taste decide`). MIDI tracks show notes per bar against their busiest bar (▁ ▃ ▅ █), and a
 Notes view (4, or Enter on a MIDI track) draws `togeda grid` for the bars in
-view: kit lanes or pitches, velocity as shade. Edits made in
+view: kit lanes or pitches, velocity as shade. A Plug-ins view (5) lists the
+selected track's chain with each plug-in's main settings by name (space bypass,
+[ ] move, d remove, a add); enter shows its parameters from the project (no
+plug-in loaded to look) and sets one (0-1). Edits made in
 it are named "you: …". The file is watched every 500 ms, so the window's or
-an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
-playback.
+an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Space plays
+the mix from the first bar in view through afplay (bounced with plug-ins,
+kept until the project changes) with a playhead; Space pauses, ←→ jump 4
+bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
+parameters.
+
+**On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
+and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
+package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
+are the package's: bin/ for togeda-render, the plug-in host and
+togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
+loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
+Mac (Apple Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines
+or claude cloud"), each platform's tools in their own package @leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), optionalDependencies with os and cpu so npm installs only this computer's. About 2 MB a
+platform to download, 8.4 MB installed.
+`.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
+"Run workflow" builds and tries without publishing) builds the Mac tools
+universal, signs and notarizes them, builds Linux on x64 and arm64 runners,
+packs, tries the install on the Mac and three Linux runners, pushes the package to the public repo
+leonidstern/togeda-cli with a release vX.Y.Z, and publishes to npm with the
+`NPM_TOKEN` secret. This repo stays private.

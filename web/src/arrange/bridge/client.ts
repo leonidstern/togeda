@@ -164,7 +164,8 @@ export class BridgeClient {
   midiOuts: MidiPort[] = [];
   midiMine = false;
   /** A controller's message (one complete message), for ../midi/. */
-  onMidi: (port: string, data: number[]) => void = () => {};
+  /** ageMs: how long ago the app got it (older apps: 0). */
+  onMidi: (port: string, data: number[], ageMs: number) => void = () => {};
   /** The ports or the owner changed. */
   onMidiChange: () => void = () => {};
   /** Tests: feedback that went out to a test port. */
@@ -214,7 +215,8 @@ export class BridgeClient {
   private adding: ((id: string | null) => void) | null = null;
   private model: Model | null = null;        // the project as last synced, for render()
   private nextRender = 1;
-  private renders = new Map<string, { chain(m: Extract<BridgeMessage, { t: "chain" }>): void; block(d: ArrayBuffer): void; fail(e: Error): void }>();
+  private renders = new Map<string, { chain(m: Extract<BridgeMessage, { t: "chain" }>): void; block(d: ArrayBuffer): void; fail(e: Error): void;
+    late?(count: number): void }>();
 
   /** Call once the engine has loaded. */
   attach(mod: DawArrange) {
@@ -356,6 +358,7 @@ export class BridgeClient {
     // Render chains (render()) are the page's own business: only their chain status matters.
     if ("track" in msg && typeof msg.track === "string" && msg.track.startsWith(RENDER)) {
       if (msg.t === "chain") this.renders.get(msg.track)?.chain(msg);
+      if (msg.t === "renderLate") this.renders.get(msg.track)?.late?.(msg.count);
       return;
     }
     switch (msg.t) {
@@ -381,6 +384,7 @@ export class BridgeClient {
           return this.change("unreachable", `Another app is using the port ${BRIDGE} needs. Quit that app, then open ${BRIDGE} again.`);
         }
         this.pending = null;
+        this.thru = null; // a new connection: the page says it again
         this.change("ready", "");
         this.send({ t: "plugins" });
         this.send({ t: "midiOn" });
@@ -485,7 +489,7 @@ export class BridgeClient {
         this.onMidiChange();
         return this.onChange();
       case "midi":
-        for (const [port, d] of msg.ev) this.onMidi(port, d);
+        msg.ev.forEach(([port, d], i) => this.onMidi(port, d, msg.age?.[i] ?? 0));
         return;
       case "midiSent":
         return this.onMidiSent(msg.d);
@@ -541,6 +545,7 @@ export class BridgeClient {
       case "songLocked":
       case "songWritten":
       case "songChecked":
+      case "songPictured":
       case "agentStarted":
       case "opens":
       case "openFile":
@@ -653,6 +658,14 @@ export class BridgeClient {
     const m = await this.request({ t: "songCheck", project }, 10_000);
     if (m.t !== "songChecked") return { changed: false, audio: [] };
     return { changed: m.changed, token: m.token, audio: m.audio };
+  }
+  /**
+   * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):
+   * a token to read it (openRead) and its size, or null when it isn't there (or the app is older).
+   */
+  async songPicture(project: string, name: string): Promise<{ token: string; size: number } | null> {
+    const m = await this.request({ t: "songPicture", project, name }, 10_000).catch(() => null);
+    return m?.t === "songPictured" && m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : null;
   }
   /**
    * Ask Agent (../agentAsk.ts): the app starts Claude Code on the project's folder for this comment, `resume`
@@ -895,6 +908,17 @@ export class BridgeClient {
    *  input comes back as it went in, Bridge or not. Rejects with a message that
    *  names the plug-in when one isn't installed or doesn't load. */
   async render(trackId: string, frames: number, o: RenderOptions): Promise<{ latency: number }> {
+    // Outboard gear prints in real time (Leo 2026-11-28, pick 13): a CPU hiccup that makes a block miss its moment
+    // leaves a gap in the print. Togeda Bridge counts them; the render then runs again once, and fails saying so
+    // if the second one misses too, rather than finish a file with a gap.
+    const first = await this.renderOnce(trackId, frames, o);
+    if (!first.late) return { latency: first.latency };
+    const again = await this.renderOnce(trackId, frames, o);
+    if (again.late) throw new Error("The outboard gear print missed its timing twice (the computer was too busy). Close other apps or raise Buffer Size in the Audio menu, then try again.");
+    return { latency: again.latency };
+  }
+
+  private async renderOnce(trackId: string, frames: number, o: RenderOptions): Promise<{ latency: number; late: number }> {
     const t = o.chain ? null : this.model?.fxTracks().find((x) => x.id === trackId);
     const tail = Math.max(0, Math.round(o.tail ?? 2 * 48000)), total = frames + tail;
     const input = async (pos: number, n: number): Promise<[Float32Array, Float32Array]> => {
@@ -913,7 +937,7 @@ export class BridgeClient {
         await o.write(pos, l, r);
         o.onProgress?.(pos + n);
       }
-      return { latency: 0 };
+      return { latency: 0, late: 0 };
     }
     if (this.state !== "ready") throw new Error(`${BRIDGE_START} isn't connected, so these plug-ins can't render.`);
     if (o.signal?.aborted) throw new Error("Render canceled."); // an abort that came before the listener below is never replayed
@@ -994,7 +1018,18 @@ export class BridgeClient {
         got = pos + n;
         o.onProgress?.(Math.min(got, total));
       }
-      return { latency: ready.latency };
+      // With outboard gear in the chain: did any block miss its moment?
+      const gear = (o.chain?.slots ?? t?.fx ?? []).some((x) => x.plugin.startsWith("Hardware:"));
+      let late = 0;
+      if (gear) {
+        late = await new Promise<number>((ok) => {
+          const r = this.renders.get(id);
+          const timer = setTimeout(() => ok(0), 2000);
+          if (r) r.late = (n) => { clearTimeout(timer); ok(n); };
+          this.send({ t: "renderLate", track: id });
+        });
+      }
+      return { latency: ready.latency, late };
     } finally {
       o.signal?.removeEventListener("abort", abort);
       this.renders.delete(id);
@@ -1148,6 +1183,9 @@ export class BridgeClient {
     this.send({ t: "set", track, key, id, v });
   }
   /** This page takes the MIDI controllers (a click in it). */
+  /** The track whose instrument plays what the controllers play (pick 1), or none. */
+  midiThru(track: string | null) { if (this.state === "ready" && track !== this.thru) { this.thru = track; this.send({ t: "midiThru", track }); } }
+  private thru: string | null = null;
   midiFocus() { if (this.state === "ready" && !this.midiMine) this.send({ t: "midiFocus" }); }
   /** Switches a port on or off for Togeda; Bridge remembers it on this computer. */
   midiSet(port: string, dir: "in" | "out", on: boolean) { this.send({ t: "midiSet", port, dir, on }); }

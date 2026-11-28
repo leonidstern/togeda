@@ -4,18 +4,19 @@
 // plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Cmd+=), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
 import { cx, fieldClass, nameBreaks, pushClass, Seg, segItem, segItemSm, segOn, Select } from "../../ui/kit";
-import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
+import { holdsClips, isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
 import { fmtBars, fmtDb, fmtPan, parseBars } from "../values";
 import { canHold, isHeld, lanePts, targetName, toggleHold } from "../automation";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { PianoRoll } from "./PianoRoll";
+import { StepSeq } from "./StepSeq";
 import { NoteTools } from "./NoteTools";
 import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
@@ -46,8 +47,40 @@ export function Bottom() {
   );
 }
 
+/** The track whose clips the Clip View follows: a selected track that holds clips (not Main, a return or a group). */
+function followTrack(model: ReturnType<typeof useApp>["model"], id: string | null): string | null {
+  const t = id ? model.track(id) : undefined;
+  return t && holdsClips(t) ? t.id : null;
+}
+/** The track's clip at a tick: under it (the top one), else the last that starts before it, else its first. */
+export function trackClipAt(model: ReturnType<typeof useApp>["model"], track: string, tick: number): string | null {
+  const lane = model.lane(track, null), under = lane.touching(tick, tick + 1);
+  if (under.length) return under.reduce((a, b) => (b.ct > a.ct || (b.ct === a.ct && b.id > a.id) ? b : a)).id;
+  let before: Clip | null = null, first: Clip | null = null;
+  for (const c of lane.items) {
+    if (c.span.s <= tick && (!before || c.span.s > before.span.s)) before = c;
+    if (!first || c.span.s < first.span.s) first = c;
+  }
+  return (before ?? first)?.id ?? null;
+}
+/** The followed track's clip at the playhead, checked every frame and changed only when another clip is reached. */
+function useTrackClip(track: string | null, playhead: () => number): string | null {
+  const { model } = useApp();
+  const [id, setId] = useState<string | null>(null);
+  const now = track ? trackClipAt(model, track, playhead()) : null;
+  useEffect(() => {
+    if (!track) return;
+    let raf = 0;
+    const loop = () => { const k = trackClipAt(model, track, playhead()); setId((was) => (was === k ? was : k)); raf = requestAnimationFrame(loop); };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [track, model]);
+  return track ? now ?? id : null;
+}
+
 function Detail() {
-  const { st, act, model, trackColor, commands, bridge, session, canEdit, ui } = useApp();
+  const app = useApp();
+  const { st, act, model, trackColor, commands, bridge, session, canEdit, ui } = app;
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
@@ -56,7 +89,13 @@ function Detail() {
   // and edits the focused one.
   const picked = ids.map((x) => model.clipById(x)).filter((c): c is NonNullable<typeof c> => !!c);
   const multi = ids.length > 1 && picked.length === ids.length && picked.every((c) => !!c.notes) && new Set(picked.map((c) => c.span.t)).size <= 8 ? picked : null;
-  const clip = ids.length === 1 ? model.clipById(ids[0]) : multi ? multi.find((c) => c.id === st.rollFocus) ?? multi[0] : undefined;
+  // A track selected and no clip (Leo 2026-11-28, "select track as well as clips to follow playhead"): its clip
+  // under the playhead, and the next one as the playhead reaches it.
+  // That's when no clip is selected, or a track's header was clicked since the clips were (st.trackClick).
+  const followed = view === "clip" && st.view !== "session" && (!ids.length || st.trackClick === st.selection) ? followTrack(model, st.selectedTrack) : null;
+  const atHead = useTrackClip(followed, () => app.playhead());
+  const clip = followed ? model.clipById(atHead ?? "") : ids.length === 1 ? model.clipById(ids[0])
+    : multi ? multi.find((c) => c.id === st.rollFocus) ?? multi[0] : undefined;
   const track = view === "track"
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
@@ -99,8 +138,9 @@ function Detail() {
         {view === "clip" && !pts && !sclip && st.view !== "session" && clip && (
           <>
             <span className="flex items-center gap-2 min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
-            <span className="text-text2 text-sm whitespace-nowrap">on {track?.name ?? "?"}</span>
+            <span className="text-text2 text-sm whitespace-nowrap">on {track?.name ?? "?"}{followed ? " · follows the playhead" : ""}</span>
             <span className="flex-1" />
+            {!followed && <>
             {/* Pro Tools' Clip Mute and Logic's Reverse, on the clip as in Live's title bar. */}
             <ToggleButton id="clip-mute" isSelected={!!clip.mute} isDisabled={!canEdit() || !!clip.lane} onChange={() => run("clip-mute")}
               className={cx("lbl h-ctl-sm px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", clip.mute ? "bg-yellow text-ink" : "bg-ctl text-text")}>
@@ -109,6 +149,7 @@ function Detail() {
             <Button id="clip-reverse" isDisabled={!canEdit() || !clip.blob || !!clip.lane} onPress={() => run("reverse")}
               className="lbl h-ctl-sm px-2.5 border-0 rounded-2 bg-ctl text-text text-sm data-hovered:bg-sel data-disabled:opacity-40">Reverse</Button>
             <Button className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm hover:bg-ctl" onPress={() => run("zoom-sel")}>Zoom to Clip</Button>
+            </>}
           </>
         )}
         {view === "track" && (
@@ -134,10 +175,12 @@ function Detail() {
         : pts ? <PointProps sel={pts} />
         // MIDI and audio stay apart (Leo 2026-11-28): a MIDI clip left on an audio track from before gets no piano roll there.
         : clip?.notes && !model.track(clip.span.t)?.midi ? <div className={emptyCls}>This MIDI clip is on an audio track. Drag it onto a MIDI track to edit its notes.</div>
-        : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} /><PianoRoll clip={clip} color={color}
-            others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} /></div>
+        : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} />
+            {/* A drum track's clip opens in the step sequencer (pick 4); Notes › View switches to the roll. */}
+            {model.track(clip.span.t)?.role === "drums" && st.drumView === "steps" ? <StepSeq clip={clip} color={color} />
+            : <PianoRoll clip={clip} color={color} others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} />}</div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
-        : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
+        : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : followed ? `${model.track(followed)?.name ?? "This track"} has no clips yet.` : "Select a clip or a track to see its details."}</div>}
     </>
   );
 }

@@ -7,11 +7,12 @@
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomUUID } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
@@ -23,7 +24,7 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
@@ -40,7 +41,10 @@ import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
 const AGENT_BACKUPS = 20;
-const ROOT = resolve(dirname(process.argv[1]), "../../..");
+// The npm package (pack.mjs, `npm i -g togeda`) builds with TOGEDA_PACKAGED=1: its files sit beside the bundle
+// (bin/ for the native tools, SKILL.md for the guide); from the repo they are found from the checkout.
+const PACKAGED = process.env.TOGEDA_PACKAGED === "1";
+const ROOT = PACKAGED ? dirname(fileURLToPath(import.meta.url)) : resolve(dirname(process.argv[1]), "../../..");
 /** What togeda keeps on this computer (plug-in host data, libraries, Freesound, serve.json). */
 const KEEP = join(homedir(), ".togeda");
 
@@ -198,7 +202,21 @@ function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: n
 
 /** A tool built from bridge/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
 const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
-const builtTool = (name: string) => [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))].find((p) => existsSync(p));
+// In the package each platform has its tools in bin/<platform>: darwin (universal), linux-x64, linux-arm64.
+// In the package the native tools come in a package per platform (as esbuild's, Leo "go"): npm installs only the
+// one for this computer (optionalDependencies with os and cpu), @leonidstern/togeda-<platform>/bin.
+const PLATFORM = `${process.platform}-${process.arch}`; // darwin-arm64 (Apple Silicon only, Leo "no need intel"), linux-x64, linux-arm64
+const binDir = () => {
+  try { return join(dirname(createRequire(import.meta.url).resolve(`@leonidstern/togeda-${PLATFORM}/package.json`)), "bin"); } catch {
+    return join(ROOT, "bin", PLATFORM); // a package packed with its tools inside (local tries)
+  }
+};
+const builtTool = (name: string) => {
+  const found = (PACKAGED ? [join(binDir(), exeName(name))] : [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))]).find((p) => existsSync(p));
+  // 0.1.0's tools came without their execute bit (the build artifact's download drops it): put it back once.
+  if (found && PACKAGED && process.platform !== "win32") { try { if (!(statSync(found).mode & 0o111)) chmodSync(found, 0o755); } catch { /* read-only install */ } }
+  return found;
+};
 
 /** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */
 function renderBin(): string {
@@ -374,6 +392,7 @@ function playingPlugins(o: Open): string[] {
  * minutes unused (`togeda-agent quit --name togeda-bounce` ends it now).
  */
 function bounceInApp(o: Open, b: BounceOpts) {
+  if (PACKAGED) throw new Error("bounce --app drives the Togeda app from Togeda's repo; from npm, bounce prints plug-ins with the headless plug-in host (no --app)");
   const cli = join(ROOT, "web/scripts/agent/togeda-agent.mjs");
   const agent = (args: string[], timeout = 15 * 60_000) => execFileSync(process.execPath, [cli, ...args, "--name", "togeda-bounce"], { encoding: "utf8", timeout });
   const live = (() => { try { return JSON.parse(readFileSync(join(homedir(), ".togeda-agents", "togeda-bounce", "agent.json"), "utf8")); } catch { return null; } })();
@@ -2668,6 +2687,21 @@ export const OPS: Record<string, Op> = {
       return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
     },
   },
+  cc: {
+    usage: "cc <project> <#clip> [<lane> --points json | <lane> --clear]", write: true,
+    help: "a MIDI clip's controller lanes (pitch bend, mod wheel, sustain, CC 0-119, pressure): read (no lane), or a lane's points [[beat, value], …] (pitch bend −1..1, the rest 0..127), straight lines between; the track's instrument plays them",
+    run: (o, a) => {
+      const c = clip(o, a.pos[0].replace(/^#/, ""));
+      if (!a.pos[1]) { o.readOnly = true; return readCc(o.model, c.id); }
+      const lane = a.pos.slice(1).join(" ");
+      if (a.flags.clear) { setCc(o.model, c.id, lane, null, { by: by(a) }); return `${c.name}: ${lane} cleared`; }
+      if (a.flags.points === undefined) throw new Error("cc: --points [[beat, value], …] or --clear");
+      const pts = JSON.parse(String(a.flags.points));
+      if (!Array.isArray(pts) || !pts.every((p) => Array.isArray(p) && p.length === 2)) throw new Error("--points: [[beat, value], …]");
+      const n = setCc(o.model, c.id, lane, pts, { by: by(a) });
+      return `${c.name}: ${lane}, ${n} points`;
+    },
+  },
   scale: {
     usage: "scale <project> <\"A minor\" | none>", write: true, help: "the project's key and scale: the piano roll shows it, transposing stays in it",
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
@@ -3359,7 +3393,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   }
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
-    return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    return readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
   }
   if (cmd === "agent-brief") {
     // What an agent started from the app (Ask Agent) or togeda tui gets as its system prompt (Leo 2026-11-28, "claude
@@ -3387,11 +3421,12 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     // togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]] (Leo 2026-11-28, video from the
     // command line): size, rate, start timecode and cuts (as the window finds them), stills of each shot to look at;
     // --to: where each cut falls in the project (bar.beat), --attach makes it the project's picture with its cut
-    // marks (the window links the file once), --markers puts a section at each cut ("Shot 2"…).
+    // marks, --markers puts a section at each cut ("Shot 2"…). --attach also puts the video in the project's folder
+    // (Picture/, beside the .togeda), where the Togeda window links it by itself, no Link Video click (Leo 2026-11-28, "build it").
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
-    const exe = [join(ROOT, "build-bridge", "togeda-picture"), join(ROOT, "build", "togeda-picture")].find((p2) => existsSync(p2));
+    const exe = builtTool("togeda-picture");
     if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
     let raw = "";
     try { raw = execFileSync(exe, [file, ...(a.flags.frames ? ["--frames", resolve(String(a.flags.frames))] : [])], { encoding: "utf8" }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }
@@ -3415,7 +3450,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
             const id = newKey();
             m.setVideo({ id, name: basename(file), size: v.size, dur: v.dur, w: v.w, h: v.h, tc: tcFrames, by: agent }, rate);
             if ((v.cuts as number[]).length) m.setVideoCuts(id, v.cuts);
-            out.attached = "the project's picture now; the Togeda window asks for the file once to play it";
+            out.attached = `the project's picture now; the Togeda window plays it from Picture/${basename(file)}`;
           }
           if (a.flags.markers) {
             m.addMarker(0, "Shot 1");
@@ -3423,6 +3458,15 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
           }
           o.doc.commit();
         } finally { off(); }
+        // The file first, then the song: a window that takes the song in finds the file there.
+        if (!dry && a.flags.attach) {
+          const dest = join(dirname(o.file), "Picture", basename(file));
+          if (resolve(file) !== resolve(dest) && !(existsSync(dest) && statSync(dest).size === statSync(file).size)) {
+            mkdirSync(dirname(dest), { recursive: true });
+            copyFileSync(file, `${dest}.part`);
+            renameSync(`${dest}.part`, dest); // never half a file under the name the window looks for
+          }
+        }
         if (!dry) await saveKept(o); else kept.delete(o.file);
       }
     }

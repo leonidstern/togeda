@@ -362,6 +362,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     # Instruments on MIDI tracks (Leo 2026-11-28): picker, playing, printed export (Test Synth).
     run_e2e instruments-e2e "$R" "$B"
     run_e2e process-e2e "$R" "$B"
+    # An agent's attached picture plays in the window without Link Video (needs togeda-picture, Mac).
+    if [ "$(uname)" = Darwin ] && cmake --build build-bridge --target togeda-picture >>"$LOG" 2>&1; then run_e2e agent-picture-e2e "$B"; fi
     # The app uploads from a project's folder (its own media edge on $EDGE).
     run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"
     # The project keeps each plug-in's settings in storage: the api with the media edge for

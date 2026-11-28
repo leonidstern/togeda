@@ -20,25 +20,50 @@ float shape(FadeShape s, float curve, float x) {
 
 }  // namespace
 
-int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max) {
-    if (s.notes.empty() || max <= 0) return 0;
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase) {
+    if ((s.notes.empty() && s.ctrls.empty()) || max <= 0) return 0;
     const int64_t end = pos + frames;
+    int n = 0;
+    if (!s.ctrls.empty()) {
+        const auto c0 = std::lower_bound(s.ctrls.begin(), s.ctrls.end(), t, [](const CtrlPlay& c, int track) { return c.track < track; });
+        auto c1 = c0;
+        for (; c1 != s.ctrls.end() && c1->track == t; ++c1) {}
+        if (chase && c0 != c1) {  // each controller's value at pos (key: status kind and CC number)
+            int32_t last[130];
+            std::fill(std::begin(last), std::end(last), -1);
+            auto key = [](const CtrlPlay& c) { const int k = c.status & 0xF0; return k == 0xB0 ? c.data1 & 0x7F : k == 0xD0 ? 128 : 129; };
+            for (auto c = c0; c != c1; ++c) {
+                const int k = key(*c);
+                if (c->frame < pos || last[k] < 0) last[k] = int32_t(c - c0);
+            }
+            for (int k = 0; k < 130 && n < max; ++k)
+                if (last[k] >= 0) {
+                    const CtrlPlay& c = c0[last[k]];
+                    if (c.frame >= pos && c.frame < end) continue;  // it comes in this block anyway
+                    out[n++] = {0, c.status, c.data1, c.data2, 0};
+                }
+        }
+        auto c = std::lower_bound(c0, c1, pos, [](const CtrlPlay& x, int64_t f) { return x.frame < f; });
+        for (; c != c1 && c->frame < end && n < max; ++c) out[n++] = {int32_t(c->frame - pos), c->status, c->data1, c->data2, 0};
+    }
+    if (s.notes.empty()) return n;
     auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& n, int track) { return n.track < track; });
     if (s.noteEndMax.size() == s.notes.size()) {  // past the notes that all ended before this block (renderNotes)
         const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& n) { return track < n.track; });
         const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
         it = s.notes.begin() + (std::upper_bound(e0, e1, pos - 1) - s.noteEndMax.begin());
     }
-    int n = 0;
     for (; it != s.notes.end() && it->track == t && it->start < end && n < max; ++it) {
         if (!it->out) continue;
         const int64_t off = it->start + it->length;
         if (off >= pos && off < end && n < max) out[n++] = {int32_t(off - pos), uint8_t(0x80), it->pitch, uint8_t(0), 0};
         if (it->start >= pos && n < max) out[n++] = {int32_t(it->start - pos), uint8_t(0x90), it->pitch, std::max<uint8_t>(1, it->velocity), 0};
     }
-    // In time order; at one frame offs before ons, so a repeated note sounds again.
-    std::stable_sort(out, out + n, [](const NoteEvent& a, const NoteEvent& b) {
-        return a.frame != b.frame ? a.frame < b.frame : (a.status & 0xF0) < (b.status & 0xF0);
+    // In time order; at one frame offs, then controllers, then ons, so a repeated note sounds again and a note
+    // starts with its bend and controllers already set.
+    auto rank = [](uint8_t st) { const int k = st & 0xF0; return k == 0x80 ? 0 : k == 0x90 ? 2 : 1; };
+    std::stable_sort(out, out + n, [&](const NoteEvent& a, const NoteEvent& b) {
+        return a.frame != b.frame ? a.frame < b.frame : rank(a.status) < rank(b.status);
     });
     return n;
 }
@@ -98,6 +123,9 @@ void Snapshot::prepare() {
     });
     std::sort(notes.begin(), notes.end(), [](const NotePlay& a, const NotePlay& b) {
         return a.track != b.track ? a.track < b.track : a.start < b.start;
+    });
+    std::stable_sort(ctrls.begin(), ctrls.end(), [](const CtrlPlay& a, const CtrlPlay& b) {
+        return a.track != b.track ? a.track < b.track : a.frame < b.frame;
     });
     noteEndMax.resize(notes.size());
     for (std::size_t k = 0; k < notes.size(); ++k) {

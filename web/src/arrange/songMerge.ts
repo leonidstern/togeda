@@ -123,8 +123,8 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
   });
   if (!ok) return "kept";
   await h.saveVersion(`Before bringing in ${name}`);
-  h.song.doc.import(parts.song);
-  if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
+  h.song.take(parts.song); // kept on this computer too: doc.import alone was gone after a reload
+  if (h.comments && parts.comments) h.comments.take(parts.comments);
   // Their authors' edits go up with this browser's, never taken as this tab's own peer.
   await h.song.adoptPeers([...add.song.byPeer.keys()]);
   if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);
@@ -149,8 +149,8 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
   const add = bothNew(h.song, h.comments, parts);
   if (add.total) {
     await h.saveVersion(versionName(add.song.messages));
-    h.song.doc.import(parts.song);
-    if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
+    h.song.take(parts.song); // kept on this computer too: doc.import alone was gone after a reload
+    if (h.comments && parts.comments) h.comments.take(parts.comments);
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
     if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);
     for (const b64 of parts.plugins.values()) await h.storeSetting(b64).catch(() => {});

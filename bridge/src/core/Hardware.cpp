@@ -565,6 +565,7 @@ namespace {
 
 class HardwarePlugin final : public Plugin, public HardwareControl {
 public:
+    int lateBlocks() const override { return late_.load(std::memory_order_relaxed); }
     enum Kind { kInsert, kInstrument };
     HardwarePlugin(std::shared_ptr<HardwareHub> hub, Kind kind, int maxFrames)
         : hub_(std::move(hub)), kind_(kind), maxFrames_(std::max(maxFrames, 1)) {
@@ -673,6 +674,12 @@ public:
             if (clockOn_) hub_->clockRan(port(), -1);  // the synth starts again in step
             clockOn_ = false;
             timeline_ = NAN;
+        }
+        else if (!live && anchor_ + pos < hub_->now()) {
+            // A render's block after its moment to go out (Leo 2026-11-28, pick 13): the print has a gap here.
+            // Counted, so the page prints it again; from now on, as live does, so the rest isn't all late too.
+            late_.fetch_add(1, std::memory_order_relaxed);
+            anchor_ = hub_->now() + 4 * hub_->buffer() + 512 - pos;
         }
         epoch_ = epoch, next_ = pos + frames, pos_ = pos;
         // Wait until what this block hands on has come back from the gear.
@@ -928,6 +935,7 @@ public:
     }
 
 private:
+    std::atomic<int> late_{0};  // a render's blocks after their moment (lateBlocks)
     struct Life {
         std::mutex m;
         HardwarePlugin* p = nullptr;

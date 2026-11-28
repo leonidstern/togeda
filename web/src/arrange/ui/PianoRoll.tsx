@@ -32,6 +32,7 @@ import { fmtBars } from "../values";
 import { useApp } from "./ctx";
 import { useSignal } from "../../ui/store";
 import { drumName, inScale, scaleStep, snapToScale } from "../midiTools";
+import { CC_NAMED, ccAt, ccName, ccShort, ccShown, thinCc, type CcPt } from "../ccLanes";
 
 const RULER = 24;
 const KEYS = 44;
@@ -69,7 +70,10 @@ type Grab =
   | { kind: "stretch"; end: "s" | "e"; a: number; b: number; x0: number; moved: boolean }
   | { kind: "velpaint"; lastX: number; moved: boolean; what: "v" | "c" }
   | { kind: "loop-s" | "loop-e" | "loop-move"; x0: number; l0: [number, number]; moved: boolean }
-  | { kind: "ruler"; x0: number; moved: boolean };
+  | { kind: "ruler"; x0: number; moved: boolean }
+  // A controller lane (pick 2): a stroke drawn (or one click: a point), or a point dragged.
+  | { kind: "ccdraw"; lane: string; stroke: CcPt[]; lastX: number; moved: boolean }
+  | { kind: "ccpt"; lane: string; i: number; x0: number; y0: number; moved: boolean };
 
 /**
  * `others`: more selected MIDI clips (Live's Multi-Clip Editing, pick 14): their notes show in their tracks'
@@ -82,7 +86,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   const cv = useRef<HTMLCanvasElement>(null);
   const grab = useRef<Grab | null>(null);
   // Notes as they are mid-drag (by id; copies under new keys), and the loop mid-drag.
-  const [draft, setDraft] = useState<{ notes?: Map<string, Note>; loop?: [number, number] }>({});
+  const [draft, setDraft] = useState<{ notes?: Map<string, Note>; loop?: [number, number]; cc?: { lane: string; pts: CcPt[] } }>({});
   useSignal(app.ui);
   // The selected notes live in the page's state, so the clip's settings (Transform) act on them too.
   const selIds = app.st.noteSel.clip === clip.id ? new Set(app.st.noteSel.ids) : new Set<string>();
@@ -107,6 +111,9 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     ? [...base.filter((n) => !draft.notes!.has(n.id)), ...draft.notes.values()]
     : base;
   const loop = draft.loop ?? clip.ml ?? null;
+  // The controller lane shown under the roll, if one is (pick 2), and its points as they are mid-drag.
+  const ccLane = app.st.rollLane.startsWith("cc:") ? app.st.rollLane.slice(3) : null;
+  const ccPts: CcPt[] = ccLane ? (draft.cc?.lane === ccLane ? draft.cc.pts : clip.cc?.[ccLane] ?? []) : [];
 
   // Pitches shown: the clip's notes in the middle at first (C3 up an octave for an empty clip).
   const [top, setTop] = useState<{ clip: string; p: number } | null>(null);
@@ -142,6 +149,24 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   const f0 = Math.max(0, allS - PPQ), f1 = allE + PPQ;
   const zoomed = zoom && zoom.clip === clip.id ? zoom : null;
   const v0 = zoomed?.v0 ?? f0, v1 = zoomed?.v1 ?? f1;
+  // Zoomed in while playing: the view turns the page when the playhead runs off its right edge (or jumps before
+  // it), as the arrangement's Follow Playback does (Leo 2026-11-28, "follow playhead").
+  useEffect(() => {
+    if (!zoomed) return;
+    let raf = 0, last = app.playhead();
+    const loop = () => {
+      const ph = app.playhead(), w = zoomed.v1 - zoomed.v0;
+      if (ph !== last && ph >= s && ph < e && (ph > zoomed.v1 || ph < zoomed.v0)) {
+        const v0n = Math.max(0, ph - w * 0.05);
+        setZoom({ clip: clip.id, v0: v0n, v1: v0n + w });
+        return;
+      }
+      last = ph;
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [zoomed?.v0, zoomed?.v1, clip.id, s, e]);
   const view = (a: number, b: number) => {
     const l = clamp(b - a, PPQ / 4, Math.max(PPQ, (f1 - f0) * 4));
     const st = clamp(a + (b - a - l) / 2, 0, Math.max(0, f1 + (f1 - f0) * 3 - l));
@@ -203,9 +228,9 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     setDraft({ notes: new Map([...made.values()].map((n) => [n.id, n])) });
   };
 
-  /** The selected notes' span (source ticks), with two or more selected (Note Stretch, pick 42). */
+  /** The selected notes' span (source ticks), with two or more selected (Note Stretch, pick 42): as they are mid-drag, so the markers move with a stretch. */
   const selSpan = (): [number, number] | null => {
-    const sel = base.filter((n) => selIds.has(n.id));
+    const sel = notes.filter((n) => selIds.has(n.id));
     return sel.length > 1 ? [Math.min(...sel.map((n) => n.t)), Math.max(...sel.map((n) => n.t + n.d))] : null;
   };
   const stretchAt = (px: number): "s" | "e" | null => {
@@ -376,7 +401,25 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     g.fillRect(0, gridBottom, w, 1);
     // Velocity, its range (a paler part down from it, pick 27), or Chance (the lane's other view).
     const lane = app.st.rollLane;
-    for (const n of notes) {
+    if (ccLane) {
+      // A controller lane: its line in the track's color, flat before the first point and after the last, the
+      // points as small squares; pitch bend's middle (and Pan's) as a line.
+      const vy = (v: number) => h - 4 - (VEL - 10) * v;
+      if (ccLane === "pb" || ccLane === "10") { g.fillStyle = C.line; g.fillRect(KEYS, Math.round(vy(0.5)), w - KEYS, 1); }
+      if (ccPts.length) {
+        g.save();
+        g.beginPath(); g.rect(KEYS, gridBottom + 1, w - KEYS, VEL - 1); g.clip();
+        g.strokeStyle = color; g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(KEYS, vy(ccPts[0][1]));
+        for (const [t, v] of ccPts) g.lineTo(x(t + shift), vy(v));
+        g.lineTo(w, vy(ccPts[ccPts.length - 1][1]));
+        g.stroke();
+        for (const [t, v] of ccPts) { const px = x(t + shift); if (px >= KEYS - 3 && px <= w + 3) { g.fillStyle = C.white; g.fillRect(Math.round(px) - 2, Math.round(vy(v)) - 2, 4, 4); } }
+        g.restore();
+      }
+    }
+    for (const n of ccLane ? [] : notes) {
       const nx = x(n.t + shift);
       if (nx < KEYS || nx > w) continue;
       const val = lane === "chance" ? n.c ?? 1 : n.v / 127;
@@ -424,7 +467,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     g.fillStyle = C.panel; g.fillRect(0, 0, KEYS, RULER);
     g.fillStyle = C.panel; g.fillRect(0, gridBottom, KEYS, VEL);
     // The lane's name: a click switches Velocity and Chance.
-    g.fillStyle = C.text2; g.fillText(app.st.rollLane === "chance" ? "Chance" : "Vel", 6, gridBottom + VEL / 2);
+    g.fillStyle = C.text2; g.fillText(ccLane ? ccShort(ccLane) : app.st.rollLane === "chance" ? "Chance" : "Vel", 6, gridBottom + VEL / 2 - 5);
+    g.fillText("▾", 6, gridBottom + VEL / 2 + 7);
     g.fillStyle = C.line; g.fillRect(KEYS - 1, 0, 1, h);
     // The playhead.
     const ph = app.playhead();
@@ -470,6 +514,32 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     return () => el.removeEventListener("wheel", on);
   }, []);
 
+  // ---------- Controller lanes (pick 2) ----------
+  const ccVal = (py: number) => clamp((geom().h - 4 - py) / (VEL - 10), 0, 1);
+  /** A stroke over a lane: what was there outside the stroke's ticks, and the stroke. */
+  const mergeStroke = (pts: CcPt[], stroke: CcPt[], thin = false): CcPt[] => {
+    const lo = Math.min(...stroke.map((p) => p[0])), hi = Math.max(...stroke.map((p) => p[0]));
+    const drawn = thin ? thinCc(stroke) : [...stroke].sort((a, b) => a[0] - b[0]);
+    return [...pts.filter(([t]) => t < lo || t > hi), ...drawn].sort((a, b) => a[0] - b[0]);
+  };
+  const writeCc = (name: string, lane: string, pts: CcPt[] | null) => {
+    setDraft({});
+    if (!editable) return;
+    undo.step(name, () => model.setClipCC(clip.id, lane, pts && pts.length ? pts : null));
+  };
+  function laneMenu(cx: number, cy: number) {
+    const pick = (l: typeof app.st.rollLane) => { app.st.rollLane = l; app.ui.bump(); redraw((k) => k + 1); };
+    const used = Object.keys(clip.cc ?? {});
+    const lanes = [...CC_NAMED.map((x) => x.id), ...used.filter((id) => !CC_NAMED.some((x) => x.id === id)).sort((a, b) => +a - +b)];
+    app.act.openMenu(cx, cy, [
+      { id: "lane-vel", label: "Velocity", checked: app.st.rollLane === "vel", run: () => pick("vel") },
+      { id: "lane-chance", label: "Chance", checked: app.st.rollLane === "chance", run: () => pick("chance") },
+      "-",
+      ...lanes.map((id) => ({ id: `lane-cc-${id}`, label: ccName(id), hint: used.includes(id) ? "in use" : /^\d+$/.test(id) ? `CC ${id}` : undefined,
+        checked: ccLane === id, run: () => pick(`cc:${id}`) })),
+    ]);
+  }
+
   // ---------- Pointer ----------
   function onDown(ev: React.PointerEvent) {
     if (ev.button !== 0) return;
@@ -477,8 +547,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
     const { pitch, gridBottom } = geom();
     if (px < KEYS && py >= RULER && py < gridBottom) { hearNote(clamp(pitch(py), 0, 127)); return; }
-    // The lane's name switches Velocity and Chance (pick 27).
-    if (px < KEYS && py >= gridBottom) { app.st.rollLane = app.st.rollLane === "vel" ? "chance" : "vel"; app.ui.bump(); redraw((k) => k + 1); return; }
+    // The lane's name picks what the lane shows: Velocity, Chance (pick 27) or a controller lane (pick 2).
+    if (px < KEYS && py >= gridBottom) { laneMenu(r.left + 2, r.top + gridBottom + 2); return; }
     const drawing = app.st.rollDraw && editable;
     if (py < RULER && editable && stretchAt(px) && py > RULER / 2) {
       // Note Stretch (pick 42): drag a marker at either end of the selection to squeeze or stretch it.
@@ -487,6 +557,16 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     } else if (py < RULER) {
       const lp = editable ? loopPart(px) : null;
       grab.current = lp && loop ? { kind: lp, x0: px, l0: [...loop] as [number, number], moved: false } : { kind: "ruler", x0: px, moved: false };
+    } else if (py >= gridBottom && ccLane) {
+      if (!editable) return;
+      const { x, tick, h } = geom(), vy = (v: number) => h - 4 - (VEL - 10) * v;
+      const i = ccPts.findIndex(([t, v]) => Math.abs(x(t + shift) - px) <= 4 && Math.abs(vy(v) - py) <= 5);
+      if (i >= 0) grab.current = { kind: "ccpt", lane: ccLane, i, x0: px, y0: py, moved: false };
+      else {
+        const t = Math.max(0, Math.round((drawing || free(ev) ? tick(px) : snapT(tick(px), false)) - shift));
+        grab.current = { kind: "ccdraw", lane: ccLane, stroke: [[t, ccVal(py)]], lastX: px, moved: false };
+        setDraft({ cc: { lane: ccLane, pts: mergeStroke(ccPts, grab.current.stroke) } });
+      }
     } else if (py >= gridBottom) {
       const what = app.st.rollLane === "chance" ? "c" : free(ev) ? "r" : "v"; // Cmd-drag a velocity stem: its range (Live)
       if (drawing) { grab.current = { kind: "velpaint", lastX: px, moved: false, what: what === "c" ? "c" : "v" }; }
@@ -535,6 +615,11 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       const hit = noteAt(px, py), lp = py < RULER ? loopPart(px) : null;
       cv.current!.style.cursor = app.st.rollDraw && py >= RULER && px >= KEYS ? "crosshair"
         : hit?.part === "len" || hit?.part === "start" || lp === "loop-s" || lp === "loop-e" ? "ew-resize" : hit ? "grab" : "default";
+      if (!hit && ccLane && py >= geom().gridBottom && px >= KEYS) {
+        const t = geom().tick(px) - shift;
+        info.dom(`${ccName(ccLane)} ${ccShown(ccLane, ccAt(ccPts, t))} at ${model.barsText(t + shift)} · drag to draw, drag a point to move it, double-click a point to delete it`);
+        return;
+      }
       info.dom(hit ? `${label(hit.n.p)} · velocity ${hit.n.v} · ${model.barsText(hit.n.t + shift)}${hit.n.lk || clip.nl ? " · locked for agents" : ""}` : px < KEYS ? "Click a key to hear it" : py >= geom().gridBottom ?  app.st.rollLane === "chance" ? "Drag a stem to set its note's chance; click Chance for velocity" : "Drag a stem to set its note's velocity, Cmd-drag its range; click Vel for chance" : app.st.rollDraw ? "Draw mode (B): drag to draw notes, click a note to delete it" : "Double-click to add a note, drag to select");
       return;
     }
@@ -565,6 +650,26 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       return;
     }
     if (gb.kind === "paint") { paintAt(px, gb.made, gb.p); return; }
+    if (gb.kind === "ccdraw") {
+      // Freehand: a point every few pixels along the stroke, thinned when it's written.
+      if (Math.abs(px - gb.lastX) < 2 && gb.moved) return;
+      gb.moved = true; gb.lastX = px;
+      gb.stroke.push([Math.max(0, Math.round(geom().tick(px) - shift)), ccVal(py)]);
+      setDraft({ cc: { lane: gb.lane, pts: mergeStroke(clip.cc?.[gb.lane] ?? [], gb.stroke) } });
+      info.drag(`${ccName(gb.lane)} ${ccShown(gb.lane, ccVal(py))}`);
+      return;
+    }
+    if (gb.kind === "ccpt") {
+      if (!gb.moved && Math.abs(px - gb.x0) + Math.abs(py - gb.y0) < 3) return;
+      gb.moved = true;
+      const pts = [...(clip.cc?.[gb.lane] ?? [])], was = pts[gb.i];
+      if (!was) return;
+      const t = Math.max(0, snapT(was[0] + shift + (px - gb.x0) * per, off) - shift), v = ccVal(py);
+      pts[gb.i] = [t, v];
+      setDraft({ cc: { lane: gb.lane, pts: [...pts].sort((a, b) => a[0] - b[0]) } });
+      info.drag(`${ccName(gb.lane)} ${ccShown(gb.lane, v)} · ${model.barsText(t + shift)}`);
+      return;
+    }
     if (gb.kind === "stretch") {
       gb.moved = true;
       const anchor = gb.end === "e" ? gb.a : gb.b, from = gb.end === "e" ? gb.b : gb.a;
@@ -647,6 +752,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     if (!gb) return;
     if (gb.kind === "ruler") { if (!gb.moved) app.act.locate(Math.max(0, app.snap(geom().tick(gb.x0), false))); return; }
     if (gb.kind === "box") { if (!gb.moved && !gb.add) select([]); draw(); return; }
+    if (gb.kind === "ccdraw") { writeCc(`Draw ${ccName(gb.lane)}`, gb.lane, mergeStroke(clip.cc?.[gb.lane] ?? [], gb.stroke, true)); return; }
+    if (gb.kind === "ccpt") { if (gb.moved && draft.cc) writeCc(`Move ${ccName(gb.lane)} Point`, gb.lane, draft.cc.pts); else setDraft({}); return; }
     if (!gb.moved) { setDraft({}); return; }
     if (gb.kind === "loop-s" || gb.kind === "loop-e" || gb.kind === "loop-move") {
       const l = draft.loop;
@@ -675,6 +782,14 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     if (!editable) return;
     const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
     if (py < RULER) { setZoom(null); return; }
+    if (ccLane && py >= geom().gridBottom && px >= KEYS) {
+      // Double-click a point: it goes (the click before it may have added one there: that goes too).
+      const { x, h } = geom(), vy = (v: number) => h - 4 - (VEL - 10) * v;
+      const cur = clip.cc?.[ccLane] ?? [];
+      const i = cur.findIndex(([t, v]) => Math.abs(x(t + shift) - px) <= 4 && Math.abs(vy(v) - py) <= 5);
+      if (i >= 0) writeCc(`Delete ${ccName(ccLane)} Point`, ccLane, cur.filter((_, k) => k !== i));
+      return;
+    }
     if (px < KEYS || py >= geom().gridBottom) return;
     const hit = noteAt(px, py);
     if (hit) { write("Delete Note", [], [hit.n.id]); select([]); return; }
@@ -744,6 +859,16 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     ev.preventDefault();
     if (!editable) return;
     const r = box.current!.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+    if (py >= geom().gridBottom) {
+      if (px < KEYS) { laneMenu(ev.clientX, ev.clientY); return; }
+      if (ccLane) {
+        const has = !!clip.cc?.[ccLane]?.length;
+        app.act.openMenu(ev.clientX, ev.clientY, [
+          { id: "cc-clear", label: `Clear ${ccName(ccLane)}`, disabled: !has, run: () => writeCc(`Clear ${ccName(ccLane)}`, ccLane, null) },
+        ]);
+        return;
+      }
+    }
     const hit = noteAt(px, py);
     if (hit && !selIds.has(hit.n.id)) select([hit.n.id]);
     const ids = hit && !selIds.has(hit.n.id) ? [hit.n.id] : [...selIds];

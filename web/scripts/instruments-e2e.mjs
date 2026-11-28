@@ -30,7 +30,7 @@ const run = (cmd, env) => procs.push(spawn(cmd, [], { env: { ...process.env, ...
 process.on("exit", () => procs.forEach((p) => p.kill()));
 run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
 run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
-  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
+  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_MIDI: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
 await sleep(1000);
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
@@ -103,7 +103,7 @@ const stats = await page.evaluate(() => __arrange.bridge.linkStats?.[0] ?? null)
 ok("…without dropouts", !stats || stats.dropouts === 0, JSON.stringify(stats));
 
 // A printed export of the track's stem: the square wave at C4 on beat 1 and A4 on beat 3, silence on beats 2 and 4.
-const stem = await page.evaluate(async (id) => {
+const printStem = (id) => page.evaluate(async (id) => {
   const { files } = await __arrange.exportRender({ kind: "stems", mode: "heard", format: "float32", range: "song", plugins: "printed",
     tracks: [id], notes: "", gainDb: new Map() });
   const f = files.find((x) => x.key === id);
@@ -120,10 +120,61 @@ const stem = await page.evaluate(async (id) => {
     return { peak: +peak.toFixed(3), hz: Math.round(zc / 2 / ((b - a) / rate)) };
   };
   return { b1: look(0.1 * beat, 0.9 * beat), b2: look(1.1 * beat, 1.9 * beat), b3: look(2.1 * beat, 2.9 * beat), b4: look(3.1 * beat, 3.9 * beat) };
-}, ids.keys);
+}, id);
+const stem = await printStem(ids.keys);
 ok("the export has C4 on beat 1 (262 Hz)", stem.b1.peak > 0.1 && Math.abs(stem.b1.hz - 262) < 6, JSON.stringify(stem.b1));
 ok("…A4 on beat 3 (440 Hz)", stem.b3.peak > 0.1 && Math.abs(stem.b3.hz - 440) < 8, JSON.stringify(stem.b3));
 ok("…and silence on beats 2 and 4 (no test tone)", stem.b2.peak < 1e-4 && stem.b4.peak < 1e-4, `${JSON.stringify(stem.b2)} ${JSON.stringify(stem.b4)}`);
+
+// Controller lanes (pick 2): Volume (CC7) at half the whole clip, pitch bend up a whole step (Test Synth: ±2
+// semitones) from beat 3. The export: half as loud, and A4 bent to B4.
+await page.evaluate((id) => {
+  const m = __arrange.model, c = m.clips().find((x) => x.span.t === id && x.notes), Q = 960, o = c.span.o / m.midiFramesPerTick();
+  m.setClipCC(c.id, "7", [[o, 64 / 127]]);
+  m.setClipCC(c.id, "pb", [[o, 0.5], [o + 2 * Q - 1, 0.5], [o + 2 * Q, 1]]);
+}, ids.keys);
+const bent = await printStem(ids.keys);
+ok("Volume at half: the instrument plays half as loud", Math.abs(bent.b1.peak - 0.126) < 0.01 && Math.abs(bent.b1.hz - 262) < 6, JSON.stringify(bent.b1));
+ok("pitch bend up a whole step: A4 plays as B4 (494 Hz)", Math.abs(bent.b3.hz - 494) < 9, JSON.stringify(bent.b3));
+// Playing from beat 4 (a jump): the lanes are chased, so the instrument starts bent and at half volume.
+await page.evaluate(() => { __arrange.act.locate(960 * 2 + 480); __arrange.act.play(); });
+const chased = await peak(500);
+await page.evaluate(() => __arrange.act.stop());
+ok("…and played from a jump, the lanes are chased (half volume)", chased > 0.25 * playing && chased < 0.7 * playing, `peak ${chased.toFixed(3)} of ${playing.toFixed(3)}`);
+
+// Recording from a controller and Capture (pick 1): the test controller's notes reach the Keys track's
+// instrument as they're played, Record keeps them where they were heard, Capture keeps what was played without it.
+const key = (d) => page.evaluate((m) => __arrange.bridge.send(m), { t: "midiTest", port: "Togeda Test Controller", d });
+const Q = 960, bar = 4 * Q;
+await page.evaluate((id) => { __arrange.st.selectedTrack = id; __arrange.act.invalidate(); __arrange.act.locate(4 * 3840); __arrange.act.play(); }, ids.keys);
+await sleep(600);
+const quiet = await peak(200);
+await key([0x90, 72, 100]);
+const thru = await peak(300);
+await key([0x80, 72, 0]);
+await page.evaluate(() => __arrange.act.stop());
+ok("a controller's note plays the selected MIDI track's instrument", quiet < 0.01 && thru > 0.1, `before ${quiet.toFixed(3)}, playing ${thru.toFixed(3)}`);
+// Record: from bar 9, C5 held about a beat (0.5 s), then G4.
+const clipsOn = () => page.evaluate((id) => __arrange.model.clips().filter((c) => c.span.t === id).map((c) => ({ id: c.id, s: c.span.s, notes: (c.notes ?? []).map((n) => ({ p: n.p, t: n.t, d: n.d })) })), ids.keys);
+const before = (await clipsOn()).length;
+await page.evaluate(() => { __arrange.act.locate(8 * 3840); __arrange.act.record(); });
+await sleep(700);
+await key([0x90, 72, 100]); await sleep(500); await key([0x80, 72, 0]);
+await key([0x90, 67, 90]); await sleep(250); await key([0x80, 67, 0]);
+await sleep(300);
+await page.evaluate(() => __arrange.act.record());
+await sleep(300);
+const after = await clipsOn();
+const take = after.find((c) => c.s === 8 * bar);
+ok("Record on a MIDI track makes a clip on the bar it started, with what was played", after.length === before + 1 && !!take && take.notes.length === 2 && take.notes[0].p === 72 && take.notes[1].p === 67, JSON.stringify(take));
+ok("…each note about as long as it was held (C5 a beat, G4 half one)", !!take && Math.abs(take.notes[0].d - Q) < Q * 0.3 && Math.abs(take.notes[1].d - Q / 2) < Q * 0.3, JSON.stringify(take?.notes));
+// Capture: stopped, play three notes; Capture MIDI puts them on the playhead's bar at the project's tempo.
+await page.evaluate(() => __arrange.act.locate(12 * 3840));
+for (const p of [60, 64, 67]) { await key([0x90, p, 100]); await sleep(250); await key([0x80, p, 0]); await sleep(250); }
+await page.evaluate(() => __arrange.command("capture-midi"));
+await sleep(300);
+const cap = (await clipsOn()).find((c) => c.s === 12 * bar);
+ok("Capture MIDI keeps what was played while stopped, from the playhead's bar, a beat apart", !!cap && cap.notes.map((n) => n.p).join() === "60,64,67" && Math.abs(cap.notes[1].t - cap.notes[0].t - Q) < Q * 0.25, JSON.stringify(cap));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

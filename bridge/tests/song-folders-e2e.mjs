@@ -187,6 +187,26 @@ try {
     const sneaky = await ask(browser, { t: "songCheck", project: "p8" });
     ok(sneaky.t === "error" && sneaky.code === "unsupported", "a browser can't ask");
   }
+  // The picture an agent attached (togeda picture --attach puts it in Picture/): the window reads it by name, nothing else.
+  {
+    const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
+    const none = await ask(app, { t: "songPicture", project: "p8", name: "cut.mp4" });
+    ok(none.t === "songPictured" && !none.token, "no Picture yet: nothing to read");
+    const pic = path.join(o.folder, "Picture");
+    fs.mkdirSync(pic, { recursive: true });
+    fs.writeFileSync(path.join(pic, "cut.mp4"), "a video");
+    const got = await ask(app, { t: "songPicture", project: "p8", name: "cut.mp4" });
+    ok(got.token && got.size === 7, "the agent's picture is offered, with its size");
+    const read = await ask(app, { t: "openRead", token: got.token, offset: 0 });
+    ok(read.t === "openFile" && Buffer.from(read.data, "base64").toString() === "a video", "…and the token reads it");
+    const outside = path.join(tmp, "secret.txt");
+    fs.writeFileSync(outside, "secret");
+    fs.symlinkSync(outside, path.join(pic, "link.mp4"));
+    const tries = await Promise.all(["link.mp4", "../Agents.togeda", ".hidden.mp4", "a/b.mp4"].map((name) => ask(app, { t: "songPicture", project: "p8", name })));
+    ok(tries.every((r) => r.t === "songPictured" && !r.token), "a link out, a path or a hidden name is never offered");
+    const sneaky = await ask(browser, { t: "songPicture", project: "p8", name: "cut.mp4" });
+    ok(sneaky.t === "error" && sneaky.code === "unsupported", "a browser can't ask for it");
+  }
   app.close();
   browser.close();
 } catch (e) {

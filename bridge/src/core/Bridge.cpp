@@ -260,6 +260,7 @@ struct Bridge::Session {
     // (track, slot key, slot serial) -> parameter indices: a change belongs to the plug-in that made it
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
+    std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
 };
 
@@ -334,6 +335,7 @@ bool Bridge::start() {
             std::lock_guard<std::mutex> lock(midiMutex_);
             if (midiQueue_.size() >= 4096) return;  // the page is far behind: drop, don't grow
             midiQueue_.emplace_back(port, std::vector<uint8_t>(d, d + n));
+            midiAt_.push_back(nowMs());
             if (midiFlushing_) return;
             midiFlushing_ = true;
             onMain([this] { flushMidi(); });
@@ -771,6 +773,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             return fail("bad-request");
         s.tracks[track].spec = msg;
         return applyChain(sp, track);
+    }
+    if (t == "renderLate") {
+        // After a render: how many of its blocks missed their moment (outboard gear, Leo 2026-11-28 pick 13).
+        auto it = s.tracks.find(track);
+        const int n = it != s.tracks.end() && it->second.chain ? it->second.chain->lateForRender() : 0;
+        send(s, {{"t", "renderLate"}, {"track", track}, {"count", n}});
+        return;
     }
     if (t == "unchain") {
         auto it = s.tracks.find(track);
@@ -1387,9 +1396,28 @@ void Bridge::flushNative() {
 }
 #endif
 
+namespace {
+// A file directly in `dir`, neither of them a symbolic link: a .togeda from
+// someone else (a zip, a shared drive) could carry "Audio Files/take.wav" ->
+// ~/.ssh/id_ed25519, and the page reads what it names, and may upload it
+// (security review 2026-11-09).
+bool directlyIn(const fs::path& dir, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
+    const fs::path real = fs::canonical(file, ec);
+    if (ec) return false;
+    const fs::path home = fs::canonical(dir, ec);
+    return !ec && real.parent_path() == home;
+}
+// A file's own name: no folders, nothing hidden.
+bool plainName(const std::string& n) {
+    return !n.empty() && n.find('/') == std::string::npos && n.find('\\') == std::string::npos && n[0] != '.';
+}
+}  // namespace
+
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck")
+        t != "songCheck" && t != "songPicture")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1439,6 +1467,24 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             r["token"] = o.token;
             if (changed) songs_->seen(project);
         }
+        return send(s, r), true;
+    }
+    // The project's picture from its folder's Picture (Leo 2026-11-28, "build it"): an agent's
+    // `togeda picture <video> --to <song> --attach` puts the video there, and the window links it
+    // without asking (a Link Video click). The window reads it as an opened file (openRead with the token).
+    //   songPicture {project, name}  ->  songPictured {token?, size?}  (none when it isn't there)
+    if (t == "songPicture") {
+        const std::string name = str(msg, "name", 500);
+        const fs::path folder = songs_->folder(project);
+        json r = {{"t", "songPictured"}, {"req", req}};
+        if (folder.empty() || !plainName(name)) return send(s, r), true;
+        const fs::path dir = folder / "Picture", file = dir / name;
+        if (!directlyIn(dir, file)) return send(s, r), true;
+        std::error_code ec;
+        Offer o{randomHex(12), "picture", file.stem().string(), file};
+        offers_[o.token] = o;
+        r["token"] = o.token;
+        r["size"] = uint64_t(fs::file_size(file, ec));
         return send(s, r), true;
     }
     if (t == "songReveal") {
@@ -1506,18 +1552,8 @@ bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>
     f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
     return f.gcount() == std::streamsize(out.size());
 }
-// A file the song's own Audio Files folder holds, neither of them a symbolic
-// link: a .togeda from someone else (a zip, a shared drive) could carry
-// "Audio Files/take.wav" -> ~/.ssh/id_ed25519, and the page reads what it
-// names, and may upload it (security review 2026-11-09).
-bool inAudioFiles(const fs::path& dir, const fs::path& file) {
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
-    const fs::path real = fs::canonical(file, ec);
-    if (ec) return false;
-    const fs::path home = fs::canonical(dir, ec);
-    return !ec && real.parent_path() == home;
-}
+// A file the song's own Audio Files folder holds (directlyIn, above).
+bool inAudioFiles(const fs::path& dir, const fs::path& file) { return directlyIn(dir, file); }
 }  // namespace
 
 void Bridge::offerFile(const fs::path& given) {
@@ -2009,16 +2045,31 @@ void Bridge::sendMidiOwner() {
 // Input since the last flush, to the page that owns the controllers.
 void Bridge::flushMidi() {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> q;
+    std::vector<double> at;
     {
         std::lock_guard<std::mutex> lock(midiMutex_);
         q.swap(midiQueue_);
+        at.swap(midiAt_);
         midiFlushing_ = false;
     }
     auto it = sessions_.find(midiOwner_);
     if (q.empty() || it == sessions_.end() || !it->second->authed) return;
+    // Played on the armed MIDI track (Leo 2026-11-28, pick 1): its instrument gets notes, controllers and pitch
+    // bend straight away, with the next block it plays, while the page records them.
+    Session& s = *it->second;
+    if (!s.thru.empty()) {
+        auto tr = s.tracks.find(s.thru);
+        if (tr != s.tracks.end() && tr->second.chain)
+            for (auto& [port, d] : q)
+                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0) tr->second.chain->liveMidi(d.data(), d.size());
+    }
     json ev = json::array();
     for (auto& [port, d] : q) ev.push_back({port, d});
-    send(*it->second, {{"t", "midi"}, {"ev", ev}});
+    // How long ago each came in, ms: the page records it where it was played, not where this message lands.
+    const double now = nowMs();
+    json age = json::array();
+    for (double a : at) age.push_back(std::round((now - a) * 10.0) / 10.0);
+    send(s, {{"t", "midi"}, {"ev", ev}, {"age", age}});
 }
 
 // "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
@@ -2033,6 +2084,11 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         return true;
     }
     if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
+    if (t == "midiThru") {  // {track} or {track: null}: where controllers play live (pick 1)
+        auto tr = msg.find("track");
+        s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
+        return true;
+    }
     if (t == "midiFocus") {
         if (midiOwner_ != s.conn->id) {
             midiOwner_ = s.conn->id;

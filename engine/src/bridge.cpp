@@ -114,7 +114,8 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             }
             // An instrument's notes in this piece (the chain's first plug-in plays them; Player skips their tone).
             if (!master && slot.events < kBridgeEvents) {
-                const int k = noteEvents(s, track, r.position, n, slot.event + slot.events, kBridgeEvents - slot.events);
+                const int k = noteEvents(s, track, r.position, n, slot.event + slot.events, kBridgeEvents - slot.events, r.position != L.evNext);
+                L.evNext = r.position + n;
                 for (int e = slot.events; e < slot.events + k; ++e) slot.event[e].frame += done;
                 slot.events += k;
             }

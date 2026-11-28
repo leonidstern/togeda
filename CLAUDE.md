@@ -327,6 +327,27 @@ follow, add one line here in the same PR.
   once a plug-in is scanned again (new or updated, or Rescan): no forced
   rescan, which would open every plug-in (iLok windows).
   Test Synth (Test:Bridge:Synth:1) for tests; instruments-e2e.mjs.
+  Controller lanes (Leo 2026-11-28, pick 2): pitch bend, pressure and CC
+  0-119 on MIDI clips (clip key `cc:<lane>` = [source tick, 0..1] points,
+  one key per lane; `arrange/ccLanes.ts`), drawn in the roll's bottom lane
+  (its name opens a lane menu), played only by the track's instrument as
+  controller changes (snapshot op 13 `ctrl`, at most one every 2 ms a lane,
+  chased on any jump: bridge.cpp `evNext`), `togeda cc`. VST3 gets them
+  through IMidiMapping, CLAP as MIDI when its note port takes MIDI.
+  Step sequencer (pick 4): a Drums track's MIDI clip opens as steps
+  (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
+  a note starting inside the step, a step long; the clip's loop or whole
+  clip, 64 steps a page; 1/8, 1/16, 1/32.
+  MIDI recording and Capture (pick 1): controllers through the app reach the
+  armed MIDI track (else the selected one) twice: the app hands them to its
+  chain's first plug-in with the next block (`midiThru`, Chain::liveMidi),
+  and the page (`midi` with `age` ms) records them at the heard tick
+  (arrange/midiRecord.ts); a take goes into the MIDI clip it falls inside,
+  else a new clip on whole bars, lanes included. Capture MIDI (Cmd+Shift+C,
+  Live's key) takes the last phrase (10 s gaps) of the last 10 minutes.
+  Chains run only while playing and ahead of the output (BridgeStreams, in
+  Browser and Native), so the instrument sounds only while playing and late
+  by the cue; playing it while stopped and with low latency is not built.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
@@ -336,7 +357,8 @@ follow, add one line here in the same PR.
   on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
   setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
   left on an audio track, audio dropped on a MIDI track gets its own track);
-  MIDI tracks have no Record Enable, Input or Session View slots; + Audio,
+  MIDI tracks have no Input or Session View slots (Record Enable came
+  back for MIDI recording, pick 1); + Audio,
   + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
   REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
@@ -790,6 +812,10 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+  An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
+  picture --attach` copies the video into the project folder's Picture/ and
+  the window links it from there (Bridge `songPicture`), no Link Video…;
+  edits brought in from a file are kept in the window's storage (`take`).
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio
@@ -838,6 +864,10 @@ follow, add one line here in the same PR.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
+- togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
+  `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
+  leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
+  this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
 - Ask Agent (Leo 2026-11-28, "try it"): in the Mac app a comment or reply
   can go to an agent: the app starts the person's Claude Code headless on
   the project's folder, only `togeda` commands allowed, one run per ask,
