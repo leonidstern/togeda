@@ -25,6 +25,8 @@ import { projectLink, reviewLink } from "./links";
 import { isLocalProject, isLocked, localProjectRefused, localProjects, putOnline } from "./localProjects";
 import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./app";
+import { agentLink, agentLinkText } from "./agentLink";
+import { songFolderShown } from "./arrange/songFolder";
 
 // "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
 const ROLES = ["editor", "commenter"] as const;
@@ -238,6 +240,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
           {tab === "review" && review
             ? <ReviewTab review={review} name={info.name} close={() => setOpen(false)} />
             : <PeopleTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
+          {tab === "people" && <AgentLinkRow project={project} name={info.name} />}
           {tab === "people" && info.role === "owner" && stopSharing && (
             <div data-stop-sharing-row>
               <h3 className={sheetH3}>Keep it on this Mac</h3>
@@ -251,6 +254,26 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
         </div>
       )}
     </Sheet>
+  );
+}
+
+// ---------- For agents (Leo 2026-11-28, "need link in a project so i can send it to agent/claude app") ----------
+
+/** Copy Link for Agent: the project's link for an agent on this computer (./agentLink.ts); it gives no one access. */
+function AgentLinkRow({ project, name }: { project: string; name: string }) {
+  const [copied, setCopied] = useState(false);
+  const here = songFolderShown(project);
+  return (
+    <div data-agent-link-row>
+      <h3 className={sheetH3}>For agents</h3>
+      <p className="linkbox m-0 text-sm text-text break-all select-all" data-agent-link>{agentLink(project, name)}</p>
+      <div className="flex gap-2 mt-1.5 items-center">
+        <span className={cx(muted, "flex-1")}>{here ? "Paste it into an agent on this computer." : "Open the project in the Togeda app once, then paste it into an agent there."}</span>
+        <Push small data-copy-agent-link
+          onPress={() => void navigator.clipboard?.writeText(agentLinkText(project, name, here)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
+          {copied ? "Copied" : "Copy Link for Agent"}</Push>
+      </div>
+    </div>
   );
 }
 
@@ -336,6 +359,7 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
           </Checkbox>
         </div>
       )}
+      <AgentLinkRow project={project} name={name} />
       <div className="foot flex gap-2 justify-end">
         <Push slot="close" onPress={close}>{state === "offline" || locked ? "Done" : "Cancel"}</Push>
         {!locked && (state === "ask" || state === "going") && <Push primary data-put-online isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Putting Online…" : "Put Online and Share"}</Push>}

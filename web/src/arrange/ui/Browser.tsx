@@ -8,6 +8,7 @@
 // section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
 
 import { lockProject, showSongInFinder, songFolderShown } from "../songFolder";
+import { agentLinkText } from "../../agentLink";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
@@ -900,7 +901,7 @@ const localRows = (mine: ProjectRow[]): ProjectRow[] => localProjects()
   .map((p) => ({ id: p.id, name: p.name, editedAt: p.at, trashedAt: null, owner: "", role: "owner" }));
 
 function useProjects(current: string, openHere: (id: string) => void) {
-  const { act, copy, canEdit } = useApp();
+  const { act, copy, canEdit, toast } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
   const [raw, setList] = useState<ProjectLists | null>(cached);
@@ -977,6 +978,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
     ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     // The Togeda window: the song's folder in ~/Music/Togeda (../songFolder.ts).
     ...(p.id === current && songFolderShown(p.id) ? [{ id: "b-show-in-finder", label: "Show in Finder", run: () => showSongInFinder(p.id) }] : []),
+    // Copy Link for Agent (Leo 2026-11-28): any project; an agent on this computer finds its folder by it.
+    { id: "b-copy-agent-link", label: "Copy Link for Agent", run: () => void navigator.clipboard?.writeText(agentLinkText(p.id, p.name, songFolderShown(p.id) || (inApp && isLocalProject(p.id)))).then(() => toast("Copied the link for agents."), () => {}) },
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename Project…", run: () => void rename(p)() }] : []),
     ...(inApp && isLocalProject(p.id) ? [isLocked(p.id)
       ? { id: "b-unlock-project", label: "Unlock…", run: () => void lock(p, false)() }

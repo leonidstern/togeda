@@ -256,6 +256,18 @@ it readable) and gives them stand-ins for
 `location` and `localStorage`. The snapshot is the page's own
 `Engine.prototype.fill` on an Engine with no audio.
 
+**Project links** (Leo 2026-11-28, picks 1 and 2): Copy Link for Agent (File
+menu, Share's For agents line, a project's menu in Projects) copies
+`togeda://project/<id>/<name>` and a line on what to run
+(`web/src/agentLink.ts`). `run()` turns any argument that is such a link, or
+a project's `https://studio.togeda.app/p/<id>`, into the project's folder
+(`web/scripts/headless/projectLink.ts`): the app's `song-folders.json`
+(`DAW_BRIDGE_DATA`, else the Mac's or Windows' data folder) under
+`TOGEDA_SONGS`, ~/Music/Togeda or ~/Togeda, else the folder whose .togeda
+has that id. Nothing is fetched: a project with no folder here says to open
+it in the app once; a share link says it isn't one. Tested in
+headless-e2e.mjs.
+
 **With the project open in the Togeda window** (Leo 2026-11-28, "do 1"):
 work on the folder the window keeps (`~/Music/Togeda/<name>`, File › Show
 in Finder). The app remembers the song file as it last wrote it
