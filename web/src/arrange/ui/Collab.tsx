@@ -371,7 +371,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
     if (!open || !el || !list) return;
     const r = el.getBoundingClientRect(), l = list.getBoundingClientRect();
     const pad = parseFloat(getComputedStyle(list).paddingBottom) || 0;
-    if (r.bottom > l.bottom - pad || r.bottom < l.top) list.scrollTop += r.bottom - (l.bottom - pad);
+    if (r.bottom > l.bottom - pad || r.top < l.top) list.scrollTop += r.bottom - (l.bottom - pad);
   }, [open]);
   return (
     <div ref={box} data-open-thread={t.id}
