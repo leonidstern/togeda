@@ -201,7 +201,9 @@ function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: n
 
 /** A tool built from bridge/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
 const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
-const builtTool = (name: string) => (PACKAGED ? [join(ROOT, "bin", exeName(name))] : [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))]).find((p) => existsSync(p));
+// In the package each platform has its tools in bin/<platform>: darwin (universal), linux-x64, linux-arm64.
+const binDir = () => join(ROOT, "bin", process.platform === "darwin" ? "darwin" : `${process.platform}-${process.arch}`);
+const builtTool = (name: string) => (PACKAGED ? [join(binDir(), exeName(name))] : [join(ROOT, "build-bridge", exeName(name)), join(ROOT, "build", exeName(name)), join(ROOT, "build", "Release", exeName(name))]).find((p) => existsSync(p));
 
 /** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */
 function renderBin(): string {

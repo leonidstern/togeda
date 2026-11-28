@@ -855,7 +855,7 @@ follow, add one line here in the same PR.
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
-  `@leonidstern/togeda` (command `togeda`) holds only the built CLI and Mac tools, in the public repo
+  `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
 - Ask Agent (Leo 2026-11-28, "try it"): in the Mac app a comment or reply

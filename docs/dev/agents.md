@@ -838,9 +838,12 @@ package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with
 are the package's: bin/ for togeda-render, the plug-in host and
 togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
 loro-crdt as its one dependency, PolyForm Small Business 1.0.0 (as labit),
-Mac only for now. About 2 MB to download, 26 MB installed.
-`.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a)
-builds the tools universal, signs and notarizes them, packs, tries the
-install outside the repo, pushes the package to the public repo
+Mac (universal) and Linux x64 and arm64 (Leo, "linux build for ci machines
+or claude cloud"), each platform's tools in bin/<platform>. About 2 MB a
+platform to download, 26 MB installed.
+`.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
+"Run workflow" builds and tries without publishing) builds the Mac tools
+universal, signs and notarizes them, builds Linux on x64 and arm64 runners,
+packs, tries the install on the Mac and three Linux runners, pushes the package to the public repo
 leonidstern/togeda-cli with a release vX.Y.Z, and publishes to npm with the
 `NPM_TOKEN` secret. This repo stays private.

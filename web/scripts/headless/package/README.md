@@ -13,7 +13,9 @@ togeda arrange ~/Music/Togeda/Night\ Drive techno --key Am --bars 64
 togeda bounce ~/Music/Togeda/Night\ Drive
 ```
 
-Mac (Apple Silicon and Intel), Node 20 or newer.
+Mac (Apple Silicon and Intel) and Linux (x64 and arm64, glibc 2.35 or newer,
+for CI machines and cloud agents), Node 20 or newer. On Linux, plug-ins are
+VST3 and CLAP, and `picture` is Mac only.
 
 ## Built for agents
 

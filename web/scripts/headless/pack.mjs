@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // The npm package `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks: a public repo with the
 // built package only, labit's licence): the CLI as one bundle, loro-crdt as its one dependency, and the native
-// tools (togeda-render, the headless plug-in host, togeda-picture) for the Mac in bin/. About 8 MB instead of
+// tools (togeda-render, the headless plug-in host, togeda-picture on the Mac) per platform in bin/. About 8 MB instead of
 // a checkout with its dev packages. The public repo leonidstern/togeda-cli holds what this writes.
 //
-//   node web/scripts/headless/pack.mjs <version> [--out <dir>] [--bin <dir with the built tools>]
+//   node web/scripts/headless/pack.mjs <version> [--out <dir>] [--bin <platform>=<dir with its built tools>]…
 //
-// --bin defaults to build-bridge/ (CI builds them universal: CMAKE_OSX_ARCHITECTURES="arm64;x86_64").
+// Platforms: darwin (universal: CMAKE_OSX_ARCHITECTURES="arm64;x86_64"), linux-x64, linux-arm64 (Leo
+// 2026-11-28, "linux build for ci machines or claude cloud"): each goes to bin/<platform>/. Without --bin,
+// darwin=build-bridge/ (this Mac's build).
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -19,10 +21,12 @@ const flag = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[
 const version = args.find((a) => /^\d+\.\d+\.\d+(-[\w.]+)?$/.test(a));
 if (!version) throw new Error("usage: pack.mjs <version, e.g. 0.1.0> [--out dir] [--bin dir]");
 const out = resolve(flag("out", join(ROOT, "build", "togeda-cli")));
-const bins = resolve(flag("bin", join(ROOT, "build-bridge")));
+const bins = args.flatMap((a, i) => (args[i - 1] === "--bin" ? [a] : [])).map((x) => { const [p, d] = x.split("="); return [p, resolve(d)]; });
+if (!bins.length) bins.push(["darwin", join(ROOT, "build-bridge")]);
+for (const [p] of bins) if (!["darwin", "linux-x64", "linux-arm64"].includes(p)) throw new Error(`--bin ${p}: darwin, linux-x64 or linux-arm64`);
 
 rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, "bin"), { recursive: true });
+
 
 // The bundle: as togeda.mjs builds it for the checkout, with the package's paths (TOGEDA_PACKAGED).
 const esbuild = createRequire(createRequire(join(WEB, "package.json")).resolve("vite"))("esbuild");
@@ -51,12 +55,15 @@ try {
 `);
 chmodSync(join(out, "togeda.mjs"), 0o755);
 
-// The native tools: togeda-render is needed; the plug-in host and togeda-picture when built.
-for (const [name, need] of [["togeda-render", true], ["daw-bridge-headless", false], ["togeda-picture", false]]) {
-  const from = join(bins, name);
-  if (!existsSync(from)) { if (need) throw new Error(`no ${from}: cmake --build build-bridge --target ${name}`); console.warn(`left out ${name} (not built)`); continue; }
-  copyFileSync(from, join(out, "bin", name));
-  chmodSync(join(out, "bin", name), 0o755);
+// The native tools per platform: togeda-render is needed; the plug-in host and togeda-picture (Mac) when built.
+for (const [platform, dir] of bins) {
+  mkdirSync(join(out, "bin", platform), { recursive: true });
+  for (const [name, need] of [["togeda-render", true], ["daw-bridge-headless", false], ["togeda-picture", false]]) {
+    const from = join(dir, name);
+    if (!existsSync(from)) { if (need) throw new Error(`no ${from}: cmake --build <build dir> --target ${name}`); if (platform === "darwin" || name !== "togeda-picture") console.warn(`${platform}: left out ${name} (not built)`); continue; }
+    copyFileSync(from, join(out, "bin", platform, name));
+    chmodSync(join(out, "bin", platform, name), 0o755);
+  }
 }
 
 const loro = JSON.parse(readFileSync(join(WEB, "package.json"), "utf8")).dependencies["loro-crdt"];
@@ -66,7 +73,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   type: "module", bin: { togeda: "togeda.mjs" },
   files: ["togeda.mjs", "togeda-main.mjs", "bin/", "SKILL.md", "README.md", "LICENSE"],
   dependencies: { "loro-crdt": loro },
-  os: ["darwin"], engines: { node: ">=20" },
+  os: [...new Set(bins.map(([p]) => p.split("-")[0]))], engines: { node: ">=20" },
   keywords: ["togeda", "daw", "music", "audio", "agent", "cli", "headless", "mix", "midi"],
   repository: { type: "git", url: "git+https://github.com/leonidstern/togeda-cli.git" },
   homepage: "https://togeda.app", bugs: "https://github.com/leonidstern/togeda-cli/issues",
