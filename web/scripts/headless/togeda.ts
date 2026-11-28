@@ -109,7 +109,9 @@ function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: n
 
 /** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */
 function renderBin(): string {
-  const bin = process.env.TOGEDA_RENDER ?? join(ROOT, "build-bridge/togeda-render");
+  // build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio).
+  const exe = process.platform === "win32" ? "togeda-render.exe" : "togeda-render";
+  const bin = process.env.TOGEDA_RENDER ?? [join(ROOT, "build-bridge", exe), join(ROOT, "build", exe), join(ROOT, "build", "Release", exe)].find((p) => existsSync(p)) ?? join(ROOT, "build-bridge", exe);
   if (!existsSync(bin)) throw new Error(`no togeda-render at ${bin}: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)`);
   return bin;
 }
@@ -376,7 +378,7 @@ type Sound = { path: string; name: string; seconds: number | null; bpm: number |
 /** Where sounds are looked for: the app's Places (Togeda Settings › Places), ~/Music and ~/Splice, or --in. */
 function soundRoots(extra?: string): string[] {
   if (extra) return [resolve(extra.replace(/^~(?=\/|$)/, homedir()))];
-  const data = process.env.TOGEDA_APP_DATA ?? join(homedir(), "Library", "Application Support", "DAW Bridge");
+  const data = appData();
   let places: string[] = [];
   try { places = (JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).places ?? []).map((p: { path?: string } | string) => (typeof p === "string" ? p : p.path ?? "")).filter(Boolean); } catch { /* none */ }
   return [...places, join(homedir(), "Music"), join(homedir(), "Splice")].filter((d) => existsSync(d));
@@ -438,6 +440,14 @@ function findSounds(words: string[], o: { in?: string; limit: number; min?: numb
 
 // ---------- Plug-ins ----------
 
+/** The Togeda app's data folder: its plug-in scan and settings (TOGEDA_APP_DATA to point elsewhere). */
+function appData(): string {
+  if (process.env.TOGEDA_APP_DATA) return process.env.TOGEDA_APP_DATA;
+  if (process.platform === "win32") return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Togeda Bridge");
+  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "DAW Bridge");
+  return join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "daw-bridge");
+}
+
 /** A slot key, as the page makes ids (16 url-safe characters). */
 const newKey = () => randomUUID().replace(/-/g, "").slice(0, 16);
 
@@ -453,7 +463,7 @@ function installedPlugins(): PluginInfo[] {
   try {
     for (const line of execFileSync(renderBin(), ["au"], { encoding: "utf8" }).split("\n")) if (line.trim()) out.push(JSON.parse(line));
   } catch { /* not a Mac, or no tool */ }
-  const data = process.env.TOGEDA_APP_DATA ?? join(homedir(), "Library", "Application Support", "DAW Bridge");
+  const data = appData();
   const read = (f: string) => { try { return JSON.parse(readFileSync(join(data, f), "utf8")); } catch { return null; } };
   for (const b of Object.values((read("vst3-cache.json")?.bundles ?? {}) as Record<string, { classes?: { uid: string; name: string; vendor: string; sub?: string }[] }>))
     for (const c of b.classes ?? []) out.push({ id: `VST3:${c.uid}`, format: "VST3", name: c.name, vendor: c.vendor, category: c.sub });
@@ -472,7 +482,7 @@ function findPlugin(q: string): PluginInfo {
   const hit = (p: PluginInfo) => p.name.toLowerCase() === base || `${p.vendor} ${p.name}`.toLowerCase() === base;
   // The formats the person shows in the app first (Togeda Settings › Plug-ins hides some: hiddenFormats), AU, VST3, CLAP.
   let hidden: string[] = [];
-  try { hidden = JSON.parse(readFileSync(join(process.env.TOGEDA_APP_DATA ?? join(homedir(), "Library", "Application Support", "DAW Bridge"), "settings.json"), "utf8")).hiddenFormats ?? []; } catch { /* none */ }
+  try { hidden = JSON.parse(readFileSync(join(appData(), "settings.json"), "utf8")).hiddenFormats ?? []; } catch { /* none */ }
   const order = ["AU", "VST3", "CLAP"].sort((x, y) => Number(hidden.includes(x)) - Number(hidden.includes(y)));
   const found = all.filter((p) => hit(p) && (!fmt || p.format === fmt)).sort((a, b) => order.indexOf(a.format) - order.indexOf(b.format))[0];
   if (found) return found;
