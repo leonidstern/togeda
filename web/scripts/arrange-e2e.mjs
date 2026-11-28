@@ -330,7 +330,7 @@ if (withMedia) {
   const resample = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Resample").id);
   await pick(A.page, `[data-audio-from="${resample}"]`, "Drums");
   await toView(A.page, "arrange");
-  await A.page.evaluate((id) => __arrange.revealTrack(id), resample); // with many tracks it is behind the pinned Main
+  await A.page.evaluate((id) => __arrange.revealTrack(id), resample); // with many tracks it is below the view
   await A.page.click(`[data-arm="${resample}"]`);
   await A.page.evaluate(() => __arrange.locate(0));
   await A.page.click("#record");

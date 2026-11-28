@@ -589,7 +589,7 @@ if (seen) {
     __arrange.st.selection = []; __arrange.act.locate(30 * bar + 10); __arrange.act.invalidate();
     return t;
   }, { bar });
-  // Its name opens the Track View (as in Live); Clip shows its clips.
+  // Its name selects it; Clip shows its clips.
   await page.click(`.th[data-track="${ft}"] .name`);
   await page.click("#detail-clip");
   await sleep(300);

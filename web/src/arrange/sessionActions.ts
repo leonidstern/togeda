@@ -37,8 +37,8 @@ export function sessionActions(d: Deps): Ctx["session"] {
   const select = (ids: string[], slot: LocalState["slot"]) => {
     st.sessionSel = ids;
     st.slot = slot;
-    // The Detail View follows, as in Live: a clip shows the Clip View, an empty slot its track.
-    if (slot && slot.track !== "main") { st.selectedTrack = slot.track; st.fx = !ids.length; }
+    // The slot's track is selected; Clip or Track stays as the person left it (Leo 2026-11-28).
+    if (slot && slot.track !== "main") st.selectedTrack = slot.track;
     sync.setPresence({ sel: ids });
     invalidate();
   };

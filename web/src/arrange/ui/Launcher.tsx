@@ -59,9 +59,9 @@ export function Launcher() {
             <div id="launcher-rows" role="grid" aria-label="Scenes on the tracks" className="absolute inset-x-0 top-0"
               style={{ height: last ? last.y + last.h : 0, transform: `translateY(${-st.scrollY}px)` }}>
               {rows.map((r) => {
-                // Main's row follows it to the bottom of the view over the tracks (Headers.tsx): an empty band here too.
+                // Main's row: an empty band here.
                 if (r.kind === "master" && !r.over) return <div key={r.key} className="absolute inset-x-0 bg-side border-b border-line"
-                  style={{ top: r.y, height: r.h, transform: "translateY(var(--pin, 0px))", zIndex: 1, boxShadow: "0 -1px 0 var(--pin-line, transparent)" }} />;
+                  style={{ top: r.y, height: r.h }} />;
                 const t = r.kind === "track" ? app.model.track(r.trackId) : undefined;
                 if (!t || r.over) return null;
                 return (

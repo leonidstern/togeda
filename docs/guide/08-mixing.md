@@ -53,8 +53,8 @@ Track View shows the track you clicked last.
 ## Checking the mix on Main
 
 **Check your mix before it leaves.** **Main** is where every track ends up:
-the last row in Arrangement View, and the last strip in Session View. With
-more tracks than fit, it stays at the bottom of the view. Its header is laid
+the last row in Arrangement View, under the last track, and the last strip in
+Session View. Its header is laid
 out like a track's, with Mono and Bypass on the right, the volume under them,
 and Main's plug-ins under its name. Next to its volume:
 

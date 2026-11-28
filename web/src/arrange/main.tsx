@@ -24,7 +24,7 @@ import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
-import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
+import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { LOCATE_CUE_S } from "./streamer";
@@ -1048,10 +1048,15 @@ const ctx: Ctx = {
       }
     },
     setView,
-    setDetail(view) { st.fx = view === "track"; st.process = view === "process"; showDetail(true); }, // "process": Clip View, picker open
+    setDetail(view) {
+      // Switched to Track with a clip picked since a header was: the clip's track (Live).
+      const c = view === "track" && st.selection.length && st.trackClick !== st.selection ? model.clipById(st.selection[0].split("@")[0]) : undefined;
+      if (c) st.selectedTrack = c.span.t;
+      st.fx = view === "track"; st.process = view === "process"; keepDetail(); showDetail(true);
+    }, // "process": Clip View, picker open
     locate: (tick) => locate(tick),
     selectRange(r) { st.range = r && r.e > r.s ? r : null; if (st.range) { st.selection = rangeClips(st.range).map((c) => c.id); st.fxSel = []; } sync.setPresence({ sel: st.selection }); invalidate(); },
-    toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
+    toggleFx() { st.fx = !st.fx; st.process = false; keepDetail(); showDetail(true); },
     exportDialog,
     projectSettings(open) { st.settings = open; ui.bump(); },
     sendReview: (o) => sendReview(o),
@@ -1684,19 +1689,8 @@ function fmtLen(t: number, from = 0): string {
 
 // The pointer over the timeline (the zoom keys zoom there, waveforms sharpen there first).
 let overTimeline = false, pointerX: number | null = null;
-const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h, pin: pinOf(),
+const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h,
   focusX: overTimeline && pointerX !== null ? pointerX : undefined });
-/** Main and its lanes: where they start and how tall they are together. */
-function mainBlock(): { y: number; h: number } | null {
-  const i = rows.findIndex((r) => r.kind === "master"), last = rows.at(-1);
-  return i < 0 || !last ? null : { y: rows[i].y, h: last.y + last.h - rows[i].y };
-}
-/** With more tracks than fit, Main stays at the bottom of the view and the tracks scroll behind it (Leo 2026-10-28). */
-function pinOf(): Pin | undefined {
-  const b = mainBlock();
-  const shift = b ? Math.min(0, st.scrollY + size.h - RULER_H - b.h - b.y) : 0;
-  return b && shift < 0 ? { y: b.y, shift } : undefined;
-}
 
 // ---------- Helpers for the panels ----------
 
@@ -1900,10 +1894,6 @@ function frame() {
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   const lr = document.getElementById("launcher-rows"); // the clip launcher's cells follow the rows (ui/Launcher.tsx)
   if (lr) lr.style.transform = `translateY(${-st.scrollY}px)`;
-  const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)
-  hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
-  hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
-  if (lr) { lr.style.setProperty("--pin", `${pin?.shift ?? 0}px`); lr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent"); }
   if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
   if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
@@ -2571,11 +2561,15 @@ function setArmed(id: string | null) {
 let clockChosen = false;
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
+/** Clip or Track in the Detail View, this browser's for every project (Leo 2026-11-28): kept as it changes. */
+const DETAIL_KEY = "togeda.detail";
+function keepDetail() { try { localStorage.setItem(DETAIL_KEY, st.fx ? "track" : "clip"); } catch { /* private window */ } }
 function saveView() {
-  const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
+  keepDetail();
+  const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
   const stopTick = engine.playing() ? playheadTick() : st.stopTick;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
@@ -2595,7 +2589,7 @@ function restoreView() {
       if (v.loop && typeof v.loop.on === "boolean") st.loop = { on: v.loop.on, s: num(v.loop.s, 0), e: num(v.loop.e, 0) };
       if (Array.isArray(v.selection)) st.selection = v.selection.filter((x: unknown) => typeof x === "string");
       if (typeof v.selectedTrack === "string") st.selectedTrack = v.selectedTrack;
-      for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
+      if (typeof v.sidebar === "boolean") st.sidebar = v.sidebar;
       if (typeof v.snap === "string") st.snap = v.snap;
       if (typeof v.nudge === "string") st.nudge = v.nudge;
       if (v.clock === "bars" || v.clock === "time") { st.clock = v.clock; clockChosen = true; }
@@ -2603,6 +2597,7 @@ function restoreView() {
   } catch { /* private window or an old value */ }
 }
 restoreView();
+try { const d = localStorage.getItem(DETAIL_KEY); if (d === "clip" || d === "track") st.fx = d === "track"; } catch { /* private window */ }
 /** The recorder on the page's engine, with the input open when `input`; false (and a toast) when the input won't open. */
 async function openRecorder(input: boolean): Promise<boolean> {
   if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
@@ -3154,7 +3149,9 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   } else if (!st.selection.includes(clip.key)) {
     st.selection = [clip.key];
   }
-  st.fx = false; // as in Live: a clip shows the Clip View
+  // Clip or Track stays as the person left it (Leo 2026-11-28, "remember if we in track or clip mode"): in Track View a
+  // clip shows its track.
+  if (st.fx) { const t = model.clipById(clip.clipId)?.span.t; if (t) st.selectedTrack = t; }
   st.range = null;
   mark = null;
   sync.setPresence({ sel: st.selection });
@@ -4009,8 +4006,7 @@ function selectTrack(id: string, how?: "toggle" | "extend") {
     const a = order.indexOf(trackAnchor ?? st.selectedTrack ?? id), b = order.indexOf(id);
     st.trackSel = a < 0 ? [id] : order.slice(Math.min(a, b), Math.max(a, b) + 1);
   }
-  st.selectedTrack = id;
-  st.fx = true;
+  st.selectedTrack = id; // Clip or Track stays as it was: the Clip View follows this track's clip at the playhead
   st.trackClick = st.selection; // the Clip View follows this track until other clips are selected
   invalidate();
 }
@@ -5268,8 +5264,7 @@ function restoreSelection(dir: -1 | 1 = -1) {
 function reveal(trackId: string, tick: number | null) {
   scene = buildScene(); // rows for tracks that just came in
   const r = rows.find((x) => x.key === trackId);
-  const b = mainBlock(), over = b && b.y + b.h > size.h - RULER_H;
-  const h = size.h - RULER_H - (over && r?.kind !== "master" ? b.h : 0); // not behind Main
+  const h = size.h - RULER_H;
   if (r && r.y < st.scrollY) scrollYTo(r.y);
   else if (r && r.y + r.h > st.scrollY + h) scrollYTo(r.y + r.h - h);
   const w = size.w / st.pxPerTick;
@@ -5346,7 +5341,7 @@ function newTrack() {
   // Its name opens for typing, as the name field in Pro Tools' New Tracks; Enter keeps "Audio N".
   st.renaming = st.selectedTrack;
   const id = st.selectedTrack;
-  reveal(id, null); // not behind a pinned Main
+  reveal(id, null);
   ui.bump();
   requestAnimationFrame(() => reveal(id, null)); // again once heights that follow the headers have settled
 }
@@ -8333,7 +8328,7 @@ function browserMenus(inWin = false): MenuEntry[] {
   outbox: { waiting, flushOutbox, sendOrKeep },
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
-  /** Tests: scrolls a track's row into view, out from behind a pinned Main. */
+  /** Tests: scrolls a track's row into view. */
   revealTrack: (id: string) => reveal(id, null),
   /** Tests: the toolbar's More menu tree in a browser (the menu bar's menus). */
   menuTree: () => browserMenus(),

@@ -47,11 +47,15 @@ const [s1, s2] = [scenes[1], scenes[2]];
 const a = await at(drums, s1), b = await at(drums, s2);
 ok("the demo's drums have clips in two scenes", !!a && !!b && a !== b);
 
-// 1. A click shows the Clip View, from the Track View too.
+// 1. A click shows the clip in the Clip View; from the Track View, Track stays (Leo 2026-11-28, "remember if we in track or clip mode").
 await page.click("#detail-track");
 await slot(drums, s1).click({ position: { x: 80, y: 30 } });
 let s = await shown();
-ok("a click selects the clip and shows its Clip View", s.sel.join() === a && !s.fx && !s.hidden && /Session clip on/.test(s.head), JSON.stringify(s));
+ok("from the Track View a click keeps the Track View, on the clip's track", s.sel.join() === a && s.fx && !s.hidden
+  && await page.evaluate((t) => __arrange.st.selectedTrack === t, drums), JSON.stringify(s));
+await page.click("#detail-clip");
+s = await shown();
+ok("Clip shows the selected clip", s.sel.join() === a && !s.fx && !s.hidden && /Session clip on/.test(s.head), JSON.stringify(s));
 
 // 2. With the Detail View hidden, a click brings it back on the Clip View.
 await page.click("#detail-hide");

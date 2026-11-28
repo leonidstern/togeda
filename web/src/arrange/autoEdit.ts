@@ -4,7 +4,7 @@
 // passes what this needs and routes the lane rows' events here.
 
 import { AUTO_H, AutoRecorder, canHold, fmtAuto, fromFrac, fxTarget, isHeld, lanePts, parseFxTarget, replaceRange, TARGETS, targetName, toFrac, toggleHold, type AutoMode } from "./automation";
-import { autoBox, contentY, pinShift, RULER_H, type AutoDraw, type Row, type View } from "./canvas";
+import { autoBox, contentY, RULER_H, type AutoDraw, type Row, type View } from "./canvas";
 import { autoValueAt, type AutoPt, type AutoTarget, type Model } from "./model";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 
@@ -157,7 +157,7 @@ export function createAutoEdit(d: AutoDeps) {
   const localY = (y: number) => contentY(d.view(), y);
   const xOf = (tick: number) => (tick - st.scrollTick) * st.pxPerTick;
   const fracAt = (r: Row, y: number) => { const { top, bottom } = autoBox(r); return (bottom - localY(y)) / (bottom - top); };
-  const yOf = (r: Row, f: number) => { const { top, bottom } = autoBox(r); return bottom - f * (bottom - top) - st.scrollY + RULER_H + pinShift(d.view(), r.y); };
+  const yOf = (r: Row, f: number) => { const { top, bottom } = autoBox(r); return bottom - f * (bottom - top) - st.scrollY + RULER_H; };
   function pointAt(r: Row, node: string, target: AutoTarget, x: number, y: number): AutoPt | null {
     let best: AutoPt | null = null, bd = GRAB;
     for (const p of lanePts(model, node, target)) {

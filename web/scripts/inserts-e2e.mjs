@@ -124,37 +124,22 @@ await sleep(200);
 ok("+ without Togeda Bridge says it needs it", /needs (Togeda Bridge|the Togeda app)/.test(await page.textContent("body") ?? ""));
 if (SHOTS) await page.locator("#headers").screenshot({ path: `${SHOTS}/inserts-headers.png` });
 
-// More tracks than fit: Main stays at the bottom of the view and the tracks scroll behind it.
+// More tracks than fit: Main scrolls with the tracks, after the last one (Leo 2026-11-28, "main should not be fixed anymore").
 await page.keyboard.press("Escape");
 await page.evaluate(() => { for (let i = 0; i < 10; i++) __arrange.model.addTrack(`Extra ${i + 1}`); });
 await sleep(300);
 const box = (sel) => page.$eval(sel, (e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; });
 const vp = await box("#header-viewport");
 let main = await box('#headers [data-track="master"]');
-ok("with many tracks Main stays at the bottom of the view", Math.abs(main.bottom - vp.bottom) <= 1, `${main.bottom} vs ${vp.bottom}`);
-// A double-click in Main's band goes to Main's lane, not the track behind it (which would get a new clip).
-const cv = await box("#canvas");
-const clipsBefore = await page.evaluate(() => __arrange.model.clips().length);
-await page.mouse.dblclick(cv.left + 400, (main.top + main.bottom) / 2);
-await sleep(200);
-ok("Main's band takes the clicks", await page.evaluate(() => __arrange.model.clips().length) === clipsBefore);
-// A new track scrolls into view above Main, not behind it.
-const added = await page.evaluate(() => { const had = new Set(__arrange.model.tracks().map((t) => t.id)); __arrange.act.addTrack(); return __arrange.model.tracks().find((t) => !had.has(t.id)).id; });
-await sleep(300);
-const addedBox = await box(`#headers .th[data-track="${added}"]`);
-main = await box('#headers [data-track="master"]');
-ok("a new track shows above Main", addedBox.top >= vp.top && addedBox.bottom <= main.top + 1, `${addedBox.bottom} vs ${main.top}`);
-await page.click(`.th[data-track="${added}"]`, { position: { x: 8, y: 4 } }); // not covered by Main
-await page.keyboard.press("Escape"); // its name opened for typing
+ok("with many tracks Main is below the view, not held at its bottom", main.top >= vp.bottom - 1, `${main.top} vs ${vp.bottom}`);
 await page.mouse.move(vp.left + 100, vp.top + 50);
 for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 400);
 await sleep(300);
 main = await box('#headers [data-track="master"]');
 const lastTrack = await page.evaluate(() => { const r = [...document.querySelectorAll("#headers .th[data-track]")].filter((e) => e.dataset.track !== "master").at(-1).getBoundingClientRect(); return r.bottom; });
-ok("scrolled to the end, Main is back under the last track", Math.abs(main.top - lastTrack) <= 1, `${main.top} vs ${lastTrack}`);
-await page.evaluate((id) => { for (const t of __arrange.model.tracks().filter((t) => t.name.startsWith("Extra") || t.id === id)) __arrange.model.deleteTrack(t.id); }, added);
+ok("scrolled to the end, Main is under the last track", Math.abs(main.top - lastTrack) <= 1, `${main.top} vs ${lastTrack}`);
+await page.evaluate(() => { for (const t of __arrange.model.tracks().filter((t) => t.name.startsWith("Extra"))) __arrange.model.deleteTrack(t.id); });
 await sleep(300);
-ok("with few tracks Main sits under the last one", await page.$eval("#header-rows", (e) => e.style.getPropertyValue("--pin")) === "0px");
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

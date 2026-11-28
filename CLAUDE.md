@@ -191,9 +191,9 @@ follow, add one line here in the same PR.
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
-- Main's row (and its automation lanes) stays at the bottom of Arrangement
-  View when the tracks don't all fit; with few tracks it sits under the last
-  one (Leo 2026-10-28).
+- Main's row (and its automation lanes) scrolls with the tracks, under the
+  last one (Leo 2026-11-28, "main should not be fixed anymore"; it was held at
+  the bottom of the view from 2026-10-28).
 
 ## Product decisions already made
 
@@ -247,7 +247,7 @@ follow, add one line here in the same PR.
   `wb` 120, so trims, splits and copies work as on warped audio) and one key
   per note `n:<id>` = [pitch, tick, length, velocity] in source ticks (two
   people's edits of different notes merge), loop `ml`. The piano roll is in
-  the Clip View (fixed 304 px, ui/PianoRoll.tsx), Live's mouse moves. No
+  the Clip View (ui/PianoRoll.tsx), Live's mouse moves. No
   instruments for now ("no need synths now maybe s1 for tests"): notes play
   the engine's test tone (snapshot op 12, `renderNotes`). Agents write notes
   through `arrange/midiOps.ts` (beats from the clip's start, pitch names, C3 =
@@ -735,8 +735,13 @@ follow, add one line here in the same PR.
   chain with gear runs inside the interface's own I/O cycle, so the insert's
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
-- Detail View (Clip/Track View) is a fixed 304 px, with no resize
-  (Leo 2026-10-28).
+- Detail View (Clip/Track View) is 304 px at least; its top edge drags it
+  taller, kept per browser (`togeda.detailHeight`), double-click back to 304
+  (Leo 2026-11-28, "drag and enlarge track/clip panel"). Clip or Track stays
+  as the person picked it (`togeda.detail`, every project): clicking a clip or
+  a header no longer switches it; in Track View a clicked clip shows its
+  track (Leo 2026-11-28, "remember if we in track or clip mode"). Explicit
+  ways in still switch: double-click a clip, Insert MIDI Clip, plug-in menus.
 - The plug-in picker keeps favorites only: no Recent or By Type lists
   (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on

@@ -28,16 +28,45 @@ const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-xs font-medium text-text2";
 
-// One height, not resizable (Leo 2026-10-28): room for a plug-in card's
-// picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
+// The least height (Leo 2026-10-28): room for a plug-in card's picture, an EQ band line and two-line knobs, in a rack
+// too, and for the Clip View. Its top edge drags it taller (Leo 2026-11-28, "drag and enlarge track/clip panel"), kept
+// per browser; a double-click there goes back to this.
 const DETAIL_H = 304;
+const HEIGHT_KEY = "togeda.detailHeight";
+/** Leaves the toolbar, the ruler and a few tracks in view above it. */
+const maxHeight = () => Math.max(DETAIL_H, innerHeight - 260);
+const fit = (h: number) => Math.round(Math.max(DETAIL_H, Math.min(maxHeight(), h)));
+const savedHeight = () => { try { const v = Number(localStorage.getItem(HEIGHT_KEY)); return Number.isFinite(v) && v > 0 ? v : DETAIL_H; } catch { return DETAIL_H; } };
+const keepHeight = (h: number) => { try { localStorage.setItem(HEIGHT_KEY, String(h)); } catch { /* private window */ } };
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
+  const [height, setHeight] = useState(savedHeight);
+  // A smaller window keeps it within reach (the saved height comes back when the window grows again).
+  const [, setWin] = useState(0);
+  useEffect(() => { const on = () => setWin(innerHeight); addEventListener("resize", on); return () => removeEventListener("resize", on); }, []);
   if (st.detailHidden) return null;
+  const resize = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const y0 = e.clientY, h0 = fit(height);
+    const move = (ev: PointerEvent) => setHeight(fit(h0 + y0 - ev.clientY));
+    const up = (ev: PointerEvent) => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      keepHeight(fit(h0 + y0 - ev.clientY));
+    };
+    document.body.style.cursor = "ns-resize";
+    addEventListener("pointermove", move); addEventListener("pointerup", up);
+  };
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: DETAIL_H }}>
+    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: fit(height) }}>
+      <div role="separator" aria-orientation="horizontal" aria-label="Resize the Clip and Track View" aria-valuenow={fit(height)}
+        aria-valuemin={DETAIL_H} aria-valuemax={maxHeight()} data-detail-grip=""
+        data-info="Drag to make the Clip and Track View taller. Double-click: back to its least height"
+        className="absolute inset-x-0 -top-[3px] h-[6px] cursor-ns-resize z-20" onPointerDown={resize}
+        onDoubleClick={() => { setHeight(DETAIL_H); keepHeight(DETAIL_H); }} />
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />

@@ -557,9 +557,7 @@ track. A MIDI track's header says **MIDI**.
   track to hide or show it, **Show All** and **Only Selected**. **N Hidden ·
   Show All** above the headers shows them all again. Hidden tracks still
   play.
-- **Main** is the last row. When there are more tracks than fit, Main stays
-  at the bottom of the view, and the tracks scroll behind it. Scrolled all
-  the way down, it sits under the last track again.
+- **Main** is the last row. It scrolls with the tracks, under the last one.
 
 ![Track headers with inserts](images/inserts.png)
 

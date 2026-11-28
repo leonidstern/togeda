@@ -25,8 +25,9 @@ column stay on the right.
   arrangement, so you can jam over the parts of your song.
 - **Add Scene** adds an empty row. Double-click a scene or clip name to rename
   it.
-- Click a clip to see it in **Clip View** at the bottom. This also brings the
-  Detail View back if you hid it.
+- Click a clip to select it. In **Clip View** at the bottom you see the clip,
+  in **Track View** its track. With the Detail View hidden, a click brings it
+  back on Clip View.
 - Each track is one column from its name down to its fader. Empty slots fill
   the grid down to the mixer. Drop audio or a clip on the empty slots below
   the last scene to add a scene for it.

@@ -166,21 +166,12 @@ export type PictureDraw = {
 /** Timecode labels for the ruler's play strip, between t0 and t1, at least `minTicks` apart. */
 export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: number; label: string }[];
 /** `focusX`: the pointer's x over the timeline, where waveforms sharpen first after a zoom. */
-export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number; pin?: Pin; focusX?: number };
-/**
- * Main's rows when they stay at the bottom of the view (Leo 2026-10-28: with
- * more tracks than fit, Main stays on screen): the rows from content y `y` on
- * draw `shift` px higher (shift < 0), over the tracks scrolling behind them.
- */
-export type Pin = { y: number; shift: number };
-export const pinShift = (v: View, y: number) => (v.pin && y >= v.pin.y ? v.pin.shift : 0);
+// Main scrolls with the tracks, after the last one (Leo 2026-11-28, "main should not be fixed anymore").
+export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number; focusX?: number };
 /** Where a row's top is on screen. */
-export const rowTop = (v: View, r: { y: number }) => RULER_H + r.y + pinShift(v, r.y) - v.scrollY;
-/** The content y under screen y: in Main's band at the bottom, Main's rows. */
-export const contentY = (v: View, y: number) => {
-  const ly = y - RULER_H + v.scrollY;
-  return v.pin && ly >= v.pin.y + v.pin.shift ? ly - v.pin.shift : ly;
-};
+export const rowTop = (v: View, r: { y: number }) => RULER_H + r.y - v.scrollY;
+/** The content y under screen y. */
+export const contentY = (v: View, y: number) => y - RULER_H + v.scrollY;
 export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "select" | "left" | "right" | "loop" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
@@ -429,16 +420,7 @@ export class ArrangeCanvas {
     c.scale(this.dpr, this.dpr);
     c.clear(hex(this.ck, C.arrange));
     this.makeGrid(scene, view);
-    const pin = view.pin;
-    if (pin) {
-      // The tracks above Main's band, then Main's rows in it, drawn as if scrolled to them.
-      const band = RULER_H + pin.y + pin.shift - view.scrollY;
-      this.drawLanes(c, scene, { ...view, pin: undefined }, band);
-      this.drawLanes(c, scene, { ...view, pin: undefined, scrollY: view.scrollY - pin.shift }, view.height, band);
-      this.paint.setStyle(this.ck.PaintStyle.Fill);
-      this.paint.setColor(hex(this.ck, C.ink));
-      c.drawRect(this.ck.XYWHRect(0, band - 1, view.width, 1), this.paint);
-    } else this.drawLanes(c, scene, view);
+    this.drawLanes(c, scene, view);
     this.drawRuler(c, scene, view);
     this.drawOverlay(c, scene, view);
     c.restore();
