@@ -3,7 +3,7 @@
 import { CH, CLAP, CRASH, K, OH, RIDE, RIM, S, TH, TL, TM, type Key, type NoteIn, type Pattern } from "./common";
 
 
-export type Grid = { [pitch: number]: string };  // 16 steps a bar: "x" hit, "a" accent, "g" ghost, "." rest
+type Grid = { [pitch: number]: string };  // 16 steps a bar: "x" hit, "a" accent, "g" ghost, "." rest
 export const DRUMS: Record<string, { bpm: number; swing?: number; grid: Grid; tags: string[] }> = {
   house: { bpm: 124, grid: { [K]: "x...x...x...x...", [CLAP]: "....x.......x...", [OH]: "..x...x...x...x.", [CH]: "g.g.g.g.g.g.g.g." }, tags: ["four on the floor", "deep house", "tech house"] },
   techno: { bpm: 130, grid: { [K]: "x...x...x...x...", [RIM]: "....x.......x...", [OH]: "..x...x...x...x.", [RIDE]: "gggggggggggggggg" }, tags: ["four on the floor", "minimal", "peak time"] },
@@ -45,7 +45,6 @@ export function rulePatterns(): Pattern[] {
   return out;
 }
 
-/** A scale's chord roots for a 4-bar progression (minor: i VI III VII; major: I V vi IV), as semitones from the key's root. */
 const PROG = { minor: [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]], major: [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]] };
 /** The 4-bar progression the pitched rules follow (minor: i VI III VII; major: I V vi IV), as semitones over the key's root. */
 export const progression = (key: Key) => (key.minor ? PROG.minor : PROG.major);
@@ -84,7 +83,7 @@ export function ruleNotes(name: string, bars: number, key: Key): NoteIn[] {
     if (variant === "drop") hit(CRASH, 0, 120, 2);
     return n.sort((x, y) => x.at - y.at);
   }
-  const prog = key.minor ? PROG.minor : PROG.major, base = 36 + key.root;  // bass from C2
+  const prog = progression(key), base = 36 + key.root;  // bass from C2
   const chordAt = (b: number) => prog[b % 4];
   if (name.startsWith("bass-")) {
     const kind = name.slice(5);

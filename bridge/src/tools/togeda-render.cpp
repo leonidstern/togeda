@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <optional>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -101,25 +102,42 @@ bool decode(const fs::path& path, Decoded& d) {
     if (!dec) return std::fclose(f), false;
     const auto info = dec->info();
     const int channels = int(std::max<uint32_t>(1, info.channels));
-    std::vector<float> inter;
-    inter.reserve(std::size_t(info.frames) * std::size_t(channels));
-    std::vector<float> buf(4096 * std::size_t(channels));
-    for (size_t n; (n = dec->read(buf.data(), 4096)) > 0;) inter.insert(inter.end(), buf.begin(), buf.begin() + std::ptrdiff_t(n * std::size_t(channels)));
+    const std::size_t ch = std::size_t(channels);
+    // Straight into the planar buffer, sized from the header (the resampler fed piece by piece), so a file
+    // is held once, not also interleaved: half the memory. Grows if the header said less; trimmed if more.
+    const bool resample = info.rate != uint32_t(kRate) && info.rate > 0;
+    std::size_t cap = std::size_t(resample ? daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate)) : info.frames), pos = 0;
+    d.planar.assign(cap * ch, 0.0f);
+    const auto put = [&](const float* in, std::size_t n) {
+        if (pos + n > cap) {
+            const std::size_t nc = std::max(pos + n, cap * 2);
+            std::vector<float> grown(nc * ch, 0.0f);
+            for (std::size_t c = 0; c < ch; ++c) std::copy_n(d.planar.data() + c * cap, pos, grown.data() + c * nc);
+            d.planar.swap(grown), cap = nc;
+        }
+        for (std::size_t c = 0; c < ch; ++c) {
+            float* dst = d.planar.data() + c * cap + pos;
+            for (std::size_t i = 0; i < n; ++i) dst[i] = in[i * ch + c];
+        }
+        pos += n;
+    };
+    std::vector<float> buf(4096 * ch), out;
+    std::optional<daw::media::Resampler> rs;
+    if (resample) rs.emplace(info.rate, uint32_t(kRate), uint32_t(channels));
+    for (size_t n; (n = dec->read(buf.data(), 4096)) > 0;) {
+        if (!rs) { put(buf.data(), n); continue; }
+        out.clear();
+        rs->process(buf.data(), n, out);
+        put(out.data(), out.size() / ch);
+    }
     std::fclose(f);
-    if (info.rate != uint32_t(kRate) && info.rate > 0) {
-        daw::media::Resampler rs(info.rate, uint32_t(kRate), uint32_t(channels));
-        std::vector<float> out;
-        rs.process(inter.data(), inter.size() / std::size_t(channels), out);
-        rs.flush(out);
-        inter.swap(out);
+    if (rs) out.clear(), rs->flush(out), put(out.data(), out.size() / ch);
+    if (pos < cap) {
+        for (std::size_t c = 1; c < ch; ++c) std::copy_n(d.planar.data() + c * cap, pos, d.planar.data() + c * pos);
+        d.planar.resize(pos * ch);
     }
     d.channels = channels;
-    d.frames = int64_t(inter.size() / std::size_t(channels));
-    d.planar.resize(inter.size());
-    for (int c = 0; c < channels; ++c) {
-        float* dst = d.planar.data() + std::size_t(c) * std::size_t(d.frames);
-        for (int64_t i = 0; i < d.frames; ++i) dst[i] = inter[std::size_t(i) * std::size_t(channels) + std::size_t(c)];
-    }
+    d.frames = int64_t(pos);
     return true;
 }
 
@@ -265,6 +283,17 @@ void fft(std::vector<double>& re, std::vector<double>& im) {
             }
     }
 }
+// fn(i) for i in [0, n) on all cores, in contiguous chunks; fn writes only its own i's results, so the
+// output is the same as one loop's.
+template <class F>
+void parallelFor(size_t n, F&& fn, size_t grain = 64) {
+    const size_t nt = std::max<size_t>(1, std::min<size_t>(std::thread::hardware_concurrency(), n / grain));
+    if (nt <= 1) { for (size_t i = 0; i < n; ++i) fn(i); return; }
+    std::vector<std::thread> pool;
+    for (size_t t = 0; t < nt; ++t)
+        pool.emplace_back([&, t] { for (size_t i = n * t / nt, e = n * (t + 1) / nt; i < e; ++i) fn(i); });
+    for (auto& th : pool) th.join();
+}
 std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r, long long frames) {
     constexpr size_t N = 8192;
     std::vector<double> power(N / 2, 0.0), re(N), im(N), win(N);
@@ -335,10 +364,11 @@ std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r
     std::sort(punches.begin(), punches.end());
     const double punch = punches.empty() ? 0 : punches[punches.size() / 2];
     const long long tcap = std::min<long long>(frames, 4LL * 60 * kRate);
-    std::vector<float> inter(size_t(tcap) * 2);
-    for (long long i = 0; i < tcap; ++i) inter[size_t(i) * 2] = l[size_t(i)], inter[size_t(i) * 2 + 1] = r[size_t(i)];
-    const auto onsets = daw::media::findOnsets(inter.data(), size_t(tcap), 2, kRate);
-    const auto beats = daw::media::findBeats(inter.data(), size_t(tcap), 2, kRate);
+    // findOnsets and findBeats mix their channels as (l + r) / 2, which is this mono exactly: half the copy.
+    std::vector<float> mix(static_cast<size_t>(tcap));
+    for (long long i = 0; i < tcap; ++i) mix[size_t(i)] = 0.5f * (l[size_t(i)] + r[size_t(i)]);
+    const auto onsets = daw::media::findOnsets(mix.data(), size_t(tcap), 1, kRate);
+    const auto beats = daw::media::findBeats(mix.data(), size_t(tcap), 1, kRate);
     char out[400];
     std::snprintf(out, sizeof out, ",\"dynamics\":{\"crestDb\":%s,\"punchDb\":%s,\"transientsPerSecond\":%.2f},\"tempo\":{\"bpm\":%.1f,\"confidence\":%.2f},\"key\":{\"name\":\"%s\",\"confidence\":%.2f}",
                   num1(crest).c_str(), num1(punch).c_str(), tcap > 0 ? double(onsets.size()) / (double(tcap) / kRate) : 0.0, beats.bpm, beats.confidence, key.c_str(), best);
@@ -352,12 +382,15 @@ std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r
 // over time (every 8 bars). One JSON object.
 std::string musicOf(const Decoded& d) {
     const long long frames = d.frames;
-    std::vector<float> mono(static_cast<size_t>(frames)), inter(size_t(frames) * 2);
+    std::vector<float> mono(static_cast<size_t>(frames));
     for (long long i = 0; i < frames; ++i) {
         const float a = d.planar[size_t(i)], b = d.channels > 1 ? d.planar[size_t(frames + i)] : a;
-        mono[size_t(i)] = 0.5f * (a + b), inter[size_t(i) * 2] = a, inter[size_t(i) * 2 + 1] = b;
+        mono[size_t(i)] = 0.5f * (a + b);
     }
-    auto grid = daw::media::findBeats(inter.data(), size_t(frames), 2, kRate, 4);
+    // findBeats mixes its channels as (l + r) / 2, which is mono exactly: no interleaved copy of the file.
+    auto grid = daw::media::findBeats(mono.data(), size_t(frames), 1, kRate, 4);
+    const float* chL = d.planar.data();
+    const float* chR = d.channels > 1 ? d.planar.data() + frames : chL;
     // Beats before the first one found, at its spacing back to the start: a song's first bar isn't left out.
     if (grid.beats.size() >= 2) {
         const double step = double(grid.beats[1]) - grid.beats[0];
@@ -373,21 +406,32 @@ std::string musicOf(const Decoded& d) {
     // when another wins clearly.
     if (grid.beats.size() >= 8 && grid.confidence > 2) {
         constexpr size_t TN = 2048, TH = 512;
-        std::vector<double> tw(TN), tr(TN), ti(TN), prevL(TN / 2, 0.0), env, envLow, envMid;
+        std::vector<double> tw(TN), prevL(TN / 2, 0.0), env, envLow, envMid;
         for (size_t i = 0; i < TN; ++i) tw[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(TN - 1));
-        for (long long at = 0; at + (long long)TN <= frames; at += TH) {
-            for (size_t i = 0; i < TN; ++i) tr[i] = mono[size_t(at) + i] * tw[i], ti[i] = 0;
-            fft(tr, ti);
-            double fl = 0, fLow = 0, fMid = 0;
-            for (size_t k = 1; k < TN / 2; ++k) {
-                const double f = double(k) * kRate / double(TN);
-                const bool low = f >= 30 && f < 150, mid = f >= 1500 && f < 5000;
-                if (!low && !mid) continue;
-                const double lg = std::log10(tr[k] * tr[k] + ti[k] * ti[k] + 1e-9), d = lg - prevL[k];
-                if (d > 0) fl += (low ? 1.0 : 0.5) * d, (low ? fLow : fMid) += d;
-                prevL[k] = lg;
+        // The spectra in blocks of frames on all cores (log power of the bins up to 5 kHz), the flux in order.
+        const size_t nTF = frames >= (long long)TN ? size_t((frames - (long long)TN) / (long long)TH + 1) : 0, KT = size_t(5000.0 * TN / kRate) + 1, BLK = 2048;
+        std::vector<double> lgs(BLK * KT);
+        for (size_t b0 = 0; b0 < nTF; b0 += BLK) {
+            const size_t nb = std::min(BLK, nTF - b0);
+            parallelFor(nb, [&](size_t j) {
+                std::vector<double> xr(TN), xi(TN);
+                const size_t at = (b0 + j) * TH;
+                for (size_t i = 0; i < TN; ++i) xr[i] = mono[at + i] * tw[i], xi[i] = 0;
+                fft(xr, xi);
+                for (size_t k = 1; k < KT; ++k) lgs[j * KT + k] = std::log10(xr[k] * xr[k] + xi[k] * xi[k] + 1e-9);
+            });
+            for (size_t j = 0; j < nb; ++j) {
+                double fl = 0, fLow = 0, fMid = 0;
+                for (size_t k = 1; k < TN / 2; ++k) {
+                    const double f = double(k) * kRate / double(TN);
+                    const bool low = f >= 30 && f < 150, mid = f >= 1500 && f < 5000;
+                    if (!low && !mid) continue;
+                    const double lg = lgs[j * KT + k], d = lg - prevL[k];
+                    if (d > 0) fl += (low ? 1.0 : 0.5) * d, (low ? fLow : fMid) += d;
+                    prevL[k] = lg;
+                }
+                env.push_back(fl), envLow.push_back(fLow), envMid.push_back(fMid);
             }
-            env.push_back(fl), envLow.push_back(fLow), envMid.push_back(fMid);
         }
         double mean = 0;
         for (double v : env) mean += v / double(std::max<size_t>(1, env.size()));
@@ -451,11 +495,15 @@ std::string musicOf(const Decoded& d) {
     }
     // Chroma frames (16384, hop 4096): harmony 110 Hz to 2 kHz, bass 40 to 220 Hz.
     constexpr size_t N = 16384, H = 4096;  // 2.9 Hz a bin: bass notes a semitone apart stay apart
-    std::vector<std::array<double, 12>> chroma, bass;
-    std::vector<double> energy, bassNote;
-    std::vector<double> re(N), im(N), win(N);
+    const size_t nCF = frames >= (long long)N ? size_t((frames - (long long)N) / (long long)H + 1) : 0;
+    std::vector<std::array<double, 12>> chroma(nCF), bass(nCF);
+    std::vector<double> energy(nCF), bassNote(nCF);
+    std::vector<double> win(N);
     for (size_t i = 0; i < N; ++i) win[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
-    for (long long at = 0; at + (long long)N <= frames; at += H) {
+    // Each frame on its own: all cores.
+    parallelFor(nCF, [&](size_t fi) {
+        const size_t at = fi * H;
+        std::vector<double> re(N), im(N);
         double e = 0;
         for (size_t i = 0; i < N; ++i) re[i] = mono[size_t(at) + i] * win[i], im[i] = 0, e += double(mono[size_t(at) + i]) * mono[size_t(at) + i];
         fft(re, im);
@@ -473,9 +521,9 @@ std::string musicOf(const Decoded& d) {
         // The bass note: the strongest low partial, 35 to 250 Hz (MIDI number).
         size_t bk = 0;
         for (size_t k = size_t(35.0 * N / kRate); k <= size_t(250.0 * N / kRate); ++k) if (mags[k] > mags[bk]) bk = k;
-        bassNote.push_back(bk ? 12 * std::log2(double(bk) * kRate / double(N) / 440.0) + 69 : -1);
-        chroma.push_back(c), bass.push_back(b), energy.push_back(e / double(N));
-    }
+        bassNote[fi] = bk ? 12 * std::log2(double(bk) * kRate / double(N) / 440.0) + 69 : -1;
+        chroma[fi] = c, bass[fi] = b, energy[fi] = e / double(N);
+    });
     const auto frameOf = [&](long long sample) { return size_t(std::max(0LL, sample / (long long)H)); };
     const char* names[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
     // A span's chord: the triad (major or minor) whose tones the chroma holds most, the bass helping the root.
@@ -547,53 +595,91 @@ std::string musicOf(const Decoded& d) {
         constexpr size_t M = 1024, HM = 256;
         std::vector<double> w2(M);
         for (size_t i = 0; i < M; ++i) w2[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
-        std::vector<double> r2(M), i2(M);
         // Hits apart from tones first (harmonic/percussive separation, Fitzgerald's median filtering): a bin
         // whose neighbours across frequency are louder than its own across time is a hit's, else a tone's.
         // The first 4 minutes, which hold a song's groove. Then per band, the hits' spectral flux (log rises,
         // bin by bin) and how many of the band's bins rose by more than 6 dB at once.
         const long long gFrames = std::min<long long>(frames, 4LL * 60 * kRate);
         const size_t nF = gFrames >= (long long)M ? size_t((gFrames - (long long)M) / (long long)HM + 1) : 0, nB = M / 2;
-        std::vector<float> mag(nF * nB);
-        for (size_t fi = 0; fi < nF; ++fi) {
-            for (size_t i = 0; i < M; ++i) r2[i] = mono[fi * HM + i] * w2[i], i2[i] = 0;
-            fft(r2, i2);
-            for (size_t k = 0; k < nB; ++k) mag[fi * nB + k] = float(std::sqrt(r2[k] * r2[k] + i2[k] * i2[k]));
-        }
         constexpr int HW = 8;  // 17-wide medians
-        std::vector<float> perc(nF * nB), win;
-        win.reserve(2 * HW + 1);
-        for (size_t fi = 0; fi < nF; ++fi)
-            for (size_t k = 0; k < nB; ++k) {
-                win.clear();
-                for (int d = -HW; d <= HW; ++d) { const long long t = (long long)fi + d; if (t >= 0 && t < (long long)nF) win.push_back(mag[size_t(t) * nB + k]); }
-                std::nth_element(win.begin(), win.begin() + long(win.size() / 2), win.end());
-                const float harm = win[win.size() / 2];
-                win.clear();
-                for (int d = -HW; d <= HW; ++d) { const long long q = (long long)k + d; if (q >= 0 && q < (long long)nB) win.push_back(mag[fi * nB + size_t(q)]); }
-                std::nth_element(win.begin(), win.begin() + long(win.size() / 2), win.end());
-                const float hit = win[win.size() / 2];
-                const float h2 = harm * harm, p2 = hit * hit;
-                perc[fi * nB + k] = mag[fi * nB + k] * (p2 + h2 > 0 ? p2 / (p2 + h2) : 0.0f);
+        std::vector<float> perc(nF * nB);
+        // The medians over a sliding window kept sorted (one value out, one in a step; the same values as
+        // sorting each window). Frames in chunks on all cores; each chunk works out its frames' spectra as it
+        // goes, kept for the 18 frames its time window spans, so the whole spectrogram is never held.
+        struct Sorted {
+            std::array<float, 2 * HW + 1> v;
+            int n = 0;
+            void add(float x) { int i = n++; for (; i > 0 && v[size_t(i - 1)] > x; --i) v[size_t(i)] = v[size_t(i - 1)]; v[size_t(i)] = x; }
+            void drop(float x) {
+                int i = 0;
+                while (i < n - 1 && !(v[size_t(i)] == x || (x != x && v[size_t(i)] != v[size_t(i)]))) ++i;
+                for (--n; i < n; ++i) v[size_t(i)] = v[size_t(i + 1)];
             }
+            float median() const { return v[size_t(n / 2)]; }
+        };
+        constexpr size_t RING = 2 * HW + 2;
+        const size_t nChunks = std::max<size_t>(1, std::min<size_t>(nF / 256, 64));
+        parallelFor(nChunks, [&](size_t ci) {
+            const size_t f0 = nF * ci / nChunks, f1 = nF * (ci + 1) / nChunks;
+            std::vector<float> ring(RING * nB);
+            std::vector<double> r2(M), i2(M);
+            const auto row = [&](size_t t) { return &ring[(t % RING) * nB]; };
+            const auto spectrum = [&](size_t t) {
+                for (size_t i = 0; i < M; ++i) r2[i] = mono[t * HM + i] * w2[i], i2[i] = 0;
+                fft(r2, i2);
+                float* m = row(t);
+                for (size_t k = 0; k < nB; ++k) m[k] = float(std::sqrt(r2[k] * r2[k] + i2[k] * i2[k]));
+            };
+            std::vector<Sorted> w(nB);
+            const size_t first = f0 >= size_t(HW) ? f0 - HW : 0;
+            for (size_t t = first; t < std::min<size_t>(f0 + HW, nF); ++t) {
+                spectrum(t);
+                for (size_t k = 0; k < nB; ++k) w[k].add(row(t)[k]);
+            }
+            std::vector<float> harm(nB);
+            for (size_t fi = f0; fi < f1; ++fi) {
+                // Across time per bin: frame fi - HW - 1 out (if this chunk took it in), fi + HW in.
+                // (18 rows: fi - HW - 1 to fi + HW, each in its own slot.)
+                if (fi >= size_t(HW) + 1 && fi - HW - 1 >= first)
+                    for (size_t k = 0; k < nB; ++k) w[k].drop(row(fi - HW - 1)[k]);
+                if (fi + HW < nF) {
+                    spectrum(fi + HW);
+                    for (size_t k = 0; k < nB; ++k) w[k].add(row(fi + HW)[k]);
+                }
+                for (size_t k = 0; k < nB; ++k) harm[k] = w[k].median();
+                // Across frequency in frame fi.
+                const float* m = row(fi);
+                float* o = &perc[fi * nB];
+                Sorted s;
+                for (size_t q = 0; q < std::min<size_t>(HW, nB); ++q) s.add(m[q]);
+                for (size_t k = 0; k < nB; ++k) {
+                    if (k >= size_t(HW) + 1) s.drop(m[k - HW - 1]);
+                    if (k + HW < nB) s.add(m[k + HW]);
+                    const float hm = harm[k], hit = s.median();
+                    const float h2 = hm * hm, p2 = hit * hit;
+                    o[k] = m[k] * (p2 + h2 > 0 ? p2 / (p2 + h2) : 0.0f);
+                }
+            }
+        }, 1);
         std::array<std::vector<double>, 4> flux, spread;  // kick, snare's crack, hats; [3] the snare's body (150 Hz-1 kHz)
         const auto bandOf = [](double f) { return f >= 30 && f < 150 ? 0 : f >= 1500 && f < 5000 ? 1 : f >= 6000 ? 2 : f >= 150 && f < 1000 ? 3 : -1; };
-        std::vector<double> prev(nB, -30.0);
-        for (size_t fi = 0; fi < nF; ++fi) {
+        // Each frame on its own (a bin's rise is against its log in the frame before, worked out again): all cores.
+        for (int bd = 0; bd < 4; ++bd) flux[size_t(bd)].assign(nF, 0.0), spread[size_t(bd)].assign(nF, 0.0);
+        parallelFor(nF, [&](size_t fi) {
             double fl[4] = {}, up[4] = {}, cnt[4] = {};
             for (size_t k = 1; k < nB; ++k) {
                 const double f = double(k) * kRate / double(M), lg = std::log10(double(perc[fi * nB + k]) * perc[fi * nB + k] + 1e-12);
+                const double prev = fi ? std::log10(double(perc[(fi - 1) * nB + k]) * perc[(fi - 1) * nB + k] + 1e-12) : -30.0;
                 const int bd = bandOf(f);
                 if (bd >= 0) {
-                    const double d = lg - prev[k];
+                    const double d = lg - prev;
                     if (d > 0) fl[bd] += d;
                     if (d > 0.6) up[bd] += 1;
                     cnt[bd] += 1;
                 }
-                prev[k] = lg;
             }
-            for (int bd = 0; bd < 4; ++bd) flux[size_t(bd)].push_back(cnt[bd] ? fl[bd] / cnt[bd] : 0), spread[size_t(bd)].push_back(cnt[bd] ? up[bd] / cnt[bd] : 0);
-        }
+            for (int bd = 0; bd < 4; ++bd) flux[size_t(bd)][fi] = cnt[bd] ? fl[bd] / cnt[bd] : 0, spread[size_t(bd)][fi] = cnt[bd] ? up[bd] / cnt[bd] : 0;
+        });
         const char sym[3] = {'K', 'S', 'H'};
         std::array<double, 4> thr{};
         for (int b2 = 0; b2 < 4; ++b2) {
@@ -621,19 +707,20 @@ std::string musicOf(const Decoded& d) {
             double meanP = 0;
             for (float v : perc) meanP += double(v) * v;
             const double eps = std::max(1e-12, 1e-3 * meanP / double(std::max<size_t>(1, perc.size())));
-            std::vector<double> prevAll(nB, std::log10(eps));
-            for (size_t fi = 0; fi < nF; ++fi) {
+            const double lgEps = std::log10(eps);
+            parallelFor(nF, [&](size_t fi) {
                 double en[4] = {};
                 for (size_t k = 1; k < nB; ++k) {
                     const double f = double(k) * kRate / double(M), p2 = double(perc[fi * nB + k]) * perc[fi * nB + k];
                     const int bd = f >= 30 && f < 150 ? 0 : f >= 150 && f < 1000 ? 1 : f >= 1500 && f < 5000 ? 2 : f >= 6000 ? 3 : -1;
                     if (bd >= 0) en[bd] += p2;
-                    const double lg = std::log10(p2 + eps), d = lg - prevAll[k];
-                    if (d > 0 && f >= 30) total[fi] += d;
-                    prevAll[k] = lg;
+                    if (f < 30) continue;  // its rise isn't counted
+                    const double prev = fi ? std::log10(double(perc[(fi - 1) * nB + k]) * perc[(fi - 1) * nB + k] + eps) : lgEps;
+                    const double d = std::log10(p2 + eps) - prev;
+                    if (d > 0) total[fi] += d;
                 }
                 for (int bd = 0; bd < 4; ++bd) E[size_t(bd)][fi] = 10 * std::log10(en[bd] + 1e-12);
-            }
+            });
         }
         struct Hit { double t; double rise[4], peak[4], keep[4]; };
         std::vector<Hit> onsets;
@@ -822,12 +909,14 @@ std::string musicOf(const Decoded& d) {
         {
             constexpr size_t N2 = 4096, H2 = 1024;
             constexpr int P0 = 55, NP = 34;
-            std::vector<double> w3(N2), r3(N2), i3(N2), m3(N2 / 2);
+            std::vector<double> w3(N2);
             for (size_t i = 0; i < N2; ++i) w3[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N2 - 1));
             const size_t nT = frames >= (long long)N2 ? size_t((frames - (long long)N2) / (long long)H2 + 1) : 0;
             std::vector<std::array<double, NP>> sal(nT);
             std::vector<double> loud(nT);
-            for (size_t ti = 0; ti < nT; ++ti) {
+            // Each frame on its own: all cores.
+            parallelFor(nT, [&](size_t ti) {
+                std::vector<double> r3(N2), i3(N2), m3(N2 / 2);
                 double e = 0;
                 for (size_t i = 0; i < N2; ++i) { const double x = mono[ti * H2 + i]; r3[i] = x * w3[i], i3[i] = 0, e += x * x; }
                 fft(r3, i3);
@@ -847,7 +936,7 @@ std::string musicOf(const Decoded& d) {
                     if (k0 + 1 < N2 / 2 && m3[k0] < 0.1 * sc / 3) sc *= 0.5;
                     sal[ti][size_t(pm)] = sc;
                 }
-            }
+            });
             // Less the second around it, per pitch (a running mean over ±24 frames).
             std::vector<std::array<double, NP>> con(nT);
             for (int pm = 0; pm < NP; ++pm) {
@@ -1014,7 +1103,7 @@ std::string musicOf(const Decoded& d) {
         };
         for (; bi < bars.size(); ++bi) {
             for (long long i = std::max(0LL, bars[bi].start); i < std::min(frames, bars[bi].end); ++i) {
-                const double x = mono[size_t(i)], l = inter[size_t(i) * 2], r = inter[size_t(i) * 2 + 1];
+                const double x = mono[size_t(i)], l = chL[i], r = chR[i];
                 const double h = hi.run(x), w = lo.run(x);
                 e += x * x, eh += h * h, el += w * w, em += (l + r) * (l + r) / 4, es += (l - r) * (l - r) / 4, ++n;
             }
@@ -1030,11 +1119,10 @@ std::string musicOf(const Decoded& d) {
 
 std::string featuresOf(const Decoded& d) {
     const long long all = d.frames, len = std::min<long long>(all, 120LL * kRate), from = all > len ? std::min<long long>(all - len, (long long)(all * 0.15)) : 0;
-    std::vector<float> mono(static_cast<size_t>(len)), inter(static_cast<size_t>(len) * 2);
-    for (long long i = 0; i < len; ++i) {
-        const float a = d.planar[size_t(from + i)], b = d.channels > 1 ? d.planar[size_t(all + from + i)] : a;
-        mono[size_t(i)] = 0.5f * (a + b), inter[size_t(i) * 2] = a, inter[size_t(i) * 2 + 1] = b;
-    }
+    std::vector<float> mono(static_cast<size_t>(len));
+    const float* chL = d.planar.data() + from;
+    const float* chR = d.channels > 1 ? d.planar.data() + all + from : chL;
+    for (long long i = 0; i < len; ++i) mono[size_t(i)] = 0.5f * (chL[i] + chR[i]);
     constexpr size_t N = 2048, H = 1024, MEL = 40, NC = 13;
     std::vector<double> w(N), re(N), im(N), mag(N / 2);
     for (size_t i = 0; i < N; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
@@ -1097,7 +1185,8 @@ std::string featuresOf(const Decoded& d) {
             for (int i = 0; i < 12; ++i) c += chroma[size_t((i + r) % 12)] / std::max(1e-9, cs) * (mode ? mnr[i] : maj[i]);
             if (c > best) best = c, tonic = r, minor = mode == 1;
         }
-    const auto grid = daw::media::findBeats(inter.data(), size_t(len), 2, kRate, 4);
+    // findBeats mixes its channels as (l + r) / 2, which is mono exactly: no interleaved copy.
+    const auto grid = daw::media::findBeats(mono.data(), size_t(len), 1, kRate, 4);
     // Low end (Leo 2026-11-28, compare recs 4): how much of what's under 120 Hz is side (not mono), and how
     // far the mids (200 Hz-2 kHz) duck just after each beat against just before the next (sidechain room).
     double lowMid = 0, lowSide = 0, duckDb = 0;
@@ -1105,7 +1194,7 @@ std::string featuresOf(const Decoded& d) {
         Biquad ll = rbj(false, 120, kRate), lr = rbj(false, 120, kRate), h1 = rbj(true, 200, kRate), l1 = rbj(false, 2000, kRate);
         std::vector<float> mids(static_cast<size_t>(len));
         for (long long i = 0; i < len; ++i) {
-            const double a = ll.run(inter[size_t(i) * 2]), b = lr.run(inter[size_t(i) * 2 + 1]);
+            const double a = ll.run(chL[i]), b = lr.run(chR[i]);
             lowMid += (a + b) * (a + b) / 4, lowSide += (a - b) * (a - b) / 4;
             mids[size_t(i)] = float(l1.run(h1.run(mono[size_t(i)])));
         }
@@ -1251,6 +1340,8 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 }  // namespace
 
 int main(int argc, char** argv) {
+    // The beat finder's FFT frames on all cores (the same beats as one thread finds).
+    daw::media::setParallelFor([](size_t n, const std::function<void(size_t)>& fn) { parallelFor(n, fn, 1); });
     if (argc == 3 && std::string(argv[1]) == "probe") return probe(argv[2]);
     if (argc == 2 && std::string(argv[1]) == "au") return listAu();
     if (argc >= 3 && std::string(argv[1]) == "analyze-wav") {
@@ -1265,8 +1356,10 @@ int main(int argc, char** argv) {
             }
         Decoded d;
         if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
-        std::vector<float> l(d.planar.begin(), d.planar.begin() + d.frames), r(d.channels > 1 ? d.planar.begin() + d.frames : d.planar.begin(),
-                                                                              d.channels > 1 ? d.planar.begin() + 2 * d.frames : d.planar.begin() + d.frames);
+        // The left channel is the decoded buffer's start (moved, not copied), the right a copy.
+        std::vector<float> r(d.channels > 1 ? d.planar.begin() + d.frames : d.planar.begin(), d.channels > 1 ? d.planar.begin() + 2 * d.frames : d.planar.begin() + d.frames);
+        std::vector<float> l(std::move(d.planar));
+        l.resize(size_t(d.frames));
         std::printf("%s\n", analyzeBuffers(l, r, 0, d.frames, secs, "", "").c_str());
         return 0;
     }

@@ -4,20 +4,20 @@
 // each feature scaled by how much it varies across the files compared. Nothing leaves the computer.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { join } from "node:path";
 
 export type Features = { mfccMean: number[]; mfccStd: number[]; chroma: number[]; bands: number[]; tonic: number; minor: boolean; bpm: number; beatStrength: number;
   onsetsPerSecond: number; onsetLow: number; onsetMid: number; onsetHigh: number; rmsDb: number; crestDb: number; flatness: number; lowSidePercent: number; duckDb: number; seconds: number };
 export type By = "all" | "timbre" | "rhythm" | "harmony";
 // A new fingerprint (more fields, another measure) is a new file: the old one is read again from scratch.
-const CACHE = join(homedir(), ".togeda", "similar", "features-4.json");
+const DIR = join(homedir(), ".togeda", "similar"), CACHE = join(DIR, "features-4.json");
 type Cache = Record<string, { size: number; mtime: number; f: Features | null }>;
 let cache: Cache | null = null;
 const load = (): Cache => (cache ??= existsSync(CACHE) ? (JSON.parse(readFileSync(CACHE, "utf8")) as Cache) : {});
-const save = () => { mkdirSync(join(homedir(), ".togeda", "similar"), { recursive: true }); writeFileSync(CACHE, JSON.stringify(cache ?? {})); };
+const save = () => { mkdirSync(DIR, { recursive: true }); writeFileSync(CACHE, JSON.stringify(cache ?? {})); };
 
-/** Fingerprints for files, from the cache or togeda-render (8 at a time). */
+/** Fingerprints for files, from the cache or togeda-render (one per core but two, at most 12; the cache saved every 100 files, so a stopped scan keeps its work). */
 export async function featuresFor(files: string[], bin: string, progress?: (done: number, all: number) => void): Promise<Map<string, Features>> {
   const c = load(), out = new Map<string, Features>(), todo: string[] = [];
   for (const f of files) {
@@ -26,15 +26,16 @@ export async function featuresFor(files: string[], bin: string, progress?: (done
     if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) { if (hit.f) out.set(f, hit.f); } else todo.push(f);
   }
   let done = 0, next = 0;
-  const one = (f: string) => new Promise<void>((ok) => execFile(bin, ["features", f], { encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 20 }, (err, stdout) => {
+  const one = (f: string) => new Promise<void>((ok) => execFile(bin, ["features", f], { encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 20 }, (_err, stdout) => {
     let feat: Features | null = null;
     try { const j = JSON.parse(stdout); if (!j.error) feat = j; } catch { /* not audio */ }
     try { const st = statSync(f); c[f] = { size: st.size, mtime: st.mtimeMs, f: feat }; } catch { /* gone */ }
     if (feat) out.set(f, feat);
     progress?.(++done, todo.length);
+    if (done % 100 === 0) save();
     ok();
   }));
-  await Promise.all(Array.from({ length: Math.min(8, todo.length) }, async () => { while (next < todo.length) await one(todo[next++]); }));
+  await Promise.all(Array.from({ length: Math.min(Math.max(2, Math.min(12, availableParallelism() - 2)), todo.length) }, async () => { while (next < todo.length) await one(todo[next++]); }));
   if (todo.length) save();
   return out;
 }
