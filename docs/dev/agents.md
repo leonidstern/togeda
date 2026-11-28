@@ -121,7 +121,13 @@ the next block in shared memory), so live, Native, Export, Commit and
 `togeda bounce` all play it. A parameter its lane plays isn't written back
 into the project. `togeda auto <p> <track> "<plug-in>/<parameter>" 1=0.2
 9=0.8` (plug-in by number, name or key; parameter by id or name), and
-`togeda auto <p> <track>` lists every lane. Checked: headless-e2e (printed
+`togeda auto <p> <track>` lists every lane. `fx add`, and `fx show`, `fx param`
+or `auto` on a plug-in with no names yet, load it once in the headless
+plug-in host (`learnParams`) and save its settings and parameter names into
+the project as the app does, so agents and the app's lane names have them.
+Touch and Latch record plug-in lanes (`fxAutoMove` in main.tsx, the panel's
+`autoMove`; the held parameter's lane is left out of what Bridge gets,
+`BridgeClient.holdFx`). Checked: headless-e2e (printed
 ramp), bridge-e2e (live ramp), the hidden app's Export (same values).
 
 `pnpm togeda help` lists every command: info, json, history, import, track,
@@ -298,3 +304,78 @@ answers the other commands over HTTP on 127.0.0.1 (`agent.json` has its port).
 - `web/src/traced.ts` `window.togedaAgent` (screen, state, events, project),
   filled in by `arrange/main.tsx` `agentHook.project`. Only in headless runs.
 - `web/scripts/agent/ops.mjs` (the ops), `togeda-agent.mjs` (CLI and its server).
+
+**Melodies, rhythm, electronic** (Leo 2026-11-28, "do recs" 1, 2, 4, 5, 7, 8):
+`togeda music` follows the top line as one voice (frames of 4096 every 1024,
+harmonic salience less the second around it, a Viterbi path where leaps
+cost; melody-bench: 0.87 of a test tune's 16ths, 0.52 before) and names its
+motifs (a 1- or 2-bar phrase that comes back, transposed or not); each drum
+hit has an accent 1-9 (7 is that drum's usual hit; `kickVel` etc. per bar,
+`kickAccents` per section, velocities in `--build`); bars that differ from
+their section's groove are drum changes (break, snare roll, fill, another
+pattern), and `--build` plays those bars as heard; the energy map gives
+loudness, brightness (over 4 kHz), width and low end (under 150 Hz) per bar
+and section, with builds and drops. Kicks and snares come from each hit's
+shape (a snare's noise still there 30 ms on; groove-bench: snare F1 0.83,
+kick 0.76). `togeda auto … --shape duck|ramp|sine|triangle|saw|square`
+draws a sidechain pump, a riser or an LFO over bars in one edit. Benches:
+`web/scripts/groove-bench.mjs` (with an electronic arrangement: build, drop,
+break) and `web/scripts/melody-bench.mjs`, both in local-tests.
+
+**Busy tracks** (Leo 2026-11-28, "test on busy tracks"): `BUSY=1` on both
+benches adds a saw pad, a 16th arpeggio in the lead's register, a shaker,
+tom fills, a reverb and a loud master. That broke the tempo (an arpeggio on
+every 16th makes 2/3, 3/4, 4/5 of it as likely), so `music` checks the
+related tempos against the kick and snare onsets (under 150 Hz, 1.5-5 kHz)
+at the beat, two beats and the bar, and lays even beats again when one wins
+by 15%. A snare needs a body (150 Hz-1 kHz) near its top band and a kick
+its low end within 15 dB of it, so a hats loop has neither. On ties of the
+chord rule the bar starts at the audio's first strong sound (a loop's one).
+Real loops (88 Loopcloud exports in ~/Music, their tempo from their length):
+tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
+and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
+right, the drums-out bars found.
+
+**More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
+(returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
+(Model.copySongRange / deleteSongRange, as the Sections list; a section ends
+at the next one, the last at the project's end on a whole bar), `fx …
+presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
+settings and every parameter value saved as Load Preset does), `export
+--m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
+(dawproject/write.ts, audio decoded by `togeda-render decode`), and `sounds
+--import` moving a loop into the project's key (Project Settings' scale;
+fewest semitones, a minor loop to the relative minor of a major key) with
+Warp's transpose. Tempo: each related tempo is also scored by how well a
+bar's kick and snare onsets repeat bar after bar (fold over 4 beats), and
+re-laid beats sit where hits are heard (0.85 of a window in, as the hits);
+benches now kick 0.81 / snare 0.83 / hats 0.79 clean, 0.78 / 0.78 / 0.86
+busy, 0.63 / 0.61 / 0.80 electronic (`BUSY=edm`); top line 0.98 / 0.83 /
+0.79. Left: syncopated hip-hop at 96 read as 128; half time on DnB.
+
+**Plug-in libraries** (Leo 2026-11-28, "1 map on user request", "making it
+as a feature"): `togeda library map <plug-in>`, run only when the person
+asks, keeps a plug-in's sounds in `~/.togeda/libraries/<plug-in>.json`:
+what it lists to the headless plug-in host (factory presets and preset
+files; these load by name with `fx … preset`) and, through
+`LIBRARY_READERS`, library files it keeps in a readable form
+(Spectrasonics' STEAM `Settings Library/**.db`: an XML file table, then each
+patch with its `ATTRIB_VALUE_DATA` tags and description; Omnisphere here:
+36,159 patches in 1.3 s). `library search` reads them all. Omnisphere's
+patches can't be loaded from outside (the instrument isn't hosted; FX-
+Omnisphere's state ignores a patch written into it), so those are picked in
+its own browser; agents suggest them by name. Nothing is sent anywhere.
+
+**Freesound** (Leo 2026-11-28, "use freesound for now": the one third-party
+service allowed for sounds): `togeda library freesound <words>` searches
+freesound.org's API v2 (`/apiv2/search/`, fields id, name, tags, description,
+license, username, duration, url, previews, bpm, tonality, loopable; filters
+bpm, tonality, loopable, license) with the person's own API key
+(`library freesound --key <key>` keeps it in ~/.togeda/freesound.json, mode
+600, sent only in the Authorization header). `--import <p> --pick n` brings
+in the HQ MP3 preview (the original needs Freesound's OAuth sign-in: not
+built), then writes the credit (name, author, license, link) to the
+project's Notes and Credits.txt. Other installed plug-ins mapped on this Mac
+(2026-11-28): 31 of 146 give sounds (Melda's numbered program slots and
+VST3 "ProgramChan" placeholders are dropped); readers for Omnisphere's
+library, Arturia's preset database (SQLite) and FabFilter's .ffp files.

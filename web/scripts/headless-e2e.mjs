@@ -123,6 +123,24 @@ try {
   const stems = json("bounce", P, "--stems").result.files;
   ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
 
+  // Sends, section edits, exports (Leo 2026-11-28, "do recs, 9, 10").
+  {
+    const X = join(tmp, "Edits");
+    togeda("new", X);
+    togeda("import", X, join(tmp, "tone.wav"));
+    togeda("return", X);
+    ok(/A Return: -9 dB pre/.test(togeda("send", X, "tone", "A", "-9", "--pre")), "send: a track's send to a return, pre-fader");
+    // The tone is 4 s: 2 bars at 120. A verse of a bar, a chorus of a bar.
+    togeda("section", X, "1", "Verse"); togeda("section", X, "2", "Chorus");
+    const after = togeda("section", X, "Chorus", "duplicate");
+    ok(/Chorus\s+bar 2\.1\.1[\s\S]*Chorus\s+bar 3\.1\.1/.test(after) && json("info", X).result.tracks.find((t) => t.name === "tone").clips.length >= 2, "section duplicate: the chorus and its audio again right after it");
+    togeda("section", X, "Verse", "move", "--to", "end");
+    ok(/1 Chorus[\s\S]*Verse/.test(togeda("section", X, "list")), "section move --to end: the verse after the choruses");
+    const dp = JSON.parse(togeda("export", X, "--dawproject"));
+    ok(existsSync(dp.file) && dp.audioFiles === 1, "export --dawproject: a .dawproject with its audio");
+    if (process.platform === "darwin") { const m4 = JSON.parse(togeda("export", X, "--m4a")); ok(existsSync(m4.file) && readFileSync(m4.file).includes(Buffer.from("ftyp")), "export --m4a: an M4A of the mix"); }
+  }
+
   // Plug-ins printed by the headless plug-in host (its built-in Test Gain at 0.25: half the level).
   const host = ["build-bridge", "build"].map((d) => join(HERE, "..", "..", d, process.platform === "win32" ? "daw-bridge-headless.exe" : "daw-bridge-headless")).find((p) => existsSync(p));
   if (host) {
@@ -130,17 +148,27 @@ try {
     togeda("new", G);
     togeda("import", G, join(tmp, "tone.wav"));
     togeda("fx", G, "tone", "add", "Test:Bridge:Gain:1");
+    ok(/gain\s+Gain/.test(togeda("fx", G, "tone", "show", "1")), "fx add reads the plug-in's parameter names from the plug-in host");
     togeda("fx", G, "tone", "param", "1", "gain", "0.25");
     const pb = json("bounce", G, join(tmp, "gain.wav")).result;
     const printed = samples(join(tmp, "gain.wav"));
     ok(pb.plugins === "printed (plug-in host)" && Math.abs(peakOf(printed) / peakOf(src) - 0.5) < 0.002, `plug-ins printed by the host (Test Gain 0.5x: ${(peakOf(printed) / peakOf(src)).toFixed(3)})`);
+    // Plug-in libraries (on request): the test plug-in's two presets, mapped, found, then forgotten.
+    const mapped = togeda("library", "map", "Test:Bridge:Gain:1");
+    ok(/2 sounds mapped \(2 load by name/.test(mapped) && /found/.test(togeda("library", "search", "--plugin", "Test Gain")), "library map and search: a plug-in's own presets");
+    togeda("library", "forget", "Test Gain");
     togeda("fx", G, "tone", "bypass", "1", "on");
     json("bounce", G, join(tmp, "byp.wav"));
     ok(samples(join(tmp, "byp.wav")).every((v, i) => v === src[i]), "a bypassed plug-in leaves the audio as it was");
     // Plug-in automation (Leo 2026-11-28): Test Gain's gain from 0 at bar 1 to 0.5 at bar 2 (2 s at 120), then held: the host plays the lane.
     togeda("fx", G, "tone", "bypass", "1", "off");
     togeda("auto", G, "tone", "1/gain", "1=0", "2=0.5");
-    ok(/Test Gain\/gain: 1\.1\.1=0 2\.1\.1=0\.5/.test(togeda("auto", G, "tone")), "auto: a plug-in parameter's lane, listed by plug-in and parameter");
+    ok(/Test Gain\/[Gg]ain: 1\.1\.1=0 2\.1\.1=0\.5/.test(togeda("auto", G, "tone")), "auto: a plug-in parameter's lane, listed by plug-in and parameter");
+    // Shapes (electronic rec 8): a duck on every beat of bar 3 is 4 dips back to the fader, one edit.
+    togeda("auto", G, "tone", "vol", "--shape", "duck", "--from", "3", "--to", "4");
+    const duck = togeda("auto", G, "tone", "vol");
+    ok((duck.match(/=-8/g) ?? []).length === 4 && /4\.1\.1=0/.test(duck), `auto --shape duck: four dips of 8 dB in bar 3 (${duck.slice(0, 80)}…)`);
+    togeda("auto", G, "tone", "vol", "--clear");
     json("bounce", G, join(tmp, "auto.wav"));
     const au = samples(join(tmp, "auto.wav")), win = (s) => { let p = 0; for (let i = Math.round(s * 48000); i < Math.round(s * 48000) + 480; i++) p = Math.max(p, Math.abs(au[2 * i])); return p / peakOf(src); };  // interleaved: frame i is au[2i]
     ok(win(0.02) < 0.03 && Math.abs(win(1) - 0.5) < 0.03 && Math.abs(win(3) - 1) < 0.01, `plug-in automation printed: ${[0.02, 1, 3].map((t) => win(t).toFixed(2)).join(", ")} of the source at 0, 1, 3 s`);

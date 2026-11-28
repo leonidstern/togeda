@@ -182,15 +182,18 @@ function AutoControls({ r }: { r: Row }) {
     : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
   const fx = model.track(track)?.vca ? [] : [...new Set([...app.autoShownOf(track), ...[...model.autoLanes().values()].filter((l) => l.node === node && l.pts.length).map((l) => l.target)])]
     .filter((t) => parseFxTarget(t) && (track === "master" ? model.masterTrack() : model.track(track))?.fx.some((f) => f.key === parseFxTarget(t)!.slot));
-  const targets = [...own, ...fx.map((t) => ({ id: t, label: targetName(t, node) }))];
-  const wide = !!parseFxTarget(target);
+  // A plug-in lane by its parameter's name (the header is narrow); the plug-in's too when two share a name.
+  const fxSlot = (t: string) => (track === "master" ? model.masterTrack() : model.track(track))?.fx.find((f) => f.key === parseFxTarget(t)?.slot);
+  const short = (t: string) => { const full = targetName(t, node), plug = fxSlot(t)?.name; return plug && full.startsWith(`${plug} `) ? full.slice(plug.length + 1) : full; };
+  const names = fx.map(short);
+  const targets = [...own, ...fx.map((t, i) => ({ id: t, label: names.indexOf(names[i]) !== names.lastIndexOf(names[i]) ? targetName(t, node) : names[i] }))];
   return (
     <div className={cx("flex items-center flex-none", r.over ? "gap-px h-[18px]" : "gap-1.5")} data-auto={r.over ? `${track}/${target}` : undefined} data-auto-on-track={r.over ? track : undefined}
       onContextMenu={r.over ? (e) => { e.preventDefault(); e.stopPropagation(); act.autoMenu(track, target, e.clientX, e.clientY); } : undefined}>
       <Select small label={`Automation lane of ${track === "master" ? "Main" : model.track(track)?.name ?? ""}`} value={target}
-        className={cx(wide ? "w-[112px]" : r.over ? "w-[72px]" : "w-[78px]", "flex-none")} data-auto-target={`${track}/${target}`} options={targets}
+        className={cx(r.over ? "w-[72px]" : "w-[78px]", "flex-none")} data-auto-target={`${track}/${target}`} options={targets}
         onChange={(v) => act.autoTarget(track, target, v as AutoTarget)}
-        data-info={r.over ? "Automation drawn on this track: pick Volume, Pan or a plug-in's lane · right-click the line for another lane under the track or a plug-in parameter (A hides automation)" : undefined} />
+        data-info={r.over ? `Automation drawn on this track${parseFxTarget(target) ? ` (${targetName(target, node)})` : ""}: pick Volume, Pan or a plug-in's lane · right-click the line for another lane under the track or a plug-in parameter (A hides automation)` : undefined} />
       <Select small label="Automation mode" value={mode} className={cx("w-[66px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-red")}
         data-auto-mode={track} isDisabled={!canEdit()} options={MODES} onChange={(v) => act.autoMode(track, v as never)}
         data-info="Off: the lanes don't play, for everyone · Read: they play · Touch and Latch: your moves while playing are recorded (only you are in Touch or Latch)" />

@@ -707,11 +707,24 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+- togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
+  with motifs, drum accents, fills and breaks by bar, an energy map with
+  builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by
+  groove-bench and melody-bench in local-tests (docs/dev/agents.md).
+- Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
+  library map` maps a plug-in's sounds only when the person asks, kept on
+  the computer (~/.togeda/libraries); readable library files (Omnisphere's)
+  are names, tags and descriptions to suggest, never loaded from outside.
+  Freesound is the one third-party sound service allowed (Leo 2026-11-28,
+  "use freesound for now"): the person's API key, every sound's license
+  shown, credits kept in the project's Notes and Credits.txt.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
   samples live and in every print (docs/dev/agents.md); Touch and Latch
-  stay volume and pan for now. `togeda auto` writes them.
+  record them (a parameter with a lane; the lane lets go while held, Leo
+  "do recs"). `togeda auto` writes them; `fx add`/`show` read parameter
+  names from the headless plug-in host.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

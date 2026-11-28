@@ -43,7 +43,7 @@ import { exportMid, importMid } from "./midiOps";
 import { revertAgentEdits } from "./ui/agentRevert";
 import { withTake } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
-import { AutoRecorder, fxNames, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
+import { AutoRecorder, fxNames, fxTarget, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
 import { MAX_MARKERS, WarpMap, type WarpMarker } from "./warpmap";
@@ -515,6 +515,7 @@ const fxPanel = createPluginPanel({
   user: () => sync.user,
   get undo() { return undo; },
   sendSlowly: (ms) => sync.sendSlowly(ms),
+  autoMove: (track, key, id, v, end) => fxAutoMove(track, key, id, v, end),
 });
 engine.warps.onChange = () => ui.bump();
 drops.onChange(() => { ui.bump(); invalidate(false); });
@@ -3976,9 +3977,36 @@ function autoMove(id: string, target: AutoTarget, v: number, commit: boolean): b
   }
   return false;
 }
+/**
+ * A plug-in parameter moved (a Togeda knob or the plug-in's own window)
+ * while its track is in Touch or Latch and playing, with a lane for it (shown
+ * or with points), as Pro Tools records plug-in automation: the move goes
+ * into the lane, and the lane lets go of the parameter while my hand has it.
+ * True when the move was automation's, so the project's own value stays.
+ */
+function fxAutoMove(chain: string, key: string, id: string, v: number, end: boolean): boolean {
+  const track = chain === model.masterId() ? "master" : chain, node = autoNode(track);
+  if (!node || !canEdit()) return false;
+  const target = fxTarget(key, id) as AutoTarget, lane = model.autoLane(node, target), mode = st.autoMode.get(track);
+  const rec = autoRec.recording(node, target);
+  if (!rec && (!mode || lane?.read === false || !engine.playing() || (!lane?.pts.length && !autoEdit.shown(track).includes(target)))) return false;
+  if (!end) {
+    bridge.holdFx(chain, key, id, true);
+    autoRec.move(node, target, mode ?? "touch", heardTick(), v, staticAuto(track, target));
+  } else {
+    if (!rec) autoRec.move(node, target, mode ?? "touch", heardTick(), v, staticAuto(track, target));
+    autoRec.release(node, target, heardTick());
+    if (mode !== "latch") bridge.holdFx(chain, key, id, false); // Latch keeps it until Stop
+  }
+  invalidate(false);
+  return true;
+}
+bridge.onAutoParam = (track, key, id, v) => fxPanel.saveParam(track, key, id, v, true);
+
 /** Stop or a jump: recording passes end; Latch lets go of the values it held. */
 function autoStop() {
   autoRec.stop();
+  bridge.releaseFx();
   for (const [id, m] of st.autoMode) if (m === "latch") { st.liveVol.delete(id); st.livePan.delete(id); dirtyEngine = true; }
 }
 
