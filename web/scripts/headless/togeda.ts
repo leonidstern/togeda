@@ -1085,7 +1085,7 @@ function notesChanged(x: Model, y: Model): number {
  */
 async function learnDecisions(paths: string[], say: (w: string) => void): Promise<number> {
   const dirs = paths.length ? paths : (() => { const root = join(homedir(), "Music", "Togeda"); try { return readdirSync(root).map((n) => join(root, n)).filter((d) => statSync(d).isDirectory()); } catch { return []; } })();
-  const seen = new Set(decisions().map((d) => d.key));
+  const seen = new Set(decisions(true).map((d) => d.key));
   let n = 0;
   for (const d of dirs) {
     let o: Open;

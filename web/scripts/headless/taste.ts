@@ -423,10 +423,11 @@ const SHORT: Record<Feature, [string, string]> = {
 /** One row the model learns from: `kind` keep (y 1) or revert (y 0) of an edit's change; take: the kept take against another. */
 export type Decision = { key: string; project: string; kind: "keep" | "revert" | "take"; at: number; by: string; what: string; x: Record<Feature, number>; y: 0 | 1 };
 export const decisionsFile = () => join(TASTE(), "decisions.jsonl");
-export function decisions(): Decision[] {
+/** The logged decisions; `all` keeps the markers that only say a take decision was measured (not learned from). */
+export function decisions(all = false): Decision[] {
   const f = decisionsFile();
   if (!existsSync(f)) return [];
-  return readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as Decision]; } catch { return []; } });
+  return readFileSync(f, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { const d = JSON.parse(l) as Decision; return all || d.what !== "marker" ? [d] : []; } catch { return []; } });
 }
 export function logDecision(d: Decision) { mkdirSync(TASTE(), { recursive: true }); appendFileSync(decisionsFile(), `${JSON.stringify(d)}\n`); }
 

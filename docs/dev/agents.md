@@ -630,7 +630,11 @@ width, novelty, copies, transition events, the mix's LUFS, notes changed), into
 ~/.togeda/taste/decisions.jsonl. A logistic fit in plain TypeScript (features
 scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
 round, no bias) says the weights in words; `taste rank` scores candidates by
-it. Below 10 decisions it says how many it has and ranks nothing. Checked: 13
+it. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
+app (2026-11-28, `web/scripts/taste-app-e2e.mjs`, local-tests, the hidden app with no
+sound): Keep on an agent's run, Revert on another (taken back with Edit › Undo: its
+record goes too), Revert again and Keep Take B are all saved in the song, and `taste
+learn` reads 3 decisions (1 kept, 1 reverted, 1 take pair). Checked: 13
 decisions on an arranged house project (busier kept, sparser reverted) learned
 "clearly keeps edits that make it busier".
 
