@@ -77,6 +77,8 @@ export function libRank(entries: LibEntry[], categories: string[], words: { mood
     const matched: string[] = [];
     let score = 0;
     for (const [k, wt] of [["mood", 2], ["timbre", 1.5], ["genre", 1]] as const) for (const w of words[k]) if (has(k, w)) { score += wt; matched.push(w); }
+    // A pure vibe takes points off sounds tagged the other way (Leo 2026-11-28, "chords are dirty").
+    if (words.timbre.includes("Pure")) for (const w of ["Scraped", "Gritty", "Distorted", "Noisy", "Lo-Fi", "Crunchy", "Dissonant", "Overdriven", "Buzzy", "Chaotic"]) if (has("timbre", w)) score -= 1.5;
     if (score > 0) out.push({ e, score, matched });
   }
   return out.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length);

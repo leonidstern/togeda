@@ -481,7 +481,7 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
     // For the vibe read: each frame's spectral centroid (Hz, 100 Hz-16 kHz), its share of 2-5 kHz (harshness), the
     // share of 100 Hz-8 kHz bins within 40 dB of its loudest (partial density: saturation fills the spectrum), and its
     // high band's flatness (noise over 4 kHz: hiss and grit).
-    std::vector<float> cen(nF), harsh(nF), dens(nF), hiFlat(nF), voice(nF);
+    std::vector<float> cen(nF), harsh(nF), dens(nF), hiFlat(nF), voice(nF), mud(nF);
     {
         std::vector<double> w(M), re(M), im(M), prev(M / 2, -10.0);
         for (size_t i = 0; i < M; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
@@ -495,13 +495,14 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
             for (size_t i = 0; i < M; ++i) re[i] = mono[f * HM + i] * w[i], im[i] = 0;
             fft(re, im);
             std::array<double, 3> p{}, d{};
-            double lsum = 0, asum = 0, n = 0, cw = 0, cs = 0, h25 = 0, qmax = 0, hl = 0, ha = 0, hn = 0, vw = 0, vs = 0;
+            double lsum = 0, asum = 0, n = 0, cw = 0, cs = 0, h25 = 0, m25 = 0, qmax = 0, hl = 0, ha = 0, hn = 0, vw = 0, vs = 0;
             for (size_t k = 1; k < M / 2; ++k) { const double hz = double(k) * kRate / double(M); if (hz >= 100 && hz < 8000) qmax = std::max(qmax, re[k] * re[k] + im[k] * im[k]); }
             size_t dn = 0, dall = 0;
             for (size_t k = 1; k < M / 2; ++k) {
                 const double hz = double(k) * kRate / double(M), q = re[k] * re[k] + im[k] * im[k], lg = std::log10(q + floor);
                 if (hz >= 100 && hz < 16000) cw += hz * q, cs += q;
                 if (hz >= 2000 && hz < 5000) h25 += q;
+                if (hz >= 200 && hz < 500) m25 += q;
                 if (hz >= 100 && hz < 8000) { dall++; if (q > qmax * 1e-4) dn++; }
                 if (hz >= 4000 && hz < 16000) hl += std::log(q + 1e-12), ha += q, hn += 1;
                 if (hz >= 150 && hz < 4000) vw += hz * q, vs += q;
@@ -516,6 +517,7 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
             for (int b = 0; b < 3; ++b) pw[f][size_t(b)] = float(p[size_t(b)]), fx[f][size_t(b)] = float(d[size_t(b)]);
             total[f] = float(d[0] + d[1] + d[2]);
             flat[f] = asum > 1e-9 && n ? float(std::exp(lsum / n) / (asum / n)) : 0.f;
+            mud[f] = cs > 0 ? float(m25 / cs) : 0.f;
             cen[f] = cs > 0 ? float(cw / cs) : 0.f, harsh[f] = cs > 0 ? float(h25 / cs) : 0.f, dens[f] = dall ? float(double(dn) / double(dall)) : 0.f;
             hiFlat[f] = ha > 1e-12 && hn ? float(std::exp(hl / hn) / (ha / hn)) : 0.f, voice[f] = vs > 0 ? float(vw / vs) : 0.f;
         }
@@ -847,6 +849,25 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
                       nfloor, med(hissV), med(gritV), std::min(1.0, double(quiet.size()) / (fr * 10)), pulse.c_str());
         space = row;
         space += ",\"pulseCurve\":[" + curve + "]";
+        // Dirt (Leo 2026-11-28, "chords are dirty with fx?"): roughness, the level's fast flutter at 20-90 Hz in the
+        // louder half (beating of close voices, a scraped or saturated source: dB, from a 50 ms detrend of each
+        // band's level), and mud, the share of 200-500 Hz.
+        {
+            const size_t w5 = std::max<size_t>(2, size_t(0.025 * fr));
+            std::array<double, 3> rough{};
+            for (int b = 0; b < 3; ++b) {
+                std::vector<double> lg(nF), cs2(nF + 1, 0);
+                for (size_t f = 0; f < nF; ++f) lg[f] = 10 * std::log10(double(pw[f][size_t(b)]) + 1e-12), cs2[f + 1] = cs2[f] + lg[f];
+                double sq = 0; size_t nn = 0;
+                for (size_t f = w5; f + w5 < nF; ++f) if (P[f] >= loudCut) { const double avg = (cs2[f + w5 + 1] - cs2[f - w5]) / double(2 * w5 + 1); sq += (lg[f] - avg) * (lg[f] - avg); ++nn; }
+                rough[size_t(b)] = nn ? std::sqrt(sq / double(nn)) : 0;
+            }
+            std::vector<double> mu2;
+            for (size_t f = 0; f < nF; ++f) if (P[f] >= loudCut) mu2.push_back(mud[f]);
+            char b2[160];
+            std::snprintf(b2, sizeof b2, ",\"dirt\":{\"rough\":[%.2f,%.2f,%.2f],\"mud\":%.3f}", rough[0], rough[1], rough[2], med(mu2));
+            space += b2;
+        }
         // Tremolo and wobble (rec 6): the mids' level (dB) repeating at 1-12 Hz, its strongest rate, how strong (the
         // autocorrelation there, 0-1) and how deep (the level's spread, dB), over the louder half.
         {

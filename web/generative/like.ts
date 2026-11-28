@@ -16,6 +16,8 @@ export type LikeSong = {
   fillShare?: number | null; gapShare?: number | null; impactShare?: number | null; tensionBuilt?: number | null; introBars?: number | null;
   contrastDb?: number | null; longestStill?: number | null; fullEnergyBar?: number | null;
   busyLow?: number | null; busyMid?: number | null; busyHigh?: number | null; breakShare?: number | null;
+  /** The harmony's mode as the vibe read heard it (Aeolian, Dorian, Phrygian, Ionian, Mixolydian, Lydian). */
+  mode?: string | null;
 };
 
 const median = (v: number[]) => { const s = v.filter((x) => Number.isFinite(x)).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
@@ -27,7 +29,7 @@ function numeral(n: string): { semis: number; minor: boolean } | null {
 }
 
 export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; seed?: number; time?: Time } = {}):
-  { bpm: number; minor: boolean; sections: (Section & { at: number; db: number })[]; clips: PartClip[]; notes: string[] } {
+  { bpm: number; minor: boolean; mode: string | null; sections: (Section & { at: number; db: number })[]; clips: PartClip[]; notes: string[] } {
   if (!songs.length) throw new Error("arrange --like: the profile has no song shapes yet (taste add again to measure them)");
   const rand = seeded((opts.seed ?? 1) * 7919 + 17), time = opts.time ?? TIME_44, said: string[] = [];
   const med = (get: (s: LikeSong) => number | null | undefined) => median(songs.map(get).filter((x): x is number => typeof x === "number"));
@@ -97,13 +99,22 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     const same = loops.some((l) => l.length === prog.length && l.some((_, r) => l.slice(r).concat(l.slice(0, r)).join(" ") === prog.join(" ")));
     if (!same && new Set(prog).size > 1) break;
   }
+  // The songs' mode (Leo 2026-11-28: Windhover is Phrygian): its own colour chord in the loop, in place of the last
+  // chord that isn't the tonic, when the loop hasn't one (bII in Phrygian, a major IV in Dorian, bVII in
+  // Mixolydian, a major II in Lydian); the top line walks the mode's scale.
+  const modes = songs.map((x) => x.mode).filter((x): x is string => !!x), mode = modes.length ? [...modes].sort((a, b) => modes.filter((x) => x === b).length - modes.filter((x) => x === a).length)[0] : null;
+  const colour: Record<string, string> = { Phrygian: "bII", Dorian: "IV", Mixolydian: "bVII", Lydian: "II" };
+  if (mode && colour[mode] && !prog.includes(colour[mode])) {
+    const at = [...prog.keys()].reverse().find((i) => i > 0 && prog[i] !== tonic);
+    if (at !== undefined) prog[at] = colour[mode];
+  }
   const chordAt = (barPos: number) => prog[Math.floor(barPos / perChord) % prog.length];
   const chordNotes = (n: string, octave: number) => {
     const p = numeral(n) ?? { semis: 0, minor };
     const root = octave + key.root + p.semis - (key.root + p.semis >= 12 ? 12 : 0);
     return [root, root + (p.minor ? 3 : 4), root + 7];
   };
-  said.push(`chords: ${prog.join(" ")} (${perChord} bar${perChord === 1 ? "" : "s"} each), a new loop from the numerals the songs move between`);
+  said.push(`chords: ${prog.join(" ")} (${perChord} bar${perChord === 1 ? "" : "s"} each), a new loop from the numerals the songs move between${mode ? `, in ${mode}` : ""}`);
   // ---- Drums: each step's chance of a hit across the songs; swing and each drum's feel against the kick.
   const drumSongs = songs.filter((s) => s.drums);
   const chance = (k: "kick" | "snare" | "hats") => Array.from({ length: 16 }, (_, i) => median(drumSongs.map((s) => s.drums![k][i])));
@@ -146,7 +157,8 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
   // ---- The top line: new phrases with the songs' range, steps and leaps, density, off-beat share, comebacks.
   const mel = songs.map((s) => s.melody).filter((m): m is NonNullable<LikeSong["melody"]> => !!m);
   const M = mel.length ? { range: median(mel.map((m) => m.range)), steps: median(mel.map((m) => m.steps)), leaps: median(mel.map((m) => m.leaps)), notes: median(mel.map((m) => m.notesPerBar)), off: median(mel.map((m) => m.offbeat)), back: median(mel.map((m) => m.comesBack)), rising: median(mel.map((m) => m.rising)) } : null;
-  const scale = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+  const MODE_STEPS: Record<string, number[]> = { Aeolian: [0, 2, 3, 5, 7, 8, 10], Dorian: [0, 2, 3, 5, 7, 9, 10], Phrygian: [0, 1, 3, 5, 7, 8, 10], Ionian: [0, 2, 4, 5, 7, 9, 11], Mixolydian: [0, 2, 4, 5, 7, 9, 10], Lydian: [0, 2, 4, 6, 7, 9, 11] };
+  const scale = (mode && MODE_STEPS[mode]) || (minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11]);
   const center = 72 + key.root - (key.root > 6 ? 12 : 0), halfRange = Math.max(6, (M?.range ?? 12) * 0.9);  // the songs' range is their 10-90%: the walk reaches a bit past it
   const deg = (d: number) => center + Math.floor(d / 7) * 12 + scale[((d % 7) + 7) % 7];
   const motifs: { pos: number[]; degs: number[] }[] = [];
@@ -211,7 +223,9 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
         const name = chordAt(song + half * 0.5), len = perChord < 1 ? 2 : 4;
         // Pads hold the chord; full sections play it on the beats too.
         const soft = sec.energy === "break" ? 30 : sec.energy === "high" ? 84 : 70;
-        const tones = chordNotes(name, 48);
+        // Voiced up from the root (third, fifth, the root an octave up): the bass has the root, and a close root-position
+        // triad low under a reverb clouds 200-500 Hz (Leo 2026-11-28, "chords are dirty").
+        const [r0, t3, f5] = chordNotes(name, 48), tones = [t3, f5, r0 + 12];
         if (ostSteps > 0) {
           // An ostinato on the chord's tones over this chord's part of the bar.
           even(ostSteps).filter((st) => st >= half * 8 && st < half * 8 + len * 4).forEach((st, k) => chords.push({ pitch: tones[[0, 1, 2, 1][k % 4]], at: b * 4 + st / 4, length: Math.max(0.2, 16 / ostSteps / 4 - 0.05), velocity: soft }));
@@ -228,5 +242,5 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
     add("Drums", drums); add("Bass", bass); add("Chords", chords); add("Melody", melody);
   });
   for (const c of clips) c.notes = fitTime(c.notes, c.bars, time);
-  return { bpm, minor, sections, clips, notes: said };
+  return { bpm, minor, mode, sections, clips, notes: said };
 }

@@ -134,6 +134,13 @@ const autoCases = [];
   autoCases.push(["auto pan", make("pan", [["pan", "--shape", "sine", "--from", "1", "--to", "33", "--every", "4", "--low", "-0.9", "--high", "0.9"]]), { pan: 1 }]);
 }
 
+// Windhover (Leo 2026-11-28: it feels like 85 BPM): from its kept numbers on this Mac (no audio), when they're here.
+const kept = [];
+{
+  const f = join(process.env.HOME ?? "", ".togeda/taste/links/music"), { readdirSync, readFileSync } = await import("node:fs");
+  if (existsSync(f)) for (const n of readdirSync(f)) { try { const m = JSON.parse(readFileSync(join(f, n), "utf8")); if (Math.abs(m.seconds - 236) < 30 && m.bars > 100) kept.push(["Windhover (kept numbers)", m, { tempo: 85 }]); } catch { /* not one */ } }
+}
+
 // ---- Omnisphere (OMNI=1, Mac with Omnisphere and its mapped library): the same notes through it, as agents use it.
 const omni = [];
 if (process.env.OMNI) {
@@ -170,6 +177,7 @@ for (const c of cases) {
   read.set(c.name, vb);
   if (process.env.SHOW) show(c.name, vb);
 }
+for (const [name, m, expect] of kept.slice(0, 1)) { const vb = V.vibeOf(m); read.set(name, vb); cases.push({ name, expect }); if (process.env.SHOW) show(name, vb); }
 for (const [name, file, expect] of autoCases) {
   const m = JSON.parse(execFileSync(BIN, ["music", file], { encoding: "utf8", maxBuffer: 256 << 20 }));
   const vb = V.vibeOf(m);

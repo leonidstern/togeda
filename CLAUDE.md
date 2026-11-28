@@ -809,7 +809,13 @@ follow, add one line here in the same PR.
   texture, harmony colour) and a vibe line in Omnisphere's browser words built
   only from sure readings (each measure carries how sure it is); `arrange
   --like` takes the felt tempo, `fx … patch --like <profile>` picks by the
-  words; vibe-bench in local-tests gives each measure's hit rate.
+  words; vibe-bench in local-tests gives each measure's hit rate. Then
+  "add 6": motion (sweeps, swells, width and pan moves, throws, tremolo) and
+  `auto --like`. Choosing sounds by measuring (Leo 2026-11-28, "map patches
+  by primitives then map fx to vibes", "do 2"): patches auditioned dry as
+  primitives (`patch --audition`), FX mapped to vibe deltas (`library
+  fx-vibes`), and a parameter map under them (`fx … map`, `tweak`); all kept
+  in ~/.togeda/libraries, local only.
   `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
   `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
   a new chord loop, bass, top line) from the songs' statistics only, never

@@ -85,7 +85,10 @@ export function feltTempo(m: MusicLike): Vibe["tempo"] {
     return { bpm, score: r(score, 2), why };
   }).sort((a, b) => b.score - a.score || a.bpm - b.bpm);
   const top = scored[0], second = scored[1];
-  // A near tie goes to the slower reading (Leo hears these slower; a flat kick grid reads double).
+  // A near tie goes to the slower reading (Leo hears these slower; a flat kick grid reads double). With no beat in
+  // the low band (no kicks), half the tempo within 15% of the best wins: plucks and hits alone read double.
+  const half = lowPerSec < 0.3 ? scored.find((c) => Math.abs(c.bpm * 2 - top.bpm) / top.bpm < 0.04 && c.score >= top.score * 0.85) : undefined;
+  if (half) return { felt: Math.round(half.bpm), read: r(read), candidates: scored.slice(0, 5), sure: r(Math.min(1, (m.beatConfidence ?? 5) / 10) * 0.5, 2), drift: 0, unsure: true };
   const tie = second && top.score - second.score < 0.15 && second.bpm < top.bpm;
   const felt = tie ? second : top;
   const margin = second ? Math.abs(top.score - second.score) : 1;

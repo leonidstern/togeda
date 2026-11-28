@@ -651,6 +651,25 @@ Taste profiles keep the numbers (`feltBpm`, `decayMs`, `wet`, `predelayMs`, `ear
 
 `arrange --like` takes each song's felt tempo, scaling bars, chords a bar and notes a bar by it, and says when a reading is unsure. `fx <p> <track> patch 1 --like <profile> [--role chords|pad|bass|lead|drums] [--list n] [--seed n]` ranks the patches in the part's categories by the profile's words.
 
+Motion (Leo 2026-11-28, "add 6"), from the ear's bars:
+- filter sweeps: the bar's centroid moving half an octave or more over 2-8 bars while the level holds
+- swells and fades: 6 dB or more over 1-8 bars
+- width and pan moves: per-bar width, and balance (`pan`)
+- throws: a bar whose mids fall 6 dB less between hits than usual, alone
+- tremolo and wobble: togeda-render's `mod`, the mids' level repeating at 1-12 Hz, 6 dB deep, not on the beat's grid
+- how much moves at all: static under 10% of the bars, drift under 35%, else busy
+
+It adds the words Evolving, Pulsing, Wobble, Sweep and Swell. `auto <p> <track> --like <profile>` writes moves shaped by those numbers, without copying anything:
+- swells into sections at their rate
+- a pan drift when they move in pan
+- a tremolo at their rate
+
+Choosing sounds by measuring them (Leo 2026-11-28, "u dont measure patches after?", "map patches by primitives then map fx to vibes", "do 2"):
+- `fx <p> <track> patch 1 --like <profile> --audition 40 [--dry]` takes the top 40 patches by the profile's words. Each plays this track's busiest 8 bars, silently, as heard (stereo), with `--dry` its own effects off (a primitive). Music's vibe read of it is kept in `~/.togeda/libraries/sounds` per patch, pitch range and role. The patch nearest the profile's numbers for the part wins: tone in octaves (a bass about 1.5 under the mix, a lead 1 over), wet (not for bass), width in the part's band, and the layer kind heard. About 2.5 s a patch the first time, 0 after.
+- `library fx-vibes Omnisphere [--only "ambient spaces,tape"] [--sources pad,pluck,drum,bass]` runs each FX rack and effect preset over dry test sources and keeps its change to the vibe numbers in `~/.togeda/libraries/fx-vibes`: wet, decay, pre-delay, width per band, tone, harshness, motion, grit, level. About 6 s an item a source.
+- `fx <p> <track> map <n>` nudges each control of an insert to 0.15 and 0.85 on this track's 8 bars and measures what changed: Omnisphere's layer A filter, amp envelope and unison width (by its XML names), and the P-numbers of each unit in the part's and the Master's racks; an AU's named parameters. Each control is named by its strongest effect. It's kept per plug-in and sound in `~/.togeda/libraries/params`.
+- `fx … tweak <n> --more wetter|brighter|wider|…` or `--toward <profile>` makes one move with the strongest control that way.
+
 `web/scripts/vibe-bench.mjs` (local-tests) synthesizes songs with known answers:
 - tempos 60-140 with drums and soft drums
 - plucks dry, wet, and wet with pre-delay
