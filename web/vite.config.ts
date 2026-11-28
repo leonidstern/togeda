@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
+import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { PROTOCOL } from "./src/protocol";
@@ -46,9 +46,11 @@ function engineHash(): string | null {
   return h.digest("hex").slice(0, 12);
 }
 const hash = process.argv.includes("build") ? engineHash() : null;
+let buildEnv: Record<string, string | undefined> = {}; // the env of the mode being built (vite build --mode staging reads .env.staging)
 const offlinePlugin: Plugin = {
   name: "offline",
   apply: "build",
+  configResolved(c) { buildEnv = c.env as Record<string, string | undefined>; },
   writeBundle(opts, bundle) {
     const out = opts.dir!;
     const files = ["/", "/arrange.html", ...Object.keys(bundle).filter((f) => f.startsWith("assets/")).map((f) => `/${f}`)];
@@ -61,12 +63,20 @@ const offlinePlugin: Plugin = {
       }
     }
     if (existsSync(`${out}/fonts`)) files.push(...readdirSync(`${out}/fonts`).map((f) => `/fonts/${f}`));
-    const version = createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 12);
+    // The build's id covers the cached files' names and contents, and every page's: a deploy that changes only a
+    // page or a font under an unchanged name is a new build. Taken before the id is written into the pages.
+    const idHash = createHash("sha256").update(files.join("\n"));
+    const pages = readdirSync(out).filter((f) => f.endsWith(".html")).sort();
+    const listed = new Set(files.map((f) => (f === "/" ? "/index.html" : f)));
+    for (const f of [...files.map((f) => (f === "/" ? "/index.html" : f)), ...pages.map((f) => `/${f}`).filter((f) => !listed.has(f))]) {
+      if (existsSync(`${out}${f}`)) idHash.update("\0").update(f).update("\0").update(readFileSync(`${out}${f}`));
+    }
+    const version = idHash.digest("hex").slice(0, 12);
     const sw = readFileSync(new URL("sw/sw.js", import.meta.url), "utf8")
       .replace("__VERSION__", version)
       .replace("__FILES__", JSON.stringify(files));
     writeFileSync(`${out}/sw.js`, sw);
-    const api = process.env.VITE_API_URL ?? loadEnv("production", process.cwd(), "VITE_").VITE_API_URL ?? null;
+    const api = buildEnv.VITE_API_URL ?? process.env.VITE_API_URL ?? null;
     writeFileSync(`${out}/version.json`, JSON.stringify({ build: version, protocol: PROTOCOL, api }));
     for (const f of readdirSync(out).filter((f) => f.endsWith(".html"))) {
       const html = readFileSync(`${out}/${f}`, "utf8");

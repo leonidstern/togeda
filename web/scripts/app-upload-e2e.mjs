@@ -70,6 +70,10 @@ async function waitFor(url, ms = 60000) {
   }
   throw new Error(`${url} did not come up`);
 }
+// Everything from here on is inside the cleanup scope: a health check that times out or a browser that
+// doesn't launch still stops the services this run started.
+let browser, gate;
+try {
 const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
 start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${WINDOW}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir, true);
@@ -79,7 +83,7 @@ await waitFor(`http://localhost:${JOBS_PORT}/healthz`);
 
 // A way to the edge that can be cut: the network going away and coming back.
 let netUp = true;
-const gate = net.createServer((c) => {
+gate = net.createServer((c) => {
   if (!netUp) return c.destroy();
   const up = net.connect(Number(MEDIA_PORT), "127.0.0.1");
   c.pipe(up).pipe(c);
@@ -137,8 +141,7 @@ async function until(f, ms = 90000) {
 const appState = async (ws, upload) => (await ask(ws, { t: "songUploads" })).items?.find((i) => i.upload === upload);
 const serverState = async (project, hash) => (await api("/v1/blobs/status", { project, hashes: [hash] })).json?.blobs?.[hash]?.state;
 
-const browser = await chromium.launch();
-try {
+browser = await chromium.launch();
   let app = await startBridge();
   const project = randomUUID();
   ok("the window opens the project's folder", (await ask(app, { t: "songOpen", project, name: "Night Drive" })).t === "song");
@@ -233,8 +236,8 @@ try {
 } catch (e) {
   ok("ran to the end", false, e.stack);
 } finally {
-  await browser.close();
-  gate.close();
+  await browser?.close().catch(() => {});
+  gate?.close();
   for (const p of procs) p.kill();
 }
 const failed = results.filter((x) => !x.pass).length;

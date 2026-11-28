@@ -14,6 +14,13 @@ const unsupported = (what) => { throw new Error(`${what}: not in the app (browse
 // In the page: Playwright's selectors as our scripts use them (CSS, :has-text("…"), text=…).
 const FIND = `
 const __tq = (sel, root = document) => {
+  if (sel.startsWith("__role=")) {
+    // getByRole with a name: the role's own candidates first, then the name (its aria-label or its text, as before; exact: the whole name, else part of it).
+    const r = JSON.parse(decodeURIComponent(sel.slice(7)));
+    const norm = (x) => (x || "").replace(/\\s+/g, " ").trim();
+    const want = norm(r.name).toLowerCase();
+    return [...root.querySelectorAll(r.css)].filter((e) => [e.getAttribute("aria-label"), e.textContent].some((x) => { const n = norm(x).toLowerCase(); return x != null && (r.exact ? n === want : n.includes(want)); }));
+  }
   if (sel.startsWith("text=")) {
     const t = sel.slice(5).replace(/^["']|["']$/g, "").toLowerCase();
     return [...root.querySelectorAll("body *")].filter((e) => (e.textContent || "").trim().toLowerCase().includes(t)
@@ -22,7 +29,7 @@ const __tq = (sel, root = document) => {
   const m = sel.match(/^(.*?):has-text\\((["'\`])(.*?)\\2\\)(.*)$/);
   if (m) {
     const t = m[3].toLowerCase();
-    let els = [...root.querySelectorAll(m[1] || "*")].filter((e) => (e.textContent || "").toLowerCase().includes(t));
+    let els = (m[1].startsWith("__role=") ? __tq(m[1], root) : [...root.querySelectorAll(m[1] || "*")]).filter((e) => (e.textContent || "").toLowerCase().includes(t));
     const rest = m[4].trim();
     if (rest) els = els.flatMap((e) => __tq(rest.replace(/^>\\s*/, ":scope > "), e));
     return els;
@@ -112,6 +119,7 @@ export class Locator {
   getAttribute(n) { return this.on((e, n) => e?.getAttribute(n) ?? null, n); }
   isVisible() { return this.on((e) => __vis(e)); }
   isEnabled() { return this.on((e) => !!e && !e.disabled && e.getAttribute("aria-disabled") !== "true"); }
+  isDisabled() { return this.isEnabled().then((v) => !v); }
   isChecked() { return this.on((e) => !!e && (e.checked || e.getAttribute("aria-checked") === "true" || e.dataset.selected === "true")); }
   boundingBox() { return this.on((e) => { if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }); }
   dispatchEvent(type) { return this.on((e, t) => e?.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })), type); }
@@ -158,10 +166,10 @@ export class AppPage {
 
   locator(sel) { return new Locator(this, sel); }
   getByText(text) { return new Locator(this, `text=${JSON.stringify(String(text))}`); }
-  getByRole(role, { name } = {}) {
+  getByRole(role, { name, exact = false } = {}) {
     const implicit = { button: "button,[role=button]", link: "a[href],[role=link]", checkbox: "input[type=checkbox],[role=checkbox]", textbox: "input:not([type]),input[type=text],textarea,[role=textbox]",
       menuitem: "[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio]", dialog: "[role=dialog],dialog", heading: "h1,h2,h3,h4,h5,h6,[role=heading]", tab: "[role=tab]", option: "[role=option],option" }[role] ?? `[role=${role}]`;
-    return name ? new Locator(this, `${implicit.split(",").map((s) => `${s}:has-text(${JSON.stringify(String(name))})`).join(",")}`) : new Locator(this, implicit);
+    return name ? new Locator(this, `__role=${encodeURIComponent(JSON.stringify({ css: implicit, name: String(name), exact }))}`) : new Locator(this, implicit);
   }
   async $(sel) { return (await this.locator(sel).count()) ? this.locator(sel).first() : null; }
   async $$(sel) { const n = await this.locator(sel).count(); return Array.from({ length: n }, (_, i) => this.locator(sel).nth(i)); }
@@ -213,6 +221,10 @@ export class AppPage {
   innerText(sel) { return this.locator(sel).innerText(); }
   inputValue(sel) { return this.locator(sel).inputValue(); }
   isVisible(sel) { return this.locator(sel).isVisible(); }
+  getAttribute(sel, name) { return this.locator(sel).getAttribute(name); }
+  isDisabled(sel) { return this.locator(sel).isDisabled(); }
+  isEnabled(sel) { return this.locator(sel).isEnabled(); }
+  isChecked(sel) { return this.locator(sel).isChecked(); }
   dispatchEvent(sel, type) { return this.locator(sel).dispatchEvent(type); }
 
   /** Files into a file input (paths or { name, mimeType, buffer }), as the person's choice would. */
@@ -243,11 +255,14 @@ export class AppPage {
     return { ok: () => true, status: () => 200 };
   }
   async loaded(target) {
+    let last = null;
     for (let i = 0; i < 300; i++) {
       await sleep(100);
       const s = await this.evaluate(() => ({ href: location.href, ready: document.readyState })).catch(() => null);
+      last = s;
       if (s && s.ready !== "loading" && (!target || s.href === target || s.href.startsWith(target.split("?")[0]))) return;
     }
+    throw new Error(`the page never became ready${target ? ` at ${target}` : ""} in 30 s (last seen: ${last ? `${last.href}, ${last.ready}` : "no answer"})`);
   }
   async reload() { await this.call("reload"); await sleep(300); await this.loaded(); }
   async waitForURL(pred, { timeout = 30000 } = {}) {

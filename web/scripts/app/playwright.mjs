@@ -15,18 +15,29 @@ let busy = false;
 
 function wrap(browser) {
   const plain = browser.newContext.bind(browser);
+  const owned = new Set(); // the app contexts this wrapper made: browser.close() ends them too
   const newContext = async (options = {}) => {
     if (busy || options.isMobile || options.forceBrowser) return plain(options);
     busy = true;
     const ctx = new AppContext(options);
-    ctx.onClose = () => { busy = false; };
-    return ctx.init();
+    owned.add(ctx);
+    ctx.onClose = () => { busy = false; owned.delete(ctx); };
+    try {
+      return await ctx.init();
+    } catch (e) {
+      // Nothing is returned for the caller to close: let go of the app here, then say why.
+      await ctx.close().catch(() => {});
+      busy = false;
+      owned.delete(ctx);
+      throw e;
+    }
   };
   const newPage = async (options = {}) => (await newContext(options)).newPage();
   return new Proxy(browser, {
     get(target, prop) {
       if (prop === "newContext") return newContext;
       if (prop === "newPage") return newPage;
+      if (prop === "close") return async (...args) => { for (const c of [...owned]) await c.close().catch(() => {}); return target.close(...args); };
       const v = Reflect.get(target, prop);
       return typeof v === "function" ? v.bind(target) : v;
     },

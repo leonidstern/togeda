@@ -12,7 +12,8 @@
 // default build-bridge/Togeda.app of this checkout. Its page is the web build
 // in DAW_BRIDGE_WEB_DIR (default web/dist).
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { homedir } from "node:os";
@@ -74,9 +75,13 @@ let OPS_CACHE = null;
 
 /** Quits the agent's Togeda: asked first, then ended (a hidden window can't answer a Quit alert). */
 let stopping = false;
+/** Removes this agent's registration, only when this process wrote it (a second start must not wipe the first's). */
+function unregister() {
+  try { if (JSON.parse(readFileSync(infoPath(name), "utf8")).pid === process.pid) rmSync(infoPath(name), { force: true }); } catch {}
+}
 async function stopApp(a) {
   stopping = true;
-  rmSync(infoPath(name), { force: true });
+  unregister();
   void a.quit();
   for (let i = 0; i < 30 && a.proc.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
   if (a.proc.exitCode === null) a.proc.kill("SIGTERM");
@@ -93,40 +98,73 @@ async function serve() {
   let lastUse = Date.now();
   const idle = Number(process.env.TOGEDA_AGENT_IDLE_MIN ?? 0);
   if (idle > 0) setInterval(() => { if (Date.now() - lastUse > idle * 60_000) void stopApp(a).then(() => process.exit(0)); }, 30_000).unref?.();
+  // Every request carries this token, kept in agent.json (owner-only): a loopback port alone
+  // doesn't say who is calling, and `quit` ends the agent.
+  const token = randomBytes(24).toString("hex");
+  const tokenOk = (given) => { const x = Buffer.from(String(given ?? "")), y = Buffer.from(token); return x.length === y.length && timingSafeEqual(x, y); };
+  // One op at a time: a state check (is it playing?) and the key press it decides must not interleave with another call's.
+  let queue = Promise.resolve();
   const server = httpServer(async (req, res) => {
+    if (!tokenOk(req.headers["x-agent-token"])) { res.statusCode = 401; res.end(JSON.stringify({ ok: false, error: "not allowed: missing or wrong agent token" })); return; }
     lastUse = Date.now();
     let body = "";
     for await (const c of req) body += c;
     try {
       const { op, fields } = JSON.parse(body || "{}");
       if (op === "quit") { await stopApp(a); res.end(JSON.stringify({ ok: true, result: "stopped" })); setTimeout(() => process.exit(0), 100); return; }
-      const result = await run(op, fields);
+      const job = queue.then(() => run(op, fields));
+      queue = job.then(() => {}, () => {});
+      const result = await job;
       res.end(JSON.stringify({ ok: true, result }));
     } catch (e) { res.end(JSON.stringify({ ok: false, error: String(e?.message ?? e) })); }
   });
   server.listen(0, "127.0.0.1", () => {
-    writeFileSync(infoPath(name), JSON.stringify({ name, port: server.address().port, pid: process.pid, app: a.proc.pid, dir: a.dir, ops: Object.keys(OPS), started: new Date().toISOString() }));
+    const file = infoPath(name);
+    writeFileSync(file, JSON.stringify({ name, port: server.address().port, token, pid: process.pid, app: a.proc.pid, dir: a.dir, ops: Object.keys(OPS), started: new Date().toISOString() }), { mode: 0o600 });
+    try { chmodSync(file, 0o600); chmodSync(join(HOME, name), 0o700); } catch {}
   });
-  a.proc.on("exit", () => { if (stopping) return; rmSync(infoPath(name), { force: true }); process.exit(1); });
+  a.proc.on("exit", () => { if (stopping) return; unregister(); process.exit(1); });
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => void stopApp(a).then(() => process.exit(0)));
 }
 
 async function send(n, op, fields) {
   if (!existsSync(infoPath(n))) throw new Error(`no agent "${n}": togeda-agent start --name ${n}`);
-  const { port } = JSON.parse(readFileSync(infoPath(n), "utf8"));
-  const r = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: JSON.stringify({ op, fields }) }).then((x) => x.json());
+  const { port, token } = JSON.parse(readFileSync(infoPath(n), "utf8"));
+  const r = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", headers: { "x-agent-token": token ?? "" }, body: JSON.stringify({ op, fields }) }).then((x) => x.json());
   if (!r.ok) throw new Error(r.error);
   return r.result;
 }
 
+/** Takes the name before anything spawns (an exclusive file: two starts of one name can't both pass). */
+function reserveName() {
+  mkdirSync(join(HOME, name), { recursive: true, mode: 0o700 });
+  const lock = join(HOME, name, "start.lock");
+  for (let tries = 0; tries < 2; tries++) {
+    try { const fd = openSync(lock, "wx"); writeFileSync(fd, String(process.pid)); closeSync(fd); return () => rmSync(lock, { force: true }); } catch (e) {
+      if (e?.code !== "EEXIST") throw e;
+      let owner = 0;
+      try { owner = Number(readFileSync(lock, "utf8")); } catch {}
+      let alive = false;
+      try { if (owner) { process.kill(owner, 0); alive = true; } } catch {}
+      if (alive) throw new Error(`agent "${name}" is starting (pid ${owner})`);
+      rmSync(lock, { force: true });
+    }
+  }
+  throw new Error(`agent "${name}" is starting`);
+}
+
 async function start() {
+  const release = reserveName();
+  try { await startLocked(); } finally { release(); }
+}
+
+async function startLocked() {
   if (existsSync(infoPath(name))) {
     const info = JSON.parse(readFileSync(infoPath(name), "utf8"));
     try { process.kill(info.pid, 0); return out(`agent "${name}" already runs (pid ${info.pid})`); } catch { rmSync(infoPath(name), { force: true }); }
   }
   const env = await agentEnv(name, flags);
   const log = join(HOME, name, "agent.log");
-  const { openSync } = await import("node:fs");
   const fd = openSync(log, "w");
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "serve", "--name", name], { env, detached: true, stdio: ["ignore", fd, fd] });
   child.unref();

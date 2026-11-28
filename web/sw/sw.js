@@ -14,14 +14,21 @@ const FILES = __FILES__;
 const CACHE = `daw-${VERSION}`;
 
 // The page file each clean URL is served from (public/_redirects).
-const PAGES = { "/": "/index.html", "/arrange": "/arrange.html", "/check": "/check.html", "/sync": "/sync.html", "/media": "/media.html" };
-const pageFor = (path) => (path.startsWith("/p/") ? "/arrange.html" : PAGES[path] ?? (path.endsWith(".html") ? path : null));
+// Keep in step with PAGES in vite.config.ts and public/_redirects: /p/<id> is the arranger, /r/<token> and /a/<album>/<code> the review page.
+const PAGES = { "/": "/index.html", "/arrange": "/arrange.html", "/check": "/check.html", "/sync": "/sync.html", "/media": "/media.html", "/review": "/review.html", "/connect": "/connect.html", "/waitlist": "/waitlist.html" };
+const pageFor = (path) => (path.startsWith("/p/") ? "/arrange.html" : path.startsWith("/r/") || path.startsWith("/a/") ? "/review.html" : PAGES[path] ?? (path.endsWith(".html") ? path : null));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    // One by one, so a missing file doesn't stop the rest.
-    await Promise.all(FILES.map((f) => cache.add(f).catch(() => {})));
+    // Everything but the fonts is needed to reload offline: if one fails, the install fails, the old worker and
+    // its cache stay, and the browser tries again at the next update check. Fonts are best effort.
+    try {
+      await Promise.all(FILES.map((f) => cache.add(f).catch((e) => { if (!f.startsWith("/fonts/")) throw e; })));
+    } catch (e) {
+      await caches.delete(CACHE);
+      throw e;
+    }
     await self.skipWaiting();
   })());
 });

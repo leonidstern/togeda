@@ -11,13 +11,17 @@ import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with 
 
 const APP = process.argv[2];
 const API = process.env.API_URL ?? "http://localhost:8081";
-const PROJECT = "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql, anna's
 if (!APP) throw new Error("usage: offline-history-e2e.mjs <app url>");
 
 let failures = 0;
 const ok = (what, cond, detail = "") => { console.log(`${cond ? "ok  " : "FAIL"} ${what}${detail ? ` (${detail})` : ""}`); if (!cond) failures++; };
 const H = { "X-Dev-User": "anna", "X-Daw": "6", "Content-Type": "application/json" };
 const until = async (page, f, arg, ms = 60_000) => { try { await page.waitForFunction(f, arg, { timeout: ms }); return true; } catch { return false; } };
+
+// A project of anna's made for this run (an earlier run's edits and "Offline Mix" can't be picked up), trashed at the end.
+const created = [];
+const make = async (name) => { const p = await (await fetch(`${API}/v1/projects`, { method: "POST", headers: H, body: JSON.stringify({ name }) })).json(); created.push(p.id); return p; };
+const PROJECT = (await make(`Offline History ${Date.now()}`)).id;
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 try {
@@ -41,7 +45,7 @@ try {
   await A.evaluate(() => window.__arrange.model.addTrack("After Saving"));
 
   // Move to Trash with no network: a project of anna's made for this.
-  const made = await (await fetch(`${API}/v1/projects`, { method: "POST", headers: H, body: JSON.stringify({ name: "Trash Me" }) })).json();
+  const made = await make("Trash Me");
   const sentNow = await A.evaluate((id) => window.__arrange.outbox.sendOrKeep({ kind: "trash", method: "PATCH", path: `/v1/projects/${id}`, body: { trashed: true }, what: "Move to Trash" }), made.id);
   ok("Move to Trash waits", sentNow === false && (await A.evaluate(() => window.__arrange.outbox.waiting("trash").length)) === 1);
 
@@ -70,7 +74,7 @@ try {
 
   // A call made on this computer by someone else (another account that was
   // signed in here) waits for them, and holds nothing else up.
-  const other = await (await fetch(`${API}/v1/projects`, { method: "POST", headers: H, body: JSON.stringify({ name: "Not Theirs" }) })).json();
+  const other = await make("Not Theirs");
   await a.route((u) => u.href.startsWith(API), (r) => r.abort("internetdisconnected"));
   await A.evaluate(async (id) => {
     const o = window.__arrange.outbox;
@@ -93,6 +97,8 @@ try {
   ok("a preset sent twice is one preset with the page's id", r1.ok && r2.ok && mine.length === 1, `${r1.status} ${r2.status} ${mine.length}`);
 } finally {
   await browser.close();
+  // Cleanup: this run's projects go to Trash (the server deletes them after 30 days).
+  for (const id of created) await fetch(`${API}/v1/projects/${id}`, { method: "PATCH", headers: H, body: JSON.stringify({ trashed: true }) }).catch(() => {});
 }
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);

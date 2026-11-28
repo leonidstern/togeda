@@ -98,8 +98,8 @@ await anna.click("[data-item='al:new']");
 await anna.fill("#ask [name=answer]", "Night Drive EP");
 await sleep(400); // the question ignores answers in its first 300 ms (ui/ask.tsx)
 await anna.press("#ask [name=answer]", "Enter");
-let album = null;
-for (let i = 0; i < 40 && !album; i++) { album = (await api("anna", "/v1/albums")).albums.find((a) => a.name === "Night Drive EP"); if (!album) await sleep(250); }
+let album = null; // this run's Night Drive (by its song id): earlier runs leave their own "Night Drive EP"
+for (let i = 0; i < 40 && !album; i++) { album = (await api("anna", "/v1/albums")).albums.find((a) => a.songs.some((s) => s.id === songs[1])); if (!album) await sleep(250); }
 ok("New Album makes the album with the song open in it", album?.songs.map((s) => s.name).join() === "Night Drive", JSON.stringify(album));
 await anna.waitForSelector(`[data-item='al:${album.id}']`);
 await anna.waitForSelector(`[data-item='p:${songs[0]}']`);

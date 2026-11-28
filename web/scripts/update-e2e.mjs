@@ -2,7 +2,11 @@
 // with Reload; a page the services turn away (version.json protocol, relay
 // close 4426, api 426) shows "Reload to keep working".
 // No services needed: the relay and api are stood in for.
-// Usage: pnpm build && pnpm preview & node scripts/update-e2e.mjs http://localhost:4173/ [screenshot dir]
+// Usage, in steps (the preview must be listening before the test starts):
+//   pnpm build                       # wait for it to finish
+//   pnpm preview &                   # then start the preview
+//   until curl -sf http://localhost:4173/ >/dev/null; do sleep 0.5; done   # and wait until it answers
+//   node scripts/update-e2e.mjs http://localhost:4173/ [screenshot dir]
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)

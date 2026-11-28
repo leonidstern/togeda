@@ -28,7 +28,7 @@
   <button id="start" disabled>Loading…</button>
   <button id="play" disabled>Play</button>
   <button id="stop" disabled>Stop</button>
-  <label>Tracks <select id="tracks"><option>8</option><option selected>32</option><option>64</option><option>128</option><option>256</option></select></label>
+  <label>Tracks <select id="tracks" disabled><option>8</option><option selected>32</option><option>64</option><option>128</option><option>256</option></select></label>
   <button id="bench" disabled>Run benchmark</button>
   <button id="copy" disabled>Copy results</button>
 </div>
@@ -91,7 +91,8 @@ $('start').onclick = () => {
     ready = true;
     ['play', 'stop', 'bench'].forEach((id) => $(id).disabled = false);
     log(`Engine ready in ${results.workletStartMs} ms, ${sr} Hz, ${E.workers()} workers.`);
-    buildMixer(32);
+    $('tracks').disabled = false;
+    buildMixer(+$('tracks').value);
   };
   sr = E.init(nWorkers, 0);
   ctx = Module.audioCtx;
@@ -108,7 +109,7 @@ function play(n, startFrame = 0) {
 }
 $('play').onclick = () => { play(+$('tracks').value); };
 $('stop').onclick = () => E.stop();
-$('tracks').onchange = () => { buildMixer(+$('tracks').value); if (E && E.state()) play(+$('tracks').value); };
+$('tracks').onchange = () => { if (!ready) return; buildMixer(+$('tracks').value); if (E.state()) play(+$('tracks').value); };
 
 // ---------- mixer ----------
 let strips = [];

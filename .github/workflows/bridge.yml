@@ -368,7 +368,7 @@ jobs:
   # main only: sign both builds and publish them with their feeds.
   publish:
     if: github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
-    needs: [key, macos, windows]
+    needs: [key, linux, macos, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

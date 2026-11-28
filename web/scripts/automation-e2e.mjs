@@ -49,7 +49,13 @@ const render = (track, mode, windows) => page.evaluate(async ({ track, mode, win
   }
   m._daw_export_end();
   m._free(out);
-  const rms = (x, a, b) => { let s = 0; for (let k = a; k < b; k++) s += x[k] * x[k]; return 20 * Math.log10(Math.sqrt(s / (b - a)) || 1e-9); };
+  // A window past the rendered audio is an error, not silence; the -180 dB floor is for a valid window with zero RMS.
+  const rms = (x, a, b) => {
+    if (!(a >= 0 && b > a && b <= x.length)) throw new Error(`audio window ${a}..${b} is outside the ${x.length} frames rendered`);
+    let s = 0;
+    for (let k = a; k < b; k++) { if (!Number.isFinite(x[k])) throw new Error(`non-finite sample at ${k}`); s += x[k] * x[k]; }
+    return 20 * Math.log10(Math.sqrt(s / (b - a)) || 1e-9);
+  };
   return windows.map(([a, b]) => ({ l: rms(L, a, b), r: rms(R, a, b) }));
 }, { track, mode, windows });
 const fmt = (w) => w.map((x) => `${x.l.toFixed(1)}/${x.r.toFixed(1)}`).join(", ");
