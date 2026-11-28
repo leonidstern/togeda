@@ -1101,7 +1101,7 @@ const ctx: Ctx = {
     findTrack(open) { st.findTrack = open; ui.bump(); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
-    openFx(id) { st.selectedTrack = id; st.fx = true; invalidate(); },
+    openFx(id) { st.selectedTrack = id; st.fx = true; keepDetail(); invalidate(); }, // asked for its plug-ins: Track View, kept
     selectTrack, // as in Live: a track header shows its devices
     selectFx(unit, add = false) {
       st.fxSel = !unit ? [] : !add ? [unit] : st.fxSel.includes(unit) ? st.fxSel.filter((u) => u !== unit) : [...st.fxSel, unit];

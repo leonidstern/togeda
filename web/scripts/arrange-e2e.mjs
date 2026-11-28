@@ -506,7 +506,18 @@ async function exportOnce(kind) {
     return c.id;
   }, drumsT);
   const box = await A.page.locator("#bottom").boundingBox();
-  ok("the Detail View keeps one height, with no bar to resize it", Math.round(box.height) === 304 && !(await A.page.$("#bottom .cursor-ns-resize")), String(box.height));
+  // Its top edge drags it taller, kept per browser; a double-click goes back to 304 (Leo 2026-11-28, "drag and enlarge track/clip panel").
+  ok("the Detail View starts at 304 px", Math.round(box.height) === 304, String(box.height));
+  const grip = await A.page.locator("#bottom [data-detail-grip]").boundingBox();
+  await A.page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await A.page.mouse.down();
+  await A.page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 150, { steps: 5 });
+  await A.page.mouse.up();
+  const dragged = (await A.page.locator("#bottom").boundingBox()).height;
+  ok("dragging its top edge makes it taller, and it's kept", Math.round(dragged) === 454
+    && await A.page.evaluate(() => localStorage.getItem("togeda.detailHeight")) === "454", String(dragged));
+  await A.page.dblclick("#bottom [data-detail-grip]");
+  ok("a double-click on the edge goes back to 304 px", Math.round((await A.page.locator("#bottom").boundingBox()).height) === 304);
   await A.page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
   await A.page.keyboard.press("Delete");
   await sleep(200);

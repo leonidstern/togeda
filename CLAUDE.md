@@ -741,7 +741,8 @@ follow, add one line here in the same PR.
   as the person picked it (`togeda.detail`, every project): clicking a clip or
   a header no longer switches it; in Track View a clicked clip shows its
   track (Leo 2026-11-28, "remember if we in track or clip mode"). Explicit
-  ways in still switch: double-click a clip, Insert MIDI Clip, plug-in menus.
+  ways in still switch: double-click a clip, Insert MIDI Clip, plug-in menus,
+  a plug-in's name in a header's inserts.
 - The plug-in picker keeps favorites only: no Recent or By Type lists
   (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on

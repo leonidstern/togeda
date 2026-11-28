@@ -109,7 +109,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         return (
           <div key={unit} ref={(el) => { if (el) lineEls.current.set(unit, el); else lineEls.current.delete(unit); }} data-insert={unit} role="group" aria-label={name} draggable={edit}
             onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData(DRAG.fx, `${t.id}|${unit}`); e.dataTransfer.effectAllowed = "copyMove"; }}
-            onClick={(e) => { if ((e.target as HTMLElement).closest("button")) return; act.selectTrack(sel); act.selectFx(unit); }}
+            onClick={(e) => { if ((e.target as HTMLElement).closest("button")) return; act.selectTrack(sel); act.selectFx(unit); act.openFx(sel); }} // a plug-in shows in Track View
             onDoubleClick={() => { if (!rack && ready && status === "ok") bridge.openEditor(t.id, s.key); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.insertMenu(sel, t.id, unit, e.clientX, e.clientY); }}
             className={cx(line, "insert cursor-default", word ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_22%,var(--color-lane))]" : "bg-lane",
