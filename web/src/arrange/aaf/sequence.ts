@@ -110,6 +110,8 @@ export function aafSequence(model: Model, media: Media, o: { warps: Warps; pictu
         out.push([frames(tick) - start, autoValueAt(pts, "vol", tick)]);
       }
     });
+    // Points before the sequence's start go: the lane's value at the start is the first point.
+    if (out.some(([f]) => f < 0)) return [[0, autoValueAt(pts, target, model.framesToTicks(start))], ...out.filter(([f]) => f > 0)];
     return out;
   };
   let mutedTracks = 0;
