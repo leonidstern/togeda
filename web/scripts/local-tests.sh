@@ -231,6 +231,11 @@ if [ "$(uname)" = Darwin ] && { [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MO
     APP_BUNDLE="$ROOT/build-bridge/Togeda.app"
   else say "  the app didn't build: the Togeda window tests are skipped (see run.log)"; fi
 fi
+# togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
+HEADLESS_OK=0
+if say "togeda-render (agents' headless bounce)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
+  HEADLESS_OK=1
+else say "  togeda-render didn't build: the headless test is skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
 mkdir -p web/public/engine
@@ -377,6 +382,18 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist" "APP_E2E_OUT=$OUT/e2e/app-e2e"
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
+  fi
+fi
+
+# ---------- Agents' headless command line (scripts/headless/, docs/dev/agents.md) ----------
+
+if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
+  if [ "$HEADLESS_OK" = 1 ]; then
+    step "Headless (agents)"
+    # With the app: the open window's pickup and the agent in its toolbar too.
+    run_e2e headless-e2e ${APP_BUNDLE:+"TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"}
+  else
+    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the headless test (togeda-render didn't build)"
   fi
 fi
 

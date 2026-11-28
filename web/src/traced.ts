@@ -49,7 +49,7 @@ export const traceCanvasKit = (ck: unknown) => { if (typeof window !== "undefine
  * window.__togedaHeadless before the page starts; elsewhere nothing here runs.
  * The project page fills in `project` (arrange/main.tsx).
  */
-export const agentHook: { project?: () => unknown } = {};
+export const agentHook: { project?: () => unknown; bringIn?: (song: string, sounds: { name: string; data: string }[]) => Promise<string> } = {};
 if (typeof window !== "undefined" && (window as { __togedaHeadless?: unknown }).__togedaHeadless) {
   (window as unknown as { togedaAgent: unknown }).togedaAgent = {
     /** What the window shows, as the trace reads it: regions, text, controls, and what the canvases draw. */
@@ -60,6 +60,8 @@ if (typeof window !== "undefined" && (window as { __togedaHeadless?: unknown }).
     events: () => trace.bundle({ names: true }).events,
     /** The open project as data: tracks, clips, plug-ins (null on other pages). */
     project: () => agentHook.project?.() ?? null,
+    /** A newer copy of the open project's .togeda (base64) and new sounds for it: brought in as the window does (songMerge.ts takeOutside). */
+    bringIn: (song: string, sounds: { name: string; data: string }[]) => agentHook.bringIn?.(song, sounds) ?? Promise.resolve("no project open"),
   };
 }
 

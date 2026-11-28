@@ -204,6 +204,17 @@ working in your browser. The Dock icon or **Window › Togeda** (**Cmd+0**)
 opens it again. **Cmd+Q** quits. With **Open at login** on, Togeda starts
 in the background without opening its window.
 
+### Agents in your project
+
+**Let an AI agent work beside you.** Agents such as Claude edit a project on
+your Mac with Togeda's command line, `togeda`, with no window of their own.
+Keep the project open: their edits come into your window within about a
+second, and yours stay. Each agent shows in the toolbar like a collaborator,
+with its own picture (or its first letter), while its edits keep arriving, and the info bar says
+what it did last. Before each of an agent's runs Togeda saves a version
+named after it ("Before Claude: tempo 98"), so **History › Versions** goes
+back to just before any of them.
+
 ## Togeda on Windows
 
 **The whole DAW on your PC, no browser needed.** **Togeda** opens in its own

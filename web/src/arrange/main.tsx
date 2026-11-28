@@ -8190,6 +8190,27 @@ async function untilFree() {
 }
 
 // The Togeda window copies the open song to ~/Music/Togeda (./songFolder.ts); not a version or a review.
+// Headless agents (../traced.ts togedaAgent.bringIn): a newer copy of this project's file, brought in
+// as edits from the project's folder are (the bounce app keeps one project open and takes each change).
+agentHook.bringIn = async (songB64, sounds) => {
+  if (!sync) return "no project open";
+  const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const parts = await readSongFile(bytes(songB64));
+  const r = await takeOutside({
+    project, song: sync, comments: collab?.commentsClient() ?? null, local: true, owners: peerOwners,
+    saveVersion: async () => {}, // a throwaway copy (the bounce app): the project's own versions are in its file's window
+    storeSetting: (b64) => storeFxState(project, b64),
+    importSounds: async () => {
+      let n = 0;
+      for (const f of sounds) { try { await media.importFile(new File([bytes(f.data) as BlobPart], f.name)); n++; } catch { /* the rest still come */ } }
+      return n;
+    },
+    openAsNew: async () => {}, ask: async () => true, say: () => {},
+    agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
+  }, parts, "the project file");
+  return r;
+};
+
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
@@ -8213,6 +8234,7 @@ startSongFolder(bridge, () => {
     openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => location.assign(projectUrl(id))),
     ask: (o) => askConfirm(o),
     say: toast,
+    agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
   }, parts, `${collab?.info?.name ?? "the project"}.togeda`);
 });
 

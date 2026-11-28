@@ -79,6 +79,8 @@ export type MergeHost = {
   openAsNew: () => Promise<void>;
   ask: (o: { title: string; message: string; ok: string; cancel: string }) => Promise<boolean>;
   say: (text: string) => void;
+  /** An agent's own icon (a data: URL it set with togeda --icon), read after its edits are in. */
+  agentIcon?: (name: string) => string | null;
 };
 
 const list = (names: string[]) => names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -152,6 +154,7 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
     if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);
     for (const b64 of parts.plugins.values()) await h.storeSetting(b64).catch(() => {});
+    noteAgents(add.song.messages, h.agentIcon);
   }
   const sounds = await h.importSounds().catch(() => 0);
   if (!add.total && !sounds) return "same";
@@ -166,3 +169,37 @@ export function versionName(messages: string[]): string {
   const first = messages[0].length > 80 ? `${messages[0].slice(0, 79)}…` : messages[0];
   return `Before ${first}${messages.length > 1 ? ` and ${messages.length - 1} more` : ""}`;
 }
+
+// ---------- Agents at work (Leo 2026-11-28, idea 9: presence) ----------
+// Who edited the open project from outside the window lately, by the name
+// their runs carry ("Claude: tempo 98"): the toolbar shows each like a
+// collaborator (ui/Toolbar.tsx) until they've been quiet for 2 minutes, with
+// the icon the agent gave (Leo 2026-11-28, "2": `togeda --icon`, the
+// project's meta `agentIcon:<name>`), else its initial.
+
+export type AgentAtWork = { name: string; what: string; at: number; icon: string | null };
+const QUIET_MS = 2 * 60_000;
+const working = new Map<string, AgentAtWork>();
+const listeners = new Set<() => void>();
+let shown: AgentAtWork[] = [];
+const publish = () => {
+  const now = Date.now();
+  for (const [k, a] of working) if (now - a.at > QUIET_MS) working.delete(k);
+  shown = [...working.values()].sort((x, y) => y.at - x.at);
+  for (const f of listeners) f();
+};
+setInterval(() => { if (working.size) publish(); }, 15_000);
+
+/** Runs just brought in ("<agent>: <what>"): their agents count as at work now. */
+export function noteAgents(messages: string[], iconOf?: (name: string) => string | null) {
+  const now = Date.now();
+  for (const m of messages) {
+    const i = m.indexOf(": ");
+    if (i <= 0) continue;
+    const name = m.slice(0, i);
+    working.set(name, { name, what: m.slice(i + 2), at: now, icon: iconOf?.(name) ?? null });
+  }
+  if (messages.length) publish();
+}
+/** For useSyncExternalStore: the agents at work, newest first. */
+export const agentsAtWork = { subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; }, get: () => shown };

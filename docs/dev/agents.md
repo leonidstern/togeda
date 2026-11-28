@@ -15,6 +15,10 @@ agents", "trully headless fast access", "no mcp"). Two ways:
 
 ## togeda
 
+Agents' own guide (notation, commands, checking a bounce): the repo's Claude
+skill `.claude/skills/togeda/SKILL.md`, also printed by `togeda guide`. Keep it
+current with the commands.
+
 ```sh
 cmake --build build-bridge --target togeda-render       # bounce, and imports of files that aren't WAV
 pnpm togeda new ~/Music/Togeda/Beat --name Beat
@@ -43,6 +47,54 @@ curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "
 curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+**Agent helpers** (Leo 2026-11-28, "do recs, 10, 9, 8"): `--json` and
+`--dry-run` on every command (`changes()` compares two looks at the project);
+`togeda diff` (Loro `forkAt` before the last runs or a time); `togeda analyze`
+(`togeda-render --analyze`: loudness per section, peaks, clipping, balance,
+silence, mono, each track's As Heard share; `analyze-wav` for the app's
+printed bounce); `togeda sounds` (Places from the app's settings.json, ~/Music,
+~/Splice; tempo and key from names, `--tempo` measures with `findBeats`);
+`togeda watch` (the file's new changes with who made them, `--once`); and
+presence in the window (`songMerge.ts` `noteAgents`/`agentsAtWork`, an
+avatar per agent in the toolbar for 2 minutes after its last run).
+
+**A reference as music** (Leo 2026-11-28): `togeda music <file>`
+(`togeda-render music`: findBeats bars, a chroma per bar against major and
+minor triads with a bass chroma for the root, sections where the bars'
+harmony and loudness change, lettered by likeness, tempo and key every 8
+bars); `--sections-to <project>` sets the project's tempo and those sections.
+`togeda brief` writes the plan into the project's Notes. `music` also gives each
+section's drum groove (spectral flux in kick, snare and hat bands on the bars'
+16th grid, a 16th kept where most of the section's bars hit; rough), the swing,
+and the bass and top line as notes (rough); the bar line is where most chord
+changes fall, and beats are extended back to the start. `--build <project>`
+writes a skeleton: tempo, sections, MIDI tracks Chords (block triads), Bass,
+Drums (GM 36/38/42) and Melody. `sounds --import` turns Warp on at a loop's
+own tempo (its name, else measured). MIDI clips (the
+piano roll's notes) bounce through the same snapshot code, so a bounce
+matches the app's Export with them too.
+
+**compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
+bands, dynamics, tempo (`findBeats`) and key (a chroma against the
+Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;
+`compare` averages several references, or compares the project with itself
+(`before()`: `--before`, `--runs`, `--since`) or another project or backup
+(`--with`; a backup reads its project's Audio Files), adds a streaming
+preview (Spotify -14 normal, raises only to -1 dBTP; Apple Music -16; YouTube
+-14, down only) and suggested commands, never run.
+
+**Plug-ins and automation** (Leo 2026-11-28, "4-5"): `togeda plugins
+[<search>]` lists what's on this Mac as the app does (Audio Units from the
+system through `togeda-render au`; VST3 and CLAP from the app's scan,
+`vst3-cache.json`/`clap-cache.json` in its data folder). `togeda fx <project>
+<track|main> add <name or id>` (AU first, "Pro-Q 3 VST3" for another
+format), `remove`, `bypass <n> on|off`, `move <n> <to>`, `param <n> <id>
+<0-1>`, `show <n>` (names and values once the app has loaded it). `togeda auto
+<project> <track|main> vol|pan 5=-6 9=0` puts points (dB for vol, -1..1 for
+pan), `--clear [--from --to]` takes them out. Checked: a bounce with
+volume and pan automation matches the app's Export (6 of 768,000 samples a
+24-bit step apart).
+
 `pnpm togeda help` lists every command: info, json, history, import, track,
 return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,
 bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
@@ -61,6 +113,22 @@ History › Versions goes back to just before any agent's edit. Edit's Revert
 Agent Edit (the window's smart undo) reads the same names.
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
+
+The bounce is the same audio as the app's Export: sample for sample on a
+mix without plug-ins, warped clips included (their renders made with
+`daw::media::renderClip`, as the app's engine makes them).
+
+**With plug-ins**: when any plug-in plays (not bypassed), `bounce` prints
+the chains through the headless plug-in host (`daw-bridge-headless`, your
+AU, VST3 and CLAP, the app's scan caches copied to `~/.togeda/plugin-host`)
+in the order the audio flows, as the page's Export does (`prints.ts`): each
+chain's input from `togeda-render --print-input` with the prints made before
+it, the chain as a `render:` chain, then `togeda-render --prints` plays the
+prints (`daw::Prints`). Tail is Export's Until Silent (`ringOut`) unless
+`--tail`/`--to`. The result equals the app's Export byte for byte, tail
+included; about 0.7 s where the app took 12 s. `--app` prints in the Togeda
+app itself with no window instead (`togeda-agent togeda-bounce`, also used
+when the host isn't built); `--dry` leaves plug-ins out.
 
 Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>

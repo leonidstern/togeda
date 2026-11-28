@@ -2,8 +2,8 @@
 // with no window on screen (DAW_HEADLESS), driven through its test driver
 // (bridge/src/mac/TestControl.mm, ../app/). Every op takes plain fields and
 // answers text or JSON, the same for the CLI and its server.
-import { copyFileSync, mkdirSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { AppContext } from "../app/page.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,6 +67,20 @@ async function settled(from) {
   return status();
 }
 
+// The project file this app has open as a copy (sync), and the sounds it has from that folder.
+let synced = null; // { file, page, sent: Set<string> }
+const soundsOf = (file) => { const d = join(dirname(file), "Audio Files"); return existsSync(d) ? readdirSync(d).filter((n) => !n.startsWith(".")) : []; };
+
+/** Closes the Export window if it's open (its Done; Escape otherwise). */
+async function closeExport(p) {
+  const open = await p.evaluate(() => !!document.querySelector("[role=dialog]")).catch(() => false);
+  if (!open) return;
+  const done = await p.evaluate(() => [...document.querySelectorAll("[role=dialog] button")].some((b) => b.textContent.trim() === "Done"));
+  if (done) await p.click('[role=dialog] button:has-text("Done")', { timeout: 5000 }).catch(() => {});
+  else await p.keyboard.press("Escape");
+  await sleep(200);
+}
+
 export const OPS = {
   status: { help: "the page, the project's name, whether it plays, an open dialog", run: () => status() },
   menus: { help: "every menu command that can run now, as a path for `do` (all: the ones that are off too)", args: ["all?"], run: ({ all }) => menuPaths(!!all) },
@@ -105,12 +119,23 @@ export const OPS = {
     },
   },
   bounce: {
-    help: "exports the mix (or stems) of the whole project and says its loudness; out: where to put the file",
+    help: "exports the mix (--kind stems for stems) and says its loudness, plug-ins printed; --firstBar/--lastBar for whole bars; out: where to put the file",
     args: ["out?"],
-    run: async ({ out, kind = "mix" }) => {
+    run: async ({ out, kind = "mix", firstBar, lastBar, tail }) => {
       const p = await page();
+      await closeExport(p); // one left open by an earlier export
       await p.menu("File/Export…");
       await p.click(`[data-group=kind] [data-v=${kind}]`, { timeout: 10000 });
+      // Whole bars, as the Export window takes them (firstBar..lastBar, both in).
+      if (firstBar || lastBar) {
+        await p.click("[data-group=range] [data-v=bars]", { timeout: 10000 });
+        for (const [sel, v] of [["[data-bar=start]", firstBar], ["[data-bar=end]", lastBar]]) {
+          if (!v) continue;
+          await p.evaluate(([q, x]) => { const e = document.querySelector(q); e.focus(); e.value = String(x); e.blur(); }, [sel, v]);
+          await sleep(100);
+        }
+      }
+      if (tail) await p.click(`[data-group=tail] [data-v="${tail}"]`, { timeout: 5000 }).catch(() => {});
       const got = p.waitForEvent("download", { timeout: 15 * 60000 });
       await p.click("[data-act=go]", { timeout: 10000 });
       const file = await (await got).path();
@@ -118,8 +143,39 @@ export const OPS = {
       const report = await p.evaluate(() => [...document.querySelectorAll("[role=dialog] b")].map((b) => b.parentElement?.innerText ?? "").join("\n").trim());
       let saved = file;
       if (out) { const to = resolve(out.endsWith("/") ? out + basename(file) : out); mkdirSync(dirname(to), { recursive: true }); copyFileSync(file, to); saved = to; }
-      await p.keyboard.press("Escape");
+      await closeExport(p);
       return { file: saved, report };
+    },
+  },
+  sync: {
+    help: "keeps a copy of a project file open: the first time opens it, after that brings its new edits and sounds in (fast)", args: ["path"],
+    run: async ({ path }) => {
+      const file = resolve(path);
+      const p = await page();
+      const here = await p.evaluate(() => location.pathname).catch(() => "");
+      if (synced?.file === file && synced.page === here) {
+        const sent = synced.sent, fresh = soundsOf(file).filter((n) => !sent.has(n));
+        const sounds = fresh.map((name) => ({ name, data: readFileSync(join(dirname(file), "Audio Files", name)).toString("base64") }));
+        const r = await p.evaluate(([song, s]) => window.togedaAgent.bringIn(song, s), [readFileSync(file).toString("base64"), sounds]);
+        for (const n of fresh) sent.add(n);
+        return r === "same" ? "same" : "brought in";
+      }
+      await OPS.open.run({ path: file });
+      if (soundsOf(file).length) await OPS.wait.run({ text: "Opened “", timeout: 600 });
+      synced = { file, page: await p.evaluate(() => location.pathname), sent: new Set(soundsOf(file)) };
+      return "opened";
+    },
+  },
+  wait: {
+    help: "waits until the page shows these words (default timeout 120 s)", args: ["text"],
+    run: async ({ text, timeout = 120 }) => {
+      const p = await page();
+      const end = Date.now() + Number(timeout) * 1000;
+      while (Date.now() < end) {
+        if (await p.evaluate((t) => document.body.innerText.includes(t), String(text)).catch(() => false)) return "shown";
+        await sleep(250);
+      }
+      throw new Error(`"${text}" didn't show in ${timeout} s`);
     },
   },
   shot: { help: "saves a PNG of the window (only when a picture is needed)", args: ["path"], run: async ({ path }) => { await (await page()).call("shot", { path: resolve(path) }); return resolve(path); } },

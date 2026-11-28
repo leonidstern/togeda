@@ -1,0 +1,129 @@
+---
+name: togeda
+description: Make or change music in a Togeda project with no screen, through the `togeda` command line (headless). Use when asked to make, arrange, mix, edit, bounce or check a Togeda project or a .togeda file as an agent: import audio, tracks, clips, plug-ins, automation, warp, tempo, sections, stems, loudness.
+---
+
+# Togeda for agents
+
+`togeda` edits a Togeda project's file directly, with the same project code
+the app uses, and saves at once. No app or window is needed; the person's
+open Togeda window brings your edits in by itself within about a second
+(a version is saved before each of your runs, so they can go back).
+
+Run it from the repo: `pnpm togeda <command> …` (or
+`node web/scripts/headless/togeda.mjs …`). `pnpm togeda help` lists every
+command; `pnpm togeda guide` prints this page.
+
+## Before you start
+
+- **Name yourself:** add `--agent <name>` (or set `TOGEDA_AGENT`) to every
+  write. Your edits are then named "<name>: <command>" in History, in
+  `togeda history`, and in Edit › Revert Agent Edit.
+- **Your picture:** `--icon <file>` (or `TOGEDA_AGENT_ICON`): a small SVG, PNG,
+  JPEG or WebP (up to 16 KB) the person's toolbar shows for you while you
+  work; your initial otherwise. Only use a picture you may use.
+- **Which project:** a project folder or its `.togeda`. The person's projects
+  are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
+  Show in Finder). A new one: `pnpm togeda new <folder> --name "<name>"`; from
+  a template (its tracks, plug-ins and mix, no audio): `--from <project>`
+  (`--sections` for its sections too).
+- **Look first:** `togeda info <project>` lists tracks (numbered), clips with
+  their `#id`, sections. `togeda json <project>` gives the same as JSON.
+
+## How things are written
+
+- **Bars** as the app writes them: `5` or `5.1.1` (bar.beat.sixteenth), from
+  bar 1. `--to 17` means up to the start of bar 17.
+- **Tracks** by name (`Bass`), number from `info` (`2`) or id; `main` for
+  Main where it's allowed (mix, fx, auto).
+- **Clips** by `#id` from `info` (quote it in a shell: `'#k1s27hKA'`).
+- Volume in dB, pan -1 (left) to 1 (right), plug-in parameters 0 to 1.
+
+## Commands
+
+| What | Command |
+|---|---|
+| Audio in | `import <p> drums.wav bass.wav` (a track each, bar 1) · `--track Bass --at 9` |
+| Tracks | `track <p> "Lead Vox"` · `return <p>` · `rename <p> Bass "Sub Bass"` · `delete <p> Bass` |
+| Mix | `mix <p> Bass --volume -4 --pan 0.2 --mute off` · `mix <p> main --volume -1` |
+| Clips | `move <p> '#id' --at 9 --track Keys` · `copy <p> '#id' --at 17` · `split <p> '#id' --at 5` · `gain <p> '#id' -3` · `fade <p> '#id' --in 0.01 --out 2` · `delete <p> '#id'` |
+| Warp | `warp <p> '#id' on --bpm 92` (the clip follows the project's tempo) · `--mode repitch` · `--transpose -2` |
+| Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 <id> 0.5` · `remove 1` |
+| Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` |
+| Song | `tempo <p> 96` · `section <p> 9 Chorus` · `history <p>` |
+| Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
+| Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
+| Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
+| A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A, each section's drum groove on a 16th grid, swing, bass and top line as notes) · `--sections-to <p>` (its tempo and sections into the project) · `--build <p>` (a skeleton: tempo, sections, MIDI tracks Chords, Bass, Drums, Melody, to edit from) |
+| The plan | `brief <p> "Like ref.wav: 124 BPM, Am F C G, 3 min"` · `brief <p> --add "Mood: dark"` · `brief <p>` (read it): the project's Notes, shared with the person |
+| Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` (loops follow the project's tempo; `--no-warp` keeps them as they are) |
+| Look back | `diff <p>` (what the last run changed) · `--runs 3` · `--since 10m` · `history <p>` |
+| Follow the person | `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |
+
+Every command takes `--dry-run` (says what it would change, saves nothing)
+and `--json` (one answer: `{ok, command, result, changes}`, or
+`{ok: false, error}`).
+
+MIDI tracks, notes and comments come with the piano roll (`togeda help`
+lists them once they're in).
+
+## Check your work (you can't hear it)
+
+`togeda analyze <p>` (or `--from 9 --to 17`) gives the numbers in one go:
+integrated loudness and loudness range, true and sample peak, clipped
+samples, the low/mid/high balance (percent of energy under 250 Hz, 250 Hz to
+4 kHz, above 4 kHz), silent stretches, mono compatibility (correlation and
+how many LU quieter in mono), each section's loudness and each track's share
+of the mix. With plug-ins on, the mix's numbers are from the printed bounce.
+Read it before and after a change. `analyze` also gives ten octave bands
+(dB against the whole), dynamics (peak-to-loudness, crest, punch, transients
+a second), and the tempo and key it hears.
+
+`togeda compare` puts all of that next to references (or the project before
+your last run, `--before`), says what differs in words, how Spotify, Apple
+Music and YouTube would play it, and suggests commands. The suggestions are
+not run: try one with `--dry-run`, then run it, then `compare --before` to
+see if it helped.
+
+Or bounce and read the numbers:
+
+1. `togeda bounce <p>` (or a section: `--from 9 --to 17`). It prints `lufs`
+   (integrated loudness), `truePeak` (dBTP) and `samplePeak`.
+2. A mix for streaming sits around -14 LUFS, a loud master -9 to -7; a true
+   peak above -1 dBTP may clip on encoding. Togeda puts no limiter on Main.
+3. Compare before and after: a change you meant to be heard should move the
+   numbers (a muted track, a fader, a plug-in). Same numbers: check
+   automation, which wins over the fader while it has points.
+4. Per track: `--track <name>` or `--stems` (For Mixing; `--heard` for As
+   Heard) and read each one's loudness.
+5. `missing` in the result lists files the project uses that aren't in its
+   Audio Files.
+
+With plug-ins on, `bounce` prints them through Togeda's plug-in host (your
+AU, VST3 and CLAP), exactly as the app's Export, Tail Until Silent included:
+well under a second for a few chains. `--dry` leaves them out; `--app` has
+the Togeda app print them instead (slower).
+
+## Making something like a reference
+
+1. `togeda music ref.wav` and `togeda compare <p> ref.wav` to read it; `togeda brief <p> "…"` the plan.
+2. `togeda music ref.wav --build <p>`: a starting skeleton. Chords and sections are
+   reliable; the drum groove, bass and top line are rough guesses: edit them.
+3. `togeda sounds … --import <p>` for loops and one-shots that fit (tempo, key).
+4. Edit, `level`, bounce, `compare --before` / `compare <p> ref.wav`, repeat.
+
+## Many commands, fast
+
+- `togeda batch <p> -` reads lines of commands and saves once: use it for any
+  run of more than a few edits.
+- `togeda serve` keeps projects open; send each command as a JSON array:
+  `curl -s 127.0.0.1:47870 -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
+  (about 2 ms an edit).
+
+## Be careful
+
+- Every write saves at once (the file before your run goes to
+  `Backups/Agents/`). Read `info` before deleting.
+- A protected track refuses edits ("nothing changed"): don't work around it.
+- Don't edit a project someone shared online without asking: its window asks
+  the person before taking edits it can't send as theirs.
