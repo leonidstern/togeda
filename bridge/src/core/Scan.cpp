@@ -31,6 +31,7 @@ using json = nlohmann::json;
 namespace {
 constexpr int kHelpers = 4;      // more chokes copy protection (iLok/PACE) and Waves shells
 constexpr size_t kBatch = 16;    // files per helper
+constexpr int kScanIoFailed = 75;  // the helper couldn't write its answers (EX_TEMPFAIL): not the plug-in's fault
 // Per file; DAW_BRIDGE_SCAN_TIMEOUT_MS shortens it for tests.
 int timeoutMs() {
     const char* v = std::getenv("DAW_BRIDGE_SCAN_TIMEOUT_MS");
@@ -254,7 +255,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
                 }
                 done += got;
                 if (done < batch.size()) {
-                    if (rc == -1) {  // the helper didn't start: try again next time
+                    if (rc == -1 || rc == kScanIoFailed) {  // the helper didn't start, or couldn't write its answers: not the plug-in's fault, try again next time
                         save();
                         return;
                     }
@@ -313,8 +314,9 @@ bool runScanHelper(int argc, const char* const* argv, int& rc) {
         if (entry.is_object()) line["entry"] = entry;
         out << line.dump() << '\n';
         out.flush();  // the bridge reads it as it comes: progress, and what's done if a later file crashes
+        if (!out) break;
     }
-    rc = out ? 0 : 1;
+    rc = out ? 0 : kScanIoFailed;  // its own code: the bridge keeps the whole records and retries the rest
     // Leave without unloading: some plug-ins crash in their own exit code,
     // which would read as a crash during the scan.
     std::_Exit(rc);
