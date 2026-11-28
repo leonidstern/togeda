@@ -38,14 +38,14 @@ the **Togeda** app, on Mac and Windows.
 - **Score to picture.** A video on a picture track, timecode, cut marks,
   Spot and frame nudges. The video file stays on each person's computer.
 - **Any file in, the right file out.** Audio files, `.dawproject` and
-  `.aaf` in and out, stems and mixes as WAV (24-bit, 16-bit dithered or
-  32-bit float, 48 or 44.1 kHz) and M4A, with plug-ins printed.
+  `.aaf` in; `.aaf`, stems and mixes out, as WAV (24-bit, 16-bit dithered
+  or 32-bit float, 48 or 44.1 kHz) and M4A, with plug-ins printed.
 - **Made for the Mac.** Togeda's menus in the menu bar, each plug-in in its
   own process, and a native Playback Engine (Core Audio).
 - **Jam with the Session app.** A room in the Session app on iPhone or iPad
   records into a Togeda project, one clip per player.
 
-Not yet: recording (built, hidden for now), MIDI tracks and instruments.
+Not yet: instruments. MIDI tracks and the piano roll play a test tone for now.
 
 ## For developers
 
