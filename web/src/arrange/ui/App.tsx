@@ -10,7 +10,7 @@ import { cx, popPanel, useTypingFocus } from "../../ui/kit";
 import { Bottom } from "./Bottom";
 import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
 import { ContextMenu } from "./ContextMenu";
-import { AppContext, useApp, type Ctx } from "./ctx";
+import { AppContext, useApp, type Ctx, type ToastAction } from "./ctx";
 import { ExportDialog } from "./ExportDialog";
 import { ImportReportSheet } from "./ImportReport";
 import { SaveAsProjectSheet, TrackPickSheet } from "./TrackCopy";
@@ -151,12 +151,12 @@ const toastCls = cx("px-3.5 py-[9px] text-sm", popPanel);
 /** Shows the last message for 6 s; errors stay, newest last, until closed. */
 function Toast() {
   const { toasts } = useApp();
-  const [msg, setMsg] = useState<{ text: string; n: number } | null>(null);
+  const [msg, setMsg] = useState<{ text: string; n: number; actions?: ToastAction[] } | null>(null);
   const [errors, setErrors] = useState<{ text: string; n: number }[]>([]);
   const [show, setShow] = useState(false);
-  useEffect(() => toasts.listen((text) => {
+  useEffect(() => toasts.listen((text, actions) => {
     if (isError(text)) setErrors((e) => [...e.filter((x) => x.text !== text), { text, n: Date.now() + Math.random() }].slice(-3));
-    else setMsg((m) => ({ text, n: (m?.n ?? 0) + 1 }));
+    else setMsg((m) => ({ text, n: (m?.n ?? 0) + 1, actions }));
   }), [toasts]);
   useEffect(() => {
     if (!msg) return;
@@ -174,8 +174,16 @@ function Toast() {
             onClick={() => setErrors((all) => all.filter((x) => x !== e))}>OK</button>
         </div>
       ))}
-      <div id="toast" role="status" className={cx("transition-all duration-200", toastCls,
-        show ? "show opacity-100 translate-y-0" : "opacity-0 translate-y-5")}>{msg?.text}</div>
+      <div id="toast" role="status" className={cx("transition-all duration-200", toastCls, !!msg?.actions?.length && "flex items-center gap-3 max-w-[640px]",
+        show ? "show opacity-100 translate-y-0" : "opacity-0 translate-y-5", show && !!msg?.actions?.length && "pointer-events-auto")}>
+        {msg?.actions?.length ? <>
+          <span className="leading-[1.35]">{msg.text}</span>
+          {msg.actions.map((a) => (
+            <button key={a.label} type="button" data-toast-act={a.label} className="flex-none h-6 px-2.5 border-0 rounded-2 bg-ctl text-text text-sm hover:bg-sel"
+              onClick={() => { setShow(false); a.run(); }}>{a.label}</button>
+          ))}
+        </> : msg?.text}
+      </div>
     </div>
   );
 }

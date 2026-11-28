@@ -11,9 +11,12 @@ const v = (name: string, fallback: string) => {
 /** Presence colours by the relay's colour index (CD-48). */
 export const PEOPLE = ["#0a84ff", "#ff375f", "#30d158", "#ffd60a", "#bf5af2", "#ff9f0a", "#64d2ff", "#5e5ce6", "#ff453a", "#ac8e68", "#66d4cf", "#ff6482"]
   .map((c, i) => v(`person-${i}`, c));
-/** Track colours by the model's colour index (CD-10); arrange/main.tsx COLOR_NAMES names them in this order. */
+/** Track colours by the model's colour index (CD-10); COLOR_NAMES names them in this order. */
 export const TRACK = ["#f18701", "#7678ed", "#f7b801", "#3d348b", "#f35b04", "#2ec4b6", "#e05780", "#4ea8de", "#e9c46a", "#9d4edd", "#b8b8ff", "#8d99ae"]
   .map((c, i) => v(`track-${i}`, c));
+
+/** The track colors' names, by index (Track Color menus, Project Conventions). */
+export const COLOR_NAMES = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 
 /** Colours the canvas draws with: the same nine greys as the panels (theme.css), by what they paint here. */
 export const C = {

@@ -45,6 +45,13 @@ the project has a picture.
 - **AAF**: one `.aaf` file for Pro Tools, Media Composer, Premiere Pro and
   DaVinci Resolve, with the audio inside it ([AAF](#aaf)).
 
+**Deliver to the spec.** When the project has [Project
+Conventions](02-working-together.md#project-conventions), a line above the
+buttons says what they ask: stems named like `EP104_<stem>_v3.wav` (the list
+on the right shows the names), the loudness target, and a version saved
+first. After the export, the loudness box turns amber when the mix misses the
+target, with how far. Nothing is changed in the audio, and nothing waits on it.
+
 **Range** (stems and mix): **Whole Project** from bar 1 to the end of the last
 clip, the **Loop**, the **Selection** (a range, or from the first selected
 clip to the end of the last), or **Bars** you type in. The line under it says

@@ -502,6 +502,61 @@ project from the selected tracks, with the returns they send to.
 
 ![New Project from 2 Tracks](images/save-as-project.png)
 
+## Project Conventions
+
+**Your house rules, kept by the project.** Dialog is Sky and goes to the DX
+Stem. Music goes to the MX Stem. Stems are named the way the network's spec
+says. Write it down once in the project, and every track you add follows it,
+for everyone working on it. Togeda never watches what you do or guesses: a
+convention is a rule someone on the project wrote.
+
+![Project Settings › Conventions](images/project-conventions.png)
+
+To write a convention:
+
+1. Right-click the project in **Projects** and choose **Project
+   Settings…**, then click **Conventions**.
+2. Click **+ Add Convention** and type the words track names start with,
+   such as `DX, Dialog`. Any case counts; `DX` matches DX 1, dx_boom and DX2,
+   but not DXtra.
+3. Choose the **Color**, the **Output** (a track or return, by its name) and
+   the **Timebase** (Bars or Time). **Keep** leaves that one alone.
+4. Click **Save**. Everyone in the project gets it, with your name beside it.
+
+**Make from Selected Track** writes one from a track you've already set up:
+its first word, color, Output and timebase. **+ For New Tracks** is a rule
+for every new track, whatever its name. When two rules match, the higher one
+wins.
+
+**It fills in, it never overrides.** When you add a track, or rename one,
+the first matching rule fills its color, Output and timebase, but only what
+is still at the default. A color or Output you set by hand stays yours, and a
+track a convention has filled isn't filled again by a later rename. A message
+says what it did, with **Undo** (the track stays) and **Show Conventions**.
+Forty files dropped at once give one message and one **Cmd+Z**. Tracks a
+collaborator or an agent adds are filled on their side, once, never again
+on yours. A protected track gets only its color.
+
+![A new DX track, filled by the DX convention](images/convention-toast.png)
+
+Changing or removing a rule changes no track. To bring tracks you already
+have in line:
+
+1. Open **Project Settings › Conventions**.
+2. Click **Apply to Existing Tracks**. Tracks whose names match get the
+   rule's values, except what was set by hand, as one **Cmd+Z**.
+
+**Delivery** says how the project leaves Togeda:
+
+- **Stem Names**, such as `EP104_<stem>_v<version>.wav`: `<stem>` is the
+  track's name, then `<project>`, `<version>` (the **Version** number) and
+  `<n>` (01, 02…). Empty, stems are named as always (`01 Kick.wav`).
+- **Loudness**: the mix's integrated LUFS and highest true peak. Export says
+  when the mix misses it by more than 1 LU or peaks over it. It never stops
+  the export and never touches the audio: no limiter, no normalizing.
+- **Save Version before export**: each export saves a version named after
+  its file first, so you can always go back to what you delivered.
+
 ## Project Audio and folders
 
 **Every file, in one list.** The **Project Audio** section of the browser

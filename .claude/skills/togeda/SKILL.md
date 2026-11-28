@@ -1,6 +1,6 @@
 ---
 name: togeda
-description: Make or change music in a Togeda project with no screen, through the `togeda` command line (headless). Use when asked to make, arrange, mix, edit, bounce or check a Togeda project or a .togeda file as an agent: import audio, tracks, clips, plug-ins, automation, warp, tempo, sections, stems, loudness.
+description: Make or change music in a Togeda project with no screen, through the `togeda` command line (headless). Use when asked to make, arrange, mix, edit, bounce or check a Togeda project or a .togeda file as an agent: import audio, tracks, clips, plug-ins, automation, warp, tempo, sections, stems, loudness, a delivery spec as project conventions.
 ---
 
 # Togeda for agents
@@ -29,6 +29,10 @@ command; `pnpm togeda guide` prints this page.
   (`--sections` for its sections too).
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
   their `#id`, sections. `togeda json <project>` gives the same as JSON.
+- **Read the project's conventions:** `togeda conventions <project> --json`
+  (track colors, Outputs and timebase by name; stem names; loudness target).
+  Follow them, and check your work against them when you're done
+  (`--check`, below). See [Project Conventions](#project-conventions).
 
 ## How things are written
 
@@ -53,6 +57,7 @@ command; `pnpm togeda guide` prints this page.
 | Song | `tempo <p> 96` · `section <p> 9 Chorus` · `section <p> list` · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `history <p>` |
 | Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) · `export <p> --m4a` (AAC 256 kbps, Mac) · `export <p> --dawproject` (for other DAWs) |
+| Conventions | `conventions <p>` (the project's rules, `--json`) · `--check` (what doesn't follow them) · `add`, `new-tracks`, `remove`, `stems`, `loudness`, `save-version`, `apply` ([Project Conventions](#project-conventions)) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
 | A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A, each section's drum groove on a 16th grid with accents 1-9, drum fills, snare rolls and breaks by bar, swing, the energy map: loudness, brightness, width and low end per section with its builds and drops, bass and top line as notes, the top line's motifs and where they come back) · `--sections-to <p>` (its tempo and sections into the project) · `--build <p>` (a skeleton: tempo, sections, MIDI tracks Chords, Bass, Drums, Melody, to edit from) |
 | The plan | `brief <p> "Like ref.wav: 124 BPM, Am F C G, 3 min"` · `brief <p> --add "Mood: dark"` · `brief <p>` (read it): the project's Notes, shared with the person |
@@ -121,6 +126,44 @@ the Togeda app print them instead (slower).
    filter or the volume), drops and pumps (`--shape duck`).
 3. `togeda sounds … --import <p>` for loops and one-shots that fit (tempo, key).
 4. Edit, `level`, bounce, `compare --before` / `compare <p> ref.wav`, repeat.
+
+## Project Conventions
+
+A project's own rules, written by the people on it (Project Settings ›
+Conventions in the window): tracks named `DX…` get a color, an Output and a
+timebase; stems are named by a pattern; the mix has a loudness target.
+`togeda track`, `import` and `rename` fill new and renamed tracks by them, as
+the window does (only values not set by hand; a filled track isn't filled
+again), and say so. `togeda bounce --stems` names stems by them, and
+`bounce` notes when the mix misses the target. Nothing changes the audio.
+
+- **Before:** `togeda conventions <p> --json`.
+- **After:** `togeda conventions <p> --check` lists what doesn't follow them:
+  tracks with another color, Output or timebase than their rule; stems in the
+  newest `Bounced Files/… stems` folder not named by the pattern
+  (`--stems <dir>`); the newest mix's loudness (`--mix <wav>`). `ok: true`
+  when all follow. Fix what it lists, or tell the person why not.
+- **Write them** only when the person asks: `conventions <p> add "DX, Dialog"
+  --color Sky --output "DX Stem" --timebase time`, `new-tracks --color Gray`,
+  `remove <n|prefix>`, `stems "EP104_<stem>_v<version>.wav" --version 3`,
+  `loudness -24 --true-peak -2` (or `off`), `save-version on`, and `apply`
+  (fills existing tracks, the window's Apply to Existing Tracks).
+
+**From a delivery spec (a PDF or an email):** read it for the names of the
+stems and their routing (DX, MX, FX, BG…), the file naming, the loudness
+(integrated LUFS and true peak, such as −24 LKFS / −2 dBTP for ATSC A/85 or
+−23 LUFS / −1 dBTP for EBU R128), and what to deliver. Then:
+
+1. Make the stem tracks the spec names if they're missing (`togeda track <p>
+   "DX Stem"`, a group or a return).
+2. One `conventions add` per stem: the prefixes its tracks use, its Output
+   and, for picture work, `--timebase time`. Colors as the person likes, or
+   leave them out.
+3. `conventions stems` with the spec's file naming (`<stem>` is the track's
+   name, `<project>`, `<version>`, `<n>`), `conventions loudness`, and
+   `save-version on` when the spec wants versions kept.
+4. `conventions apply`, then `--check`, and tell the person what you set and
+   what the spec asks that Togeda can't (a limiter, a specific dither).
 
 ## Many commands, fast
 

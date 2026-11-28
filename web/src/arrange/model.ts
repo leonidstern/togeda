@@ -1587,6 +1587,7 @@ export class Model {
     const node = this.trackNode(id);
     if (!node || node.data.get("kind") !== "audio" || to === id) return;
     node.data.set("out", to);
+    this.markOwn(id, "out");
     this.doc.commit();
   }
   /** Audio From: the track a take on `id` records from; null for the microphone. */
@@ -1595,6 +1596,32 @@ export class Model {
     const node = this.trackNode(id);
     if (!node || node.data.get("kind") !== "audio" || from === id) return;
     node.data.set("in", from);
+    this.doc.commit();
+  }
+  // ---------- Project Conventions (./conventions.ts) ----------
+  /** Fields of a track the person set by hand ("color", "out", "tb"): a convention never fills them. */
+  ownFields(id: string): Set<string> {
+    const v = this.trackNode(id)?.data.get("own");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  }
+  /** The convention that filled this track (its rule id), or null. */
+  conventionOf(id: string): string | null { return peer.or(peer.str, this.trackNode(id)?.data.get("conv"), null); }
+  /** True when the track's timebase was chosen (a `tb` key), not the project's default. */
+  timebaseChosen(id: string): boolean { const tb = this.trackNode(id)?.data.get("tb"); return tb === "bars" || tb === "time"; }
+  private markOwn(id: string, field: string) {
+    const d = this.trackNode(id)?.data;
+    if (!d) return;
+    const own = this.ownFields(id);
+    if (!own.has(field)) d.set("own", [...own, field].sort());
+  }
+  /** A convention's values on a track (not marked as the person's own), with the rule that set them. One commit. */
+  applyConvention(id: string, rule: string, set: { color?: number; out?: string | null; tb?: Timebase }) {
+    const d = this.trackNode(id)?.data;
+    if (!d || d.get("kind") !== "audio") return;
+    if (set.color !== undefined) d.set("color", set.color);
+    if (set.out !== undefined && !this.protectedBy(id) && set.out !== id) d.set("out", set.out);
+    if (set.tb && !this.protectedBy(id)) d.set("tb", set.tb);
+    d.set("conv", rule);
     this.doc.commit();
   }
   setTrack(id: string, fields: Partial<Pick<Track, "name" | "volumeDb" | "pan" | "mute" | "color">>) {
@@ -1607,6 +1634,7 @@ export class Model {
     const node = this.trackNode(id);
     if (!node) return;
     for (const [k, v] of Object.entries(fields)) node.data.set(k, v as never);
+    if (fields.color !== undefined) this.markOwn(id, "color");
     this.doc.commit();
   }
   /** Solo Safe on or off for several tracks, one undo step. */
@@ -3831,7 +3859,7 @@ export class Model {
   /** Sets tracks to Bars or Time (Track.timebase). */
   setTimebase(ids: string[], tb: Timebase) {
     ids = this.open(ids);
-    for (const id of ids) { const n = this.trackNode(id); if (n && n.data.get("kind") === "audio") n.data.set("tb", tb); }
+    for (const id of ids) { const n = this.trackNode(id); if (n && n.data.get("kind") === "audio") { n.data.set("tb", tb); this.markOwn(id, "tb"); } }
     this.doc.commit();
   }
   /**

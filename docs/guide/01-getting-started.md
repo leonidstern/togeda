@@ -105,8 +105,10 @@ shared with you show once you sign in.
   After 30 days in Trash, a project is deleted with its history and
   versions. Audio it shares with your other projects stays in those.
 - **Project Settings…**, in the open project's right-click menu, sets the
-  project's Start Timecode. See [Start timecode and time
-  stamps](04-picture.md#start-timecode-and-time-stamps).
+  project's Start Timecode (see [Start timecode and time
+  stamps](04-picture.md#start-timecode-and-time-stamps)) and, in its
+  **Conventions** tab, the project's track and delivery rules (see [Project
+  Conventions](02-working-together.md#project-conventions)).
 - **Sign Out** is in the same menu.
 
 ## The project window

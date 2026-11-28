@@ -33,6 +33,11 @@ import type { TempoEdit } from "../tempoEdit";
 import type { MidiControl } from "../midi/control";
 import type { CopyOnline, ReviewSender, StopSharer } from "../../ShareDialog";
 
+/** A button on a toast ("Undo", "Show Conventions"). */
+export type ToastAction = { label: string; run: () => void };
+/** Project Settings' tabs. */
+export type SettingsTab = "general" | "conventions";
+
 export type Calibration =
   | { state: "idle" | "running" | "no-signal" | "unreliable" }
   | { state: "done"; ms: number }
@@ -120,8 +125,9 @@ export type LocalState = {
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
   /** Pro Tools' Automation Follows Edit, mine only (main.tsx placeFollowing). */
   autoFollows: boolean;
-  /** Project Settings is open (ui/ProjectSettings.tsx). */
+  /** Project Settings is open (ui/ProjectSettings.tsx), on this tab. */
   settings: boolean;
+  settingsTab: SettingsTab;
   /** Find Track is open (Pro Tools' Scroll to Track, Cmd+Option+F). */
   findTrack: boolean;
   /** Tracks I've hidden (Pro Tools' Tracks list): this browser's, per project; others still see them. */
@@ -206,9 +212,11 @@ export type Ctx = {
   onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
+  /** This person's display name (who wrote a convention). */
+  myName: () => string;
   projectId: () => string;
-  toast: (text: string) => void;
-  toasts: { listen(f: (text: string) => void): () => void };
+  toast: (text: string, actions?: ToastAction[]) => void;
+  toasts: { listen(f: (text: string, actions?: ToastAction[]) => void): () => void };
   exporting: () => ExportContext | null;
   audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
   /** In a browser: the Mac menu bar's menus, for the toolbar's More menu (main.tsx browserMenus). */
@@ -329,8 +337,8 @@ export type Ctx = {
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
-    /** Project Settings: the song's start timecode (time stamps). */
-    projectSettings(open: boolean): void;
+    /** Project Settings: the song's start timecode (time stamps), and Conventions (`tab`). */
+    projectSettings(open: boolean, tab?: SettingsTab): void;
     /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
     sendReview: ReviewSender["send"];
     /** A sent review's cover picture, for the Review tab. */

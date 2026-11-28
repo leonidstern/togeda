@@ -707,6 +707,18 @@ follow, add one line here in the same PR.
   run it brings in (Leo "backups with agent edits too, versioning, smart
   undo"); Revert of an agent's run is built in the MIDI thread on those names.
   docs/dev/agents.md.
+- Project Conventions (Leo 2026-11-28, option 23 of the routines page): rules
+  someone on the project writes, never watching or guessing (meta
+  `conventions`, Project Settings › Conventions tab, `src/arrange/conventions.ts`):
+  track rules by name prefix (whole words, first wins, "new tracks") set
+  color, Output (by name) and timebase; delivery sets stem names
+  (`<stem>`, `<project>`, `<version>`, `<n>`), a loudness target Export only
+  warns about (no limiter) and Save Version before export. Filled when this
+  person adds or renames a track (imports from peers and agents never), only
+  values not set by hand (track `own`), once per track (`conv`), one Undo
+  step and one toast per batch with Undo and Show Conventions; editing a rule
+  changes no track (Apply to Existing Tracks does). Agents: `togeda
+  conventions` (`--check`), and the skill says read first, check after.
 - togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by

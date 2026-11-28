@@ -88,6 +88,18 @@ cut's bar; `--attach` sets the project's picture (meta `video`, its cut
 marks; the window shows Link Video… to play it); `--markers` adds a section
 per shot. VP9 doesn't decode on a Mac: it says so.
 
+**Project Conventions** (Leo 2026-11-28, option 23 of the routines page):
+`togeda conventions <p>` lists the project's rules (meta `conventions`, the
+window's Project Settings › Conventions) and adds or removes them; `--check`
+lists tracks, stems and the mix that don't follow them. `track`, `import`
+and `rename` fill new or renamed tracks with the same function the window
+uses (`src/arrange/conventions.ts`, called from `scripts/headless/conventions.ts`),
+in the agent's own commit, so the window brings them in as an import: no
+second fill, no toast. `bounce --stems` names stems by the pattern and
+`bounce` notes a missed loudness target. The skill tells agents to read them
+first, check after, and how to turn a delivery spec into conventions. Test:
+`web/scripts/conventions-e2e.mjs` (local-tests).
+
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
 bands, dynamics, tempo (`findBeats`) and key (a chroma against the
 Krumhansl-Kessler profiles) come from `togeda-render`'s `toneAndTime`;

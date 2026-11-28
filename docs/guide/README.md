@@ -68,6 +68,10 @@ A whole project, one mix, an album, or just the drums.
   of only the tracks you pick. Send the drummer just the drums. No audio is
   uploaded twice. [Tracks from another
   project](02-working-together.md#tracks-from-another-project)
+- **Keep the house rules.** Project Conventions color and route new tracks
+  by their names (DX to the DX Stem) and name stems to the delivery spec,
+  for everyone in the project. [Project
+  Conventions](02-working-together.md#project-conventions)
 - **Share the sound itself.** **Commit Track** prints plug-ins into audio
   for people who don't own them. **Export** writes stems, a mix, a
   DAWproject or an AAF for any other DAW.

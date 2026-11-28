@@ -19,7 +19,8 @@ import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, kno
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
-import { C, PEOPLE, TRACK } from "../palette";
+import { applyFills, fillsForNew, fillsText, readConventions, stepName } from "./conventions";
+import { C, COLOR_NAMES, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
@@ -69,7 +70,7 @@ import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
 import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
-import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
+import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi, SettingsTab, ToastAction } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
@@ -183,6 +184,7 @@ let cmdRun: { w: number } | null = null;
 /** Where the next command run comes from: the key handler and act.command say; menus and buttons are the rest. */
 let cmdFrom: "key" | "menu" | "panel" = "menu";
 let undo = newUndo();
+let unwatchConventions = watchConventions();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
@@ -294,6 +296,7 @@ const freshState = (): LocalState => ({
   shortcuts: false,
   renaming: null,
   settings: false,
+  settingsTab: "general" as SettingsTab,
   findTrack: false,
   hidden: new Set<string>(),
   inlineEdit: null,
@@ -473,7 +476,7 @@ const here = signal();
 const selTime = signal();
 const layout = signal();
 let hereKey = "";
-const toastListeners = new Set<(text: string) => void>();
+const toastListeners = new Set<(text: string, actions?: ToastAction[]) => void>();
 
 const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
 const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
@@ -894,7 +897,7 @@ const ctx: Ctx = {
   selectedTracks: () => selectedTracks(),
   inClosedGroup: (t) => inClosedGroup(t) || isHidden(t),
   parsePos: (text) => parsePos(text),
-  canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
+  canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast, myName: () => myName || sync.user,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
@@ -1008,7 +1011,7 @@ const ctx: Ctx = {
     selectRange(r) { st.range = r && r.e > r.s ? r : null; if (st.range) { st.selection = rangeClips(st.range).map((c) => c.id); st.fxSel = []; } sync.setPresence({ sel: st.selection }); invalidate(); },
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
-    projectSettings(open) { st.settings = open; ui.bump(); },
+    projectSettings(open, tab) { st.settings = open; if (tab) st.settingsTab = tab; else if (!open) st.settingsTab = "general"; ui.bump(); },
     sendReview: (o) => sendReview(o),
     reviewCover: (id) => reviewCover(id),
     shareCard: () => void sendCard(),
@@ -2380,7 +2383,7 @@ function applyLoop() {
 // ---------- Scratch recording (MVP: one mono take over playback, PUX takes) ----------
 
 let recorder: ScratchRecorder | null = null;
-function toast(text: string) { trace.event("toast", { text }); toastListeners.forEach((f) => f(text)); }
+function toast(text: string, actions?: ToastAction[]) { trace.event("toast", { text }); toastListeners.forEach((f) => f(text, actions)); }
 catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole, except long files, which stream from disk (./streamer.ts).
@@ -4094,8 +4097,6 @@ function waveZoomBy(f: number) {
 let lastSnap = "16";
 const SNAPS = ["bar", "2", "4", "8", "16", "32"]; // wide to narrow
 const SNAPS_T = ["2t", "4t", "8t", "16t", "32t"];
-// Names for palette.ts TRACK, in its order (keep the two together).
-const COLOR_NAMES = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
@@ -5150,6 +5151,57 @@ function loopSelection() {
   applyLoop();
   ui.bump();
 }
+/**
+ * Project Conventions (./conventions.ts): a track this person adds or
+ * renames gets the first matching rule's values where they are still the
+ * default. Collaborators' and agents' edits come in as imports and are left
+ * alone (whoever adds a track applies it, once); Undo and Redo aren't edits.
+ * Tracks added close together (40 files dropped, an import) are one Undo
+ * step and one toast. A rename is one write when the name field commits, so
+ * typing never applies a rule per letter.
+ */
+function watchConventions(): () => void {
+  const d = doc;
+  let names = new Map(model.tracks().map((t) => [t.id, t.name]));
+  const pending = new Map<string, boolean>();
+  let timer = 0, first = 0;
+  const warned = new Set<string>(); // an Output that isn't there is said once per rule
+  const run = () => {
+    timer = 0; first = 0;
+    const ids = [...pending].map(([id, added]) => ({ id, added }));
+    pending.clear();
+    if (d !== doc || !canEdit()) return;
+    const fills = fillsForNew(model, readConventions(model), ids).filter((f) => Object.keys(f.set).length || !warned.has(`${f.rule.id}|${f.missingOut}`));
+    if (!fills.length) return;
+    for (const f of fills) if (f.missingOut) warned.add(`${f.rule.id}|${f.missingOut}`);
+    const name = stepName(fills);
+    const wrote = fills.some((f) => Object.keys(f.set).length);
+    if (wrote) undo.step(name, () => applyFills(model, fills));
+    invalidate();
+    toast(fillsText(model, fills), [
+      ...(wrote ? [{ label: "Undo", run: () => { if (undo.steps().undo.at(-1)?.name === name) undoRedo("Undo"); } }] : []),
+      { label: "Show Conventions", run: () => ctx.act.projectSettings(true, "conventions") },
+    ]);
+  };
+  return d.subscribe((b) => {
+    if (!b.events.some((e) => e.path[0] === "structure")) return;
+    const now = new Map(model.tracks().map((t) => [t.id, t.name]));
+    const mine = b.by === "local" && b.origin !== "undo" && b.origin !== "redo" && !switching && model.meta.get("conventions") !== undefined;
+    if (mine) for (const [id, n] of now) {
+      const was = names.get(id);
+      if (was === undefined) pending.set(id, true);
+      else if (was !== n && !pending.has(id)) pending.set(id, false);
+    }
+    names = now;
+    if (!pending.size) return;
+    // A batch: 400 ms after the last new track, at most 3 s after the first.
+    const t = performance.now();
+    first ||= t;
+    clearTimeout(timer);
+    timer = window.setTimeout(run, t - first > 3000 ? 0 : 400);
+  });
+}
+
 function newTrack() {
   if (!canEdit()) return;
   // Under the selected track (the last of several), as in Pro Tools; at the end with none.
@@ -7192,6 +7244,7 @@ function exportDialog() {
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
     addToProject: canEdit() ? (file) => importOnly([file]) : undefined,
+    saveVersion: canEdit() && collab ? (name) => collab!.saveNamedVersion(name, true) : undefined,
     picture: exportPicture(),
     // Open comments go into Session info.txt.
     comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
@@ -8420,6 +8473,8 @@ async function switchProject(id: string, push = true) {
     ({ doc, me } = sync);
     model = new Model(doc, sync.user);
     undo = newUndo();
+    unwatchConventions();
+    unwatchConventions = watchConventions();
     sessionData = new Session(model, sync.user);
     launcher = new Launcher();
     pipe = newPipe();

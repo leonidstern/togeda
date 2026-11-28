@@ -7,6 +7,8 @@
 // this file names, packs and downloads the files; ./ui/ExportDialog.tsx runs the dialog.
 // "Video" is the picture with the mix, for the editor (./movwrite.ts).
 
+import { safeName } from "./safeName";
+import { readConventions, stemNamesFor, type Conventions } from "./conventions";
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { returnLetter, type Model, type Track } from "./model";
@@ -78,6 +80,8 @@ export type ExportContext = {
   selection?: [number, number] | null;
   /** The selected track and the selected clips' tracks, for "Selected Tracks". */
   selectedTracks?: string[];
+  /** Saves a named version (Project Conventions' Save Version before export); missing for viewers and copies. */
+  saveVersion?: (name: string) => Promise<void>;
   /** Adds a rendered mix to Project Audio for everyone; missing for viewers. */
   addToProject?: (file: File) => Promise<void>;
   /** The picture, when the project has one: for Export Video. */
@@ -257,14 +261,11 @@ export function stemSkip(model: Model, t: Track, mode: StemMode): string | null 
 
 // ---------- Names (review items 11 and 12) ----------
 
-export function safeName(s: string, fallback = "Track"): string {
-  const out = s.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "_").replace(/\s+/g, " ").trim()
-    .replace(/[. ]+$/, "").slice(0, 60).trim();
-  return out || fallback;
-}
+export { safeName };
 
-/** "NN Track Name.wav" for every track in session order; duplicates get " 2", " 3". */
-export function stemNames(tracks: Track[]): Map<string, string> {
+/** "NN Track Name.wav" for every track in session order, or the project's stem name convention; duplicates get " 2", " 3". */
+export function stemNames(tracks: Track[], conv?: Pick<Conventions, "stemNames" | "version"> | null, project = ""): Map<string, string> {
+  if (conv?.stemNames) return stemNamesFor(tracks, conv, project);
   const width = Math.max(2, String(tracks.length).length);
   const seen = new Map<string, number>();
   const out = new Map<string, string>();
@@ -391,7 +392,7 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   const printed = new Set<number>(feed ? feed.indices() : []);
 
   const tracks = ctx.model.allTracks();
-  const names = stemNames(tracks);
+  const names = stemNames(tracks, readConventions(ctx.model), ctx.project);
   const master = dbToGain(ctx.model.master().volumeDb);
   const passes: { key: string; name: string; track: number; channels: number; measure: boolean }[] = [
     { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, opts), track: -1, channels: 2, measure: true },
@@ -490,7 +491,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   frames: number, missing: Missing[], tail = 0, rate: number = RATE): string {
   const { model } = ctx;
   const tracks = model.allTracks();
-  const names = stemNames(tracks);
+  const names = stemNames(tracks, readConventions(ctx.model), ctx.project);
   const byKey = new Map(files.map((f) => [f.key, f]));
   const map = model.tempoMap(), tickTime = (t: number) => map.frameAt(t) / model.rate();
   const [num, den] = model.sig();

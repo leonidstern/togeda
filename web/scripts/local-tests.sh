@@ -348,6 +348,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e offline-history-e2e
   run_e2e song-merge-e2e
   run_e2e offline-project-e2e
+  run_e2e conventions-e2e  # Project Conventions: the 12 annoyance scenarios, the tab, the toast, togeda conventions
   run_e2e share-copy-e2e
   run_e2e browser-e2e
   # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed

@@ -6,6 +6,7 @@
 // in it (../movwrite.ts); To Share, a smaller .mp4 made here (../mp4share.ts);
 // both checked against a loudness target.
 
+import { loudnessMiss, readConventions } from "../conventions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push, segItem, segOn, Sheet } from "../../ui/kit";
@@ -80,7 +81,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setOriginals(media.originalsHeld());
   }), [media, model]);
   const [tracks] = useState(() => model.allTracks());
-  const [names] = useState(() => stemNames(tracks));
+  const [conv] = useState(() => readConventions(model));
+  const [names] = useState(() => stemNames(tracks, conv, ctx.project));
   const [{ channels, songFrames }] = useState(() => {
     // A Commit Track holds the export snapshot: estimate from the model until it's done.
     const eng = exportJob() ? null : ctx.engine.prepareExport(model, media);
@@ -271,7 +273,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     saved.current = { name: mixName, mix };
     setAdded("no");
     if (addMix && mix) void addToProject(mixName, mix);
-    setDetail(<div className={ok}>
+    // The project's loudness target (Project Conventions): a line when the mix misses it, never a block, nothing done to the audio.
+    const missed = loudnessMiss(conv, l);
+    setDetail(<div className={missed ? warn : ok}>
       <b>Saved {out.name}</b>
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
         <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
@@ -279,7 +283,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
         <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
       </div>
-      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
+      {missed && <p data-convention-loudness className="m-0 mt-1.5 text-sm">{missed} Turn the mix down or up and export again (Project Conventions).</p>}
+      {o.kind === "mix" && !missed && conv.truePeak === null && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
     </div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l, tail: r.tail, rate: r.rate,
@@ -368,6 +373,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const miss = missingAudio(model, media);
     setMissing(miss);
     setOpts(shownOpts);
+    // Save Version before export (Project Conventions): the project as it was exported, in History.
+    if (conv.saveVersion && ctx.saveVersion) await ctx.saveVersion(`Export ${outName(ctx, o).replace(/\.[^.]+$/, "")}`).catch(() => {});
     setStage("running");
     setDetail(null);
     setProgress(0);
@@ -586,6 +593,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;
 
+  const minus = (x: number) => String(x).replace("-", "−");
+  const convLine = [
+    conv.stemNames && stems ? `stems named ${conv.stemNames.replace(/<version>/gi, String(conv.version))}` : "",
+    conv.lufs !== null || conv.truePeak !== null ? [conv.lufs !== null ? `${minus(conv.lufs)} LUFS` : "", conv.truePeak !== null ? `true peak ${minus(conv.truePeak)} dBTP` : ""].filter(Boolean).join(", ") : "",
+    conv.saveVersion && ctx.saveVersion ? "saves a version first" : "",
+  ].filter(Boolean).join(" · ");
   return (
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
       className={cx("w-[780px] max-w-[calc(100vw-32px)] px-4 pt-3.5 pb-3.5", square)}>
@@ -609,6 +622,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           <Push small className={square} data-act="go-quick" isDisabled={cantGo} onPress={() => { setWaiting(null); void go(opts); }}>Export with Quick Copies</Push>
         </div>
       )}
+      {stage === "setup" && convLine && <p data-conventions className="m-0 mt-2 text-text2 text-xs">Project Conventions: {convLine}</p>}
       {detail}
       <div className="foot flex flex-wrap items-center justify-end gap-2 mt-3">
         {stage === "running" ? <>

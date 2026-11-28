@@ -25,6 +25,8 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
+import { applyConventions, conventionStemNames, conventionsOp } from "./conventions";
+import { loudnessMiss, readConventions } from "../../src/arrange/conventions";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, source as genSource, SOURCES, vary } from "../../generative";
 
 const RATE = 48000;
@@ -663,8 +665,9 @@ async function bounce(o: Open, b: BounceOpts) {
   const picked = b.stems ? all : b.track ? [track(o, b.track)] : [];
   const stemDir = b.out && picked.length > 1 ? resolve(b.out) : join(o.dir, "Bounced Files", `${o.name}${range} stems`);
   const safe = (n: string) => n.replace(/[\/\\:*?"<>|]/g, " ").trim() || "Track";
+  const convNames = conventionStemNames(m, all, o.name); // Project Conventions' stem names, by the track's place in the project
   const stemArgs = picked.flatMap((t) => {
-    const file = picked.length === 1 && b.out ? resolve(b.out) : join(stemDir, `${o.name} - ${safe(t.name)}.wav`);
+    const file = picked.length === 1 && b.out ? resolve(b.out) : join(stemDir, convNames?.get(t.id) ?? `${o.name} - ${safe(t.name)}.wav`);
     mkdirSync(dirname(file), { recursive: true });
     return ["--stem", `${all.indexOf(t)}=${file}`];
   });
@@ -692,7 +695,8 @@ async function bounce(o: Open, b: BounceOpts) {
     ...(i >= 0 ? { track: all[i]?.name } : {}), ...r,
     ...(missing?.length ? { missing: missing.map((h: string) => m.files().find((f) => f.hash === h)?.name ?? h) } : {}),
   }));
-  const notes = [b.dry && playingPlugins(o).length && "plug-ins left out (--dry)"].filter(Boolean);
+  const conv = !picked.length && named[0] ? loudnessMiss(readConventions(m), { lufs: named[0].lufs ?? NaN, truePeak: named[0].truePeak ?? NaN }) : null;
+  const notes = [b.dry && playingPlugins(o).length && "plug-ins left out (--dry)", conv && `Project Conventions: ${conv}`].filter(Boolean);
   const how = pr ? { plugins: "printed (plug-in host)", printed: playingPlugins(o) } : {};
   return named.length === 1 ? { ...named[0], ...how, ...(notes.length ? { notes } : {}) } : { files: named, ...how, ...(notes.length ? { notes } : {}) };
 }
@@ -1395,19 +1399,25 @@ export const OPS: Record<string, Op> = {
     help: "audio into Audio Files and onto a track (default: a new track per file, at bar 1)",
     run: (o, a) => {
       const at = a.flags.at ? tick(o, String(a.flags.at)) : 0;
-      const out = [];
+      const out = [], added: { id: string; added: boolean }[] = [];
       for (const f of a.pos) {
         const file = addAudio(o, resolve(f));
         const t = a.flags.track && a.flags.track !== "new" ? track(o, String(a.flags.track)).id : o.model.addTrack(file.name);
         const id = o.model.addClip({ track: t, tick: at, blob: file.hash, frames: file.frames, name: file.name });
+        if (!a.flags.track || a.flags.track === "new") added.push({ id: t, added: true });
         out.push(`${file.name} → ${o.model.track(t)?.name} at ${bar(o, at)}  #${id}`);
       }
-      return out.join("\n");
+      const conv = applyConventions(o.model, added); // Project Conventions, as the window fills tracks it adds
+      return [...out, ...(conv ? [conv] : [])].join("\n");
     },
   },
   track: {
     usage: "track <project> <name> [--after <track>]", write: true, help: "a new audio track",
-    run: (o, a) => { const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null); return `track ${o.model.track(id)?.name}  ${id}`; },
+    run: (o, a) => {
+      const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null);
+      const conv = applyConventions(o.model, [{ id, added: true }]);
+      return `track ${o.model.track(id)?.name}  ${id}${conv ? `\n${conv}` : ""}`;
+    },
   },
   pattern: {
     usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --style rock | --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
@@ -1608,7 +1618,10 @@ export const OPS: Record<string, Op> = {
       const [what, ...rest] = a.pos, to = rest.join(" ");
       if (a.flags.project) { o.model.meta.set("name", what); o.doc.commit(); o.name = what; return `project ${what}`; }
       if (what.startsWith("#")) { o.model.setClip(clip(o, what.slice(1)).id, { name: to }); return `clip ${to}`; }
-      o.model.setTrack(track(o, what).id, { name: to }); return `track ${to}`;
+      const id = track(o, what).id;
+      o.model.setTrack(id, { name: to });
+      const conv = applyConventions(o.model, [{ id, added: false }]);
+      return `track ${to}${conv ? `\n${conv}` : ""}`;
     },
   },
   delete: {
@@ -1906,6 +1919,7 @@ export const OPS: Record<string, Op> = {
       return show();
     },
   },
+  conventions: conventionsOp((file) => { const l = lookAtFile(file); return { lufs: l.lufs, truePeak: l.truePeak }; }),
   export: {
     usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
     help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export",
