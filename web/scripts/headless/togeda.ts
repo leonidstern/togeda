@@ -2994,7 +2994,7 @@ async function openKept(path: string): Promise<Open> {
 const lockChain = new Map<string, Promise<void>>();
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 async function takeFileLock(file: string): Promise<() => void> {
-  const lock = `${file}.lock`;
+  const lock = `${file}.run.lock`;
   const until = Date.now() + 60_000;
   for (;;) {
     try {
