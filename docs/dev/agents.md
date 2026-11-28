@@ -796,3 +796,15 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
   checkout that's gone (`TOGEDA_SHIM=1` forces it).
 - daw-bridge-headless is dead-stripped and symbol-stripped like
   togeda-render: 3.8 → 2.7 MB.
+
+**togeda tui** (Leo 2026-11-28, "build it" on the TUI mockup): `togeda tui
+<project>` (`web/scripts/headless/tui.ts`), the project in a terminal over the
+same kept projects as `serve`. Views: arrangement (tracks × bars, sections,
+the newest six agent edits' bars tinted, not edits by "you"), mix (fader,
+pan, plug-ins, LUFS and peak from `b`, which runs analyze), comments (the
+thread, an agent's progress line, its choices picked with 1-6, `c` comment,
+enter reply, `a` asks Claude Code headless as the app's Ask Agent does, `k`
+keep and `r` revert the last agent edit via `taste decide`). Edits made in
+it are named "you: …". The file is watched every 500 ms, so the window's or
+an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
+playback.

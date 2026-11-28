@@ -27,6 +27,7 @@ import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, read
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
+import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
@@ -3345,6 +3346,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   the generative side: patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
+      "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits; --dry-run says what a",
@@ -3965,6 +3967,12 @@ export async function main(argv: string[]) {
     const a = parse(argv.slice(1));
     if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json]");
     return watch(a.pos[0], { json: !!a.flags.json, once: !!a.flags.once, timeout: a.flags.timeout ? Number(a.flags.timeout) : 0 });
+  }
+  if (argv[0] === "tui") {
+    // The project in the terminal (tui.ts), over the same kept projects as serve.
+    if (!argv[1]) throw new Error("usage: togeda tui <project>");
+    serving = true;
+    return tui(argv[1], { open: (p) => openKept(p), run: (a) => run(a), comments: (o) => listComments(o as never, true) as never });
   }
   if (argv[0] === "serve") {
     const a = parse(argv.slice(1));
