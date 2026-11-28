@@ -43,5 +43,25 @@ export function traceProject(project: string) {
 }
 /** The timeline's CanvasKit, so the trace knows what it draws (the draw sense; a sampled frame every 3 s). */
 export const traceCanvasKit = (ck: unknown) => { if (typeof window !== "undefined") watchCanvasKit(ck); };
+/**
+ * Headless runs (agents: web/scripts/agent/, the Mac app's DAW_HEADLESS):
+ * the page as text for an agent that has no screen. The app sets
+ * window.__togedaHeadless before the page starts; elsewhere nothing here runs.
+ * The project page fills in `project` (arrange/main.tsx).
+ */
+export const agentHook: { project?: () => unknown } = {};
+if (typeof window !== "undefined" && (window as { __togedaHeadless?: unknown }).__togedaHeadless) {
+  (window as unknown as { togedaAgent: unknown }).togedaAgent = {
+    /** What the window shows, as the trace reads it: regions, text, controls, and what the canvases draw. */
+    screen: () => [...layoutLines(), ...drawLines()].join("\n"),
+    /** Where the person is (view, selection, playhead, counts), with names. */
+    state: () => trace.bundle({ names: true }).state,
+    /** What happened lately, as the trace's short lines. */
+    events: () => trace.bundle({ names: true }).events,
+    /** The open project as data: tracks, clips, plug-ins (null on other pages). */
+    project: () => agentHook.project?.() ?? null,
+  };
+}
+
 /** The session store of the project open now, if any. */
 export const sessionStore = () => store;

@@ -4,7 +4,8 @@
   "description": "One pnpm workspace for the repo's JavaScript packages (pnpm-workspace.yaml): pnpm install once, here.",
   "scripts": {
     "dev": "pnpm --filter daw-web dev",
-    "dev:staging": "pnpm --filter daw-web dev:staging"
+    "dev:staging": "pnpm --filter daw-web dev:staging",
+    "agent": "node web/scripts/agent/togeda-agent.mjs"
   },
   "packageManager": "pnpm@9.15.0"
 }

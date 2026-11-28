@@ -16,5 +16,8 @@
 
 // Test mode: a local build started with DAW_TEST_CONTROL. Read at launch by App.mm.
 bool tbTestMode();
+// Headless: a test run with DAW_HEADLESS=1 (agents, togeda-agent): no Dock icon,
+// no menu bar icon, never in front, its window kept off every screen.
+bool tbHeadless();
 // Starts the driver for this window; the app delegate takes song files (openFiles).
 void tbStartTestControl(int port, TBStudio* studio, id<NSApplicationDelegate> app);

@@ -69,7 +69,7 @@ import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } f
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
-import { trace, traceProject } from "../traced";
+import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
@@ -2091,6 +2091,20 @@ trace.glance(() => {
     ...mixGlance(),
   };
 });
+// Headless agents read the project as data (../traced.ts agentHook): names included, it's their own run.
+agentHook.project = () => {
+  const track = (t: Track) => ({
+    id: t.id, name: t.name, kind: t.kind, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, solo: st.solo.has(t.id), out: t.out, input: t.input,
+    plugins: t.fx.map((f) => ({ name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass })),
+    clips: model.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: model.barsText(c.span.s), frames: c.span.n, gainDb: c.gainDb, muted: !!c.mute })),
+  });
+  return {
+    project, name: (model.meta.get("name") as string) || projectName(), bpm: model.bpm(), playing: engine.playing(), playhead: model.barsText(playheadTick()), view: st.view,
+    loop: st.loop.on ? { from: model.barsText(st.loop.s), to: model.barsText(st.loop.e) } : null,
+    selection: { clips: [...st.selection], track: st.selectedTrack },
+    tracks: model.tracks().map(track), returns: model.returns().map(track),
+  };
+};
 /** My own writes to the song so far (my peer's op count): any edit shows, a named step or not. */
 function myEdits(): number | null { try { return doc.oplogVersion().get(doc.peerIdStr) ?? 0; } catch { return null; } }
 /** The tracks' names as a short hash: a rename shows without the name. */

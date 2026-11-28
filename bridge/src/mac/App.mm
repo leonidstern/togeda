@@ -627,9 +627,9 @@ static CGFloat panelHeight(CGFloat top) {
     gPluginWindowsInFront = _bridge->pluginWindowsInFront();
     setPluginHelperSetting("front", gPluginWindowsInFront);
 
-    [self buildMenu];
+    [self buildMenu];  // a headless run keeps it: the driver's menu op runs Togeda's commands from it
     [self buildWindow];
-    [self buildStatusItem];
+    if (!tbHeadless()) [self buildStatusItem];
     _bridge->start();
     // Main thread or audio output silent for 4 s: a line in hangs.log (AppBasics.h).
     [TBAppBasics startWatchdogIn:ns(o.dataDir.string()) seconds:4];
@@ -1118,8 +1118,12 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     // A key pressed in the Togeda window went to the page first, which ran it;
     // the menu only shows it (and flashes). Pressed in a plug-in window, the
     // page never saw it: the menu runs it.
+    // Only the item's own chord counts: the last event can be an older key (the
+    // test driver's menu op, headless agents), and then the menu still runs it.
     NSEvent* e = NSApp.currentEvent;
-    if (e.type == NSEventTypeKeyDown && e.window == _studio.window && ![_pageOwnKeys containsObject:cmd]) return;
+    const bool chord = e.type == NSEventTypeKeyDown && item.keyEquivalent.length &&
+                       [e.charactersIgnoringModifiers.lowercaseString isEqualToString:item.keyEquivalent.lowercaseString];
+    if (chord && e.window == _studio.window && ![_pageOwnKeys containsObject:cmd]) return;
     if (!_studio.open) [self showStudio:nil];
     [_studio runCommand:cmd];
 }
@@ -1944,7 +1948,8 @@ int main(int argc, const char* argv[]) {
         // is missing: run from here, each helper shows in the Dock.
         if (runScanHelper(argc, argv, rc)) return rc;
         NSApplication* app = [NSApplication sharedApplication];
-        app.activationPolicy = NSApplicationActivationPolicyRegular;  // a normal Mac app with a Dock icon (redesign rec 1)
+        // A normal Mac app with a Dock icon (redesign rec 1); a headless run (agents) has none.
+        app.activationPolicy = tbHeadless() ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
         AppDelegate* d = [AppDelegate new];
         app.delegate = d;
         [app run];
