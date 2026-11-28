@@ -155,7 +155,9 @@ try {
   ok(moved.t === "songMoved" && p6.folder === reopened.folder && p6.have.includes(hash(tone)) && p6.locked === true,
     "Stop Sharing's project keeps the folder, its audio and its lock");
   const twice = await ask(app, { t: "songMove", project: "p5", to: "p7" });
-  ok(twice.t === "error", "…and the old one has none left to give");
+  // Nothing left to give is no error (Leo 2026-11-28, "do recs"): Stop Sharing goes on, and p6 keeps the folder.
+  const p6again = await ask(app, { t: "songOpen", project: "p6", name: "Quick" });
+  ok(twice.t === "songMoved" && p6again.folder === reopened.folder, "…and the old one has none left to give: nothing moves");
   const unlocked = await ask(app, { t: "songLock", project: "p6", on: false });
   ok(unlocked.locked === false, "Unlock");
 
