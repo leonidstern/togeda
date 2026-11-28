@@ -29,7 +29,9 @@ const CASES = JSON.parse(readFileSync(join(HERE, "conventions-bench", "cases.jso
 const AGENT = process.env.AGENT ?? "";
 // The reference answers must score 1; an agent fails the bench under this mean.
 const FLOOR = AGENT ? Number(process.env.FLOOR ?? 0.8) : 1;
-const T = (...args) => execFileSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...process.env, TOGEDA_AGENT: "bench" } }).trim();
+// No real plug-in is ever opened, scanned or printed here, by the bench or the agent (iLok windows on Leo's Mac, 2026-11-28).
+const ENV = { ...process.env, TOGEDA_NO_PLUGINS: "1" };
+const T = (...args) => execFileSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...ENV, TOGEDA_AGENT: "bench" } }).trim();
 const J = (...args) => JSON.parse(T(...args, "--json")).result;
 
 function prompt(c, specFile, project) {
@@ -46,7 +48,7 @@ function runAgent(c, specFile, project) {
   const args = ["-p", prompt(c, specFile, project), "--allowedTools", `Bash(node ${CLI}:*)`, "Read", "--add-dir", project, "--no-session-persistence",
     ...(process.env.AGENT_MODEL ? ["--model", process.env.AGENT_MODEL] : [])];
   const t = Date.now();
-  const r = spawnSync("claude", args, { cwd: ROOT, encoding: "utf8", timeout: 10 * 60_000, maxBuffer: 16 << 20 });
+  const r = spawnSync("claude", args, { cwd: ROOT, env: ENV, encoding: "utf8", timeout: 10 * 60_000, maxBuffer: 16 << 20 });
   if (r.error) throw r.error;
   return { said: (r.stdout ?? "").trim(), seconds: (Date.now() - t) / 1000 };
 }
