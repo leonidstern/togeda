@@ -149,7 +149,7 @@ export class Session {
     ch?: number | null; gainDb?: number; len?: number; loop?: boolean; lq?: string; warp?: Warp | null; wb?: number | null;
     wm?: readonly WarpMarker[] }, commit = true): string {
     const id = newId();
-    if (this.model.shut(c.track)) return id; // Protect Track: no clip
+    if (this.model.shut(c.track) || this.model.track(c.track)?.midi) return id; // Protect Track: no clip; Session View clips are audio, never on a MIDI track
     const m = this.model.clipMap.setContainer(id, new LoroMap());
     m.set("kind", "session");
     m.set("span", { t: c.track, sc: c.scene, o: c.offset ?? 0, n: c.frames });
@@ -177,7 +177,7 @@ export class Session {
     const c = this.clips().find((x) => x.id === id);
     if (!c || (c.track === track && c.scene === scene)) return null;
     const there0 = this.at(track, scene);
-    if (this.model.shut(track) || (!copy && this.model.shut(c.track)) || (there0 && this.model.shut(there0.track))) return null;
+    if (this.model.track(track)?.midi || this.model.shut(track) || (!copy && this.model.shut(c.track)) || (there0 && this.model.shut(there0.track))) return null;
     const there = this.at(track, scene);
     if (there && copy) this.deleteClips([there.id], false);
     else if (there) {

@@ -348,5 +348,40 @@ const bar = 4 * PPQ;
   ok("spread of chance: 0% puts every chance at the middle, then the shift", JSON.stringify(ch) === "[0.7,0.7,0.7]", JSON.stringify(ch));
 }
 
+// MIDI and audio stay apart (Leo 2026-11-28, "make midi tools not work in audio tracks").
+{
+  const m = song(), midi = m.addMidiTrack("Keys"), midi2 = m.addMidiTrack("Bass"), audio = m.addTrack("Audio 1");
+  const id = m.addMidiClip({ track: midi, tick: 0, ticks: bar, notes: [{ p: 60, t: 0, d: PPQ, v: 100 }] });
+  const wav = m.addClip({ track: audio, tick: 0, blob: "a".repeat(64), frames: 48000, name: "Vox" });
+  const at = (x) => m.clipById(x).span.t;
+  m.placeClips([{ id, span: { ...m.clipById(id).span, t: audio } }]);
+  ok("a MIDI clip moved onto an audio track stays on its MIDI track", at(id) === midi);
+  m.placeClips([{ id: wav, span: { ...m.clipById(wav).span, t: midi } }]);
+  ok("an audio clip moved onto a MIDI track stays on its audio track", at(wav) === audio);
+  m.setSpan(id, { ...m.clipById(id).span, t: audio });
+  m.setSpan(wav, { ...m.clipById(wav).span, t: midi });
+  ok("setSpan keeps them apart too", at(id) === midi && at(wav) === audio);
+  ok("a copy onto the other kind makes nothing", m.placeClips([{ id, span: { ...m.clipById(id).span, t: audio } }], true).length === 0
+    && m.pasteClips([{ clip: m.clipById(wav), span: { ...m.clipById(wav).span, t: midi }, lane: null }]).length === 0);
+  m.placeClips([{ id, span: { ...m.clipById(id).span, t: midi2 } }]);
+  ok("a MIDI clip still moves between MIDI tracks", at(id) === midi2);
+  ok("fitsAt says which tracks a clip can go onto", m.fitsAt(id, midi) && !m.fitsAt(id, audio) && m.fitsAt(wav, audio) && !m.fitsAt(wav, midi2));
+  // A MIDI clip left on an audio track from before: no note edits there, from the person or an agent.
+  m.clip(id).set("span", { ...m.clipById(id).span, t: audio }); m.doc.commit();
+  ok("a copy of it there makes nothing either", m.placeClips([{ id, span: { ...m.clipById(id).span, s: 4 * bar } }], true).length === 0);
+  m.addAlts(id, [{ label: "B", by: "x", s: 0, e: bar, notes: [[67, 0, PPQ, 90]] }]); m.doc.commit();
+  const alt = m.clipById(id).alts?.[0];
+  ok("Use on it keeps the alternative", !!alt && m.useAlt(id, alt.id) === null && m.clipById(id).alts.some((x) => x.id === alt.id));
+  ok("notes on an audio track can't change", m.editNotes(id, { put: [{ p: 62, t: 0, d: PPQ, v: 90 }] }) === null && m.clipById(id).notes.length === 1);
+  let said = "";
+  try { ops.setNotes(m, id, { add: [{ pitch: "D3", at: 0, length: 1 }] }); } catch (e) { said = e.message; }
+  ok("an agent's note edit there fails, saying why", /audio track/.test(said), said);
+  said = "";
+  try { ops.midiClip(m, audio, 0, 1); } catch (e) { said = e.message; }
+  ok("an agent's MIDI clip on an audio track fails, saying why", /audio track/.test(said), said);
+  m.placeClips([{ id, span: { ...m.clipById(id).span, t: midi } }]);
+  ok("…and moved back onto a MIDI track its notes edit again", at(id) === midi && m.editNotes(id, { put: [{ p: 62, t: 0, d: PPQ, v: 90 }] })?.length === 1);
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

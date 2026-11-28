@@ -1,5 +1,5 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share (and the link's preview card),
-// Comments, New Comment, Session View, Mixer, Undo History, Audio menu, Notes tab and version menu pictures
+// Comments, New Comment, Session View, Mixer, Undo History, Audio menu, Notes tab, version menu and Add Track pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -242,5 +242,16 @@ await A.waitForSelector("[data-version-more]");
 await A.click("[data-version-more] >> nth=0");
 await A.waitForTimeout(500);
 await A.screenshot({ path: `${OUT}version-menu.png`, clip: await A.locator("#panel").boundingBox() });
+
+// + Audio and + MIDI over the headers, a MIDI track (its MIDI chip) under an audio one (Leo 2026-11-28).
+await A.keyboard.press("Escape");
+await A.evaluate(() => { const c = __arrange.collab(); if (c.panel) c.togglePanel(c.panel); });
+await A.evaluate(() => { const { model, st } = __arrange; st.selectedTrack = model.tracks()[0].id; }); // the new track goes under the first one, near the buttons
+await A.click("#add-midi-track");
+await A.keyboard.press("Enter"); // keeps "MIDI 1"
+await A.mouse.move(700, 820);
+await A.waitForTimeout(800);
+const top = await A.locator("#headers").boundingBox();
+await A.screenshot({ path: `${OUT}add-tracks.png`, clip: { x: top.x, y: top.y, width: top.width, height: Math.min(top.height, 300) } });
 await browser.close();
 console.log("saved to", OUT);

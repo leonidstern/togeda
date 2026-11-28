@@ -170,6 +170,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Action | Keys |
 |---|---|
 | New Audio Track | Cmd+Option+T |
+| New MIDI Track | Cmd+Option+Shift+T (REAPER set: none) |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |

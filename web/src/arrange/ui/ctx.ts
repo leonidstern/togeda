@@ -350,7 +350,7 @@ export type Ctx = {
     locate(tick: number): void;
     /** A range of time (Pro Tools' Selector), with the clips it touches selected; null clears it. */
     selectRange(range: { s: number; e: number; tracks: string[] } | null): void;
-    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
+    importFiles(files: File[]): void; addTrack(kind?: "audio" | "midi"): void; loadDemo(): void;
     /** The project's name, for everyone (owners and editors). */
     /** Opens another project in this page, the browser panel staying as it is (main.tsx switchProject). */
     openProject(id: string): void;
