@@ -176,7 +176,8 @@ const bar = 4 * PPQ;
 { // Live ideas (Leo 2026-11-28, "do recs and quantize"): scale, tools, chance and range.
   const N = (p, t, d = PPQ, v = 100, id = `${p}@${t}`) => ({ id, p, t, d, v });
   const am = tools.parseScale("A minor");
-  ok("A minor parses; F# dorian too", am?.root === 9 && am?.mode === "minor" && tools.parseScale("F# dorian")?.root === 6 && tools.parseScale("H minor") === null);
+  ok("A minor parses; F# dorian too", am?.root === 9 && am?.mode === "minor" && tools.parseScale("F# dorian")?.root === 6 && tools.parseScale("H minor") === null
+    && tools.parseScale("Am")?.mode === "minor" && tools.parseScale("Eb")?.root === 3 && tools.parseScale("Eb")?.mode === "major");
   ok("in A minor, C is in and C# isn't", tools.inScale(am, 60) && !tools.inScale(am, 61));
   ok("a step up from E in A minor is F; from B, C", tools.scaleStep(am, 64, 1) === 65 && tools.scaleStep(am, 59, 1) === 60);
   const q = tools.transform("quantize", [N(60, 30), N(62, PPQ + 50)], { grid: PPQ, strength: 1, swing: 0 }, null);

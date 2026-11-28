@@ -30,8 +30,11 @@ export const SCALES: Record<string, { label: string; steps: number[] }> = {
 export const ROOTS = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export type Scale = { root: number; mode: string };
 
-/** "A minor" (also "F# dorian", "Bb major pentatonic"); null when it isn't a scale. */
+/** "A minor" (also "F# dorian", "Bb major pentatonic", "Am", "Eb"); null when it isn't a scale. */
 export function parseScale(s: string): Scale | null {
+  // A chord-style key as analysis writes it: "Am" is A minor, "Eb" E♭ major.
+  const short = /^\s*([A-G][#♯b♭]?)(m?)\s*$/.exec(s);
+  if (short) return parseScale(`${short[1]} ${short[2] ? "minor" : "major"}`);
   const m = /^\s*([A-Ga-g])([#♯b♭]?)\s+(.+?)\s*$/.exec(s);
   if (!m) return null;
   const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1].toUpperCase() as "C"];
