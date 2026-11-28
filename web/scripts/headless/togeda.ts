@@ -110,6 +110,8 @@ async function withLock<T>(file: string, f: () => Promise<T>): Promise<T> {
 const backupsIn = (dir: string) => readdirSync(dir).filter((n) => n.endsWith(".togeda")).map((n) => ({ n, t: statSync(join(dir, n)).mtimeMs })).sort((x, y) => y.t - x.t);
 const keepNewest = (dir: string, n: number) => { for (const x of backupsIn(dir).slice(n)) rmSync(join(dir, x.n)); };
 
+let backupSeq = 0;
+
 /** Writes the project back: a backup of what was there first (Backups/, the newest 10), then the new file in one move. */
 async function save(o: Open) { await withLock(o.file, () => saveLocked(o)); }
 async function saveLocked(o: Open) {
@@ -127,15 +129,17 @@ async function saveLocked(o: Open) {
   // Before each agent run, the file as it was (Backups/Agents, the newest 20; Leo 2026-11-28 "backups with
   // agent edits too"). Backups/ itself stays the app's: at most one every 5 minutes, the newest 10.
   if (existsSync(o.file)) {
-    const stamp = new Date().toISOString().replace(/[:T]/g, "-").replace(/\..*/, "");
+    // Milliseconds and a counter: two saves in one second keep two backups (the name sorts by time).
+    const stampNow = new Date().toISOString().replace(/[:T]/g, "-").replace(/\./, "-").replace(/Z$/, "");
+    const stampText = `${stampNow}${(backupSeq++ % 1000).toString().padStart(3, "0")}`;
     const label = `${o.agent ?? "agent"} ${o.what ?? ""}`.replace(/[\/\\:*?"<>|\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
     const agents = join(o.dir, "Backups", "Agents");
     mkdirSync(agents, { recursive: true });
-    copyFileSync(o.file, join(agents, `${basename(o.file, ".togeda")} ${stamp} before ${label}.togeda`));
+    copyFileSync(o.file, join(agents, `${basename(o.file, ".togeda")} ${stampText} before ${label}.togeda`));
     keepNewest(agents, AGENT_BACKUPS);
     const backups = join(o.dir, "Backups");
     if (Date.now() - Math.max(0, ...backupsIn(backups).map((x) => x.t)) >= BACKUP_EVERY_MS) {
-      copyFileSync(o.file, join(backups, `${basename(o.file, ".togeda")} ${stamp}.togeda`));
+      copyFileSync(o.file, join(backups, `${basename(o.file, ".togeda")} ${stampText}.togeda`));
       keepNewest(backups, 10);
     }
   }
@@ -172,7 +176,16 @@ function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: n
   let channels = 0, rate = 0, align = 0;
   for (let o = 12; o + 8 <= b.length;) {
     const id = tag(o), size = v.getUint32(o + 4, true);
-    if (id === "fmt ") { channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); align = v.getUint16(o + 20, true); }
+    if (id === "fmt ") {
+      // Only formats with one frame per block: PCM (1), IEEE float (3), or WAVE_FORMAT_EXTENSIBLE (0xFFFE) of those.
+      // ADPCM and other compressed ones count blocks, not frames: togeda-render's probe reads those.
+      if (size < 16 || o + 8 + size > b.length) return null;
+      let tagFmt = v.getUint16(o + 8, true);
+      if (tagFmt === 0xfffe) { if (size < 40) return null; tagFmt = v.getUint16(o + 32, true); }
+      const bits = v.getUint16(o + 22, true);
+      channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); align = v.getUint16(o + 20, true);
+      if ((tagFmt !== 1 && tagFmt !== 3) || !bits || align !== channels * Math.ceil(bits / 8)) return null;
+    }
     if (id === "data") return channels && rate && align ? { frames: Math.floor(Math.min(size, total - o - 8) / align), channels, rate } : null;
     o += 8 + size + (size & 1);
   }
@@ -396,7 +409,6 @@ function bounceInApp(o: Open, b: BounceOpts) {
   return { files: files.map((n) => join(dir, n)), ...loud(r.report), plugins: "printed by the Togeda app" };
 }
 
-/** The snapshot and its sources' table for togeda-render, in Bounced Files/.render; that folder. */
 /**
  * Where togeda-render keeps each file's decoded samples and warp renders between runs (Fable's audit: a printed
  * bounce decoded every file three or four times). Out of the project's folder (no synced copies of it), the newest
@@ -417,8 +429,9 @@ function prepRender(o: Open): string {
   const { bytes, sources, renders } = snapshot(o);
   const files = audioFiles(o);
   const recipe = new Map(renders.map((r) => [r.key, r]));
-  const tmp = join(o.dir, "Bounced Files", ".render");
-  mkdirSync(tmp, { recursive: true });
+  const base = join(o.dir, "Bounced Files", ".render");
+  mkdirSync(base, { recursive: true });
+  const tmp = mkdtempSync(join(base, "run-"));
   writeFileSync(join(tmp, "song.esn1"), bytes);
   writeFileSync(join(tmp, "sources.tsv"), sources.map(([i, h]) => {
     // A warped clip's render: its file, then how to make it (mode, transpose, formants, the map's [out, src] pairs).
@@ -454,7 +467,10 @@ async function analyze(o: Open, b: { from?: string; to?: string }) {
   const sections = marks.map((k, i) => ({ ...k, end: i + 1 < marks.length ? marks[i + 1].start : end })).filter((x) => x.end > x.start);
   const secArgs = (list: { name: string; start: number; end: number }[]) => list.flatMap((x) => ["--section", `${Math.round(x.start)}:${Math.round(x.end)}:${x.name.replace(/:/g, " ")}`]);
   const tmp = prepRender(o);
-  const dry: Analysis = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(Math.round(to - from)), "-", "--from", String(Math.round(from)), "--analyze", ...secArgs(sections)], { encoding: "utf8" }));
+  let dry: Analysis;
+  try {
+    dry = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(Math.round(to - from)), "-", "--from", String(Math.round(from)), "--analyze", ...secArgs(sections)], { encoding: "utf8" }));
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
   let a = dry, printed = false;
   if (playingPlugins(o).length) {
     const out = join(o.dir, "Bounced Files", ".render", "analyze.wav");
@@ -1388,7 +1404,7 @@ async function learnParams(o: Open, t: Track, keys?: string[]): Promise<number> 
  * through the plug-ins, kept as a print. Returns the folder of prints and
  * the frame they start at, for togeda-render's export.
  */
-async function printPlugins(o: Open, from: number, to: number, main: boolean): Promise<{ dir: string; at: number; host: number }> {
+async function printPlugins(o: Open, from: number, to: number, main: boolean): Promise<{ dir: string; at: number; host: number; scratch: string }> {
   if (!hostBin()) throw new Error(NO_HOST);
   const t0 = Date.now();
   const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
@@ -1397,8 +1413,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   const mainT = m.masterTrack();
   const plays = (t: Track) => t.fx.some((s) => !fxOff(t, s));
   const at = Math.max(0, from - PREROLL), frames = Math.round(to - at);
-  const dir = join(o.dir, "Bounced Files", ".render", "prints");
-  rmSync(dir, { recursive: true, force: true });
+  const dir = join(tmp, "prints");
   mkdirSync(dir, { recursive: true });
   const { order, levels } = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()) as { order: number[]; levels?: number[] };
   const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
@@ -1494,7 +1509,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   } finally {
     if (opened && !serving) await opened.close();
   }
-  return { dir, at, host: Date.now() - t0 };
+  return { dir, at, host: Date.now() - t0, scratch: tmp };
 }
 
 /**
@@ -1511,6 +1526,8 @@ async function bounce(o: Open, b: BounceOpts) {
   const bin = renderBin();
   const m = o.model;
   const tmp = prepRender(o);
+  let pr: Awaited<ReturnType<typeof printPlugins>> | null = null;
+  try {
   const end = songEnd(o);
   const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
   let to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
@@ -1528,7 +1545,7 @@ async function bounce(o: Open, b: BounceOpts) {
   const mix = picked.length ? "-" : resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name}${range} - mix.wav`));
   if (mix !== "-") mkdirSync(dirname(mix), { recursive: true });
   // Plug-ins printed, with Export's default Tail, Until Silent (prints.ts ringOut, up to 10 s), unless --tail says.
-  const pr = usePrints ? await printPlugins(o, from, to + (b.tailGiven ? 0 : 10 * RATE), !picked.length) : null;
+  pr = usePrints ? await printPlugins(o, from, to + (b.tailGiven ? 0 : 10 * RATE), !picked.length) : null;
   if (pr && !b.tailGiven) {
     const prints = new Map<number, Float32Array>();
     for (const f of readdirSync(pr.dir).filter((n) => n.endsWith(".f32"))) {
@@ -1552,6 +1569,11 @@ async function bounce(o: Open, b: BounceOpts) {
   const notes = [b.dry && playingPlugins(o).length && "plug-ins left out (--dry)"].filter(Boolean);
   const how = pr ? { plugins: "printed (plug-in host)", printed: playingPlugins(o) } : {};
   return named.length === 1 ? { ...named[0], ...how, ...(notes.length ? { notes } : {}) } : { files: named, ...how, ...(notes.length ? { notes } : {}) };
+  } finally {
+    // This bounce's own inputs and prints: the renderer has exited.
+    rmSync(tmp, { recursive: true, force: true });
+    if (pr) rmSync(pr.scratch, { recursive: true, force: true });
+  }
 }
 
 // ---------- Sounds (idea 5) ----------
@@ -2966,6 +2988,50 @@ async function openKept(path: string): Promise<Open> {
   kept.set(file, { o, ...now });
   return o;
 }
+// A write's whole run (open, edit, save) holds the project's lock: one at a time in this process (serve) and, through
+// a lock file beside the project, across togeda processes. A save that finds the file changed anyway (the window
+// wrote it) refuses rather than drop that edit (`save`).
+const lockChain = new Map<string, Promise<void>>();
+const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function takeFileLock(file: string): Promise<() => void> {
+  const lock = `${file}.lock`;
+  const until = Date.now() + 60_000;
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx");
+      writeFileSync(fd, String(process.pid));
+      closeSync(fd);
+      return () => rmSync(lock, { force: true });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      let stale = false;
+      try {
+        const pid = Number(readFileSync(lock, "utf8"));
+        if (pid) { try { process.kill(pid, 0); } catch (k) { stale = (k as NodeJS.ErrnoException).code === "ESRCH"; } }
+        if (Date.now() - statSync(lock).mtimeMs > 10 * 60_000) stale = true; // a run never takes this long
+      } catch { /* gone: take it */ stale = true; }
+      if (stale) { rmSync(lock, { force: true }); continue; }
+      if (Date.now() > until) throw new Error(`${basename(file)} is being written by another togeda (waited 60 s)`);
+      await sleepMs(30);
+    }
+  }
+}
+async function locked<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const before = lockChain.get(file) ?? Promise.resolve();
+  let done!: () => void;
+  const mine = new Promise<void>((r) => { done = r; });
+  const tail = before.then(() => mine);
+  lockChain.set(file, tail);
+  await before;
+  try {
+    const unlock = await takeFileLock(file);
+    try { return await fn(); } finally { unlock(); }
+  } finally {
+    done();
+    if (lockChain.get(file) === tail) lockChain.delete(file);
+  }
+}
+
 async function saveKept(o: Open) {
   await save(o);
   if (serving) kept.set(o.file, { o, ...stamp(o.file) });
@@ -3450,6 +3516,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     if (!path) throw new Error("usage: togeda batch <project> [<file> | -]");
     const body = from === "-" ? (stdin ? stdin() : readFileSync(0, "utf8")) : readFileSync(resolve(from), "utf8");
     const lines = body.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    return locked(songFileOf(path), async () => {
     const o = await openKept(path);
     o.agent = agent;
     o.what = lines.length === 1 ? lines[0] : `batch of ${lines.length}`;
@@ -3474,12 +3541,14 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     if (dry) { kept.delete(o.file); return text(results, chg); } // the edits stay unsaved: the next command opens the file again
     if (o.doc.oplogVersion().compare(before) !== 0) await saveKept(o);
     return asJson ? text(results, chg) : results.join("\n");
+    });
   }
   const op = OPS[cmd];
   if (!op) throw new Error(`no command "${cmd}": togeda help`);
   const a = parse(rest);
   const path = a.pos.shift();
   if (!path) throw new Error(`usage: togeda ${op.usage}`);
+  const runOp = async () => {
   const o = await openKept(path);
   o.agent = agent;
   o.what = [cmd, ...rest.filter((x) => x !== path)].join(" ");
@@ -3503,6 +3572,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     await saveKept(o);
   }
   return text(asJson && cmd === "info" ? data(o) : r, chg); // info's JSON is the project's data, as json gives it
+  };
+  return op.write ? locked(songFileOf(path), runOp) : runOp();
 }
 
 /** The commands whose note changes become proposals when the project says agents propose (pick 62). */
