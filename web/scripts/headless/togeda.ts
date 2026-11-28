@@ -271,11 +271,8 @@ function bounceInApp(o: Open, b: BounceOpts) {
   return { files: files.map((n) => join(dir, n)), ...loud(r.report), plugins: "printed by the Togeda app" };
 }
 
-function bounce(o: Open, b: BounceOpts) {
-  // Plug-ins that play: the app prints them (--dry leaves them out, as before).
-  if (!b.dry && playingPlugins(o).length) return bounceInApp(o, b);
-  const bin = renderBin();
-  const m = o.model;
+/** The snapshot and its sources' table for togeda-render, in Bounced Files/.render; that folder. */
+function prepRender(o: Open): string {
   const { bytes, sources, renders } = snapshot(o);
   const files = audioFiles(o);
   const recipe = new Map(renders.map((r) => [r.key, r]));
@@ -287,7 +284,61 @@ function bounce(o: Open, b: BounceOpts) {
     const r = recipe.get(h);
     return r ? `${i}\t${h}\t${files.get(r.blob) ?? ""}\trender\t${r.mode}\t${r.transpose}\t${r.formants ? 1 : 0}\t${r.map.join(",")}` : `${i}\t${h}\t${files.get(h) ?? ""}`;
   }).join("\n") + "\n");
-  const end = Math.max(0, ...m.clips().filter((c) => !c.mute && !c.lane).map((c) => m.ticksToFrames(m.clipEnd(c))));
+  return tmp;
+}
+const songEnd = (o: Open) => Math.max(0, ...o.model.clips().filter((c) => !c.mute && !c.lane).map((c) => o.model.ticksToFrames(o.model.clipEnd(c))));
+
+type Analysis = {
+  from: number; frames: number; seconds: number; lufs: number | null; range: number | null; truePeak: number | null; samplePeak: number | null; clippedSamples: number;
+  balance: { lowPercent: number; midPercent: number; highPercent: number }; mono: { correlation: number; lufs: number | null; dropLu: number | null };
+  silent: [number, number][]; sections: { name: string; start: number; end: number; lufs: number | null; peak: number | null }[];
+  tracks: { track: number; lufs: number | null; peak: number | null; energyPercent: number }[];
+};
+
+/**
+ * What an agent can't hear, in numbers (Leo 2026-11-28, idea 1): the mix's
+ * loudness and each section's, peaks and clipped samples, low/mid/high
+ * balance, silent stretches, mono compatibility, each track's share of the
+ * mix. With plug-ins playing, the mix's numbers come from the app's printed
+ * bounce; track shares are without plug-ins then.
+ */
+function analyze(o: Open, b: { from?: string; to?: string }) {
+  const m = o.model, bin = renderBin();
+  const end = songEnd(o);
+  const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0, to = b.to ? m.ticksToFrames(tick(o, b.to)) : end;
+  if (to <= from) throw new Error("nothing to analyze: the range is empty");
+  const marks = m.markers().map((k) => ({ name: k.name, start: m.ticksToFrames(k.tick) })).sort((x, y) => x.start - y.start);
+  const sections = marks.map((k, i) => ({ ...k, end: i + 1 < marks.length ? marks[i + 1].start : end })).filter((x) => x.end > x.start);
+  const secArgs = sections.flatMap((x) => ["--section", `${Math.round(x.start)}:${Math.round(x.end)}:${x.name.replace(/:/g, " ")}`]);
+  const tmp = prepRender(o);
+  const dry: Analysis = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(Math.round(to - from)), "-", "--from", String(Math.round(from)), "--analyze", ...secArgs], { encoding: "utf8" }).trim());
+  let a = dry, printed = false;
+  if (playingPlugins(o).length) {
+    const r = bounceInApp(o, { tail: 0, from: b.from, to: b.to }) as { file: string };
+    const shift = (x: { start: number; end: number }) => ({ ...x, start: x.start - from, end: x.end - from });
+    a = { ...JSON.parse(execFileSync(bin, ["analyze-wav", r.file, ...sections.map(shift).flatMap((x) => ["--section", `${Math.round(x.start)}:${Math.round(x.end)}:${x.name.replace(/:/g, " ")}`])], { encoding: "utf8" }).trim()), tracks: dry.tracks };
+    a.sections = a.sections.map((x) => ({ ...x, start: x.start + from, end: x.end + from }));
+    a.silent = a.silent.map(([x, y]) => [x + from, y + from]);
+    printed = true;
+  }
+  const names = [...m.tracks(), ...m.returns()].map((t) => t.name);
+  const at = (f: number) => bar(o, m.framesToTicks(f));
+  return {
+    range: `${at(from)}-${at(to)}`, seconds: a.seconds, lufs: a.lufs, loudnessRange: a.range, truePeak: a.truePeak, samplePeak: a.samplePeak, clippedSamples: a.clippedSamples,
+    balance: a.balance, mono: a.mono, plugins: printed ? "printed (the mix's numbers); track shares without them" : playingPlugins(o).length ? "left out" : "none",
+    silent: a.silent.map(([x, y]) => `${at(x)}-${at(y)}`),
+    sections: a.sections.map((x) => ({ name: x.name, range: `${at(x.start)}-${at(x.end)}`, lufs: x.lufs, peak: x.peak })),
+    tracks: dry.tracks.map((t) => ({ name: names[t.track], lufs: t.lufs, peak: t.peak, sharePercent: t.energyPercent })).sort((x, y) => y.sharePercent - x.sharePercent),
+  };
+}
+
+function bounce(o: Open, b: BounceOpts) {
+  // Plug-ins that play: the app prints them (--dry leaves them out, as before).
+  if (!b.dry && playingPlugins(o).length) return bounceInApp(o, b);
+  const bin = renderBin();
+  const m = o.model;
+  const tmp = prepRender(o);
+  const end = songEnd(o);
   const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
   const to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
   if (to <= from) throw new Error(`nothing to bounce: ${b.to ?? "the end"} isn't after ${b.from ?? "bar 1"}`);
@@ -590,6 +641,11 @@ export const OPS: Record<string, Op> = {
       o.model.setFades(edits);
       return `${edits.length} clip(s) faded`;
     },
+  },
+  analyze: {
+    usage: "analyze <project> [--from <bar>] [--to <bar>]",
+    help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share",
+    run: (o, a) => analyze(o, { from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined }),
   },
   diff: {
     usage: "diff <project> [--runs n | --since 10m|<time>]",

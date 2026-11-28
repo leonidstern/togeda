@@ -8,6 +8,9 @@
 //                 [--stem <track>=<out.wav>]... [--heard]
 //   togeda-render probe <file>
 //   togeda-render au
+//   togeda-render beats <file>
+//   togeda-render analyze-wav <file> [--section <start>:<end>:<name>]...
+//   togeda-render <snapshot.esn1> <sources.tsv> <frames> - --analyze [--section <start>:<end>:<name>]...
 //
 // sources.tsv: one line per engine source, "<id>\t<sha256>\t<file>". The
 // snapshot is what the page sends the engine (ESN1). Files are decoded on
@@ -203,22 +206,189 @@ std::string esc(const std::string& s) {
     return o;
 }
 
+// What an agent can't hear, in numbers: the mix's loudness (and each section's),
+// peaks and clipped samples, low/mid/high balance, silent stretches, mono
+// compatibility, and each track's level in the mix (As Heard). One JSON object.
+struct Biquad {
+    double b0, b1, b2, a1, a2, z1 = 0, z2 = 0;
+    double run(double x) {
+        const double y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+};
+Biquad rbj(bool high, double f, double rate) {
+    const double w = 2 * M_PI * f / rate, c = std::cos(w), al = std::sin(w) / (2 * 0.7071), a0 = 1 + al;
+    Biquad q{};
+    if (high) q.b0 = (1 + c) / 2 / a0, q.b1 = -(1 + c) / a0, q.b2 = (1 + c) / 2 / a0;
+    else q.b0 = (1 - c) / 2 / a0, q.b1 = (1 - c) / a0, q.b2 = (1 - c) / 2 / a0;
+    q.a1 = -2 * c / a0, q.a2 = (1 - al) / a0;
+    return q;
+}
+std::string num1(double v) { return std::isfinite(v) ? std::to_string(std::round(v * 10) / 10) : std::string("null"); }
+
+template <class S>
+std::string analyzeBuffers(const std::vector<float>& l, const std::vector<float>& r, long long from, long long frames, const std::vector<S>& sections,
+                           const std::string& miss, const std::string& tracks) {
+    daw::LoudnessMeter all(kRate), mono(kRate);
+    std::vector<float> m(static_cast<size_t>(frames));
+    for (long long i = 0; i < frames; ++i) m[size_t(i)] = 0.5f * (l[size_t(i)] + r[size_t(i)]);
+    all.add(l.data(), r.data(), int(frames)), mono.add(m.data(), m.data(), int(frames));
+    long long clipped = 0;
+    double ll = 0, rr = 0, lr = 0, eTot = 0, eLow = 0, eHigh = 0;
+    Biquad lo[2] = {rbj(false, 250, kRate), rbj(false, 250, kRate)}, hi[2] = {rbj(true, 4000, kRate), rbj(true, 4000, kRate)};
+    for (long long i = 0; i < frames; ++i) {
+        const double a = l[size_t(i)], b = r[size_t(i)];
+        clipped += (std::fabs(a) >= 1.0) + (std::fabs(b) >= 1.0);
+        ll += a * a, rr += b * b, lr += a * b;
+        eTot += a * a + b * b;
+        const double la = lo[0].run(a), lb = lo[1].run(b), ha = hi[0].run(a), hb = hi[1].run(b);
+        eLow += la * la + lb * lb, eHigh += ha * ha + hb * hb;
+    }
+    const double eMid = std::max(0.0, eTot - eLow - eHigh), share = eTot > 0 ? 100 / eTot : 0;
+    // Silent stretches: 100 ms blocks under -60 dBFS, one second or longer.
+    std::string silent;
+    {
+        const long long blk = kRate / 10;
+        long long runStart = -1;
+        const auto close = [&](long long end) {
+            if (runStart >= 0 && end - runStart >= kRate)
+                silent += (silent.empty() ? "" : ",") + std::string("[") + std::to_string(from + runStart) + "," + std::to_string(from + end) + "]";
+            runStart = -1;
+        };
+        for (long long b0 = 0; b0 < frames; b0 += blk) {
+            double e = 0;
+            const long long n = std::min(blk, frames - b0);
+            for (long long i = b0; i < b0 + n; ++i) e += 0.5 * (double(l[size_t(i)]) * l[size_t(i)] + double(r[size_t(i)]) * r[size_t(i)]);
+            const bool quiet = 10 * std::log10(e / double(n) + 1e-20) < -60;
+            if (quiet && runStart < 0) runStart = b0;
+            if (!quiet) close(b0);
+        }
+        close(frames);
+    }
+    std::string secs;
+    for (const auto& s : sections) {
+        const long long a = std::max(from, s.start) - from, b = std::min(from + frames, s.end) - from;
+        if (b <= a) continue;
+        daw::LoudnessMeter sm(kRate);
+        sm.add(l.data() + a, r.data() + a, int(b - a));
+        float pk = 0;
+        for (long long i = a; i < b; ++i) pk = std::max(pk, std::max(std::fabs(l[size_t(i)]), std::fabs(r[size_t(i)])));
+        secs += (secs.empty() ? "" : ",") + std::string("{\"name\":\"") + esc(s.name) + "\",\"start\":" + std::to_string(s.start) + ",\"end\":" +
+                std::to_string(s.end) + ",\"lufs\":" + num1(sm.integrated()) + ",\"peak\":" + num1(pk > 0 ? 20 * std::log10(pk) : -INFINITY) + "}";
+    }
+    const double corr = ll > 0 && rr > 0 ? lr / std::sqrt(ll * rr) : 1.0;
+    char head[640];
+    std::snprintf(head, sizeof head,
+                  "{\"from\":%lld,\"frames\":%lld,\"seconds\":%.3f,\"lufs\":%s,\"range\":%s,\"truePeak\":%s,\"samplePeak\":%s,\"clippedSamples\":%lld,"
+                  "\"balance\":{\"lowPercent\":%s,\"midPercent\":%s,\"highPercent\":%s},\"mono\":{\"correlation\":%.2f,\"lufs\":%s,\"dropLu\":%s},",
+                  from, frames, double(frames) / kRate, num1(all.integrated()).c_str(), num1(all.range()).c_str(), num1(all.truePeakDb()).c_str(),
+                  num1(all.samplePeakDb()).c_str(), clipped, num1(eLow * share).c_str(), num1(eMid * share).c_str(), num1(eHigh * share).c_str(), corr,
+                  num1(mono.integrated()).c_str(), num1(all.integrated() - mono.integrated()).c_str());
+    return std::string(head) + "\"silent\":[" + silent + "],\"sections\":[" + secs + "],\"tracks\":[" + tracks + "],\"missing\":[" + miss + "]}";
+}
+
+template <class S>
+std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frames, const std::vector<S>& sections, const std::string& miss) {
+    // Renders a pass (track -1: the mix) whole, as the export does (As Heard: each track's level in the mix).
+    const auto pass = [&](int track, std::vector<float>& l, std::vector<float>& r) {
+        daw::Exporter ex(daw::exportView(raw, track, daw::StemMode::AsHeard, raw.master), 2, from + frames, from, track < 0);
+        l.assign(size_t(frames), 0.0f), r.assign(size_t(frames), 0.0f);
+        long long at = 0;
+        for (int n; at < frames && (n = ex.render(l.data() + at, r.data() + at, int(std::min<long long>(8192, frames - at)))) > 0;) at += n;
+    };
+    std::vector<float> l, r;
+    pass(-1, l, r);
+    double eTot = 0;
+    for (long long i = 0; i < frames; ++i) eTot += double(l[size_t(i)]) * l[size_t(i)] + double(r[size_t(i)]) * r[size_t(i)];
+    const double share = eTot > 0 ? 100 / eTot : 0;
+    std::vector<std::string> rows(raw.tracks.size());
+    {
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> pool;
+        const unsigned n = std::max(1u, std::min<unsigned>({std::thread::hardware_concurrency(), 8u, unsigned(raw.tracks.size())}));
+        for (unsigned w = 0; w < n && !raw.tracks.empty(); ++w)
+            pool.emplace_back([&] {
+                std::vector<float> tl, tr;
+                for (size_t t; (t = next++) < raw.tracks.size();) {
+                    pass(int(t), tl, tr);
+                    daw::LoudnessMeter tm(kRate);
+                    tm.add(tl.data(), tr.data(), int(frames));
+                    float pk = 0;
+                    double e = 0;
+                    for (long long i = 0; i < frames; ++i) {
+                        pk = std::max(pk, std::max(std::fabs(tl[size_t(i)]), std::fabs(tr[size_t(i)])));
+                        e += double(tl[size_t(i)]) * tl[size_t(i)] + double(tr[size_t(i)]) * tr[size_t(i)];
+                    }
+                    rows[t] = "{\"track\":" + std::to_string(t) + ",\"lufs\":" + num1(tm.integrated()) + ",\"peak\":" + num1(pk > 0 ? 20 * std::log10(pk) : -INFINITY) +
+                              ",\"energyPercent\":" + num1(e * share) + "}";
+                }
+            });
+        for (auto& t : pool) t.join();
+    }
+    std::string tracks;
+    for (const auto& row : rows) tracks += (tracks.empty() ? "" : ",") + row;
+    return analyzeBuffers(l, r, from, frames, sections, miss, tracks);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "probe") return probe(argv[2]);
     if (argc == 2 && std::string(argv[1]) == "au") return listAu();
+    if (argc >= 3 && std::string(argv[1]) == "analyze-wav") {
+        // A bounced file's numbers (the app's print with plug-ins): as --analyze, without the tracks.
+        struct Sec { long long start, end; std::string name; };
+        std::vector<Sec> secs;
+        for (int i = 3; i + 1 < argc; ++i)
+            if (std::string(argv[i]) == "--section") {
+                const std::string v = argv[++i];
+                const auto c1 = v.find(':'), c2 = v.find(':', c1 + 1);
+                if (c1 != std::string::npos && c2 != std::string::npos) secs.push_back({std::atoll(v.substr(0, c1).c_str()), std::atoll(v.substr(c1 + 1, c2 - c1 - 1).c_str()), v.substr(c2 + 1)});
+            }
+        Decoded d;
+        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        std::vector<float> l(d.planar.begin(), d.planar.begin() + d.frames), r(d.channels > 1 ? d.planar.begin() + d.frames : d.planar.begin(),
+                                                                              d.channels > 1 ? d.planar.begin() + 2 * d.frames : d.planar.begin() + d.frames);
+        std::printf("%s\n", analyzeBuffers(l, r, 0, d.frames, secs, "", "").c_str());
+        return 0;
+    }
+    if (argc == 3 && std::string(argv[1]) == "beats") {
+        // A file's tempo and beats (Auto-Warp's daw::media::findBeats): {"bpm","confidence","beats","downbeat"}.
+        Decoded d;
+        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        std::vector<float> inter(size_t(d.frames) * size_t(d.channels));
+        for (int64_t i = 0; i < d.frames; ++i)
+            for (int c = 0; c < d.channels; ++c) inter[size_t(i) * size_t(d.channels) + size_t(c)] = d.planar[size_t(c) * size_t(d.frames) + size_t(i)];
+        const auto g = daw::media::findBeats(inter.data(), size_t(d.frames), uint32_t(d.channels), uint32_t(kRate));
+        std::printf("{\"bpm\":%.2f,\"confidence\":%.2f,\"beats\":%zu,\"downbeat\":%u,\"seconds\":%.3f}\n", g.bpm, g.confidence, g.beats.size(),
+                    g.downbeat, double(d.frames) / kRate);
+        return 0;
+    }
     if (argc < 5) {
         std::fprintf(stderr, "usage: togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav|-> [--from <frame>] [--stem <track>=<out.wav>]... [--heard]\n       togeda-render probe <file>\n");
         return 1;
     }
     long long from = 0;
-    bool heard = false;
+    bool heard = false, analyze = false;
+    struct Section {
+        long long start, end;
+        std::string name;
+    };
+    std::vector<Section> sections;
     std::vector<std::pair<int, std::string>> stems;
     for (int i = 5; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--from" && i + 1 < argc) from = std::max(0LL, std::atoll(argv[++i]));
         else if (a == "--heard") heard = true;
+        else if (a == "--analyze") analyze = true;
+        else if (a == "--section" && i + 1 < argc) {
+            const std::string v = argv[++i];
+            const auto c1 = v.find(':'), c2 = v.find(':', c1 + 1);
+            if (c1 != std::string::npos && c2 != std::string::npos)
+                sections.push_back({std::atoll(v.substr(0, c1).c_str()), std::atoll(v.substr(c1 + 1, c2 - c1 - 1).c_str()), v.substr(c2 + 1)});
+        }
         else if (a == "--stem" && i + 1 < argc) {
             const std::string v = argv[++i];
             const auto eq = v.find('=');
@@ -343,6 +513,10 @@ int main(int argc, char** argv) {
     };
     if (std::getenv("TOGEDA_RENDER_TIMES"))
         std::fprintf(stderr, "decode %.0f ms\n", std::chrono::duration<double, std::milli>(tDecoded - tStart).count());
+    if (analyze) {
+        std::printf("%s\n", analyzeMix(raw, from, frames, sections, miss).c_str());
+        return 0;
+    }
     if (std::string(argv[4]) != "-") std::printf("%s\n", render(-1, argv[4]).c_str());
     // Stems side by side, a few at once (each holds its whole file in memory).
     std::vector<std::string> lines(stems.size());
