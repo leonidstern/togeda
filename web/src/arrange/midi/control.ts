@@ -38,6 +38,7 @@ type Run = {
   seen: number[];            // recent values, to tell an endless encoder (decode.ts detectKnob)
   msb: number | null;        // a 14-bit CC's top half, waiting for its bottom half
   timer: number; movedAt: number; down: boolean;
+  settle: (() => void) | null;  // the commit the timer will make, to make now when the mapping goes
   sent: string;              // last feedback, so only changes go out
 };
 
@@ -53,12 +54,13 @@ export class MidiControl {
   private project: Mapping[] = [];
   private globals: Mapping[] = [];
   private projectRaw = "";
+  private unsub: (() => void) | null = null;
   private runs = new Map<string, Run>();
   private timer = 0;
 
   constructor(private h: MidiHost) {
     this.readProject();
-    h.model.doc.subscribe(() => this.readProject());
+    this.unsub = h.model.doc.subscribe(() => this.readProject());
     void this.loadGlobals();
     h.bridge.onMidi = (port, d) => this.message(port, d);
     h.bridge.onMidiChange = () => { this.resend(); this.onChange(); };
@@ -68,7 +70,29 @@ export class MidiControl {
     this.timer = window.setInterval(() => this.feedback(), 50);
   }
 
-  dispose() { clearInterval(this.timer); }
+  dispose() { clearInterval(this.timer); this.unsub?.(); this.unsub = null; }
+
+  /** Another project opened in this page (switchProject): its mappings and its document, not the last one's. The account's stay. */
+  rebind() {
+    this.unsub?.();
+    for (const m of this.project) this.retire(m.id, false);
+    this.project = [];
+    this.projectRaw = "";
+    this.learning = null;
+    this.lastHit = null;
+    this.unsub = this.h.model.doc.subscribe(() => this.readProject());
+    this.readProject();
+    this.onChange();
+  }
+
+  /** A mapping's run ends: its pending commit is made now (or dropped), so no timer writes later and no live value stays on. */
+  private retire(id: string, settle = true) {
+    const r = this.runs.get(id);
+    if (!r) return;
+    if (r.timer) { clearTimeout(r.timer); r.timer = 0; if (settle) r.settle?.(); }
+    r.settle = null;
+    this.runs.delete(id);
+  }
 
   /** Every mapping, this project's first. */
   all(): Mapping[] { return [...this.project, ...this.globals]; }
@@ -95,7 +119,7 @@ export class MidiControl {
     const m = this.all().find((x) => x.id === id);
     if (!m) return;
     Object.assign(m, patch);
-    this.runs.delete(id);
+    this.retire(id);
     this.save(this.isGlobal(m));
   }
   remove(id: string) {
@@ -104,7 +128,7 @@ export class MidiControl {
     const g = this.isGlobal(m);
     if (g) this.globals = this.globals.filter((x) => x.id !== id);
     else this.project = this.project.filter((x) => x.id !== id);
-    this.runs.delete(id);
+    this.retire(id);
     this.save(g);
   }
 
@@ -117,9 +141,11 @@ export class MidiControl {
     if (msg.kind === "cc" && msg.n >= 32 && msg.n < 64) {
       const hi = this.all().find((m) => m.src.hi && m.src.kind === "cc" && m.src.port === port && m.src.ch === msg.ch && m.src.n === msg.n - 32);
       if (hi) {
+        // A control being mapped to something else isn't moved by it: both bytes go to learning first.
+        const learning = this.mapping && this.learning !== null;
         const r = this.run(hi.id);
-        if (r.msb !== null) this.apply(hi, ((r.msb << 7) | msg.v) / 16383, msg.on, msg.v);
-        if (this.learning === null) return;
+        if (!learning && r.msb !== null) this.apply(hi, ((r.msb << 7) | msg.v) / 16383, msg.on, msg.v);
+        if (!learning) return;
       }
     }
     if (this.mapping && this.learning) {
@@ -128,7 +154,17 @@ export class MidiControl {
       // A 14-bit pair: CC n+32 right after CC n while learning.
       const just = this.forTarget(this.learning);
       if (msg.kind === "cc" && msg.n >= 32 && msg.n < 64 && just && just.src.kind === "cc" && just.src.port === port && just.src.ch === msg.ch && just.src.n === msg.n - 32) {
-        if (!just.src.hi) { just.src.hi = true; this.save(this.isGlobal(just)); }
+        if (!just.src.hi) {
+          just.src.hi = true;
+          // CC n+32 is this fader's now: a mapping of its own on it is replaced (the control that was just moved is the one that counts).
+          const clash = (m: Mapping) => m !== just && clashes(m.src, just.src);
+          const gone = this.all().filter(clash);
+          this.project = this.project.filter((m) => !clash(m));
+          this.globals = this.globals.filter((m) => !clash(m));
+          for (const x of gone) this.retire(x.id);
+          this.save(this.isGlobal(just));
+          if (gone.some((x) => this.isGlobal(x) !== this.isGlobal(just))) this.save(!this.isGlobal(just));
+        }
         return;
       }
       if (just && sameSrc(just.src, src)) return;
@@ -147,8 +183,10 @@ export class MidiControl {
     if (!t) return;
     const g = t.global;
     // One control moves one thing, and one thing has one control (as in Live).
-    const keep = (m: Mapping) => !sameSrc(m.src, src) && m.target !== key;
+    // A 14-bit fader owns both its bytes (CC n and n+32): mapping either one replaces it.
+    const keep = (m: Mapping) => !clashes(m.src, src) && m.target !== key;
     const gone = this.all().filter((m) => !keep(m));
+    for (const x of gone) this.retire(x.id);
     this.project = this.project.filter(keep);
     this.globals = this.globals.filter(keep);
     const m: Mapping = { id: Math.random().toString(36).slice(2, 10), src, target: key, min: 0, max: 1, takeover: "pickup", knob: "auto" };
@@ -161,7 +199,7 @@ export class MidiControl {
 
   private run(id: string): Run {
     let r = this.runs.get(id);
-    if (!r) this.runs.set(id, r = { picked: false, prev: null, lastSet: null, seen: [], msb: null, timer: 0, movedAt: 0, down: false, sent: "" });
+    if (!r) this.runs.set(id, r = { picked: false, prev: null, lastSet: null, seen: [], msb: null, timer: 0, movedAt: 0, down: false, settle: null, sent: "" });
     return r;
   }
 
@@ -175,6 +213,8 @@ export class MidiControl {
     if (t.kind !== "cont") {
       // A press: a note on, or a CC rising through 64 (a button's release sends 0).
       const was = r.down;
+      // Pitch Bend has no release of its own: it's pressed in the upper quarter of its travel and released below it.
+      if (m.src.kind === "pb") on = x > 0.75;
       r.down = on;
       if (on && !was && this.allowed(t)) t.set(1, true);
       this.onChange();
@@ -225,7 +265,8 @@ export class MidiControl {
     t.set(v, once);
     if (once) return;
     clearTimeout(r.timer);
-    r.timer = window.setTimeout(() => { t.set(v, true); r.lastSet = t.get(); }, COMMIT_MS);
+    r.settle = () => { t.set(v, true); r.lastSet = t.get(); };
+    r.timer = window.setTimeout(() => { r.timer = 0; const f = r.settle; r.settle = null; f?.(); }, COMMIT_MS);
   }
 
   private allowed(t: Target) { return t.global ? true : this.h.canEdit(); }
@@ -274,7 +315,9 @@ export class MidiControl {
     const raw = (this.h.model.doc.getMap(DOC_MAP).get(this.h.model.user) as string | undefined) ?? "";
     if (raw === this.projectRaw) return;
     this.projectRaw = raw;
-    this.project = parse(raw);
+    const next = parse(raw);
+    for (const m of this.project) if (!next.some((x) => x.id === m.id)) this.retire(m.id);
+    this.project = next;
     this.onChange();
   }
 
@@ -307,6 +350,13 @@ export class MidiControl {
     this.h.model.doc.getMap(DOC_MAP).set(this.h.model.user, raw);
     this.h.model.doc.commit({ origin: QUIET.midiMap }); // not a step for Undo (../undo.ts)
   }
+}
+
+/** Two sources that can't both be mapped: the same control, or a 14-bit fader's other byte. */
+function clashes(a: Src, b: Src): boolean {
+  if (sameSrc(a, b)) return true;
+  if (a.kind !== "cc" || b.kind !== "cc" || a.port !== b.port || a.ch !== b.ch) return false;
+  return (!!a.hi && a.n + 32 === b.n) || (!!b.hi && b.n + 32 === a.n);
 }
 
 // Saved mappings come from the project (anyone with edit access can write

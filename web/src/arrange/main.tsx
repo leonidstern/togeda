@@ -8475,6 +8475,7 @@ async function switchProject(id: string, push = true) {
     switched = true;
     canvas.forget();
     wireProject();
+    midi.rebind(); // the new project's mappings and document
     root.render(<App ctx={ctx} project={project} />);
     sync.connect();
     collab = await mountCollab(collabHooks());

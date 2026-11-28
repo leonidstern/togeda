@@ -59,6 +59,9 @@ const fromKnob = (v: number) => (v <= 0.001 ? SEND_OFF_DB : posToDb(Math.min(1, 
 
 const press = (fn: () => void) => (_v: number, commit: boolean) => { if (commit) fn(); };
 
+const moves = new WeakMap<MidiHost, Map<string, Target>>();
+const movesOf = (h: MidiHost) => moves.get(h) ?? moves.set(h, new Map()).get(h)!;
+
 export function target(h: MidiHost, key: string): Target | null {
   const { model, st } = h;
   const [kind, a = "", b = "", c = ""] = key.split(":");
@@ -151,8 +154,15 @@ export function target(h: MidiHost, key: string): Target | null {
       const what = a === "vol" ? "Volume" : a === "pan" ? "Pan" : a === "mute" ? "Mute" : a === "solo" ? "Solo"
         : a === "send" ? `Send ${returnLetter(Number(b))}` : null;
       if (!what) return null;
+      // A move belongs to the track that was selected when it began: the commit goes there too, even if another is selected by then.
       return t(a === "mute" || a === "solo" ? "toggle" : "cont", `Selected track · ${what}`,
-        () => sub()?.get() ?? 0, (v, commit) => sub()?.set(v, commit));
+        () => sub()?.get() ?? 0, (v, commit) => {
+          const moving = movesOf(h);
+          const tg = moving.get(key) ?? sub();
+          if (!tg) return;
+          if (commit) moving.delete(key); else moving.set(key, tg);
+          tg.set(v, commit);
+        });
     }
   }
   return null;
