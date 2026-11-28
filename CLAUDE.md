@@ -828,6 +828,8 @@ follow, add one line here in the same PR.
   AU parameters (`PID="p<part>_E<unit>_P<n>"`, `fx … omni link`) so lanes,
   knobs, Touch/Latch and prints use them; measured setting names are
   guesses ("?") until a knob assigned in Omnisphere confirms them.
+  FX-Omnisphere (the effect plug-in, Leo "i mean fx-omnisphere vst") the
+  same on its one rack, the Master's (`PID="FX_MSTR0_<slot>_P<n>"`).
   `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
   `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
   a new chord loop, bass, top line) from the songs' statistics only, never

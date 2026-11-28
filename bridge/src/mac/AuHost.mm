@@ -301,6 +301,14 @@ public:
             NSString* name = pid;
             if ([pid hasPrefix:@"pLevel"]) name = [NSString stringWithFormat:@"Part %d Level", [[pid substringFromIndex:6] intValue] + 1];
             else if ([pid hasPrefix:@"pPan"]) name = [NSString stringWithFormat:@"Part %d Pan", [[pid substringFromIndex:4] intValue] + 1];
+            else if (NSTextCheckingResult* mx = [[NSRegularExpression regularExpressionWithPattern:@"^FX_MSTR0_(\\d+)_P(\\d+)$" options:0 error:nil] firstMatchInString:pid options:0 range:NSMakeRange(0, pid.length)]) {
+                // The Master rack's unit (FX-Omnisphere's one rack; Leo's knob 2026-11-28: PID="FX_MSTR0_0_P6"), slot from 0.
+                const int unit = [[pid substringWithRange:[mx rangeAtIndex:1]] intValue];
+                NSString* pn = [NSString stringWithFormat:@"P%@", [pid substringWithRange:[mx rangeAtIndex:2]]];
+                NSString* type = omniMasterType(xml, unit + 1);
+                NSString* nice = type ? omniSettingName(type, pn) : nil;
+                name = [NSString stringWithFormat:@"Master %@ %@", type ?: [NSString stringWithFormat:@"FX %d", unit + 1], nice ?: pn];
+            }
             else if (NSTextCheckingResult* fx = [[NSRegularExpression regularExpressionWithPattern:@"^p(\\d)_E(\\d)_P(\\d+)$" options:0 error:nil] firstMatchInString:pid options:0 range:NSMakeRange(0, pid.length)]) {
                 // A part's FX unit setting: "Part 1 Super Verb Mix", the unit's type from the part's rack and the
                 // setting's name from Togeda's measured names (~/.togeda/libraries/omni-units), else P13.
@@ -329,6 +337,17 @@ public:
         const NSRange lastVoice = [xml rangeOfString:@"</VOICE>" options:NSBackwardsSearch range:NSMakeRange(at, end.location - at)];
         if (lastVoice.location == NSNotFound) return nil;
         NSString* rack = [xml substringWithRange:NSMakeRange(lastVoice.location, end.location - lastVoice.location)];
+        NSArray* ms = [[NSRegularExpression regularExpressionWithPattern:@"<EFFMODULE Type=\"([^\"]*)\"" options:0 error:nil] matchesInString:rack options:0 range:NSMakeRange(0, rack.length)];
+        if (unit < 1 || unit > (int)ms.count) return nil;
+        return [rack substringWithRange:[ms[NSUInteger(unit - 1)] rangeAtIndex:1]];
+    }
+    // The type of unit n (1-4) in the Master rack.
+    static NSString* omniMasterType(NSString* xml, int unit) {
+        const NSRange a = [xml rangeOfString:@"<MEffRack"];
+        if (a.location == NSNotFound) return nil;
+        const NSRange z = [xml rangeOfString:@"</MEffRack>" options:0 range:NSMakeRange(a.location, xml.length - a.location)];
+        if (z.location == NSNotFound) return nil;
+        NSString* rack = [xml substringWithRange:NSMakeRange(a.location, z.location - a.location)];
         NSArray* ms = [[NSRegularExpression regularExpressionWithPattern:@"<EFFMODULE Type=\"([^\"]*)\"" options:0 error:nil] matchesInString:rack options:0 range:NSMakeRange(0, rack.length)];
         if (unit < 1 || unit > (int)ms.count) return nil;
         return [rack substringWithRange:[ms[NSUInteger(unit - 1)] rangeAtIndex:1]];

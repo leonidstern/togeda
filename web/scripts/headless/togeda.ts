@@ -2102,13 +2102,17 @@ async function omniCmd(o: Open, t: Track, s: FxSlot, args: string[], a: Args): P
     // AU parameters from 192 up (Omnisphere has 512), named settings only when the unit is named (all 15 else), so
     // Togeda's lanes and knobs show them by name ("Part 1 Super Verb Mix") and automation plays them.
     const used = new Set([...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"\s+PID="([^"]+)"/g)].map((m) => m[2]));
-    let next = Math.max(191, ...[...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"/g)].map((m) => Number(m[1]))) + 1;
+    let next = Math.max(xml.includes("<SynthEngine") ? 191 : -1, ...[...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"/g)].map((m) => Number(m[1]))) + 1;
     const add: string[] = [], said: string[] = [];
-    for (const pl of places.filter((x) => x.to === "part")) {
+    // The part's rack (`p0_E1_P13`, Leo's knob on the instrument) and the Master's (`FX_MSTR0_0_P6`, his knob on
+    // FX-Omnisphere, slots from 0; on the instrument the same form is a guess until a knob confirms it).
+    const fxOnly = !xml.includes("<SynthEngine");
+    for (const pl of places.filter((x) => x.to === "part" || x.to === "master")) {
       const names = unitNames(pl.unit), ps = Object.keys(names).length ? Object.entries(names).filter(([pp, nm]) => nm !== pp).map(([pp]) => pp) : Array.from({ length: 15 }, (_, i) => `P${i}`);
       for (const pp of ps) {
-        const pid = `p${part - 1}_E${pl.slot + 1}_${pp}`;
+        const pid = pl.to === "master" ? `FX_MSTR0_${pl.slot}_${pp}` : `p${part - 1}_E${pl.slot + 1}_${pp}`;
         if (used.has(pid) || next > 511) continue;
+        void fxOnly;
         add.push(`<ML ID="${next}"  Ch="-1"  Kind="16"  PID="${pid}">\n</ML>\n `);
         said.push(`Param ${next}: ${pl.unit} ${names[pp] ?? pp}`); next++;
       }
@@ -2658,7 +2662,9 @@ function omniRack(xml: string, to: string, part: number): { a: number; b: number
  */
 async function omnisphereFx(o: Open, t: Track, s: FxSlot, action: "fxrack" | "effect", name: string, a: Args): Promise<string> {
   if (!/omnisphere/i.test(s.name) || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: Omnisphere's effects only go into Omnisphere`);
-  const to = typeof a.flags.to === "string" ? a.flags.to : "part", part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
+  // FX-Omnisphere (the effect plug-in) has one rack, the Master's: there it's the default.
+  const fxOnly = /^fx-omnisphere/i.test(s.name);
+  const to = typeof a.flags.to === "string" ? a.flags.to : fxOnly ? "master" : "part", part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
   let mods: string[] = [], said = "";
   if (action === "fxrack") {
     if (!name) throw new Error("fx … fxrack <n> <rack preset name> (library find Omnisphere --kind rack lists them)");
