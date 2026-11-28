@@ -1139,8 +1139,16 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     const bool clip = [cmd isEqualToString:@"cut"] || [cmd isEqualToString:@"copy"] || [cmd isEqualToString:@"paste"];
     if (_studio.key && !_pageEditing && !clip) return [_studio runCommand:cmd];
     NSDictionary* sel = @{@"undo" : @"undo:", @"redo" : @"redo:", @"cut" : @"cut:", @"copy" : @"copy:", @"paste" : @"paste:", @"select-all" : @"selectAll:"};
-    // No key window (a test run's app in the back): the Togeda window's page is the one typing.
-    [NSApp sendAction:NSSelectorFromString(sel[cmd]) to:NSApp.keyWindow ? nil : (id)_studio.webView from:item];
+    // No key window (a test run's app in the back): the Togeda window's page is the one typing. Its web view doesn't
+    // take undo: or redo: itself (sending them to it raised and quit the app, 2026-11-28: Cmd+Z in the hidden app):
+    // then Togeda's own command, as in the Togeda window.
+    const SEL action = NSSelectorFromString(sel[cmd]);
+    id target = NSApp.keyWindow ? nil : (id)_studio.webView;
+    if (target && ![target respondsToSelector:action]) {
+        if (!clip) return [_studio runCommand:cmd];
+        target = nil;
+    }
+    [NSApp sendAction:action to:target from:item];
 }
 
 - (void)studioMenus:(NSArray*)menus {

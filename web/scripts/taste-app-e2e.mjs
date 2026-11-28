@@ -43,7 +43,7 @@ try {
   const id = (words) => runs.find(([, t]) => t.includes(words))?.[0];
   agent("click", `[data-agent-keep="${id("midi-track Keys")}"]`);
   agent("click", `[data-agent-revert="${id("midi Keys --at")}"]`);
-  agent("do", "Edit/Undo");  // Edit › Undo (Cmd+Z in a hidden app with no key window hit an app crash, fixed apart)
+  agent("key", "Meta+z");  // Cmd+Z (in a hidden app, no key window: it quit the app before the App.mm fix)
   agent("click", "busier keys in bars 1-2");
   agent("click", '[data-take="B"]');
   agent("stop");
