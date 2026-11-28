@@ -20,6 +20,12 @@ export type PanelHost = {
   undo: Pick<Undo, "begin" | "hold">;
   /** SyncClient.sendSlowly: own edits go out together for a while. */
   sendSlowly: (ms: number) => void;
+  /**
+   * A parameter moved while its track records automation (Touch or Latch,
+   * playing): the move goes into its lane, and true keeps it out of the
+   * project's own value. `end` is the release.
+   */
+  autoMove?: (track: string, key: string, id: string, v: number, end: boolean) => boolean;
 };
 
 // Apple's own effects, on every Mac: the 8 x 2 measurement uses them.
@@ -33,6 +39,10 @@ export function createPluginPanel(h: PanelHost) {
   const warned = new Set<string>(); // slots whose settings were too big to save, told once
   let lastParamCommit = 0;
   let endDrag: ((keep?: boolean) => void) | null = null;
+  /** The parameter a knob drag moves, for its release into automation. */
+  let dragged: { track: string; key: string; id: string; v: number } | null = null;
+  /** Moves in a plug-in's own window have no release: a pause this long is one. */
+  const windowRelease = new Map<string, ReturnType<typeof setTimeout>>();
   function saveInline(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
     if (h.model.setFxState(track, key, plugin, data, params) || warned.has(`${track}|${key}`)) return;
     warned.add(`${track}|${key}`);
@@ -81,6 +91,10 @@ export function createPluginPanel(h: PanelHost) {
   function setParam(track: string, key: string, index: number, v: number) {
     if (!h.canEdit()) return;
     const id = h.bridge.setParam(track, key, index, v);
+    if (id && h.autoMove?.(track, key, id, v, !ui.dragging)) {
+      if (ui.dragging) dragged = { track, key, id, v };
+      return;
+    }
     // Collaborators hear a drag about ten times a second; it ends with a commit on release.
     const now = performance.now(), live = !ui.dragging || now - lastParamCommit > 100;
     if (id) h.model.setFxParam(track, key, id, v, live);
@@ -99,7 +113,8 @@ export function createPluginPanel(h: PanelHost) {
     setDragging(on: boolean, keep = true) {
       if (on === ui.dragging) return;
       ui.dragging = on;
-      if (on) { endDrag = h.undo.begin("Plug-in Parameter"); return; }
+      if (on) { endDrag = h.undo.begin("Plug-in Parameter"); dragged = null; return; }
+      if (dragged) { const d = dragged; dragged = null; h.autoMove?.(d.track, d.key, d.id, d.v, true); }
       h.model.doc.commit();
       endDrag?.(keep);
       endDrag = null;
@@ -128,10 +143,19 @@ export function createPluginPanel(h: PanelHost) {
      * collaborator's page (perf check D2, 2026-10-29). So each move is
      * committed here as before, but collaborators get them together
      * WINDOW_SEND_MS apart; the last one goes out that long after the last
-     * move. A run of moves is one undo step.
+     * move. A run of moves is one undo step. `automated`: its lane plays it,
+     * so it counts only when Touch or Latch records it.
      */
-    saveParam(track: string, key: string, id: string, v: number) {
+    saveParam(track: string, key: string, id: string, v: number, automated = false) {
       if (!h.canEdit()) return;
+      if (h.autoMove?.(track, key, id, v, false)) {
+        const k = `${track}|${key}|${id}`;
+        clearTimeout(windowRelease.get(k));
+        windowRelease.set(k, setTimeout(() => { windowRelease.delete(k); h.autoMove?.(track, key, id, v, true); }, 400));
+        return;
+      }
+      // Its lane plays it and I'm not recording: the lane's value, not the project's.
+      if (automated) return;
       if (!ui.dragging) h.undo.hold(`fx:${track}|${key}`, "Plug-in Parameter");
       h.sendSlowly(WINDOW_SEND_MS);
       h.model.setFxParam(track, key, id, v);

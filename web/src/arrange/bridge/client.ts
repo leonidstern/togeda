@@ -183,6 +183,24 @@ export class BridgeClient {
   /** "track|key" -> the automation lanes sent (JSON), and the parameter ids they play: their moves aren't the project's. */
   private autoSent = new Map<string, string>();
   private automated = new Map<string, Set<string>>();
+  /** "track|key|id" held by my Touch or Latch: its lane lets go of it until released (as Pro Tools). */
+  private heldFx = new Set<string>();
+  private lastModel: Model | null = null;
+  /** A parameter its lane plays was moved in the plug-in's own window (Touch and Latch record it). */
+  onAutoParam: (track: string, key: string, id: string, v: number) => void = () => {};
+  /** Holds a parameter against its lane (my Touch or Latch), or lets go. */
+  holdFx(track: string, key: string, id: string, on: boolean) {
+    const k = `${track}|${key}|${id}`;
+    if (on === this.heldFx.has(k)) return;
+    if (on) this.heldFx.add(k); else this.heldFx.delete(k);
+    if (this.lastModel && this.state === "ready") this.syncAuto(this.lastModel, this.sent);
+  }
+  /** Lets go of every held parameter (Stop). */
+  releaseFx() {
+    if (!this.heldFx.size) return;
+    this.heldFx.clear();
+    if (this.lastModel && this.state === "ready") this.syncAuto(this.lastModel, this.sent);
+  }
   private mod: DawArrange | null = null;
   private nextReq = 1;
   private waiting = new Map<number, { ok: (m: BridgeMessage) => void; fail: (e: Error) => void }>();
@@ -391,8 +409,9 @@ export class BridgeClient {
         const id = msg.id ?? "";
         if (msg.track.startsWith(PROCESS)) { if (!msg.echo) this.processRev++; return this.onChange(); }
         // An echo of our own "set": its text only, the value is already ours.
-        // A parameter its lane plays: the lane's value, not a change to keep.
-        if (id && !msg.echo && !this.automated.get(k)?.has(id)) {
+        // A parameter its lane plays: the lane's value, not a change to keep (unless I'm recording it).
+        if (id && !msg.echo && this.automated.get(k)?.has(id)) this.onAutoParam(msg.track, msg.key, id, msg.v);
+        else if (id && !msg.echo) {
           (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;
           this.onParam(msg.track, msg.key, id, msg.v);
         }
@@ -974,12 +993,15 @@ export class BridgeClient {
    * (syncValues sends it again).
    */
   private syncAuto(model: Model, chains: Map<string, string>) {
+    this.lastModel = model;
     for (const t of model.fxTracks()) {
       if (!chains.has(t.id)) continue;
       const auto = fxAutomation(model, t.id);
       for (const s of t.fx) {
-        const k = `${t.id}|${s.key}`, lanes = auto[s.key] ?? {}, json = JSON.stringify(lanes);
-        const was = this.automated.get(k), now = new Set(Object.keys(lanes));
+        const k = `${t.id}|${s.key}`, all = auto[s.key] ?? {}, json = JSON.stringify(Object.keys(all).filter((id) => this.heldFx.has(`${k}|${id}`))) + JSON.stringify(all);
+        // A held parameter's lane stays out (my hand has it), but its moves still aren't the project's.
+        const lanes = Object.fromEntries(Object.entries(all).filter(([id]) => !this.heldFx.has(`${k}|${id}`)));
+        const was = this.automated.get(k), now = new Set(Object.keys(all));
         for (const id of was ?? []) if (!now.has(id)) delete this.values.get(k)?.[id];
         if (now.size) this.automated.set(k, now); else this.automated.delete(k);
         if (this.autoSent.get(k) === json) continue;

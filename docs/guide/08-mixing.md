@@ -102,6 +102,8 @@ too, so it can sit on the track itself. The lane plays while you listen,
 and in every export, Commit Track and Render, through Togeda's plug-in
 host, a step every 128 samples. Main's plug-ins have lanes too.
 
+![A plug-in's Gain lane drawn on its track](images/automation-plugin.png)
+
 On the track, a clip's name bar still moves and trims the clip; the rest of
 the track edits the line.
 
@@ -150,8 +152,10 @@ the track edits the line.
 - **Off** stops the lane, for everyone, and the track plays at its volume and
   pan again. A plug-in goes back to its own setting.
 
-Touch and Latch record volume and pan. Plug-in lanes are drawn, typed or
-written by an agent.
+Touch and Latch record plug-in lanes too: turn the plug-in's knob in Track
+View, or in its own window, while playing. While you hold it, its lane lets
+go of it, as in Pro Tools. A plug-in parameter records once it has a lane,
+shown or with points.
 
 Touch and Latch write where you hear the music, after your speakers' delay.
 If someone else draws points in the same stretch while you record a pass,

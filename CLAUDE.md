@@ -699,7 +699,9 @@ follow, add one line here in the same PR.
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
   samples live and in every print (docs/dev/agents.md); Touch and Latch
-  stay volume and pan for now. `togeda auto` writes them.
+  record them (a parameter with a lane; the lane lets go while held, Leo
+  "do recs"). `togeda auto` writes them; `fx add`/`show` read parameter
+  names from the headless plug-in host.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

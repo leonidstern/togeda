@@ -121,7 +121,13 @@ the next block in shared memory), so live, Native, Export, Commit and
 `togeda bounce` all play it. A parameter its lane plays isn't written back
 into the project. `togeda auto <p> <track> "<plug-in>/<parameter>" 1=0.2
 9=0.8` (plug-in by number, name or key; parameter by id or name), and
-`togeda auto <p> <track>` lists every lane. Checked: headless-e2e (printed
+`togeda auto <p> <track>` lists every lane. `fx add`, and `fx show`, `fx param`
+or `auto` on a plug-in with no names yet, load it once in the headless
+plug-in host (`learnParams`) and save its settings and parameter names into
+the project as the app does, so agents and the app's lane names have them.
+Touch and Latch record plug-in lanes (`fxAutoMove` in main.tsx, the panel's
+`autoMove`; the held parameter's lane is left out of what Bridge gets,
+`BridgeClient.holdFx`). Checked: headless-e2e (printed
 ramp), bridge-e2e (live ramp), the hidden app's Export (same values).
 
 `pnpm togeda help` lists every command: info, json, history, import, track,

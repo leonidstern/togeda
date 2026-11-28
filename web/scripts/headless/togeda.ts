@@ -494,24 +494,14 @@ function hostBin(): string | null {
  * through the plug-ins, kept as a print. Returns the folder of prints and
  * the frame they start at, for togeda-render's export.
  */
-async function printPlugins(o: Open, from: number, to: number, main: boolean): Promise<{ dir: string; at: number; host: number }> {
+/**
+ * The headless plug-in host (daw-bridge-headless), started and paired: this
+ * Mac's plug-in scan (the app's caches copied in, so it doesn't scan again).
+ * `close` ends it.
+ */
+async function openHost(dbg: (w: string) => void = () => {}) {
   const bin = hostBin();
   if (!bin) throw new Error("no plug-in host: cmake --build build-bridge --target daw-bridge-headless (docs/dev/agents.md)");
-  const t0 = Date.now();
-  const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
-  const m = o.model, render = renderBin(), tmp = prepRender(o);
-  const all = [...m.tracks(), ...m.returns()];
-  const mainT = m.masterTrack();
-  const plays = (t: Track) => t.fx.some((s) => !fxOff(t, s));
-  const at = Math.max(0, from - PREROLL), frames = Math.round(to - at);
-  const dir = join(o.dir, "Bounced Files", ".render", "prints");
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const order: number[] = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()).order;
-  const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
-  if (main && mainT && plays(mainT)) jobs.push([-1, mainT]);
-
-  // The host, with this Mac's plug-in scan (the app's caches copied in, so it doesn't scan again).
   const data = join(homedir(), ".togeda", "plugin-host");
   mkdirSync(data, { recursive: true });
   for (const f of ["vst3-cache.json", "clap-cache.json"]) { const src = join(appData(), f); if (existsSync(src)) copyFileSync(src, join(data, f)); }
@@ -532,6 +522,65 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
     const paired = await ws.msg("paired", 15000);
     if (paired.code) throw new Error(`the plug-in host didn't pair: ${paired.code}`);
     dbg("paired");
+    return { ws, close: () => { try { ws.close(); } catch { /* gone */ } host.kill(); } };
+  } catch (e) {
+    host.kill();
+    throw e;
+  }
+}
+
+/**
+ * Plug-ins the project has no parameter names for (added here, never loaded
+ * by the app): loaded once in the headless plug-in host, their settings and
+ * parameters saved into the project as the app saves them, so `fx show`,
+ * `auto` and the app's lane names have them. Quietly nothing without a host.
+ */
+async function learnParams(o: Open, t: Track, keys?: string[]): Promise<number> {
+  const want = t.fx.filter((s) => (keys ? keys.includes(s.key) : !s.info?.length) && !s.plugin.startsWith("Hardware:"));
+  if (!want.length || !hostBin()) return 0;
+  const { ws, close } = await openHost();
+  let n = 0;
+  try {
+    const id = `learn:${t.id}`;
+    ws.send({ t: "chain", track: id, trackName: `${t.name} (parameters)`, project: o.project, projectName: o.name, rate: 48000,
+      slots: want.map((s) => ({ key: s.key, plugin: s.plugin, bypass: true, by: s.by, params: s.params, state: s.state ?? (s.stateHash ? o.parts.plugins.get(s.stateHash) ?? null : null) })) });
+    let chain;
+    for (;;) {
+      chain = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
+      if (chain.t === "error" || chain.slots?.every((x: { status: string }) => x.status !== "loading")) break;
+    }
+    for (const s of want) {
+      if (chain.slots?.find((x: { key: string }) => x.key === s.key)?.status !== "ok") continue;
+      ws.send({ t: "state", track: id, key: s.key });
+      const st = await ws.next((x: { t: string; key?: string; track?: string }) => x.t === "state" && x.track === id && x.key === s.key, false, 30_000);
+      if (st.params?.length) { o.model.setFxState(t.id, s.key, s.plugin, st.data, st.params); n++; }
+    }
+    ws.send({ t: "unchain", track: id });
+  } finally {
+    close();
+  }
+  return n;
+}
+
+async function printPlugins(o: Open, from: number, to: number, main: boolean): Promise<{ dir: string; at: number; host: number }> {
+  const bin = hostBin();
+  if (!bin) throw new Error("no plug-in host: cmake --build build-bridge --target daw-bridge-headless (docs/dev/agents.md)");
+  const t0 = Date.now();
+  const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
+  const m = o.model, render = renderBin(), tmp = prepRender(o);
+  const all = [...m.tracks(), ...m.returns()];
+  const mainT = m.masterTrack();
+  const plays = (t: Track) => t.fx.some((s) => !fxOff(t, s));
+  const at = Math.max(0, from - PREROLL), frames = Math.round(to - at);
+  const dir = join(o.dir, "Bounced Files", ".render", "prints");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const order: number[] = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()).order;
+  const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
+  if (main && mainT && plays(mainT)) jobs.push([-1, mainT]);
+
+  const { ws, close } = await openHost(dbg);
+  try {
     for (const [n, [index, t]] of jobs.entries()) {
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const id = `render:${n}:${t.id}`;
@@ -578,9 +627,8 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       writeFileSync(join(dir, index < 0 ? "main.f32" : `t${index}.f32`), Buffer.from(out.buffer));
     }
     rmSync(join(dir, "input.f32"), { force: true });
-    ws.close();
   } finally {
-    host.kill();
+    close();
   }
   return { dir, at, host: Date.now() - t0 };
 }
@@ -1147,8 +1195,8 @@ export const OPS: Record<string, Op> = {
   fx: {
     usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n>]",
     write: true,
-    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters",
-    run: (o, a) => {
+    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet)",
+    run: async (o, a) => {
       const [tname, action, ...args] = a.pos;
       const m = o.model;
       const t = (tname ?? "").toLowerCase() === "main" ? m.masterTrack() : track(o, tname ?? "");
@@ -1161,9 +1209,15 @@ export const OPS: Record<string, Op> = {
         const key = newKey();
         m.addFx(t.id, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format }, a.flags.at === undefined);
         if (a.flags.at !== undefined) { m.placeFx(t.id, key, Math.max(0, num(a.flags.at, "at") - 1)); m.doc.commit(); }
+        // Its parameters' names and settings, from the plug-in itself, as the app saves them.
+        const fresh = m.track(t.id) ?? m.masterTrack();
+        if (fresh) await learnParams(o, fresh, [key]).catch(() => 0);
         return lines();
       }
-      const s = slot(o, m.track(t.id) ?? t, args[0] ?? "");
+      let s = slot(o, m.track(t.id) ?? t, args[0] ?? "");
+      // No names yet (added before, never loaded): read them from the plug-in first, and keep them.
+      const learned = (action === "show" || action === "param") && !s.info?.length && !!await learnParams(o, m.track(t.id) ?? m.masterTrack() ?? t, [s.key]).catch(() => 0);
+      if (learned) s = slot(o, m.track(t.id) ?? m.masterTrack() ?? t, s.key);
       if (action === "remove") m.removeFx(t.id, s.key);
       else if (action === "bypass") m.setFxBypass(t.id, s.key, args[1] !== "off");
       else if (action === "move") { m.placeFx(t.id, s.key, Math.max(0, num(args[1], "to") - 1)); m.doc.commit(); }
@@ -1172,11 +1226,11 @@ export const OPS: Record<string, Op> = {
         const info = s.info?.find((p) => p.id === want || p.name.toLowerCase() === want.toLowerCase());
         m.setFxParam(t.id, s.key, info?.id ?? want, v);
       } else if (action === "show") {
-        o.readOnly = true;
+        o.readOnly = !learned;
         const p = s.params, info = s.info ?? [];
         return [`${s.name} (${s.vendor} ${s.format})${s.bypass ? " bypassed" : ""}`, ...(info.length
-          ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? "?"}${x.unit ? ` ${x.unit}` : ""}`)
-          : ["  parameters show once the Togeda app has loaded it; set by id meanwhile"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
+          ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? x.text ?? "?"}${x.unit && p[x.id] !== undefined ? ` ${x.unit}` : ""}`)
+          : ["  no parameter names: the plug-in host couldn't load it here (set by id meanwhile)"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
       } else throw new Error(`no fx action "${action}"`);
       return lines();
     },
@@ -1185,7 +1239,7 @@ export const OPS: Record<string, Op> = {
     usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>…] [--clear] [--from <bar> --to <bar>]",
     write: true,
     help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0), clear all or a range; no lane lists the track's lanes",
-    run: (o, a) => {
+    run: async (o, a) => {
       const [tname, spec, ...pts] = a.pos;
       const m = o.model;
       const isMain = (tname ?? "").toLowerCase() === "main";
@@ -1199,7 +1253,13 @@ export const OPS: Record<string, Op> = {
         return [...m.autoLanes().values()].filter((l) => l.node === node && l.pts.length)
           .map((l) => `${autoName(t, l.target)}${l.read ? "" : " (off)"}: ${lineOf(l.target)}`).join("\n") || `${t.name} has no automation`;
       }
-      const target = autoTarget(t, spec);
+      // A plug-in named without parameter names yet: read them from the plug-in first.
+      const cut = spec.lastIndexOf("/");
+      if (cut > 0 && spec !== "vol" && spec !== "pan") {
+        const ref = spec.slice(0, cut), f = /^\d+$/.test(ref) ? t.fx[Number(ref) - 1] : t.fx.find((x) => x.key === ref || x.name.toLowerCase() === ref.toLowerCase());
+        if (f && !f.info?.length) await learnParams(o, t, [f.key]).catch(() => 0);
+      }
+      const target = autoTarget(isMain ? m.masterTrack()! : m.track(node)!, spec);
       const show = () => lineOf(target) || "no points";
       if (!pts.length && !a.flags.clear) { o.readOnly = true; return show(); }
       const from = a.flags.from ? tick(o, String(a.flags.from)) : -Infinity, to = a.flags.to ? tick(o, String(a.flags.to)) : Infinity;
