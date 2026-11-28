@@ -79,7 +79,7 @@ test("crossfade, fades, clip gain and gain keyframes", async () => {
   near(b.fadeOut, 0.4, 1e-9, "a fade-out where the clip meets filler");
   assert.equal(b.fadeOutLin, true);
   assert.equal(b.fadeInLin, false);
-  assert.deepEqual(b.gain.map(([t, d]) => [t, +d.toFixed(3)]), [[0, 0], [1, -12]], "gain keyframes");
+  assert.deepEqual(b.gain.map(([t, d]) => [t, +d.toFixed(3)]), [[0, -1.92], [1, -12]], "gain keyframes keep their times in the audio: the cut starts 0.48 s into a 0 to -12 dB line");
   assert.equal(b.gainDb, 0);
 });
 
@@ -155,7 +155,7 @@ test("importing into a project lines the sequence up with the picture by timecod
   assert.equal(m.crossfades(m.clips(), () => Infinity).length, 1, "the two clips meet, so the crossfade finds both");
   assert.equal(b.xf, Math.round(0.48 * rate), "crossfade");
   assert.deepEqual(b.fades, [Math.round(0.52 * rate), Math.round(0.4 * rate), "eqp", "lin"]);
-  assert.deepEqual(b.gp.map(([f, d]) => [f, +d.toFixed(3)]), [[b.span.o, 0], [b.span.o + b.span.n, -12]], "gain keyframes in source frames");
+  assert.deepEqual(b.gp.map(([f, d]) => [f, +d.toFixed(3)]), [[b.span.o, -1.921], [b.span.o + b.span.n, -12]], "gain keyframes in source frames");
   const [music] = byTrack(tracks[1].id);
   assert.equal(music.blob, "h:Score.wav");
   assert.equal(music.ch, null);
