@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
@@ -26,12 +26,13 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
-import { LIBRARY_READERS, type LibEntry } from "./libraries";
+import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
-import { overall, tonicOf, contrast, hook, tension } from "./taste";
+import { overall, tonicOf, contrast, hook, tension, shapeOf, type Shape } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
+import { arrangeLike, type LikeSong } from "../../generative/like";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
@@ -757,7 +758,9 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
   if (end <= 0) throw new Error("nothing to hear: the project has no clips");
   const dir = mkdtempSync(join(tmpdir(), "togeda-ear-")), mix = join(dir, "mix.wav");
   try {
-    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: true, app: false })) as { lufs?: number | null };
+    // Dry (fast) unless an instrument plays a MIDI track: then its sound is the music, so the plug-ins are printed.
+    const instruments = o.model.tracks().some((t) => !t.mute && t.fx.some((f) => !fxOff(t, f) && f.inst));
+    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: !instruments, app: false })) as { lufs?: number | null };
     const lines = barLines(o, end);
     const ear = JSON.parse(execFileSync(renderBin(), ["ear", mix, "--bars", lines.join(",")], { encoding: "utf8", maxBuffer: 64 << 20 })) as Ear;
     // music (about 8 s for a song) for chords, swing and, without markers, sections; left out when only the ear counts (taste learn).
@@ -978,7 +981,7 @@ function earlyReading(file: string): string {
  * count). Closing a player's window stops the run; what finished is kept.
  */
 async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
-  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures }) => void, how: string[], failed: string[]) {
+  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures; shape?: Shape }) => void, how: string[], failed: string[]) {
   const tracks: { url: string; title: string; site: string; key: string }[] = [];
   for (const l of links) {
     if (l.why) say(`${l.url}: played silently (${l.why})`);
@@ -987,7 +990,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       const key = `played:${t.url.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`;
       if (tracks.some((x) => x.key === key)) continue;
       const kept = store.songs[key];
-      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
+      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures, shape: kept.shape }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
       tracks.push({ url: t.url, title: t.title || t.url, site, key });
     }
   }
@@ -1010,10 +1013,10 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       let child: import("node:child_process").ChildProcess | null = null;
       try {
         const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
-        const h = heardFile(r.title, r.music), measures = measure(h, h.pitched ? harmonyOf(r.music)?.barsPerChord ?? null : null);
-        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: "played" };
+        const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null), shape = shapeOf(h, r.music, harm);
+        store.songs[t.key] = { title: r.title, url: t.url, measures, shape, at: new Date().toISOString(), via: "played" };
         saveLinks(store);
-        put({ url: t.url, title: r.title, measures });
+        put({ url: t.url, title: r.title, measures, shape });
         how.push(`${r.title}: played silently, whole`);
         say(`${r.title}: sound ✓ form ✓`);
       } catch (e) {
@@ -1031,6 +1034,36 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
   await Promise.all(Array.from({ length: Math.min(players, tracks.length) }, (_, k) => worker(k)));
   process.removeListener("SIGINT", onInt);
   if (stopped && tracks.length) failed.push(`${tracks.length} track${tracks.length === 1 ? "" : "s"} not played (stopped)`);
+}
+
+/**
+ * arrange --like <profile> (Leo 2026-11-28, "ok" to a whole draft from a profile, "why not drums/melody?", named
+ * --like): generative/like.ts draws the form, energy, builds, transitions, chords, drums and a top line from the
+ * profile's song shapes; the tempo is the profile's (--bpm overrides), the key the project's scale, --key, or A in
+ * the profile's mode. Writes sections and MIDI tracks Drums, Bass, Chords and Melody as arrange does.
+ */
+function arrangeFromProfile(o: Open, a: Args, name: string): string {
+  const p = loadProfile(name);
+  if (!p) throw new Error(`no taste profile "${name}" (togeda taste list)`);
+  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => ({ ...x.shape!, fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: x.measures.introBars, contrastDb: x.measures.contrastDb, longestStill: x.measures.longestStill, fullEnergyBar: x.measures.fullEnergyBar,
+    busyLow: x.measures.busyLow, busyMid: x.measures.busyMid, busyHigh: x.measures.busyHigh, breakShare: x.measures.breakShare }));
+  if (!songs.length) throw new Error(`${name} has no song shapes yet: taste add its songs again (they're measured from the cache)`);
+  const m = o.model;
+  if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
+  if (typeof a.flags.sig === "string") { const [n, d] = a.flags.sig.split("/").map(Number); if (!(n > 0) || ![2, 4, 8, 16].includes(d)) throw new Error("--sig like 4/4, 3/4, 6/8, 7/8"); m.setSig(n, d); }
+  const minorMost = songs.filter((x) => x.minor).length > songs.length / 2;
+  if (!m.scale()) { const sc = parseScale(minorMost ? "A minor" : "C major"); if (sc) m.setScale(sc); }
+  const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : minorMost };
+  const plan = arrangeLike(songs, key, { bars: a.flags.bars ? num(a.flags.bars, "bars") : undefined, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1, time: timeOf(m.sig()) });
+  m.setTempo(a.flags.bpm !== undefined && a.flags.bpm !== true ? num(a.flags.bpm, "bpm") : plan.bpm);
+  const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();
+  for (const sec of plan.sections) m.addMarker(start + sec.at * tpb, sec.name);
+  const trackFor = (part: string) => m.tracks().find((x) => x.midi && x.name === part)?.id ?? midiTrack(m, part, { by: by(a, o) });
+  for (const c of plan.clips) midiClip(m, trackFor(c.part), start + c.at * tpb, c.bars, c.notes, { name: c.name, by: by(a, o) });
+  const total = plan.sections.reduce((x, y) => x + y.bars, 0);
+  return [`like ${p.name} (${songs.length} song${songs.length === 1 ? "" : "s"}): ${m.bpm()} BPM, ${sc ? scaleName(sc) : ""}, ${total} bars:`,
+    ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy}, ${x.db} dB against the loudest)`), ...plan.notes.map((x) => `  ${x}`),
+    `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
 }
 
 /** `togeda taste …`: profiles (add, list, show, remove, check), decisions (decide, learn) and rank. */
@@ -1066,7 +1099,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
         try {
           const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
           measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
-            : { file: f, title: h.name, measures: measure(h, h.pitched ? harmonyOf(mu)?.barsPerChord ?? null : null), added: new Date().toISOString(), via: "file" });
+            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), added: new Date().toISOString(), via: "file" as const }; })());
         } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
         say(`taste add: ${++done} of ${files.length} files read`);
       }
@@ -1079,7 +1112,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     if (links.length) {
       const store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
       await playQueue(links.map((url) => ({ url, why: "" })), store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
-        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, added: new Date().toISOString(), via: "link" }); }, how, failed);
+        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, shape: song.shape, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
     saveProfile(p);
     return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
@@ -1350,7 +1383,7 @@ async function openHost(dbg: (w: string) => void = () => {}) {
   // Ready the moment it says so (speed option 7: polling every 50 ms waited ~50 ms a bounce for a host up in 7).
   let ready: () => void = () => {};
   const up = new Promise<void>((r) => { ready = r; });
-  const hear = (d: Buffer) => { log += d; if (log.includes("listening")) ready(); };
+  const hear = (d: Buffer) => { log += d; if (process.env.TOGEDA_HOST_LOG) process.stderr.write(`[host] ${d}`); if (log.includes("listening")) ready(); };
   host.stdout.on("data", hear);
   host.stderr.on("data", hear);
   host.once("exit", () => ready());
@@ -1742,6 +1775,25 @@ type Library = { plugin: string; name: string; vendor: string; mappedAt: string;
 const LIB_DIR = process.env.TOGEDA_LIBRARIES ?? join(KEEP, "libraries");
 const libFile = (id: string) => join(LIB_DIR, `${id.replace(/[^\w.-]+/g, "_")}.json`);
 
+/** Filter flags (--category Strings --mood Dark,Tense): every flag but the command's own, values split at commas. */
+const NOT_FILTERS = new Set(["max", "list", "json", "plugin", "agent", "part", "search", "filter", "dry-run", "dryRun"]);
+const filterFlags = (a: Args) => Object.fromEntries(Object.entries(a.flags).filter(([k, v]) => !NOT_FILTERS.has(k) && typeof v === "string").map(([k, v]) => [k, String(v).split(",").map((x) => x.trim()).filter(Boolean)]));
+/** A plug-in's mapped library, by its name or id (togeda library map). */
+function mappedLibrary(name: string): Library | null {
+  if (!existsSync(LIB_DIR)) return null;
+  const n = name.toLowerCase();
+  for (const f of readdirSync(LIB_DIR).filter((x) => x.endsWith(".json"))) {
+    const l = JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as Library;
+    if (l.name.toLowerCase() === n || l.plugin.toLowerCase() === n) return l;
+  }
+  return null;
+}
+const entryLine = (e: LibEntry) => {
+  const f = facets(e), pick = (k: string) => (f[k] ?? []).slice(0, 3).join(", ");
+  const bits = [["type", pick("type")], ["mood", pick("mood")], ["genre", pick("genre")], ["timbre", pick("timbre")]].filter(([, v]) => v).map(([k, v]) => `${k} ${v}`);
+  return `${e.name}  [${e.folder}]${e.kind === "multi" ? " (multi)" : ""}${bits.length ? `  ${bits.join(" · ")}` : ""}`;
+};
+
 async function library(a: Args, asJson: boolean, agent = "agent"): Promise<string> {
   const [op, ...words] = a.pos;
   mkdirSync(LIB_DIR, { recursive: true });
@@ -1800,7 +1852,7 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     for (const e of entries) { const top = e.folder.split("/")[0] || "(presets)"; byFolder.set(top, (byFolder.get(top) ?? 0) + 1); }
     const host = entries.filter((e) => e.source === "host").length;
     return asJson ? JSON.stringify({ plugin: lib.plugin, name, entries: entries.length, loadableByName: host, folders: Object.fromEntries(byFolder) })
-      : [`${name}: ${entries.length} sounds mapped (${host} load by name with fx … preset; ${entries.length - host} from its library files, picked in its own browser)`,
+      : [`${name}: ${entries.length} sounds mapped (${host} load by name with fx … preset; ${entries.length - host} from its library files, ${lib.vendor === "Spectrasonics" ? "loaded with fx … patch, fxrack or effect" : "picked in its own browser"})`,
         ...[...byFolder].sort((x, y) => y[1] - x[1]).slice(0, 30).map(([f, n]) => `  ${String(n).padStart(5)}  ${f}`)].join("\n");
   }
   if (op === "search") {
@@ -1816,9 +1868,24 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, limit) });
     return [...hits.slice(0, limit).map((e) => `${e.plugin}: ${e.name}  [${e.folder}]${e.source === "host" ? "  (loads by name)" : ""}${e.description ? `  ${e.description.slice(0, 100)}` : ""}`), `${hits.length} found`].join("\n");
   }
+  if (op === "find" || op === "filters") {
+    // library find <plug-in> [words] [--category … --mood … …] [--max n] | library filters <plug-in> [--filter mood]
+    const lib = mappedLibrary(words[0] ?? "");
+    if (!lib) throw new Error(`no mapped library "${words[0] ?? ""}": togeda library map <plug-in> first`);
+    if (op === "filters") {
+      const vals = libFacetValues(lib.entries), only = a.flags.filter ? String(a.flags.filter).toLowerCase() : null;
+      const keys = [...vals.keys()].filter((k) => !only || k === only);
+      if (asJson) return JSON.stringify(Object.fromEntries(keys.map((k) => [k, Object.fromEntries([...vals.get(k)!].sort((x, y) => y[1] - x[1]))])));
+      const max = a.flags.max ? num(a.flags.max, "max") : only ? 10_000 : 12;
+      return [`${lib.name}: ${lib.entries.length} sounds; filters (values, most used first):`, ...keys.map((k) => { const m = [...vals.get(k)!].sort((x, y) => y[1] - x[1]); return `  --${k} (${m.length}): ${m.slice(0, max).map(([v, n]) => `${v} ${n}`).join(" · ")}${m.length > max ? " …" : ""}`; })].join("\n");
+    }
+    const hits = libFind(lib.entries, filterFlags(a), words.slice(1)), max = a.flags.max ? num(a.flags.max, "max") : 40;
+    if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, max) });
+    return [...hits.slice(0, max).map((e, i) => `${i + 1} ${entryLine(e)}`), `${hits.length} found`].join("\n");
+  }
   if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
-  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
 }
 
 // ---------- Freesound (Leo 2026-11-28, "use freesound for now") ----------
@@ -1928,7 +1995,7 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
       // A sound from its mapped library files (togeda library map): only its own browser loads those.
       const lib = existsSync(libFile(s.plugin)) ? (JSON.parse(readFileSync(libFile(s.plugin), "utf8")) as Library) : null;
       const hit = lib?.entries.find((e) => e.source === "files" && e.name.toLowerCase().includes(want.toLowerCase()));
-      if (hit) throw new Error(`${s.name} loads "${hit.name}" only from its own browser (${hit.folder}): ask the person to pick it there`);
+      if (hit) throw new Error(/spectrasonics/i.test(s.vendor) ? `"${hit.name}" is in ${s.name}'s library files: fx … patch ${t.fx.indexOf(s) + 1} "${hit.name}" loads it` : `${s.name} loads "${hit.name}" only from its own browser (${hit.folder}): ask the person to pick it there`);
       throw new Error(`${s.name} has no preset "${want}" (fx … presets ${t.fx.indexOf(s) + 1} lists them)`);
     }
     ws.send({ t: "loadPreset", track: id, key: s.key, i: j });
@@ -1941,6 +2008,165 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
   } finally {
     await close();
   }
+}
+
+/** A slot's saved settings now: the project's, else the plug-in's own default read through the host. */
+async function currentState(o: Open, t: Track, s: FxSlot): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
+  const have = slotState(o, s);
+  if (have) return { data: have, params: (s.info ?? []).map((p) => ({ ...p, v: s.params[p.id] ?? 0 })) };
+  if (!hostBin()) throw new Error(NO_HOST);
+  const { ws, close } = await openHost();
+  try {
+    const id = `state:${t.id}`;
+    ws.send({ t: "chain", track: id, trackName: `${t.name} (settings)`, project: o.project, projectName: o.name, rate: 48000, slots: [{ key: s.key, plugin: s.plugin, bypass: true, by: s.by, params: s.params, state: null }] });
+    for (;;) {
+      const c = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
+      if (c.t === "error") throw new Error(`${s.name}: ${c.message ?? c.code}`);
+      const st = c.slots?.[0]?.status;
+      if (st === "ok") break;
+      if (st && st !== "loading") throw new Error(`${s.name} didn't load here (${st})`);
+    }
+    ws.send({ t: "state", track: id, key: s.key });
+    const st = await ws.next((x: { t: string; key?: string; track?: string }) => x.t === "state" && x.track === id && x.key === s.key, false, 30_000);
+    ws.send({ t: "unchain", track: id });
+    return { data: st.data, params: st.params ?? [] };
+  } finally { await close(); }
+}
+
+/**
+ * A Spectrasonics plug-in's saved settings (an AU's ClassInfo: a property list whose data0 is the plug-in's own
+ * XML) with one element changed: `edit` gets the XML and gives it back. Through plutil, so Mac only, as the
+ * plug-ins are. Kept by hash in the project when large, as the app keeps them.
+ */
+function editSpectrasonicsState(o: Open, t: Track, s: FxSlot, state: { data: string; params: (FxParamInfo & { v: number })[] }, edit: (xml: string) => string) {
+  const dir = mkdtempSync(join(tmpdir(), "togeda-state-")), bin = join(dir, "s.plist");
+  try {
+    writeFileSync(bin, Buffer.from(state.data, "base64"));
+    const xmlPlist = execFileSync("plutil", ["-convert", "xml1", "-o", "-", bin], { encoding: "utf8", maxBuffer: 64 << 20 });
+    const m = /(<key>data0<\/key>\s*<data>)([\s\S]*?)(<\/data>)/.exec(xmlPlist);
+    if (!m) throw new Error(`${s.name}: its saved settings aren't the kind Togeda can change (no data0)`);
+    const xml = Buffer.from(m[2].replace(/\s+/g, ""), "base64").toString("utf8");
+    const next = edit(xml);
+    writeFileSync(join(dir, "x.plist"), xmlPlist.slice(0, m.index) + m[1] + Buffer.from(next, "utf8").toString("base64") + m[3] + xmlPlist.slice(m.index + m[0].length));
+    execFileSync("plutil", ["-convert", "binary1", "-o", bin, join(dir, "x.plist")]);
+    const bytes = readFileSync(bin), b64 = bytes.toString("base64");
+    if (b64.length <= MAX_FX_STATE) o.model.setFxState(t.id, s.key, s.plugin, b64, state.params);
+    else { const hash = createHash("sha256").update(bytes).digest("hex"); o.parts.plugins.set(hash, b64); o.model.setFxStateHash(t.id, s.key, s.plugin, hash, state.params); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * `fx <p> <track> patch <n> [<name>] [--search words] [--category … --mood … …] [--list n] [--part 1-8]`: a
+ * Spectrasonics patch (Omnisphere, Keyscape, Trilian) from the person's own library files on this Mac into that
+ * insert's part (1 by default; a multi's other parts as they were): by its name, else the best match of the
+ * filters and words in the mapped library (togeda library map <plug-in>); --list shows the first n instead.
+ * Leo 2026-11-28, "load from your Omnisphere library", "load all patches", "by category and filters too?".
+ */
+async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: Args): Promise<string> {
+  const product = ["Omnisphere", "Keyscape", "Trilian"].find((p) => s.name.toLowerCase().includes(p.toLowerCase()));
+  if (!product || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: patches load only into Spectrasonics plug-ins (Omnisphere, Keyscape, Trilian)`);
+  const filters = filterFlags(a), search = typeof a.flags.search === "string" ? a.flags.search.split(/\s+/) : [];
+  let pick = name;
+  if (!name || Object.keys(filters).length || search.length || a.flags.list) {
+    const lib = mappedLibrary(product);
+    if (!lib) throw new Error(`togeda library map ${product} first (filters and search use the map)`);
+    const hits = libFind(lib.entries.filter((e) => e.kind !== "multi"), filters, [...(name ? name.split(/\s+/) : []), ...search]);
+    if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [...hits.slice(0, n).map((e, i) => `${i + 1} ${entryLine(e)}`), `${hits.length} found`].join("\n"); }
+    if (!hits.length) throw new Error(`no ${product} patch with those filters and words (library find ${product} … shows what there is)`);
+    pick = hits[0].name;
+  }
+  const patch = spectrasonicsPatch(product, pick);
+  if (!patch) throw new Error(`no ${product} patch "${pick}" in this Mac's library files`);
+  const part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
+  if (part < 1 || part > 8) throw new Error("--part is 1 to 8");
+  const state = await currentState(o, t, s);
+  editSpectrasonicsState(o, t, s, state, (xml) => {
+    // The multi's parts are its <SynthEngine> elements in order; part n's is swapped for the patch's.
+    let at = -1;
+    for (let k = 0; k < part; k++) { at = xml.indexOf("<SynthEngine", at + 1); if (at < 0) throw new Error(`${s.name}'s settings have no part ${part}`); }
+    const end = xml.indexOf("</SynthEngine>", at);
+    return xml.slice(0, at) + patch.engine + xml.slice(end + "</SynthEngine>".length);
+  });
+  return `${s.name} part ${part}: ${patch.name}  [${patch.folder}]`;
+}
+
+/** Omnisphere's values as its files keep them: a 32-bit float's bits in hex ("3f800000" is 1), "0" for 0. */
+const omniHex = (v: number) => { if (v === 0) return "0"; const b = Buffer.alloc(4); b.writeFloatBE(v); return b.toString("hex").replace(/^0+(?=.)/, ""); };
+
+/**
+ * Where an Omnisphere effects rack sits in its saved XML: a part's own rack (`part`, the default), one of its
+ * four layers' (`layer:a`-`layer:d`), an Aux's (`aux:1`-`aux:4`) or the Master's. Gives the rack's inside's
+ * start and end.
+ */
+function omniRack(xml: string, to: string, part: number): { a: number; b: number } {
+  const inner = (open: string, close: string, from = 0, until = xml.length) => {
+    const i = xml.indexOf(open, from);
+    if (i < 0 || i > until) throw new Error(`no ${to} effects rack in these settings`);
+    const a = xml.indexOf(">", i) + 1, b = xml.indexOf(close, a);
+    return { a, b };
+  };
+  const t = to.toLowerCase();
+  if (t === "master") return inner("<MEffRack", "</MEffRack>");
+  const aux = /^aux:?([1-4])$/.exec(t);
+  if (aux) return inner(`<AEffRack${Number(aux[1]) - 1}`, `</AEffRack${Number(aux[1]) - 1}>`);
+  let at = -1;
+  for (let k = 0; k < part; k++) { at = xml.indexOf("<SynthEngine", at + 1); if (at < 0) throw new Error(`no part ${part}`); }
+  const end = xml.indexOf("</SynthEngine>", at);
+  const layer = /^layer:?([a-d])$/.exec(t);
+  if (layer) {
+    let v = at;
+    for (let k = 0; k <= "abcd".indexOf(layer[1]); k++) { v = xml.indexOf("<VOICE", v + 1); if (v < 0 || v > end) throw new Error(`part ${part} has no layer ${layer[1].toUpperCase()}`); }
+    return inner("<EFFRACK", "</EFFRACK>", v, xml.indexOf("</VOICE>", v));
+  }
+  if (t !== "part") throw new Error("--to part | layer:a-d | aux:1-4 | master");
+  return inner("<EFFRACK", "</EFFRACK>", xml.lastIndexOf("</VOICE>", end), end);
+}
+
+/**
+ * `fx <p> <track> fxrack <n> <rack preset> [--to …] [--part n]`: one of Omnisphere's FX rack presets (its library's
+ * Racks) onto a part, layer, Aux or the Master; `fx … effect <n> <effect> [--preset <name>] [--slot 1-4] [--to …]
+ * [--part n] [--set P3=0.4,P5=0.2] [--off]`: one unit (PRO-Verb, Vintage British Desk…) into a slot, from its own
+ * preset or its default, with settings by number (0-1): the library files don't name them; --off empties the slot.
+ * Read from the person's own library files and written into the saved state, as patches are.
+ */
+async function omnisphereFx(o: Open, t: Track, s: FxSlot, action: "fxrack" | "effect", name: string, a: Args): Promise<string> {
+  if (!/omnisphere/i.test(s.name) || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: Omnisphere's effects only go into Omnisphere`);
+  const to = typeof a.flags.to === "string" ? a.flags.to : "part", part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
+  let mods: string[] = [], said = "";
+  if (action === "fxrack") {
+    if (!name) throw new Error("fx … fxrack <n> <rack preset name> (library find Omnisphere --kind rack lists them)");
+    const r = spectrasonicsFx("Omnisphere", "rack", name);
+    if (!r) throw new Error(`no Omnisphere FX rack "${name}" in this Mac's library files`);
+    mods = r.modules; said = `rack ${r.name} [${r.folder}]`;
+  } else if (!a.flags.off) {
+    if (!name) throw new Error("fx … effect <n> <effect name> [--preset …] (library filters Omnisphere --filter library lists the effects)");
+    const r = spectrasonicsFx("Omnisphere", "effect", typeof a.flags.preset === "string" ? a.flags.preset : "Default Preset", name) ?? spectrasonicsFx("Omnisphere", "effect", "", name);
+    if (!r) throw new Error(`no Omnisphere effect "${name}" in this Mac's library files`);
+    mods = r.modules.slice(0, 1); said = `${r.folder} ${r.name}`;
+  }
+  const sets = typeof a.flags.set === "string" ? a.flags.set.split(",").map((x) => x.split("=")).map(([k, v]) => [k.trim().toUpperCase(), Math.max(0, Math.min(1, Number(v)))] as const) : [];
+  if (sets.some(([k, v]) => !/^P\d+$/.test(k) || !Number.isFinite(v))) throw new Error("--set P<n>=<0-1>, for example --set P3=0.4");
+  const state = await currentState(o, t, s);
+  let before: string[] = [];
+  editSpectrasonicsState(o, t, s, state, (xml) => {
+    const r = omniRack(xml, to, part);
+    const have = [...xml.slice(r.a, r.b).matchAll(/<EFFMODULE\b[\s\S]*?<\/EFFMODULE>/g)].map((x) => x[0]);
+    before = have.map((x) => /Type="([^"]*)"/.exec(x)?.[1] ?? "?");
+    const empty = (have[0] ?? "").replace(/Type="[^"]*"/, 'Type="No Effect"').replace(/ P(\d+)="[^"]*"/g, ' P$1="0"').replace(/Active="[^"]*"/, 'Active="0"');
+    let next: string[];
+    if (action === "fxrack") next = have.map((_, i) => mods[i] ?? empty);
+    else {
+      const slot = a.flags.slot !== undefined ? Math.round(num(a.flags.slot, "slot")) - 1 : Math.max(0, before.indexOf("No Effect"));
+      if (slot < 0 || slot >= have.length) throw new Error(`--slot is 1 to ${have.length}`);
+      let unit = a.flags.off ? empty : mods[0] ?? have[slot];
+      if (!a.flags.off && !mods.length) unit = have[slot];
+      for (const [k, v] of sets) unit = new RegExp(` ${k}="`).test(unit) ? unit.replace(new RegExp(` ${k}="[^"]*"`), ` ${k}="${omniHex(v)}"`) : unit;
+      next = have.map((x, i) => (i === slot ? unit : x));
+      said = `${said || "slot"} in slot ${slot + 1}${sets.length ? ` (${sets.map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}`;
+    }
+    return xml.slice(0, r.a) + next.join(" ") + xml.slice(r.b);
+  });
+  return `${s.name} ${to === "part" ? `part ${part}` : to}: ${action === "effect" && a.flags.off ? "slot emptied" : said} (was: ${before.join(", ")})`;
 }
 
 /** A section's time, as the app has it: the last one ends at the project's end, on a whole bar. */
@@ -2368,10 +2594,11 @@ export const OPS: Record<string, Op> = {
     },
   },
   arrange: {
-    usage: "arrange <project> <genre> [--key Am] [--bars n | --form \"intro 8, drop 16, break 4…\"] [--bpm [n]] [--sig 7/8] [--steps n] [--melody] [--seed n] [--at <bar>]", write: true,
+    usage: "arrange <project> <genre> [--key Am] [--bars n | --form \"intro 8, drop 16, break 4…\"] [--bpm [n]] [--sig 7/8] [--steps n] [--melody] [--seed n] [--at <bar>] | arrange <project> --like <profile> [--key Am] [--bars n] [--bpm n] [--seed n]", write: true,
     help: "a whole song from the generative side: the genre's form as sections, drums with fills, builds, drops and breaks, a bass locked to the kick, chords, arps (and a melody): house, techno, trance, garage, breakbeat, dnb, dubstep, trap, electro",
     run: (o, a) => {
       const m = o.model, genre = String(a.pos[0] ?? "").toLowerCase();
+      if (typeof a.flags.like === "string") return arrangeFromProfile(o, a, String(a.flags.like));
       if (!FORMS[genre]) throw new Error(`arrange <project> <genre>: ${Object.keys(FORMS).join(", ")}`);
       if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
       const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : true };
@@ -2815,6 +3042,12 @@ export const OPS: Record<string, Op> = {
         return [`${s.name} (${s.vendor} ${s.format})${s.bypass ? " bypassed" : ""}`, ...(info.length
           ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? x.text ?? "?"}${x.unit && p[x.id] !== undefined ? ` ${x.unit}` : ""}`)
           : ["  no parameter names: the plug-in host couldn't load it here (set by id meanwhile)"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
+      } else if (action === "fxrack" || action === "effect") {
+        // Omnisphere's own effects (Leo 2026-11-28, "omnisphere fx as well?"): a rack preset, or one unit and its settings.
+        return omnisphereFx(o, m.track(t.id) ?? t, s, action, args.slice(1).join(" "), a);
+      } else if (action === "patch") {
+        // A Spectrasonics patch from the person's own library files, by name or by filters (Leo 2026-11-28).
+        return spectrasonicsLoad(o, m.track(t.id) ?? t, s, args.slice(1).join(" "), a);
       } else if (action === "presets" || action === "preset") {
         // The plug-in's own presets (its factory list and preset files), through the headless plug-in host.
         return pluginPresets(o, m.track(t.id) ?? m.masterTrack() ?? t, s, action === "preset" ? args.slice(1).join(" ") : null, action === "presets" ? args.slice(1).join(" ") : "");
@@ -2986,6 +3219,15 @@ function setIcon(o: Open, agent: string, icon: string | null) {
   if (!icon || o.model.meta.get(`agentIcon:${agent}`) === icon) return;
   o.model.meta.set(`agentIcon:${agent}`, icon);
   o.doc.commit();
+}
+
+/**
+ * A run as a person reads it in Comments and History: plug-in ids as their names ("fx Bass add Omnisphere",
+ * not AU:aumu:Ambr:GOSW), so a card says what was added.
+ */
+function whatOf(cmd: string, args: string[]): string {
+  const named = args.map((x) => { if (!/^(AU|VST3|CLAP):/.test(x)) return x; try { return findPlugin(x).name; } catch { return x; } });
+  return [cmd, ...named].join(" ");
 }
 
 /**
@@ -3535,6 +3777,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       o.parts.plugins = new Map(src.parts.plugins); // plug-in settings stored by hash travel with the file
       doc.commit();
     }
+    // Made by an agent (Leo 2026-11-28, "not useful info on new tracks"): until a person edits it, the agents'
+    // runs on it are one edit in Comments ("Claude made Windhover test"), not a card per step (agentEdits.ts).
+    o.model.meta.set("madeBy", agent);
+    doc.commit({ message: `${agent}: new ${name}` });
     await saveKept(o);
     return info(o);
   }
@@ -3551,7 +3797,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     o.agent = agent;
     o.what = lines.length === 1 ? lines[0] : `batch of ${lines.length}`;
     // One name for the whole batch: Revert takes it back as one.
-    const off = nameCommits(o, agent, lines.length === 1 ? lines[0] : `batch of ${lines.length}: ${lines.slice(0, 3).join("; ")}${lines.length > 3 ? "; …" : ""}`);
+    const said = lines.map((l) => { const [c, ...r] = l.split(/\s+/); return whatOf(c, r); });
+    const off = nameCommits(o, agent, said.length === 1 ? said[0] : `batch of ${said.length}: ${said.slice(0, 3).join("; ")}${said.length > 3 ? "; …" : ""}`);
     const before = o.doc.oplogVersion();
     setIcon(o, agent, icon);
     const look = dry || asJson ? data(o) : null;
@@ -3581,7 +3828,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const runOp = async () => {
   const o = await openKept(path);
   o.agent = agent;
-  o.what = [cmd, ...rest.filter((x) => x !== path)].join(" ");
+  o.what = whatOf(cmd, rest.filter((x) => x !== path));
   const off = op.write ? nameCommits(o, agent, o.what) : () => {};
   const before = o.doc.oplogVersion();
   const look = op.write && (dry || asJson) ? data(o) : null;

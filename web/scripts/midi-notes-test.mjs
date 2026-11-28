@@ -149,6 +149,30 @@ const bar = 4 * PPQ;
   ok("a track the agent made goes", !leo.track(t2));
 }
 
+{ // A project an agent made (togeda new: meta madeBy): its runs are one edit until a person edits it, then one card each.
+  const docA = new LoroDoc();
+  const claude = new Model(docA, "claude");
+  claude.meta.set("madeBy", "Claude");
+  docA.commit({ message: "Claude: new Song" });
+  // As the command line names every commit of a run (togeda.ts nameCommits).
+  const run = (what, f) => { const off = docA.subscribePreCommit((e) => { e.modifier.setMessage(`Claude: ${what}`); }); f(); docA.commit(); off(); };
+  run("arrange --like Viatrium", () => ops.midiTrack(claude, "Bass", { by: "Claude" }));
+  run("fx Bass add Omnisphere", () => claude.meta.set("x", 1));
+  run("fx Bass patch 1 Bow Flow Strings", () => claude.meta.set("x", 2));
+  const leo = new LoroDoc();
+  leo.import(docA.export({ mode: "snapshot" }));
+  const built = agent.foldBuild(leo, agent.agentEdits(leo));
+  ok("an agent-made project is one edit", built.length === 1 && built[0].what === "made this project" && built[0].build === 4, JSON.stringify(built.map((e) => [e.what, e.build])));
+  // Leo edits, then the agent adds a track: that one is a card of its own.
+  const lm = new Model(leo, "leo");
+  lm.meta.set("y", 1); leo.commit();
+  docA.import(leo.export({ mode: "update", from: docA.oplogVersion() }));
+  run("midi-track Keys", () => ops.midiTrack(claude, "Keys", { by: "Claude" }));
+  leo.import(docA.export({ mode: "update", from: leo.oplogVersion() }));
+  const now = agent.foldBuild(leo, agent.agentEdits(leo));
+  ok("after a person's edit, an agent's run is its own card again", now.length === 2 && now[0].what === "midi-track Keys" && now[1].what === "made this project", JSON.stringify(now.map((e) => e.what)));
+}
+
 { // Locked for agents (pick 15): an agent's edit leaves locked notes alone; the person still edits them; a locked clip refuses agents.
   const m = song();
   const t = m.addMidiTrack("Bass");

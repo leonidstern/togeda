@@ -145,7 +145,13 @@ edits too, versioning, smart undo"): every commit of a run is named
 minutes, the newest 10, the CLI keeps to it). The open window saves a version
 before each run it brings in, named after it ("Before Claude: tempo 98"), so
 History › Versions goes back to just before any agent's edit. Edit's Revert
-Agent Edit (the window's smart undo) reads the same names.
+Agent Edit (the window's smart undo) reads the same names. Plug-in ids in a
+command are written as the plug-in's name ("fx Bass add Omnisphere"). A project
+`togeda new` made carries meta `madeBy`. Until a person's first edit (any commit
+without an agent's name), all its agent runs are one edit, "made <project>"
+(agentEdits.ts `foldBuild`; the Comments thread names its tracks and plug-ins).
+Its Revert takes the whole build back. Runs after that are an edit each (Leo
+2026-11-28, "not useful info on new tracks").
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
@@ -386,10 +392,39 @@ files; these load by name with `fx … preset`) and, through
 `LIBRARY_READERS`, library files it keeps in a readable form
 (Spectrasonics' STEAM `Settings Library/**.db`: an XML file table, then each
 patch with its `ATTRIB_VALUE_DATA` tags and description; Omnisphere here:
-36,159 patches in 1.3 s). `library search` reads them all. Omnisphere's
-patches can't be loaded from outside (the instrument isn't hosted; FX-
-Omnisphere's state ignores a patch written into it), so those are picked in
-its own browser; agents suggest them by name. Nothing is sent anywhere.
+35,663 patches, 496 multis and its FX presets, 38,548 items in 4 s). `library
+search` reads them all.
+
+Spectrasonics patches and FX load (Leo 2026-11-28, "load from your Omnisphere
+library", "load all patches", "by category and filters too?", "omnisphere fx as
+well?"): from the person's own library files on this Mac into the insert's saved
+state (the AU's ClassInfo, whose `data0` is the plug-in's own XML; edited through
+plutil, kept by hash in the project when large), never fetched or sent anywhere.
+- `library filters Omnisphere [--filter mood]`: each filter and its values, as the
+  files hold them: library, category, subcategory, kind (patch, multi, rack,
+  effect), type, genre, mood, complexity, timbre, soundsource, author, keyword,
+  group, model, technique, gender, osctype. The files have no envelope tag.
+- `library find Omnisphere [words] --category Strings --mood Dark,Tense --timbre
+  Bowed`: filters AND together, values within one OR (equal, or contained, any
+  case); words in the name rank first.
+- `fx <p> <track> patch <n> "Bow Flow Strings" [--part 1-8]`, or the same filters
+  and `--search "dark strings"` for the best match, `--list 20` for the first 20.
+  The patch replaces that part's `<SynthEngine>` and keeps its own FX.
+- `fx … fxrack <n> "Majestic Hall" [--to part | layer:a-d | aux:1-4 | master]`: one of
+  the library's FX racks (`--kind rack`) into that rack's 4 slots;
+  `fx … effect <n> PRO-Verb [--preset Ambience] [--slot 1-4] [--set P0=0.3] [--off]`:
+  one unit from its own preset. Settings go by number (P0-P14, 0-1): the files
+  don't name them (PRO-Verb's P0 is its mix: 0 brought a hit back to dry).
+  Checked silently on one taiko hit: Majestic Hall made the tail 3.4 → 5.1 s long
+  and the level 1-3 s after it −46.8 → −24.0 dB.
+
+Omnisphere headless (2026-11-28): its engine starts only once its editor view
+exists, so the AU host makes that view for Spectrasonics instruments and never
+shows it (`AuPlugin::wakeView`, no window, nothing on screen), and the headless
+host's plug-in helper keeps a real main thread (a CFRunLoop instead of
+`dispatch_main`, whose pool threads made Omnisphere's view creation crash).
+Before: peak 0 on every note; after: a test bounce at −18.7 LUFS. Other
+vendors' library files stay names to suggest: picked in their own browser.
 
 **Freesound** (Leo 2026-11-28, "use freesound for now": the one third-party
 service allowed for sounds): `togeda library freesound <words>` searches
@@ -586,6 +621,25 @@ gives each one's median and 10-90%. `taste check` and `compare --taste` say
 where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
 (cached in ~/.togeda/taste/music-1 by path, size, time).
+
+A draft like a profile (Leo 2026-11-28, "ok", "why not drums/melody?"; named
+`--like`): `arrange <p> --like <profile> [--bars n] [--bpm n] [--key …] [--seed n]`
+(web/generative/like.ts) writes a whole draft whose numbers fall inside the
+profile's ranges, from statistics only, never a song's notes or loop. Profiles keep
+each song's shape (taste.ts `shapeOf`: section lengths and levels, each drum step's
+chance, swing, feel, the chord loop as numerals, the top line's range, steps,
+density and repetition). The draft takes the median form (sections, intro, the bar
+of full energy, contrast, builds, fills, gaps, impacts, a break as long as the
+songs' break share), a new numeral loop from the songs' chord moves (never one of
+their loops, rotations included), drums from the step chances, a bass and a chord
+ostinato as busy as the songs' hits a second per band (in every section, so the low
+end never drops out; a break is quieter, not emptier) and a legato top line with
+their range, steps and notes a bar. The fresh draft against Viatrium (17 songs):
+8 measures outside before the density fix, 4 after (2 of them test tones: the top
+band and width). headless-e2e checks a fresh draft against a profile of three
+arranged songs: at most half outside, and density, breaks, low end and top line
+near the profile. `taste check` on a project prints its instruments when a MIDI
+track has one (a dry bounce would mute them).
 
 Links (Leo 2026-11-28: "need on request", "muted players, 5 at once", "listen full
 tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts):

@@ -202,6 +202,33 @@ try {
     ok(/2 new decisions measured/.test(ln) && /too few to learn from/.test(ln) && readFileSync(join(TD, "decisions.jsonl"), "utf8").trim().split("\n").length === 2, "taste learn: both measured and logged, nothing learned under 10");
     ok(/too few to rank/.test(togeda("taste", "rank", E, E)), "taste rank: in the order given under 10 decisions");
     ok(fails("taste", "check", E, "Nobody"), "taste check: an unknown profile is an error");
+    // arrange --like (Leo 2026-11-28): a profile of three arranged songs (bounced), then a fresh draft from it; its
+    // taste check should find it inside the profile on most measures.
+    {
+      const refs = [];
+      for (const [g, seed] of [["house", 1], ["house", 2], ["trance", 3]]) {
+        const R = join(tmp, `Ref-${g}-${seed}`);
+        togeda("new", R, "--name", `Ref ${seed}`);
+        togeda("arrange", R, g, "--bpm", "--seed", String(seed), "--melody");
+        togeda("bounce", R, join(tmp, `ref-${seed}.wav`), "--dry");
+        refs.push(join(tmp, `ref-${seed}.wav`));
+      }
+      togeda("taste", "add", "Arranged", ...refs);
+      const D = join(tmp, "Draft");
+      togeda("new", D, "--name", "Draft");
+      const made = togeda("arrange", D, "--like", "Arranged", "--seed", "4");
+      const tc = json("taste", "check", D, "Arranged").result;
+      // (Three songs make narrow ranges: most measures inside is the bar, not all.)
+      const compared = Object.keys(tc.measures).length, outside = tc.outside.filter((l) => !/^inside|^(the start|the first|before|after|the last|the end)/.test(l)).length;
+      ok(/like Arranged \(3 songs\)/.test(made) && /chords: /.test(made) && json("info", D).result.tracks.some((t) => t.name === "Melody") && outside <= compared / 2,
+        `arrange --like: a draft from a profile, ${compared - outside} of ${compared} measures inside its ranges`);
+      // The ones the first drafts missed (density per band, breaks, the low end, the top line): each within a loose
+      // margin of the profile's own range (three songs: a range can be a single value).
+      const near = (k, by) => { const r = tc.measures[k]; return !r || (r.yours >= Math.min(r.p10, r.median) - by(r) && r.yours <= Math.max(r.p90, r.median) + by(r)); };
+      const loose = (r) => Math.max(0.5, Math.abs(r.median) * 0.4);
+      const missed = ["busyLow", "busyMid", "breakShare", "dropoutShare", "hookRange", "hookNotes"].filter((k) => !near(k, k.endsWith("Share") ? () => 0.15 : loose));
+      ok(!missed.length, `arrange --like: density, breaks, low end and top line near the profile${missed.length ? ` (outside: ${missed.map((k) => `${k} ${tc.measures[k].yours} vs ${tc.measures[k].p10}-${tc.measures[k].p90}`).join(", ")})` : ""}`);
+    }
     {
       // Links only ever played (muted players): a stand-in player (no sound at all) that logs when each slot starts and ends.
       const player = join(tmp, "togeda-listen"), log = join(tmp, "players.log");
