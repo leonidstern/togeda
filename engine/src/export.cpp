@@ -297,7 +297,28 @@ double LoudnessMeter::range() const {
 }
 
 double LoudnessMeter::truePeakDb() const {
-    const float p = std::max(truePeak_, samplePeak_);
+    // The interpolator delays what it sees: a peak between the last samples
+    // is still in its history. Run zeros through a copy of the history until
+    // it is out (the zeros are no audio: nothing else counts them).
+    float tail = 0;
+    {
+        std::vector<float> hist = hist_;
+        int pos = histPos_;
+        for (int n = 0; n < kTaps; ++n) {
+            pos = (pos + 1) % kTaps;
+            for (int ch = 0; ch < 2; ++ch) {
+                float* h = &hist[std::size_t(ch * kTaps)];
+                h[pos] = 0.0f;
+                for (int p = 0; p < 4; ++p) {
+                    const float* t = &taps_[std::size_t(p * kTaps)];
+                    float y = 0;
+                    for (int k = 0; k < kTaps; ++k) y += t[k] * h[(pos - k + kTaps) % kTaps];
+                    tail = std::max(tail, std::fabs(y));
+                }
+            }
+        }
+    }
+    const float p = std::max({truePeak_, samplePeak_, tail});
     return p > 0 ? 20.0 * std::log10(p) : -std::numeric_limits<double>::infinity();
 }
 
