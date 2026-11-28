@@ -755,6 +755,15 @@ clears the bar. Edit › **Revert Last Agent Edit** does the same for the
 newest one. Anything you changed after the agent stays as you left it, and
 **Cmd+Z** brings the agent's edit back.
 
+The bars an agent changed are tinted in its color on the tracks until you
+keep or revert them, and the bar says where ("Bass, bars 5–8"), so you know
+where to listen. An agent's edit never lands in the middle of what you're
+doing: while you drag something or type, it waits until you let go.
+
+To ask an agent for a change, select bars on a track and add a comment
+("busier here, stay in A minor"). The agent reads it, makes its edit and
+answers in the comment's thread under its own name.
+
 ## Moving around
 
 **Get anywhere in a keystroke.**

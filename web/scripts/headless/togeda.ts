@@ -17,6 +17,7 @@ import { dbToGain, Engine } from "../../src/arrange/engine";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { Warps } from "../../src/arrange/warp";
 import { midiClip, midiTrack, readNotes, setNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { addComment, listComments, replyTo } from "./comments";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -300,7 +301,7 @@ const notesArg = (a: Args, key = "notes"): NoteIn[] => {
   if (!Array.isArray(v)) throw new Error(`--${key}: a list of notes`);
   return v as NoteIn[];
 };
-const by = (a: Args) => String(a.flags.by ?? process.env.TOGEDA_AGENT ?? "Agent");
+const by = (a: Args) => String(a.flags.by ?? a.flags.agent ?? process.env.TOGEDA_AGENT ?? "Agent");
 const num = (v: unknown, what: string) => { const n = Number(v); if (!Number.isFinite(n)) throw new Error(`${what}: a number, not "${v}"`); return n; };
 
 export const OPS: Record<string, Op> = {
@@ -347,6 +348,24 @@ export const OPS: Record<string, Op> = {
       const ids = setNotes(o.model, c.id, { add: notesArg(a, "add"), remove: a.flags.remove ? String(a.flags.remove).split(",") : [], clear: !!a.flags.clear }, { by: by(a) });
       return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
     },
+  },
+  comments: {
+    usage: "comments <project> [--all]", help: "open comments (--all: resolved too) with their place: track and bars",
+    run: (o, a) => listComments(o as never, !!a.flags.all),
+  },
+  comment: {
+    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>]", write: true, help: "a comment from the agent: on a track's bars, a moment, or the whole project",
+    run: (o, a) => {
+      const words = a.pos.join(" ");
+      const anchor = a.flags.at
+        ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
+        : { k: "song" as const };
+      return `comment ${addComment(o as never, words, anchor, by(a))}`;
+    },
+  },
+  reply: {
+    usage: "reply <project> <comment id> <words> [--resolve]", write: true, help: "an answer in a comment's thread, under the agent's name",
+    run: (o, a) => { const [id, ...words] = a.pos; return replyTo(o as never, id, words.join(" "), by(a), !!a.flags.resolve); },
   },
   return: { usage: "return <project>", write: true, help: "a new return track (up to 4)", run: (o) => { o.model.addReturn(); return "return added"; } },
   rename: {
@@ -583,7 +602,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   flags.readOnly = false; flags.commentsChanged = false; // a kept project (serve) carries them from the last run
   try { r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   if (op.write && !flags.readOnly) {
-    if (o.doc.oplogVersion().compare(before) === 0) throw new Error("nothing changed (a protected track, or the same value)");
+    if (o.doc.oplogVersion().compare(before) === 0 && !flags.commentsChanged) throw new Error("nothing changed (a protected track, or the same value)");
     await saveKept(o);
   }
   return text(r);

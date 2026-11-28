@@ -38,7 +38,7 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
-import { agentEdits } from "./agentEdits";
+import { editPlaces, openAgentEdits } from "./agentEdits";
 import { revertAgentEdits } from "./ui/AgentBar";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, notesIn, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, lanePts, replaceRange, TARGETS, targetName } from "./automation";
@@ -1527,6 +1527,10 @@ function sceneNow(): Scene {
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     strip: stripDraw(rowOf),
+    // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color.
+    tints: canEdit() ? recentAgentEdits().flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
+      const row = rowOf.get(x.track); return row === undefined ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
+    })) : [],
     quant: quantDraw(rows),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
       : st.laneSel ? { s: st.laneSel.s, e: st.laneSel.e, rows: rows.flatMap((r, i) => (r.key === `${st.laneSel!.track}/${st.laneSel!.lane}` ? [i] : [])) } : null,
@@ -5090,13 +5094,8 @@ function newTrack() {
   ui.bump();
   requestAnimationFrame(() => reveal(id, null)); // again once heights that follow the headers have settled
 }
-/** Agents' edits of the last day, read again only when the project's history grows (menus ask often). */
-let agentMemo: { key: string; list: ReturnType<typeof agentEdits> } | null = null;
-function recentAgentEdits() {
-  const key = `${JSON.stringify(model.doc.oplogFrontiers())}|${Math.floor(Date.now() / 60000)}`;
-  if (agentMemo?.key !== key) agentMemo = { key, list: agentEdits(model.doc, Date.now() - 24 * 3600 * 1000) };
-  return agentMemo.list;
-}
+/** Agents' edits of the last day nobody kept or reverted here (agentEdits.ts openAgentEdits). */
+const recentAgentEdits = () => openAgentEdits(model.doc, project);
 /** New MIDI Track (Leo 2026-11-28, piano roll stage 1): as New Audio Track, named "MIDI N". */
 function newMidiTrack() {
   if (!canEdit()) return;
@@ -7928,6 +7927,8 @@ function browserMenus(inWin = false): MenuEntry[] {
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
     o, () => {}, new AbortController().signal),
   scene: () => scene,
+  /** Tests: resolves when an agent's edit may come in (no drag, no typing; ui stage 2 pick 24). */
+  untilFree: () => untilFree(),
   rows: () => rows,
   collab: () => collab,
   /** Tests: Share's Put Online for a song that's only here. */
@@ -8169,12 +8170,31 @@ if (inApp && !REVIEW) {
   }, 500);
 }
 
+/**
+ * Agents' edits wait while you work (Leo 2026-11-28, stage 2 pick 24): an edit
+ * from the project folder lands after a drag ends (a note, a clip, a fader),
+ * and after you stop typing in a field or a comment box (at most 30 s), so
+ * nothing moves under your hands. The info bar says it's waiting.
+ */
+async function untilFree() {
+  const typing = () => { const a = document.activeElement as HTMLElement | null; return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable); };
+  const t0 = Date.now();
+  let said = false;
+  while (dragging() || (typing() && Date.now() - t0 < 30_000)) {
+    if (!said) { info.drag("An agent's edit is waiting: it comes in when you let go."); said = true; }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  if (said) info.drag("");
+}
+
 // The Togeda window copies the open song to ~/Music/Togeda (./songFolder.ts); not a version or a review.
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
 }, async (p, token, changed, audio) => {
   // Edits to the project's folder from outside the window (headless agents, ./songMerge.ts takeOutside).
+  if (p !== project || !sync) return;
+  await untilFree();
   if (p !== project || !sync) return;
   const parts: SongParts = changed ? await readSongFile(await bridge.openRead(token)) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
   await takeOutside({

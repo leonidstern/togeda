@@ -62,6 +62,13 @@ Agent Edit (the window's smart undo) reads the same names.
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
+Comments (piano roll stage 2): `togeda comments <project>` lists the open
+comments with their place (track, bars), `togeda reply <project> <id> <words>
+[--resolve]` answers in a thread, and `togeda comment <project> <words>
+[--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+The window shows an agent's edits in the agent bar with Revert, tints the
+bars it changed, and holds a pickup while the person drags or types.
+
 MIDI notes (piano roll stage 1, `src/arrange/midiOps.ts`): pitch as a name
 (C3 is middle C, 60, as in Live; F#2, Bb1) or 0-127; `at` and `length` in
 beats from the clip's start; velocity 1-127 (100). Each command is one commit

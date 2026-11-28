@@ -188,7 +188,10 @@ await page.evaluate((id) => {
   m.doc.import(fork.export({ mode: "update", from: m.doc.oplogVersion() }));
 }, clip);
 await sleep(400);
-ok("the agent bar names the agent's edit", (await page.locator("#agent-bar").innerText().catch(() => "")).includes("Add Notes on MIDI 1"));
+const barText = await page.locator("#agent-bar").innerText().catch(() => "");
+ok("the agent bar names the agent's edit and where", barText.includes("Add Notes on MIDI 1") && barText.includes("MIDI 1, bar 2"), barText.replace(/\n/g, " | "));
+const tints = await page.evaluate(() => __arrange.scene().tints ?? []);
+ok("the bar it changed is tinted on the timeline", tints.length === 1 && tints[0].s === bar && tints[0].e === 2 * bar, JSON.stringify(tints));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "agent-bar.png") });
 const before = (await notes()).length;
 await page.locator("[data-agent-revert]").first().click();
@@ -198,6 +201,19 @@ await page.locator("#piano-roll canvas").focus();
 await page.keyboard.press(`${mod}+z`);
 await sleep(300);
 ok("Cmd+Z brings the agent's edit back", (await notes()).length === before, String((await notes()).length));
+
+// 12. An agent's edit waits while you drag a note (pick 24): untilFree resolves only once the drag ends.
+r = await roll();
+const vis = (await notes()).filter((x) => x.p <= r.top && x.p > r.top - 12 && x.t < bar).sort((a, b) => a.t - b.t)[0];
+await page.mouse.move(r.x(vis.t + vis.d / 2), r.y(vis.p));
+await page.mouse.down();
+await page.mouse.move(r.x(vis.t + vis.d / 2) + 30, r.y(vis.p), { steps: 3 });
+await page.evaluate(() => { window.__free = false; __arrange.untilFree().then(() => { window.__free = true; }); });
+await sleep(600);
+const heldWhileDragging = !(await page.evaluate(() => window.__free));
+await page.mouse.up();
+await sleep(400);
+ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDragging && (await page.evaluate(() => window.__free)), `${heldWhileDragging} ${await page.evaluate(() => [window.__free, document.activeElement?.tagName])}`);
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

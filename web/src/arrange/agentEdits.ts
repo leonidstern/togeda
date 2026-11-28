@@ -7,6 +7,7 @@
 // is kept, as Undo keeps a collaborator's newer change. The caller makes the
 // revert one Undo step, so Cmd+Z brings the agent's edit back.
 
+import type { Model } from "./model";
 import { LoroCounter, LoroMap, LoroTree, isContainer, type Container, type ContainerID, type Diff, type LoroDoc, type OpId, type PeerID } from "loro-crdt/web";
 
 /** One agent run (one command line, or one batch): every commit that carries its name. */
@@ -105,4 +106,70 @@ function revertChange(doc: LoroDoc, e: AgentEdit["changes"][number]): { put: num
   }
   before.free?.();
   return { put, kept };
+}
+
+/**
+ * Where an agent's edit changed the music: per track, the bars (timeline
+ * ticks, whole bars) of the notes it wrote or took out, or of each clip it
+ * made, moved or changed otherwise. Kept per edit id (its diff is fixed).
+ */
+const placesMemo = new Map<string, { track: string; s: number; e: number }[]>();
+export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: string; s: number; e: number }[] {
+  const got = placesMemo.get(e.id);
+  if (got) return got;
+  const byCid = new Map<string, string>();
+  for (const id of model.clipMap.keys()) { const m = model.clipMap.get(id); if (isContainer(m)) byCid.set((m as Container).id, id); }
+  const out: { track: string; s: number; e: number }[] = [];
+  const whole = (id: string) => { const c = model.clipById(id); if (c) out.push({ track: c.span.t, s: c.span.s, e: model.clipEnd(c) }); };
+  for (const ch of e.changes) {
+    const to: OpId[] = [{ peer: ch.peer, counter: ch.counter + ch.length - 1 }];
+    for (const [cid, d] of doc.diff(ch.deps, to, false) as [ContainerID, Diff][]) {
+      if (d.type !== "map") continue;
+      if (cid === model.clipMap.id) { for (const k of Object.keys(d.updated)) whole(k); continue; }
+      const clipId = byCid.get(cid);
+      const c = clipId ? model.clipById(clipId) : undefined;
+      if (!c) continue;
+      for (const [k, v] of Object.entries(d.updated)) {
+        if (k.startsWith("n:") && Array.isArray(v) && c.notes) {
+          const [, t, len] = v as number[];
+          out.push({ track: c.span.t, s: model.midiTickOnTimeline(c, t), e: model.midiTickOnTimeline(c, t + len) });
+        } else whole(c.id);
+      }
+    }
+  }
+  // Whole bars, joined where they touch on a track.
+  const map = model.tempoMap(), bars = out.map((x) => ({ track: x.track, s: map.tickOfBar(Math.floor(map.barAt(x.s) + 1e-9)), e: map.tickOfBar(Math.ceil(map.barAt(x.e) - 1e-9)) }))
+    .filter((x) => x.e > x.s).sort((a, b) => (a.track < b.track ? -1 : a.track > b.track ? 1 : a.s - b.s));
+  const joined: typeof bars = [];
+  for (const x of bars) { const last = joined.at(-1); if (last && last.track === x.track && x.s <= last.e) last.e = Math.max(last.e, x.e); else joined.push({ ...x }); }
+  placesMemo.set(e.id, joined);
+  return joined;
+}
+
+// ---------- What's still open: not kept, not reverted ----------
+
+const DAY = 24 * 3600 * 1000;
+/** Edits reverted on this page (the bar's Revert, Edit › Revert Last Agent Edit). */
+const reverted = new Set<string>();
+export function markReverted(ids: string[]) { for (const id of ids) reverted.add(id); }
+const keptKey = (project: string) => `togeda.agentKept.${project}`;
+const kept = new Map<string, string[]>();
+/** Edits kept with Keep (by id), this browser's own memory. */
+export function keptOf(project: string): string[] {
+  let k = kept.get(project);
+  if (!k) { try { k = JSON.parse(localStorage.getItem(keptKey(project)) ?? "[]") as string[]; } catch { k = []; } kept.set(project, k); }
+  return k;
+}
+export function keepEdits(project: string, ids: string[]) {
+  const next = [...keptOf(project), ...ids].slice(-500);
+  kept.set(project, next);
+  try { localStorage.setItem(keptKey(project), JSON.stringify(next)); } catch { /* private window */ }
+}
+let openMemo: { key: string; list: AgentEdit[] } | null = null;
+/** The agents' edits of the last day that nobody has kept or reverted here, newest first (read again only when something changed). */
+export function openAgentEdits(doc: LoroDoc, project: string): AgentEdit[] {
+  const k = keptOf(project);
+  const key = `${project}|${JSON.stringify(doc.oplogFrontiers())}|${Math.floor(Date.now() / 60000)}|${k.length}|${reverted.size}`;
+  if (openMemo?.key !== key) openMemo = { key, list: agentEdits(doc, Date.now() - DAY).filter((e) => !reverted.has(e.id) && !k.includes(e.id)) };
+  return openMemo.list;
 }

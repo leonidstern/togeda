@@ -201,6 +201,8 @@ export async function mountCollab(h: CollabHooks) {
       const n = names.get(id);
       if (n) return n;
       if (id === c.info?.me) return "You";
+      // An agent answering through the togeda command line (web/scripts/headless/comments.ts).
+      if (id.startsWith("agent:")) return id.slice(6) || "Agent";
       // Someone who joined after the list was loaded (stress Y7): ask again, at most every 10 s.
       if (c.info && Date.now() - infoAt > 10_000) { infoAt = Date.now(); void loadInfo(); }
       return "Someone";

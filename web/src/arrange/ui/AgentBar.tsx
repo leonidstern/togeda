@@ -5,16 +5,12 @@
 // is one Undo step, so Cmd+Z brings the agent's edit back. Values someone
 // changed after the agent stay, and the toast says how many.
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Push } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
-import { agentEdits, revertEdit, type AgentEdit } from "../agentEdits";
+import { editPlaces, keepEdits, markReverted, openAgentEdits, revertEdit, type AgentEdit } from "../agentEdits";
 import { useApp } from "./ctx";
 
-const DAY = 24 * 3600 * 1000;
-const keptKey = (project: string) => `togeda.agentKept.${project}`;
-/** Edits kept with Keep (by id), this browser's own memory. */
-const readKept = (project: string): string[] => { try { return JSON.parse(localStorage.getItem(keptKey(project)) ?? "[]"); } catch { return []; } };
 
 /** "2 min ago", "just now". */
 function ago(ms: number): string {
@@ -26,9 +22,6 @@ function ago(ms: number): string {
   return `${h} h ago`;
 }
 
-/** Edits reverted on this page (the bar's Revert or Edit › Revert Last Agent Edit): no longer listed. */
-const reverted = new Set<string>();
-
 /** Takes these agent edits back, newest first, as one Undo step; returns what to say. */
 export function revertAgentEdits(app: ReturnType<typeof useApp>, list: AgentEdit[]): string {
   const { model, undo } = app;
@@ -38,7 +31,7 @@ export function revertAgentEdits(app: ReturnType<typeof useApp>, list: AgentEdit
     for (const e of list) { const r = revertEdit(model.doc, e); put += r.put; kept += r.kept; }
     model.doc.commit();
   });
-  for (const e of list) reverted.add(e.id);
+  markReverted(list.map((e) => e.id));
   const what = list.length === 1 ? `${list[0].by}: ${list[0].what}` : `${list.length} agent edits`;
   return put === 0 && kept > 0 ? `Nothing to revert in ${what}: everything it changed was changed again since.`
     : `Reverted ${what}.${kept ? ` Kept ${kept} newer change${kept === 1 ? "" : "s"}.` : ""} Cmd+Z brings it back.`;
@@ -49,22 +42,25 @@ export function AgentBar() {
   const { model, ui, canEdit, toast, projectId } = app;
   useSignal(ui);
   const project = projectId();
-  const [kept, setKept] = useState(() => readKept(project));
+  const [, redraw] = useState(0);
   const [open, setOpen] = useState(false);
-  // Read again only when the project's history grew.
-  const version = JSON.stringify(model.doc.oplogFrontiers());
-  const all = useMemo(() => agentEdits(model.doc, Date.now() - DAY), [version]);
-  const list = all.filter((e) => !reverted.has(e.id) && !kept.includes(e.id));
+  const list = openAgentEdits(model.doc, project);
   if (!list.length || !canEdit()) return null;
-  const keep = () => {
-    const next = [...kept, ...list.map((e) => e.id)].slice(-500);
-    try { localStorage.setItem(keptKey(project), JSON.stringify(next)); } catch { /* private window */ }
-    setKept(next);
-  };
+  const keep = () => { keepEdits(project, list.map((e) => e.id)); app.act.invalidate(); redraw((n) => n + 1); };
   const revert = (l: AgentEdit[]) => {
     toast(revertAgentEdits(app, l));
+    app.act.invalidate();
   };
   const who = [...new Set(list.map((e) => e.by))].join(", ");
+  // Where it changed the music, as the tint on the timeline shows it: "Bass, bars 5-8".
+  const placesText = (e: AgentEdit) => {
+    const map = model.tempoMap();
+    const ps = editPlaces(model.doc, model, e).slice(0, 3).map((x) => {
+      const a = Math.round(map.barAt(x.s)) + 1, b = Math.round(map.barAt(x.e));
+      return `${model.track(x.track)?.name ?? "a track"}, ${b > a ? `bars ${a}–${b}` : `bar ${a}`}`;
+    });
+    return ps.length ? ` · ${ps.join("; ")}` : "";
+  };
   const shown = open ? list : list.slice(0, 3);
   return (
     <div id="agent-bar" role="status" className="flex-none flex flex-col gap-1 px-3 py-1.5 bg-seg border-b border-line text-sm">
@@ -76,7 +72,7 @@ export function AgentBar() {
       </div>
       {shown.map((e) => (
         <div key={e.id} data-agent-edit={e.id} className="flex items-center gap-2.5 min-w-0">
-          <span className="min-w-0 flex-1 text-text2"><span className="text-text">{e.by}</span> · {e.what}{e.at ? ` · ${ago(e.at)}` : ""}</span>
+          <span className="min-w-0 flex-1 text-text2"><span className="text-text">{e.by}</span> · {e.what}{placesText(e)}{e.at ? ` · ${ago(e.at)}` : ""}</span>
           <Push small data-agent-revert={e.id} onPress={() => revert([e])}>Revert</Push>
         </div>
       ))}
