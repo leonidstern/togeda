@@ -16,7 +16,6 @@ import { LAUNCH_Q, type SessionClip } from "../session";
 import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { PianoRoll } from "./PianoRoll";
-import { StepSeq } from "./StepSeq";
 import { NoteTools } from "./NoteTools";
 import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
@@ -177,9 +176,7 @@ function Detail() {
         // MIDI and audio stay apart (Leo 2026-11-28): a MIDI clip left on an audio track from before gets no piano roll there.
         : clip?.notes && !model.track(clip.span.t)?.midi ? <div className={emptyCls}>This MIDI clip is on an audio track. Drag it onto a MIDI track to edit its notes.</div>
         : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} />
-            {/* A drum track's clip opens in the step sequencer (pick 4); Notes › View switches to the roll. */}
-            {model.track(clip.span.t)?.role === "drums" && st.drumView === "steps" ? <StepSeq clip={clip} color={color} />
-            : <PianoRoll clip={clip} color={color} others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} />}</div>
+            <PianoRoll clip={clip} color={color} others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} /></div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : followed ? `${model.track(followed)?.name ?? "This track"} has no clips yet.` : "Select a clip or a track to see its details."}</div>}
     </>
