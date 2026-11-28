@@ -2053,7 +2053,9 @@ async function omniUnits(a: Args): Promise<string> {
       const used = new Set<string>();
       for (let pn = 0; pn <= 14; pn++) {
         const r: Record<string, number | null>[] = [];
-        for (const v of [0.15, 0.85]) { await run(["fx", proj, "Keys", "effect", "1", "--slot", "1", "--to", "master", "--set", `P${pn}=${v}`, ...A]); r.push(await read()); }
+        // (A setting that silences the unit, or a read that fails, leaves that P unnamed.)
+        try { for (const v of [0.15, 0.85]) { await run(["fx", proj, "Keys", "effect", "1", "--slot", "1", "--to", "master", "--set", `P${pn}=${v}`, ...A]); r.push(await read()); } } catch { r.length = 0; }
+        if (r.length < 2) { names[`P${pn}`] = `P${pn}`; effects[`P${pn}`] = {}; await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]); continue; }
         const eff: Record<string, number> = {};
         for (const k of Object.keys(unitScale)) { const x = r[0][k], y = r[1][k]; if (x !== null && y !== null) eff[k] = Math.round(((k === "cen" ? Math.log2(Math.max(1, y) / Math.max(1, x)) : y - x) / unitScale[k]) * 100) / 100; }
         effects[`P${pn}`] = eff;
