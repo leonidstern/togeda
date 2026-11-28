@@ -404,3 +404,16 @@ Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"):
 `loop` and `group`; `patterns` shows one take per group (`--all` every
 one); `pattern … --loop` places the main loop, repeated. Runs after every
 fetch, or `patterns repeats`.
+Rhythm algorithms (Leo 2026-11-28, "which algos like euclidean", "do recs
+and all other"): `pattern … algo` with a spec per drum (patterns.ts
+algoRows: Euclidean with the first hit on step 0, additive groups of 2/3/4,
+every n, deep rhythms, complements, elementary cellular automata, a seeded
+shift-register "Turing machine", per-style probability grids and beat-cell
+Markov chains learned from the fetched loops). Measured on the 493 distinct
+loops (exact matches, every bar): Euclidean kick 197 / snare 270 / hats
+322 (whole loop 61), additive 70 / 28 / 161, every n 86 / 191 / 125,
+complements 4 / 6 / 5, deep 88 / 26 / 66, cellular automata 237 / 291 /
+376 (whole 103, mostly the simple rows the others make too); every drum of
+a loop made by some rule: 145 (112 without cellular automata), so 348 loops
+are the drummers' own; necklaces 474; style probability grids 35; beat-cell
+Markov moves seen in other loops 436.

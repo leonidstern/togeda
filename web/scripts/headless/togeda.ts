@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { applyFeel, feelOf, fetchExpanded, fetchGroove, grooveNotes, indexRepeats, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
+import { algoNotes, applyFeel, feelOf, fetchExpanded, fetchGroove, grooveNotes, indexRepeats, groovePatterns, rulePatterns, ruleNotes } from "./patterns";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -1410,7 +1410,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => { const id = o.model.addTrack(a.pos.join(" ") || "Audio", undefined, a.flags.after ? track(o, String(a.flags.after)).id : null); return `track ${o.model.track(id)?.name}  ${id}`; },
   },
   pattern: {
-    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <groove take or style>] [--amount 0-1] [--from <bar of the take> | --loop]", write: true,
+    usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--key Am] [--feel <groove take or style>] [--amount 0-1] [--from <bar of the take> | --loop] [algo: --kick e5+2 --snare n8+4 --hats a332 --seed n]", write: true,
     help: "a pattern into a MIDI clip: a rule pattern (house, techno-fill, bass-acid, arp-up… in the project's key) or a Groove MIDI take (gmd-…); --feel lays a drummer's timing and accents on it",
     run: (o, a) => {
       const m = o.model, [name] = a.pos;
@@ -1429,6 +1429,10 @@ export const OPS: Record<string, Op> = {
         const unit = grooveNotes(p, p.loop.bars, p.loop.at);
         notes = [];
         for (let b = 0; b < bars; b += p.loop.bars) for (const x of unit) if (b * 4 + x.at < bars * 4) notes.push({ ...x, at: b * 4 + x.at });
+      } else if (p.name === "algo") {
+        // Rhythm algorithms: a spec per drum (patterns.ts algoRows), --seed for the random ones.
+        const sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
+        notes = algoNotes({ kick: sp("kick") ?? "e4", snare: sp("snare") ?? "e2+4", hats: sp("hats") ?? "n2" }, bars, a.flags.seed ? num(a.flags.seed, "seed") : 1);
       } else notes = p.source === "groove" ? grooveNotes(p, bars, a.flags.from ? num(a.flags.from, "from") : 1) : ruleNotes(p.name, bars, key);
       const credits: string[] = p.credit ? [`${p.name}: ${p.credit}`] : [];
       if (a.flags.feel) {

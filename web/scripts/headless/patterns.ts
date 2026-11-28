@@ -69,6 +69,7 @@ export function rulePatterns(): Pattern[] {
     for (const v of ["", "fill", "build", "drop", "break"]) out.push({ name: v ? `${style}-${v}` : style, source: "rules", kind: "drums", style, bpm: d.bpm, bars: v === "build" ? 4 : 1, fill: v === "fill", tags: [...d.tags, ...(v ? [v] : [])] });
   for (const [k, b] of Object.entries(BASS)) out.push({ name: `bass-${k}`, source: "rules", kind: "bass", style: k, bpm: 0, bars: 1, tags: [b.desc, ...b.tags] });
   for (const [k, b] of Object.entries(KEYS)) out.push({ name: k, source: "rules", kind: k.startsWith("arp") || k === "gate" ? "arp" : "chords", style: k, bpm: 0, bars: 1, tags: [b.desc, ...b.tags] });
+  out.push({ name: "algo", source: "rules", kind: "drums", style: "algorithmic", bpm: 0, bars: 4, tags: ["euclidean", "additive", "every n", "deep", "complement", "cellular automata", "turing machine", "probability grid", "markov", "--kick e4 --snare e2+4 --hats n2"] });
   return out;
 }
 
@@ -311,4 +312,106 @@ export function indexRepeats(): string {
     out.push(`${n.replace(".json", "")}: ${list.length} takes, ${r.loops} with a main loop, ${r.groups} groups of takes sharing a loop (${r.inGroups} takes)`);
   }
   return out.join("\n") || "nothing fetched yet: togeda patterns fetch";
+}
+
+// ---------- Rhythm algorithms (Leo 2026-11-28, "which algos like euclidean", "do recs and all other") ----------
+// One drum part a spec, a row of 16 steps per bar (some change bar to bar):
+//   e5 / e5+2   Euclidean: 5 hits spread evenly, rotated 2 steps
+//   a332 / a3322+1   additive: groups of 3, 3, 2… (repeated to fill 16), a hit at each group's start
+//   n3 / n3+1   every 3rd step, from step 1
+//   d5          a deep rhythm: 5 hits whose distances each occur a different number of times
+//   comp:kick   the gaps of another part (kick, snare, hats)
+//   ca30 / ca90 an elementary cellular automaton (rule 30, 90…), one generation a bar from a single cell
+//   turing / turing:0.2   a shift-register loop that changes a step with that chance each bar (seeded)
+//   grid:funk   each step at the chance the style's loops hit it (Groove MIDI's loops, fetched)
+//   markov      beat cells (4 steps) chained as the drummers' loops chain them (fetched)
+//   x...x...    the steps themselves
+const STEPS = 16;
+const rotRow = (s: string, r: number) => { const k = ((r % STEPS) + STEPS) % STEPS; return s.slice(STEPS - k) + s.slice(0, STEPS - k); };
+const rowOf = (hits: number[]) => Array.from({ length: STEPS }, (_, i) => (hits.includes(i) ? "x" : ".")).join("");
+// Hits where i·k mod 16 < k: evenly spread, the first on step 0 (E(2,16) is steps 0 and 8; +4 makes it a backbeat).
+export const euclid = (k: number, rot = 0) => rotRow(Array.from({ length: STEPS }, (_, i) => ((i * Math.min(STEPS, k)) % STEPS < Math.min(STEPS, k) ? "x" : ".")).join(""), rot);
+function deepRow(k: number, rand: () => number): string {
+  for (let tries = 0; tries < 4000; tries++) {
+    const h = new Set<number>([0]);
+    while (h.size < k) h.add(Math.floor(rand() * STEPS));
+    const hs = [...h].sort((a, b) => a - b), cnt = new Map<number, number>();
+    for (let a = 0; a < hs.length; a++) for (let b = a + 1; b < hs.length; b++) { const d = Math.min(hs[b] - hs[a], STEPS - (hs[b] - hs[a])); cnt.set(d, (cnt.get(d) ?? 0) + 1); }
+    const v = [...cnt.values()];
+    if (new Set(v).size === v.length) return rowOf(hs);
+  }
+  return euclid(k);
+}
+function caRows(rule: number, bars: number): string[] {
+  let row = "x" + ".".repeat(STEPS - 1);
+  const out: string[] = [];
+  for (let g = 0; g < bars; g++) {
+    out.push(row);
+    row = Array.from({ length: STEPS }, (_, i) => ((rule >> ((row[(i + STEPS - 1) % STEPS] === "x" ? 4 : 0) | (row[i] === "x" ? 2 : 0) | (row[(i + 1) % STEPS] === "x" ? 1 : 0))) & 1 ? "x" : ".")).join("");
+  }
+  return out;
+}
+/** The fetched loops' bars, by drum (0 kick, 1 snare, 2 hats), with their styles. */
+function loopBars(): { style: string; rows: string[][] }[] {
+  const seen = new Set<string>(), out: { style: string; rows: string[][] }[] = [];
+  for (const p of groovePatterns()) if (p.loop && !p.fill && !seen.has(p.loop.key)) { seen.add(p.loop.key); out.push({ style: p.style, rows: p.loop.key.split("/").map((b) => b.split("|")) }); }
+  return out;
+}
+function seeded(seed: number) { let x = seed >>> 0 || 1; return () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32); }
+/** Rows (one a bar) for a drum from its spec. `other` gives the other parts' rows for complements. */
+export function algoRows(spec: string, bars: number, drum: 0 | 1 | 2, seed: number, other: (name: string) => string[]): string[] {
+  const rand = seeded(seed + drum * 7919);
+  const same = (r: string) => Array(bars).fill(r);
+  let m: RegExpExecArray | null;
+  if (/^[x.]{16}$/.test(spec)) return same(spec);
+  if ((m = /^e(\d+)(?:\+(\d+))?$/.exec(spec))) return same(euclid(Number(m[1]), Number(m[2] ?? 0)));
+  if ((m = /^n(\d+)(?:\+(\d+))?$/.exec(spec))) { const n = Math.max(1, Number(m[1])), o = Number(m[2] ?? 0); return same(rowOf(Array.from({ length: STEPS }, (_, i) => i).filter((i) => i >= o && (i - o) % n === 0))); }
+  if ((m = /^a([234]+)(?:\+(\d+))?$/.exec(spec))) {
+    const parts = [...m[1]].map(Number), hits: number[] = [];
+    for (let t = 0, i = 0; t < STEPS; t += parts[i++ % parts.length]) hits.push(t);
+    return same(rotRow(rowOf(hits), Number(m[2] ?? 0)));
+  }
+  if ((m = /^d(\d+)$/.exec(spec))) return same(deepRow(Number(m[1]), rand));
+  if ((m = /^comp:(kick|snare|hats)$/.exec(spec))) return other(m[1]).map((r) => [...r].map((c) => (c === "x" ? "." : "x")).join(""));
+  if ((m = /^ca(\d+)$/.exec(spec))) return caRows(Number(m[1]) & 255, bars);
+  if ((m = /^turing(?::([\d.]+))?$/.exec(spec))) {
+    const p = Number(m[1] ?? 0.15);
+    let r = rowOf(Array.from({ length: STEPS }, (_, i) => i).filter(() => rand() < 0.35));
+    return Array.from({ length: bars }, () => { const cur = r; r = [...r].map((c) => (rand() < p ? (c === "x" ? "." : "x") : c)).join(""); return cur; });
+  }
+  if ((m = /^grid(?::(\w+))?$/.exec(spec))) {
+    const loops = loopBars().filter((l) => !m![1] || l.style === m![1]);
+    if (!loops.length) throw new Error(`grid${m[1] ? `:${m[1]}` : ""}: needs Groove MIDI's loops (togeda patterns fetch)${m[1] ? ` with style ${m[1]}` : ""}`);
+    const chance = Array(STEPS).fill(0); let n = 0;
+    for (const l of loops) for (const b of l.rows) { n++; for (let i = 0; i < STEPS; i++) if (b[drum][i] === "x") chance[i]++; }
+    return Array.from({ length: bars }, () => chance.map((c) => (rand() < c / n ? "x" : ".")).join(""));
+  }
+  if (spec === "markov") {
+    const loops = loopBars();
+    if (!loops.length) throw new Error("markov: needs Groove MIDI's loops (togeda patterns fetch)");
+    const next = new Map<string, string[]>(), starts: string[] = [];
+    for (const l of loops) {
+      const cells = l.rows.flatMap((b) => [0, 4, 8, 12].map((o) => b[drum].slice(o, o + 4)));
+      starts.push(cells[0]);
+      cells.forEach((c, i) => (next.get(c) ?? next.set(c, []).get(c)!).push(cells[(i + 1) % cells.length]));
+    }
+    let c = starts[Math.floor(rand() * starts.length)];
+    return Array.from({ length: bars }, () => { let r = ""; for (let k = 0; k < 4; k++) { r += c; const opts = next.get(c) ?? starts; c = opts[Math.floor(rand() * opts.length)]; } return r; });
+  }
+  throw new Error(`no rhythm spec ${spec}: e5, e5+2, a332, n3+1, d5, comp:kick, ca30, turing:0.2, grid:funk, markov, or 16 steps like x...x...`);
+}
+/** Drum notes from one spec per part (kick, snare, hats; "-" or missing: none). */
+export function algoNotes(specs: { kick?: string; snare?: string; hats?: string }, bars: number, seed = 1): NoteIn[] {
+  const rows: Record<string, string[]> = {};
+  const order: ("kick" | "snare" | "hats")[] = ["kick", "snare", "hats"];
+  const get = (name: string) => rows[name] ?? Array(bars).fill(".".repeat(STEPS));
+  // Complements last, so the parts they follow are made.
+  for (const pass of [false, true]) for (const [i, name] of order.entries()) {
+    const sp = specs[name];
+    if (!sp || sp === "-" || sp.startsWith("comp:") !== pass) continue;
+    rows[name] = algoRows(sp, bars, i as 0 | 1 | 2, seed, get);
+  }
+  const pitch = { kick: K, snare: S, hats: CH }, out: NoteIn[] = [];
+  for (const name of order) (rows[name] ?? []).forEach((r, b) => { for (let s = 0; s < STEPS; s++) if (r[s] === "x") out.push({ pitch: pitch[name], at: b * 4 + s / 4, length: 0.25, velocity: s % 4 === 0 ? 105 : 85 }); });
+  return out.sort((a, b) => a.at - b.at);
 }
