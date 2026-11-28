@@ -438,13 +438,14 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
   async function act(where: string, fn: () => Promise<unknown>, ok = ""): Promise<boolean> {
     try {
       await fn();
-      setMsg({ where, text: ok, err: false });
-      await reload();
-      return true;
     } catch {
       setMsg({ where, text: "Couldn't save the change. Try again.", err: true });
       return false;
     }
+    setMsg({ where, text: ok, err: false });
+    // The change is saved; a failed refresh must not ask the person to repeat the write.
+    try { await reload(); } catch { setMsg({ where, text: "The change was saved, but the list couldn't refresh. Close and reopen Share to see it.", err: true }); }
+    return true;
   }
 
   function copy(at: string) {
