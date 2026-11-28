@@ -4,7 +4,7 @@
 // never in front), its own ports and data folder, beside the person's own
 // Togeda. Docs: docs/dev/agents.md.
 //
-//   togeda-agent start [--name a1] [--plugins test|au,vst3,clap] [--songs <dir>]
+//   togeda-agent start [--name a1] [--plugins test|au,vst3,clap] [--songs <dir>] [--idle <minutes>]
 //   togeda-agent <op> [args…] [--name a1]     ops: togeda-agent help
 //   togeda-agent quit [--name a1] | list   (quit ends that agent's Togeda; stop is the transport)
 //
@@ -52,6 +52,7 @@ async function agentEnv(n, opts) {
     ...(opts.songs ? { APP_SONGS: resolve(String(opts.songs)) } : {}),
     DAW_BRIDGE_FORMATS: String(opts.plugins ?? process.env.DAW_BRIDGE_FORMATS ?? "test"),
     DAW_BRIDGE_NATIVE_OUT: opts.sound ? "" : "null",  // silent unless --sound: agents don't play through the speakers
+    ...(opts.idle ? { TOGEDA_AGENT_IDLE_MIN: String(opts.idle) } : {}),
     DAW_BRIDGE_WEB_DIR: process.env.DAW_BRIDGE_WEB_DIR ?? join(ROOT, "web/dist"),
   };
 }
@@ -88,7 +89,12 @@ async function serve() {
   const { run, OPS } = await import("./ops.mjs");
   const { app } = await import("../app/driver.mjs");
   const a = await app();
+  // --idle <minutes>: quits by itself after that long with no command (the bounce app: togeda.ts bounceInApp).
+  let lastUse = Date.now();
+  const idle = Number(process.env.TOGEDA_AGENT_IDLE_MIN ?? 0);
+  if (idle > 0) setInterval(() => { if (Date.now() - lastUse > idle * 60_000) void stopApp(a).then(() => process.exit(0)); }, 30_000).unref?.();
   const server = httpServer(async (req, res) => {
+    lastUse = Date.now();
     let body = "";
     for await (const c of req) body += c;
     try {

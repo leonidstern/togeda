@@ -210,7 +210,7 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean };
+type BounceOpts = { out?: string; tail: number; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean };
 
 /**
  * The mix (or stems) to WAVs through the engine (bridge tools/togeda-render): the
@@ -218,7 +218,62 @@ type BounceOpts = { out?: string; tail: number; from?: string; to?: string; trac
  * track's (`stems`, For Mixing as the app's Export, or As Heard). Warped clips
  * play their renders, made by togeda-render as the app makes them. No plug-ins yet.
  */
+/** Plug-ins that play (not bypassed) on a track, a return or Main: then a bounce prints them as the app does. */
+function playingPlugins(o: Open): string[] {
+  return o.model.fxTracks().flatMap((t) => t.fx.filter((f) => !f.bypass && !t.off).map((f) => `${f.name} on ${t.name}`));
+}
+
+/**
+ * A bounce with plug-ins (Leo 2026-11-28, rec 1): the Togeda app itself, with
+ * no window (togeda-agent, DAW_HEADLESS), opens the file and exports it with
+ * every plug-in printed, as Export does, on your AU, VST3 and CLAP. Its first
+ * use starts that app (about 10 s); it stays for the next bounce, which
+ * brings the file's new edits into its copy (about 1 s), and quits after 20
+ * minutes unused (`togeda-agent quit --name togeda-bounce` ends it now).
+ */
+function bounceInApp(o: Open, b: BounceOpts) {
+  const cli = join(ROOT, "web/scripts/agent/togeda-agent.mjs");
+  const agent = (args: string[], timeout = 15 * 60_000) => execFileSync(process.execPath, [cli, ...args, "--name", "togeda-bounce"], { encoding: "utf8", timeout });
+  const live = (() => { try { return JSON.parse(readFileSync(join(homedir(), ".togeda-agents", "togeda-bounce", "agent.json"), "utf8")); } catch { return null; } })();
+  let running = false;
+  if (live) { try { process.kill(live.pid, 0); running = true; } catch { /* gone */ } }
+  if (!running) agent(["start", "--plugins", "au,vst3,clap", "--idle", "20"], 120_000);
+  // The first bounce opens the file there; later ones bring its new edits into that copy (about a second).
+  agent(["sync", o.file], 600_000);
+  const fromBar = b.from ? Math.floor(Number(String(b.from).split(".")[0])) : undefined;
+  // The Export window takes whole bars, the last one in: to 17 (17.1.1) is up to bar 16, to 17.3 takes bar 17.
+  const toBar = b.to ? (() => { const [n, beat = "1", six = "1"] = String(b.to).split("."); return Math.max(1, beat === "1" && six === "1" ? Number(n) - 1 : Number(n)); })() : undefined;
+  const stems = !!(b.stems || b.track);
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-bounce-"));
+  const r = JSON.parse(agent(["bounce", `${tmp}/`, "--kind", stems ? "stems" : "mix", ...(fromBar ? ["--firstBar", String(fromBar)] : []), ...(toBar ? ["--lastBar", String(toBar)] : [])]));
+  const loud = (t: string) => { const x = t.match(/Integrated\n(−?[\d.]+) LUFS[\s\S]*?True peak\n(−?[\d.]+) dBTP/); return x ? { lufs: Number(x[1].replace("−", "-")), truePeak: Number(x[2].replace("−", "-")) } : {}; };
+  const range = b.from || b.to ? ` ${b.from ?? 1}-${b.to ?? "end"}` : "";
+  if (!stems) {
+    const to = resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name}${range} - mix.wav`));
+    mkdirSync(dirname(to), { recursive: true });
+    copyFileSync(r.file, to);
+    rmSync(tmp, { recursive: true, force: true });
+    return { file: to, ...loud(r.report), plugins: "printed by the Togeda app", printed: playingPlugins(o) };
+  }
+  const dir = b.out && !b.track ? resolve(b.out) : join(o.dir, "Bounced Files", `${o.name}${range} stems`);
+  mkdirSync(dir, { recursive: true });
+  execFileSync("unzip", ["-o", "-q", r.file, "-d", dir]);
+  rmSync(tmp, { recursive: true, force: true });
+  const files = readdirSync(dir).filter((n) => n.endsWith(".wav"));
+  if (b.track) {
+    const t = track(o, b.track);
+    const hit = files.find((n) => n.replace(/^\d+ /, "").replace(/\.wav$/, "") === t.name);
+    if (!hit) throw new Error(`no stem for ${t.name} in the export (${files.join(", ")})`);
+    const to = resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name} - ${t.name}.wav`));
+    copyFileSync(join(dir, hit), to);
+    return { track: t.name, file: to, plugins: "printed by the Togeda app" };
+  }
+  return { files: files.map((n) => join(dir, n)), ...loud(r.report), plugins: "printed by the Togeda app" };
+}
+
 function bounce(o: Open, b: BounceOpts) {
+  // Plug-ins that play: the app prints them (--dry leaves them out, as before).
+  if (!b.dry && playingPlugins(o).length) return bounceInApp(o, b);
   const bin = renderBin();
   const m = o.model;
   const { bytes, sources, renders } = snapshot(o);
@@ -258,7 +313,7 @@ function bounce(o: Open, b: BounceOpts) {
     ...(i >= 0 ? { track: all[i]?.name } : {}), ...r,
     ...(missing?.length ? { missing: missing.map((h: string) => m.files().find((f) => f.hash === h)?.name ?? h) } : {}),
   }));
-  const notes = [m.tracks().some((t) => t.fx.length) && "plug-ins left out (dry): they come later"].filter(Boolean);
+  const notes = [b.dry && playingPlugins(o).length && "plug-ins left out (--dry)"].filter(Boolean);
   return named.length === 1 ? { ...named[0], ...(notes.length ? { notes } : {}) } : { files: named, ...(notes.length ? { notes } : {}) };
 }
 
@@ -480,7 +535,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => bounce(o, {
       out: a.pos[0], tail: a.flags.tail ? num(a.flags.tail, "tail") : 0,
       from: a.flags.from ? String(a.flags.from) : undefined, to: a.flags.to ? String(a.flags.to) : undefined,
-      track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard,
+      track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry,
     }),
   },
   fx: {

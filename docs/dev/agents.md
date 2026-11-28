@@ -69,8 +69,19 @@ Agent Edit (the window's smart undo) reads the same names.
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
-The bounce is the same audio as the app's Export (sample for sample on a
-plain mix), without plug-ins (dry) and with warped clips unwarped for now.
+The bounce is the same audio as the app's Export: sample for sample on a
+mix without plug-ins, warped clips included (their renders made with
+`daw::media::renderClip`, as the app's engine makes them).
+
+**With plug-ins** (rec 1): when any plug-in plays (not bypassed), `bounce`
+has the Togeda app itself print them, with no window (`togeda-agent` named
+`togeda-bounce`, your AU, VST3 and CLAP): the first bounce starts it (about
+10 s) and opens the file there; later ones bring the file's new edits and
+sounds into that copy (`togeda-agent sync`, the page's
+`togedaAgent.bringIn`) and export again, about 1.2 s. It quits after 20
+minutes unused. Mix, `--stems`, `--track` and whole bars (`--from`/`--to`)
+work; Tail is the Export window's (Until Silent). `--dry` bounces without
+plug-ins in `togeda-render`.
 `togeda-render` renders as the page's Export does (`exportView`,
 `daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
 same as the app's, mono stems for mono tracks), decodes the files on all
