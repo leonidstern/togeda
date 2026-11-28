@@ -125,10 +125,9 @@ shared with you show once you sign in.
     menu bar.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
-- **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=**
-  to switch to [Session View](06-session-view.md), which is also the mixer.
-  With [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)
-  press **Tab**, and with Logic keys **Option+V** or **X**.
+- **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
+  to switch to [Session View](06-session-view.md), which is also the mixer,
+  and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.
 - **Detail View** (bottom): **Clip View** shows the selected clip, and
   **Track View** the selected track's plug-ins. Click **Clip** or **Track**
   at its top left to switch. **Option+D** or **Hide** hides it. In Clip

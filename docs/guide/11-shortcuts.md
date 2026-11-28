@@ -5,8 +5,8 @@ list in the app, written for your computer. On Windows, read **Ctrl** for
 **Cmd** and **Alt** for **Option**. **Control** means the Control key on a Mac,
 which is its own key, as in Pro Tools.
 
-Togeda's keys follow **Pro Tools** first: Tab to the next hit, **Cmd+=**
-between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
+Togeda's keys follow **Pro Tools** first: **Option+→** to the next hit,
+**Cmd+=** between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
 keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
 browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
@@ -22,7 +22,7 @@ REAPER are listed after this table:
 
 | Action | Pro Tools keys | Live keys | Logic keys |
 |---|---|---|---|
-| Arrangement or Session View | Cmd+= | Tab | Option+V or X |
+| Arrangement or Session View | Tab or Cmd+= | Tab | Option+V, X or Tab |
 | Clip View or Track View | click **Clip** or **Track** | Shift+Tab | Option+Shift+D |
 | Show or Hide Detail View | Option+D | Option+D | E or Option+D |
 | Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
@@ -32,7 +32,7 @@ REAPER are listed after this table:
 | Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 | C, U or Cmd+U |
 | Show or Hide Takes | U | U | Option+F |
 | Add Comment | C | C | Shift+C |
-| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← | Option+→ / Option+← | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
+| Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | Option+→ / Option+← | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
 | Select Previous or Next Clip | none | none | ← / → |
@@ -81,8 +81,8 @@ Option+Z fits the project; N turns Snap on or off; Cmd+E exports; Cmd+Y also
 redoes; S and M solo and mute.
 
 With **REAPER** keys: Space or Return plays; Home or W goes to the start; R
-loops; M or Keypad Enter adds a section; S splits; X crossfades; Tab and
-Shift+Tab go to the next and previous hit; Page Up / Page Down make tracks
+loops; M or Keypad Enter adds a section; S splits; X crossfades; Option+→
+and Shift+Tab go to the next and previous hit; Page Up / Page Down make tracks
 taller or shorter; Cmd+Page Up zooms to the selection and Shift+Page Down fits
 the project; Cmd+Option+R exports; ? shows this list; Shift+S and Shift+M solo and
 mute. On Windows, Ctrl+M switches Arrangement and Session.
@@ -163,7 +163,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Duplicate the selected notes (in the piano roll) | Cmd+D |
 | Deactivate or activate notes (in the piano roll) | 0 |
 | Zoom to the selected notes / back (in the piano roll) | Z / X |
-| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← (Windows: Tab / Alt+←) |
+| Go to Next or Previous Hit | Option+→ / Option+←, or Option+Tab for the one before (Windows: Alt+→ / Alt+←) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 
 ## Tracks
@@ -190,7 +190,7 @@ Duplicate in every set where the DAW's own key can't be used.
 
 | Action | Keys |
 |---|---|
-| Arrangement or Session View (the mixer) | Cmd+= (Live keys: Tab) |
+| Arrangement or Session View (the mixer) | Tab, or Cmd+= (in every key set; Logic keys also Option+V or X, Cubase and Studio One F3) |
 | Clip View or Track View | click **Clip** or **Track** at the Detail View's top left (Live keys: Shift+Tab; Logic, Cubase, Studio One and REAPER keys: Option+Shift+D) |
 | Show or Hide Detail View | Option+D |
 | Show or Hide Overview | Cmd+Option+O |

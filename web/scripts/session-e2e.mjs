@@ -127,6 +127,22 @@ const now = await page.evaluate(() => __arrange.session.data.scenes().map((s) =>
 ok("a clip dropped on the empty slots below goes into a new scene", now.length === nScenes + 1 && (await at(drums, now.at(-1))) === a, `${nScenes} → ${now.length}`);
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/session-columns.png` });
 
+// Tab switches Arrangement and Session View in every key set (Leo 2026-11-28), even after a click
+// on a slot; in a text field it stays the field's.
+const view = () => page.evaluate(() => document.querySelector("button[data-view]")?.dataset.view);
+await slot(drums, now[0]).click();
+await page.keyboard.press("Tab");
+await sleep(200);
+ok("Tab after a click on a slot goes to the Arrangement", (await view()) === "arrange", await view());
+await page.keyboard.press("Tab");
+await sleep(200);
+ok("Tab again comes back to Session View", (await view()) === "session", await view());
+await page.evaluate(() => { const i = document.createElement("input"); i.id = "tab-probe"; document.body.append(i); i.focus(); });
+await page.keyboard.press("Tab");
+await sleep(200);
+ok("Tab in a text field leaves the view alone", (await view()) === "session", await view());
+await page.evaluate(() => document.getElementById("tab-probe")?.remove());
+
 await browser.close();
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");

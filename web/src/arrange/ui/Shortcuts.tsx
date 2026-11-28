@@ -42,12 +42,12 @@ const GESTURES: [string, string][] = [
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
 const SETS = [
-  { id: "pt", name: "Pro Tools", note: `Tab goes to the next hit, ${mod}= switches Arrangement and Session.` },
+  { id: "pt", name: "Pro Tools", note: `Tab or ${mod}= switches Arrangement and Session, ${alt}→ goes to the next hit.` },
   { id: "live", name: "Live", note: `Tab switches Arrangement and Session, ${shift}Tab Clip and Track View.` },
   { id: "logic", name: "Logic", note: `C is Cycle, ${alt}V or X switches Arrangement and Session, ← → select clips.` },
   { id: "cubase", name: "Cubase", note: `${alt}X splits, F3 switches Arrangement and Session, H and G zoom, P loops the selection.` },
   { id: "s1", name: "Studio One", note: `${alt}X splits, F3 switches Arrangement and Session, E and W zoom, D duplicates.` },
-  { id: "reaper", name: "REAPER", note: `S splits, R loops, Tab and ${shift}Tab go to the next and previous hit, M adds a section.` },
+  { id: "reaper", name: "REAPER", note: `S splits, R loops, Tab switches Arrangement and Session, M adds a section.` },
 ] as const;
 
 // Columns by length so none runs far past the others: Transport with Tracks
