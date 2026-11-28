@@ -153,6 +153,11 @@ const arc = (plan) => {
 };
 add("arc: builds to the end", () => arc([{ chords: 1, gain: 0.5 }, { chords: 1, bass: 1, gain: 0.7 }, { chords: 1, bass: 1, pluck: 1, gain: 0.85 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }]), { peakAfter: 0.6, notAtOnce: true });
 add("arc: early peak, then thins", () => arc([{ chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, bass: 1, pluck: 1, gain: 0.7 }, { chords: 1, bass: 1, gain: 0.5 }, { chords: 1, gain: 0.3 }]), { peakBefore: 0.4, thins: true });
+// Repeatability: one arc made twice with different noise and a little level wobble (as two renders of one project
+// differ), read within ±5% of the song for the peak, and the same ending.
+const wobbly = () => { const [l, r2] = arc([{ chords: 1, gain: 0.5 }, { chords: 1, bass: 1, gain: 0.8 }, { chords: 1, bass: 1, pluck: 1, gain: 1 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 0.95 }]); const w = 1 + rnd() * 0.05; return hiss([Float32Array.from(l, (v, i) => v * (w + 0.03 * Math.sin(i / R + rnd()))), r2], -60); };
+add("arc: render A", wobbly, {});
+add("arc: render B", wobbly, { sameStoryAs: "arc: render A" });
 add("arc: the opening returns", () => arc([{ chords: 1, gain: 0.5 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, bass: 1, pluck: 1, drums: 1, gain: 1 }, { chords: 1, gain: 0.5 }]), { returns: true });
 
 // ---- Omnisphere (OMNI=1, Mac with Omnisphere and its mapped library): the same notes through it, as agents use it.
@@ -234,6 +239,7 @@ for (const c of cases) {
   if (e.peakBefore !== undefined) hit("story", !!st && st.peakAt <= e.peakBefore, `${c.name}: peak at ${st?.peakAt}`);
   if (e.notAtOnce) hit("story", !!st && !/everything in at once/.test(st.line), `${c.name}: ${st?.line}`);
   if (e.thins) hit("story", !!st && /^thins/.test(st.resolves?.v ?? ""), `${c.name}: ${st?.resolves?.v}`);
+  if (e.sameStoryAs) { const o2 = read.get(e.sameStoryAs).story; hit("story repeat", !!st && !!o2 && Math.abs(st.peakAt - o2.peakAt) <= 0.05 + 1e-9 && st.resolves?.v === o2.resolves?.v, `${c.name}: peak ${st?.peakAt} vs ${o2?.peakAt}, ${st?.resolves?.v} vs ${o2?.resolves?.v}`); }
   if (e.returns) hit("story", !!st && (st.returns?.v ?? 0) >= 0.5, `${c.name}: returns ${st?.returns?.v}`);
   const mo = vb.motion;
   if (e.kind) hit("motion", mo.kind === e.kind, `${c.name}: ${mo.kind} (${val(mo.moving)})`);
@@ -248,7 +254,7 @@ for (const c of cases) {
 }
 if (!process.env.KEEP) rmSync(DIR, { recursive: true, force: true }); else console.log("kept", DIR);
 // Floors (2026-11-28, first run): what each measure reached; a change that drops one fails.
-const FLOOR = { story: 0.5, motion: 0.5, "felt tempo": 0.6, wet: 0.5, decay: 0.5, width: 0.5, "pre-delay": 0, layers: 0.6, attack: 0.5, noisy: 0.5, harsh: 0.5, hiss: 0.5, mode: 0.5, drone: 0.5, "vibe words": 0.5 };
+const FLOOR = { "story repeat": 1, story: 0.5, motion: 0.5, "felt tempo": 0.6, wet: 0.5, decay: 0.5, width: 0.5, "pre-delay": 0, layers: 0.6, attack: 0.5, noisy: 0.5, harsh: 0.5, hiss: 0.5, mode: 0.5, drone: 0.5, "vibe words": 0.5 };
 let bad = 0;
 for (const [k, s] of score) {
   const rate = s.ok / s.n, low = rate < (FLOOR[k] ?? 0);

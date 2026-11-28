@@ -249,9 +249,15 @@ export function storyOf(m: MusicLike): Story | null {
   for (const mv of moves) { if (cuts.length >= Math.min(4, Math.floor(n / 3))) break; if (mv.d < 0.08) break; if (cuts.every((c) => Math.abs(c - mv.at) >= 2) && mv.at >= 2 && mv.at <= n - 2) cuts.push(mv.at); }
   cuts.sort((a, b) => a - b);
   const edges = [0, ...cuts, n], acts = edges.slice(0, -1).map((a, i) => ({ from: a * per + 1, to: edges[i + 1] * per, level: r(energy.slice(a, edges[i + 1]).reduce((x, y) => x + y, 0) / (edges[i + 1] - a), 2) }));
-  const peakI = energy.indexOf(Math.max(...energy)), peakAt = r((peakI + 0.5) / n, 2);
+  // The peak: the middle of the windows within 5% of the smoothed top (a flat top is a plateau, not one window: the
+  // argmax of a flat curve jumped ±30% between two renders of one project, Omnisphere's random phases moving it).
+  const sm5 = energy.map((_, i) => { const w = energy.slice(Math.max(0, i - 2), i + 3); return w.reduce((a2, b2) => a2 + b2, 0) / w.length; });
+  const top = Math.max(...sm5), near = sm5.map((x, i) => (x >= top * 0.92 ? i : -1)).filter((i) => i >= 0);
+  const peakI = near.length ? Math.round(near.reduce((a2, b2) => a2 + b2, 0) / near.length) : energy.indexOf(Math.max(...energy)), peakAt = r((peakI + 0.5) / n, 2);
   // The ending: the last window(s) against the peak's.
-  const endI = n - 1, pk = (k: string) => curves[k][peakI], en = (k: string) => (curves[k][endI] + curves[k][Math.max(0, endI - 1)]) / 2;
+  // (Both over 3 windows: one window's reading moves between renders.)
+  const endI = n - 1, avg3 = (k: string, i: number) => { const w = curves[k].slice(Math.max(0, i - 1), i + 2); return w.reduce((a2, b2) => a2 + b2, 0) / w.length; };
+  const pk = (k: string) => avg3(k, peakI), en = (k: string) => (curves[k][endI] + curves[k][Math.max(0, endI - 1)] + curves[k][Math.max(0, endI - 2)]) / 3;
   const ways = [["quieter", pk("loud") - en("loud")], ["darker", pk("bright") - en("bright")], ["sparser", pk("density") - en("density")], ["narrower", pk("width") - en("width")]].filter(([, d]) => (d as number) >= 0.25).map(([w]) => w as string);
   const resolves = ok(ways.length ? `thins: ${ways.join(", ")}` : "ends at full", Math.min(1, n / 8));
   // Returns: the last third's most opening-like window (all curves), against the middle's.
