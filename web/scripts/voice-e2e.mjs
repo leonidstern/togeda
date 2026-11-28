@@ -121,7 +121,7 @@ await ben.waitForSelector("[data-voice-take]");
 await ben.evaluate(() => __arrange.stop());
 const takeLen = await ben.textContent("[data-voice-take]");
 ok("the take is about 2.6 s", /0:0[23]/.test(takeLen), takeLen);
-ok("the record button offers Record Again", (await ben.textContent("[data-voice-record]")).includes("Record Again"));
+ok("the record button offers Record Again", (await ben.getAttribute("#new-comment [data-voice-record]", "aria-label")) === "Record Again");
 ok("a note alone can be posted", !(await ben.isDisabled("[data-post-new]")));
 // The guide's pictures (docs/guide/images): the box's foot, then the thread.
 if (SHOTS) await ben.locator("#new-comment").screenshot({ path: `${SHOTS}/voice-take.png` });

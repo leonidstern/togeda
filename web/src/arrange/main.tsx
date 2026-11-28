@@ -8206,7 +8206,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
     const row = hh.row !== null ? rows[hh.row] : null;
     return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
-  reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
+  reveal: (tick, o) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); if (o?.keepPlaying && engine.playing()) viewChanged(); else locate(tick); },
   selectFor: (a) => {
     if (a.k === "clip") { if (model.clip(a.clip)) select([a.clip]); return; }
     if (a.k !== "time" || a.e === null || a.e <= a.s) { if (st.range || st.selection.length) select([]); return; } // a point: nothing selected
