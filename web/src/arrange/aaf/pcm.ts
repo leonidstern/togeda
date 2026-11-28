@@ -9,36 +9,42 @@ export type Pcm = { channels: number; rate: number; bits: number; float: boolean
 
 /** Where a WAV or AIFF file's samples are and how they're stored; null for anything else. */
 export async function pcmOf(file: Blob): Promise<Pcm | null> {
-  const head = new Uint8Array(await file.slice(0, Math.min(file.size, 1 << 16)).arrayBuffer());
-  const v = new DataView(head.buffer), tag = (o: number) => String.fromCharCode(...head.subarray(o, o + 4));
+  const bytes = async (o: number, n: number) => new Uint8Array(await file.slice(o, Math.min(file.size, o + n)).arrayBuffer());
+  const head = await bytes(0, 12);
   if (head.length < 12) return null;
-  if ((tag(0) === "RIFF" || tag(0) === "RF64") && tag(8) === "WAVE") {
+  const tag = (b: Uint8Array, o: number) => String.fromCharCode(...b.subarray(o, o + 4));
+  // Chunks are read at their own offsets in the file, so a big chunk before the samples (JUNK, a picture) is skipped, not loaded.
+  const LIMIT = 100000;
+  if ((tag(head, 0) === "RIFF" || tag(head, 0) === "RF64") && tag(head, 8) === "WAVE") {
     let fmt: Omit<Pcm, "start" | "bytes"> | null = null;
-    for (let o = 12; o + 8 <= head.length; ) {
-      const id = tag(o), size = v.getUint32(o + 4, true);
-      if (id === "fmt " && o + 24 <= head.length) {
-        const code = v.getUint16(o + 8, true), ext = code === 0xfffe && o + 34 <= head.length ? v.getUint16(o + 32, true) : code;
+    for (let o = 12, n = 0; o + 8 <= file.size && n++ < LIMIT; ) {
+      const h = await bytes(o, 8), id = tag(h, 0), size = new DataView(h.buffer).getUint32(4, true);
+      if (id === "fmt " && size >= 16) {
+        const b = await bytes(o, 8 + Math.min(size, 40)), v = new DataView(b.buffer);
+        const code = v.getUint16(8, true), ext = code === 0xfffe && b.length >= 34 ? v.getUint16(32, true) : code;
         if (ext !== 1 && ext !== 3) return null;
-        fmt = { channels: v.getUint16(o + 10, true), rate: v.getUint32(o + 12, true), bits: v.getUint16(o + 22, true), float: ext === 3, big: false };
+        fmt = { channels: v.getUint16(10, true), rate: v.getUint32(12, true), bits: v.getUint16(22, true), float: ext === 3, big: false };
       } else if (id === "data" && fmt) {
-        const bytes = size === 0xffffffff || o + 8 + size > file.size ? file.size - o - 8 : size;
-        return { ...fmt, start: o + 8, bytes };
+        const len = size === 0xffffffff || o + 8 + size > file.size ? file.size - o - 8 : size;
+        return { ...fmt, start: o + 8, bytes: len };
       }
       o += 8 + size + (size & 1);
     }
     return null;
   }
-  if (tag(0) === "FORM" && (tag(8) === "AIFF" || tag(8) === "AIFC")) {
+  if (tag(head, 0) === "FORM" && (tag(head, 8) === "AIFF" || tag(head, 8) === "AIFC")) {
+    const aifc = tag(head, 8) === "AIFC";
     let fmt: Omit<Pcm, "start" | "bytes"> | null = null;
-    for (let o = 12; o + 8 <= head.length; ) {
-      const id = tag(o), size = v.getUint32(o + 4, false);
-      if (id === "COMM" && o + 26 <= head.length) {
-        const kind = tag(8) === "AIFC" && o + 30 <= head.length ? tag(o + 26) : "NONE";
+    for (let o = 12, n = 0; o + 8 <= file.size && n++ < LIMIT; ) {
+      const h = await bytes(o, 8), id = tag(h, 0), size = new DataView(h.buffer).getUint32(4, false);
+      if (id === "COMM" && size >= 18) {
+        const b = await bytes(o, 8 + Math.min(size, 24)), v = new DataView(b.buffer);
+        const kind = aifc && b.length >= 30 ? tag(b, 26) : "NONE";
         if (kind !== "NONE" && kind !== "sowt" && kind !== "fl32" && kind !== "FL32") return null;
-        fmt = { channels: v.getUint16(o + 8, false), bits: v.getUint16(o + 14, false), rate: extended(head, o + 16),
+        fmt = { channels: v.getUint16(8, false), bits: v.getUint16(14, false), rate: extended(b, 16),
           float: kind === "fl32" || kind === "FL32", big: kind !== "sowt" };
       } else if (id === "SSND" && fmt) {
-        const skip = v.getUint32(o + 8, false), start = o + 16 + skip;
+        const skip = new DataView((await bytes(o + 8, 4)).buffer).getUint32(0, false), start = o + 16 + skip;
         return { ...fmt, start, bytes: Math.min(size - 8 - skip, file.size - start) };
       }
       o += 8 + size + (size & 1);
