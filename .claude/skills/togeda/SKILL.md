@@ -48,13 +48,28 @@ command; `pnpm togeda guide` prints this page.
 | Song | `tempo <p> 96` · `section <p> 9 Chorus` · `history <p>` |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
+| Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` |
+| Look back | `diff <p>` (what the last run changed) · `--runs 3` · `--since 10m` · `history <p>` |
+| Follow the person | `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |
+
+Every command takes `--dry-run` (says what it would change, saves nothing)
+and `--json` (one answer: `{ok, command, result, changes}`, or
+`{ok: false, error}`).
 
 MIDI tracks, notes and comments come with the piano roll (`togeda help`
 lists them once they're in).
 
 ## Check your work (you can't hear it)
 
-After a change that matters, bounce and read the numbers:
+`togeda analyze <p>` (or `--from 9 --to 17`) gives the numbers in one go:
+integrated loudness and loudness range, true and sample peak, clipped
+samples, the low/mid/high balance (percent of energy under 250 Hz, 250 Hz to
+4 kHz, above 4 kHz), silent stretches, mono compatibility (correlation and
+how many LU quieter in mono), each section's loudness and each track's share
+of the mix. With plug-ins on, the mix's numbers are from the printed bounce.
+Read it before and after a change.
+
+Or bounce and read the numbers:
 
 1. `togeda bounce <p>` (or a section: `--from 9 --to 17`). It prints `lufs`
    (integrated loudness), `truePeak` (dBTP) and `samplePeak`.

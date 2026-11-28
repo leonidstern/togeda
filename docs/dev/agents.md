@@ -42,6 +42,17 @@ curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "
 curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+**Agent helpers** (Leo 2026-11-28, "do recs, 10, 9, 8"): `--json` and
+`--dry-run` on every command (`changes()` compares two looks at the project);
+`togeda diff` (Loro `forkAt` before the last runs or a time); `togeda analyze`
+(`togeda-render --analyze`: loudness per section, peaks, clipping, balance,
+silence, mono, each track's As Heard share; `analyze-wav` for the app's
+printed bounce); `togeda sounds` (Places from the app's settings.json, ~/Music,
+~/Splice; tempo and key from names, `--tempo` measures with `findBeats`);
+`togeda watch` (the file's new changes with who made them, `--once`); and
+presence in the window (`songMerge.ts` `noteAgents`/`agentsAtWork`, an
+avatar per agent in the toolbar for 2 minutes after its last run).
+
 **Plug-ins and automation** (Leo 2026-11-28, "4-5"): `togeda plugins
 [<search>]` lists what's on this Mac as the app does (Audio Units from the
 system through `togeda-render au`; VST3 and CLAP from the app's scan,
