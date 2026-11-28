@@ -7,6 +7,7 @@
 // can't show the plug-ins' windows. This one is LSUIElement
 // (PluginHelperInfo.plist.in): no Dock icon or app switcher entry, but its
 // plug-in windows open, take the keyboard and float like the app's did.
+#include <pthread.h>
 #import <AppKit/AppKit.h>
 
 #include <cstdlib>
@@ -59,6 +60,7 @@ int main(int argc, const char* argv[]) {
         HelperHooks hooks;
         hooks.makeHost = makeHost;
         hooks.post = post;
+        hooks.onMain = [] { return pthread_main_np() != 0; };
         hooks.runMain = [](const std::function<void(std::function<void()>)>& setQuit) {
             NSApplication* app = [NSApplication sharedApplication];
             app.activationPolicy = NSApplicationActivationPolicyAccessory;

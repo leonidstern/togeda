@@ -2095,6 +2095,9 @@ let switched = false;                    // another project opened in this page 
 /** Listens to the project's sync and media (again for each project opened here). */
 function wireProject() {
   sync.onBlob((json) => pipe.onBlobFrame(json));
+  // Every plug-in's saved settings, read all at once as the project opens (Leo 2026-11-28, "do recs" 6): the plug-in
+  // host gets each chain as soon as it's connected, instead of tracks waiting for their settings one by one.
+  if (!REVIEW) for (const t of model.fxTracks()) for (const s of t.fx) if (s.stateHash) void loadFxState(project, s.stateHash).catch(() => null);
   // The feedback trace (../traced.ts): this project's session in this browser,
   // and the save connection's trouble (not each Saving… and Saved).
   traceProject(project);
@@ -8518,31 +8521,45 @@ if (inApp && !REVIEW) {
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(song, f, (id) => location.assign(projectUrl(id))),
+    openAsNew: () => openAsNewSong(song, f, (id) => void switchProject(id)),
     ask: (o) => askConfirm(o),
     say: toast,
   }, song, f.name);
   let opening = false;
+  // Opened from the Finder, Open Recent or the Dock: the loader shows from the moment there's a file (Leo 2026-11-28,
+  // "ui feedback"), and the project opens in this page, no reload ("cant be in place?"; switchProject).
   const take = async () => {
     if (opening || bridge.state !== "ready") return;
     opening = true;
-    try { await takeOpens(bridge, project, (id) => { if (id !== project) location.assign(projectUrl(id)); }, toast, mergeFile); } finally { opening = false; }
+    const busy = (on: boolean) => { if (!switching) { st.loading = on; ui.bump(); } };
+    try {
+      await takeOpens(bridge, project, (id) => { if (id !== project) void switchProject(id); }, toast,
+        (song, f) => { busy(false); return mergeFile(song, f); }, busy);
+    } finally {
+      opening = false;
+      busy(false);
+    }
   };
   bridge.onOpensWaiting = () => void take();
-  let pendingRan = false;
+  // What waits for a project opened from a file (a DAWproject's tracks, a copied project's sounds): once per project,
+  // on a page load and after each switch in this page.
+  const pendingRan = new Set<string>();
+  const runPending = () => {
+    if (bridge.state !== "ready" || !sync || switching || pendingRan.has(project)) return;
+    pendingRan.add(project);
+    void runPendingOpen(project, bridge, {
+      importProject: importProjectFile,
+      importAudio: (f) => media.importFile(f),
+      merge: mergeFile,
+      say: toast,
+    });
+  };
+  addEventListener("togeda:opened", runPending);
   const ready = setInterval(() => {
     if (bridge.state !== "ready" || !sync) return;
     clearInterval(ready);
     void take();
-    if (!pendingRan) {
-      pendingRan = true;
-      void runPendingOpen(project, bridge, {
-        importProject: importProjectFile,
-        importAudio: (f) => media.importFile(f),
-        merge: mergeFile,
-        say: toast,
-      });
-    }
+    runPending();
   }, 500);
 }
 
@@ -8609,7 +8626,7 @@ startSongFolder(bridge, () => {
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => location.assign(projectUrl(id))),
+    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => void switchProject(id)),
     ask: (o) => askConfirm(o),
     say: toast,
     agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
@@ -8659,7 +8676,7 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
       ...o,
     });
     if (!id) return false;
-    location.assign(projectUrl(id));
+    void switchProject(id);
     return true;
   },
 } : undefined;
@@ -8759,6 +8776,7 @@ async function switchProject(id: string, push = true) {
     st.loading = false;
     ui.bump();
     window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
+    queueMicrotask(() => window.dispatchEvent(new Event("togeda:opened"))); // after `switching` is off (finally)
   } catch (e) {
     console.warn("switch project", e);
     load();
@@ -8768,6 +8786,8 @@ async function switchProject(id: string, push = true) {
     invalidate(); // the scene again with edits allowed (it was built while switching, as if read only)
   }
 }
+// The open project renamed in Projects: its name in the toolbar, the title, the folder and the plug-in host, in place.
+addEventListener("togeda:renamed", () => { collab?.reloadInfo(); dirtyModel = true; invalidate(); ui.bump(); });
 addEventListener("popstate", () => { const id = projectFromUrl(); if (id && id !== project) void switchProject(id, false); });
 
 let reviewLag: number | null = null; // tests: how late the decoder had the mix, in frames

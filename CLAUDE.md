@@ -521,7 +521,18 @@ follow, add one line here in the same PR.
   first, loading state with progress, then the full responsive UI";
   `arrange/openWait.ts`, at most 60 s, browsers don't wait), and the app
   sets new plug-ins up (saved settings, parameters) off its main thread,
-  4 at a time (`Bridge.cpp` SetUps; in-process plug-ins stay on main). While it's open the
+  4 at a time (`Bridge.cpp` SetUps; in-process plug-ins stay on main).
+  Opening faster (Leo 2026-11-28, "do recs" 1-4 and 6, "why reloading project
+  when changing, cant be in place?"): a project file from the Finder, Open
+  Recent or the Dock, Stop Sharing and renaming the open project all change
+  the project in the page, no reload (`switchProject`); the loader shows as
+  soon as a file is opened; a Finder open's server check waits at most
+  1.5 s; a plug-in in its own process is set up in its helper right after
+  it's made and comes back at once (`Host::createStarted`), and the page's
+  asks of it (parameters, settings, changed values) wait on its own queue,
+  never on the main thread. Pick 5 (settings before an AU starts) was 2.7 s
+  faster but Omnisphere lost two layers' waveforms: not done, don't retry.
+  Save as New Project still loads the page (it imports through `?from=`). While it's open the
   logo's four motions take turns back to back: Together, Playhead, the stereo
   meter with peak marks that hold and fall (one round), Speaker, again. The
   browser's Web Animations play them, no animation library (Leo 2026-10-29:

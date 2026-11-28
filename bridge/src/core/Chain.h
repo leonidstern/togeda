@@ -29,6 +29,9 @@ struct Slot {
     std::string name;
     std::shared_ptr<Plugin> plugin;
     std::vector<std::string> paramIds;  // index -> stable id (main thread)
+    // Bridge.cpp: the page's asks of a plug-in in its own process (parameters, settings), answered in order off
+    // the main thread (an AskQueue).
+    std::shared_ptr<void> asks;
     std::atomic<bool> bypass{false};
     // Chain thread state. A bypassed slot still delays by its latency, so
     // the chain's latency (and the alignment) doesn't change on bypass.
