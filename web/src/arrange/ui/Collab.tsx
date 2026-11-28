@@ -362,8 +362,19 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   // A thread you're having with the agent (it answered here, or you asked it here): a plain Reply goes to it too, as
   // a reply to a person would (Leo 2026-11-28, "why agent not answered?" after a Reply on its thread).
   const withAgent = agentOk && (agentAsked(t.id) || t.replies.some((r) => r.author.startsWith("agent:")));
+  // Opening a thread shows its latest reply and the reply field (Leo 2026-11-28, "when click unpack with replies
+  // show last message not first"): the list scrolls so the card's foot is in view; a card taller than the panel
+  // shows its end, the first message above it.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current, list = el?.closest<HTMLElement>(".pb");
+    if (!open || !el || !list) return;
+    const r = el.getBoundingClientRect(), l = list.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(list).paddingBottom) || 0;
+    if (r.bottom > l.bottom - pad || r.top < l.top) list.scrollTop += r.bottom - (l.bottom - pad);
+  }, [open]);
   return (
-    <div data-open-thread={t.id}
+    <div ref={box} data-open-thread={t.id}
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group], .acts, .agent-run")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
