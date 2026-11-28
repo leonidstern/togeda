@@ -25,6 +25,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <WebKit/WebKit.h>
+#import <objc/message.h>
 
 #include <atomic>
 #include <cmath>
@@ -109,6 +110,14 @@ std::vector<Proc> audioProcesses() {
         if (b) CFRelease(b);
     }
     return out;
+}
+// This web view's own WebKit processes (its GPU process plays the sound, its web process may too), by pid, from
+// WebKit's own accessors (on WKWebView since macOS 12, not in its public header): several players at once each tap
+// exactly theirs. Without them (an older WebKit) only one player can run, by "new since I started".
+pid_t webkitPid(WKWebView* w, const char* name) {
+    SEL s = sel_registerName(name);
+    if (!w || ![w respondsToSelector:s]) return 0;
+    return ((pid_t (*)(id, SEL))objc_msgSend)(w, s);
 }
 }  // namespace
 
@@ -219,15 +228,23 @@ std::vector<Proc> audioProcesses() {
     self.window.title = [NSString stringWithFormat:@"Togeda listening %d/%d (muted)", self.slot + 1, std::max(1, self.of)];
     self.window.delegate = self;
     self.window.releasedWhenClosed = NO;
-    if (self.listOnly) self.window.alphaValue = 0, self.window.ignoresMouseEvents = YES;
+    // Out of sight for everything but YouTube (Leo 2026-11-28, "forget youtube its bandcamp", "why opening browser
+    // windows"): fully transparent, clicks pass through, behind every window, never focused; a page still counts as
+    // visible there, so it plays. YouTube's player stays in sight.
+    const bool shown = !self.listOnly && [self.site isEqualToString:@"youtube"];
+    if (!shown) {
+        self.window.alphaValue = 0, self.window.ignoresMouseEvents = YES, self.window.opaque = NO, self.window.hasShadow = NO;
+        self.window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle;
+        self.window.excludedFromWindowsMenu = YES;
+    }
     // The page lays out as a desktop browser would (1280 wide), shown scaled down in the small window.
     self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, w, h) configuration:c];
     if (@available(macOS 11.0, *)) self.web.pageZoom = w / 1280;
     self.web.navigationDelegate = self;
     self.web.customUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
     self.window.contentView = self.web;
-    if (self.listOnly) [self.window orderBack:nil];
-    else [self.window orderFrontRegardless];
+    if (shown) [self.window orderFrontRegardless];
+    else [self.window orderBack:nil];
 }
 
 // The person closed a player: the run stops (togeda keeps the finished tracks).
@@ -373,7 +390,9 @@ std::vector<Proc> audioProcesses() {
 // Waiting for the web view's audio process (playing silence) to show in Core Audio, then the muted tap on it.
 - (void)prime:(NSTimer*)timer API_AVAILABLE(macos(14.2)) {
     std::vector<AudioObjectID> ours;
-    for (const auto& p : audioProcesses()) if (!_before.count(p.obj) && p.bundle.rfind("com.apple.WebKit", 0) == 0) ours.push_back(p.obj);
+    const pid_t gpu = webkitPid(self.web, "_gpuProcessIdentifier"), web = webkitPid(self.web, "_webProcessIdentifier");
+    for (const auto& p : audioProcesses())
+        if (gpu > 0 ? (p.pid == gpu || p.pid == web) : (!_before.count(p.obj) && p.bundle.rfind("com.apple.WebKit", 0) == 0)) ours.push_back(p.obj);
     if (ours.empty()) {
         if (++_primeTries > 75) [timer invalidate], fail(@"the web view's sound never started (15 s): nothing played");
         return;
@@ -436,11 +455,17 @@ std::vector<Proc> audioProcesses() {
     say([NSString stringWithFormat:@"togeda-listen: silent: only this web view's sound (%zu process%@, muted for every output); %u Hz", ours.size(), ours.size() == 1 ? @"" : @"es", _wav.rate]);
 }
 
+- (bool)mine:(const Proc&)p {
+    const pid_t gpu = webkitPid(self.web, "_gpuProcessIdentifier"), web = webkitPid(self.web, "_webProcessIdentifier");
+    if (gpu > 0) return p.pid == gpu || p.pid == web;
+    return self.of <= 1 && !_before.count(p.obj) && p.bundle.rfind("com.apple.WebKit", 0) == 0;
+}
+
 // A web view audio process that isn't in the tap (WebKit started another one) could be heard: stop at once.
 - (void)guardSilence API_AVAILABLE(macos(14.2)) {
     if (!_tapping) return;
     for (const auto& p : audioProcesses())
-        if (!_before.count(p.obj) && !_tapped.count(p.obj) && p.bundle.rfind("com.apple.WebKit", 0) == 0) {
+        if (!_tapped.count(p.obj) && [self mine:p]) {
             [self.web stopLoading];
             [self.web loadHTMLString:@"" baseURL:nil];
             fail(@"the web view started another audio process, outside the silent tap: stopped at once so nothing is heard");

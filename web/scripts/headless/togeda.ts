@@ -748,7 +748,9 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
     if (r.code === 4 || r.code === 143) throw new Error(STOPPED);
     if (r.code !== 0 || j.error || !existsSync(out)) throw new Error(`${url}: ${j.error ?? "nothing heard"}`);
     const music = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
-    return { title: j.title || url, music, speed: j.speed ?? 1 };
+    // A page's title as the song's: Bandcamp's "▶︎ " while playing and " | Album | Artist" after it, YouTube's " - YouTube".
+    const title = (j.title || url).replace(/^[\s▶︎►]+/u, "").replace(/ - YouTube$/, "").replace(/^(.+?) \| (.+?) \| (.+)$/, "$3 - $1");
+    return { title, music, speed: j.speed ?? 1 };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 /** An album's, set's or playlist's own track list, read from its page by a player that plays nothing. */

@@ -590,9 +590,13 @@ be banned"; web/scripts/headless/links.ts):
 - **Muted players** (Leo 2026-11-28, "muted players, 5 at once at 2x", "listen full
   tracks"): `--play` (or no yt-dlp) plays each track through the site's own page
   player, whole, in up to 5 players at once (`--players`, 5 per site at most),
-  each its own small visible window ("Togeda listening 2/5 (muted)"), tiled at the
-  top right, each its own app so each has its own WebKit sound process and muted
-  tap. An album, set or playlist is read from its page's own track list
+  each its own app with its own muted tap on exactly its web view's WebKit
+  processes (by pid: WKWebView's `_gpuProcessIdentifier` and
+  `_webProcessIdentifier`, not in its public header; without them one player at a
+  time). Bandcamp and SoundCloud players are out of sight (Leo "forget youtube
+  its bandcamp", "why opening browser windows": transparent, behind every window,
+  never focused, no Dock icon); YouTube's stay in sight, small windows tiled at the
+  top right ("Togeda listening 2/5 (muted)"). An album, set or playlist is read from its page's own track list
   (`togeda-listen <url> --list`: Bandcamp's track table or its tralbum data,
   SoundCloud's set list, YouTube's playlist; nothing plays) and shared out across
   the players; each track once ever (links.json) and within the 50 a day per site.
@@ -601,6 +605,9 @@ be banned"; web/scripts/headless/links.ts):
   its end ("sound ✓ form ✓"), and only finished tracks count. Closing a player's
   window stops the run (the others are stopped too) and keeps what finished;
   Ctrl+C the same.
+  Checked 2026-11-28 on Viatrium's The Fallen (Bandcamp, 17 tracks), 5 players out
+  of sight: all 17 finished in 449 s (7.5 min), each played whole at 2x; nothing
+  heard (Leo listened to the first check) and nothing on screen.
 - **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
   Mac) opens the page in a WKWebView in a transparent window (a page plays only
   while visible), presses play (SoundCloud through its embed player and Widget API,
