@@ -241,6 +241,9 @@ private:
     void startUploads();
     nlohmann::json uploadsMessage() const;
     bool handleUploads(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // Ask Agent (Leo 2026-11-28, "try it"): Claude Code run headless on a project's folder for one comment.
+    std::map<std::string, std::shared_ptr<std::atomic<bool>>> agentRuns_;  // thread -> its cancel flag, while it runs
+    bool handleAgents(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

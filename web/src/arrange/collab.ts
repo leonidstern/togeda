@@ -63,7 +63,9 @@ export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null }
 export type Orig = { id: string; name: string | null };
 export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; orig?: Orig; deleted: unknown;
   /** An agent's A/B/C versions of some bars (model.ts Takes, ui/Takes.tsx). */
-  takes?: Takes };
+  takes?: Takes;
+  /** An agent's question as choices to tap (agentAsk.ts), with the one it recommends. */
+  choices?: { label: string; hint?: string }[]; recommend?: number };
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
   editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null; orig?: Orig;
@@ -73,6 +75,9 @@ export type Thread = {
   review?: { id: string; n: number; comment: string };
   /** An agent's edit shown as a thread (agentEdits.ts): Revert and Keep instead of replies. */
   agent?: AgentEdit;
+  /** What an agent is on now in this thread, and whether the thread is an agent's suggestion (agentAsk.ts). */
+  progress?: { by: string; text: string; at: number } | null;
+  suggest?: boolean;
 };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export const LIKE = "👍";

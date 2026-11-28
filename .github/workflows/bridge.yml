@@ -73,6 +73,7 @@ jobs:
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
+      - run: sudo apt-get install -y zsh && node bridge/tests/agent-ask-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/open-file-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,

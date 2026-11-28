@@ -76,6 +76,7 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
@@ -8304,6 +8305,7 @@ agentHook.bringIn = async (songB64, sounds) => {
   return r;
 };
 
+startAgentAsk(bridge, () => ui.bump(), toast);
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };

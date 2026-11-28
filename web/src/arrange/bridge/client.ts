@@ -514,6 +514,9 @@ export class BridgeClient {
       case "opensWaiting":
         this.onOpensWaiting();
         return;
+      case "agentDone":
+        this.onAgentDone(msg);
+        return;
       case "uploads":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         this.onUploads(msg.items);
@@ -525,6 +528,7 @@ export class BridgeClient {
       case "songLocked":
       case "songWritten":
       case "songChecked":
+      case "agentStarted":
       case "opens":
       case "openFile":
       case "songQuick":
@@ -631,6 +635,17 @@ export class BridgeClient {
     if (m.t !== "songChecked") return { changed: false, audio: [] };
     return { changed: m.changed, token: m.token, audio: m.audio };
   }
+  /**
+   * Ask Agent (../agentAsk.ts): the app starts Claude Code on the project's folder for this comment, `resume`
+   * going on in the thread's earlier session. Answers once it started; onAgentDone says how it ended.
+   */
+  async agentAsk(project: string, thread: string, text: string, resume?: string): Promise<void> {
+    const m = await this.request({ t: "agentAsk", project, thread, text, ...(resume ? { resume } : {}) }, 10_000);
+    if (m.t !== "agentStarted") throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  agentStop(thread: string): void {
+    this.send({ t: "agentStop", thread });
+  }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
     const m = await this.request({ t: "songWrite", ...piece }, 30_000);
@@ -703,6 +718,8 @@ export class BridgeClient {
   songUploadsPause(on: boolean) { this.send({ t: "songUploadsPause", on }); }
   /** The app's uploads changed: each file's state and bytes sent. */
   onUploads: (items: AppUploadState[]) => void = () => {};
+  /** An agent asked from a comment finished (../agentAsk.ts). */
+  onAgentDone: (m: { project: string; thread: string; ok: boolean; session?: string; message?: string }) => void = () => {};
   /** Song files were opened from the Finder: the page asks for them (opens). */
   onOpensWaiting: () => void = () => {};
   songReveal(project: string) { this.send({ t: "songReveal", project }); }

@@ -38,6 +38,14 @@ if (!(await fresh())) {
   });
   (await import("node:fs")).writeFileSync(meta, JSON.stringify({ inputs: r.metafile.inputs }));
 }
+// The command `togeda` for agents the Togeda app starts (Ask Agent): ~/.togeda/bin/togeda runs this file
+// with this Node, kept up to date by every run (a moved checkout or a new Node writes it again).
+{
+  const fs = await import("node:fs"), os = await import("node:os");
+  const bin = join(os.homedir(), ".togeda", "bin"), shim = join(bin, "togeda");
+  const text = `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fileURLToPath(import.meta.url))} "$@"\n`;
+  try { if (!existsSync(shim) || fs.readFileSync(shim, "utf8") !== text) { mkdirSync(bin, { recursive: true }); fs.writeFileSync(shim, text, { mode: 0o755 }); } } catch { /* read-only home: Ask Agent says so */ }
+}
 // loro-crdt resolves from web/node_modules: the bundle sits under web/.
 const { main } = await import(pathToFileURL(out).href);
 try {
