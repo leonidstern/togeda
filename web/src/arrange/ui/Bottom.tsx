@@ -385,12 +385,12 @@ function MidiProps({ c }: { c: Clip }) {
     // One panel, two tabs (Leo 2026-11-28, "combine somehow these three panels"; Live 12's clip panel): the clip, and its notes' tools.
     <div className="inspector flex-none flex flex-col w-[248px] border-r border-line text-sm">
       <Seg role="tablist" aria-label="MIDI clip settings" className="mx-2.5 mt-2 w-fit">
-        {(["clip", "notes"] as const).map((k) => (
+        {(["clip", "notes", "tools"] as const).map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} data-midi-tab={k} className={cx(segItemSm, tab === k && segOn)}
-            onClick={() => { midiTab = k; setTab(k); }}>{k === "clip" ? "Settings" : "Notes"}</button>
+            onClick={() => { midiTab = k; setTab(k); }}>{k === "clip" ? "Settings" : k === "notes" ? "Notes" : "Tools"}</button>
         ))}
       </Seg>
-      {tab === "notes" ? <NoteTools c={c} /> : <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto">
+      {tab !== "clip" ? <NoteTools c={c} part={tab} /> : <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>
           <label htmlFor="clip-start" className={rowLabel}>Start</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: trims the clip's start" value={c.span.s} disabled={!edit} onSet={trimStart} />
@@ -428,7 +428,7 @@ function MidiProps({ c }: { c: Clip }) {
   );
 }
 /** The MIDI panel's tab, kept while the page is open. */
-let midiTab: "clip" | "notes" = "clip";
+let midiTab: "clip" | "notes" | "tools" = "clip";
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {

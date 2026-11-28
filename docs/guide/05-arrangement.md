@@ -740,9 +740,9 @@ In the piano roll:
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
   **Shift+scroll** to move along the clip.
 
-**Play in key, shape fast.** A MIDI clip's panel beside the piano roll has two
-tabs: **Settings** (Start, End, Length, Loop, Lock for Agents) and **Notes**,
-with the tools:
+**Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
+three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
+**Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**:
 
 - **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
   outside it are darker, **↑ ↓** move notes a step in key, and agents are told

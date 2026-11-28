@@ -325,6 +325,7 @@ if (seen) {
   // Quantize: an off-grid note, selected, then Apply.
   await page.evaluate(({ id, o0 }) => { const m = __arrange.model; const [nid] = m.editNotes(id, { put: [{ p: 60, t: o0 + 1000, d: 200, v: 90 }] }); __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, o0 });
   await sleep(300);
+  await page.click('[data-midi-tab="tools"]');
   await page.click("[data-tool-apply]");
   await sleep(300);
   const qn = (await nnotes()).find((n) => n.p === 60);
@@ -375,6 +376,7 @@ if (seen) {
   await page.evaluate(({ id, a, b }) => { const m = __arrange.model; m.editNotes(id, { put: [{ ...a, p: 60 }, { ...b, p: 67 }] }); }, { id: cid, a: two[0], b: two[1] });
   await sel(two.map((n) => n.id));
   await sleep(200);
+  await page.click('[data-midi-tab="notes"]');
   await page.click('[data-util="Invert"]');
   await sleep(200);
   const inv = (await ns()).filter((n) => two.some((x) => x.id === n.id));

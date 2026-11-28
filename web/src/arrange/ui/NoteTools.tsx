@@ -29,7 +29,7 @@ function Num({ id, label, value, min, max, onSet }: { id: string; label: string;
     onChange={(e) => setText(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") { done(); (e.target as HTMLInputElement).blur(); } }} />;
 }
 
-export function NoteTools({ c }: { c: Clip }) {
+export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
   const app = useApp();
   const { model, canEdit, undo, st, ui, toast } = app;
   useSignal(ui);
@@ -57,7 +57,8 @@ export function NoteTools({ c }: { c: Clip }) {
   };
   const fold = st.rollFold;
   return (
-    <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto">
+    <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto [&>*]:shrink-0">
+      {part === "notes" && <>
       <div className={grid}>
         {/* 26: the project's scale, for every MIDI clip; agents are told it too. */}
         <span className={rowLabel}>Scale</span>
@@ -83,6 +84,8 @@ export function NoteTools({ c }: { c: Clip }) {
         className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium", st.rollDraw ? "bg-accent text-white" : "bg-ctl text-text")}>
         Draw (B)
       </ToggleButton>
+      </>}
+      {part === "tools" && <>
       {/* 28 + Quantize: one tool at a time, on the selected notes or the whole clip. */}
       <div className={grid}>
         <span className={rowLabel}>Tool</span>
@@ -129,6 +132,8 @@ export function NoteTools({ c }: { c: Clip }) {
         {picked.length ? `Apply to ${picked.length} Note${picked.length === 1 ? "" : "s"}` : "Apply to All Notes"}
       </Push>
       {tool === "connect" && <span className="text-text2 text-xs leading-[1.35]">Each note lasts until the next one starts.</span>}
+      </>}
+      {part === "notes" && <>
       {/* 41: Pitch and Time, one click each, on the same notes. */}
       <div className="flex flex-wrap gap-1 mt-1" role="group" aria-label="Pitch and Time">
         {UTILITIES.map((u) => (
@@ -139,6 +144,7 @@ export function NoteTools({ c }: { c: Clip }) {
         <Push small data-util="length" isDisabled={!edit || !target.length} onPress={() => apply("length", { length: len }, "Set Length")}>Set Length</Push>
         <Select id="util-length" label="Length for every note" small className="w-fit" value={String(len)} options={GRIDS} onChange={(v) => setLen(Number(v))} />
       </span>
+      </>}
     </div>
   );
 }
