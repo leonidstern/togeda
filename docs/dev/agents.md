@@ -27,6 +27,11 @@ pnpm togeda mix ~/Music/Togeda/Beat bass --volume -4 --pan 0.2
 pnpm togeda move ~/Music/Togeda/Beat '#<clip id>' --at 5
 pnpm togeda info ~/Music/Togeda/Beat                    # tracks, clips with #ids, sections
 pnpm togeda bounce ~/Music/Togeda/Beat                  # Bounced Files/<name> - mix.wav, LUFS, true peak
+pnpm togeda midi-track ~/Music/Togeda/Beat Bass --by Claude
+pnpm togeda midi ~/Music/Togeda/Beat Bass --at 5 --bars 4 --by Claude \
+  --notes '[{"pitch":"A1","at":0,"length":1},{"pitch":"E2","at":1.5,"length":0.5,"velocity":90}]'
+pnpm togeda notes ~/Music/Togeda/Beat '#<clip id>'                    # the notes as JSON, with ids
+pnpm togeda notes ~/Music/Togeda/Beat '#<clip id>' --clear --file new.json   # replace them
 ```
 
 **Fastest: `togeda serve`** keeps projects open in memory (opened again
@@ -77,7 +82,7 @@ volume and pan automation matches the app's Export (6 of 768,000 samples a
 `pnpm togeda help` lists every command: info, json, history, import, track,
 return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,
 bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
-`--stems` for all, `--heard` for As Heard), and `batch` (many commands in one open and save: 21 edits in 0.07 s
+`--stems` for all, `--heard` for As Heard), midi-track, midi, notes, and `batch` (many commands in one open and save: 21 edits in 0.07 s
 against 1.3 s one by one). `--agent <name>` (or `TOGEDA_AGENT`) names the
 run.
 
@@ -108,6 +113,31 @@ prints (`daw::Prints`). Tail is Export's Until Silent (`ringOut`) unless
 included; about 0.7 s where the app took 12 s. `--app` prints in the Togeda
 app itself with no window instead (`togeda-agent togeda-bounce`, also used
 when the host isn't built); `--dry` leaves plug-ins out.
+
+Comments (piano roll stage 2): `togeda comments <project>` lists the open
+comments with their place (track, bars), `togeda reply <project> <id> <words>
+[--resolve]` answers in a thread, and `togeda comment <project> <words>
+[--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+`togeda takes <project> <comment id> '#<clip>' --a '<notes>' --b '<notes>'
+[--c …] [--words …]` answers with A/B/C versions of the comment's bars on that
+MIDI clip (notes as in `notes`, beats from the clip's start); they ride on
+the reply (`takes`) and change nothing until the person keeps one.
+Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an
+edit leaves them as they are (said on stderr), a clip with Lock for Agents
+refuses `notes` and `takes`, and `delete` keeps clips and tracks with locked
+notes.
+The window shows an agent's edits in the agent bar with Revert, tints the
+bars it changed, and holds a pickup while the person drags or types.
+
+MIDI notes (piano roll stage 1, `src/arrange/midiOps.ts`): pitch as a name
+(C3 is middle C, 60, as in Live; F#2, Bb1) or 0-127; `at` and `length` in
+beats from the clip's start; velocity 1-127 (100). Each command is one commit
+named for who made it (`--agent`, else `TOGEDA_AGENT`). The notes play the engine's test tone (no
+instruments yet), in the window, exports and the bounce once togeda-render is
+rebuilt from this engine.
+
+The bounce is the same audio as the app's Export (sample for sample on a
+plain mix), without plug-ins (dry) and with warped clips unwarped for now.
 `togeda-render` renders as the page's Export does (`exportView`,
 `daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
 same as the app's, mono stems for mono tracks), decodes the files on all

@@ -47,10 +47,13 @@ jobs:
             services:
               - *all
               - services/**
+              - .github/optimize/**
               - db/**
             web:
               - *all
               - web/**
+              - .github/optimize/**
+              - knip.json
               - edge/**
               - engine/tests/snapshot_v1.bin
             smoke:
@@ -145,6 +148,12 @@ jobs:
     defaults:
       run:
         working-directory: services
+    # The optimize check reads main's numbers (actions) and writes the PR comment.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -156,11 +165,44 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # Could this PR be lighter? (.github/optimize/): crates nobody uses (cargo
+      # machete, a prebuilt binary), against main's last services run. Advice only.
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+      - name: "Optimize check: unused crates"
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node .github/optimize/optimize.mjs rust optimize/rust.json
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            node .github/optimize/optimize.mjs baseline rust optimize/main/rust.json
+            node .github/optimize/optimize.mjs report rust optimize/rust.json optimize/main/rust.json
+          fi
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: optimize-rust
+          path: optimize/rust.json
+          retention-days: 90
 
   web:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
+    # The optimize check reads main's numbers (actions) and writes the PR comment.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -170,8 +212,11 @@ jobs:
           cache: pnpm
       # The whole workspace: web, edge/media, edge/pages.
       - run: pnpm install --frozen-lockfile
+      # TOGEDA_SIZES: the build also notes each source file's bytes, for the optimize check below.
       - run: pnpm build
         working-directory: web
+        env:
+          TOGEDA_SIZES: ${{ runner.temp }}/modules.json
       - name: Plug-in slots merge (two people editing one chain)
         run: node scripts/fx-merge-test.mjs
         working-directory: web
@@ -239,6 +284,9 @@ jobs:
       - name: Takes edited like Live's and Pro Tools' keep the comp
         run: node scripts/takes-edit-test.mjs
         working-directory: web
+      - name: MIDI clips and notes (model)
+        run: node scripts/midi-notes-test.mjs
+        working-directory: web
       - name: Tempo map (ramps, signature changes, bar 500 within a frame)
         run: node scripts/tempo-map-test.mjs
         working-directory: web
@@ -265,6 +313,43 @@ jobs:
       # The Pages Functions behind link previews (edge/pages).
       - run: pnpm typecheck
         working-directory: edge/pages
+      # Could this PR be lighter? (.github/optimize/, Leo 2026-11-28): the web app's
+      # and the togeda CLI's sizes and unused TypeScript, against main's last web
+      # run, in one PR comment. Advice only: these steps never fail the job.
+      - name: "Optimize check: measure"
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          TOGEDA_SIZES: ${{ runner.temp }}/modules.json
+        run: |
+          node .github/optimize/optimize.mjs web optimize/web.json
+          node .github/optimize/optimize.mjs unused optimize/unused.json
+      - name: "Optimize check: compare with main, PR comment"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          for part in web unused; do
+            node .github/optimize/optimize.mjs baseline $part optimize/main/$part.json
+            node .github/optimize/optimize.mjs report $part optimize/$part.json optimize/main/$part.json
+          done
+      # Main keeps its numbers 90 days for the pull requests after it.
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: optimize-web
+          path: optimize/web.json
+          retention-days: 90
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: optimize-unused
+          path: optimize/unused.json
+          retention-days: 90
 
   # Whole stack on one runner: Postgres, relay, api, the built web app and
   # engine, checked in headless Chromium by the same script staging uses.

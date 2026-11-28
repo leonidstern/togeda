@@ -136,8 +136,32 @@ const appFilesPlugin: Plugin = {
   },
 };
 
+// CI's size report (.github/optimize/): with TOGEDA_SIZES=<file> a build also
+// writes how many bytes each source file adds to each chunk (workers too), so
+// the PR comment can say which files made a chunk grow. Off otherwise.
+const sizesFile = process.env.TOGEDA_SIZES;
+const moduleBytes = new Map<string, number>();
+const sizesPlugin: Plugin = {
+  name: "sizes",
+  apply: "build",
+  generateBundle(_opts, bundle) {
+    if (!sizesFile) return;
+    const web = new URL(".", import.meta.url).pathname;
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== "chunk") continue;
+      for (const [id, m] of Object.entries(chunk.modules)) {
+        const clean = id.replace(/\0/g, "").replace(/\?.*$/, "");
+        const pkg = clean.match(/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)/);
+        const name = pkg ? `npm:${pkg[1]}` : clean.startsWith(web) ? clean.slice(web.length) : clean;
+        moduleBytes.set(name, (moduleBytes.get(name) ?? 0) + m.renderedLength);
+      }
+    }
+    writeFileSync(sizesFile, JSON.stringify(Object.fromEntries([...moduleBytes].sort((a, b) => b[1] - a[1]))));
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin, appFilesPlugin],
+  plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin, appFilesPlugin, sizesPlugin],
   define: { __ENGINE__: JSON.stringify(hash ? `/engine/${hash}/` : "/engine/") },
   server: { headers: isolation },
   preview: { headers: isolation },
@@ -148,5 +172,5 @@ export default defineConfig({
   // loro-crdt loads its own .wasm; keep it out of dependency pre-bundling.
   optimizeDeps: { exclude: ["loro-crdt", "canvaskit-wasm"] },
   // The media worker imports /engine/daw_media.js at run time.
-  worker: { format: "es" },
+  worker: { format: "es", plugins: () => [sizesPlugin] },
 });

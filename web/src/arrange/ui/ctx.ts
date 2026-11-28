@@ -70,6 +70,8 @@ export type LocalState = {
   heights: Map<string, number>;
   detailHidden: boolean;                     // Detail View folded away (Alt+D, N9)              // this browser's track heights (C5)
   loop: { on: boolean; s: number; e: number };
+  /** A take tried in place (ui/Takes.tsx): heard and drawn instead of the clip's notes in its bars, never saved. Its key: reply id and take. */
+  tryTake: { clip: string; s: number; e: number; notes: import("../model").Note[]; key: string } | null;
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */

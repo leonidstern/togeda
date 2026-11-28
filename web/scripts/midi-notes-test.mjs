@@ -1,0 +1,176 @@
+// MIDI clips (piano roll stage 1, Leo 2026-11-28): MIDI tracks, MIDI clips and
+// their notes in the model (src/arrange/model.ts), the loop's repeats
+// (notesIn), split and copy keeping the notes, two people's note edits
+// merging, and the agents' calls (src/arrange/midiOps.ts).
+// Usage: node web/scripts/midi-notes-test.mjs
+
+import { rmSync, readFileSync, writeFileSync } from "node:fs";
+import { transformWithEsbuild } from "vite";
+
+const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "model"];
+const tmps = [];
+const strip = async (name, edit = (c) => c) => {
+  const src = readFileSync(new URL(`../src/arrange/${name}.ts`, import.meta.url), "utf8");
+  const { code } = await transformWithEsbuild(src, `${name}.ts`, { loader: "ts", format: "esm" });
+  const tmp = new URL(`./.midi-notes-test-${name}.mjs`, import.meta.url);
+  writeFileSync(tmp, edit(code));
+  tmps.push(tmp);
+  return tmp;
+};
+const relink = (c) => mods.reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+for (const m of mods) await strip(m, relink);
+const { Model, PPQ, notesIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
+const ops = await import((await strip("midiOps", relink)).href);
+const agent = await import((await strip("agentEdits", relink)).href);
+for (const t of tmps) rmSync(t);
+const { LoroDoc } = await import("loro-crdt");
+
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+
+function song(user = "a") {
+  const doc = new LoroDoc();
+  const meta = doc.getMap("meta");
+  meta.set("schema", 1); meta.set("ppq", 960); meta.set("rate", 48000); meta.set("bpm", 120); meta.set("sig", [4, 4]);
+  const tree = doc.getTree("structure");
+  const master = tree.createNode();
+  master.data.set("kind", "master"); master.data.set("name", "Master");
+  meta.set("masterId", master.id);
+  doc.commit();
+  return new Model(doc, user);
+}
+const bar = 4 * PPQ;
+
+{
+  const m = song();
+  const t = m.addMidiTrack("Bass");
+  ok("a MIDI track is an audio track marked midi", m.track(t)?.midi === true && m.track(t)?.kind === "audio");
+  const audio = m.addTrack("Audio 1");
+  ok("an audio track takes no MIDI clip", m.addMidiClip({ track: audio, tick: 0, ticks: bar }) === null);
+  const id = m.addMidiClip({ track: t, tick: bar, ticks: 2 * bar, notes: [{ p: 60, t: 0, d: PPQ, v: 100 }, { p: 64, t: PPQ, d: PPQ, v: 90 }] });
+  const c = m.clipById(id);
+  ok("a MIDI clip has its notes and no audio", isMidi(c) && c.notes.length === 2 && c.blob === null);
+  ok("it lasts its bars at any tempo", m.lengthTicks(c) === 2 * bar, String(m.lengthTicks(c)));
+  m.setTempo(90);
+  ok("…and still 2 bars at 90 BPM (it follows the tempo)", Math.abs(m.lengthTicks(m.clipById(id)) - 2 * bar) < 1, String(m.lengthTicks(m.clipById(id))));
+  m.setTempo(120);
+
+  const [added] = m.editNotes(id, { put: [{ p: 67, t: 2 * PPQ, d: PPQ / 2, v: 110 }] });
+  ok("editNotes adds a note with its own id", m.clipById(id).notes.some((n) => n.id === added && n.p === 67));
+  const first = m.clipById(id).notes.find((n) => n.p === 60);
+  m.editNotes(id, { put: [{ ...first, p: 62 }] });
+  ok("editNotes changes a note in place", m.clipById(id).notes.find((n) => n.id === first.id)?.p === 62 && m.clipById(id).notes.length === 3);
+  m.editNotes(id, { remove: [added] });
+  ok("editNotes removes a note", !m.clipById(id).notes.some((n) => n.id === added));
+  ok("bad notes are left out", m.editNotes(id, { put: [{ p: 200, t: 0, d: 10, v: 100 }, { p: 60, t: 0, d: 0, v: 100 }] }).length === 0);
+
+  // Split in the middle: each piece keeps the notes and plays its part (source ticks stay put).
+  const right = m.split([id], bar + bar);
+  const pieces = m.clips().filter((x) => x.span.t === t).sort((a, b) => a.span.s - b.span.s);
+  ok("a split makes two MIDI clips", pieces.length === 2 && pieces.every((p) => p.notes?.length === 2), `${pieces.length} ${JSON.stringify(right)}`);
+  const fpt = m.midiFramesPerTick();
+  const heard = (p) => { const o = p.span.o / fpt; return notesIn(p, o, o + p.span.n / fpt).map((n) => n.p); };
+  ok("the left piece plays the notes before the cut", JSON.stringify(heard(pieces[0])) === JSON.stringify([62, 64]), JSON.stringify(heard(pieces[0])));
+  ok("the right piece plays none of them", heard(pieces[1]).length === 0, JSON.stringify(heard(pieces[1])));
+}
+
+{ // The loop: notes in it repeat to the clip's end.
+  const c = { notes: [{ id: "a", p: 60, t: 0, d: PPQ / 2, v: 100 }, { id: "b", p: 64, t: PPQ, d: PPQ * 2, v: 100 }, { id: "c", p: 67, t: 5 * PPQ, d: PPQ, v: 100 }], ml: [0, 2 * PPQ] };
+  const got = notesIn(c, 0, 8 * PPQ);
+  ok("a 2-beat loop over 8 beats repeats its notes 4 times", got.filter((n) => n.id === "a").length === 4 && got.filter((n) => n.id === "b").length === 4);
+  ok("a note past the loop isn't heard", !got.some((n) => n.id === "c"));
+  ok("a note running past the loop's end is cut at it", got.filter((n) => n.id === "b").every((n) => n.d === PPQ));
+}
+
+{ // Two people edit different notes of one clip at once: both edits stay.
+  const a = song("anna");
+  const t = a.addMidiTrack("Keys");
+  const id = a.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 60, t: 0, d: PPQ, v: 100 }, { p: 64, t: PPQ, d: PPQ, v: 100 }] });
+  const docB = new LoroDoc();
+  docB.import(a.doc.export({ mode: "snapshot" }));
+  const b = new Model(docB, "ben");
+  const [n1, n2] = a.clipById(id).notes;
+  a.editNotes(id, { put: [{ ...n1, v: 40 }] });
+  b.editNotes(id, { put: [{ ...n2, p: 65 }] });
+  a.doc.import(docB.export({ mode: "update", from: a.doc.oplogVersion() }));
+  docB.import(a.doc.export({ mode: "update", from: docB.oplogVersion() }));
+  const na = a.clipById(id).notes, nb = b.clipById(id).notes;
+  ok("Anna's velocity and Ben's pitch both land", na.find((n) => n.id === n1.id)?.v === 40 && na.find((n) => n.id === n2.id)?.p === 65);
+  ok("both see the same notes", JSON.stringify(na) === JSON.stringify(nb));
+}
+
+{ // Agents: pitch names, beats from the clip's start, one commit each.
+  ok("C3 is middle C", ops.pitchOf("C3") === 60);
+  ok("F#2, Bb1 and a number", ops.pitchOf("F#2") === 54 && ops.pitchOf("Bb1") === 46 && ops.pitchOf(64) === 64);
+  ok("not a pitch", ops.pitchOf("H2") === null && ops.pitchOf(128) === null);
+  const m = song();
+  const t = ops.midiTrack(m, "Bass", { by: "Claude" });
+  const id = ops.midiClip(m, t, bar * 4, 2, [{ pitch: "A1", at: 0, length: 1 }, { pitch: "E2", at: 1.5, length: 0.5, velocity: 90 }], { by: "Claude" });
+  const read = ops.readNotes(m, id);
+  ok("an agent's clip reads back in beats", JSON.stringify(read.map((n) => [n.pitch, n.at, n.length, n.velocity])) === JSON.stringify([["A1", 0, 1, 100], ["E2", 1.5, 0.5, 90]]), JSON.stringify(read));
+  ops.setNotes(m, id, { clear: true, add: [{ pitch: "C2", at: 0, length: 4 }] }, { by: "Claude" });
+  ok("clear and add in one call", ops.readNotes(m, id).length === 1 && ops.readNotes(m, id)[0].pitch === "C2");
+  let threw = "";
+  try { ops.setNotes(m, id, { add: [{ pitch: "X9", at: 0, length: 1 }] }); } catch (e) { threw = String(e.message); }
+  ok("a bad pitch says which note and why", threw.includes("note 1") && threw.includes("X9"), threw);
+  const changes = [...m.doc.exportJsonUpdates().changes].map((ch) => ch.msg).filter(Boolean);
+  ok("each call is named in the history", changes.some((s) => s === "Claude: Add MIDI Clip on Bass") && changes.some((s) => s?.startsWith("Claude: ")), JSON.stringify(changes));
+}
+
+{ // Revert an agent's edit (agentEdits.ts): its values go back, what it made goes, a newer change by someone else stays.
+  const leo = song("leo");
+  const t = leo.addMidiTrack("Bass");
+  const id = leo.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 45, t: 0, d: PPQ, v: 100 }, { p: 52, t: PPQ, d: PPQ, v: 100 }] });
+  const docA = new LoroDoc();
+  docA.import(leo.doc.export({ mode: "snapshot" }));
+  const claude = new Model(docA, "claude");
+  const [n1, n2] = claude.clipById(id).notes;
+  ops.setNotes(claude, id, { remove: [n1.id], add: [{ pitch: "G1", at: 2, length: 1 }] }, { by: "Claude" });
+  claude.editNotes(id, { put: [{ ...n2, v: 30 }] }, false);
+  docA.setNextCommitMessage("Claude: Change Velocity on Bass");
+  docA.commit();
+  const t2 = ops.midiTrack(claude, "Keys", { by: "Claude" });
+  leo.doc.import(docA.export({ mode: "update", from: leo.doc.oplogVersion() }));
+  const edits = agent.agentEdits(leo.doc);
+  ok("the window lists the agent's edits, newest first", edits.length === 3 && edits[0].what === "New MIDI Track Keys" && edits.every((e) => e.by === "Claude"), JSON.stringify(edits.map((e) => e.what)));
+  ok("its own edits aren't listed", agent.agentEdits(docA).length === 0);
+  // Leo changes the agent's velocity-30 note after it, then reverts both note edits and the new track.
+  leo.editNotes(id, { put: [{ ...leo.clipById(id).notes.find((n) => n.id === n2.id), v: 64 }] });
+  for (const e of edits) agent.revertEdit(leo.doc, e);
+  leo.doc.commit();
+  const after = leo.clipById(id).notes;
+  ok("Revert puts back the note it removed and takes out the one it added", after.some((n) => n.id === n1.id && n.p === 45) && !after.some((n) => n.p === 43), JSON.stringify(after));
+  ok("a value changed after the agent stays (Leo's velocity 64)", after.find((n) => n.id === n2.id)?.v === 64);
+  ok("a track the agent made goes", !leo.track(t2));
+}
+
+{ // Locked for agents (pick 15): an agent's edit leaves locked notes alone; the person still edits them; a locked clip refuses agents.
+  const m = song();
+  const t = m.addMidiTrack("Bass");
+  const id = m.addMidiClip({ track: t, tick: 0, ticks: bar, notes: [{ p: 45, t: 0, d: PPQ, v: 100 }, { p: 52, t: PPQ, d: PPQ, v: 100 }] });
+  const [a, b] = m.clipById(id).notes;
+  m.lockNotes(id, [a.id], true); m.doc.commit();
+  ok("a locked note reads back locked", m.clipById(id).notes.find((n) => n.id === a.id)?.lk === true);
+  const r = ops.readNotes(m, id);
+  ok("agents see which notes are locked", r.find((n) => n.id === a.id)?.locked === true && !r.find((n) => n.id === b.id)?.locked);
+  ops.setNotes(m, id, { clear: true, add: [{ pitch: "G1", at: 2, length: 1 }] }, { by: "Claude" });
+  const after = m.clipById(id).notes;
+  ok("an agent's clear leaves the locked note, takes the other", after.some((n) => n.id === a.id) && !after.some((n) => n.id === b.id) && after.some((n) => n.p === 43), JSON.stringify(after));
+  ok("…and moving it does nothing", (m.editNotes(id, { put: [{ ...a, p: 47 }] }, true, "agent"), m.clipById(id).notes.find((n) => n.id === a.id)?.p === 45));
+  m.editNotes(id, { put: [{ ...m.clipById(id).notes.find((n) => n.id === a.id), p: 47 }] });
+  const mine = m.clipById(id).notes.find((n) => n.id === a.id);
+  ok("the person still moves it, and it stays locked", mine?.p === 47 && mine?.lk === true);
+  const right = m.split([id], PPQ * 2);
+  ok("a split piece keeps the lock", m.clips().filter((c) => c.span.t === t).every((c) => !c.notes.some((n) => n.p === 47) || c.notes.find((n) => n.p === 47).lk), JSON.stringify(right));
+  m.lockClipNotes(id, true); m.doc.commit();
+  let said = "";
+  try { ops.setNotes(m, id, { add: [{ pitch: "C2", at: 0, length: 1 }] }, { by: "Claude" }); } catch (e) { said = e.message; }
+  ok("a clip locked for agents refuses their edits and says why", said.includes("locked for agents"), said);
+  ok("…while the person still edits it", (m.editNotes(id, { put: [{ p: 60, t: 0, d: PPQ, v: 90 }] }) ?? []).length === 1);
+}
+
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

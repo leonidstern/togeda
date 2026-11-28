@@ -111,6 +111,14 @@ follow, add one line here in the same PR.
   only. Phones stay emulated.
 - During scheduled or overnight runs never ask or wait for Leo: pick the
   documented defaults, note each call, and leave a morning summary.
+- PR optimize check (Leo 2026-11-28, "do recs" 1, 2, 3, 4, 6, 7, 10, 15, then
+  "do 8 and 9 too"): every PR gets one comment, edited per push, with size,
+  instruction-count and unused-code changes (TypeScript, Rust crates, C++
+  functions) against main (`.github/optimize/`, docs/dev/setup.md); the
+  unused code found on 2026-11-28 was removed, so each list starts at zero.
+  Advice only, never a failing check; it rides in the existing Linux jobs
+  (optimize.yml only for engine/, bridge/, headless changes). Timings are
+  instruction counts, not wall time. `/review` adds a Claude optimize read.
 - The Claude GitHub App isn't installed on this repo, so PR events (CI,
   reviews, merges) don't reach sessions: check PRs and CI by hand.
 - Claude in Actions (Leo 2026-11-02): `@claude` in a comment runs
@@ -217,8 +225,36 @@ follow, add one line here in the same PR.
   by default", "not microphone"): `in` null is None, "mic" the microphone;
   Record with no armed track or an Input of None says to pick one (no new
   track is made).
-- **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
-  Togeda Bridge (not Web MIDI); mappings are private per user.
+- **MIDI tracks and the piano roll** (Leo 2026-11-28, "midi piano roll like
+  in ableton", the agent-first plan: agents write notes, you refine them).
+  Stage 1: a MIDI track is an audio track with `midi: true`; a MIDI clip is a
+  clip with `midi: true`, blob null, a steady 120 BPM "source" (warp on,
+  `wb` 120, so trims, splits and copies work as on warped audio) and one key
+  per note `n:<id>` = [pitch, tick, length, velocity] in source ticks (two
+  people's edits of different notes merge), loop `ml`. The piano roll is in
+  the Clip View (fixed 304 px, ui/PianoRoll.tsx), Live's mouse moves. No
+  instruments for now ("no need synths now maybe s1 for tests"): notes play
+  the engine's test tone (snapshot op 12, `renderNotes`). Agents write notes
+  through `arrange/midiOps.ts` (beats from the clip's start, pitch names, C3 =
+  60), one named commit per call. Later stages: changed bars tinted, comments
+  on ranges, agent edits wait while you edit, A/B/C versions; instruments
+  stay parked. Smart undo (Leo 2026-11-28, "do it"): an agent's edit is the
+  commits named "<agent>: <what>" (one run, `arrange/agentEdits.ts`); the
+  agent bar (ui/AgentBar.tsx) and Edit › Revert Last Agent Edit revert it
+  from `doc.diff(deps → change)`, keeping values changed since, as one Undo
+  step; the headless thread owns backups and versions on the file side.
+  Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
+  (`editPlaces`), agents read and answer comments (`togeda comments`,
+  `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
+  or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
+  (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
+  through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
+  Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
+  `editNotes(…, "agent")` leaves them, the person still edits them. Leo
+  2026-11-28: don't offer instruments again; if sound is wanted, ready-made
+  ones.
+  MIDI *controllers* work through Togeda Bridge (not Web MIDI);
+  mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
@@ -545,7 +581,7 @@ follow, add one line here in the same PR.
   Hardware Insert (Pro Tools' H/W Insert: Output/Input pairs, Send, Return,
   Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and
   Start/Stop to a synth's own sequencer, its audio back into an audio track;
-  no MIDI notes, MIDI tracks stay parked) are built-in plug-ins of the Togeda
+  no MIDI notes to the synth yet) are built-in plug-ins of the Togeda
   app (`bridge/src/core/Hardware.h`, docs/dev/bridge.md), Mac only, with the
   Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
   Export) run through the gear in real time; the gear stays on the Mac it was
@@ -666,8 +702,8 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), MIDI tracks and instruments
-(parked), the timeline playhead layer, meters on the Clip FX card, Apple
+Capture/BPM-detect-when-stopped (dropped), MIDI instruments (parked; MIDI
+tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
 an Electron app (2026-11-08: the Mac app is Togeda Bridge's own window),

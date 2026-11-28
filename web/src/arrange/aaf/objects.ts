@@ -159,8 +159,6 @@ export const T_RATIONAL = "03010100-0000-0000-060e-2b3401040101";
 export const T_INT32 = "01010700-0000-0000-060e-2b3401040101";
 export const T_UINT32 = "01010300-0000-0000-060e-2b3401040101";
 export const T_INT64 = "01010800-0000-0000-060e-2b3401040101";
-export const T_FLOAT = "01010200-0000-0000-060e-2b3401040201"; // aafFloat (pyaaf2 floats)
-export const T_DOUBLE = "01010300-0000-0000-060e-2b3401040201";
 
 /** A number from an indirect value (Rational, integers, floats), or null. */
 export function indirectNumber(v: Indirect | null): number | null {

@@ -165,14 +165,3 @@ function setParam(h: MidiHost, track: string, slot: string, id: string, v: numbe
   h.model.setFxParam(track, slot, id, x, false);
 }
 
-/** Targets that are always there, for the MIDI panel (learned by clicking them there). */
-export function alwaysThere(model: Model): { key: string; label: string }[] {
-  return [
-    { key: "play", label: "Play" }, { key: "stop", label: "Stop" }, { key: "loop", label: "Loop" },
-    { key: "vol:master", label: "Main Volume" },
-    { key: "sel:vol", label: "Selected Volume" }, { key: "sel:pan", label: "Selected Pan" },
-    { key: "sel:mute", label: "Selected Mute" }, { key: "sel:solo", label: "Selected Solo" },
-    ...model.returns().map((_, i) => ({ key: `sel:send:${i}`, label: `Selected Send ${returnLetter(i)}` })),
-    { key: "sel:prev", label: "Previous Track" }, { key: "sel:next", label: "Next Track" },
-  ];
-}

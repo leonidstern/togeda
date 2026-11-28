@@ -162,7 +162,10 @@ const voice = z.catch(z.nullable(z.optional(z.object({
 }))), null);
 /** Who wrote it, on a clean copy's comment made by someone else (cleanCopy.ts); shown as "Originally by …". */
 const orig = z.catch(z.optional(z.object({ id: z.string(), name: z.nullable(z.string()) })), undefined);
-const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()) });
+/** A/B/C takes on an agent's reply (model.ts Takes). */
+const takes = z.object({ clip: z.string(), s: finite, e: finite,
+  list: z.array(z.object({ label: z.string(), notes: z.array(z.tuple([finite, finite, finite, finite])) })) });
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()), takes: z.optional(takes) });
 export const thread = z.object({
   author: z.string(), at: finite, body: z.string(), anchor, mentions, voice, orig,
   /** "<comment or reply id>|<user>": an emoji, or null once taken back. */
