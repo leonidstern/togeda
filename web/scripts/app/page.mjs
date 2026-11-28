@@ -15,10 +15,11 @@ const unsupported = (what) => { throw new Error(`${what}: not in the app (browse
 const FIND = `
 const __tq = (sel, root = document) => {
   if (sel.startsWith("__role=")) {
-    // getByRole with a name: the role's own candidates first, then the name (aria-label or text; exact: the whole name, else part of it).
+    // getByRole with a name: the role's own candidates first, then the name (its aria-label or its text, as before; exact: the whole name, else part of it).
     const r = JSON.parse(decodeURIComponent(sel.slice(7)));
     const norm = (x) => (x || "").replace(/\\s+/g, " ").trim();
-    return [...root.querySelectorAll(r.css)].filter((e) => { const n = norm(e.getAttribute("aria-label") || e.textContent); return r.exact ? n === norm(r.name) : n.toLowerCase().includes(norm(r.name).toLowerCase()); });
+    const want = norm(r.name).toLowerCase();
+    return [...root.querySelectorAll(r.css)].filter((e) => [e.getAttribute("aria-label"), e.textContent].some((x) => { const n = norm(x).toLowerCase(); return x != null && (r.exact ? n === want : n.includes(want)); }));
   }
   if (sel.startsWith("text=")) {
     const t = sel.slice(5).replace(/^["']|["']$/g, "").toLowerCase();
