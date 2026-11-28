@@ -8521,6 +8521,7 @@ startSongFolder(bridge, () => {
   await untilFree();
   if (p !== project || !sync) return;
   const parts: SongParts = changed ? await readSongFile(await bridge.openRead(token)) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
+  if (p !== project || !sync || switching) return; // another project opened while the file was read
   await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
     saveVersion: async (name) => { await collab?.saveNamedVersion(name); },
@@ -8589,10 +8590,20 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
 
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
-  const load = () => { if (push) location.assign(projectUrl(id)); else location.reload(); };
+  // The loader covers the window at once, from the click (ui/ProjectLoader.tsx), until the new project has drawn.
+  st.loading = true;
+  ui.bump();
+  const load = () => {
+    if (push) location.assign(projectUrl(id)); else location.reload();
+    // Staying (the page asked about unsent edits and the person said no): this project again after a while.
+    setTimeout(() => { if (!switching) { st.loading = false; ui.bump(); } }, 4000);
+  };
   // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
   if (REVIEW || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
   switching = true;
+  // A switch that never finishes (Leo 2026-11-28, "it hangs": a step waited for ever, the page idle under the loader)
+  // loads the project's page instead, as a reload opens it from scratch.
+  const stuck = setTimeout(() => { console.warn("switch project: stuck, loading the page"); location.assign(projectUrl(id)); }, 12_000);
   try {
     saveView();
     if (engine.playing()) stop();
@@ -8602,11 +8613,14 @@ async function switchProject(id: string, push = true) {
     if (wasNative) setTimeout(() => void setPlaybackEngine("native"), 1500);
     preview.stop();
     st.menu = null; st.inlineEdit = null;
-    // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before.
+    // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before. A project
+    // only on this computer has no server to answer: once flush has it on disk it's saved (before, every switch
+    // from one waited 3 s on the old project and then reloaded the page).
     await sync.flush();
+    const local = isLocalProject(project);
     const until = performance.now() + 3000;
-    while (sync.unacked() > 0 && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
-    if (sync.unacked() > 0) { switching = false; load(); return; }
+    while (!local && sync.unacked() > 0 && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
+    if (!local && sync.unacked() > 0) { switching = false; load(); return; }
     st.loading = true;
     ui.bump();
     const next = await openProject<Presence>({ project: id, relayUrl, devUser, local: localSync(id) }, initialOf());
@@ -8653,17 +8667,22 @@ async function switchProject(id: string, push = true) {
     root.render(<App ctx={ctx} project={project} />);
     sync.connect();
     collab = await mountCollab(collabHooks());
-    st.loading = false;
     if (st.loop.e > st.loop.s) applyLoop();
     dirtyModel = dirtyEngine = true;
     invalidate();
+    ui.bump();
+    // The loader goes once the new project has drawn (two frames: the layout, then the canvas), so it shows whole.
+    await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); if (document.hidden) setTimeout(r, 250); }); // no frames in a hidden tab
+    st.loading = false;
     ui.bump();
     window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
   } catch (e) {
     console.warn("switch project", e);
     load();
   } finally {
+    clearTimeout(stuck);
     switching = false;
+    invalidate(); // the scene again with edits allowed (it was built while switching, as if read only)
   }
 }
 addEventListener("popstate", () => { const id = projectFromUrl(); if (id && id !== project) void switchProject(id, false); });
