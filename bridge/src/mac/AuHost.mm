@@ -106,6 +106,7 @@ public:
         abl_ = static_cast<AudioBufferList*>(calloc(1, sizeof(AudioBufferList) + sizeof(AudioBuffer)));
     }
     ~AuPlugin() override {
+        alive_->store(false);  // an editor request still pending must not reach this object
         closeEditor();
         if (token_) [au_.parameterTree removeParameterObserver:token_];
         if (latencyObserver_) [au_ removeObserver:latencyObserver_ forKeyPath:@"latency"];
@@ -432,9 +433,12 @@ public:
     void openEditor(const std::string& title) override {
         if (window_) return bringToFront(window_);
         AuPlugin* me = this;
+        const std::shared_ptr<std::atomic<bool>> alive = alive_;
         NSString* t = [NSString stringWithUTF8String:title.c_str()];
         [au_ requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
           dispatch_async(dispatch_get_main_queue(), ^{
+            if (!alive->load()) return;  // the unit was removed before its editor arrived
+            if (me->window_) return;     // opened by an earlier request meanwhile
             NSView* view = vc ? vc.view : me->cocoaView();
             if (!view) view = [[AUGenericView alloc] initWithAudioUnit:me->unit_.audioUnit];
             me->showWindow(view, vc, t);
@@ -517,6 +521,7 @@ private:
     NSArray<AUAudioUnitPreset*>* factory_ = @[];  // presets(): the unit's own, then files_
     std::vector<PresetFile> files_;
     std::atomic<bool> renderFailed_{false};
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     std::map<AUParameterAddress, int> index_;
     std::set<AUParameterAddress> global_;
     // A gain-reduction meter (Plugin::meter): the parameter for the main

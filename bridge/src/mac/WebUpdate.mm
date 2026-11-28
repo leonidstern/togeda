@@ -105,6 +105,7 @@ bool safeRel(NSString* p) {
         BOOL isDir = NO;
         if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) continue;
         if ([dir isEqualToString:_serving] || [dir isEqualToString:_ready]) continue;
+        if ([name hasPrefix:@".tmp-"]) continue;  // a download in progress (checkNow clears the old ones)
         [fm removeItemAtPath:dir error:nil];
     }
 }
@@ -112,6 +113,9 @@ bool safeRel(NSString* p) {
 - (void)checkNow {
     if (_busy || !_serving) return;
     _busy = YES;
+    // No download runs now, so a staging folder left by an earlier run is stale.
+    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:_store error:nil])
+        if ([name hasPrefix:@".tmp-"]) [NSFileManager.defaultManager removeItemAtPath:[_store stringByAppendingPathComponent:name] error:nil];
     NSString* serving = _serving, *best = _ready ?: _serving;
     NSURL* url = [_source URLByAppendingPathComponent:@"app-files.json"];
     __weak TBWebUpdater* weakSelf = self;
@@ -168,8 +172,12 @@ bool safeRel(NSString* p) {
         NSString* dest = [tmp stringByAppendingPathComponent:p];
         [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         if ([have[p] isEqualToString:h] &&
-            [fm copyItemAtPath:[serving stringByAppendingPathComponent:p] toPath:dest error:nil])
-            continue;  // same file (APFS clones it)
+            [fm copyItemAtPath:[serving stringByAppendingPathComponent:p] toPath:dest error:nil]) {
+            // The old manifest's word isn't enough: the copy must be what the new manifest lists.
+            NSData* copy = [NSData dataWithContentsOfFile:dest];
+            if (copy && (long long)copy.length == n && [sha256(copy) isEqualToString:h]) continue;  // same file (APFS clones it)
+            [fm removeItemAtPath:dest error:nil];  // damaged: downloaded below
+        }
         dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
         dispatch_group_enter(group);
         NSURL* url = [NSURL URLWithString:[p stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet]
@@ -193,21 +201,33 @@ bool safeRel(NSString* p) {
         [fm removeItemAtPath:tmp error:nil];
         return nil;
     }
-    [[NSJSONSerialization dataWithJSONObject:m options:0 error:nil]
-        writeToFile:[tmp stringByAppendingPathComponent:@"app-files.json"] atomically:YES];
-    [[NSData data] writeToFile:[tmp stringByAppendingPathComponent:@".complete"] atomically:YES];
+    NSData* manifest = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil];
+    if (!manifest || ![manifest writeToFile:[tmp stringByAppendingPathComponent:@"app-files.json"] atomically:YES] ||
+        ![[NSData data] writeToFile:[tmp stringByAppendingPathComponent:@".complete"] atomically:YES]) {
+        [fm removeItemAtPath:tmp error:nil];  // nothing published, tried again next time
+        return nil;
+    }
     NSString* dir = [_store stringByAppendingPathComponent:build];
     if ([dir isEqualToString:serving]) {  // already served: nothing new
         [fm removeItemAtPath:tmp error:nil];
         return nil;
     }
-    [fm removeItemAtPath:dir error:nil];
-    if (![fm moveItemAtPath:tmp toPath:dir error:nil]) {
+    // Into place without losing a complete build of the same name before the new one stands.
+    const BOOL existed = [fm fileExistsAtPath:dir];
+    const BOOL placed = existed
+                            ? [fm replaceItemAtURL:[NSURL fileURLWithPath:dir] withItemAtURL:[NSURL fileURLWithPath:tmp]
+                                    backupItemName:nil options:0 resultingItemURL:nil error:nil]
+                            : [fm moveItemAtPath:tmp toPath:dir error:nil];
+    if (!placed) {
         [fm removeItemAtPath:tmp error:nil];
         return nil;
     }
-    [[NSJSONSerialization dataWithJSONObject:@{@"build" : build, @"time" : time} options:0 error:nil]
-        writeToFile:[_store stringByAppendingPathComponent:@"current.json"] atomically:YES];
+    // The pointer last: the build counts as downloaded only once it's written.
+    NSData* pointer = [NSJSONSerialization dataWithJSONObject:@{@"build" : build, @"time" : time} options:0 error:nil];
+    if (!pointer || ![pointer writeToFile:[_store stringByAppendingPathComponent:@"current.json"] atomically:YES]) {
+        if (!existed) [fm removeItemAtPath:dir error:nil];  // a later check starts again; the last pointer and its build stay
+        return nil;
+    }
     return dir;
 }
 

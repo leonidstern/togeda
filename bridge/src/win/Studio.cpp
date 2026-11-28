@@ -148,6 +148,7 @@ struct Studio::Impl {
     int nextFlush = 1;
     std::map<int, std::function<void()>> flushes;
     std::vector<std::function<void(std::vector<std::string>)>> busies;
+    unsigned busyProbe = 0;  // the check whose answer counts: a timed out or older one is ignored
     long long signInId = 0;
     bool closing = false;
     bool startMax = false;  // the kept place was maximized
@@ -188,6 +189,7 @@ struct Studio::Impl {
         if (f) f();
     }
     void busyDone(std::vector<std::string> list) {
+        ++busyProbe;  // whatever probe was out is over; its answer, if it comes, belongs to no one
         auto all = std::move(busies);
         busies.clear();
         KillTimer(hwnd, kBusyTimer);
@@ -261,7 +263,9 @@ void Studio::busyThen(std::function<void(std::vector<std::string>)> done) {
     if (impl_->busies.size() > 1) return;
     SetTimer(hwnd_, kBusyTimer, 2000, nullptr);
     Impl* i = impl_.get();
-    impl_->run("JSON.stringify(window.togedaApp&&window.togedaApp.busy?window.togedaApp.busy():[])", [i](const std::string& r) {
+    const unsigned probe = ++impl_->busyProbe;
+    impl_->run("JSON.stringify(window.togedaApp&&window.togedaApp.busy?window.togedaApp.busy():[])", [i, probe](const std::string& r) {
+        if (i->busyProbe != probe) return;  // it timed out, or the window went, before this answer came
         std::vector<std::string> list;
         // ExecuteScript answers JSON: here a JSON string holding the JSON list.
         const auto outer = nlohmann::json::parse(r, nullptr, false);
@@ -475,6 +479,7 @@ LRESULT Studio::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY: {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        ++busyProbe;
         hwnd = nullptr;
         self.hwnd_ = nullptr;
         const bool wasClosing = closing;
@@ -507,7 +512,7 @@ void Studio::Impl::createWebView() {
                             return S_OK;
                         }
                         env = Ptr<ICoreWebView2Environment>::keep(e);
-                        env->CreateCoreWebView2Controller(
+                        const HRESULT started = env->CreateCoreWebView2Controller(
                             hwnd, TB_CALLBACK(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
                                               [this](HRESULT r2, ICoreWebView2Controller* c) -> HRESULT {
                                                   if (FAILED(r2) || !c || !hwnd) {
@@ -520,6 +525,8 @@ void Studio::Impl::createWebView() {
                                                   return S_OK;
                                               })
                                       .get());
+                        // Refused at once: the completion above never runs, so say it here.
+                        if (FAILED(started)) self.failure_ = "WebView2 didn't open a page (" + std::to_string(unsigned(started)) + ").";
                         return S_OK;
                     })
             .get());
@@ -603,7 +610,7 @@ void Studio::Impl::configure() {
                                     .get(),
                                 &t);
     web->add_NavigationCompleted(TB_CALLBACK(ICoreWebView2NavigationCompletedEventHandler,
-                                             [this](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                                             [this](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* done) -> HRESULT {
                                                  LPWSTR u = nullptr;
                                                  sender->get_Source(&u);
                                                  lastUrl = take(u);
@@ -617,6 +624,12 @@ void Studio::Impl::configure() {
                                                      SetTimer(hwnd, kShotTimer, UINT((wait ? std::atof(wait) : 8) * 1000), nullptr);
                                                  }
                                                  windowState();
+                                                 // A failed load shows an error document, not the page: no window.togedaApp
+                                                 // there to take the commands, so they wait for a load that worked. (A failed
+                                                 // one doesn't unset `loaded`: a download also ends a navigation as failed.)
+                                                 BOOL succeeded = TRUE;
+                                                 if (done) done->get_IsSuccess(&succeeded);
+                                                 if (!succeeded) return S_OK;
                                                  loaded = true;
                                                  auto queued = std::move(commands);
                                                  commands.clear();
@@ -839,10 +852,27 @@ void Studio::Impl::download(ICoreWebView2DownloadStartingEventArgs* a) {
                 Ptr<IShellItem> item;
                 PWSTR out = nullptr;
                 if (SUCCEEDED(dlg->GetResult(item.put())) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &out)) && out) {
-                    std::error_code ec2;
-                    fs::remove(fs::path(out), ec2);  // Replace was chosen
-                    j->args->put_ResultFilePath(out);
-                    chosen = true;
+                    // Into a hidden file beside the chosen one; a Replace keeps the old file until this one is whole.
+                    const fs::path wanted(out);
+                    const fs::path temp = wanted.parent_path() / (L"." + wanted.filename().wstring() + L"." + std::to_wstring(GetTickCount64()) + L".part");
+                    Ptr<ICoreWebView2DownloadOperation> op;
+                    if (SUCCEEDED(j->args->put_ResultFilePath(temp.c_str())) && SUCCEEDED(j->args->get_DownloadOperation(op.put())) && op) {
+                        EventRegistrationToken token;
+                        op->add_StateChanged(TB_CALLBACK(ICoreWebView2StateChangedEventHandler,
+                                                         [wanted, temp](ICoreWebView2DownloadOperation* sender, IUnknown*) -> HRESULT {
+                                                             COREWEBVIEW2_DOWNLOAD_STATE state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                                                             sender->get_State(&state);
+                                                             if (state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED) {
+                                                                 if (!MoveFileExW(temp.c_str(), wanted.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(temp.c_str());
+                                                             } else if (state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED) {
+                                                                 DeleteFileW(temp.c_str());  // the earlier file stays
+                                                             }
+                                                             return S_OK;
+                                                         })
+                                                 .get(),
+                                             &token);
+                        chosen = true;
+                    }
                 }
                 CoTaskMemFree(out);
             }

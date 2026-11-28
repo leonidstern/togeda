@@ -194,7 +194,10 @@ private:
             auto& buf = out->mBuffers[b];
             auto* dst = static_cast<float*>(buf.mData);
             const UInt32 nc = buf.mNumberChannels;
-            if (!dst) continue;
+            if (!dst) {  // a disabled stream still holds its channels' places
+                c += nc;
+                continue;
+            }
             for (UInt32 k = 0; k < nc; ++k, ++c)
                 for (int i = 0; i < frames; ++i) dst[size_t(i) * nc + k] = c < outs_.size() ? outs_[c][size_t(i)] : 0.0f;
         }

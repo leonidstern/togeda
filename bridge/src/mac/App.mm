@@ -1607,7 +1607,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         b.target = self;
         b.action = @selector(tabChosen:);
         b.tag = NSInteger(i);
-        b.refusesFirstResponder = YES;  // no focus ring that reads as a second chosen tab
         [b.widthAnchor constraintEqualToConstant:[b fitWidth]].active = YES;
         [b.heightAnchor constraintEqualToConstant:22].active = YES;
         [tabs addObject:b];

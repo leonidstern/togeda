@@ -49,7 +49,11 @@ NSURLSession* session(TBHttpProgress* __strong* delegateOut) {
         NSURLSessionConfiguration* cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         cfg.timeoutIntervalForRequest = 60;
-        cfg.allowsConstrainedNetworkAccess = NO;  // Low Data Mode: originals wait
+        // Low Data Mode: originals wait. Refusing constrained networks alone fails the task;
+        // waiting for connectivity makes it hold until a suitable interface is there (the
+        // 60 s above counts from when it is, and the caller's cancel still stops the wait).
+        cfg.allowsConstrainedNetworkAccess = NO;
+        cfg.waitsForConnectivity = YES;
         cfg.HTTPMaximumConnectionsPerHost = 2;
         return [NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:nil];
     }();
@@ -102,7 +106,7 @@ HttpResult macHttp(const HttpRequest& r) {
         [delegate forget:task];
         res.status = int(status);
         if (got) res.body.assign(static_cast<const char*>(got.bytes), got.length);
-        if (error && !status) res.error = error.UTF8String;
+        if (error) res.error = error.UTF8String;  // also with a status: headers, then the transfer failed
     }
     return res;
 }

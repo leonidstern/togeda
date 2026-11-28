@@ -476,6 +476,13 @@ public:
                 window_ = nullptr;
                 gui_->destroy(plugin_);
                 if (onEditorClosed) onEditorClosed();
+            },
+            [this](int& width, int& height) {  // the user resized the frame: the plug-in has its say
+                if (!window_ || !gui_ || !gui_->set_size || width <= 0 || height <= 0) return;  // not open yet, or not sizable
+                uint32_t uw = uint32_t(width), uh = uint32_t(height);
+                if (gui_->adjust_size) gui_->adjust_size(plugin_, &uw, &uh);
+                if (gui_->set_size(plugin_, uw, uh)) width = int(uw), height = int(uh);
+                else if (gui_->get_size(plugin_, &uw, &uh)) width = int(uw), height = int(uh);  // refused: back to its own size
             });
         if (!window_) gui_->destroy(plugin_);
     }
@@ -868,7 +875,8 @@ std::unique_ptr<Host> makeClapHost(fs::path dataDir, std::vector<std::string> ex
 
 #if !defined(__APPLE__) && !defined(_WIN32)
 bool clapWindowsSupported() { return false; }
-ClapWindow* clapOpenWindow(const std::string&, int, int, bool, std::function<bool(void*)>, std::function<void()>) {
+ClapWindow* clapOpenWindow(const std::string&, int, int, bool, std::function<bool(void*)>, std::function<void()>,
+                           std::function<void(int&, int&)>) {
     return nullptr;
 }
 void clapResizeWindow(ClapWindow*, int, int) {}

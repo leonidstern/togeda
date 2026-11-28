@@ -58,6 +58,9 @@ TBStudioTest* gStudioTest = nil;
 - (NSRect)constrainFrameRect:(NSRect)r toScreen:(NSScreen*)s { return tbHeadless() ? r : [super constrainFrameRect:r toScreen:s]; }
 @end
 static NSMapTable<WKDownload*, NSURL*>* gTestDownloads;  // where each test download is going
+// A save sheet's download: [the file the person chose, the temporary file next to it]. WebKit
+// wants a destination that doesn't exist, so a chosen Replace waits until the new file is whole.
+static NSMapTable<WKDownload*, NSArray<NSURL*>*>* gPendingDownloads;
 @implementation TBStudioTest
 @end
 
@@ -533,16 +536,41 @@ bool outsideScheme(NSURL* u) {
     [panel beginSheetModalForWindow:_window
                   completionHandler:^(NSModalResponse res) {
                     if (res != NSModalResponseOK || !panel.URL) return done(nil);
-                    [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];  // Replace was chosen
-                    done(panel.URL);
+                    // Into a hidden file in the same folder; the chosen file (a Replace) stays until it's whole.
+                    NSURL* chosen = panel.URL;
+                    NSURL* temp = [chosen.URLByDeletingLastPathComponent
+                        URLByAppendingPathComponent:[NSString stringWithFormat:@".%@.%@.part", chosen.lastPathComponent,
+                                                                               NSUUID.UUID.UUIDString]];
+                    gPendingDownloads = gPendingDownloads ?: [NSMapTable weakToStrongObjectsMapTable];
+                    [gPendingDownloads setObject:@[ chosen, temp ] forKey:d];
+                    done(temp);
                   }];
 }
 
 - (void)downloadDidFinish:(WKDownload*)d {
+    NSArray<NSURL*>* pending = [gPendingDownloads objectForKey:d];
+    if (pending) {
+        [gPendingDownloads removeObjectForKey:d];
+        NSFileManager* fm = NSFileManager.defaultManager;
+        NSError* err = nil;
+        const BOOL ok = [fm fileExistsAtPath:pending[0].path]
+                            ? [fm replaceItemAtURL:pending[0] withItemAtURL:pending[1] backupItemName:nil options:0 resultingItemURL:nil error:&err]
+                            : [fm moveItemAtURL:pending[1] toURL:pending[0] error:&err];
+        if (!ok) {
+            NSLog(@"Togeda download couldn't be put in place: %@", err);
+            [fm removeItemAtURL:pending[1] error:nil];
+        }
+        return;
+    }
     if (gStudioTest.downloaded) gStudioTest.downloaded([gTestDownloads objectForKey:d].path ?: @"");
 }
 
 - (void)download:(WKDownload*)d didFailWithError:(NSError*)e resumeData:(NSData*)resume {
+    NSArray<NSURL*>* pending = [gPendingDownloads objectForKey:d];
+    if (pending) {  // the earlier file stays; only the half-written one goes
+        [gPendingDownloads removeObjectForKey:d];
+        [NSFileManager.defaultManager removeItemAtURL:pending[1] error:nil];
+    }
     NSLog(@"Togeda download failed: %@", e);
 }
 

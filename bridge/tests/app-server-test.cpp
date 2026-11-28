@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <cstdio>
@@ -24,6 +25,10 @@ void expect(bool ok, const std::string& what) {
 // One request on a fresh connection; the whole reply.
 std::string get(int port, const std::string& path, const std::string& host = "", const std::string& method = "GET") {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    // A deadline on every read and write: a server that never answers or closes fails the test, not hangs it.
+    const timeval deadline{5, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &deadline, sizeof deadline);
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &deadline, sizeof deadline);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(uint16_t(port));
@@ -57,7 +62,14 @@ int main() {
 
     const int port = 47891;
     AppServer s(root, port);
-    expect(s.start(), "starts on 127.0.0.1:" + std::to_string(port));
+    const bool started = s.start();
+    expect(started, "starts on 127.0.0.1:" + std::to_string(port));
+    if (!started) {  // whatever listens on that port isn't this server: nothing below means anything
+        fs::remove_all(root);
+        fs::remove(root.parent_path() / "app-server-secret.txt");
+        std::printf("%d failed\n", bad);
+        return 1;
+    }
 
     std::string r = get(port, "/");
     expect(has(r, "200 OK") && has(r, "<p>home</p>"), "/ is index.html");
