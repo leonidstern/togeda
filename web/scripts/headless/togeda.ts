@@ -2670,9 +2670,9 @@ export const OPS: Record<string, Op> = {
       const c = clip(o, a.pos[0].replace(/^#/, ""));
       const t = a.flags.track ? track(o, String(a.flags.track)).id : c.span.t;
       if (!o.model.fitsAt(c.id, t)) throw new Error(kindClash(c, o.model.track(t)));
-      // A MIDI clip's copy keeps its notes (a paste copies them; addClip makes an audio clip).
+      // A MIDI clip's copy keeps its notes (copyClip copies them over what's there; addClip makes an audio clip).
       if (c.notes) {
-        const [id] = o.model.pasteClips([{ clip: c, span: { ...c.span, t, s: tick(o, String(a.flags.at)) }, lane: null }]);
+        const id = o.model.copyClip(c.id, { ...c.span, t, s: tick(o, String(a.flags.at)) });
         if (!id) throw new Error(`${o.model.track(t)?.name} is protected`);
         return `${c.name} copied to ${o.model.track(t)?.name} at ${a.flags.at}  #${id}`;
       }

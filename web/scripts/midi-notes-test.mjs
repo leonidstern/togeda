@@ -368,6 +368,10 @@ const bar = 4 * PPQ;
   ok("fitsAt says which tracks a clip can go onto", m.fitsAt(id, midi) && !m.fitsAt(id, audio) && m.fitsAt(wav, audio) && !m.fitsAt(wav, midi2));
   // A MIDI clip left on an audio track from before: no note edits there, from the person or an agent.
   m.clip(id).set("span", { ...m.clipById(id).span, t: audio }); m.doc.commit();
+  ok("a copy of it there makes nothing either", m.placeClips([{ id, span: { ...m.clipById(id).span, s: 4 * bar } }], true).length === 0);
+  m.addAlts(id, [{ label: "B", by: "x", s: 0, e: bar, notes: [[67, 0, PPQ, 90]] }]); m.doc.commit();
+  const alt = m.clipById(id).alts?.[0];
+  ok("Use on it keeps the alternative", !!alt && m.useAlt(id, alt.id) === null && m.clipById(id).alts.some((x) => x.id === alt.id));
   ok("notes on an audio track can't change", m.editNotes(id, { put: [{ p: 62, t: 0, d: PPQ, v: 90 }] }) === null && m.clipById(id).notes.length === 1);
   let said = "";
   try { ops.setNotes(m, id, { add: [{ pitch: "D3", at: 0, length: 1 }] }); } catch (e) { said = e.message; }
