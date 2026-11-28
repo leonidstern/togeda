@@ -19,7 +19,7 @@
 //   GET|DELETE /internal/staging/<id>         GET answers the staged file's ETag
 //   POST /internal/promote/<id>/<hex>?etag=<etag>   copy staging to the content key if empty,
 //                                             only while it still has that ETag (412 if not)
-//   DELETE /internal/staging-stale            staged files older than 9 days -> {more}
+//   DELETE /internal/staging-stale            staged files older than 9 days -> {more, cursor}; ask again with ?cursor=<cursor> while more
 //   PUT  /internal/derived/<hex>/<peaks-v1|opus-v1>
 // and for the relay and api (services/common/src/store.rs):
 //   GET|PUT|DELETE /internal/doc/<project>/<project|comments>/<seq>   packed history (CD-58)
@@ -161,7 +161,10 @@ async function upload(request: Request, env: Env, headers: Record<string, string
       return new Response("size mismatch", { status: 400, headers });
     }
     if (await env.AUDIO.head(key)) return new Response("already uploaded", { status: 409, headers });
-    await env.AUDIO.put(key, request.body);
+    // Written only if nothing is there yet: two overlapping PUTs for one id can
+    // both pass the check above, and the loser of this write must get its 409.
+    const stored = await env.AUDIO.put(key, request.body, { onlyIf: { etagDoesNotMatch: "*" } });
+    if (!stored) return new Response("already uploaded", { status: 409, headers });
     return json({ ok: true }, headers);
   }
   if (root && request.method === "POST") {
@@ -237,7 +240,10 @@ async function cleanup(request: Request, env: Env, project?: string, hash?: stri
     // Files written to staging after their job (a token still valid) or
     // never completed: past the token's life nobody writes or reads them.
     const before = Date.now() - STALE_STAGING_MS;
-    let cursor: string | undefined;
+    // R2 lists in key order and the recent files sort anywhere among the old
+    // ones, so a sweep that stops early hands back where it got to: the caller
+    // asks again with ?cursor= and carries on from there.
+    let cursor = new URL(request.url).searchParams.get("cursor") || undefined;
     for (let page = 0; page < CLEANUP_PAGES; page++) {
       const list = await env.AUDIO.list({ prefix: "staging/", limit: 1000, cursor });
       const old = list.objects.filter((o) => o.uploaded.getTime() < before).map((o) => o.key);
@@ -245,7 +251,7 @@ async function cleanup(request: Request, env: Env, project?: string, hash?: stri
       if (!list.truncated) return Response.json({ more: false });
       cursor = list.cursor;
     }
-    return Response.json({ more: true });
+    return Response.json({ more: true, cursor });
   }
   if (hash) {
     await env.AUDIO.delete([contentKey(hash), `derived/${hash}/peaks-v1`, `derived/${hash}/opus-v1`]);
