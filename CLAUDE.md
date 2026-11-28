@@ -334,6 +334,10 @@ follow, add one line here in the same PR.
   controller changes (snapshot op 13 `ctrl`, at most one every 2 ms a lane,
   chased on any jump: bridge.cpp `evNext`), `togeda cc`. VST3 gets them
   through IMidiMapping, CLAP as MIDI when its note port takes MIDI.
+  Step sequencer (pick 4): a Drums track's MIDI clip opens as steps
+  (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
+  a note starting inside the step, a step long; the clip's loop or whole
+  clip, 64 steps a page; 1/8, 1/16, 1/32.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
