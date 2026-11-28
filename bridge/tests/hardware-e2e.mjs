@@ -130,7 +130,24 @@ try {
   const took = Date.now() - t0;
   let r = compare(got, 0, sig, 0.5, 0, sig.l.length - latency);
   ok(r.bad === 0 && r.missing === 0, `a render comes back from the gear lined up (${r.bad} frames off from ${r.first}, ${r.missing} missing)`);
+  // Nothing missed its moment (Leo 2026-11-28, pick 13: the page prints again when something did).
+  ws.send({ t: "renderLate", track: "render:t1" });
+  const late0 = await ws.next((m) => m.t === "renderLate" && m.track === "render:t1", false, 2000);
+  ok(late0.count === 0, `a render sent in time misses nothing (${late0.count})`);
   ws.send({ t: "unchain", track: "render:t1" });  // the export is done: playback takes Out 1-2 back
+  // A hiccup: half a render, a 400 ms stall (blocks miss their moment through the gear), the rest. Counted.
+  ws.send(spec("render:t9", insertState({ delay: LOOP })));
+  const c9 = await chainOf("render:t9", (m) => m.slots.every((s) => s.status === "ok"));
+  const half = 1024 * 16, sigH = signal(9, half * 2);
+  for (let o = 0; o < half * 2; o += 4096) {
+    if (o === half) await new Promise((res) => setTimeout(res, 400));
+    ws.send(block({ stream: c9.stream, epoch: 9, pos: o, left: sigH.l.subarray(o, o + 4096), right: sigH.r.subarray(o, o + 4096) }), true);
+  }
+  for (let back = 0; back < half * 2 - c9.latency;) back += parseOut(await ws.next((b) => b.readInt32LE(4) === 9, true, 6000)).frames;
+  ws.send({ t: "renderLate", track: "render:t9" });
+  const late9 = await ws.next((m) => m.t === "renderLate" && m.track === "render:t9", false, 2000);
+  ok(late9.count > 0, `a render that stalls mid-way counts its late blocks, so the page prints again (${late9.count})`);
+  ws.send({ t: "unchain", track: "render:t9" });
   ok(took > ((sig.l.length - latency) / 48000) * 1000 * 0.8 && took < 3000, `in real time: ${sig.l.length} frames took ${took} ms`);
 
   // Send, Return, Mix: -6 dB out, +6 dB back, half wet.

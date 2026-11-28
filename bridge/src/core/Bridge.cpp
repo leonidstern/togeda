@@ -706,6 +706,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         s.tracks[track].spec = msg;
         return applyChain(sp, track);
     }
+    if (t == "renderLate") {
+        // After a render: how many of its blocks missed their moment (outboard gear, Leo 2026-11-28 pick 13).
+        auto it = s.tracks.find(track);
+        const int n = it != s.tracks.end() && it->second.chain ? it->second.chain->lateForRender() : 0;
+        send(s, {{"t", "renderLate"}, {"track", track}, {"count", n}});
+        return;
+    }
     if (t == "unchain") {
         auto it = s.tracks.find(track);
         if (it == s.tracks.end()) return;

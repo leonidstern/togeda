@@ -85,6 +85,12 @@ void Chain::setSlots(SlotList slots) {
     // the chain no longer uses is never destroyed mid-block.
 }
 
+int Chain::lateForRender() const {
+    int n = missed_.load(std::memory_order_relaxed);
+    for (const auto& s : slots()) n += s->plugin->lateBlocks();
+    return n;
+}
+
 Chain::SlotList Chain::slots() const {
     std::lock_guard<std::mutex> lock(slotsMutex_);
     return slots_;

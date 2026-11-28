@@ -137,6 +137,10 @@ public:
     void cycle(int64_t io, int frames) override;
     // Cycles that couldn't take the slot lock in time, for tests.
     int missedCycles() const { return missed_.load(std::memory_order_relaxed); }
+    // A render that missed its moment somewhere (gear blocks late, cycles missed): its print has a gap.
+    int lateForRender() const;
+    int reportedLate = 0;  // main thread: what Bridge already told the page (Bridge::checkLate)
+    bool live() const { return live_; }
 
     // I/O thread (or the native engine's link thread).
     void push(std::vector<uint8_t> block);
