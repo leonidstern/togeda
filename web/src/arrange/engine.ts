@@ -96,6 +96,8 @@ export type LocalPlayState = {
   until?: number;
   /** A take tried in place (ui/Takes.tsx): heard instead of the clip's notes in its bars, not saved. */
   tryTake?: { clip: string; s: number; e: number; notes: Note[] } | null;
+  /** Before / After on an agent's edit (ui/Collab.tsx): these clips play these notes instead, not saved. */
+  notesOver?: Map<string, Note[]> | null;
 };
 
 export class Engine {
@@ -678,7 +680,7 @@ export class Engine {
     };
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
-      if (c.notes) { midiNotes(ti, withTake(c, local.tryTake), s, e); return; } // a MIDI clip: its notes, as the test tone
+      if (c.notes) { midiNotes(ti, local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : withTake(c, local.tryTake), s, e); return; } // a MIDI clip: its notes, as the test tone
       // A Time clip's start to the frame (model.ts Clip.tf).
       const start = s === c.span.s ? model.clipFrame(c) : model.ticksToFrames(s);
       const bpm = isWarped(c) ? model.warpTempo(c, media.get(c.blob!)?.frames ?? c.span.o + c.span.n) : 0;

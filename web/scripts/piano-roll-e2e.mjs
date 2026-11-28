@@ -195,6 +195,22 @@ ok("the Comments panel shows the agent's edit as a thread: who, what and where",
 const tints = await page.evaluate(() => __arrange.scene().tints ?? []);
 ok("the bar it changed is tinted on the timeline", tints.length === 1 && tints[0].s === bar && tints[0].e === 2 * bar, JSON.stringify(tints));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "agent-bar.png") });
+// Listen loops the bars it changed; Before plays (and draws) them as they were, After as they are, nothing saved.
+await page.locator("[data-agent-listen]").first().click();
+await sleep(400);
+const lp = await page.evaluate(() => ({ loop: __arrange.st.loop, playing: __arrange.engine.playing() }));
+ok("Listen loops the agent's bars (bar 2) and plays", lp.loop.on && lp.loop.s === bar && lp.loop.e === 2 * bar && lp.playing, JSON.stringify(lp));
+const drawnNow = () => page.evaluate((id) => __arrange.scene().clips.find((x) => x.clipId === id)?.notes?.length ?? 0, clip);
+const afterCount = await drawnNow();
+await page.locator('[data-agent-hear="before"]').first().click();
+await sleep(300);
+const beforeCount = await drawnNow();
+ok("Before plays and shows the clip without the agent's notes", beforeCount === afterCount - 2, `${afterCount} -> ${beforeCount}`);
+ok("…and saves nothing", (await notes()).length === (await page.evaluate((id) => __arrange.model.clipById(id).notes.length, clip)));
+await page.locator('[data-agent-hear="after"]').first().click();
+await sleep(300);
+ok("After brings the agent's notes back in", (await drawnNow()) === afterCount);
+await page.evaluate(() => __arrange.stop());
 const before = (await notes()).length;
 await page.locator("[data-agent-revert]").first().click();
 await sleep(300);

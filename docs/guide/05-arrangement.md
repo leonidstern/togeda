@@ -810,8 +810,11 @@ repeats like any audio clip, and its notes go with it.
 **See what an agent changed, and take it back.** When an agent edits the
 project (through Togeda's command line), the edit shows in the Comments
 panel as a thread under the agent's name: what it did and where ("Add Notes
-on Bass · Bass, bars 5–8"), with a pin on those bars. **Revert** takes the
-edit back and **Keep** keeps it; either one clears the thread. Edit ›
+on Bass · Bass, bars 5–8"), with a pin on those bars. **Listen** loops those
+bars and plays them. **Before** and **After** switch what you hear (and see)
+between the bars as they were before the agent and with its edit, in place
+and without saving anything. **Revert** takes the edit back and **Keep**
+keeps it; either one clears the thread. Edit ›
 **Revert Last Agent Edit** reverts the newest one. Anything you changed after
 the agent stays as you left it, and **Cmd+Z** brings the agent's edit back.
 

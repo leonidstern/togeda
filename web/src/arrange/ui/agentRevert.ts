@@ -4,7 +4,8 @@
 // Edit too. A revert is one Undo step, so Cmd+Z brings the agent's edit back.
 // Values someone changed after the agent stay, and the toast says how many.
 
-import { markReverted, revertEdit, type AgentEdit } from "../agentEdits";
+import { editPlaces, markReverted, revertEdit, type AgentEdit } from "../agentEdits";
+import { Model, type Note } from "../model";
 import { useApp } from "./ctx";
 
 
@@ -22,4 +23,23 @@ export function revertAgentEdits(app: ReturnType<typeof useApp>, list: AgentEdit
   const what = list.length === 1 ? `${list[0].by}: ${list[0].what}` : `${list.length} agent edits`;
   return put === 0 && kept > 0 ? `Nothing to revert in ${what}: everything it changed was changed again since.`
     : `Reverted ${what}.${kept ? ` Kept ${kept} newer change${kept === 1 ? "" : "s"}.` : ""} Cmd+Z brings it back.`;
+}
+
+/**
+ * What an agent's edit changed, as it was before it (Before / After on its thread, Leo 2026-11-28 "can hear
+ * loops on changes?"): the notes of every MIDI clip on the tracks it touched, read from the project as it was
+ * just before its first commit. A clip it made plays nothing. Kept per edit.
+ */
+const beforeMemo = new Map<string, Map<string, Note[]>>();
+export function notesBefore(model: Model, e: AgentEdit): Map<string, Note[]> {
+  const got = beforeMemo.get(e.id);
+  if (got) return got;
+  const first = [...e.changes].sort((a, b) => a.counter - b.counter)[0];
+  const fork = model.doc.forkAt(first.deps);
+  const then = new Model(fork as never, "before");
+  const tracks = new Set(editPlaces(model.doc, model, e).map((x) => x.track));
+  const out = new Map<string, Note[]>();
+  for (const c of model.clips()) if (c.notes && tracks.has(c.span.t)) out.set(c.id, then.clipById(c.id)?.notes ?? []);
+  beforeMemo.set(e.id, out);
+  return out;
 }

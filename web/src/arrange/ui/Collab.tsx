@@ -16,8 +16,8 @@ import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
 import { TakesRow } from "./Takes";
-import { revertAgentEdits } from "./agentRevert";
-import { keepEdits } from "../agentEdits";
+import { notesBefore, revertAgentEdits } from "./agentRevert";
+import { editPlaces, keepEdits } from "../agentEdits";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -653,15 +653,41 @@ export function Pins() {
   );
 }
 
-/** Revert or Keep on an agent's edit shown as a thread (../agentEdits.ts); either one takes it off the list. */
+/**
+ * Listen, Before / After, Revert and Keep on an agent's edit shown as a thread (../agentEdits.ts). Listen
+ * loops the bars it changed and plays; Before plays them as they were before it, in place and unsaved
+ * (st.notesOver), After as they are. Revert or Keep takes it off the list.
+ */
 function AgentActions({ t }: { t: Thread }) {
   const app = useApp();
+  const { st, act, model, ui } = app;
   const e = t.agent!;
-  if (!app.canEdit()) return null;
+  const places = editPlaces(model.doc, model, e);
+  const before = st.notesOver?.key === e.id;
+  const hear = (prior: boolean) => {
+    st.notesOver = prior ? { key: e.id, map: notesBefore(model, e) } : null;
+    act.invalidate(); ui.bump();
+  };
+  const listen = () => {
+    if (!places.length) return;
+    const a = Math.min(...places.map((x) => x.s)), b = Math.max(...places.map((x) => x.e));
+    act.setLoop(a, b); act.locate(a); act.play();
+  };
+  const done = () => { if (before) st.notesOver = null; act.invalidate(); ui.bump(); };
   return (
-    <div className="acts flex items-center gap-1.5 pl-7">
-      <Push small data-agent-revert={e.id} onPress={() => { app.toast(revertAgentEdits(app, [e])); app.act.invalidate(); app.ui.bump(); }}>Revert</Push>
-      <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); app.act.invalidate(); app.ui.bump(); }}>Keep</Push>
+    <div className="acts flex flex-wrap items-center gap-1.5 pl-7">
+      <Push small data-agent-listen={e.id} isDisabled={!places.length} onPress={listen}>Listen</Push>
+      <Seg role="radiogroup" aria-label="Hear before or after the agent's edit" className="w-fit">
+        {[false, true].map((prior) => (
+          <button key={String(prior)} type="button" role="radio" aria-checked={before === prior} data-agent-hear={prior ? "before" : "after"}
+            className={cx(segItemSm, before === prior && segOn)} onClick={() => hear(prior)}>{prior ? "Before" : "After"}</button>
+        ))}
+      </Seg>
+      <span className="flex-1" />
+      {app.canEdit() && <>
+        <Push small data-agent-revert={e.id} onPress={() => { app.toast(revertAgentEdits(app, [e])); done(); }}>Revert</Push>
+        <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); done(); }}>Keep</Push>
+      </>}
     </div>
   );
 }
