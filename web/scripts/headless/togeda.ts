@@ -301,7 +301,7 @@ const notesArg = (a: Args, key = "notes"): NoteIn[] => {
   if (!Array.isArray(v)) throw new Error(`--${key}: a list of notes`);
   return v as NoteIn[];
 };
-const by = (a: Args) => String(a.flags.by ?? a.flags.agent ?? process.env.TOGEDA_AGENT ?? "Agent");
+const by = (a: Args, o?: { agent?: string }) => String(a.flags.by ?? a.flags.agent ?? o?.agent ?? process.env.TOGEDA_AGENT ?? "agent");
 const num = (v: unknown, what: string) => { const n = Number(v); if (!Number.isFinite(n)) throw new Error(`${what}: a number, not "${v}"`); return n; };
 
 export const OPS: Record<string, Op> = {
@@ -360,12 +360,12 @@ export const OPS: Record<string, Op> = {
       const anchor = a.flags.at
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
-      return `comment ${addComment(o as never, words, anchor, by(a))}`;
+      return `comment ${addComment(o as never, words, anchor, by(a, o))}`;
     },
   },
   reply: {
     usage: "reply <project> <comment id> <words> [--resolve]", write: true, help: "an answer in a comment's thread, under the agent's name",
-    run: (o, a) => { const [id, ...words] = a.pos; return replyTo(o as never, id, words.join(" "), by(a), !!a.flags.resolve); },
+    run: (o, a) => { const [id, ...words] = a.pos; return replyTo(o as never, id, words.join(" "), by(a, o), !!a.flags.resolve); },
   },
   return: { usage: "return <project>", write: true, help: "a new return track (up to 4)", run: (o) => { o.model.addReturn(); return "return added"; } },
   rename: {

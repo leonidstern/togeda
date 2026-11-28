@@ -41,13 +41,19 @@ export function agentEdits(doc: LoroDoc, since = 0): AgentEdit[] {
       if (!m || (c.timestamp && c.timestamp * 1000 < since)) continue;
       const key = `${peer}|${c.message}`;
       let run = runs.get(key);
-      if (!run) runs.set(key, run = { id: `${peer}@${c.counter}`, changes: [], by: m[1], what: m[2], at: c.timestamp * 1000, order: c.lamport });
+      if (!run) runs.set(key, run = { id: `${peer}@${c.counter}`, changes: [], by: m[1], what: readable(m[2]), at: c.timestamp * 1000, order: c.lamport });
       run.changes.push({ peer: c.peer, counter: c.counter, length: c.length, deps: c.deps });
       run.at = Math.max(run.at, c.timestamp * 1000);
       run.order = Math.max(run.order, c.lamport);
     }
   }
   return [...runs.values()].sort((a, b) => b.order - a.order);
+}
+
+/** A command line as a person reads it: notes given as JSON become "3 notes". */
+export function readable(what: string): string {
+  return what.replace(/'?\[\s*\{[^]*?\}\s*\]'?/g, (j) => { const n = (j.match(/"pitch"/g) ?? []).length; return n ? `${n} note${n === 1 ? "" : "s"}` : "…"; })
+    .replace(/\s--(agent|by)\s+\S+/g, "").replace(/\s+/g, " ").trim();
 }
 
 const same = (a: unknown, b: unknown) => {
