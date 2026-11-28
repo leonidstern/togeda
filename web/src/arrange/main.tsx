@@ -2084,6 +2084,7 @@ function wireProject() {
     if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
   });
   media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
+  media.onAdded(listFile(model));
   // A download moved on: the clips on that file fill a little more.
   media.onProgress(sceneLater); // up to 50 times per file, several files at once
   media.onReady((hash) => {
@@ -7099,9 +7100,9 @@ async function importProjectFile(file: File) {
 let cardOf = "";
 /** The project link's card: the arrangement as it is now, under the song's name. */
 async function sendCard() {
-  const name = projectName();
+  const name = projectName(), pid = project; // this project's card, even if another opens meanwhile
   if (REVIEW || !canEdit()) return;
-  const sig = [name, model.bpm(), scene.rows.map((r) => r.kind === "track" ? r.color : "").join(),
+  const sig = [pid, name, model.bpm(), scene.rows.map((r) => r.kind === "track" ? r.color : "").join(),
     scene.clips.map((c) => (c.dim ? "" : `${c.row}:${c.s}:${c.e}:${c.wave ? 1 : 0}`)).join(), model.sections().map((x) => `${x.start}:${x.name}`).join()].join("|");
   if (sig === cardOf) return;
   cardOf = sig;
@@ -7120,16 +7121,15 @@ async function sendCard() {
   const tracks = scene.rows.flatMap((r, i) => r.kind === "track" && byRow.has(i) ? [{ color: r.color, clips: byRow.get(i)! }] : []);
   const map = model.tempoMap(), secs = map.frameAt(songEnd) / map.rate, bpm = Math.round(model.bpm());
   const count = scene.rows.filter((r) => r.kind === "track").length;
+  const facts = [clock(secs), `${count} track${count === 1 ? "" : "s"}`, `${bpm} BPM`];
+  const sections = model.sections().filter((x) => x.key !== "all").map((x) => ({ s: x.start, name: x.name }));
   try {
-    const png = await songCard({
-      name, by: await displayName(), tracks, total,
-      facts: [clock(secs), `${count} track${count === 1 ? "" : "s"}`, `${bpm} BPM`],
-      sections: model.sections().filter((x) => x.key !== "all").map((x) => ({ s: x.start, name: x.name })),
-    });
-    await api(`/v1/projects/${project}/card?secs=${secs.toFixed(2)}&tracks=${count}&bpm=${bpm}`,
-      { method: "PUT", project, bytes: new Uint8Array(await png.arrayBuffer()) });
+    const png = await songCard({ name, by: await displayName(), tracks, total, facts, sections });
+    if (project !== pid) return; // another project opened while the card was made: it isn't this one's card
+    await api(`/v1/projects/${pid}/card?secs=${secs.toFixed(2)}&tracks=${count}&bpm=${bpm}`,
+      { method: "PUT", project: pid, bytes: new Uint8Array(await png.arrayBuffer()) });
   } catch (e) {
-    cardOf = ""; // try again at the next Copy Link
+    if (project === pid) cardOf = ""; // try again at the next Copy Link
     console.warn("preview card", e);
   }
 }
@@ -7139,7 +7139,13 @@ async function reviewCover(id: string): Promise<Blob | null> {
   try { return new Blob([await api(`/v1/projects/${project}/reviews/${id}/cover`, { project, raw: true })]); } catch { return null; }
 }
 
+/** Reviews being sent: the mix, its uploads and the review all belong to this project, so another can't open in place meanwhile. */
+let sendingReviews = 0;
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
+  sendingReviews++;
+  try { await sendReviewIn(o); } finally { sendingReviews--; }
+}
+async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
   if (!collab) throw new Error("sharing isn't ready yet");
   const c = collab;
   // A song that stays on this computer (Leo 2026-11-09, cloud upload pick 2): only the mix, its
@@ -7570,15 +7576,18 @@ const AUDIO_NAME = /\.(wav|wave|aif|aiff|mp3|flac|ogg|opus|m4a)\s*$/im;
 // Every file this browser imports or records is listed in Project Audio for
 // everyone in the project (Leo 2026-10-27). Not committed here: the clip that
 // uses it, or importOnly, commits it in the same undo step.
-let importFolder: string | null = null;
-media.onAdded((m) => { if (canEdit() && !m.hash.startsWith("gen:")) model.addFile(m.hash, m.name, m.frames, importFolder, false); });
+/** The listener for one project's media: its files go into that project's model (wireProject), with the folder the import named. */
+function listFile(mine: Model) {
+  return (m: { hash: string; name: string; frames: number }, folder?: unknown) => {
+    if (model === mine && canEdit() && !m.hash.startsWith("gen:")) mine.addFile(m.hash, m.name, m.frames, typeof folder === "string" ? folder : null, false);
+  };
+}
 
 async function importOnly(files: File[], folder: string | null = null) {
   if (!canEdit()) return;
   const audio = files.filter((f) => !PROJECT_FILE.test(f.name));
   if (!audio.length) return;
-  importFolder = folder;
-  const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });
+  const added = await media.importFiles(audio, importProgress(), folder);
   undo.step(added.length === 1 ? "Add File" : `Add ${added.length} Files`, () => {}); // the listings written as they came in
   const where = folder ? model.folders().find((f) => f.id === folder)?.name ?? "Project Audio" : "Project Audio";
   toast(added.length === 1 ? `Added ${added[0].name} to ${where}` : `Added ${added.length} files to ${where}`);
@@ -8453,7 +8462,7 @@ async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
   const load = () => { if (push) location.assign(projectUrl(id)); else location.reload(); };
   // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
-  if (REVIEW || version || rec.on || rec.saving || exporting || importing || committing.size) { load(); return; }
+  if (REVIEW || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
   switching = true;
   try {
     saveView();

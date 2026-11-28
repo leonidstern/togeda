@@ -320,7 +320,7 @@ export class Media {
   }
 
   /** `onProgress` hears each file's share done, 0 to 1 (reading, then decoding). */
-  async importFiles(files: File[], onProgress?: (file: File, done: number) => void): Promise<MediaInfo[]> {
+  async importFiles(files: File[], onProgress?: (file: File, done: number) => void, tag?: unknown): Promise<MediaInfo[]> {
     const out: MediaInfo[] = [];
     const progress = onProgress && ((f: File, phase: string, done: number) => onProgress(f, phase === "hash" ? done / 2 : 0.5 + done / 2));
     for (const r of await this.pipe.importFiles(files, progress)) {
@@ -329,7 +329,7 @@ export class Media {
         for (const cb of this.failedListeners) cb(r.file.name, r.error);
         continue;
       }
-      out.push(await this.added(r.meta));
+      out.push(await this.added(r.meta, tag));
     }
     return out;
   }
@@ -366,7 +366,7 @@ export class Media {
   }
 
   /** A recorded take, already imported by the recorder. */
-  added(meta: Meta): Promise<MediaInfo> {
+  added(meta: Meta, tag?: unknown): Promise<MediaInfo> {
     this.remember(meta);
     this.mine.add(meta.hash);
     return this.loadPcm(meta.hash).then(() => {
@@ -374,13 +374,14 @@ export class Media {
         hash: meta.hash, name: this.names.get(meta.hash) ?? "Audio", rate: RATE, channels: meta.channels,
         frames: this.audio.get(meta.hash)?.frames ?? Math.ceil((meta.frames * RATE) / meta.rate),
       };
-      for (const cb of this.addedListeners) cb(info);
+      for (const cb of this.addedListeners) cb(info, tag);
       return info;
     });
   }
-  private addedListeners: ((m: MediaInfo) => void)[] = [];
+  private addedListeners: ((m: MediaInfo, tag?: unknown) => void)[] = [];
   /** Each file this browser imports or records, once it is ready (Project Audio lists it for everyone). */
-  onAdded(cb: (m: MediaInfo) => void) { this.addedListeners.push(cb); }
+  /** `tag` is what the importer passed with its files (Project Audio's folder). */
+  onAdded(cb: (m: MediaInfo, tag?: unknown) => void) { this.addedListeners.push(cb); }
 }
 
 /** The project's audio in this browser (Pro Tools' Upload All New Changes and Download All Shared Tracks, Leo 2026-10-29). */
