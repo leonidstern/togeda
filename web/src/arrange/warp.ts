@@ -105,7 +105,9 @@ export class Warps {
   onChange: () => void = () => {};
 
   /** Call before a pass over the clips (Engine.fill). */
-  begin() { this.wanted.clear(); }
+  begin() { this.wanted.clear(); this.fallbacks.clear(); }
+  /** Renders a clip still plays while its new one is made, by clip: renders are shared by key, but each waiting clip keeps its own. */
+  private fallbacks = new Map<string, string>();
 
   /** The render a clip wants at the song's tempo, or null when it plays its source as it is. */
   private job(c: Warpable, tempo: WarpTempo): Job | null {
@@ -136,6 +138,7 @@ export class Warps {
       if (has(job.key)) { this.latest.set(job.group, job); return { key: job.key, at: placer(job) }; }
     } else this.request(media, job);
     const last = this.latest.get(job.group);
+    if (last) this.fallbacks.set(job.group, last.key);
     return last && media.get(last.key) ? { key: last.key, at: placer(last) } : null;
   }
 
@@ -145,9 +148,7 @@ export class Warps {
    * its new one is on the way.
    */
   end(media: Media, release: (key: string) => void) {
-    const waiting = new Set([...this.wanted.values()].filter((j) => this.latest.get(j.group)?.key !== j.key).map((j) => j.group));
-    const keep = new Set([...this.wanted.keys()]);
-    for (const g of waiting) { const last = this.latest.get(g); if (last) keep.add(last.key); }
+    const keep = new Set([...this.wanted.keys(), ...this.fallbacks.values()]);
     for (const [g, job] of this.latest) if (!keep.has(job.key)) this.latest.delete(g);
     for (const key of this.ready.keys()) {
       if (keep.has(key)) continue;
@@ -236,9 +237,29 @@ export class Warps {
     this.next(media);
   }
 
+  /** What the running job does when its worker fails to load, crashes, or can't be sent to: the job ends and the queue goes on. */
+  private crash: (() => void) | null = null;
+  private lost(w: Worker) {
+    if (this.worker !== w) return;
+    this.worker = null; // the next job starts a new one
+    w.terminate();
+    const f = this.crash;
+    this.crash = null;
+    f?.();
+  }
   private post(msg: object, transfer: Transferable[]) {
-    if (!this.worker) this.worker = new Worker(new URL("./stretch-worker.ts", import.meta.url), { type: "module" });
-    this.worker.postMessage(msg, transfer);
+    let w: Worker | null = null;
+    try {
+      if (!this.worker) {
+        const made = new Worker(new URL("./stretch-worker.ts", import.meta.url), { type: "module" });
+        made.onerror = () => this.lost(made);
+        this.worker = made;
+      }
+      w = this.worker;
+      w.postMessage(msg, transfer);
+    } catch {
+      if (w) this.lost(w); else this.crash?.();
+    }
   }
 
   private next(media: Media) {
@@ -251,12 +272,16 @@ export class Warps {
       this.busy = job.key;
       const version = src.version;
       const N = src.frames, map = mapPoints(job, N);
-      void copyOf(media, job.blob, N).then((channels) => {
-        if (!channels) { this.busy = null; this.failed.set(job.key, version); this.onChange(); this.next(media); return; }
+      const failed = () => { this.crash = null; this.busy = null; this.failed.set(job.key, version); this.onChange(); this.next(media); };
+      void copyOf(media, job.blob, N).catch(() => null).then((channels) => {
+        if (!channels) { failed(); return; }
+        this.crash = failed;
         this.post({ kind: "warp", key: job.key, channels, rate: RATE, map, mode: MODE_CODE[job.warp.mode], transpose: job.warp.transpose,
           formants: job.warp.formants }, channels.map((c) => c.buffer));
-        this.worker!.onmessage = (e: MessageEvent<{ key: string; channels: Float32Array[] | null; error?: string }>) => {
+        if (!this.worker) return;
+        this.worker.onmessage = (e: MessageEvent<{ key: string; channels: Float32Array[] | null; error?: string }>) => {
           const { key, channels: out, error } = e.data;
+          this.crash = null;
           this.busy = null;
           if (out) {
             this.ready.set(key, job);
@@ -276,10 +301,14 @@ export class Warps {
       const src = media.get(blob);
       if (!src) { this.next(media); return; }
       this.busy = `onsets:${blob}`;
-      void copyOf(media, blob, src.frames).then((channels) => {
-        if (!channels) { this.busy = null; this.next(media); return; }
+      const failed = () => { this.crash = null; this.busy = null; this.onsetsOf.set(blob, new Uint32Array(0)); this.onChange(); this.next(media); };
+      void copyOf(media, blob, src.frames).catch(() => null).then((channels) => {
+        if (!channels) { failed(); return; }
+        this.crash = failed;
         this.post({ kind: "onsets", key: blob, channels, rate: RATE }, channels.map((c) => c.buffer));
-        this.worker!.onmessage = (e: MessageEvent<{ key: string; onsets: Uint32Array | null }>) => {
+        if (!this.worker) return;
+        this.worker.onmessage = (e: MessageEvent<{ key: string; onsets: Uint32Array | null }>) => {
+          this.crash = null;
           this.busy = null;
           this.onsetsOf.set(blob, e.data.onsets ?? new Uint32Array(0));
           this.onChange();
@@ -293,10 +322,14 @@ export class Warps {
       const src = media.get(want.blob);
       if (!src) { want.done(null); this.next(media); return; }
       this.busy = `beats:${want.blob}`;
-      void copyOf(media, want.blob, src.frames).then((channels) => {
-        if (!channels) { this.busy = null; want.done(null); this.next(media); return; }
+      const failed = () => { this.crash = null; this.busy = null; want.done(null); this.next(media); };
+      void copyOf(media, want.blob, src.frames).catch(() => null).then((channels) => {
+        if (!channels) { failed(); return; }
+        this.crash = failed;
         this.post({ kind: "beats", key: want.blob, channels, rate: RATE, perBar: 4 }, channels.map((c) => c.buffer));
-        this.worker!.onmessage = (e: MessageEvent<BeatGrid & { key: string; beats: Uint32Array | null }>) => {
+        if (!this.worker) return;
+        this.worker.onmessage = (e: MessageEvent<BeatGrid & { key: string; beats: Uint32Array | null }>) => {
+          this.crash = null;
           this.busy = null;
           const { beats, bpm, downbeat, confidence } = e.data;
           want.done(beats?.length ? { beats, bpm, downbeat, confidence } : null);
