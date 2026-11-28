@@ -40,6 +40,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// those clips play from the original.
 const MAX_DERIVED: usize = 95_000_000;
 const MAX_ATTEMPTS: i32 = 5;
+/// A `daw-media` run that takes longer is killed and the job retried, so one
+/// stuck file can't hold up the queue. Under the 15 minutes a claim is held.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
+/// An edge answer that stalls this long between reads is given up on.
+const EDGE_READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest one edge request may take in all, a large upload included;
+/// under the 15 minutes a claim is held.
+const EDGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(840);
 
 mod cleanup;
 #[cfg(test)]
@@ -91,6 +99,19 @@ struct Probe {
     channels: Option<i32>,
     frames: Option<i64>,
     error: Option<String>,
+}
+
+/// Runs a `daw-media` command to the end, or kills it (and reaps it) when it
+/// has run past TOOL_TIMEOUT; that reads as an I/O error, which the callers
+/// already send down the retry path.
+async fn run_tool(cmd: &mut tokio::process::Command) -> std::io::Result<std::process::Output> {
+    match tokio::time::timeout(TOOL_TIMEOUT, cmd.kill_on_drop(true).output()).await {
+        Ok(out) => out,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("still running after {} s", TOOL_TIMEOUT.as_secs()),
+        )),
+    }
 }
 
 /// How a job ended. `Retry` leaves it queued for another attempt.
@@ -237,13 +258,14 @@ impl Jobs {
         proxy: Option<&Path>,
     ) -> std::io::Result<std::process::Output> {
         let none = Path::new("-");
-        tokio::process::Command::new(&self.tool)
-            .arg("derive")
-            .arg(original)
-            .arg(peaks.unwrap_or(none))
-            .arg(proxy.unwrap_or(none))
-            .output()
-            .await
+        run_tool(
+            tokio::process::Command::new(&self.tool)
+                .arg("derive")
+                .arg(original)
+                .arg(peaks.unwrap_or(none))
+                .arg(proxy.unwrap_or(none)),
+        )
+        .await
     }
 
     /// Stores a derived file, unless it is too large for the edge.
@@ -347,11 +369,12 @@ impl Jobs {
         } else if job.kind == "proxy" {
             // A quick copy a Mac made (opus-v1): it must decode, and it gets
             // no peaks or proxy of its own.
-            let out = match tokio::process::Command::new(&self.tool)
-                .arg("check-proxy")
-                .arg(&original)
-                .output()
-                .await
+            let out = match run_tool(
+                tokio::process::Command::new(&self.tool)
+                    .arg("check-proxy")
+                    .arg(&original),
+            )
+            .await
             {
                 Ok(o) => o,
                 Err(e) => return Outcome::Retry(format!("{}: {e}", self.tool)),
@@ -465,13 +488,8 @@ impl Jobs {
                 return Outcome::Failed("the upload changed while it was checked".into());
             }
         }
-        let _ = self
-            .edge(
-                reqwest::Method::DELETE,
-                &format!("staging/{}", job.upload),
-                None,
-            )
-            .await;
+        // Staging stays until `finish` has committed: a retry after a failed
+        // commit promotes from it again (the content key is written once).
         Outcome::Ready(probe, made)
     }
 
@@ -596,6 +614,16 @@ impl Jobs {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        if matches!(outcome, Outcome::Ready(..)) {
+            // Best effort: the stale-staging sweep takes what this misses.
+            let _ = self
+                .edge(
+                    reqwest::Method::DELETE,
+                    &format!("staging/{}", job.upload),
+                    None,
+                )
+                .await;
+        }
         tracing::info!(hash = %job.hash, upload = %job.upload, state, error = error.as_deref().unwrap_or(""), "job done");
         Ok(())
     }
@@ -766,6 +794,10 @@ async fn main() -> std::io::Result<()> {
         db,
         http: reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
+            // Not connect alone: an edge that accepts and then goes quiet
+            // must not hold the worker (or the lock cleanup holds) for good.
+            .read_timeout(EDGE_READ_TIMEOUT)
+            .timeout(EDGE_REQUEST_TIMEOUT)
             .build()
             .expect("http client"),
         edge: common::env("MEDIA_EDGE_URL")
