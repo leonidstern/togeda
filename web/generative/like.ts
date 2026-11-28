@@ -225,7 +225,8 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
         const soft = sec.energy === "break" ? 30 : sec.energy === "high" ? 84 : 70;
         // Voiced up from the root (third, fifth, the root an octave up): the bass has the root, and a close root-position
         // triad low under a reverb clouds 200-500 Hz (Leo 2026-11-28, "chords are dirty").
-        const [r0, t3, f5] = chordNotes(name, 48), tones = [t3, f5, r0 + 12];
+        // (Only held chords: an ostinato stays close, under the top line, or it becomes the top line between its notes.)
+        const [r0, t3, f5] = chordNotes(name, 48), close = [r0, t3, f5], tones = ostSteps > 0 ? close : [t3, f5, r0 + 12];
         if (ostSteps > 0) {
           // An ostinato on the chord's tones over this chord's part of the bar.
           even(ostSteps).filter((st) => st >= half * 8 && st < half * 8 + len * 4).forEach((st, k) => chords.push({ pitch: tones[[0, 1, 2, 1][k % 4]], at: b * 4 + st / 4, length: Math.max(0.2, 16 / ostSteps / 4 - 0.05), velocity: soft }));

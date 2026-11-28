@@ -1094,6 +1094,9 @@ function arrangeFromProfile(o: Open, a: Args, name: string): string {
   const modeOf = songs.map((x) => x.mode).filter((x): x is string => !!x)[0];
   if (!m.scale()) { const sc = parseScale(modeOf ? `${minorMost || /Aeolian|Dorian|Phrygian/.test(modeOf) ? "A" : "C"} ${modeOf.toLowerCase()}` : minorMost ? "A minor" : "C major") ?? parseScale(minorMost ? "A minor" : "C major"); if (sc) m.setScale(sc); }
   const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? isMinorMode(sc.mode) : minorMost };
+  // A whole draft takes the place of `togeda new`'s empty "Audio 1" (Leo 2026-11-28, "why Audio 1?"): removed when
+  // nothing was done to it (no clips, plug-ins, automation, sends; still its own name).
+  for (const t of m.tracks()) if (t.name === "Audio 1" && !t.midi && !t.fx.length && !m.clips().some((c) => c.span.t === t.id) && ![...m.autoLanes().values()].some((l) => l.node === t.id && l.pts.length) && !Object.keys(t.sends ?? {}).length) m.deleteTrack(t.id);
   const plan = arrangeLike(songs, key, { bars: a.flags.bars ? num(a.flags.bars, "bars") : undefined, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1, time: timeOf(m.sig()) });
   m.setTempo(a.flags.bpm !== undefined && a.flags.bpm !== true ? num(a.flags.bpm, "bpm") : plan.bpm);
   const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();

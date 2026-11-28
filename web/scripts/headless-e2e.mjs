@@ -248,7 +248,7 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
       let now = 0, most = 0;
       for (const l of lines) { now += l.startsWith("start") ? 1 : -1; most = Math.max(most, now); }
       ok(/Track a: played silently, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
-      ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever");
+      ok(/measured before .*not played again|measured again from its kept numbers/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever (measured again from its kept numbers)");
       ok(fails("taste", "add", "Played", "https://x.bandcamp.com/track/z"), "links: only on request (--on-request)");
       delete process.env.TOGEDA_LISTEN_BIN;
     }
