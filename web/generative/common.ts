@@ -16,7 +16,8 @@ export type Pattern = { name: string; source: string; kind: "drums" | "bass" | "
   notes?: [number, number, number, number][] };
 
 
-export type Key = { root: number; minor: boolean };
+/** The key, and (from the score plan or --chords) the chord at each bar of the part (0-based): the pitched rules follow it. */
+export type Key = { root: number; minor: boolean; chordAt?: (bar: number) => import("./score").Harm | null };
 /** A small seeded random number generator: the same seed, the same pattern. */
 export function seeded(seed: number) { let x = seed >>> 0 || 1; return () => ((x = (x * 1103515245 + 12345) >>> 0) / 2 ** 32); }
 /** A loop's bars by drum (0 kick, 1 snare, 2 hats) as 16-step rows, with its style: what style-aware algorithms learn from. */

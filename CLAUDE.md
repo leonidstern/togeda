@@ -855,6 +855,14 @@ follow, add one line here in the same PR.
   to the computer on request and credited; no other MIDI pattern sources.
   All of it is the generative side, web/generative/ (a source registry;
   `togeda patterns fill|clean <source>`), outside the page's build.
+  Score plan (Leo 2026-11-28, "fix" and "do recs" 1-4, after the generated take 5 lost to a
+  hand-written take 4): the agent decides chords, energy 0-10 and cue hits once (`togeda score`,
+  meta `scorePlan`), every generator follows it, and `togeda check` tests against it; drums go
+  onto a project's own one-sound drum tracks, never toms it has no track for (they play on the
+  Snare and the command says so); velocities vary by default (`--straight`); `--takes n` and
+  `togeda groove save` (parts kept in ~/.togeda/patterns/saved) give options and reuse.
+  Scenes headless (Leo 2026-11-28, "ok do it"): `togeda scene` makes, fills and commits Session
+  View scenes through arrange/session.ts, so agents offer variant scenes to launch and pick.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.

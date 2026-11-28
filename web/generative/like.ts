@@ -147,12 +147,12 @@ export function arrangeLike(songs: LikeSong[], key: Key, opts: { bars?: number; 
   const mel = songs.map((s) => s.melody).filter((m): m is NonNullable<LikeSong["melody"]> => !!m);
   const M = mel.length ? { range: median(mel.map((m) => m.range)), steps: median(mel.map((m) => m.steps)), leaps: median(mel.map((m) => m.leaps)), notes: median(mel.map((m) => m.notesPerBar)), off: median(mel.map((m) => m.offbeat)), back: median(mel.map((m) => m.comesBack)), rising: median(mel.map((m) => m.rising)) } : null;
   const scale = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
-  const center = 72 + key.root - (key.root > 6 ? 12 : 0), halfRange = Math.max(6, (M?.range ?? 12) * 0.9);  // the songs' range is their 10-90%: the walk reaches a bit past it
+  const center = 72 + key.root - (key.root > 6 ? 12 : 0), halfRange = Math.max(6, (M?.range ?? 12) * 0.7);  // the songs' range is their 10-90%: the walk reaches a bit past it
   const deg = (d: number) => center + Math.floor(d / 7) * 12 + scale[((d % 7) + 7) % 7];
   const motifs: { pos: number[]; degs: number[] }[] = [];
   const newMotif = () => {
     // (A transcribed top line merges notes: the songs' count is low against what plays, so a bit more.)
-    const n = Math.max(1, Math.round((M?.notes ?? 4) * 1.5 + (rand() - 0.5)));
+    const n = Math.max(1, Math.round((M?.notes ?? 4) * 1.2 + (rand() - 0.5)));
     const slots = [...Array(16).keys()].sort(() => rand() - 0.5).filter((s) => (s % 2 === 1 ? rand() < (M?.off ?? 0.3) * 2 : true)).slice(0, n).sort((a, b) => a - b);
     let d = Math.floor(rand() * 5) - 2;
     const degs = slots.map(() => {

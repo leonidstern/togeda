@@ -545,6 +545,60 @@ one plays its start again, another grid moves notes to the nearest step,
 `--form "name bars [low|build|high|break]"`; `--style a+b` mixes styles
 per drum.
 
+**The score plan** (Leo 2026-11-28, "fix" and "do recs" 1-4 after take 5
+lost to the hand-written take 4 of the labit demo score): the composer's
+decisions written once, `togeda score <p> --chords "1=Fmaj9 3=Bbmaj9 4=Am7"
+--energy "1=2 3=4 7-8=build 9=8 12=9 22=2" --cues 4.25s=land,16.25s=wide`
+(or `--cues picture` for the picture's cuts; `--cue-track` puts them on a
+muted Cues track), kept in meta `scorePlan` (generative/score.ts,
+scripts/headless/score.ts). `pattern` and `arrange` follow it: pitched rules
+take each bar's chord (7ths, 9ths, sus, slash; voiced in close position, led
+to the nearest inversion; bass on the chord's bass note; acid and reese lines
+snapped to its tones; melodies on its tones and lifted every other 4 bars),
+every part its bar's energy (softer and thinner under 6, ghosts out under 5,
+nothing under 1, 16th hats at 8 and up; a drummer's take or saved part only
+gets quieter), and its cue hits (drums a kick, plus a crash at 6 and up, the
+8th before left open; chords a stab; bass the root; a melody's nearest note
+moved onto it; `--cue-mode open` leaves a gap). `--chords`, `--energy` and
+`--cues` on `pattern` win over the plan. With a plan `arrange` takes its
+form from the energy (the project's markers stay and name the parts), the
+quiet ends get pads only, a drop after a build opens on `<genre>-drop`;
+`--parts Chords=Rhodes,Arp=none` puts parts on the project's tracks.
+Builds climb (layers in bar by bar, louder, quarters to 16ths to 32nds in
+the roll's last beat, the kick breathes the last half bar) and `-drop` is
+the fullest bar (crash, kick on 3, clap on the snare, open hats off the
+beat, 16th hats). Rules and algorithms vary velocity like a player
+(`--straight` doesn't). Drums go onto the project's own drum tracks (one
+sound each: Kick, Snare, Hat, OpenHat, Crash…, at the note each plays) when
+it has no Drums track; a piece with no track plays on its stand-in (toms
+and claps on the Snare) and the command says so. `pattern --takes n` keeps
+n-1 more versions as the clip's alternatives ("Take B"…). `togeda groove
+<p> save <name> --tracks Kick,Snare --bars 12-15` keeps a hand-written part
+in ~/.togeda/patterns/saved (source "saved"): `pattern <p> <name>` plays it
+again (pitched parts move with the plan's chords), `--feel <name>` lays its
+timing and accents on any pattern. `togeda check` tests the project against
+the plan: chords bar by bar, a hit (at least its track's middle velocity)
+within 30 ms of each cue, each section's energy (MIDI: velocity, part
+weight, length; a riser counts as a build) and, with `--mix <wav>`, the
+sound's (loudness, hits a second, brightness): a change of a level or more
+moves the same way (2 or more by 5%), a build climbs, the section planned
+highest is the fullest. On the labit demo score take 4 (by hand) is on the
+plan, take 5 (the old generators) off it in 8 places (6 chords, the drop
+smaller than the build); take 5 rebuilt with the plan is on it, its drop
++2.0 dB over the build as heard (take 4 +1.8, old take 5 0).
+
+**Scenes** (Leo 2026-11-28, "ok do it", "this way agents can upload more
+scenes to pick variants"): `togeda scene <p> list | from-sections | add
+<name> | rename <scene> <name> | delete <scene>`, `scene <p> <scene> --track
+<t> --clip <#clip> [--loop off]` (a copy of an arrangement or Session clip in
+a slot, `--clear` empties it) and `scene <p> <scene> --to-arrangement --at
+<bar>` (the scene's clips onto their tracks from that bar, each as long as
+its slot's loop): agents write variant scenes, the person launches them to
+pick, the pick is committed. Through `arrange/session.ts` (Session), the
+same data as Session View; slots hold audio only for now, so MIDI tracks
+are left out and said (MIDI clips in slots come with the Session View
+change; the command passes them on once session.ts takes them).
+
 **Find similar** (Leo 2026-11-28, "what algos there to find similar
 music", "do recs"): `togeda-render features <file>` (13 MFCCs' mean and
 spread, chroma turned to the key's tonic with major/minor from

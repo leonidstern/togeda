@@ -9,9 +9,13 @@ import { fitTime, TIME_44, timeOf, type Key, type NoteIn, type Pattern, type Tim
 import { applyFeel, cleanSet, DATA_DIR, EGMD_CREDIT, feelOf, fetchExpanded, fetchGroove, GMD_CREDIT, grooveNotes, groovePatterns, indexRepeats, loopBars, setSize } from "./groove";
 import { buildLean, leanPatterns } from "./lean";
 import { bassFromKick, euclidArp, kickSteps, motifMelody } from "./pitched";
-import { rulePatterns, ruleNotes } from "./rules";
-export { arrangeSong, FORMS, parseForm } from "./arrange";
+import { progression, rulePatterns, ruleNotes } from "./rules";
+import { savedNotes, savedPattern, savedPatterns, type Saved } from "./saved";
+import { hitCues, humanize, shapeEnergy, type Harm, type Part } from "./score";
+export { arrangeSong, FORMS, formFromPlan, parseForm } from "./arrange";
 export { vary, type Vary } from "./vary";
+export * as score from "./score";
+export { removeSaved, savePart, savedPatterns } from "./saved";
 export { timeOf, type Time };
 
 export type { Key, NoteIn, Pattern };
@@ -34,6 +38,8 @@ export const SOURCES: Source[] = [
   { id: "lean", name: "Lean drummers", licence: "CC BY 4.0", credit: GMD_CREDIT, what: "the drummers' sets distilled: loops no rule makes and distinct fills, notes inside, a few MB; built from groove-midi and e-gmd, kept when they're cleaned",
     here: () => leanPatterns().length > 0, size: () => { try { return statSync(join(DATA_DIR, "lean.json")).size; } catch { return 0; } }, list: leanPatterns,
     fill: async () => buildLean(), clean: () => { const f = join(DATA_DIR, "lean.json"), had = existsSync(f); rmSync(f, { force: true }); return had ? "lean: removed from this computer" : "lean: wasn't here"; } },
+  { id: "saved", name: "Saved parts", licence: "yours", credit: null, what: "parts you or an agent wrote by hand, kept with togeda groove save: played again (following the plan's chords) or as a --feel",
+    here: () => savedPatterns().length > 0, size: () => 0, list: savedPatterns },
   { id: "groove-midi", name: "Groove MIDI", licence: "CC BY 4.0", credit: GMD_CREDIT, what: "10 drummers' real grooves and fills (rock, funk, jazz, hip-hop, latin…), 3 MB",
     ...DRUMMER_SETS("groove-midi"), fill: async () => `${await fetchGroove()}\n${indexRepeats()}` },
   { id: "e-gmd", name: "Expanded Groove MIDI", licence: "CC BY 4.0", credit: EGMD_CREDIT, what: "the same drummers mapped for 43 kits (808, 909, acoustic…), distinct takes only, about 40 MB",
@@ -45,7 +51,21 @@ export function allPatterns(): Pattern[] {
   return SOURCES.filter((s) => s.id !== "algos" && s.here()).flatMap((s) => s.list());
 }
 export type PlaceOptions = { bars: number; key: Key; time?: Time; from?: number; loop?: boolean; seed?: number; drums?: NoteIn[]; hits?: number; rotate?: number;
-  algo?: { kick?: string; snare?: string; hats?: string; style?: string }; feel?: string; amount?: number };
+  algo?: { kick?: string; snare?: string; hats?: string; style?: string }; feel?: string; amount?: number;
+  /** The score plan over these bars (Leo 2026-11-28, "do recs" 1): each bar's energy 0-10 (bar 0-based from the
+   *  part's start; NaN where it has none), cue hits in beats from the part's start, and how cues are played. */
+  plan?: { energy?: (bar: number) => number; cues?: number[]; cueMode?: "hit" | "open" | "off" };
+  /** Leave velocities as written (no player's variation). */
+  straight?: boolean };
+/** The chord at a bar of a part: the plan's, else the key's 4-bar progression. */
+export function harmAt(key: Key, bar: number): Harm {
+  const h = key.chordAt?.(bar);
+  if (h) return h;
+  const c = progression(key)[((bar % 4) + 4) % 4], root = (key.root + c[0]) % 12;
+  return { name: "", root, tones: c.map((x) => x - c[0]), bass: root };
+}
+/** Which part a pattern plays, for the plan's cues and energy. */
+export const partOf = (p: Pattern): Part => (p.name === "melody" ? "melody" : p.kind);
 /**
  * A pattern's notes and the credits they need: rules and algorithms make them, the drummers' sets read
  * their takes (a span, or the take's main loop repeated); a feel lays a take's timing and accents on top.
@@ -66,6 +86,8 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
     notes = euclidArp(o.bars, o.key, o.hits ?? 5, o.rotate ?? 0);
   } else if (p.name === "melody") {
     notes = motifMelody(o.bars, o.key, o.seed ?? 1);
+  } else if (p.source === "saved") {
+    notes = savedNotes(p as Saved, o.bars, o.key);
   } else if (p.notes) {
     // Notes kept inside (lean): its unit played again to fill the bars.
     notes = [];
@@ -78,7 +100,20 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
   } else notes = p.file ? grooveNotes(p, o.bars, o.from ?? 1) : ruleNotes(p.name, o.bars, o.key);
   // Everything but the algorithms (which make their own steps) is written in 4/4 16ths: fitted to the time.
   if (p.name !== "algo" && o.time) notes = fitTime(notes, o.bars, o.time);
-  if (o.feel) {
+  // A player's velocities (Leo 2026-11-28, "fix": take 5 played every note at one loudness), on what rules and
+  // algorithms make; the drummers' takes and saved parts keep their own.
+  const madeHere = p.source === "rules";
+  if (madeHere && !o.straight) notes = humanize(notes, o.seed ?? 1, o.time?.beats ?? 4, p.name === "melody" ? 0.3 : 1);
+  // The plan: each bar's energy, then the cue hits (after the variation, so cues stay as loud as they are).
+  if (o.plan?.energy) notes = shapeEnergy(notes, o.plan.energy, o.time?.beats ?? 4, p.kind === "drums", madeHere);
+  if (o.plan?.cues?.length && o.plan.cueMode !== "off") {
+    const beats = o.time?.beats ?? 4, harm = (beat: number): Harm | null => harmAt(o.key, Math.floor(beat / beats));
+    notes = hitCues(notes, partOf(p), o.plan.cues.filter((c) => c >= 0 && c < o.bars * beats), harm, o.plan.cueMode === "open" ? "open" : "hit", o.plan.energy ? (beat) => o.plan!.energy!(Math.floor(beat / beats)) : undefined);
+  }
+  const saved = o.feel ? savedPattern(o.feel) : null;
+  if (saved) {
+    notes = applyFeel(notes, saved.feel, o.amount ?? 1);
+  } else if (o.feel) {
     const want = o.feel.toLowerCase(), takes = groovePatterns();
     if (!takes.length) throw new Error("--feel needs the drummers' takes: togeda patterns fill groove-midi");
     const take = takes.find((x) => x.name.toLowerCase() === want) ?? takes.find((x) => !x.fill && (x.style === want || x.tags.some((t) => t.toLowerCase().includes(want))));

@@ -14,6 +14,8 @@ the page's build, though `rules.ts` and `algos.ts` are pure and could serve it.
 | `groove.ts` | the drummers' MIDI sets (Groove MIDI, Expanded Groove MIDI; CC BY 4.0): fill, index, repeats, clean |
 | `pitched.ts` | a bass on the kick or in its gaps, Euclidean arps, motif melodies |
 | `vary.ts` | variations of any notes |
+| `score.ts` | the score plan: chords (7ths, 9ths, sus) and voicings, energy by bar, cues; shaping notes by it, a player's velocities, the project's own drum tracks |
+| `saved.ts` | parts written by hand, kept to play again or lay as a feel (`togeda groove save`) |
 | `arrange.ts` | a whole song's plan by genre |
 | `index.ts` | the registry (`SOURCES`) and `makeNotes` |
 

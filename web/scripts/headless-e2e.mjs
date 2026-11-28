@@ -156,6 +156,52 @@ try {
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
   }
 
+  // The score plan (Leo 2026-11-28, "fix" and "do recs" 1-4): chords, energy and cues every generator follows,
+  // builds that climb into the fullest drop, a player's velocities, the project's own drum tracks, takes, saved
+  // parts, and check against the plan.
+  {
+    const Q = join(tmp, "Score");
+    togeda("new", Q); togeda("scale", Q, "F major");
+    for (const n of ["Kick", "Snare", "Hat"]) togeda("midi-track", Q, n, "--role", "drums");
+    ok(/chords: 1=Fmaj9 2=Bbmaj9 3=Gsus4 4=A7/.test(togeda("score", Q, "--chords", "Fmaj9 Bbmaj9 Gsus4 A7", "--energy", "1=4 5-6=build 7=9", "--cues", "2.25s=hit")), "score: chords a bar, energy, a cue kept in the project");
+    const st = togeda("pattern", Q, "stabs", "--bars", "4", "--track", "Keys");
+    const hb = json("check", Q).result.plan.lines.find((l) => /^chords/.test(l));
+    ok(/follows the plan: chords, energy, 1 cue/.test(st) && /4 of 4 bars/.test(hb), `pattern stabs follows the plan's chords (${hb})`);
+    const keys = json("bars", Q, "Keys", "1-4").result;
+    ok(new Set(keys.map((n) => n.velocity)).size > 3 && keys.some((n) => Math.abs(n.at - 4.5) < 0.01 && n.velocity >= 118), "stabs: velocities vary, a loud stab on the cue (2.25 s, beat 4.5)");
+    ok(new Set(json("bars", Q, (togeda("pattern", Q, "stabs", "--bars", "1", "--at", "9", "--track", "Flat", "--straight"), "Flat"), "9").result.map((n) => n.velocity)).size === 1, "--straight: one velocity");
+    const fill = togeda("pattern", Q, "techno-fill", "--bars", "1", "--at", "8");
+    ok(/toms on Snare/.test(fill) && !json("info", Q).result.tracks.some((t) => /drums|tom/i.test(t.name)), "a fill on a kit with no toms: onto the kit's own tracks, toms on the Snare, said");
+    togeda("pattern", Q, "garage-build", "--bars", "2", "--at", "5", "--straight");
+    togeda("pattern", Q, "garage-drop", "--bars", "1", "--at", "7", "--straight");
+    const inBar = (b) => ["Kick", "Snare", "Hat"].flatMap((t) => json("bars", Q, t, String(b)).result);
+    const loud = (ns) => ns.reduce((a, n) => a + n.velocity, 0) / Math.max(1, ns.length);
+    ok(inBar(7).length > inBar(6).length && loud(inBar(6)) > loud(inBar(5)), `a build climbs (bar 5 ${Math.round(loud(inBar(5)))} → bar 6 ${Math.round(loud(inBar(6)))} loud) into the fullest drop (${inBar(6).length} → ${inBar(7).length} notes)`);
+    const ck = json("check", Q).result.plan;
+    ok(ck && ck.lines.some((l) => /cues: 1 of 1/.test(l)), `check: the cue has a hit (${ck?.lines.join(" | ")})`);
+    togeda("score", Q, "--energy", "1=9 7=2");
+    ok(json("check", Q).result.plan.broken.some((b) => /plan goes down/.test(b)), "check: a drop the plan doesn't want is off the plan");
+    const tk = togeda("pattern", Q, "arp-up", "--bars", "2", "--at", "11", "--track", "Arp", "--takes", "3");
+    ok(/\+2 takes/.test(tk), "pattern --takes 3: two more takes kept as alternatives");
+    process.env.TOGEDA_PATTERNS = join(tmp, "patterns");
+    ok(/kept/.test(togeda("groove", Q, "save", "my keys", "--tracks", "Keys", "--bars", "1-4")) && /my keys on Keys 2 at 13\.1\.1, 4 bars/.test(togeda("pattern", Q, "my keys", "--at", "13", "--track", "Keys 2")), "groove save: a part kept and played again as a pattern");
+    delete process.env.TOGEDA_PATTERNS;
+  }
+
+  // Session View scenes headless (Leo 2026-11-28, "ok do it"): from sections, add, a clip in a slot, rename, delete.
+  {
+    const V = join(tmp, "Scenes");
+    togeda("new", V); togeda("import", V, join(tmp, "tone.wav")); togeda("section", V, "1", "Intro"); togeda("section", V, "2", "Drop");
+    ok(/made 2 scenes/.test(togeda("scene", V, "from-sections")) && /^1 Intro .*#/.test(togeda("scene", V, "list")), "scene from-sections: a scene per section with the audio there");
+    togeda("scene", V, "add", "Extra");
+    const cid = json("info", V).result.tracks.find((t) => t.clips.length).clips[0].id;
+    ok(/in Extra: /.test(togeda("scene", V, "Extra", "--track", "1", "--clip", `#${cid}`)) && /3 Extra .*#/.test(togeda("scene", V, "list")), "scene: an arrangement clip copied into a slot");
+    const before = json("info", V).result.tracks.reduce((n, t) => n + t.clips.length, 0);
+    ok(/Drop at 5\.1\.1: 1 clip on the timeline/.test(togeda("scene", V, "Drop", "--to-arrangement", "--at", "5")) && json("info", V).result.tracks.reduce((n, t) => n + t.clips.length, 0) === before + 1, "scene --to-arrangement: the scene's clip committed at bar 5");
+    togeda("scene", V, "rename", "Extra", "Ending"); togeda("scene", V, "delete", "Ending");
+    ok(json("scene", V, "list").result.length === 2, "scene rename and delete");
+  }
+
   // Comments with labit's pin manners (Ask Agent): progress, choices with a recommendation, done, suggestions.
   {
     const id = togeda("comment", P, "louder kick?", "--by", "leo").trim().split(" ")[1];
