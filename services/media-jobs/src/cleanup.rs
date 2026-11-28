@@ -41,14 +41,29 @@ pub struct Counts {
 #[derive(Deserialize)]
 struct More {
     more: bool,
+    /// Where the stale staging sweep stopped; ask again from there.
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
 impl Jobs {
     async fn edge_delete(&self, path: &str) -> Result<reqwest::Response, String> {
-        let r = self
+        self.edge_delete_from(path, None).await
+    }
+
+    async fn edge_delete_from(
+        &self,
+        path: &str,
+        cursor: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        let mut req = self
             .http
             .delete(self.url(path))
-            .header("X-Internal-Key", &self.key)
+            .header("X-Internal-Key", &self.key);
+        if let Some(c) = cursor {
+            req = req.query(&[("cursor", c)]);
+        }
+        let r = req
             .send()
             .await
             .map_err(|e| e.to_string())?;
@@ -72,14 +87,37 @@ impl Jobs {
         }
     }
 
+    /// Every sweep runs even when another one failed (feedback retention must
+    /// not wait on a project the edge keeps refusing); the failures are
+    /// reported together, each named.
     pub async fn clean(&self) -> Result<Counts, String> {
-        Ok(Counts {
-            projects: self.purge_projects().await?,
-            blobs: self.purge_blobs().await?,
-            uploads: self.purge_uploads().await?,
-            staging: self.purge_stale_staging().await?,
-            contexts: self.forget_contexts().await?,
-        })
+        let mut errors = Vec::new();
+        let mut counts = Counts::default();
+        match self.purge_projects().await {
+            Ok(n) => counts.projects = n,
+            Err(e) => errors.push(format!("projects: {e}")),
+        }
+        match self.purge_blobs().await {
+            Ok(n) => counts.blobs = n,
+            Err(e) => errors.push(format!("blobs: {e}")),
+        }
+        match self.purge_uploads().await {
+            Ok(n) => counts.uploads = n,
+            Err(e) => errors.push(format!("uploads: {e}")),
+        }
+        match self.purge_stale_staging().await {
+            Ok(n) => counts.staging = n,
+            Err(e) => errors.push(format!("staging: {e}")),
+        }
+        match self.forget_contexts().await {
+            Ok(n) => counts.contexts = n,
+            Err(e) => errors.push(format!("feedback: {e}")),
+        }
+        if errors.is_empty() {
+            Ok(counts)
+        } else {
+            Err(errors.join("; "))
+        }
     }
 
     async fn forget_contexts(&self) -> Result<usize, String> {
@@ -125,7 +163,13 @@ impl Jobs {
                 }
                 loop {
                     let r = self.edge_delete(&format!("project/{id}")).await?;
-                    let more = r.json::<More>().await.map(|m| m.more).unwrap_or(false);
+                    // A body that cannot be read is not "done": the row is what
+                    // the next pass finds the remaining files by.
+                    let more = r
+                        .json::<More>()
+                        .await
+                        .map_err(|e| format!("edge delete project/{id}: bad answer: {e}"))?
+                        .more;
                     if !more {
                         break;
                     }
@@ -217,11 +261,20 @@ impl Jobs {
     async fn purge_stale_staging(&self) -> Result<usize, String> {
         // Bounded: a bucket with very many young staged files answers `more`
         // every round; the rest waits for tomorrow.
+        // The edge hands back where it stopped; the next round continues there.
+        let mut cursor: Option<String> = None;
         for round in 1..=20 {
-            let r = self.edge_delete("staging-stale").await?;
-            if !r.json::<More>().await.map(|m| m.more).unwrap_or(false) {
+            let r = self
+                .edge_delete_from("staging-stale", cursor.as_deref())
+                .await?;
+            let more = r
+                .json::<More>()
+                .await
+                .map_err(|e| format!("edge delete staging-stale: bad answer: {e}"))?;
+            if !more.more {
                 return Ok(round);
             }
+            cursor = more.cursor;
         }
         Ok(20)
     }
