@@ -759,6 +759,13 @@ three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
   velocity to another). **Apply** works on the selected notes, or on every
   note in the clip when none are selected. Each is one Undo step.
 
+**Play with someone else's feel.** Quantize can follow a groove heard in a
+reference track instead of the straight grid: where each 16th really lands
+and how hard it hits. Agents keep a reference's groove in the project
+(`togeda music <file> --groove-to <project>`), then pick it in **Tools ›
+Quantize › Groove**. **Feel** sets how far the velocities follow the
+groove's accents.
+
 **Pitch and Time** buttons under the tools work on the same notes in one
 click: **Fit to Scale**, **Humanize**, **Reverse**, **Invert**, **×2**, **÷2**
 and **Set Length** (every note the length you pick).

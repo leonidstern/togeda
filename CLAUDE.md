@@ -256,6 +256,9 @@ follow, add one line here in the same PR.
   Velocity Shaper; ui/NoteTools.tsx, `togeda transform`), Fold
   (off/notes/scale) and Draw mode (B in the roll, keysTaken keeps it from
   Split).
+  Groove quantize (pick 55): togeda-render's `music` gives `grooveTemplate`
+  (16 offsets in 16ths, 16 accents), kept in meta `grooves`; Quantize's
+  `groove` + `feel` follow it.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made

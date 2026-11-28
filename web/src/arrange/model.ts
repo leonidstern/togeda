@@ -690,6 +690,16 @@ export class Model {
   bpm(): number { return this.held("bpm", () => peer.or(peer.bpm, this.meta.get("bpm"), 120)); }
   rate(): number { return this.held("rate", () => peer.or(peer.rate, this.meta.get("rate"), 48000)); }
   /** The signature of the first bar (sigAt for anywhere else). */
+  /** Grooves heard in references (pick 55, `togeda music --groove-to`): Quantize can follow one. */
+  grooves(): { name: string; offsets: number[]; accents: number[] }[] {
+    const v = this.meta.get("grooves");
+    return Array.isArray(v) ? (v as { name?: unknown; offsets?: unknown; accents?: unknown }[]).filter((g) => typeof g?.name === "string" && Array.isArray(g.offsets) && Array.isArray(g.accents)) as never : [];
+  }
+  /** Keeps a groove under its name (a new one with the same name replaces it). */
+  saveGroove(g: { name: string; offsets: number[]; accents: number[] }) {
+    this.meta.set("grooves", [...this.grooves().filter((x) => x.name !== g.name), { name: g.name, offsets: g.offsets, accents: g.accents }].slice(-32));
+    this.doc.commit();
+  }
   /** The project's key and scale (pick 26; null: none): the piano roll's rows, transposing in key, and what agents are told. */
   scale(): { root: number; mode: string } | null {
     const v = this.meta.get("scale") as { root?: unknown; mode?: unknown } | undefined;

@@ -22,7 +22,7 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { gridOf, midiClip, midiTrack, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
-import { parseScale, scaleName, type Tool } from "../../src/arrange/midiTools";
+import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
 
 const RATE = 48000;
@@ -980,7 +980,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity> [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity> [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -988,7 +988,9 @@ export const OPS: Record<string, Op> = {
         ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}),
         ...(f.swing !== undefined ? { swing: num(f.swing, "swing") } : {}), ...(f.ends ? { ends: true } : {}),
         ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}), ...(f.style ? { style: String(f.style) as never } : {}),
-        ...(f.kind ? { kind: String(f.kind) as never } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
+        ...(f.kind ? { kind: String(f.kind) as never } : {}),
+        ...(f.groove ? { groove: (() => { const g = o.model.grooves().find((x) => x.name === String(f.groove)); if (!g) throw new Error(`no groove "${f.groove}": ${o.model.grooves().map((x) => x.name).join(", ") || "none yet (togeda music <file> --groove-to <project>)"}`); return g; })() } : {}),
+        ...(f.feel !== undefined ? { feel: num(f.feel, "feel") } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
       };
       const n = transformNotes(o.model, clip(o, (ref ?? "").replace(/^#/, "")).id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
       return `${tool}: ${n} notes written`;
@@ -1364,7 +1366,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo",
-      "togeda music <audio file> [--sections-to <project>] [--build <project>]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks",
+      "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove, bass and top line; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
@@ -1457,6 +1459,18 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     };
     (out as Record<string, unknown>).groove = (r.sections as { label: string; fromBar: number; toBar: number }[]).map((x) => ({ section: x.label, bars: `${x.fromBar}-${x.toBar}`, ...grooveOf(x.fromBar, x.toBar) }));
     (out as Record<string, unknown>).swingPercent = r.swingPercent;
+    // The groove as a template (pick 55): --groove-to <project> keeps it there, so Quantize can follow it.
+    const tpl = readGroove({ name: String(a.flags["groove-name"] ?? basename(file).replace(/\.[^.]+$/, "")), ...(r.grooveTemplate ?? {}) });
+    if (tpl) (out as Record<string, unknown>).grooveTemplate = tpl;
+    if (a.flags["groove-to"]) {
+      if (!tpl) throw new Error("no groove heard in it (no drums found)");
+      const o = await openKept(String(a.flags["groove-to"]));
+      o.agent = agent; o.what = `groove ${tpl.name}`;
+      const off = nameCommits(o, agent, o.what);
+      try { o.model.saveGroove(tpl); } finally { off(); }
+      await saveKept(o);
+      (out as Record<string, unknown>).grooveSaved = `${tpl.name} in ${o.name} (Quantize › Groove, or togeda transform … quantize --groove "${tpl.name}")`;
+    }
     (out as Record<string, unknown>).bass = r.bass;
     (out as Record<string, unknown>).top = r.top;
     // --build <project>: a skeleton to start from (rec 4): the tempo and sections, and MIDI tracks of block chords, the

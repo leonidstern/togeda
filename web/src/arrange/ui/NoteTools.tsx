@@ -90,15 +90,26 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       <div className={grid}>
         <span className={rowLabel}>Tool</span>
         <Select id="note-tool" label="Note tool" small className="w-fit" value={tool} options={TOOLS} onChange={(v) => setTool(v as Tool)} />
-        {(tool === "quantize" || tool === "arpeggiate") && <>
+        {(tool === "arpeggiate" || (tool === "quantize" && !set.groove)) && <>
           <span className={rowLabel}>{tool === "quantize" ? "Grid" : "Rate"}</span>
           <Select id="tool-grid" label="Grid" small className="w-fit" value={String(set.grid)} options={GRIDS} onChange={(v) => put("grid", Number(v))} />
         </>}
         {tool === "quantize" && <>
+          {/* 55: a groove heard in a reference (togeda music --groove-to): its 16ths' timing and accents. */}
+          <span className={rowLabel}>Groove</span>
+          <Select id="tool-groove" label="Groove" small className="w-fit" value={set.groove?.name ?? "none"}
+            options={[{ id: "none", label: "None (the grid)" }, ...model.grooves().map((g) => ({ id: g.name, label: g.name }))]}
+            onChange={(v) => put("groove", v === "none" ? null : model.grooves().find((g) => g.name === v) ?? null)} />
+          {set.groove && <>
+            <span className={rowLabel}>Feel</span>
+            <span className="flex items-center gap-1"><Num id="tool-feel" label="Velocity toward the groove's accents, percent" value={Math.round((set.feel ?? 0) * 100)} min={0} max={100} onSet={(v) => put("feel", v / 100)} /> %</span>
+          </>}
           <span className={rowLabel}>Strength</span>
           <span className="flex items-center gap-1"><Num id="tool-strength" label="Strength, percent" value={Math.round(set.strength! * 100)} min={0} max={100} onSet={(v) => put("strength", v / 100)} /> %</span>
-          <span className={rowLabel}>Swing</span>
-          <span className="flex items-center gap-1"><Num id="tool-swing" label="Swing, percent" value={Math.round(set.swing! * 100)} min={0} max={100} onSet={(v) => put("swing", v / 100)} /> %</span>
+          {!set.groove && <>
+            <span className={rowLabel}>Swing</span>
+            <span className="flex items-center gap-1"><Num id="tool-swing" label="Swing, percent" value={Math.round(set.swing! * 100)} min={0} max={100} onSet={(v) => put("swing", v / 100)} /> %</span>
+          </>}
         </>}
         {tool === "strum" && <>
           <span className={rowLabel}>Spread</span>

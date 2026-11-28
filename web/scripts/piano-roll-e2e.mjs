@@ -392,6 +392,31 @@ if (seen) {
   ok("dragging the Note Stretch marker stretches the selection", Math.max(...st2.map((n) => n.t + n.d)) - Math.min(...st2.map((n) => n.t)) > (se - ss) * 1.5, JSON.stringify(st2.map((n) => [n.t, n.d])));
 }
 
+// 17. Quantize to a groove (pick 55): a groove kept in the project, picked in Tools › Quantize.
+{
+  const cid = await page.evaluate((track) => __arrange.model.clips().filter((c) => c.span.t === track).sort((a, b) => b.span.s - a.span.s)[0].id, track);
+  const nid = await page.evaluate(({ id }) => {
+    const m = __arrange.model, off = Array(16).fill(0), acc = Array(16).fill(0);
+    off[1] = 0.5; acc[1] = 1;
+    m.saveGroove({ name: "Late 2", offsets: off, accents: acc });
+    const c = m.clipById(id), o = c.span.o / m.midiFramesPerTick();
+    const [n] = m.editNotes(id, { put: [{ p: 48, t: o + 245, d: 100, v: 60 }] });
+    __arrange.st.noteSel = { clip: id, ids: [n] }; __arrange.act.invalidate();
+    return n;
+  }, { id: cid });
+  await sleep(300);
+  await page.click('[data-midi-tab="tools"]');
+  await page.click("#note-tool");
+  await page.getByRole("option", { name: "Quantize", exact: true }).click();
+  await page.click("#tool-groove");
+  await page.getByRole("option", { name: "Late 2", exact: true }).click();
+  await sleep(200);
+  await page.click("[data-tool-apply]");
+  await sleep(300);
+  const gq = await page.evaluate(({ id, nid }) => { const m = __arrange.model, c = m.clipById(id); return { n: c.notes.find((x) => x.id === nid), o: c.span.o / m.midiFramesPerTick() }; }, { id: cid, nid });
+  ok("Quantize › Groove puts the note where the groove plays that 16th (half a 16th late) and leans its velocity to the accent", gq.n.t - gq.o === 240 + 120 && gq.n.v > 60, JSON.stringify(gq));
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

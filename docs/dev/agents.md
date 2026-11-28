@@ -178,6 +178,10 @@ runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
 (`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
 --amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
 Notes take `chance` (0-1) and `range` (0-126) too.
+`togeda music <file> --groove-to <project> [--groove-name n]` keeps the
+reference's groove (per 16th: timing against the grid and accent, from
+togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>
+[--feel 0-1]` quantizes to it, in the window too (Tools › Quantize › Groove).
 The window shows an agent's edits in the agent bar with Revert, tints the
 bars it changed, and holds a pickup while the person drags or types.
 

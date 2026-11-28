@@ -237,5 +237,21 @@ const bar = 4 * PPQ;
   ok("agents run Pitch and Time tools by name", true);
 }
 
+{ // Quantize to a groove (pick 55).
+  const off = Array(16).fill(0), acc = Array(16).fill(0);
+  off[2] = 0.25; acc[2] = 1; acc[0] = 0.5; // the 3rd 16th a quarter late and strong; the downbeat medium
+  const g = tools.readGroove({ name: "Ref", offsets: off, accents: acc });
+  ok("a groove reads back", g?.name === "Ref" && g.offsets[2] === 0.25);
+  const S16 = PPQ / 4;
+  const q = tools.transform("quantize", [{ id: "a", p: 36, t: 2 * S16 + 10, d: 100, v: 64 }, { id: "b", p: 36, t: 5, d: 100, v: 64 }, { id: "c", p: 36, t: 5 * S16, d: 100, v: 64 }], { groove: g, strength: 1, feel: 1 }, null);
+  ok("a note on the 3rd 16th goes a quarter 16th late, as the reference", q.put[0].t === 2 * S16 + S16 / 4, String(q.put[0].t));
+  ok("…and takes its accent (strong)", q.put[0].v === 127);
+  ok("the downbeat goes on the grid, medium", q.put[1].t === 0 && q.put[1].v === Math.round(30 + 97 * 0.5));
+  ok("a 16th where nothing hit keeps its velocity", q.put[2].v === 64 && q.put[2].t === 5 * S16);
+  const m = song();
+  m.saveGroove(g);
+  ok("the project keeps grooves by name", m.grooves().length === 1 && m.grooves()[0].name === "Ref");
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

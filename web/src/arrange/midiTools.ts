@@ -58,6 +58,21 @@ export function snapToScale(s: Scale | null, p: number): number {
   return p;
 }
 
+// ---------- 55. Grooves ----------
+
+/**
+ * A groove heard in a reference (`togeda music`, bridge/src/tools/togeda-render.cpp): for each 16th of a
+ * bar, where its hits land against the straight grid (a fraction of a 16th, below 0 early) and how strong
+ * they are (0-1; 0 where nothing hit, which leaves a note's velocity alone).
+ */
+export type Groove = { name: string; offsets: number[]; accents: number[] };
+export function readGroove(v: unknown): Groove | null {
+  const g = v as Partial<Groove> | null;
+  const ok = (a: unknown) => Array.isArray(a) && a.length === 16 && a.every((x) => typeof x === "number" && Number.isFinite(x));
+  return g && typeof g.name === "string" && ok(g.offsets) && ok(g.accents)
+    ? { name: g.name, offsets: g.offsets!.map((x) => Math.max(-0.5, Math.min(0.5, x))), accents: g.accents!.map((x) => Math.max(0, Math.min(1, x))) } : null;
+}
+
 // ---------- 28 + Quantize. Transformations ----------
 
 export type Change = { put: (Omit<Note, "id"> & { id?: string })[]; remove: string[] };
@@ -82,6 +97,10 @@ export type ToolSettings = {
   swing?: number;
   /** Quantize: the ends move too. */
   ends?: boolean;
+  /** Quantize to a groove (pick 55): its 16ths' timing and accents instead of the straight grid. */
+  groove?: Groove | null;
+  /** Quantize with a groove: 0-1 of the way to its accents' velocities. */
+  feel?: number;
   /** Strum: ticks between a chord's notes; below 0 strums down (top note first). */
   amount?: number;
   /** Arpeggiate: the order. */
@@ -96,7 +115,7 @@ export type ToolSettings = {
   length?: number;
 };
 export const toolDefaults = (t: Tool): ToolSettings => ({
-  quantize: { grid: PPQ / 4, strength: 1, swing: 0, ends: false },
+  quantize: { grid: PPQ / 4, strength: 1, swing: 0, ends: false, groove: null, feel: 0.5 },
   strum: { amount: PPQ / 16 },
   arpeggiate: { grid: PPQ / 4, style: "up" as const },
   ornament: { kind: "flam" as const, amount: PPQ / 32 },
@@ -126,6 +145,19 @@ export function transform(tool: Tool, notes: Note[], set: ToolSettings, scale: S
   if (!notes.length) return { put: [], remove: [] };
   switch (tool) {
     case "quantize": {
+      if (s.groove) {
+        // To the groove (pick 55): each note goes to its 16th as the reference played it, and its velocity
+        // toward that 16th's accent by `feel`. Bars count from `origin`.
+        const g16 = PPQ / 4, k = Math.max(0, Math.min(1, s.strength!)), feel = Math.max(0, Math.min(1, s.feel ?? 0));
+        const gr = s.groove;
+        return { remove: [], put: notes.map((n) => {
+          const i = Math.round((n.t - origin) / g16), slot = ((i % 16) + 16) % 16;
+          const target = origin + (i + gr.offsets[slot]) * g16;
+          const t = Math.max(0, Math.round(n.t + (target - n.t) * k));
+          const a = gr.accents[slot];
+          return { ...keep(n), t, ...(s.ends ? { d: Math.max(1, n.t + n.d - t) } : {}), v: a > 0 ? clampV(n.v + (30 + 97 * a - n.v) * feel) : n.v };
+        }) };
+      }
       const g = Math.max(1, s.grid!), k = Math.max(0, Math.min(1, s.strength!)), sw = Math.max(0, Math.min(1, s.swing!));
       const target = (t: number) => {
         const i = Math.round((t - origin) / g);
