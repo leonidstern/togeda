@@ -314,10 +314,14 @@ if(APPLE)
   # The Togeda window's page (src/mac/Studio.h): the web build (web/dist), copied
   # into Resources/web. Without it the app is Bridge alone, as before.
   set(DAW_BRIDGE_WEB_DIR "" CACHE PATH "Togeda's web build (web/dist) for the Togeda window")
+  # A target that always runs (part of ALL), after DawBridge: a POST_BUILD step
+  # would be skipped when only the web build changed and the app didn't relink.
   if(DAW_BRIDGE_WEB_DIR)
-    add_custom_command(TARGET DawBridge POST_BUILD
+    add_custom_target(DawBridgeWeb ALL
       COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web"
-      COMMAND ditto "${DAW_BRIDGE_WEB_DIR}" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web")
+      COMMAND ditto "${DAW_BRIDGE_WEB_DIR}" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web"
+      COMMENT "Copying the web build into Togeda.app")
+    add_dependencies(DawBridgeWeb DawBridge)
   endif()
   add_custom_command(TARGET DawBridge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"

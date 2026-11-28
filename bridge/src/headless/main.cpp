@@ -56,9 +56,10 @@ std::mutex gMutex;
 std::condition_variable gCv;
 std::deque<std::function<void()>> gQueue;
 volatile std::sig_atomic_t gQuit = 0;
+// Only a flag here: notifying a condition variable is not async-signal-safe.
+// The loops below wake every 200 ms and see it.
 void onSignal(int) {
     gQuit = 1;
-    gCv.notify_all();
 }
 #endif
 

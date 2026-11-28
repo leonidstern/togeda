@@ -35,6 +35,7 @@
 #include <optional>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -306,6 +307,7 @@ bool writeWav(const char* path, const std::vector<float>& l, const std::vector<f
         }
     std::ofstream f(path, std::ios::binary);
     f.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+    f.close();  // the last buffered bytes are written here: look at the state after it
     return bool(f);
 }
 
@@ -1755,6 +1757,18 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: togeda-render <snapshot.esn1> <sources.tsv> <frames> <out.wav|-> [--from <frame>] [--stem <track>=<out.wav>]... [--heard]\n       togeda-render probe <file>\n");
         return 1;
     }
+    // The frame count as a whole number, 0 up to what a WAV's 32-bit sizes hold (36 + 6 bytes a frame for stereo).
+    long long frames = 0;
+    {
+        char* end = nullptr;
+        errno = 0;
+        const long long v = std::strtoll(argv[3], &end, 10);
+        if (argv[3][0] == '\0' || *end != '\0' || errno != 0 || v < 0 || v > (0xFFFFFFFFLL - 64) / 6) {
+            std::printf("{\"error\":\"frames must be a whole number from 0 to %lld\"}\n", (0xFFFFFFFFLL - 64) / 6);
+            return 2;
+        }
+        frames = v;
+    }
     long long from = 0;
     bool heard = false, analyze = false, order = false;
     // Printed plug-ins (togeda.ts printPlugins, as the page's prints.ts): the flow order, each chain's input,
@@ -1899,7 +1913,6 @@ int main(int argc, char** argv) {
     const auto tDecoded = std::chrono::steady_clock::now();
 
     // As an export: from `from` at full level (no declick at the start).
-    const long long frames = std::max(0LL, std::atoll(argv[3]));
     auto num = [](double v) { return std::isfinite(v) ? std::to_string(std::round(v * 10) / 10) : std::string("null"); };
     std::string miss;
     for (auto& m : missing) miss += (miss.empty() ? "\"" : ",\"") + esc(m) + "\"";
@@ -1949,6 +1962,10 @@ int main(int argc, char** argv) {
         const int channels = track < 0 || heard ? 2 : daw::trackChannels(raw, track);
         daw::Exporter ex(daw::exportView(raw, track, mode, raw.master), channels, from + frames, from, track < 0);
         const int ch = ex.channels();
+        if (uint64_t(frames) * uint64_t(ch) * 3 + 64 > 0xFFFFFFFFull) {  // a WAV's size fields are 32 bits
+            ++failedAt;
+            return "{\"track\":" + std::to_string(track) + ",\"error\":\"too long for a WAV file\"}";
+        }
         std::vector<uint8_t> wav(64 + size_t(frames) * size_t(ch) * 3);
         size_t at = size_t(daw::wavHeader(wav.data(), ch, kRate, daw::SampleFormat::Int24, frames));
         daw::LoudnessMeter meter(kRate);
@@ -2009,6 +2026,7 @@ int main(int argc, char** argv) {
         const auto t1 = std::chrono::steady_clock::now();
         std::ofstream f(out, std::ios::binary);
         f.write(reinterpret_cast<const char*>(wav.data()), std::streamsize(wav.size()));
+        f.close();  // a full disk shows when the last buffer is written, here
         if (!f) {
             ++failedAt;
             return "{\"track\":" + std::to_string(track) + ",\"error\":\"can't write " + esc(out) + "\"}";
@@ -2069,7 +2087,6 @@ int main(int argc, char** argv) {
         // What a chain gets (daw::printInput, the page's daw_export_input), from `from` for `frames`, planar into a file.
         const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
         daw::RouteBuffers rb;
-        const long long frames = std::max(0LL, std::atoll(argv[3]));
         std::vector<float> l(static_cast<size_t>(frames)), r(static_cast<size_t>(frames));
         for (long long at = 0; at < frames; at += 4096) {
             const int n = int(std::min<long long>(4096, frames - at));
@@ -2078,6 +2095,7 @@ int main(int argc, char** argv) {
         std::ofstream f(printOut, std::ios::binary);
         f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
         f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+        f.close();
         std::printf("{\"track\":%d,\"frames\":%lld}\n", printTrack, frames);
         return f ? 0 : 1;
     }
