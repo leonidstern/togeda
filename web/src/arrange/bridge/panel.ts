@@ -3,7 +3,8 @@
 // plug-ins themselves run in Togeda Bridge (Leo 2026-10-26). The old HTML
 // Plug-ins panel is gone (design audit, 2026-10-28); Track View replaced it.
 
-import { storeFxState } from "../fxstates";
+import { fxState, storeFxState } from "../fxstates";
+import { presetName } from "../presetName";
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
 import { isInstrument, type BridgeClient, type PluginInfo } from "./client";
 import type { Undo } from "../undo";
@@ -43,8 +44,16 @@ export function createPluginPanel(h: PanelHost) {
   let dragged: { track: string; key: string; id: string; v: number } | null = null;
   /** Moves in a plug-in's own window have no release: a pause this long is one. */
   const windowRelease = new Map<string, ReturnType<typeof setTimeout>>();
+  // "Rhodes: Omnisphere preset → Humble Rhodes": a patch or preset picked in the plug-in's own window is a named
+  // edit in history (Leo 2026-11-28). Only when the name changed, so a knob turn isn't one more line.
+  const settingsMessage = (tr: string, k: string, b64: string) => {
+    const t = h.model.fxTracks().find((x) => x.id === tr), s = t?.fx.find((x) => x.key === k);
+    if (!t || !s) return undefined;
+    const name = presetName(b64), was = presetName(s.state ?? (s.stateHash ? fxState(s.stateHash) : null));
+    return name && name !== was ? `${t.name}: ${s.name} preset → ${name}` : undefined;
+  };
   function saveInline(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
-    if (h.model.setFxState(track, key, plugin, data, params) || warned.has(`${track}|${key}`)) return;
+    if (h.model.setFxState(track, key, plugin, data, params, settingsMessage(track, key, data)) || warned.has(`${track}|${key}`)) return;
     warned.add(`${track}|${key}`);
     const name = h.model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.name ?? "This plug-in";
     h.toast(`${name}'s settings are too big to share (${Math.round((data.length * 3) / 4 / 1024)} KB). Others get its knob values only.`);
@@ -136,7 +145,7 @@ export function createPluginPanel(h: PanelHost) {
       saves.set(k, n);
       const latest = () => saves.get(k) === n && h.canEdit();
       storeFxState(h.project(), data).then(
-        (hash) => { if (latest()) h.model.setFxStateHash(track, key, plugin, hash, withSteps); },
+        (hash) => { if (latest()) h.model.setFxStateHash(track, key, plugin, hash, withSteps, settingsMessage(track, key, data)); },
         () => { if (latest()) saveInline(track, key, plugin, data, withSteps); });
     },
     /**

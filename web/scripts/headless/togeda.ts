@@ -14,6 +14,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { LoroDoc, VersionVector } from "loro-crdt";
+import { presetName } from "../../src/arrange/presetName";
 import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
@@ -2456,7 +2457,11 @@ function changes(a: Data, b: Data): Change[] {
       const q = pa.get(k);
       if (!q) { out.push({ kind: "added", what: `${t.name}: plug-in ${p.name}` }); continue; }
       field(`${t.name}: ${p.name} bypass`, q.bypass, p.bypass);
+      const before = out.length;
       for (const key of new Set([...Object.keys(q.params), ...Object.keys(p.params)])) field(`${t.name}: ${p.name} ${key}`, q.params[key], p.params[key]);
+      // A patch or preset picked in the plug-in's window, or settings changed there with no parameter moving.
+      if (q.preset !== p.preset && p.preset) out.push({ kind: "changed", what: `${t.name}: ${p.name} preset`, from: q.preset ?? null, to: p.preset });
+      else if (q.settings !== p.settings && out.length === before) out.push({ kind: "changed", what: `${t.name}: ${p.name} settings (changed in its window)`, from: q.settings ?? null, to: p.settings ?? null });
     }
     if (!same(o.plugins.map((p) => p.key), t.plugins.map((p) => p.key)) && pa.size === pb.size) out.push({ kind: "changed", what: `${t.name}: plug-in order`, from: o.plugins.map((p) => p.name), to: t.plugins.map((p) => p.name) });
     field(`${t.name}: automation`, o.automation, t.automation);
@@ -2526,7 +2531,14 @@ function data(o: Open) {
   const m = o.model;
   const trk = (t: Track) => ({
     id: t.id, name: t.name, kind: t.kind, ...(t.midi ? { midi: true } : {}), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, out: t.out,
-    plugins: t.fx.map((f) => ({ key: f.key, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, params: f.params })),
+    plugins: t.fx.map((f) => {
+      // Its preset or patch by name when its settings say (Omnisphere's PatchName…), and which settings: a change
+      // made inside the plug-in's window counts in diff (Leo 2026-11-28, "its not count as changes?").
+      const st = slotState(o, f);
+      const preset = presetName(st);
+      const settings = f.stateHash ? f.stateHash.slice(0, 8) : st ? createHash("sha256").update(st).digest("hex").slice(0, 8) : null;
+      return { key: f.key, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, params: f.params, ...(preset ? { preset } : {}), ...(settings ? { settings } : {}) };
+    }),
     clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.notes ? { notes: c.notes.length } : {}),
       ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
       ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
@@ -2548,7 +2560,7 @@ function info(o: Open): string {
   const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}${sc ? `  ${scaleName(sc)}` : ""}  ends ${d.end}  ${o.file}`];
   if (d.sections.length) lines.push(`sections: ${d.sections.map((s) => `${s.at} ${s.name}`).join(" · ")}`);
   d.tracks.forEach((t, i) => {
-    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}${o.model.track(t.id)?.role ? ` ${o.model.track(t.id)!.role}` : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => p.name).join(", ")}]` : ""}`);
+    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}${o.model.track(t.id)?.role ? ` ${o.model.track(t.id)!.role}` : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => (p.preset ? `${p.name}: ${p.preset}` : p.name)).join(", ")}]` : ""}`);
     for (const c of t.clips) lines.push(`    ${c.at}-${c.to}  ${c.name}  ${c.notes !== undefined ? `${c.notes} notes` : `${c.seconds}s`}${c.gainDb ? `  ${c.gainDb} dB` : ""}${c.muted ? "  muted" : ""}  #${c.id}`);
   });
   for (const r of d.returns) lines.push(`return ${r.name}  ${r.volumeDb.toFixed(1)} dB`);
@@ -3207,7 +3219,7 @@ export const OPS: Record<string, Op> = {
       const t = (tname ?? "").toLowerCase() === "main" ? m.masterTrack() : track(o, tname ?? "");
       if (!t) throw new Error("no track");
       const list = () => m.track(t.id)?.fx ?? m.masterTrack()?.fx ?? [];
-      const lines = () => list().map((f, i) => `${i + 1} ${f.name}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`).join("\n") || `${t.name} has no plug-ins`;
+      const lines = () => list().map((f, i) => { const pr = presetName(slotState(o, f)); return `${i + 1} ${f.name}${pr ? `: ${pr}` : ""}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`; }).join("\n") || `${t.name} has no plug-ins`;
       if (!action) { o.readOnly = true; return lines(); }
       if (action === "add") {
         const p = findPlugin(args.join(" "));
