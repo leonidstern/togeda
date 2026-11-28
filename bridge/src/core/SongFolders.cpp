@@ -7,6 +7,9 @@
 #include <fstream>
 
 #include <nlohmann/json.hpp>
+#include <set>
+
+#include "Uploads.h"  // sha256File
 
 namespace bridge {
 
@@ -91,6 +94,8 @@ void SongFolders::load() {
             s.name = v.value("name", s.folder);
             s.lastBackup = v.value("lastBackup", 0.0);
             s.locked = v.value("locked", false);
+            s.seenTime = v.value("seenTime", int64_t(0));
+            s.seenSize = v.value("seenSize", uint64_t(0));
             // Held in a name: iterating items() of the temporary value() made it dangle,
             // and the whole index failed to load after a restart.
             const json audio = v.value("audio", json::object());
@@ -105,7 +110,8 @@ void SongFolders::load() {
 void SongFolders::save() const {
     json j = json::object();
     for (const auto& [project, s] : songs_)
-        j[project] = {{"folder", s.folder}, {"name", s.name}, {"lastBackup", s.lastBackup}, {"audio", s.audio}, {"locked", s.locked}};
+        j[project] = {{"folder", s.folder}, {"name", s.name}, {"lastBackup", s.lastBackup}, {"audio", s.audio}, {"locked", s.locked},
+                      {"seenTime", s.seenTime}, {"seenSize", s.seenSize}};
     writeFile(index_, j.dump(1, ' ', false, json::error_handler_t::replace));
 }
 
@@ -261,6 +267,7 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
         if (c.offset + c.data.size() < c.size) return true;
         fs::rename(part, songFile(s), ec);
         if (ec) return error = "Togeda can't put the project file in place.", false;
+        markSeen(s);
         backup(s);
         save();
         return done = true;
@@ -285,6 +292,70 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     s.audio[c.hash] = name;
     save();
     return done = true;
+}
+
+// ---------- Edits from outside the window ----------
+
+void SongFolders::markSeen(Song& s) const {
+    std::error_code ec;
+    const fs::path f = songFile(s);
+    const auto t = fs::last_write_time(f, ec);
+    s.seenTime = ec ? 0 : int64_t(t.time_since_epoch().count());
+    s.seenSize = ec ? 0 : uint64_t(fs::file_size(f, ec));
+}
+
+bool SongFolders::changedOutside(const std::string& project) const {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return false;
+    const Song& s = it->second;
+    std::error_code ec;
+    const fs::path f = songFile(s);
+    if (!fs::is_regular_file(f, ec)) return false;
+    const auto t = fs::last_write_time(f, ec);
+    if (ec) return false;
+    // Never seen (an index from before this): the file as it is counts as this app's.
+    if (!s.seenTime) return false;
+    return int64_t(t.time_since_epoch().count()) != s.seenTime || fs::file_size(f, ec) != s.seenSize;
+}
+
+void SongFolders::seen(const std::string& project) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return;
+    markSeen(it->second);
+    save();
+}
+
+fs::path SongFolders::songPath(const std::string& project) const {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return {};
+    std::error_code ec;
+    const fs::path f = songFile(it->second);
+    return fs::is_regular_file(f, ec) ? f : fs::path();
+}
+
+std::vector<std::string> SongFolders::adoptAudio(const std::string& project) {
+    std::vector<std::string> out;
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return out;
+    Song& s = it->second;
+    std::set<std::string> known;
+    for (const auto& [h, name] : s.audio) known.insert(name);
+    std::error_code ec;
+    const fs::path dir = root_ / s.folder / "Audio Files";
+    if (!fs::is_directory(fs::symlink_status(dir, ec))) return out;
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+        std::error_code e2;
+        const std::string name = e.path().filename().string();
+        // Only plain files directly in Audio Files (never a symbolic link: security review 2026-11-09).
+        if (name.empty() || name[0] == '.' || known.count(name) || !fs::is_regular_file(e.symlink_status(e2))) continue;
+        const std::string hash = sha256File(e.path());
+        if (!isHash(hash)) continue;
+        if (!s.audio.count(hash)) s.audio[hash] = name;
+        out.push_back(name);
+        if (out.size() >= 5000) break;
+    }
+    if (!out.empty()) save();
+    return out;
 }
 
 }  // namespace bridge

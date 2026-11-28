@@ -38,8 +38,18 @@ cached in `.build/` until a source changes) and gives them stand-ins for
 `location` and `localStorage`. The snapshot is the page's own
 `Engine.prototype.fill` on an Engine with no audio.
 
-Not yet: a Togeda window that has the same project open doesn't pick up
-`togeda`'s edits while open (it writes its own copy over the file).
+**With the project open in the Togeda window** (Leo 2026-11-28, "do 1"):
+work on the folder the window keeps (`~/Music/Togeda/<name>`, File › Show
+in Finder). The app remembers the song file as it last wrote it
+(`SongFolders::seenTime`/`seenSize`); every 4 s the page asks `songCheck`
+and, when the file changed outside, reads it with the token and brings the
+edits in (`songMerge.ts takeOutside`: no question for a project only on
+this Mac, a version "Before edits to the project file" at most every 10
+minutes; an online project asks as Open does, CD-55). Sounds an agent put
+in Audio Files become the song's (`adoptAudio`) and are imported. The app
+refuses to write the song file over an outside change (`song-changed`)
+until the page has brought it in, so nothing is lost; both sides' edits
+merge as collaborators' do. Tested in `bridge/tests/song-folders-e2e.mjs`.
 
 ## togeda-agent (the hidden app)
 

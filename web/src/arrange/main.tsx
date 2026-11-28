@@ -75,8 +75,8 @@ import { moveSongFolder, renameSongFolder, showSongInFinder, songFolderShown, st
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
-import { bringIn, type PeerOwners } from "./songMerge";
-import type { SongParts } from "./songFile";
+import { bringIn, takeOutside, type PeerOwners } from "./songMerge";
+import { readSongFile, type SongParts } from "./songFile";
 import { BridgePlayback, BUFFER_SIZES } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, reloadWouldStop, watchForUpdates } from "../update";
@@ -8103,6 +8103,25 @@ if (inApp && !REVIEW) {
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
   return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
+}, async (p, token, changed, audio) => {
+  // Edits to the project's folder from outside the window (headless agents, ./songMerge.ts takeOutside).
+  if (p !== project || !sync) return;
+  const parts: SongParts = changed ? await readSongFile(await bridge.openRead(token)) : { project, name: null, song: sync.doc.export({ mode: "snapshot" }), comments: null, plugins: new Map() };
+  await takeOutside({
+    project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
+    saveVersion: async (name) => { await collab?.saveNamedVersion(name); },
+    storeSetting: (b64) => storeFxState(project, b64),
+    importSounds: async () => {
+      let n = 0;
+      for (const name of audio) {
+        try { await media.importFile(new File([await bridge.openRead(token, name) as BlobPart], name)); n++; } catch { /* the rest still come */ }
+      }
+      return n;
+    },
+    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => location.assign(projectUrl(id))),
+    ask: (o) => askConfirm(o),
+    say: toast,
+  }, parts, `${collab?.info?.name ?? "the project"}.togeda`);
 });
 
 // ---------- Another project in this page ----------

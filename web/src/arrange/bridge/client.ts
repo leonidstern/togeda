@@ -499,6 +499,7 @@ export class BridgeClient {
       case "songMoved":
       case "songLocked":
       case "songWritten":
+      case "songChecked":
       case "opens":
       case "openFile":
       case "songQuick":
@@ -515,7 +516,8 @@ export class BridgeClient {
           return;
         }
         if (msg.req !== undefined && this.waiting.has(msg.req)) {
-          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? `${BRIDGE_START} refused the connection. Pair again.`));
+          // The code goes along, for callers that act on it (songWrite: "song-changed").
+          this.waiting.get(msg.req)!.fail(Object.assign(new Error(msg.message ?? `${BRIDGE_START} refused the connection. Pair again.`), { code: msg.code }));
           this.waiting.delete(msg.req);
           return;
         }
@@ -594,9 +596,20 @@ export class BridgeClient {
     if (m.t !== "songLocked") throw new Error(`${BRIDGE_START} sent something else.`);
     return m.locked;
   }
+  /**
+   * Whether the song file changed outside the window (headless agents) since
+   * this app wrote or saw it: then a token to read it (openRead), and the
+   * sounds another writer put in Audio Files. An older app never says so.
+   */
+  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[] }> {
+    const m = await this.request({ t: "songCheck", project }, 10_000);
+    if (m.t !== "songChecked") return { changed: false, audio: [] };
+    return { changed: m.changed, token: m.token, audio: m.audio };
+  }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
     const m = await this.request({ t: "songWrite", ...piece }, 30_000);
+    // A refusal comes as an error with its code: "song-changed" when the file changed outside the window (songCheck first).
     if (m.t !== "songWritten") throw new Error(`${BRIDGE_START} sent something else.`);
     return { done: !!m.done, skipped: !!m.skipped };
   }

@@ -652,7 +652,9 @@ follow, add one line here in the same PR.
   edits a project folder's .togeda in Node with the page's model and bounces
   through the native engine (`togeda-render`), no app or window; no MCP.
   `togeda-agent` (the Mac app hidden, `DAW_HEADLESS`) stays for screen
-  checks. docs/dev/agents.md.
+  checks (Leo "keep 2"). The open window brings in agents' edits to its
+  project folder live, without asking for a project only on this Mac
+  (Leo "do 1"). docs/dev/agents.md.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
