@@ -15,6 +15,10 @@ agents", "trully headless fast access", "no mcp"). Two ways:
 
 ## togeda
 
+Agents' own guide (notation, commands, checking a bounce): the repo's Claude
+skill `.claude/skills/togeda/SKILL.md`, also printed by `togeda guide`. Keep it
+current with the commands.
+
 ```sh
 cmake --build build-bridge --target togeda-render       # bounce, and imports of files that aren't WAV
 pnpm togeda new ~/Music/Togeda/Beat --name Beat

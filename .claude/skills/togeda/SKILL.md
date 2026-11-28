@@ -1,0 +1,89 @@
+---
+name: togeda
+description: Make or change music in a Togeda project with no screen, through the `togeda` command line (headless). Use when asked to make, arrange, mix, edit, bounce or check a Togeda project or a .togeda file as an agent: import audio, tracks, clips, plug-ins, automation, warp, tempo, sections, stems, loudness.
+---
+
+# Togeda for agents
+
+`togeda` edits a Togeda project's file directly, with the same project code
+the app uses, and saves at once. No app or window is needed; the person's
+open Togeda window brings your edits in by itself within about a second
+(a version is saved before each of your runs, so they can go back).
+
+Run it from the repo: `pnpm togeda <command> …` (or
+`node web/scripts/headless/togeda.mjs …`). `pnpm togeda help` lists every
+command; `pnpm togeda guide` prints this page.
+
+## Before you start
+
+- **Name yourself:** add `--agent <name>` (or set `TOGEDA_AGENT`) to every
+  write. Your edits are then named "<name>: <command>" in History, in
+  `togeda history`, and in Edit › Revert Agent Edit.
+- **Which project:** a project folder or its `.togeda`. The person's projects
+  are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
+  Show in Finder). A new one: `pnpm togeda new <folder> --name "<name>"`.
+- **Look first:** `togeda info <project>` lists tracks (numbered), clips with
+  their `#id`, sections. `togeda json <project>` gives the same as JSON.
+
+## How things are written
+
+- **Bars** as the app writes them: `5` or `5.1.1` (bar.beat.sixteenth), from
+  bar 1. `--to 17` means up to the start of bar 17.
+- **Tracks** by name (`Bass`), number from `info` (`2`) or id; `main` for
+  Main where it's allowed (mix, fx, auto).
+- **Clips** by `#id` from `info` (quote it in a shell: `'#k1s27hKA'`).
+- Volume in dB, pan -1 (left) to 1 (right), plug-in parameters 0 to 1.
+
+## Commands
+
+| What | Command |
+|---|---|
+| Audio in | `import <p> drums.wav bass.wav` (a track each, bar 1) · `--track Bass --at 9` |
+| Tracks | `track <p> "Lead Vox"` · `return <p>` · `rename <p> Bass "Sub Bass"` · `delete <p> Bass` |
+| Mix | `mix <p> Bass --volume -4 --pan 0.2 --mute off` · `mix <p> main --volume -1` |
+| Clips | `move <p> '#id' --at 9 --track Keys` · `copy <p> '#id' --at 17` · `split <p> '#id' --at 5` · `gain <p> '#id' -3` · `fade <p> '#id' --in 0.01 --out 2` · `delete <p> '#id'` |
+| Warp | `warp <p> '#id' on --bpm 92` (the clip follows the project's tempo) · `--mode repitch` · `--transpose -2` |
+| Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 <id> 0.5` · `remove 1` |
+| Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` |
+| Song | `tempo <p> 96` · `section <p> 9 Chorus` · `history <p>` |
+| Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
+| Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
+
+MIDI tracks, notes and comments come with the piano roll (`togeda help`
+lists them once they're in).
+
+## Check your work (you can't hear it)
+
+After a change that matters, bounce and read the numbers:
+
+1. `togeda bounce <p>` (or a section: `--from 9 --to 17`). It prints `lufs`
+   (integrated loudness), `truePeak` (dBTP) and `samplePeak`.
+2. A mix for streaming sits around -14 LUFS, a loud master -9 to -7; a true
+   peak above -1 dBTP may clip on encoding. Togeda puts no limiter on Main.
+3. Compare before and after: a change you meant to be heard should move the
+   numbers (a muted track, a fader, a plug-in). Same numbers: check
+   automation, which wins over the fader while it has points.
+4. Per track: `--track <name>` or `--stems` (For Mixing; `--heard` for As
+   Heard) and read each one's loudness.
+5. `missing` in the result lists files the project uses that aren't in its
+   Audio Files.
+
+With plug-ins on, `bounce` has the Togeda app print them with no window: the
+first one takes about 10 s (it starts that app), the next about 1 s. Without
+plug-ins, or with `--dry`, it takes well under a second.
+
+## Many commands, fast
+
+- `togeda batch <p> -` reads lines of commands and saves once: use it for any
+  run of more than a few edits.
+- `togeda serve` keeps projects open; send each command as a JSON array:
+  `curl -s 127.0.0.1:47870 -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
+  (about 2 ms an edit).
+
+## Be careful
+
+- Every write saves at once (the file before your run goes to
+  `Backups/Agents/`). Read `info` before deleting.
+- A protected track refuses edits ("nothing changed"): don't work around it.
+- Don't edit a project someone shared online without asking: its window asks
+  the person before taking edits it can't send as theirs.

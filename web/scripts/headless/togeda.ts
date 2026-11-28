@@ -530,7 +530,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   bounce: {
-    usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s]",
+    usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
     help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to",
     run: (o, a) => bounce(o, {
       out: a.pos[0], tail: a.flags.tail ? num(a.flags.tail, "tail") : 0,
@@ -695,10 +695,15 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
+      "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits."].join("\n");
+  }
+  if (cmd === "guide") {
+    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
+    return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
   }
   if (cmd === "plugins") {
     const q = rest.filter((x) => !x.startsWith("--")).join(" ").toLowerCase();
