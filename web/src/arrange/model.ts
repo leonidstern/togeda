@@ -18,7 +18,6 @@
 
 import { LoroDoc, LoroMap, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
-import { CC_POINTS_MAX, isCcLane, readCcPts, type CcLanes, type CcPt } from "./ccLanes";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 import { nearestRate, nominal, RATES, type Rate } from "./timecode";
@@ -390,6 +389,27 @@ export const takeNotes = (t: Takes, i: number): Note[] => (t.list[i]?.notes ?? [
 /** A MIDI clip's source runs at this tempo: its frames and ticks are one fixed ratio apart. */
 export const MIDI_BPM = 120;
 export const NOTES_PER_CLIP_MAX = 20_000;
+
+// Controller lanes on MIDI clips (pick 2): the stored shape; drawing and playing them is in ccLanes.ts.
+export type CcPt = [tick: number, v: number];
+export type CcLanes = Record<string, CcPt[]>;
+
+export const CC_POINTS_MAX = 4000;
+/** A lane id is pb, at or a control change 0-119 (120-127 are channel mode messages). */
+export const isCcLane = (id: string) => id === "pb" || id === "at" || (/^\d{1,3}$/.test(id) && +id >= 0 && +id <= 119);
+/** A lane's points as stored, cleaned: finite, ticks ≥ 0, values clamped, sorted, at most CC_POINTS_MAX. */
+export function readCcPts(v: unknown): CcPt[] | null {
+  if (!Array.isArray(v)) return null;
+  const pts: CcPt[] = [];
+  for (const p of v) {
+    if (!Array.isArray(p) || p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[0] < 0) continue;
+    pts.push([p[0], Math.min(1, Math.max(0, p[1]))]);
+    if (pts.length >= CC_POINTS_MAX) break;
+  }
+  pts.sort((a, b) => a[0] - b[0]);
+  return pts.length ? pts : null;
+}
+
 /** The longest note, ticks (1,024 bars of 4/4): torture tests asked for 10⁹ and the roll and engine choked. */
 export const NOTE_LEN_MAX = 1024 * 4 * 960;
 /** The warp a MIDI clip carries so the clip follows the project's tempo (no audio is warped). */

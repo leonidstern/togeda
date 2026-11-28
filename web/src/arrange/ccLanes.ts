@@ -5,10 +5,9 @@
 // them): Engine.fill samples each lane into controller changes where its 7-bit (14-bit for pitch bend) value
 // changes, at most one every 2 ms, and the engine chases each lane's value when playback jumps.
 
-export type CcPt = [tick: number, v: number];
-export type CcLanes = Record<string, CcPt[]>;
+import { CC_POINTS_MAX, isCcLane, readCcPts, type CcLanes, type CcPt } from "./model";
 
-export const CC_POINTS_MAX = 4000;
+export { CC_POINTS_MAX, isCcLane, readCcPts, type CcLanes, type CcPt };
 
 /** The lanes the roll offers by name, in its picker's order; any other CC is "CC <n>". */
 export const CC_NAMED: { id: string; name: string }[] = [
@@ -27,25 +26,10 @@ export const ccName = (id: string) => CC_NAMED.find((x) => x.id === id)?.name ??
 const SHORT: Record<string, string> = { pb: "Bend", "1": "Mod", "11": "Expr", "64": "Sustain", "7": "Volume", "10": "Pan", "74": "Bright", "2": "Breath", at: "Press" };
 /** The name on the roll's lane (44 px). */
 export const ccShort = (id: string) => SHORT[id] ?? `CC ${id}`;
-/** A lane id is pb, at or a control change 0-119 (120-127 are channel mode messages). */
-export const isCcLane = (id: string) => id === "pb" || id === "at" || (/^\d{1,3}$/.test(id) && +id >= 0 && +id <= 119);
 /** Where a new lane starts: pitch bend in the middle, Volume and Expression full, Pan centered, the rest at 0. */
 export const ccRest = (id: string) => (id === "pb" || id === "10" ? 0.5 : id === "7" || id === "11" ? 1 : 0);
 /** Shown value: pitch bend −100..100, the rest 0..127. */
 export const ccShown = (id: string, v: number) => (id === "pb" ? `${Math.round((v - 0.5) * 200)}` : `${Math.round(v * 127)}`);
-
-/** A lane's points as stored, cleaned: finite, ticks ≥ 0, values clamped, sorted, at most CC_POINTS_MAX. */
-export function readCcPts(v: unknown): CcPt[] | null {
-  if (!Array.isArray(v)) return null;
-  const pts: CcPt[] = [];
-  for (const p of v) {
-    if (!Array.isArray(p) || p.length < 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[0] < 0) continue;
-    pts.push([p[0], Math.min(1, Math.max(0, p[1]))]);
-    if (pts.length >= CC_POINTS_MAX) break;
-  }
-  pts.sort((a, b) => a[0] - b[0]);
-  return pts.length ? pts : null;
-}
 
 /** A lane's value at a source tick. */
 export function ccAt(pts: CcPt[], t: number): number {
