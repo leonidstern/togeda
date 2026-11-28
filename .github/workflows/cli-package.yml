@@ -1,26 +1,25 @@
-# The npm package `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks 2a and labit's
-# licence): built here, by hand only ("Run workflow" with a version), and handed to the public repo
-# leonidstern/togeda-cli, whose own publish.yml puts it on npm (trusted publishing, as labit). This repo stays
-# private: the public one gets only the built package (web/scripts/headless/pack.mjs) and its workflow.
+# The npm package `togeda` (Leo 2026-11-28, "github and npm for headless togeda"; picks 2a, 4a, 5a and
+# labit's licence): a tag cli-vX.Y.Z builds it here, hands the built package to the public repo
+# leonidstern/togeda-cli (with a GitHub release vX.Y.Z) and publishes it to npm with NPM_TOKEN. This repo stays
+# private: the public one gets only the built package (web/scripts/headless/pack.mjs).
 #
-# One-time setup (Leo): the repo leonidstern/togeda-cli; a fine-grained token with Contents: write on it as
-# this repo's secret CLI_REPO_TOKEN; on npmjs.com, after the first publish, package togeda → Trusted
-# publisher → GitHub Actions, repository leonidstern/togeda-cli, workflow publish.yml.
+# One-time setup (Leo), as this repo's Actions secrets: NPM_TOKEN (an npm automation token) and
+# CLI_REPO_TOKEN (a fine-grained GitHub token with Contents: write on leonidstern/togeda-cli).
 name: CLI package
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Version, e.g. 0.1.0"
-        required: true
+  push:
+    tags: ["cli-v*"]
 
 jobs:
   package:
     runs-on: macos-15
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
+      VERSION: ${{ github.ref_name }}
     steps:
+      - name: The version from the tag
+        run: echo "VERSION=${VERSION#cli-v}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - uses: pnpm/action-setup@v4
@@ -63,26 +62,33 @@ jobs:
           STATUS=$(plutil -extract status raw "$RUNNER_TEMP/notarize.json" 2>/dev/null || echo unknown)
           if [ "$STATUS" != "Accepted" ]; then echo "Notarization: $STATUS"; exit 1; fi
       - name: Pack
-        run: node web/scripts/headless/pack.mjs "${{ inputs.version }}" --bin build --out "$RUNNER_TEMP/togeda-cli"
+        run: node web/scripts/headless/pack.mjs "$VERSION" --bin build --out "$RUNNER_TEMP/togeda-cli"
       - name: Try it as installed, outside the repo
         run: |
           (cd "$RUNNER_TEMP/togeda-cli" && npm pack --silent)
-          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/togeda-cli/togeda-${{ inputs.version }}.tgz"
-          rm "$RUNNER_TEMP/togeda-cli/togeda-${{ inputs.version }}.tgz"
+          npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/togeda-cli/togeda-$VERSION.tgz"
+          rm "$RUNNER_TEMP/togeda-cli/togeda-$VERSION.tgz"
           cd "$RUNNER_TEMP" && T="$RUNNER_TEMP/try/bin/togeda"
           "$T" new "$RUNNER_TEMP/P" && "$T" pattern "$RUNNER_TEMP/P" techno --bars 4 && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
       - name: Hand it to leonidstern/togeda-cli (its publish.yml puts it on npm)
         env:
           GH_TOKEN: ${{ secrets.CLI_REPO_TOKEN }}
-          V: ${{ inputs.version }}
+          V: ${{ env.VERSION }}
         run: |
           git clone "https://x-access-token:${GH_TOKEN}@github.com/leonidstern/togeda-cli.git" "$RUNNER_TEMP/repo"
           cd "$RUNNER_TEMP/repo"
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -R "$RUNNER_TEMP/togeda-cli/." .
-          cp -R "$GITHUB_WORKSPACE/web/scripts/headless/package/repo/." .
           git config user.name "togeda-cli bot"
           git config user.email "noreply@togeda.app"
           git add -A
           git commit -m "togeda $V"
           git push origin HEAD:main
+          gh release create "v$V" --repo leonidstern/togeda-cli --title "togeda $V" --notes "npm i -g togeda@$V"
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP/togeda-cli"
+          npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+          npm publish --access public
