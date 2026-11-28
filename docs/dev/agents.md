@@ -536,6 +536,11 @@ songs…") with commands to try, never run. Files are read through `music`
 Links (Leo 2026-11-28, pick 2: "rendered, not played"; "need measures so wont
 be banned"; web/scripts/headless/links.ts):
 
+- **Only on request** (Leo 2026-11-28, "need on request for yt, bandcamp
+  soundcloud etc"): an agent fetches or plays a link only when the person asked
+  for it; `taste add` refuses links without `--on-request`. Files and folders
+  need nothing.
+
 - **Rendered** with the person's own yt-dlp when it's on the PATH (Unlicense; they
   install it, `brew install yt-dlp`; Togeda never bundles, fetches or installs it,
   and it isn't part of Togeda). `yt-dlp -J --flat-playlist` says what a link holds

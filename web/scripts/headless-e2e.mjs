@@ -206,14 +206,15 @@ while read -r u; do id="\${u: -5}"; cp ${JSON.stringify(join(tmp, "r1.wav"))} "$
 `, { mode: 0o755 });
       Object.assign(process.env, { TOGEDA_YTDLP: fake, TOGEDA_DENO: "1", TOGEDA_LISTEN_OFF: "1" });
       const before = readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length;
-      const one = togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa", "https://www.youtube.com/watch?v=block");
+      const one = togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa", "https://www.youtube.com/watch?v=block", "--on-request");
       const store = JSON.parse(readFileSync(join(TD, "links", "links.json"), "utf8"));
       ok(/aaaaa: rendered \(yt-dlp, audio deleted\)/.test(one) && store.songs["youtube:aaaaa"] && readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length === before, "links: rendered by yt-dlp, measured, the audio deleted");
       ok(store.sites["youtube.com"].blockedUntil > Date.now() + 23 * 3600e3 && /429/.test(store.sites["youtube.com"].why), "links: a 429 leaves the site alone for 24 hours");
-      ok(/measured before .*not fetched again/.test(togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa")), "links: a song is fetched once ever");
+      ok(/measured before .*not fetched again/.test(togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa", "--on-request")), "links: a song is fetched once ever");
+      ok(fails("taste", "add", "Links", "https://youtu.be/ddddd"), "links: only on request (--on-request)");
       rmSync(join(tmp, "ytdlp-batches"), { force: true });
       store.sites = {}; writeFileSync(join(TD, "links", "links.json"), JSON.stringify(store));
-      const two = togeda("taste", "add", "Links", "https://youtu.be/bbbbb", "https://youtu.be/ccccc");
+      const two = togeda("taste", "add", "Links", "https://youtu.be/bbbbb", "https://youtu.be/ccccc", "--on-request");
       ok(/bbbbb: rendered/.test(two) && /ccccc: rendered/.test(two) && readFileSync(join(tmp, "ytdlp-batches"), "utf8").trim().split("\n").length === 1, "links: a site's new songs in one yt-dlp run");
       for (const k of ["TOGEDA_YTDLP", "TOGEDA_DENO", "TOGEDA_LISTEN_OFF"]) delete process.env[k];
     }

@@ -710,7 +710,9 @@ follow, add one line here in the same PR.
   Links for taste profiles (Leo 2026-11-28, pick 2): rendered with the person's
   own yt-dlp when installed (never bundled), audio deleted after measuring; else
   played silently through a process tap at up to 4x. Polite limits (no cookies,
-  8-12 s apart, once per song, 50 a day per site, 24 h stop on a 429).
+  8-12 s apart, once per song, 50 a day per site, 24 h stop on a 429). Only on
+  request: an agent takes a link only when the person asked for it
+  (`--on-request`; Leo "need on request for yt, bandcamp soundcloud etc").
 - togeda music for agents (Leo 2026-11-28, "do recs"): top line as one voice
   with motifs, drum accents, fills and breaks by bar, an energy map with
   builds and drops; `togeda auto --shape` (duck, ramp, LFOs). Kept honest by
