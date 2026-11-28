@@ -72,6 +72,9 @@ public:
     bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
                  const std::map<std::string, Render>& renders = {});
     void play(int64_t from);
+    // Offline renders (tools/togeda-render) start at full level, as an export does: no fade in at Play.
+    // Before play, from the thread that renders.
+    void setDeclick(bool on) { player_.declick = on; }
     void stop();
     void setLoop(bool on, int64_t start, int64_t end);
     // The song's tempo where play starts, for the plug-ins (their host tempo).

@@ -12,6 +12,9 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { Model, type Track } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
+import { dbToGain, Engine } from "../../src/arrange/engine";
+import { SnapshotWriter } from "../../src/arrange/snapshot";
+import { Warps } from "../../src/arrange/warp";
 
 const RATE = 48000;
 const ROOT = resolve(dirname(process.argv[1]), "../../..");
@@ -102,6 +105,61 @@ function addAudio(o: Open, path: string): { hash: string; name: string; frames: 
   if (!existsSync(target)) copyFileSync(path, target);
   if (!have) o.model.addFile(hash, name, frames);
   return { hash, name: have?.name ?? name, frames };
+}
+
+// ---------- Rendering ----------
+
+/** The project's Audio Files by SHA-256 (hashed once per run). */
+function audioFiles(o: Open): Map<string, string> {
+  const dir = join(o.dir, "Audio Files"), out = new Map<string, string>();
+  if (!existsSync(dir)) return out;
+  for (const n of readdirSync(dir)) {
+    const p = join(dir, n);
+    if (n.startsWith(".") || !statSync(p).isFile()) continue;
+    out.set(createHash("sha256").update(readFileSync(p)).digest("hex"), p);
+  }
+  return out;
+}
+
+/**
+ * The ESN1 snapshot the page would send the engine (arrange/engine.ts fill,
+ * the same code: an Engine with no audio, only its snapshot writer), and
+ * which engine source id is which file.
+ */
+function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][] } {
+  const m = o.model;
+  const frames = new Map(m.files().map((f) => [f.hash, f.frames]));
+  const ids = new Map<string, number>();
+  const eng = Object.create(Engine.prototype) as Record<string, unknown>;
+  Object.assign(eng, {
+    writer: new SnapshotWriter(), warps: new Warps(), trackIndex: new Map(), returnIndex: new Map(), pagedIds: new Set(), exportSpans: [], diskSpans: [],
+    source: (_media: unknown, key: string | null) => { if (!key || !frames.get(key)) return -1; if (!ids.has(key)) ids.set(key, ids.size); return ids.get(key)!; },
+    release: () => {},
+  });
+  const media = { get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : undefined), keep: () => {} };
+  const fill = (Engine.prototype as unknown as { fill: (...a: unknown[]) => SnapshotWriter }).fill;
+  const w = m.reading(() => fill.call(eng, null, m, media, { solo: new Set(), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  w.master(dbToGain(m.master().volumeDb));
+  return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]) };
+}
+
+/** The mix to a WAV through the native engine (bridge tools/togeda-render): no plug-ins yet, no warped clips. */
+function bounce(o: Open, out: string | undefined, tail: number) {
+  const bin = process.env.TOGEDA_RENDER ?? join(ROOT, "build-bridge/togeda-render");
+  if (!existsSync(bin)) throw new Error(`no togeda-render at ${bin}: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)`);
+  const { bytes, sources } = snapshot(o);
+  const files = audioFiles(o);
+  const tmp = join(o.dir, "Bounced Files", ".render");
+  mkdirSync(tmp, { recursive: true });
+  writeFileSync(join(tmp, "song.esn1"), bytes);
+  writeFileSync(join(tmp, "sources.tsv"), sources.map(([i, h]) => `${i}\t${h}\t${files.get(h) ?? ""}`).join("\n") + "\n");
+  const end = Math.max(0, ...o.model.clips().filter((c) => !c.mute && !c.lane).map((c) => o.model.ticksToFrames(o.model.clipEnd(c))));
+  const target = resolve(out ?? join(o.dir, "Bounced Files", `${o.name} - mix.wav`));
+  mkdirSync(dirname(target), { recursive: true });
+  const r = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), String(Math.round(end + tail * RATE)), target], { encoding: "utf8" }).trim());
+  (o.model.clips().some((c) => c.warp?.on)) && (r.note = "warped clips played unwarped");
+  (o.model.tracks().some((t) => t.fx.length)) && (r.plugins = "left out (dry): plug-ins come later");
+  return { file: target, ...r, missing: r.missing.map((h: string) => o.model.files().find((f) => f.hash === h)?.name ?? h) };
 }
 
 // ---------- Reading ----------
@@ -256,6 +314,10 @@ export const OPS: Record<string, Op> = {
       o.model.setFades(edits);
       return `${edits.length} clip(s) faded`;
     },
+  },
+  bounce: {
+    usage: "bounce <project> [<out.wav>] [--tail seconds]", help: "the mix as a 24-bit WAV (Bounced Files/), with LUFS and true peak",
+    run: (o, a) => bounce(o, a.pos[0], a.flags.tail ? num(a.flags.tail, "tail") : 0),
   },
   tempo: { usage: "tempo <project> <bpm>", write: true, help: "the project's tempo", run: (o, a) => { o.model.setTempo(num(a.pos[0], "bpm")); return `${o.model.bpm()} BPM`; } },
   section: {
