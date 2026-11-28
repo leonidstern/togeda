@@ -158,7 +158,8 @@ try {
 
   // compare --deep: section by section, arrangement, groove and low end against a reference.
   {
-    const dp = json("compare", P, join(tmp, "clicks.wav"), "--deep").result.deep;
+    clicks(join(tmp, "deep-clicks.wav"), 16, 120);
+    const dp = json("compare", P, join(tmp, "deep-clicks.wav"), "--deep").result.deep;
     ok(dp && Array.isArray(dp.sections) && dp.groove.length === 3 && typeof dp.lowEnd.duckAfterBeatDb.mix === "number" && dp.arrangement.bars.length === 2, "compare --deep: sections, arrangement, groove, low end");
   }
 
