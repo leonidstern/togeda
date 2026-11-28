@@ -558,63 +558,19 @@ where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
 (cached in ~/.togeda/taste/music-1 by path, size, time).
 
-Links (Leo 2026-11-28, pick 2: "rendered, not played"; "need measures so wont
-be banned"; web/scripts/headless/links.ts):
+Links (Leo 2026-11-28: "need on request", "muted players, 5 at once", "listen full
+tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts):
+links are only ever played, never downloaded: no yt-dlp or other downloader, and no
+download path in Togeda.
 
-- **Only on request** (Leo 2026-11-28, "need on request for yt, bandcamp
-  soundcloud etc"): an agent fetches or plays a link only when the person asked
-  for it; `taste add` refuses links without `--on-request`. Files and folders
-  need nothing.
-
-- **Rendered** with the person's own yt-dlp when it's on the PATH (Unlicense; they
-  install it, `brew install yt-dlp`; Togeda never bundles, fetches or installs it,
-  and it isn't part of Togeda). `yt-dlp -J --flat-playlist` says what a link holds
-  (a playlist's or album's entries, else the one song) and each song's id, before
-  any audio is asked for; songs measured before are skipped (their `extractor:id`).
-  The new ones of a site go in one yt-dlp run (`-a` a list, `--print
-  after_move:…`: its start-up and cache once, its own sleeps between songs), each
-  the smallest audio-only stream (`worstaudio[ext=m4a]`, then MP3; never video:
-  YouTube's 48 kbps HE-AAC, Bandcamp's 128 kbps MP3) into a private temp folder;
-  each file is read (AAC through the Mac's afconvert, else ffmpeg) by `music` as
-  it lands and deleted, and the folder goes at the end (also on an error or
-  Ctrl+C). Only the measurements stay. Checked on two songs, 48 kbps HE-AAC
-  against the original (FUKAQ-2 MP3, LeonidMx tchn WAV; 1.5 and 1.7 MB against
-  3.9 and 4.5 MB at 128 kbps AAC): tempo and key the same, the energy curve
-  within 0.5 dB (a quiet intro 4 dB), chords nearly bar for bar, swing within
-  2.5 points, bands within 1 dB to 8 kHz; 16 kHz, brightness (+8%) and a dense
-  song's section cuts and drum rows are rough. Not piped (`-o -`): an M4A's index
-  can sit at its end, so it's read from the file, which lives only until it's
-  measured.
-  Measured with yt-dlp 2026.11.23 and Deno 2.9.8 (2026-11-28, 5 YouTube songs, 8.3 MB):
-  one yt-dlp run per song 188 s; one run for all 133 s; with single videos read
-  from their links (no metadata call) 100 s, about 18 s a song: the 8-12 s wait
-  and about 7 s of YouTube's own page and player work, while each song's analysis
-  (8-9 s) and AAC conversion (0.2 s) run during the next wait. The smallest stream
-  against the best (real, two songs; 1.3 against 3.4 MB, 2.2 against 5.8 MB): Rick
-  Astley's the same in tempo, key, bars, section cuts, energy, chords and swing,
-  bands within 1 dB to 8 kHz; Bohemian Rhapsody (free tempo) the same tempo and
-  key, 207 bars against 203 so cuts 1-4 bars apart, brightness 11% under.
-  A SoundCloud set (11 songs, 39.5 MB: its smallest stream is 128 kbps) in 315 s,
-  a Bandcamp album (24 songs, 58.9 MB of 128 kbps MP3) in 328 s; a removed video
-  and a 404 link each said why ("This video is unavailable", "HTTP Error 404").
-- **Polite**, as yt-dlp's own wiki asks (Extractors, YouTube: guests are limited to
-  "~300 videos/hour", and it advises "a delay of around 5-10 seconds between
-  downloads"; its `-t sleep` preset sleeps 10-20 s): one song at a time,
-  `--sleep-interval 8 --max-sleep-interval 12 --sleep-requests 1 --limit-rate 2M`;
-  each song fetched once ever (its site's `extractor:id` in
-  ~/.togeda/taste/links/links.json; `--refresh` fetches again); 50 songs a day per site
-  (`--limit n`), then it says when it continues; a site that answers HTTP 429 or a
-  bot check is left alone for 24 hours, recorded, and its links are played
-  silently meanwhile. Never cookies, a sign-in, `--impersonate`, proxies, user
-  agents or PO-token providers: the wiki warns an account used with yt-dlp may be
-  banned, and its 429 advice (cookies, proxies) is not followed.
-- YouTube needs a JavaScript runtime for yt-dlp (its EJS page: Deno, recommended
-  and on by default): without `deno` YouTube links are played silently and it says
-  `brew install deno`. A yt-dlp over 60 days old (its version is a date) gets
-  `brew upgrade yt-dlp`.
+- **Only on request**: an agent plays a link only when the person asked for it;
+  `taste add` refuses links without `--on-request`. Files and folders need nothing.
+- **Polite**: each track once ever (its address in
+  ~/.togeda/taste/links/links.json; `--refresh` plays it again) and at most 50
+  tracks a day per site (`--limit n`), then it says when it continues.
 - **Muted players** (Leo 2026-11-28, "muted players, 5 at once at 2x", "listen full
-  tracks", then "1x, exact form"): `--play` (or no yt-dlp) plays each track through
-  the site's own page player, whole, always at 1x (Leo "dont keep 2": 2x lost the
+  tracks", then "1x, exact form"): each track plays through the site's own page
+  player, whole, always at 1x (Leo "dont keep 2": 2x lost the
   top end and half the section cuts, as measured below), in up to 5 players at once (`--players`, 5 per site at most),
   each its own app with its own muted tap on exactly its web view's WebKit
   processes (by pid: WKWebView's `_gpuProcessIdentifier` and
@@ -635,7 +591,7 @@ be banned"; web/scripts/headless/links.ts):
   of sight: all 17 finished in 449 s (7.5 min), each played whole at 2x; nothing
   heard (Leo listened to the first check) and nothing on screen. At 1x (always,
   since) it takes about twice that, about 15 min.
-- **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
+- **How a player plays silently**: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
   Mac) opens the page in a WKWebView in a transparent window (a page plays only
   while visible), presses play (SoundCloud through its embed player and Widget API,
   which play without a sign-in and say the track's length and end; YouTube's ads

@@ -200,38 +200,8 @@ try {
     ok(/2 new decisions measured/.test(ln) && /too few to learn from/.test(ln) && readFileSync(join(TD, "decisions.jsonl"), "utf8").trim().split("\n").length === 2, "taste learn: both measured and logged, nothing learned under 10");
     ok(/too few to rank/.test(togeda("taste", "rank", E, E)), "taste rank: in the order given under 10 decisions");
     ok(fails("taste", "check", E, "Nobody"), "taste check: an unknown profile is an error");
-    // Links rendered by a stand-in yt-dlp (links.ts): fetched once ever, the audio deleted, a 429 stops the site for 24 h.
     {
-      const fake = join(tmp, "yt-dlp");
-      // A stand-in yt-dlp: --version, -J (one song, its id the URL's last 5 characters), and a batch (-a) that
-      // "downloads" the clicks file per URL and prints "id<tab>path"; a URL with "block" answers 429.
-      writeFileSync(fake, `#!/bin/bash
-url="\${@: -1}"
-[ "$1" = "--version" ] && { echo 2026.11.20; exit 0; }
-if [ "$1" = "-J" ]; then
-  for u in "$@"; do case "$u" in http*) ;; *) continue;; esac
-    case "$u" in *block*) echo "ERROR: [youtube] block: HTTP Error 429: Too Many Requests" >&2; continue;; esac
-    echo "{\\"id\\":\\"\${u: -5}\\",\\"title\\":\\"Fake \${u: -5}\\",\\"extractor_key\\":\\"Youtube\\",\\"webpage_url\\":\\"$u\\",\\"original_url\\":\\"$u\\"}"
-  done; exit 0
-fi
-while [ $# -gt 0 ]; do case "$1" in -a) list="$2";; -o) out="$2";; esac; shift; done
-dir=$(dirname "$out"); echo batch >> ${JSON.stringify(join(tmp, "ytdlp-batches"))}
-while read -r u; do id="\${u: -5}"; cp ${JSON.stringify(join(tmp, "r1.wav"))} "$dir/$id.wav"; printf "%s\\t%s\\t%s\\n" "$u" "$dir/$id.wav" "Fake $id"; done < "$list"
-`, { mode: 0o755 });
-      Object.assign(process.env, { TOGEDA_YTDLP: fake, TOGEDA_DENO: "1", TOGEDA_LISTEN_OFF: "1" });
-      const before = readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length;
-      const one = togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa", "https://www.youtube.com/watch?v=block", "--on-request");
-      const store = JSON.parse(readFileSync(join(TD, "links", "links.json"), "utf8"));
-      ok(/aaaaa: rendered \(yt-dlp, audio deleted\)/.test(one) && store.songs["youtube:aaaaa"] && readdirSync(tmpdir()).filter((n) => n.startsWith("togeda-link-")).length === before, "links: rendered by yt-dlp, measured, the audio deleted");
-      ok(store.sites["youtube.com"].blockedUntil > Date.now() + 23 * 3600e3 && /429/.test(store.sites["youtube.com"].why), "links: a 429 leaves the site alone for 24 hours");
-      ok(/measured before .*not fetched again/.test(togeda("taste", "add", "Links", "https://www.youtube.com/watch?v=aaaaa", "--on-request")), "links: a song is fetched once ever");
-      ok(fails("taste", "add", "Links", "https://youtu.be/ddddd"), "links: only on request (--on-request)");
-      rmSync(join(tmp, "ytdlp-batches"), { force: true });
-      store.sites = {}; writeFileSync(join(TD, "links", "links.json"), JSON.stringify(store));
-      const two = togeda("taste", "add", "Links", "https://youtu.be/bbbbb", "https://youtu.be/ccccc", "--on-request");
-      ok(/bbbbb: rendered/.test(two) && /ccccc: rendered/.test(two) && readFileSync(join(tmp, "ytdlp-batches"), "utf8").trim().split("\n").length === 1, "links: a site's new songs in one yt-dlp run");
-      for (const k of ["TOGEDA_YTDLP", "TOGEDA_DENO", "TOGEDA_LISTEN_OFF"]) delete process.env[k];
-      // Muted players (--play): a stand-in player (no sound at all) that logs when each slot starts and ends.
+      // Links only ever played (muted players): a stand-in player (no sound at all) that logs when each slot starts and ends.
       const player = join(tmp, "togeda-listen"), log = join(tmp, "players.log");
       writeFileSync(player, `#!/bin/bash
 url="$1"; shift
@@ -244,12 +214,13 @@ echo "end $slot $url" >> ${JSON.stringify(log)}
 echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"silent\\":true,\\"rate\\":48000}"
 `, { mode: 0o755 });
       Object.assign(process.env, { TOGEDA_LISTEN_BIN: player });
-      const pl = togeda("taste", "add", "Played", "https://x.bandcamp.com/album/fake", "--on-request", "--play", "--players", "3");
+      const pl = togeda("taste", "add", "Played", "https://x.bandcamp.com/album/fake", "--on-request", "--players", "3");
       const lines = readFileSync(log, "utf8").trim().split("\n");
       let now = 0, most = 0;
       for (const l of lines) { now += l.startsWith("start") ? 1 : -1; most = Math.max(most, now); }
       ok(/Track a: played silently, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
-      ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request", "--play")), "players: a track played once ever");
+      ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever");
+      ok(fails("taste", "add", "Played", "https://x.bandcamp.com/track/z"), "links: only on request (--on-request)");
       delete process.env.TOGEDA_LISTEN_BIN;
     }
     delete process.env.TOGEDA_TASTE_DIR;
