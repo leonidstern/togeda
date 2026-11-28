@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { allPatterns, indexRepeats, makeNotes, source as genSource, SOURCES } from "../../generative";
+import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, source as genSource, SOURCES, vary } from "../../generative";
 
 const RATE = 48000;
 const BACKUP_EVERY_MS = 5 * 60_000;
@@ -1423,7 +1423,16 @@ export const OPS: Record<string, Op> = {
       const sc = typeof a.flags.key === "string" ? parseScale(a.flags.key) : m.scale();
       const key = { root: sc?.root ?? 9, minor: sc ? ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(sc.mode) : true };
       const sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
-      const { notes, credits } = makeNotes(p, { bars, key, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed: a.flags.seed ? num(a.flags.seed, "seed") : undefined,
+      // A bass that follows a kick: the Drums track's notes over these bars, or a genre's drums (--with).
+      let drums: { pitch: string | number; at: number; length: number; velocity?: number }[] | undefined;
+      if (p.name.startsWith("bass-on") || p.name.startsWith("bass-in")) {
+        if (typeof a.flags.with === "string") drums = makeNotes(all.find((x) => x.name === a.flags.with) ?? (() => { throw new Error(`--with: a drum pattern (techno, house…)`); })(), { bars, key }).notes;
+        else {
+          const dt = m.tracks().find((x) => x.midi && x.name.toLowerCase() === "drums");
+          drums = dt ? m.clips().filter((c) => c.span.t === dt.id && c.notes).flatMap((c) => { const off = (c.span.s - at) / (m.ticksPerBar() / 4); return readNotes(m, c.id).map((n) => ({ pitch: n.note, at: n.at + off, length: n.length })); }).filter((n) => n.at >= 0 && n.at < bars * 4) : [];
+        }
+      }
+      const { notes, credits } = makeNotes(p, { bars, key, drums, hits: a.flags.hits ? num(a.flags.hits, "hits") : undefined, rotate: a.flags.rotate ? num(a.flags.rotate, "rotate") : undefined, from: a.flags.from ? num(a.flags.from, "from") : undefined, loop: !!a.flags.loop, seed: a.flags.seed ? num(a.flags.seed, "seed") : undefined,
         algo: { kick: sp("kick"), snare: sp("snare"), hats: sp("hats"), style: sp("style") }, feel: sp("feel"), amount: a.flags.amount !== undefined ? num(a.flags.amount, "amount") : undefined });
       const trackName = String(a.flags.track ?? ({ drums: "Drums", bass: "Bass", chords: "Chords", arp: "Arp" } as const)[p.kind]);
       const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === trackName.toLowerCase())?.id ?? midiTrack(m, trackName, { by: by(a, o) });
@@ -1434,6 +1443,39 @@ export const OPS: Record<string, Op> = {
         if (!existsSync(cf) || !readFileSync(cf, "utf8").includes(c)) appendFileSync(cf, `${c}\n`);
       }
       return `${p.name} on ${m.track(t)?.name} at ${bar(o, at)}, ${bars} bar${bars === 1 ? "" : "s"}, ${notes.length} notes  #${id}${credits.length ? "\ncredit kept in the Notes and Credits.txt" : ""}`;
+    },
+  },
+  arrange: {
+    usage: "arrange <project> <genre> [--key Am] [--melody] [--seed n] [--at <bar>]", write: true,
+    help: "a whole song from the generative side: the genre's form as sections, drums with fills, builds, drops and breaks, a bass locked to the kick, chords, arps (and a melody): house, techno, trance, garage, breakbeat, dnb, dubstep, trap, electro",
+    run: (o, a) => {
+      const m = o.model, genre = String(a.pos[0] ?? "").toLowerCase();
+      if (!FORMS[genre]) throw new Error(`arrange <project> <genre>: ${Object.keys(FORMS).join(", ")}`);
+      if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
+      const sc = m.scale(), key = { root: sc?.root ?? 9, minor: sc ? ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].includes(sc.mode) : true };
+      const plan = arrangeSong(genre, key, { melody: !!a.flags.melody, seed: a.flags.seed ? num(a.flags.seed, "seed") : 1 });
+      const start = a.flags.at ? tick(o, String(a.flags.at)) : 0, tpb = m.ticksPerBar();
+      if (!a.flags.at) m.setTempo(plan.bpm);
+      for (const sec of plan.sections) m.addMarker(start + sec.at * tpb, sec.name);
+      const trackFor = (name: string) => m.tracks().find((x) => x.midi && x.name === name)?.id ?? midiTrack(m, name, { by: by(a, o) });
+      for (const c of plan.clips) midiClip(m, trackFor(c.part), start + c.at * tpb, c.bars, c.notes, { name: c.name, by: by(a, o) });
+      const total = plan.sections.reduce((x, y) => x + y.bars, 0);
+      return [`${genre} at ${plan.bpm} BPM${a.flags.at ? " (tempo kept)" : ""}, ${total} bars:`, ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy})`), `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
+    },
+  },
+  vary: {
+    usage: "vary <project> <#clip> [--busier 0-1] [--sparser 0-1] [--ghosts 0-1] [--accents beats|offbeats|shift] [--rotate n] [--swing 0.5-0.67] [--bar n] [--seed n]", write: true,
+    help: "a MIDI clip made a little different: busier or sparser, ghost notes, accents moved, rotated by 16ths, swung; --bar n changes only that bar (a fill-ish bar 8)",
+    run: (o, a) => {
+      const c = clip(o, String(a.pos[0] ?? "").replace(/^#/, ""));
+      const bars = Math.max(1, Math.round(o.model.lengthTicks(c) / o.model.ticksPerBar()));
+      const before = readNotes(o.model, c.id);
+      const f = (k: string) => (a.flags[k] !== undefined ? num(a.flags[k], k) : undefined);
+      const out = vary(before.map((n) => ({ pitch: n.note, at: n.at, length: n.length, velocity: n.velocity })), {
+        busier: f("busier"), sparser: f("sparser"), ghosts: f("ghosts"), accents: typeof a.flags.accents === "string" ? a.flags.accents as "beats" : undefined,
+        rotate: f("rotate"), swing: f("swing"), bar: f("bar"), seed: f("seed") }, bars);
+      setNotes(o.model, c.id, { clear: true, add: out }, { by: by(a) });
+      return `${c.name}: ${before.length} notes → ${out.length}`;
     },
   },
   "midi-track": {
@@ -1973,7 +2015,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
-      "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
+      "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   the generative side: patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
@@ -2211,6 +2253,22 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         (out as Record<string, unknown>).built = made;
       } finally { off(); }
       if (!dry) await saveKept(o); else kept.delete(o.file);
+    }
+    // --drums-to <project>: drums like the reference (Leo 2026-11-28, "do recs" 3): its main section's groove,
+    // matched to the nearest real drummer loop (the generative side), placed with that drummer's feel; or its
+    // own rows when no loops are fetched.
+    if (a.flags["drums-to"]) {
+      const gs = (out as { groove?: { section: string; bars: string; kick: string; snare: string; hats: string }[] }).groove ?? [];
+      const main = [...gs].sort((x, y) => { const len = (g: { bars: string }) => { const [f, t] = g.bars.split("-").map(Number); return t - f; }; return len(y) - len(x); })[0];
+      if (!main) throw new Error("no drum groove heard in it");
+      const project = String(a.flags["drums-to"]), bars = a.flags.bars ? num(a.flags.bars, "bars") : 4;
+      const near = nearestLoop([main.kick, main.snare, main.hats]);
+      const args = near && near.distance <= 12
+        ? ["pattern", project, near.pattern.name, ...(near.pattern.source === "lean" ? [] : ["--loop"]), "--bars", String(bars)]
+        : ["pattern", project, "algo", "--kick", main.kick.replace(/K/g, "x"), "--snare", main.snare.replace(/S/g, "x"), "--hats", main.hats.replace(/H/g, "x"), "--bars", String(bars)];
+      if (a.flags.at) args.push("--at", String(a.flags.at));
+      const placed = await run([...args, "--agent", agent, ...(dry ? ["--dry-run"] : [])]);
+      (out as Record<string, unknown>).drums = { heard: main, matched: near && near.distance <= 12 ? { pattern: near.pattern.name, differentSteps: near.distance } : "its own rows (no close drummer loop)", placed };
     }
     // --sections-to: the reference's tempo and its sections as the project's sections, at the same bars.
     if (a.flags["sections-to"]) {

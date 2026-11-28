@@ -36,12 +36,19 @@ export function rulePatterns(): Pattern[] {
     for (const v of ["", "fill", "build", "drop", "break"]) out.push({ name: v ? `${style}-${v}` : style, source: "rules", kind: "drums", style, bpm: d.bpm, bars: v === "build" ? 4 : 1, fill: v === "fill", tags: [...d.tags, ...(v ? [v] : [])] });
   for (const [k, b] of Object.entries(BASS)) out.push({ name: `bass-${k}`, source: "rules", kind: "bass", style: k, bpm: 0, bars: 1, tags: [b.desc, ...b.tags] });
   for (const [k, b] of Object.entries(KEYS)) out.push({ name: k, source: "rules", kind: k.startsWith("arp") || k === "gate" ? "arp" : "chords", style: k, bpm: 0, bars: 1, tags: [b.desc, ...b.tags] });
+  // Pitched generators (pitched.ts).
+  out.push({ name: "bass-on-kick", source: "rules", kind: "bass", style: "lock", bpm: 0, bars: 4, tags: ["the root on every kick of the Drums track (or --with <genre>)", "house", "techno"] });
+  out.push({ name: "bass-in-gaps", source: "rules", kind: "bass", style: "lock", bpm: 0, bars: 4, tags: ["the root in the 8ths the kick leaves free", "offbeat", "rolling"] });
+  out.push({ name: "arp-euclid", source: "rules", kind: "arp", style: "euclidean", bpm: 0, bars: 4, tags: ["a Euclidean arp on chord tones (--hits 5 --rotate 0)", "arp"] });
+  out.push({ name: "melody", source: "rules", kind: "chords", style: "motif", bpm: 0, bars: 4, tags: ["a tune grown from a 1-bar motif: again, a step up, upside down, an answer home (--seed)", "melody", "lead"] });
   out.push({ name: "algo", source: "rules", kind: "drums", style: "algorithmic", bpm: 0, bars: 4, tags: ["euclidean", "additive", "every n", "deep", "complement", "cellular automata", "turing machine", "probability grid", "markov", "--kick e4 --snare e2+4 --hats n2"] });
   return out;
 }
 
 /** A scale's chord roots for a 4-bar progression (minor: i VI III VII; major: I V vi IV), as semitones from the key's root. */
 const PROG = { minor: [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]], major: [[0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12]] };
+/** The 4-bar progression the pitched rules follow (minor: i VI III VII; major: I V vi IV), as semitones over the key's root. */
+export const progression = (key: Key) => (key.minor ? PROG.minor : PROG.major);
 
 /** Notes for `bars` bars of a rule pattern (drums at their GM notes; pitched parts in the key, chords from its 4-bar progression). */
 export function ruleNotes(name: string, bars: number, key: Key): NoteIn[] {

@@ -12,6 +12,9 @@ the page's build, though `rules.ts` and `algos.ts` are pure and could serve it.
 | `algos.ts` | rhythm algorithms (Euclidean, additive, every n, deep, complement, cellular automata, Turing machine, probability grids, Markov) and styles learned from loops |
 | `lean.ts` | the drummers' sets distilled: loops no rule makes and distinct fills, notes inside (kept when the full sets are cleaned) |
 | `groove.ts` | the drummers' MIDI sets (Groove MIDI, Expanded Groove MIDI; CC BY 4.0): fill, index, repeats, clean |
+| `pitched.ts` | a bass on the kick or in its gaps, Euclidean arps, motif melodies |
+| `vary.ts` | variations of any notes |
+| `arrange.ts` | a whole song's plan by genre |
 | `index.ts` | the registry (`SOURCES`) and `makeNotes` |
 
 Data lives in `~/.togeda/patterns/` (or `TOGEDA_PATTERNS`), only after
