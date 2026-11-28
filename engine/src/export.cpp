@@ -302,17 +302,19 @@ double LoudnessMeter::truePeakDb() const {
     // it is out (the zeros are no audio: nothing else counts them).
     float tail = 0;
     {
+        // Same layout as add(): taps_[k * 4 + p], each channel's history twice over, newest first from histPos_.
         std::vector<float> hist = hist_;
-        int pos = histPos_;
-        for (int n = 0; n < kTaps; ++n) {
-            pos = (pos + 1) % kTaps;
-            for (int ch = 0; ch < 2; ++ch) {
-                float* h = &hist[std::size_t(ch * kTaps)];
-                h[pos] = 0.0f;
+        for (int ch = 0; ch < 2; ++ch) {
+            float* hc = hist.data() + ch * 2 * kTaps;
+            int pos = histPos_;
+            for (int n = 0; n < kTaps; ++n) {
+                pos = pos == 0 ? kTaps - 1 : pos - 1;
+                float* h = hc + pos;
+                h[0] = 0.0f;
+                h[kTaps] = 0.0f;
                 for (int p = 0; p < 4; ++p) {
-                    const float* t = &taps_[std::size_t(p * kTaps)];
                     float y = 0;
-                    for (int k = 0; k < kTaps; ++k) y += t[k] * h[(pos - k + kTaps) % kTaps];
+                    for (int k = 0; k < kTaps; ++k) y += taps_[std::size_t(k * 4 + p)] * h[k];
                     tail = std::max(tail, std::fabs(y));
                 }
             }
