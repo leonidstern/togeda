@@ -59,7 +59,7 @@ await page.click("[data-fx=connect]");
 await until(() => __arrange.bridge.state === "pairing");
 await page.fill("#fx-code", CODE);
 await page.click("[data-fx=pair]");
-ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 2));
+ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 3));
 await page.click("[data-fx=add]");
 await page.fill("#fx-search", "Test Delay");
 await page.press("#fx-search", "Enter");

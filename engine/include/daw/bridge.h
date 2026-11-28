@@ -58,11 +58,13 @@ constexpr int kBridgeBlock = 1024;        // frames per send block
 constexpr int kBridgeSlots = 32;          // send ring blocks (0.68 s at 48 kHz)
 constexpr int kBridgeRet = 1 << 16;       // return ring frames (1.37 s at 48 kHz)
 
-struct BridgeSendSlot {                   // 64-byte header, then audio
-    int32_t epoch, pos, frames, flags, sigNum, sigDen, pad0, pad1;
+constexpr int kBridgeEvents = 128;        // an instrument's notes per send block
+struct BridgeSendSlot {                   // 64-byte header, then audio, then an instrument's notes
+    int32_t epoch, pos, frames, flags, sigNum, sigDen, events, pad1;
     double timeline, bpm, pad2, pad3;
     float left[kBridgeBlock];
     float right[kBridgeBlock];
+    NoteEvent event[kBridgeEvents];       // `events` of them, frames within the block (Leo 2026-11-28)
 };
 
 struct BridgeLink {

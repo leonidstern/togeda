@@ -313,6 +313,20 @@ follow, add one line here in the same PR.
   for its "listening" line instead of polling: 132 plug-ins 1.31 → 1.2 s, a
   2-minute one 8.15 → 7.2 s. Worker threads with a connection each were
   slower (7.2 → 9.7 s) and were left out.
+  Instruments (Leo 2026-11-28, "it should be just instrument on track", "do
+  it"): a MIDI track's first plug-in can be an instrument (FxSlot `inst`,
+  `instrumentOf`); it gets the notes as note on/off with each audio block
+  (Protocol.h BlockHeader `events` + `MidiEvent`s after the audio; Chain gives
+  them to the first slot; AU MusicDeviceMIDIEvent, VST3 EventList, through
+  plug-in helpers' shared memory; CLAP not yet), and the engine skips their
+  test tone (NotePlay `out`; snapshot note record + pitch, velocity, out).
+  The browser engine (BridgeSendSlot `event`), the Native engine, printed
+  exports (`daw_export_events`) and headless bounces (togeda-render
+  `--print-inputs` ev<i>.bin) all send them. The picker offers instruments
+  on MIDI tracks only, first; `togeda fx add` too. VST3 instruments show
+  once a plug-in is scanned again (new or updated, or Rescan): no forced
+  rescan, which would open every plug-in (iLok windows).
+  Test Synth (Test:Bridge:Synth:1) for tests; instruments-e2e.mjs.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
@@ -805,7 +819,7 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), MIDI instruments (parked; MIDI
+Capture/BPM-detect-when-stopped (dropped), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
 tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),

@@ -583,6 +583,13 @@ EMSCRIPTEN_KEEPALIVE void daw_export_input(int track, double pos, int frames, fl
     static daw::RouteBuffers rb;
     daw::printInput(*gPrintView, track, int64_t(pos), out, out + frames, frames, gPrints.frames ? &gPrints : nullptr, rb);
 }
+// An instrument's notes for that chain (Leo 2026-11-28): note on/off in [pos, pos + frames), 8 bytes each
+// (frame within the window, status, data1, data2, pad) into out, at most max. Returns how many.
+EMSCRIPTEN_KEEPALIVE int daw_export_events(int track, double pos, int frames, daw::NoteEvent* out, int max) {
+    if (!gExportSrc || frames <= 0 || track < 0) return 0;
+    if (!gPrintView) gPrintView = std::make_unique<daw::Snapshot>(daw::exportView(*gExportSrc, -1, daw::StemMode::AsHeard, 1.0f));
+    return daw::noteEvents(*gPrintView, track, int64_t(pos), frames, out, max);
+}
 EMSCRIPTEN_KEEPALIVE void daw_export_end() {
     gPrints = {};
     gPrintView.reset();

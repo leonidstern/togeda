@@ -813,10 +813,14 @@ void NativeEngine::pump(int k, Chain& chain) {
         h.timeline = slot.timeline;
         h.bpm = slot.bpm;
         h.sendTime = nowMs();
-        std::vector<uint8_t> block(sizeof h + std::size_t(frames) * 2 * sizeof(float));
+        // An instrument's notes go along (Leo 2026-11-28): the engine's NoteEvent is the bridge's MidiEvent.
+        const int events = std::clamp(slot.events, 0, daw::kBridgeEvents);
+        h.events = events;
+        std::vector<uint8_t> block(sizeof h + std::size_t(frames) * 2 * sizeof(float) + std::size_t(events) * sizeof(MidiEvent));
         std::memcpy(block.data(), &h, sizeof h);
         std::memcpy(block.data() + sizeof h, slot.left, std::size_t(frames) * sizeof(float));
         std::memcpy(block.data() + sizeof h + std::size_t(frames) * sizeof(float), slot.right, std::size_t(frames) * sizeof(float));
+        if (events) std::memcpy(block.data() + sizeof h + std::size_t(frames) * 2 * sizeof(float), slot.event, std::size_t(events) * sizeof(MidiEvent));
         chain.push(std::move(block));
     }
     L.sendR.store(r, std::memory_order_release);

@@ -12,7 +12,7 @@ static_assert(offsetof(BridgeLink, resetReq) == 44, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, ret) == 48, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, cue) == 56, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, send) == 64, "worker.ts offsets");
-static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock, "worker.ts offsets");
+static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock + 8 * kBridgeEvents, "worker.ts offsets");
 
 void BridgeStreams::start(int k, const Transport& t) {
     Lane& L = lanes_[k];
@@ -97,6 +97,7 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             slot.sigDen = tempo.sigDen;
             slot.timeline = double(L.render.position);
             slot.bpm = tempo.bpm;
+            slot.events = 0;
         }
         // Same loop rule as Player::process, so the stream is what playback hears.
         Transport& r = L.render;
@@ -110,6 +111,12 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 const int32_t at = slot.pos + done;
                 if (at < L.base) n = std::min<int>(n, L.base - at);
                 else n = std::min<int>(n, Player::kMaxBlock - (at - L.base) % Player::kMaxBlock);
+            }
+            // An instrument's notes in this piece (the chain's first plug-in plays them; Player skips their tone).
+            if (!master && slot.events < kBridgeEvents) {
+                const int k = noteEvents(s, track, r.position, n, slot.event + slot.events, kBridgeEvents - slot.events);
+                for (int e = slot.events; e < slot.events + k; ++e) slot.event[e].frame += done;
+                slot.events += k;
             }
             if (!input) {
                 Player::renderDry(s, track, r.position, slot.left + done, slot.right + done, n);

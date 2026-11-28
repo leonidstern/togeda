@@ -5,7 +5,7 @@
 
 import { storeFxState } from "../fxstates";
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
-import type { BridgeClient, PluginInfo } from "./client";
+import { isInstrument, type BridgeClient, type PluginInfo } from "./client";
 import type { Undo } from "../undo";
 import { BRIDGE_START } from "./name";
 
@@ -53,9 +53,12 @@ export function createPluginPanel(h: PanelHost) {
   /** Adds `p` to the track's chain, at the end or at `index`, as one undo step. */
   function insert(p: PluginInfo, trackId = h.track()?.id, index?: number) {
     if (!trackId || !h.canEdit()) return;
-    const key = newId();
-    h.model.addFx(trackId, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format }, index === undefined);
-    if (index !== undefined) h.model.placeFx(trackId, key, index);
+    const key = newId(), inst = isInstrument(p), track = h.model.track(trackId);
+    // An instrument plays a MIDI track's notes from its first slot (Leo 2026-11-28, "just instrument on track").
+    if (inst && !track?.midi) return h.toast(`${p.name} is an instrument: put it on a MIDI track.`);
+    if (inst && track?.fx.some((s) => s.inst)) return h.toast(`${track.name} has an instrument already: swap it, or add another MIDI track.`);
+    h.model.addFx(trackId, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format, ...(inst ? { inst: true } : {}) }, index === undefined || inst);
+    if (index !== undefined && !inst) h.model.placeFx(trackId, key, index);
     ui.slot = key;
   }
 

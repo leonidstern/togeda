@@ -62,7 +62,7 @@ await page.fill("#fx-code", CODE);
 await page.click("[data-fx=pair]");
 ok("pairs over wss", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.url.startsWith("wss")),
   await page.evaluate(() => `${__arrange.bridge.state} ${__arrange.bridge.url} ${__arrange.bridge.message}`));
-ok("lists the bridge's plug-ins", await until(() => __arrange.bridge.plugins.length === 2));
+ok("lists the bridge's plug-ins", await until(() => __arrange.bridge.plugins.length === 3));
 
 // Insert from the search box.
 for (const name of ["Test Delay", "Test Gain"]) {

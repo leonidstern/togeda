@@ -709,8 +709,13 @@ with the keys down the left, the bars along the top and each note's velocity
 underneath. Agents can write notes too, through the same project file, and
 you refine them here.
 
-For now a MIDI track plays a plain test tone, so you can hear the notes'
-pitches and timing. Instruments come later.
+**Play it on the instruments you own.** Add a plug-in instrument to a MIDI
+track, the same way you add an effect: in its Track View, **Add Plug-in**
+lists your instruments first (Audio Units and VST3 instruments, through the
+Togeda app's Plug-ins). The instrument goes first on the track and plays its
+notes, live and in every export; effects after it process its sound. A MIDI
+track without an instrument, or with its instrument switched off, plays a
+plain test tone so you can still hear the pitches and timing.
 
 ![A bass line in the piano roll, with the Bass and Keys MIDI tracks above](images/piano-roll.png)
 

@@ -178,17 +178,59 @@ private:
     size_t w_ = 0;
 };
 
+// A test instrument (Leo 2026-11-28, instruments on MIDI tracks): a square wave per held note, at the note's
+// pitch, full on its note-on frame and off on its note-off frame, so tests can find where notes landed.
+class TestSynth final : public Plugin {
+public:
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override { std::fill(std::begin(on_), std::end(on_), 0.0); }
+    bool instrument() const override { return true; }
+    void midi(const MidiEvent* e, int n) override { ev_ = e, nev_ = n; }
+    bool process(float* left, float* right, int frames, const BlockTime& t) override {
+        int e = 0;
+        for (int i = 0; i < frames; ++i) {
+            for (; e < nev_ && ev_[e].frame <= i; ++e) {
+                const int kind = ev_[e].status & 0xF0, key = ev_[e].data1 & 0x7F;
+                on_[key] = kind == 0x90 && ev_[e].data2 > 0 ? std::pow(2.0, (key - 69) / 12.0) * 440.0 / t.rate : 0.0;
+                if (on_[key] > 0) ph_[key] = 0;
+            }
+            float v = 0;
+            for (int k = 0; k < 128; ++k)
+                if (on_[k] > 0) { v += ph_[k] < 0.5 ? 0.25f : -0.25f; ph_[k] = std::fmod(ph_[k] + on_[k], 1.0); }
+            left[i] = right[i] = v;
+        }
+        nev_ = 0;
+        return true;
+    }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+
+private:
+    double on_[128] = {}, ph_[128] = {};
+    const MidiEvent* ev_ = nullptr;
+    int nev_ = 0;
+};
+
 class TestHost final : public Host {
 public:
     std::string format() const override { return "Test"; }
     std::vector<PluginDesc> list(const std::atomic<bool>&) override {
         return {{"Test:Bridge:Delay:1", "Test", "Test Delay", "DAW Bridge", "1.0", "Effect"},
-                {"Test:Bridge:Gain:1", "Test", "Test Gain", "DAW Bridge", "1.0", "Effect"}};
+                {"Test:Bridge:Gain:1", "Test", "Test Gain", "DAW Bridge", "1.0", "Effect"},
+                {"Test:Bridge:Synth:1", "Test", "Test Synth", "DAW Bridge", "1.0", "Instrument"}};
     }
     void create(const std::string& id, double, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
         if (id == "Test:Bridge:Delay:1") return done(std::make_unique<TestPlugin>(true, maxFrames), {});
         if (id == "Test:Bridge:Gain:1") return done(std::make_unique<TestPlugin>(false, maxFrames), {});
+        if (id == "Test:Bridge:Synth:1") return done(std::make_unique<TestSynth>(), {});
         done(nullptr, "no such test plug-in");
     }
 };

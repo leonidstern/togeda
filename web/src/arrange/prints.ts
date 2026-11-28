@@ -116,7 +116,7 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
   m._free(orderPtr);
   const jobs: [number, Track][] = [...order.filter((i) => byIndex.has(i)).map((i) => [i, byIndex.get(i)!] as [number, Track])];
   if (main) jobs.push([-1, main]);
-  const inPtr = m._malloc(4096 * 2 * 4);
+  const inPtr = m._malloc(4096 * 2 * 4), evPtr = m._malloc(1024 * 8);
   try {
     for (const [n, [index, t]] of jobs.entries()) {
       const out = new Float32Array(frames * 2);
@@ -129,6 +129,11 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
           const h = m.HEAPF32, b = inPtr >> 2;
           return [h.slice(b, b + k), h.slice(b + k, b + 2 * k)];
         },
+        // An instrument's notes for the block (Leo 2026-11-28): the chain's first plug-in plays them.
+        events: index < 0 ? undefined : (pos, k) => {
+          const n = m._daw_export_events(index, at + pos, k, evPtr, 1024);
+          return n ? m.HEAPU8.slice(evPtr, evPtr + n * 8) : null;
+        },
         write: (pos, l, r) => { out.set(l, pos); out.set(r, frames + pos); },
         onProgress: (done) => o.progress?.((n + done / frames) / jobs.length),
       });
@@ -140,6 +145,7 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
     throw e;
   } finally {
     m._free(inPtr);
+    m._free(evPtr);
   }
   return { set, feed };
 }
