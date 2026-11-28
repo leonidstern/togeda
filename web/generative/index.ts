@@ -5,6 +5,9 @@
 import { algoNotes, styleSpecs } from "./algos";
 import { applyFeel, cleanSet, EGMD_CREDIT, feelOf, fetchExpanded, fetchGroove, GMD_CREDIT, grooveNotes, groovePatterns, indexRepeats, loopBars, setSize } from "./groove";
 import { rulePatterns, ruleNotes } from "./rules";
+import { bassFromKick, euclidArp, kickSteps, motifMelody } from "./pitched";
+export { arrangeSong, FORMS } from "./arrange";
+export { vary, type Vary } from "./vary";
 import { buildLean, leanPatterns } from "./lean";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -41,7 +44,7 @@ export const source = (id: string) => SOURCES.find((s) => s.id === id);
 export function allPatterns(): Pattern[] {
   return SOURCES.filter((s) => s.id !== "algos" && s.here()).flatMap((s) => s.list());
 }
-export type PlaceOptions = { bars: number; key: Key; from?: number; loop?: boolean; seed?: number;
+export type PlaceOptions = { bars: number; key: Key; from?: number; loop?: boolean; seed?: number; drums?: NoteIn[]; hits?: number; rotate?: number;
   algo?: { kick?: string; snare?: string; hats?: string; style?: string }; feel?: string; amount?: number };
 /**
  * A pattern's notes and the credits they need: rules and algorithms make them, the drummers' sets read
@@ -56,6 +59,13 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
     chosen = { kick: o.algo?.kick ?? st?.kick ?? "e4", snare: o.algo?.snare ?? st?.snare ?? "e2+4", hats: o.algo?.hats ?? st?.hats ?? "n2" };
     notes = algoNotes(chosen, o.bars, o.seed ?? 1, loopBars);
     if (st && !rulePatterns().some((r) => r.name === o.algo!.style)) credits.push(`algo --style ${o.algo!.style}: kick ${chosen.kick}, snare ${chosen.snare}, hats ${chosen.hats} (learned from ${GMD_CREDIT.split(",")[0]} loops)`);
+  } else if (p.name === "bass-on-kick" || p.name === "bass-in-gaps") {
+    if (!o.drums?.length) throw new Error(`${p.name} follows a kick: put drums on the Drums track at those bars, or say --with <genre>`);
+    notes = bassFromKick(kickSteps(o.drums, o.bars), o.key, p.name === "bass-on-kick" ? "on" : "gaps");
+  } else if (p.name === "arp-euclid") {
+    notes = euclidArp(o.bars, o.key, o.hits ?? 5, o.rotate ?? 0);
+  } else if (p.name === "melody") {
+    notes = motifMelody(o.bars, o.key, o.seed ?? 1);
   } else if (p.notes) {
     // Notes kept inside (lean): its unit played again to fill the bars.
     notes = [];
@@ -77,3 +87,33 @@ export function makeNotes(p: Pattern, o: PlaceOptions): { notes: NoteIn[]; credi
   return { notes, credits, chosen };
 }
 export { indexRepeats };
+
+/**
+ * The drummer loop nearest a groove (Leo 2026-11-28, "do recs" 3): rows of 16 steps for kick, snare and hats
+ * (as togeda music hears a reference), against every loop here (lean's, then the full sets'): the fewest
+ * differing steps, kick and snare counting double. Null with no loops fetched.
+ */
+export function nearestLoop(rows: [string, string, string]): { pattern: Pattern; distance: number } | null {
+  const cand = allPatterns().filter((p) => (p.loop || (p.source === "lean" && !p.fill)) && p.kind === "drums");
+  let best: { pattern: Pattern; distance: number } | null = null;
+  for (const p of cand) {
+    const key = p.loop?.key ?? leanKey(p);
+    if (!key) continue;
+    const bar = key.split("/")[0].split("|");
+    let d = 0;
+    for (let k = 0; k < 3; k++) for (let i = 0; i < 16; i++) if ((bar[k]?.[i] === "x") !== (rows[k][i] !== ".")) d += k < 2 ? 2 : 1;
+    if (!best || d < best.distance) best = { pattern: p, distance: d };
+  }
+  return best;
+}
+/** A lean loop's first bar as rows, from its notes. */
+function leanKey(p: Pattern): string | null {
+  if (!p.notes) return null;
+  const rows = [Array(16).fill("."), Array(16).fill("."), Array(16).fill(".")];
+  for (const [pitch, at, , v] of p.notes) {
+    if (at >= 4 || v < 40) continue;
+    const r = pitch === 36 || pitch === 35 ? 0 : [37, 38, 39, 40].includes(pitch) ? 1 : [42, 44, 46, 51, 53].includes(pitch) ? 2 : -1;
+    if (r >= 0) rows[r][Math.round(at * 4) % 16] = "x";
+  }
+  return rows.map((r) => r.join("")).join("|");
+}

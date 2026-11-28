@@ -438,3 +438,14 @@ n, additive, deep, complement; 381 of 493) and the distinct fills (1,262),
 each with its notes inside (timing and velocity of the first take playing
 it) and its own credit, 1.2 MB. It works with groove-midi and e-gmd
 cleaned.
+
+**Arrange, vary, pitched, reference drums** (Leo 2026-11-28, "do recs"):
+web/generative/arrange.ts (a genre's form: sections with energy low, build,
+high, break, filled part by part), vary.ts (busier, sparser, ghosts,
+accents, rotate, swing, one bar), pitched.ts (bass on the kick or in its
+gaps, Euclidean arps on chord tones, motif melodies: again, a step up,
+inverted, an answer home, beats on chord tones) and nearestLoop in index.ts
+(togeda music --drums-to: the reference's main groove against every loop,
+kick and snare steps counting double, placed when 12 or fewer differ, else
+its own rows as an algo pattern). Commands: `arrange`, `vary`, `pattern
+bass-on-kick|bass-in-gaps|arp-euclid|melody`, `music … --drums-to`.

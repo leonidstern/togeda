@@ -137,6 +137,16 @@ try {
     ok(/1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--kick", "e4", "--snare", "e2+4", "--hats", "n2", "--bars", "1", "--at", "3")), "pattern algo: Euclidean, rotated and every-n parts");
     // The lean source, when this computer has built it (togeda patterns fill lean): a loop with its own notes.
     if (/lean\s+here/.test(togeda("patterns", "sources"))) { const lf = togeda("patterns", "--source", "lean", "--max", "1").split("\n")[0].split(/\s+/)[0]; ok(/notes/.test(togeda("pattern", Y, lf, "--bars", "2", "--at", "5", "--track", "Lean")), `pattern from the lean source (${lf})`); }
+    // A whole song, variations, pitched generators (Leo 2026-11-28, "do recs").
+    const Z = join(tmp, "Arranged");
+    togeda("new", Z);
+    const arr = togeda("arrange", Z, "house", "--key", "A minor");
+    const zi = json("info", Z).result;
+    ok(/house at 124 BPM, 88 bars/.test(arr) && zi.bpm === 124 && zi.sections.length === 7 && ["Drums", "Bass", "Chords", "Arp"].every((n) => zi.tracks.some((t) => t.name === n)), "arrange house: 7 sections, 88 bars, drums, bass, chords, arps");
+    const dropDrums = zi.tracks.find((t) => t.name === "Drums").clips[2];
+    ok(/notes → \d+/.test(togeda("vary", Z, `#${dropDrums.id}`, "--busier", "0.3", "--bar", "4")), "vary: a clip made busier in one bar");
+    ok(/bass-in-gaps on Bass 2 at 25\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "bass-in-gaps", "--at", "25", "--bars", "4", "--track", "Bass 2")), "pattern bass-in-gaps: a bass in the kick's gaps from the Drums track");
+    ok(/melody on Lead at 1\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "melody", "--bars", "4", "--track", "Lead")), "pattern melody: a motif tune in the key");
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
   }
 
