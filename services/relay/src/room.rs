@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::extract::ws::Message;
 use loro::awareness::EphemeralStore;
-use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, VersionVector};
+use loro::{ExportMode, Frontiers, LoroDoc, LoroMap, LoroValue, VersionVector};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::{mpsc, oneshot};
@@ -98,6 +98,9 @@ pub struct WriteReq {
     user: Option<String>,
     bytes: Vec<u8>,
     new_peers: Vec<u64>,
+    /// A jam import this write is the result of: marked done in the same
+    /// transaction, so the jam is applied once or not at all.
+    jam: Option<String>,
     done: oneshot::Sender<Result<(), String>>,
 }
 
@@ -145,41 +148,68 @@ pub async fn writer(db: PgPool, mut rx: mpsc::UnboundedReceiver<WriteReq>) {
     }
 }
 
-/// One statement: new peers, the update rows whose room still holds its
-/// lease, and the projects' edited_at. Returns the 1-based positions of the
-/// rows written.
+/// One statement: the update rows whose room still holds its lease, and for
+/// those rows only, their new peers and the projects' edited_at. Returns the
+/// 1-based positions of the rows written.
+///
+/// The lease rows are locked (in key order, so two batches can't wait on each
+/// other) until the statement commits. A takeover (`Room::load` bumps the
+/// epoch) waits for a batch that holds its lease, and so loads history that
+/// includes it; one that got there first makes the epoch not match, and the
+/// batch's rows are refused.
 async fn write_batch(db: &PgPool, batch: &[WriteReq]) -> Result<Vec<i64>, sqlx::Error> {
-    let (mut pp, mut pn, mut pu) = (Vec::new(), Vec::new(), Vec::new());
-    for w in batch {
+    let (mut pp, mut pn, mut pu, mut pi) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, w) in batch.iter().enumerate() {
         if let Some(user) = &w.user {
             for p in &w.new_peers {
                 pp.push(w.project.clone());
                 pn.push(*p as i64);
                 pu.push(user.clone());
+                pi.push(i as i64 + 1);
             }
         }
     }
-    let edited: Vec<String> = batch
+    let (mut jj, mut ji) = (Vec::new(), Vec::new());
+    for (i, w) in batch.iter().enumerate() {
+        if let Some(id) = &w.jam {
+            jj.push(id.clone());
+            ji.push(i as i64 + 1);
+        }
+    }
+    let edited: Vec<i64> = batch
         .iter()
-        .filter(|w| w.doc == DocKind::Project && w.user.is_some())
-        .map(|w| w.project.clone())
+        .enumerate()
+        .filter(|(_, w)| w.doc == DocKind::Project && w.user.is_some())
+        .map(|(i, _)| i as i64 + 1)
         .collect();
     sqlx::query_scalar(
         "with u as (
            select * from unnest($1::text[], $2::text[], $3::bigint[], $4::bigint[], $5::bigint[], $6::bytea[])
              with ordinality as u(project, doc, seq, epoch, peer, bytes, i)),
+         held as (
+           select l.project, l.doc, l.epoch from room_leases l
+           where (l.project, l.doc, l.epoch) in (select project::uuid, doc::doc_kind, epoch from u)
+           order by l.project, l.doc
+           for share of l),
          ok as (
-           select u.* from u where exists (select 1 from room_leases l
+           select u.* from u where exists (select 1 from held l
              where l.project = u.project::uuid and l.doc = u.doc::doc_kind and l.epoch = u.epoch)),
          rows as (
            insert into update_log (project, doc, seq, epoch, peer, bytes)
            select project::uuid, doc::doc_kind, seq, epoch, peer, bytes from ok),
          peers as (
            insert into peers (project, peer, \"user\")
-           select project::uuid, peer, \"user\"::uuid from unnest($7::text[], $8::bigint[], $9::text[]) as p(project, peer, \"user\")
+           select p.project::uuid, p.peer, p.\"user\"::uuid
+           from unnest($7::text[], $8::bigint[], $9::text[], $10::bigint[]) as p(project, peer, \"user\", i)
+           where p.i in (select i from ok)
            on conflict do nothing),
          edited as (
-           update projects set edited_at = now() where id = any($10::text[]::uuid[]))
+           update projects set edited_at = now()
+           where id in (select project::uuid from ok where i = any($11::bigint[]))),
+         jams as (
+           update jam_imports set state = 'done'
+           where id in (select j.id::uuid from unnest($12::text[], $13::bigint[]) as j(id, i)
+                        where j.i in (select i from ok)))
          select i from ok",
     )
     .bind(batch.iter().map(|w| w.project.clone()).collect::<Vec<_>>())
@@ -191,7 +221,10 @@ async fn write_batch(db: &PgPool, batch: &[WriteReq]) -> Result<Vec<i64>, sqlx::
     .bind(pp)
     .bind(pn)
     .bind(pu)
+    .bind(pi)
     .bind(edited)
+    .bind(jj)
+    .bind(ji)
     .fetch_all(db)
     .await
 }
@@ -394,7 +427,7 @@ impl Room {
             .doc
             .export(ExportMode::all_updates())
             .map_err(|e| e.to_string())?;
-        self.durable_write(bytes).await
+        self.durable_write(bytes, None).await
     }
 
     /// Hands an update to the writer; its seq is taken now, in import order.
@@ -404,6 +437,7 @@ impl Room {
         user: Option<String>,
         bytes: Vec<u8>,
         new_peers: Vec<u64>,
+        jam: Option<String>,
     ) -> Result<oneshot::Receiver<Result<(), String>>, String> {
         let (done, wait) = oneshot::channel();
         let seq = self.next_seq;
@@ -417,6 +451,7 @@ impl Room {
             user,
             bytes,
             new_peers,
+            jam,
             done,
         };
         self.writes
@@ -426,8 +461,9 @@ impl Room {
     }
 
     /// A server-made change (genesis, a jam): written before anyone gets it.
-    async fn durable_write(&mut self, bytes: Vec<u8>) -> Result<(), String> {
-        let wait = self.write(SYS_PEER, None, bytes, vec![])?;
+    /// `jam` is the import it came from, marked done with it.
+    async fn durable_write(&mut self, bytes: Vec<u8>, jam: Option<String>) -> Result<(), String> {
+        let wait = self.write(SYS_PEER, None, bytes, vec![], jam)?;
         wait.await.map_err(|_| "writer gone".to_string())??;
         self.wrote();
         Ok(())
@@ -647,6 +683,7 @@ impl Room {
                     Some(user.clone()),
                     bytes.clone(),
                     new_peers.clone(),
+                    None,
                 ) {
                     Ok(done) => done,
                     Err(e) => {
@@ -758,22 +795,29 @@ impl Room {
                 }
             };
             if let Some(bytes) = &bytes {
-                if let Err(e) = self.durable_write(bytes.clone()).await {
-                    // The doc holds ops Postgres lacks: drop the room; the jam is tried again.
+                if let Err(e) = self.durable_write(bytes.clone(), Some(id.clone())).await {
+                    // The doc holds ops Postgres lacks: drop the room; the jam is tried
+                    // again (its `done` goes in with the write, so a write that
+                    // failed left the jam unapplied; one that did commit stays done).
                     tracing::error!(project = %self.project, "jam write failed: {e}");
                     let _ =
-                        sqlx::query("update jam_imports set state = 'pending' where id = $1::uuid")
+                        sqlx::query(
+                            "update jam_imports set state = 'pending' where id = $1::uuid and state = 'running'",
+                        )
                             .bind(&id)
                             .execute(&self.db)
                             .await;
                     return false;
                 }
             }
-            let _ = sqlx::query("update jam_imports set state = $2 where id = $1::uuid")
-                .bind(&id)
-                .bind(state)
-                .execute(&self.db)
-                .await;
+            if bytes.is_none() {
+                // A jam that wrote is already `done`, set by that write.
+                let _ = sqlx::query("update jam_imports set state = $2 where id = $1::uuid")
+                    .bind(&id)
+                    .bind(state)
+                    .execute(&self.db)
+                    .await;
+            }
             if let Some(bytes) = bytes {
                 let now = tokio::time::Instant::now();
                 *self.edits.entry(user).or_default() += 1;
@@ -910,16 +954,23 @@ impl Room {
     /// Before unloading: the writes in flight land, the last edits are kept
     /// as a version and packed.
     pub async fn unload(&mut self) {
+        let mut all_saved = true;
         while let Some(s) = self.saving.pop_front() {
             if let Some(rx) = s.done {
                 if let Err(e) = rx.await.unwrap_or_else(|_| Err("writer gone".into())) {
                     tracing::error!(project = %self.project, "write failed: {e}");
+                    all_saved = false;
                 }
             }
         }
         if let Some(job) = self.pack_job.take() {
             let r = job.await.unwrap_or_else(|e| Err(e.to_string()));
             self.packed(r);
+        }
+        if !all_saved {
+            // The doc holds edits Postgres lacks: no version or pack may
+            // keep them. The room reloads from what was saved.
+            return;
         }
         if self.first_edit.is_some() {
             self.cut_version().await;
@@ -968,6 +1019,13 @@ impl Room {
             self.pack_due = None;
             return;
         }
+        // Only at a point Postgres has: while writes are in flight the doc
+        // holds edits that may still fail, and a snapshot taken then would
+        // keep them. The next tick tries again.
+        if !self.saving.is_empty() {
+            return;
+        }
+        let vv = self.doc.oplog_vv();
         let job = Pack {
             db: self.db.clone(),
             store,
@@ -976,7 +1034,8 @@ impl Room {
             epoch: self.epoch,
             seq: self.next_seq - 1,
             base: self.base,
-            vv: self.doc.oplog_vv(),
+            at: self.doc.vv_to_frontiers(&vv),
+            vv,
             doc: self.doc.clone(),
         };
         self.pack_job = Some(tokio::spawn(job.run()));
@@ -1129,7 +1188,10 @@ struct Pack {
     /// The last good snapshot: it and the rows after it stay (history.rs).
     base: i64,
     vv: VersionVector,
-    /// The room's doc itself (a handle): the export holds at least `vv`.
+    /// `vv` as frontiers: the snapshot is cut there, not at whatever the
+    /// room's doc has become by the time the export runs.
+    at: Frontiers,
+    /// The room's doc itself (a handle).
     doc: LoroDoc,
 }
 
@@ -1141,7 +1203,8 @@ impl Pack {
     async fn run(self) -> Result<i64, String> {
         let key = doc_path(&self.project, self.kind.as_str(), self.seq);
         let doc = self.doc.clone();
-        let bytes = tokio::task::spawn_blocking(move || doc.export(ExportMode::Snapshot))
+        let at = self.at.clone();
+        let bytes = tokio::task::spawn_blocking(move || doc.export(ExportMode::snapshot_at(&at)))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;

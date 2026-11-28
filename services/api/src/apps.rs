@@ -287,7 +287,9 @@ pub async fn jam(
     };
     let room: String = req.room.trim().chars().take(ROOM_MAX).collect();
     let body = json!({ "rate": req.rate, "bpm": bpm, "bpi": req.bpi.clamp(0, 64), "room": room, "tracks": tracks });
-    let db = state.db()?;
+    // One transaction: a notification that fails rolls the row back with it,
+    // so the retry (the row would otherwise answer "already there") queues it.
+    let mut tx = state.db()?.begin().await?;
     let fresh = sqlx::query(
         "insert into jam_imports (project, \"user\", started, jam) values ($1::uuid, $2::uuid, $3, $4::jsonb)
          on conflict (project, started) do nothing",
@@ -296,15 +298,16 @@ pub async fn jam(
     .bind(&user)
     .bind(req.started)
     .bind(body.to_string())
-    .execute(db)
+    .execute(&mut *tx)
     .await?
     .rows_affected()
         == 1;
     if fresh {
         sqlx::query("select pg_notify('jam_import', $1)")
             .bind(&project)
-            .execute(db)
+            .execute(&mut *tx)
             .await?;
     }
+    tx.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "project": project }))))
 }

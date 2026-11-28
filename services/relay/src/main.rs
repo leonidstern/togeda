@@ -48,6 +48,9 @@ struct App {
     origins: Vec<String>,
     writes: mpsc::UnboundedSender<room::WriteReq>,
     rooms: Mutex<HashMap<String, mpsc::UnboundedSender<RoomMsg>>>,
+    /// One lock per room being loaded: joins to the same room wait on it and
+    /// share the load; `rooms` is never held while a room loads.
+    loading: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     next_conn: AtomicU64,
     /// Packed history (CD-58); None keeps every update in Postgres.
     store: Option<common::store::Store>,
@@ -73,6 +76,7 @@ impl App {
             origins,
             writes,
             rooms: Mutex::new(HashMap::new()),
+            loading: std::sync::Mutex::new(HashMap::new()),
             next_conn: AtomicU64::new(1),
             store,
         })
@@ -84,25 +88,57 @@ impl App {
         kind: DocKind,
     ) -> Result<mpsc::UnboundedSender<RoomMsg>, String> {
         let key = room_key(project, kind);
-        let mut rooms = self.rooms.lock().await;
-        if let Some(tx) = rooms.get(&key) {
-            if !tx.is_closed() {
-                return Ok(tx.clone());
-            }
+        if let Some(tx) = self.loaded(&key).await {
+            return Ok(tx);
         }
-        let room = Room::load(
-            project.to_string(),
-            kind,
-            &self.node,
-            &self.db,
-            self.writes.clone(),
-            self.store.clone(),
-        )
-        .await?;
-        let (tx, rx) = mpsc::unbounded_channel();
-        rooms.insert(key, tx.clone());
-        tokio::spawn(run_room(room, rx, self.clone()));
-        Ok(tx)
+        // Loading a cold room takes a while: only joins to this same room wait
+        // for it, the map stays free for the others and for role notices.
+        let gate = self
+            .loading
+            .lock()
+            .unwrap()
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let loaded = {
+            let _turn = gate.lock().await;
+            match self.loaded(&key).await {
+                // Another join loaded it while this one waited.
+                Some(tx) => Ok(tx),
+                None => {
+                    let room = Room::load(
+                        project.to_string(),
+                        kind,
+                        &self.node,
+                        &self.db,
+                        self.writes.clone(),
+                        self.store.clone(),
+                    )
+                    .await;
+                    match room {
+                        Ok(room) => {
+                            let (tx, rx) = mpsc::unbounded_channel();
+                            self.rooms.lock().await.insert(key.clone(), tx.clone());
+                            tokio::spawn(run_room(room, rx, self.clone()));
+                            Ok(tx)
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            }
+        };
+        // Forget the gate when nobody else waits on it (they took their copy
+        // under this same lock, so the count can't change meanwhile).
+        let mut loading = self.loading.lock().unwrap();
+        if Arc::strong_count(&gate) == 2 {
+            loading.remove(&key);
+        }
+        loaded
+    }
+
+    async fn loaded(&self, key: &str) -> Option<mpsc::UnboundedSender<RoomMsg>> {
+        let rooms = self.rooms.lock().await;
+        rooms.get(key).filter(|tx| !tx.is_closed()).cloned()
     }
 }
 

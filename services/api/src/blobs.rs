@@ -272,7 +272,9 @@ pub(crate) async fn claim(
             select 1 from blob_refs r
             join members m on m.project = r.project and m.\"user\" = $3::uuid
             join projects p on p.id = r.project and p.trashed_at is null
-            where r.hash = b.hash and r.state = 'verified')
+            where r.hash = b.hash and r.state = 'verified'
+              -- a quick copy was checked for one project and stays there
+              and (b.kind <> 'proxy' or r.project = $1::uuid))
          from blobs b where b.hash = decode($2, 'hex')",
     )
     .bind(project)
@@ -416,6 +418,20 @@ pub(crate) async fn finish_upload(db: &PgPool, upload: &str, user: &str) -> Resu
         sqlx::query("select pg_notify('media_jobs', '')")
             .execute(&mut *tx)
             .await?;
+    } else {
+        // Nothing queued now: fine for the owner's retry of an upload already
+        // queued, but not an answer of "verifying" for one that isn't theirs.
+        let queued: bool = sqlx::query_scalar(
+            "select exists (select 1 from uploads
+                            where id = $1::uuid and \"user\" = $2::uuid and state <> 'open')",
+        )
+        .bind(upload)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !queued {
+            return Err(ApiError(StatusCode::NOT_FOUND, "no such upload"));
+        }
     }
     tx.commit().await?;
     Ok(())

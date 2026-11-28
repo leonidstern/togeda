@@ -72,9 +72,19 @@ async function getJson<T>(url: string): Promise<{ status: number; body: T | null
 
 /** The page file with our headers, and the preview tags when there are any. */
 async function page(ctx: Ctx, file: string, tags: Tags | null): Promise<Response> {
-  const res = await ctx.env.ASSETS.fetch(new Request(new URL(file, ctx.request.url), { headers: ctx.request.headers }));
+  // A page with tags is not the asset: the tags change without the file
+  // changing, so the client's validators for an earlier copy mean nothing to
+  // the asset (its 304 would drop the fresh tags), and the asset's own
+  // validators must not stand for the page we build from it.
+  const sent = new Headers(ctx.request.headers);
+  if (tags) for (const h of ["If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range"]) sent.delete(h);
+  const res = await ctx.env.ASSETS.fetch(new Request(new URL(file, ctx.request.url), { headers: sent }));
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(PAGE_HEADERS)) headers.set(k, v);
+  if (tags && res.ok) {
+    headers.delete("ETag");
+    headers.delete("Last-Modified");
+  }
   const out = new Response(res.body, { status: res.status, headers });
   if (!tags || !res.ok) return out;
   const meta = [
