@@ -13,6 +13,9 @@
 //                       window's checkboxes
 //   DAW_BRIDGE_PICK     the folder a page's "Add Folder…" picks (no dialog
 //                       here); unset: pages can't add places
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -109,7 +112,9 @@ std::unique_ptr<bridge::Host> makeHostFor(const std::string& format, const bridg
 void runHelperMain(const std::function<void(std::function<void()>)>& setQuit) {
 #ifdef DAW_BRIDGE_AU
     setQuit([] { std::exit(0); });
-    dispatch_main();
+    // The main thread stays the main thread (dispatch_main would give the main queue to pool threads): a plug-in
+    // that makes its view or a window of its own (Omnisphere, while starting its engine) needs it there.
+    for (;;) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1e9, false);
 #else
     setQuit([] {
         gQuit = 1;

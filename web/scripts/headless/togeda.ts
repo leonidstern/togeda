@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { fxOff, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
@@ -26,7 +26,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
-import { LIBRARY_READERS, type LibEntry } from "./libraries";
+import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
@@ -1383,7 +1383,7 @@ async function openHost(dbg: (w: string) => void = () => {}) {
   // Ready the moment it says so (speed option 7: polling every 50 ms waited ~50 ms a bounce for a host up in 7).
   let ready: () => void = () => {};
   const up = new Promise<void>((r) => { ready = r; });
-  const hear = (d: Buffer) => { log += d; if (log.includes("listening")) ready(); };
+  const hear = (d: Buffer) => { log += d; if (process.env.TOGEDA_HOST_LOG) process.stderr.write(`[host] ${d}`); if (log.includes("listening")) ready(); };
   host.stdout.on("data", hear);
   host.stderr.on("data", hear);
   host.once("exit", () => ready());
@@ -1775,6 +1775,25 @@ type Library = { plugin: string; name: string; vendor: string; mappedAt: string;
 const LIB_DIR = process.env.TOGEDA_LIBRARIES ?? join(KEEP, "libraries");
 const libFile = (id: string) => join(LIB_DIR, `${id.replace(/[^\w.-]+/g, "_")}.json`);
 
+/** Filter flags (--category Strings --mood Dark,Tense): every flag but the command's own, values split at commas. */
+const NOT_FILTERS = new Set(["max", "list", "json", "plugin", "agent", "part", "search", "filter", "dry-run", "dryRun"]);
+const filterFlags = (a: Args) => Object.fromEntries(Object.entries(a.flags).filter(([k, v]) => !NOT_FILTERS.has(k) && typeof v === "string").map(([k, v]) => [k, String(v).split(",").map((x) => x.trim()).filter(Boolean)]));
+/** A plug-in's mapped library, by its name or id (togeda library map). */
+function mappedLibrary(name: string): Library | null {
+  if (!existsSync(LIB_DIR)) return null;
+  const n = name.toLowerCase();
+  for (const f of readdirSync(LIB_DIR).filter((x) => x.endsWith(".json"))) {
+    const l = JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as Library;
+    if (l.name.toLowerCase() === n || l.plugin.toLowerCase() === n) return l;
+  }
+  return null;
+}
+const entryLine = (e: LibEntry) => {
+  const f = facets(e), pick = (k: string) => (f[k] ?? []).slice(0, 3).join(", ");
+  const bits = [["type", pick("type")], ["mood", pick("mood")], ["genre", pick("genre")], ["timbre", pick("timbre")]].filter(([, v]) => v).map(([k, v]) => `${k} ${v}`);
+  return `${e.name}  [${e.folder}]${e.kind === "multi" ? " (multi)" : ""}${bits.length ? `  ${bits.join(" · ")}` : ""}`;
+};
+
 async function library(a: Args, asJson: boolean, agent = "agent"): Promise<string> {
   const [op, ...words] = a.pos;
   mkdirSync(LIB_DIR, { recursive: true });
@@ -1833,7 +1852,7 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     for (const e of entries) { const top = e.folder.split("/")[0] || "(presets)"; byFolder.set(top, (byFolder.get(top) ?? 0) + 1); }
     const host = entries.filter((e) => e.source === "host").length;
     return asJson ? JSON.stringify({ plugin: lib.plugin, name, entries: entries.length, loadableByName: host, folders: Object.fromEntries(byFolder) })
-      : [`${name}: ${entries.length} sounds mapped (${host} load by name with fx … preset; ${entries.length - host} from its library files, picked in its own browser)`,
+      : [`${name}: ${entries.length} sounds mapped (${host} load by name with fx … preset; ${entries.length - host} from its library files, ${lib.vendor === "Spectrasonics" ? "loaded with fx … patch, fxrack or effect" : "picked in its own browser"})`,
         ...[...byFolder].sort((x, y) => y[1] - x[1]).slice(0, 30).map(([f, n]) => `  ${String(n).padStart(5)}  ${f}`)].join("\n");
   }
   if (op === "search") {
@@ -1849,9 +1868,24 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, limit) });
     return [...hits.slice(0, limit).map((e) => `${e.plugin}: ${e.name}  [${e.folder}]${e.source === "host" ? "  (loads by name)" : ""}${e.description ? `  ${e.description.slice(0, 100)}` : ""}`), `${hits.length} found`].join("\n");
   }
+  if (op === "find" || op === "filters") {
+    // library find <plug-in> [words] [--category … --mood … …] [--max n] | library filters <plug-in> [--filter mood]
+    const lib = mappedLibrary(words[0] ?? "");
+    if (!lib) throw new Error(`no mapped library "${words[0] ?? ""}": togeda library map <plug-in> first`);
+    if (op === "filters") {
+      const vals = libFacetValues(lib.entries), only = a.flags.filter ? String(a.flags.filter).toLowerCase() : null;
+      const keys = [...vals.keys()].filter((k) => !only || k === only);
+      if (asJson) return JSON.stringify(Object.fromEntries(keys.map((k) => [k, Object.fromEntries([...vals.get(k)!].sort((x, y) => y[1] - x[1]))])));
+      const max = a.flags.max ? num(a.flags.max, "max") : only ? 10_000 : 12;
+      return [`${lib.name}: ${lib.entries.length} sounds; filters (values, most used first):`, ...keys.map((k) => { const m = [...vals.get(k)!].sort((x, y) => y[1] - x[1]); return `  --${k} (${m.length}): ${m.slice(0, max).map(([v, n]) => `${v} ${n}`).join(" · ")}${m.length > max ? " …" : ""}`; })].join("\n");
+    }
+    const hits = libFind(lib.entries, filterFlags(a), words.slice(1)), max = a.flags.max ? num(a.flags.max, "max") : 40;
+    if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, max) });
+    return [...hits.slice(0, max).map((e, i) => `${i + 1} ${entryLine(e)}`), `${hits.length} found`].join("\n");
+  }
   if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
-  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
 }
 
 // ---------- Freesound (Leo 2026-11-28, "use freesound for now") ----------
@@ -1961,7 +1995,7 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
       // A sound from its mapped library files (togeda library map): only its own browser loads those.
       const lib = existsSync(libFile(s.plugin)) ? (JSON.parse(readFileSync(libFile(s.plugin), "utf8")) as Library) : null;
       const hit = lib?.entries.find((e) => e.source === "files" && e.name.toLowerCase().includes(want.toLowerCase()));
-      if (hit) throw new Error(`${s.name} loads "${hit.name}" only from its own browser (${hit.folder}): ask the person to pick it there`);
+      if (hit) throw new Error(/spectrasonics/i.test(s.vendor) ? `"${hit.name}" is in ${s.name}'s library files: fx … patch ${t.fx.indexOf(s) + 1} "${hit.name}" loads it` : `${s.name} loads "${hit.name}" only from its own browser (${hit.folder}): ask the person to pick it there`);
       throw new Error(`${s.name} has no preset "${want}" (fx … presets ${t.fx.indexOf(s) + 1} lists them)`);
     }
     ws.send({ t: "loadPreset", track: id, key: s.key, i: j });
@@ -1974,6 +2008,165 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
   } finally {
     await close();
   }
+}
+
+/** A slot's saved settings now: the project's, else the plug-in's own default read through the host. */
+async function currentState(o: Open, t: Track, s: FxSlot): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
+  const have = slotState(o, s);
+  if (have) return { data: have, params: (s.info ?? []).map((p) => ({ ...p, v: s.params[p.id] ?? 0 })) };
+  if (!hostBin()) throw new Error(NO_HOST);
+  const { ws, close } = await openHost();
+  try {
+    const id = `state:${t.id}`;
+    ws.send({ t: "chain", track: id, trackName: `${t.name} (settings)`, project: o.project, projectName: o.name, rate: 48000, slots: [{ key: s.key, plugin: s.plugin, bypass: true, by: s.by, params: s.params, state: null }] });
+    for (;;) {
+      const c = await ws.next((x: { t: string; track?: string }) => (x.t === "chain" && x.track === id) || x.t === "error", false, 120_000);
+      if (c.t === "error") throw new Error(`${s.name}: ${c.message ?? c.code}`);
+      const st = c.slots?.[0]?.status;
+      if (st === "ok") break;
+      if (st && st !== "loading") throw new Error(`${s.name} didn't load here (${st})`);
+    }
+    ws.send({ t: "state", track: id, key: s.key });
+    const st = await ws.next((x: { t: string; key?: string; track?: string }) => x.t === "state" && x.track === id && x.key === s.key, false, 30_000);
+    ws.send({ t: "unchain", track: id });
+    return { data: st.data, params: st.params ?? [] };
+  } finally { await close(); }
+}
+
+/**
+ * A Spectrasonics plug-in's saved settings (an AU's ClassInfo: a property list whose data0 is the plug-in's own
+ * XML) with one element changed: `edit` gets the XML and gives it back. Through plutil, so Mac only, as the
+ * plug-ins are. Kept by hash in the project when large, as the app keeps them.
+ */
+function editSpectrasonicsState(o: Open, t: Track, s: FxSlot, state: { data: string; params: (FxParamInfo & { v: number })[] }, edit: (xml: string) => string) {
+  const dir = mkdtempSync(join(tmpdir(), "togeda-state-")), bin = join(dir, "s.plist");
+  try {
+    writeFileSync(bin, Buffer.from(state.data, "base64"));
+    const xmlPlist = execFileSync("plutil", ["-convert", "xml1", "-o", "-", bin], { encoding: "utf8", maxBuffer: 64 << 20 });
+    const m = /(<key>data0<\/key>\s*<data>)([\s\S]*?)(<\/data>)/.exec(xmlPlist);
+    if (!m) throw new Error(`${s.name}: its saved settings aren't the kind Togeda can change (no data0)`);
+    const xml = Buffer.from(m[2].replace(/\s+/g, ""), "base64").toString("utf8");
+    const next = edit(xml);
+    writeFileSync(join(dir, "x.plist"), xmlPlist.slice(0, m.index) + m[1] + Buffer.from(next, "utf8").toString("base64") + m[3] + xmlPlist.slice(m.index + m[0].length));
+    execFileSync("plutil", ["-convert", "binary1", "-o", bin, join(dir, "x.plist")]);
+    const bytes = readFileSync(bin), b64 = bytes.toString("base64");
+    if (b64.length <= MAX_FX_STATE) o.model.setFxState(t.id, s.key, s.plugin, b64, state.params);
+    else { const hash = createHash("sha256").update(bytes).digest("hex"); o.parts.plugins.set(hash, b64); o.model.setFxStateHash(t.id, s.key, s.plugin, hash, state.params); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * `fx <p> <track> patch <n> [<name>] [--search words] [--category … --mood … …] [--list n] [--part 1-8]`: a
+ * Spectrasonics patch (Omnisphere, Keyscape, Trilian) from the person's own library files on this Mac into that
+ * insert's part (1 by default; a multi's other parts as they were): by its name, else the best match of the
+ * filters and words in the mapped library (togeda library map <plug-in>); --list shows the first n instead.
+ * Leo 2026-11-28, "load from your Omnisphere library", "load all patches", "by category and filters too?".
+ */
+async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: Args): Promise<string> {
+  const product = ["Omnisphere", "Keyscape", "Trilian"].find((p) => s.name.toLowerCase().includes(p.toLowerCase()));
+  if (!product || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: patches load only into Spectrasonics plug-ins (Omnisphere, Keyscape, Trilian)`);
+  const filters = filterFlags(a), search = typeof a.flags.search === "string" ? a.flags.search.split(/\s+/) : [];
+  let pick = name;
+  if (!name || Object.keys(filters).length || search.length || a.flags.list) {
+    const lib = mappedLibrary(product);
+    if (!lib) throw new Error(`togeda library map ${product} first (filters and search use the map)`);
+    const hits = libFind(lib.entries.filter((e) => e.kind !== "multi"), filters, [...(name ? name.split(/\s+/) : []), ...search]);
+    if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [...hits.slice(0, n).map((e, i) => `${i + 1} ${entryLine(e)}`), `${hits.length} found`].join("\n"); }
+    if (!hits.length) throw new Error(`no ${product} patch with those filters and words (library find ${product} … shows what there is)`);
+    pick = hits[0].name;
+  }
+  const patch = spectrasonicsPatch(product, pick);
+  if (!patch) throw new Error(`no ${product} patch "${pick}" in this Mac's library files`);
+  const part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
+  if (part < 1 || part > 8) throw new Error("--part is 1 to 8");
+  const state = await currentState(o, t, s);
+  editSpectrasonicsState(o, t, s, state, (xml) => {
+    // The multi's parts are its <SynthEngine> elements in order; part n's is swapped for the patch's.
+    let at = -1;
+    for (let k = 0; k < part; k++) { at = xml.indexOf("<SynthEngine", at + 1); if (at < 0) throw new Error(`${s.name}'s settings have no part ${part}`); }
+    const end = xml.indexOf("</SynthEngine>", at);
+    return xml.slice(0, at) + patch.engine + xml.slice(end + "</SynthEngine>".length);
+  });
+  return `${s.name} part ${part}: ${patch.name}  [${patch.folder}]`;
+}
+
+/** Omnisphere's values as its files keep them: a 32-bit float's bits in hex ("3f800000" is 1), "0" for 0. */
+const omniHex = (v: number) => { if (v === 0) return "0"; const b = Buffer.alloc(4); b.writeFloatBE(v); return b.toString("hex").replace(/^0+(?=.)/, ""); };
+
+/**
+ * Where an Omnisphere effects rack sits in its saved XML: a part's own rack (`part`, the default), one of its
+ * four layers' (`layer:a`-`layer:d`), an Aux's (`aux:1`-`aux:4`) or the Master's. Gives the rack's inside's
+ * start and end.
+ */
+function omniRack(xml: string, to: string, part: number): { a: number; b: number } {
+  const inner = (open: string, close: string, from = 0, until = xml.length) => {
+    const i = xml.indexOf(open, from);
+    if (i < 0 || i > until) throw new Error(`no ${to} effects rack in these settings`);
+    const a = xml.indexOf(">", i) + 1, b = xml.indexOf(close, a);
+    return { a, b };
+  };
+  const t = to.toLowerCase();
+  if (t === "master") return inner("<MEffRack", "</MEffRack>");
+  const aux = /^aux:?([1-4])$/.exec(t);
+  if (aux) return inner(`<AEffRack${Number(aux[1]) - 1}`, `</AEffRack${Number(aux[1]) - 1}>`);
+  let at = -1;
+  for (let k = 0; k < part; k++) { at = xml.indexOf("<SynthEngine", at + 1); if (at < 0) throw new Error(`no part ${part}`); }
+  const end = xml.indexOf("</SynthEngine>", at);
+  const layer = /^layer:?([a-d])$/.exec(t);
+  if (layer) {
+    let v = at;
+    for (let k = 0; k <= "abcd".indexOf(layer[1]); k++) { v = xml.indexOf("<VOICE", v + 1); if (v < 0 || v > end) throw new Error(`part ${part} has no layer ${layer[1].toUpperCase()}`); }
+    return inner("<EFFRACK", "</EFFRACK>", v, xml.indexOf("</VOICE>", v));
+  }
+  if (t !== "part") throw new Error("--to part | layer:a-d | aux:1-4 | master");
+  return inner("<EFFRACK", "</EFFRACK>", xml.lastIndexOf("</VOICE>", end), end);
+}
+
+/**
+ * `fx <p> <track> fxrack <n> <rack preset> [--to …] [--part n]`: one of Omnisphere's FX rack presets (its library's
+ * Racks) onto a part, layer, Aux or the Master; `fx … effect <n> <effect> [--preset <name>] [--slot 1-4] [--to …]
+ * [--part n] [--set P3=0.4,P5=0.2] [--off]`: one unit (PRO-Verb, Vintage British Desk…) into a slot, from its own
+ * preset or its default, with settings by number (0-1): the library files don't name them; --off empties the slot.
+ * Read from the person's own library files and written into the saved state, as patches are.
+ */
+async function omnisphereFx(o: Open, t: Track, s: FxSlot, action: "fxrack" | "effect", name: string, a: Args): Promise<string> {
+  if (!/omnisphere/i.test(s.name) || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: Omnisphere's effects only go into Omnisphere`);
+  const to = typeof a.flags.to === "string" ? a.flags.to : "part", part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
+  let mods: string[] = [], said = "";
+  if (action === "fxrack") {
+    if (!name) throw new Error("fx … fxrack <n> <rack preset name> (library find Omnisphere --kind rack lists them)");
+    const r = spectrasonicsFx("Omnisphere", "rack", name);
+    if (!r) throw new Error(`no Omnisphere FX rack "${name}" in this Mac's library files`);
+    mods = r.modules; said = `rack ${r.name} [${r.folder}]`;
+  } else if (!a.flags.off) {
+    if (!name) throw new Error("fx … effect <n> <effect name> [--preset …] (library filters Omnisphere --filter library lists the effects)");
+    const r = spectrasonicsFx("Omnisphere", "effect", typeof a.flags.preset === "string" ? a.flags.preset : "Default Preset", name) ?? spectrasonicsFx("Omnisphere", "effect", "", name);
+    if (!r) throw new Error(`no Omnisphere effect "${name}" in this Mac's library files`);
+    mods = r.modules.slice(0, 1); said = `${r.folder} ${r.name}`;
+  }
+  const sets = typeof a.flags.set === "string" ? a.flags.set.split(",").map((x) => x.split("=")).map(([k, v]) => [k.trim().toUpperCase(), Math.max(0, Math.min(1, Number(v)))] as const) : [];
+  if (sets.some(([k, v]) => !/^P\d+$/.test(k) || !Number.isFinite(v))) throw new Error("--set P<n>=<0-1>, for example --set P3=0.4");
+  const state = await currentState(o, t, s);
+  let before: string[] = [];
+  editSpectrasonicsState(o, t, s, state, (xml) => {
+    const r = omniRack(xml, to, part);
+    const have = [...xml.slice(r.a, r.b).matchAll(/<EFFMODULE\b[\s\S]*?<\/EFFMODULE>/g)].map((x) => x[0]);
+    before = have.map((x) => /Type="([^"]*)"/.exec(x)?.[1] ?? "?");
+    const empty = (have[0] ?? "").replace(/Type="[^"]*"/, 'Type="No Effect"').replace(/ P(\d+)="[^"]*"/g, ' P$1="0"').replace(/Active="[^"]*"/, 'Active="0"');
+    let next: string[];
+    if (action === "fxrack") next = have.map((_, i) => mods[i] ?? empty);
+    else {
+      const slot = a.flags.slot !== undefined ? Math.round(num(a.flags.slot, "slot")) - 1 : Math.max(0, before.indexOf("No Effect"));
+      if (slot < 0 || slot >= have.length) throw new Error(`--slot is 1 to ${have.length}`);
+      let unit = a.flags.off ? empty : mods[0] ?? have[slot];
+      if (!a.flags.off && !mods.length) unit = have[slot];
+      for (const [k, v] of sets) unit = new RegExp(` ${k}="`).test(unit) ? unit.replace(new RegExp(` ${k}="[^"]*"`), ` ${k}="${omniHex(v)}"`) : unit;
+      next = have.map((x, i) => (i === slot ? unit : x));
+      said = `${said || "slot"} in slot ${slot + 1}${sets.length ? ` (${sets.map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}`;
+    }
+    return xml.slice(0, r.a) + next.join(" ") + xml.slice(r.b);
+  });
+  return `${s.name} ${to === "part" ? `part ${part}` : to}: ${action === "effect" && a.flags.off ? "slot emptied" : said} (was: ${before.join(", ")})`;
 }
 
 /** A section's time, as the app has it: the last one ends at the project's end, on a whole bar. */
@@ -2836,6 +3029,12 @@ export const OPS: Record<string, Op> = {
         return [`${s.name} (${s.vendor} ${s.format})${s.bypass ? " bypassed" : ""}`, ...(info.length
           ? info.map((x) => `  ${x.id}  ${x.name}  ${p[x.id] ?? x.text ?? "?"}${x.unit && p[x.id] !== undefined ? ` ${x.unit}` : ""}`)
           : ["  no parameter names: the plug-in host couldn't load it here (set by id meanwhile)"]), ...Object.entries(p).filter(([k]) => !info.some((x) => x.id === k)).map(([k, v]) => `  ${k}  ${v}`)].join("\n");
+      } else if (action === "fxrack" || action === "effect") {
+        // Omnisphere's own effects (Leo 2026-11-28, "omnisphere fx as well?"): a rack preset, or one unit and its settings.
+        return omnisphereFx(o, m.track(t.id) ?? t, s, action, args.slice(1).join(" "), a);
+      } else if (action === "patch") {
+        // A Spectrasonics patch from the person's own library files, by name or by filters (Leo 2026-11-28).
+        return spectrasonicsLoad(o, m.track(t.id) ?? t, s, args.slice(1).join(" "), a);
       } else if (action === "presets" || action === "preset") {
         // The plug-in's own presets (its factory list and preset files), through the headless plug-in host.
         return pluginPresets(o, m.track(t.id) ?? m.masterTrack() ?? t, s, action === "preset" ? args.slice(1).join(" ") : null, action === "presets" ? args.slice(1).join(" ") : "");

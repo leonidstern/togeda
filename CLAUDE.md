@@ -798,8 +798,14 @@ follow, add one line here in the same PR.
   their notes or loops.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
-  the computer (~/.togeda/libraries); readable library files (Omnisphere's)
-  are names, tags and descriptions to suggest, never loaded from outside.
+  the computer (~/.togeda/libraries); readable library files are names, tags
+  and descriptions to suggest. Spectrasonics' are the exception (Leo
+  2026-11-28, "load from your Omnisphere library", "load all patches", "by
+  category and filters too?", "omnisphere fx as well?"): agents load any
+  patch, FX rack or effect from the person's own library files on this Mac
+  into Omnisphere's saved state (`fx … patch|fxrack|effect`, filters from
+  `library filters`), locally only, never uploaded or shared outside the
+  project.
   Patterns (Leo 2026-11-28, "groove midi plus rules"): Togeda's own rules
   for electronic drums, bass and chords, plus Groove MIDI (CC BY) fetched
   to the computer on request and credited; no other MIDI pattern sources.

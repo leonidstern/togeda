@@ -430,6 +430,29 @@ public:
 
     bool hasEditor() override { return true; }  // a generic panel when the unit has no view
 
+    // Some instruments start their sound engine only once their editor's view exists (Spectrasonics: Omnisphere
+    // played nothing, peak 0, until its view was made; with it, sound at once, 2026-11-28). For those the view is
+    // made and kept, never put in a window: nothing shows. `then` runs once it's there (or at once for others).
+    static bool needsView(const AudioComponentDescription& d) { return d.componentManufacturer == 'GOSW'; }
+    void wakeView(std::function<void()> then) {
+        if (!needsView(au_.componentDescription)) return then();
+        auto done = std::make_shared<std::function<void()>>(std::move(then));
+        AuPlugin* me = this;
+        const std::shared_ptr<std::atomic<bool>> alive = alive_;
+        // On the main thread, with AppKit up (the headless host's helper has no app of its own: one with no Dock
+        // icon): the unit makes windows of its own while it builds its view, and AppKit allows that only there.
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (!NSApp) { [NSApplication sharedApplication]; NSApp.activationPolicy = NSApplicationActivationPolicyProhibited; }
+          [me->au_ requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
+            void (^keep)(void) = ^{
+              if (alive->load() && vc) { me->hiddenView_ = vc; (void)vc.view; }
+              (*done)();
+            };
+            if ([NSThread isMainThread]) keep(); else dispatch_async(dispatch_get_main_queue(), keep);
+          }];
+        });
+    }
+
     void openEditor(const std::string& title) override {
         if (window_) return bringToFront(window_);
         AuPlugin* me = this;
@@ -532,6 +555,7 @@ private:
     AUParameterObserverToken token_ = nullptr;
     DawLatencyObserver* latencyObserver_ = nil;
     NSWindow* window_ = nil;
+    NSViewController* hiddenView_ = nil;  // wakeView: made, never shown
     AUViewControllerBase* vc_ = nil;
     DawEditorWindowDelegate* delegate_ = nil;
 };
@@ -594,7 +618,8 @@ private:
               if (retryOutOfProcess) return instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, done, false);
               return (*done)(nullptr, error);
           }
-          (*done)(std::move(p), {});
+          AuPlugin* raw = p.release();
+          raw->wakeView([raw, done] { (*done)(std::unique_ptr<Plugin>(raw), {}); });
         }];
     }
 };

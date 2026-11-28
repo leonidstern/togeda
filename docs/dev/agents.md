@@ -386,10 +386,39 @@ files; these load by name with `fx … preset`) and, through
 `LIBRARY_READERS`, library files it keeps in a readable form
 (Spectrasonics' STEAM `Settings Library/**.db`: an XML file table, then each
 patch with its `ATTRIB_VALUE_DATA` tags and description; Omnisphere here:
-36,159 patches in 1.3 s). `library search` reads them all. Omnisphere's
-patches can't be loaded from outside (the instrument isn't hosted; FX-
-Omnisphere's state ignores a patch written into it), so those are picked in
-its own browser; agents suggest them by name. Nothing is sent anywhere.
+35,663 patches, 496 multis and its FX presets, 38,548 items in 4 s). `library
+search` reads them all.
+
+Spectrasonics patches and FX load (Leo 2026-11-28, "load from your Omnisphere
+library", "load all patches", "by category and filters too?", "omnisphere fx as
+well?"): from the person's own library files on this Mac into the insert's saved
+state (the AU's ClassInfo, whose `data0` is the plug-in's own XML; edited through
+plutil, kept by hash in the project when large), never fetched or sent anywhere.
+- `library filters Omnisphere [--filter mood]`: each filter and its values, as the
+  files hold them: library, category, subcategory, kind (patch, multi, rack,
+  effect), type, genre, mood, complexity, timbre, soundsource, author, keyword,
+  group, model, technique, gender, osctype. The files have no envelope tag.
+- `library find Omnisphere [words] --category Strings --mood Dark,Tense --timbre
+  Bowed`: filters AND together, values within one OR (equal, or contained, any
+  case); words in the name rank first.
+- `fx <p> <track> patch <n> "Bow Flow Strings" [--part 1-8]`, or the same filters
+  and `--search "dark strings"` for the best match, `--list 20` for the first 20.
+  The patch replaces that part's `<SynthEngine>` and keeps its own FX.
+- `fx … fxrack <n> "Majestic Hall" [--to part | layer:a-d | aux:1-4 | master]`: one of
+  the library's FX racks (`--kind rack`) into that rack's 4 slots;
+  `fx … effect <n> PRO-Verb [--preset Ambience] [--slot 1-4] [--set P0=0.3] [--off]`:
+  one unit from its own preset. Settings go by number (P0-P14, 0-1): the files
+  don't name them (PRO-Verb's P0 is its mix: 0 brought a hit back to dry).
+  Checked silently on one taiko hit: Majestic Hall made the tail 3.4 → 5.1 s long
+  and the level 1-3 s after it −46.8 → −24.0 dB.
+
+Omnisphere headless (2026-11-28): its engine starts only once its editor view
+exists, so the AU host makes that view for Spectrasonics instruments and never
+shows it (`AuPlugin::wakeView`, no window, nothing on screen), and the headless
+host's plug-in helper keeps a real main thread (a CFRunLoop instead of
+`dispatch_main`, whose pool threads made Omnisphere's view creation crash).
+Before: peak 0 on every note; after: a test bounce at −18.7 LUFS. Other
+vendors' library files stay names to suggest: picked in their own browser.
 
 **Freesound** (Leo 2026-11-28, "use freesound for now": the one third-party
 service allowed for sounds): `togeda library freesound <words>` searches

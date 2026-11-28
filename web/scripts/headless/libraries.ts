@@ -5,9 +5,135 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-export type LibEntry = { name: string; folder: string; tags?: Record<string, string[]>; description?: string; source: "host" | "files" };
+export type LibEntry = { name: string; folder: string; tags?: Record<string, string[]>; description?: string; source: "host" | "files"; kind?: "patch" | "multi" | "rack" | "effect" };
+
+/**
+ * A sound's attributes as its plug-in's own browser filters them (Leo 2026-11-28, "by category and filters
+ * too?"): library, category and subcategory from where it sits, then every tag the library files hold (type,
+ * genre, mood, complexity, timbre, sound source, author, keyword, group, model, technique, gender, osc type…),
+ * keys in lower case without spaces ("Osc Type" is osctype, also osc).
+ */
+export function facets(e: LibEntry): Record<string, string[]> {
+  const parts = e.folder.split("/"), out: Record<string, string[]> = {};
+  const put = (k: string, v: string[]) => { if (v.length) (out[k] ??= []).push(...v); };
+  put("library", parts[0] ? [parts[0]] : []);
+  put("category", parts[1] ? [parts[1]] : []);
+  put("subcategory", parts[2] ? [parts.slice(2).join("/")] : []);
+  put("directory", e.folder ? [e.folder] : []);
+  if (e.kind) put("kind", [e.kind]);
+  for (const [k, v] of Object.entries(e.tags ?? {})) {
+    const key = k.toLowerCase().replace(/\s+/g, "");
+    put(key, v);
+    if (key === "keywords") put("keyword", v);
+    if (key === "osctype") put("osc", v);
+  }
+  return out;
+}
+
+/** Facet names a filter flag may use for another (the browser's words). */
+const FACET_ALIAS: Record<string, string> = { source: "soundsource", sound: "soundsource", tag: "keyword", tags: "keyword", lib: "library", dir: "directory", subcat: "subcategory", cat: "category" };
+
+/**
+ * Sounds by filters and words: filters combine with AND, the values of one filter with OR (a value matches a
+ * facet's value that equals it or contains it, any case); words must all appear in the name, folder, tags or
+ * description. Best first: words in the name, then exact filter values, then the shorter name.
+ */
+export function libFind(entries: LibEntry[], filters: Record<string, string[]>, words: string[]): LibEntry[] {
+  const want = Object.entries(filters).map(([k, v]) => [FACET_ALIAS[k.toLowerCase()] ?? k.toLowerCase().replace(/[\s_-]+/g, ""), v.map((x) => x.toLowerCase())] as const);
+  const w = words.map((x) => x.toLowerCase()).filter(Boolean);
+  const scored: { e: LibEntry; score: number }[] = [];
+  for (const e of entries) {
+    const f = facets(e);
+    let score = 0, ok = true;
+    for (const [k, vals] of want) {
+      const have = (f[k] ?? []).map((x) => x.toLowerCase());
+      const exact = vals.some((v) => have.includes(v));
+      if (!exact && !vals.some((v) => have.some((h) => h.includes(v)))) { ok = false; break; }
+      score += exact ? 2 : 1;
+    }
+    if (!ok) continue;
+    if (w.length) {
+      const name = e.name.toLowerCase(), hay = `${name} ${e.folder} ${Object.values(e.tags ?? {}).flat().join(" ")} ${e.description ?? ""}`.toLowerCase();
+      if (!w.every((x) => hay.includes(x))) continue;
+      score += 3 * w.filter((x) => name.includes(x)).length;
+    }
+    scored.push({ e, score });
+  }
+  return scored.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length).map((x) => x.e);
+}
+
+/** Each filter's values and how many sounds have them, most first. */
+export function libFacetValues(entries: LibEntry[]): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const e of entries) for (const [k, vs] of Object.entries(facets(e))) {
+    if (k === "directory" || k === "featuredorder" || k === "imageartisturl") continue;
+    const m = out.get(k) ?? new Map<string, number>();
+    for (const v of new Set(vs)) m.set(v, (m.get(v) ?? 0) + 1);
+    out.set(k, m);
+  }
+  return out;
+}
 
 const unXml = (t: string) => t.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+/**
+ * One Spectrasonics patch's sound (its <SynthEngine> element) from the person's own library files on this Mac, by
+ * name (exact, else the first that contains it), for `fx … patch` (Leo 2026-11-28, "load from your Omnisphere
+ * library"): read here, put into that plug-in's saved state on this computer, never fetched or sent anywhere.
+ */
+export function spectrasonicsPatch(product: string, want: string): { name: string; folder: string; engine: string } | null {
+  const hit = spectrasonicsFile(product, "Patches", /\.prt_[a-z]+$/, want, (xml) => { const a = xml.indexOf("<SynthEngine"), b = xml.lastIndexOf("</SynthEngine>"); return a < 0 || b < a ? null : xml.slice(a, b + "</SynthEngine>".length); });
+  return hit && { name: hit.name, folder: hit.folder, engine: hit.body };
+}
+
+/**
+ * An Omnisphere FX preset from the person's own library files: a rack (.fxr_rmx: its effect units in order) or
+ * one effect's preset (.fxp_rmx, in the folder of its effect), each unit as the <EFFMODULE> a saved state holds.
+ * `effect` narrows a preset name to that effect's folder (PRO-Verb's "Ambience").
+ */
+export function spectrasonicsFx(product: string, kind: "rack" | "effect", want: string, effect?: string): { name: string; folder: string; modules: string[] } | null {
+  const hit = spectrasonicsFile(product, join("Presets"), kind === "rack" ? /\.fxr_rmx$/ : /\.fxp_rmx$/, want, (xml) => {
+    const mods = [...xml.matchAll(/<(EFFMODULE|SAGEEffect)\b[\s\S]*?<\/\1>/g)].map((x) => x[0].replace(/^<SAGEEffect/, "<EFFMODULE").replace(/<\/SAGEEffect>$/, "</EFFMODULE>").replace(/(<EFFMODULE\b(?![^>]*MixLock)[^>]*?)\s*>/, '$1  MixLock="0" >'));
+    return mods.length ? mods.join("\u0000") : null;
+  }, effect);
+  return hit && { name: hit.name, folder: hit.folder, modules: hit.body.split("\u0000") };
+}
+
+function spectrasonicsFile(product: string, under: string, ext: RegExp, want: string, take: (xml: string) => string | null, folderHas?: string): { name: string; folder: string; body: string } | null {
+  const roots = [join(homedir(), "Library/Application Support/Spectrasonics/STEAM"), "/Library/Application Support/Spectrasonics/STEAM"];
+  const root = roots.map((r) => join(r, product, "Settings Library", under)).find((p) => existsSync(p));
+  if (!root) return null;
+  const w = want.toLowerCase(), fh = folderHas?.toLowerCase();
+  type Hit = { name: string; folder: string; body: string };
+  let near: Hit | null = null;
+  const walk = (dir: string): Hit | null => {
+    for (const n of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, n.name);
+      if (n.isDirectory()) { const r = walk(p); if (r) return r; continue; }
+      if (!n.name.endsWith(".db")) continue;
+      const raw = readFileSync(p), end = raw.indexOf("</FileSystem>");
+      if (raw.subarray(0, 12).toString() !== "<FileSystem>" || end < 0) continue;
+      const head = raw.subarray(0, end).toString("utf8"), bodyAt = end + "</FileSystem>".length + 1, stack: string[] = [];
+      for (const m of head.matchAll(/<DIR name="([^"]*)">|<\/DIR>|<FILE name="([^"]*)" offset="(\d+)" size="(\d+)"/g)) {
+        if (m[1] !== undefined) { stack.push(m[1]); continue; }
+        if (m[0] === "</DIR>") { stack.pop(); continue; }
+        if (!m[2] || !ext.test(m[2])) continue;
+        const folder = unXml([n.name.replace(/\.db$/, ""), ...stack].join("/"));
+        if (fh && !folder.toLowerCase().includes(fh)) continue;
+        const name = unXml(m[2].replace(ext, "")), plain = name.replace(/^[A-Z]+ │ /, "").replace(/║.*$/, "").replace(/^\d+\. /, "").toLowerCase();
+        const exact = name.toLowerCase() === w || plain === w;
+        if (!exact && (near || !name.toLowerCase().includes(w))) continue;
+        const body = take(raw.subarray(bodyAt + Number(m[3]), bodyAt + Number(m[3]) + Number(m[4])).toString("utf8"));
+        if (!body) continue;
+        const hit = { name, folder, body };
+        if (exact) return hit;
+        near = hit;
+      }
+    }
+    return null;
+  };
+  return walk(root) ?? near;
+}
+
 /** Spectrasonics (Omnisphere, Keyscape, Trilian): STEAM/<product>/Settings Library/**.db, each a file table then the patches. */
 function spectrasonicsLibrary(product: string): LibEntry[] {
   const roots = [join(homedir(), "Library/Application Support/Spectrasonics/STEAM"), "/Library/Application Support/Spectrasonics/STEAM"];
@@ -25,7 +151,7 @@ function spectrasonicsLibrary(product: string): LibEntry[] {
         for (const m of head.matchAll(/<DIR name="([^"]*)">|<\/DIR>|<FILE name="([^"]*)" offset="(\d+)" size="(\d+)"/g)) {
           if (m[1] !== undefined) stack.push(m[1]);
           else if (m[0] === "</DIR>") stack.pop();
-          else if (m[2] && /\.(prt|mlt)_omn$|\.(prt|mlt)_[a-z]+$/.test(m[2])) {
+          else if (m[2] && /\.(prt|mlt)_[a-z]+$|\.fx[rp]_rmx$/.test(m[2])) {
             const chunk = raw.subarray(bodyAt + Number(m[3]), bodyAt + Number(m[3]) + Math.min(Number(m[4]), 200_000)).toString("utf8");
             const a = /ATTRIB_VALUE_DATA="([^"]*)"/.exec(chunk);
             const tags: Record<string, string[]> = {};
@@ -37,7 +163,8 @@ function spectrasonicsLibrary(product: string): LibEntry[] {
               if (k.startsWith("_") || k === "size" || k === "URL") continue;
               if (k === "Description") description = unXml(v); else (tags[k] ??= []).push(unXml(v));
             }
-            out.push({ name: unXml(m[2].replace(/\.(prt|mlt)_[a-z]+$/, "")), folder: unXml([n.name.replace(/\.db$/, ""), ...stack].join("/")), tags, description, source: "files" });
+            out.push({ name: unXml(m[2].replace(/\.(prt|mlt)_[a-z]+$|\.fx[rp]_rmx$/, "")), folder: unXml([n.name.replace(/\.db$/, ""), ...stack].join("/")), tags, description, source: "files",
+              kind: /\.mlt_[a-z]+$/.test(m[2]) ? "multi" : /\.fxr_rmx$/.test(m[2]) ? "rack" : /\.fxp_rmx$/.test(m[2]) ? "effect" : "patch" });
           }
         }
       }
