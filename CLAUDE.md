@@ -725,6 +725,8 @@ follow, add one line here in the same PR.
   Stem Tracks button beside All/None/Selected Tracks; `togeda bounce --stems`
   follows it (`--tracks A,B`, `--all-tracks`), `conventions --check` flags
   extra or missing stem files.
+- `togeda guide <project>` (2026-11-28): the skill, then that project's
+  conventions and Notes, one read per project; `togeda guide` alone is the skill.
 - Conventions bench (Leo 2026-11-28, "build it after #305"): five delivery
   specs an agent turns into conventions with the togeda CLI only, scored on
   what the project ends up as (`web/scripts/conventions-bench.mjs`); reference

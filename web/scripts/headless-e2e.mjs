@@ -308,6 +308,18 @@ try {
     togeda("brief", Cp, "--add", "Mood: bright");
     ok(/Am F C G[\s\S]*Mood: bright/.test(togeda("brief", Cp)), "brief: the plan in the project's Notes");
   }
+  // togeda guide <project>: the skill, then that project's conventions (words and JSON) and its Notes, in one read.
+  {
+    const G = join(tmp, "Guided");
+    togeda("new", G);
+    togeda("track", G, "DX Stem");
+    togeda("conventions", G, "add", "DX", "--output", "DX Stem");
+    togeda("brief", G, "Client hates reverb on VO");
+    const page = togeda("guide", G), plain = togeda("guide");
+    ok(page.startsWith(plain) && /## This project: Guided/.test(page) && /Tracks named DX…: Output DX Stem/.test(page)
+      && /"stemFiles"/.test(page) && /Client hates reverb on VO/.test(page), "guide <project>: the skill, its conventions and Notes");
+    ok(!/## This project/.test(plain), "guide alone: just the skill");
+  }
   const self = json("compare", P, "--before").result;
   ok(/before the last run/.test(self.comparedWith) && self.lufs[2] !== 0, "compare --before: the mix against itself before the last run (level)");
   ok(after.every((t) => Math.abs(t.lufs - -24) < 0.6), `level: every track at the target (${after.map((t) => t.lufs).join(", ")})`);

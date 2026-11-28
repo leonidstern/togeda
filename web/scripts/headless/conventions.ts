@@ -48,6 +48,17 @@ const color = (v: string): number => {
 };
 const minus = (x: number) => String(x).replace("-", "−");
 
+/**
+ * `togeda guide <project>` (Leo 2026-11-28): the project's part of the guide, after the skill: its
+ * conventions in words and as JSON, and its shared Notes, so an agent reads one project-specific page.
+ */
+export function projectGuide(o: Host): string {
+  const c = readConventions(o.model), notes = o.model.notes().trim();
+  return [`## This project: ${o.name}`, "",
+    "### Its conventions (`togeda conventions <p> --check` when you're done)", "", lines(c), "", "```json", JSON.stringify(listing(c, o)), "```", "",
+    "### Its Notes (written by the people on it)", "", notes || "(none)"].join("\n");
+}
+
 function listing(c: Conventions, o: Host) {
   const m = o.model, all = [...m.tracks(), ...m.returns()];
   const nameOf = (id: string | null) => (id ? all.find((t) => t.id === id)?.name ?? "?" : "Main");

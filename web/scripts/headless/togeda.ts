@@ -25,7 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
-import { applyConventions, conventionStemNames, conventionStemTracks, conventionsOp } from "./conventions";
+import { applyConventions, conventionStemNames, conventionStemTracks, conventionsOp, projectGuide } from "./conventions";
 import { loudnessMiss, readConventions } from "../../src/arrange/conventions";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
@@ -2265,7 +2265,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
-      "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
+      "togeda guide [<project>]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); with a project, its conventions and Notes too",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
@@ -2281,8 +2281,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
   }
   if (cmd === "guide") {
-    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
-    return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header;
+    // with a project, that project's conventions and Notes after it (conventions.ts projectGuide).
+    const skill = readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    return rest[0] && !rest[0].startsWith("--") ? `${skill}\n\n${projectGuide(await openKept(rest[0]))}` : skill;
   }
   if (cmd === "picture") {
     // togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]] (Leo 2026-11-28, video from the

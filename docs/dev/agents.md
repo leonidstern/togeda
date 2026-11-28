@@ -101,6 +101,11 @@ second fill, no toast. `bounce --stems` names stems by the pattern (with
 first, check after, and how to turn a delivery spec into conventions. Test:
 `web/scripts/conventions-e2e.mjs` (local-tests).
 
+**A guide per project** (2026-11-28): `togeda guide <project>` prints the
+skill, then that project's conventions (in words and as JSON) and its shared
+Notes (`projectGuide` in `scripts/headless/conventions.ts`), so an agent reads
+one project-specific page; `togeda guide` alone is the skill as before.
+
 **Conventions bench** (Leo 2026-11-28, "build it after #305"):
 `web/scripts/conventions-bench.mjs` gives an agent five delivery specs
 (`conventions-bench/*.txt`: a US network episode with DX/MX/FX at -24 LKFS, a

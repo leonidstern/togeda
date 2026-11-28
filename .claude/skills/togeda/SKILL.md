@@ -29,10 +29,12 @@ command; `pnpm togeda guide` prints this page.
   (`--sections` for its sections too).
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
   their `#id`, sections. `togeda json <project>` gives the same as JSON.
-- **Read the project's conventions:** `togeda conventions <project> --json`
-  (track colors, Outputs and timebase by name; stem names; loudness target).
-  Follow them, and check your work against them when you're done
-  (`--check`, below). See [Project Conventions](#project-conventions).
+- **Read this page for the project:** `togeda guide <project>` prints this
+  guide, then that project's conventions (track colors, Outputs and
+  timebase by name; stem names; loudness target; in words and as JSON) and
+  its shared Notes. Follow them, and check your work against them when
+  you're done (`togeda conventions <project> --check`). See [Project
+  Conventions](#project-conventions).
 
 ## How things are written
 
@@ -140,7 +142,7 @@ again), and say so. `togeda bounce --stems` names stems by them (with
 `--tracks A,B` or `--all-tracks` to choose otherwise), and `bounce` notes when
 the mix misses the target. Nothing changes the audio.
 
-- **Before:** `togeda conventions <p> --json`.
+- **Before:** `togeda guide <p>` (or just `togeda conventions <p> --json`).
 - **After:** `togeda conventions <p> --check` lists what doesn't follow them:
   tracks with another color, Output or timebase than their rule; stems in the
   newest `Bounced Files/… stems` folder not named by the pattern, missing,
