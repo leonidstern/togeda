@@ -338,6 +338,16 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
+  MIDI recording and Capture (pick 1): controllers through the app reach the
+  armed MIDI track (else the selected one) twice: the app hands them to its
+  chain's first plug-in with the next block (`midiThru`, Chain::liveMidi),
+  and the page (`midi` with `age` ms) records them at the heard tick
+  (arrange/midiRecord.ts); a take goes into the MIDI clip it falls inside,
+  else a new clip on whole bars, lanes included. Capture MIDI (Cmd+Shift+C,
+  Live's key) takes the last phrase (10 s gaps) of the last 10 minutes.
+  Chains run only while playing and ahead of the output (BridgeStreams, in
+  Browser and Native), so the instrument sounds only while playing and late
+  by the cue; playing it while stopped and with low latency is not built.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
@@ -347,7 +357,8 @@ follow, add one line here in the same PR.
   on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
   setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
   left on an audio track, audio dropped on a MIDI track gets its own track);
-  MIDI tracks have no Record Enable, Input or Session View slots; + Audio,
+  MIDI tracks have no Input or Session View slots (Record Enable came
+  back for MIDI recording, pick 1); + Audio,
   + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
   REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);

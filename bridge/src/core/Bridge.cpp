@@ -194,6 +194,7 @@ struct Bridge::Session {
     // (track, slot key, slot serial) -> parameter indices: a change belongs to the plug-in that made it
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
+    std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
 };
 
@@ -268,6 +269,7 @@ bool Bridge::start() {
             std::lock_guard<std::mutex> lock(midiMutex_);
             if (midiQueue_.size() >= 4096) return;  // the page is far behind: drop, don't grow
             midiQueue_.emplace_back(port, std::vector<uint8_t>(d, d + n));
+            midiAt_.push_back(nowMs());
             if (midiFlushing_) return;
             midiFlushing_ = true;
             onMain([this] { flushMidi(); });
@@ -1950,16 +1952,31 @@ void Bridge::sendMidiOwner() {
 // Input since the last flush, to the page that owns the controllers.
 void Bridge::flushMidi() {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> q;
+    std::vector<double> at;
     {
         std::lock_guard<std::mutex> lock(midiMutex_);
         q.swap(midiQueue_);
+        at.swap(midiAt_);
         midiFlushing_ = false;
     }
     auto it = sessions_.find(midiOwner_);
     if (q.empty() || it == sessions_.end() || !it->second->authed) return;
+    // Played on the armed MIDI track (Leo 2026-11-28, pick 1): its instrument gets notes, controllers and pitch
+    // bend straight away, with the next block it plays, while the page records them.
+    Session& s = *it->second;
+    if (!s.thru.empty()) {
+        auto tr = s.tracks.find(s.thru);
+        if (tr != s.tracks.end() && tr->second.chain)
+            for (auto& [port, d] : q)
+                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0) tr->second.chain->liveMidi(d.data(), d.size());
+    }
     json ev = json::array();
     for (auto& [port, d] : q) ev.push_back({port, d});
-    send(*it->second, {{"t", "midi"}, {"ev", ev}});
+    // How long ago each came in, ms: the page records it where it was played, not where this message lands.
+    const double now = nowMs();
+    json age = json::array();
+    for (double a : at) age.push_back(std::round((now - a) * 10.0) / 10.0);
+    send(s, {{"t", "midi"}, {"ev", ev}, {"age", age}});
 }
 
 // "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
@@ -1974,6 +1991,11 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         return true;
     }
     if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
+    if (t == "midiThru") {  // {track} or {track: null}: where controllers play live (pick 1)
+        auto tr = msg.find("track");
+        s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
+        return true;
+    }
     if (t == "midiFocus") {
         if (midiOwner_ != s.conn->id) {
             midiOwner_ = s.conn->id;

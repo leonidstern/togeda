@@ -149,7 +149,7 @@ const message = z.discriminatedUnion("t", [
     ins: z.array(midiPort).check(z.maxLength(256)), outs: z.array(midiPort).check(z.maxLength(256)),
   }),
   z.object({ t: z.literal("midiOwner"), mine: z.boolean() }),
-  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)) }),
+  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)), age: z.optional(z.array(z.number()).check(z.maxLength(4096))) }),
   // Outboard gear (bridge core/Hardware.h): the Audio menu's Hardware
   // Interface (the interfaces with inputs and outputs, the one picked, "" for
   // automatic, the one open now), a hardware plug-in's own state (on this Mac

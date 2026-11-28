@@ -164,7 +164,8 @@ export class BridgeClient {
   midiOuts: MidiPort[] = [];
   midiMine = false;
   /** A controller's message (one complete message), for ../midi/. */
-  onMidi: (port: string, data: number[]) => void = () => {};
+  /** ageMs: how long ago the app got it (older apps: 0). */
+  onMidi: (port: string, data: number[], ageMs: number) => void = () => {};
   /** The ports or the owner changed. */
   onMidiChange: () => void = () => {};
   /** Tests: feedback that went out to a test port. */
@@ -383,6 +384,7 @@ export class BridgeClient {
           return this.change("unreachable", `Another app is using the port ${BRIDGE} needs. Quit that app, then open ${BRIDGE} again.`);
         }
         this.pending = null;
+        this.thru = null; // a new connection: the page says it again
         this.change("ready", "");
         this.send({ t: "plugins" });
         this.send({ t: "midiOn" });
@@ -487,7 +489,7 @@ export class BridgeClient {
         this.onMidiChange();
         return this.onChange();
       case "midi":
-        for (const [port, d] of msg.ev) this.onMidi(port, d);
+        msg.ev.forEach(([port, d], i) => this.onMidi(port, d, msg.age?.[i] ?? 0));
         return;
       case "midiSent":
         return this.onMidiSent(msg.d);
@@ -1172,6 +1174,9 @@ export class BridgeClient {
     this.send({ t: "set", track, key, id, v });
   }
   /** This page takes the MIDI controllers (a click in it). */
+  /** The track whose instrument plays what the controllers play (pick 1), or none. */
+  midiThru(track: string | null) { if (this.state === "ready" && track !== this.thru) { this.thru = track; this.send({ t: "midiThru", track }); } }
+  private thru: string | null = null;
   midiFocus() { if (this.state === "ready" && !this.midiMine) this.send({ t: "midiFocus" }); }
   /** Switches a port on or off for Togeda; Bridge remembers it on this computer. */
   midiSet(port: string, dir: "in" | "out", on: boolean) { this.send({ t: "midiSet", port, dir, on }); }
