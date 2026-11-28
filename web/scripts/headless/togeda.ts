@@ -772,7 +772,8 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
       return { id: `render:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
-        input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`), frames, at, bpm, sigNum, sigDen };
+        input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
+        ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
     };
     // Speed rec 2 (2026-11-28): chains that don't feed each other (one level of the routing) print side by side,
     // up to 8 at a time and 192 plug-ins in all; their inputs come from one togeda-render call a level
@@ -965,6 +966,12 @@ function installedPlugins(): PluginInfo[] {
   for (const f of Object.values((read("clap-cache.json")?.files ?? {}) as Record<string, { plugins?: { id: string; name: string; vendor: string; features?: string }[] }>))
     for (const c of f.plugins ?? []) out.push({ id: `CLAP:${c.id}`, format: "CLAP", name: c.name, vendor: c.vendor, category: c.features });
   return out;
+}
+
+/** An instrument: Apple's music devices, VST3 "Instrument" classes that aren't also "Fx", CLAP "instrument". */
+function isInstrument(p: PluginInfo): boolean {
+  const c = p.category ?? "";
+  return c === "Instrument" || (p.format === "VST3" && /(^|\|)Instrument(\||$)/.test(c) && !/(^|\|)Fx/.test(c)) || (p.format === "CLAP" && /(^|\|)instrument(\||$)/.test(c));
 }
 
 /** A plug-in by id, or by name ("Pro-Q 3", "FabFilter Pro-Q 3", "Pro-Q 3 VST3"): AU first, as the app's picker. */
@@ -2044,7 +2051,10 @@ export const OPS: Record<string, Op> = {
       if (action === "add") {
         const p = findPlugin(args.join(" "));
         const key = newKey();
-        m.addFx(t.id, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format }, a.flags.at === undefined);
+        // An instrument (an AU music device, a VST3 "Instrument", a CLAP instrument) goes first and plays the notes.
+        const inst = isInstrument(p);
+        if (inst && !t.midi) throw new Error(`${p.name} is an instrument: put it on a MIDI track (togeda midi-track)`);
+        m.addFx(t.id, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format, ...(inst ? { inst: true } : {}) }, a.flags.at === undefined);
         if (a.flags.at !== undefined) { m.placeFx(t.id, key, Math.max(0, num(a.flags.at, "at") - 1)); m.doc.commit(); }
         // Its parameters' names and settings, from the plug-in itself, as the app saves them.
         const fresh = m.track(t.id) ?? m.masterTrack();

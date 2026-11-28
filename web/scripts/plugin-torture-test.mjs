@@ -256,6 +256,32 @@ try {
       ok(`AU and VST3 mixed in 4 chains of 4 bounce (${ms3} ms), all printed, finite, with sound`, rm.printed?.length === 16 && lm.bad === 0 && loud(lm), `${rm.printed?.length} printed, ${JSON.stringify(lm)}`);
     }
   }
+
+  // ---------- 10. Instruments: Apple's DLS synth on MIDI tracks (Leo 2026-11-28) ----------
+  if (installed.some((l) => l.startsWith("DLSMusicDevice  "))) {
+    const p = await project("Synths");
+    for (let t = 0; t < 8; t++) {
+      await tg("midi-track", p, `S${t}`);
+      await tg("midi", p, `S${t}`, "--at", "1", "--bars", "2", "--file", file(`s${t}`, Array.from({ length: 8 }, (_, i) => ({ pitch: 48 + t * 2 + (i % 4) * 3, at: i, length: 0.5, velocity: 60 + i * 8 }))));
+      await tg("fx", p, `S${t}`, "add", "DLSMusicDevice");
+      await tg("fx", p, `S${t}`, "add", APPLE[t % APPLE.length]);
+    }
+    const [r, ms] = await timed(() => json("bounce", p, join(ROOT, "synths.wav"), "--tail", "1"));
+    const w = readWav(join(ROOT, "synths.wav")), l = level(w);
+    ok(`8 MIDI tracks through Apple's DLS synth and an effect bounce (${ms} ms), finite, with sound`, r.printed?.length === 16 && l.bad === 0 && loud(l), `${r.printed?.length} printed, ${JSON.stringify(l)}`);
+    // Each of 8 beats has a note: every beat sounds; the 2 s after the last note ring out to quiet.
+    const beats = Array.from({ length: 8 }, (_, i) => loud(level(w, i * 0.5 + 0.02, i * 0.5 + 0.2)) ? 1 : 0).join("");
+    ok("…every beat with notes sounds", beats === "11111111", beats);
+    await json("bounce", p, join(ROOT, "synths2.wav"), "--tail", "1");
+    ok("…and bounces to the same file twice", sha(join(ROOT, "synths.wav")) === sha(join(ROOT, "synths2.wav")));
+    // An instrument goes on MIDI tracks only.
+    const a = await project("NoSynth");
+    await tg("track", a, "Audio").catch(() => null);
+    let refused = "";
+    try { await tg("fx", a, "Audio 1", "add", "DLSMusicDevice"); } catch (e) { refused = errOf(e); }
+    ok("an instrument on an audio track is refused with a message", /instrument/.test(refused), refused);
+  }
+
 } finally {
   if (KEEP) console.log(`kept: ${ROOT}`); else rmSync(ROOT, { recursive: true, force: true });
 }

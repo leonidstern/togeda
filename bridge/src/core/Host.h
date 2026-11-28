@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "Protocol.h"
+
 namespace bridge {
 
 struct PluginDesc {
@@ -140,6 +142,10 @@ public:
         (void)epoch, (void)pos, (void)frames, (void)live;
     }
     virtual bool maySleep() const { return true; }
+    // Instruments (Leo 2026-11-28): the block's MIDI messages, frames within the block that follows, right
+    // before process() on the chain thread. The pointer lives until that process() returns.
+    virtual bool instrument() const { return false; }
+    virtual void midi(const MidiEvent* events, int count) { (void)events, (void)count; }
     virtual int lead() { return 0; }
     // In the native engine (a live chain with a tap), a chain with gear in it
     // is processed inside the audio interface's own I/O cycle, so the gear's

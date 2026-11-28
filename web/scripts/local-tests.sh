@@ -359,6 +359,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     run_e2e midi-e2e "$R" "$B"
     run_e2e bridge-e2e "$R" "$B"
     run_e2e prints-e2e "$R" "$B"
+    # Instruments on MIDI tracks (Leo 2026-11-28): picker, playing, printed export (Test Synth).
+    run_e2e instruments-e2e "$R" "$B"
     run_e2e process-e2e "$R" "$B"
     # The app uploads from a project's folder (its own media edge on $EDGE).
     run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"

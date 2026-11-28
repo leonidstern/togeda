@@ -4,7 +4,7 @@
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
 import { roll } from "./midiTools";
-import { DEFAULT_FADE_FRAMES, isWarped, Model, playedIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
 import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
@@ -37,6 +37,7 @@ export type DawArrange = {
   _daw_export_print_window(at: number, frames: number): void;
   _daw_export_order(out: number): number;
   _daw_export_input(track: number, pos: number, frames: number, out: number): void;
+  _daw_export_events(track: number, pos: number, frames: number, out: number, max: number): number;
   _daw_wav_header(channels: number, rate: number, format: number, frames: number, out: number): number;
   _daw_start(ctx: number): void;
   _daw_switched(): number;
@@ -668,6 +669,7 @@ export class Engine {
     // A MIDI clip's notes between ticks s and e, each as the engine's test tone (stage 1).
     const rate = model.rate(), fpt = model.midiFramesPerTick();
     const midiNotes = (ti: number, c: Clip, s: number, e: number) => {
+      const tr = model.track(c.span.t), inst = !!tr && !!instrumentOf(tr);
       const o = c.span.o / fpt, a = o + (s - c.span.s), b = Math.min(o + c.span.n / fpt, o + (e - c.span.s));
       for (const n of playedIn(c, a, b)) {
         // Chance and velocity range (pick 27): rolled again on each play (Engine.reroll), the same within one.
@@ -675,7 +677,8 @@ export class Engine {
         const v = n.r ? Math.max(1, n.v - Math.round(roll(this.noteSeed ^ 0x5bd1e995, n.id, n.t) * n.r)) : n.v;
         const t0 = c.span.s + Math.max(n.t, a) - o, t1 = c.span.s + Math.min(n.t + n.d, b) - o;
         const f0 = model.ticksToFrames(t0), f1 = model.ticksToFrames(t1);
-        if (f1 > f0) sw.note(ti, f0, f1 - f0, 440 * Math.pow(2, (n.p - 69) / 12) / rate, 0.3 * (v / 127));
+        // With an instrument first on the track, its chain plays the note (note on/off); else the test tone.
+        if (f1 > f0) sw.note(ti, f0, f1 - f0, 440 * Math.pow(2, (n.p - 69) / 12) / rate, 0.3 * (v / 127), n.p, v, inst);
       }
     };
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {

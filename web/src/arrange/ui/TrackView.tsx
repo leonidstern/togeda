@@ -10,7 +10,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { Checkbox, cx, fieldClass, nameBreaks, popPanel, Push, Select, useTypingFocus } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
-import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
+import { isInstrument, LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
 import { isMac } from "../keys";
 import { Knob } from "./Knob";
@@ -750,7 +750,7 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
   }
   return (
     <div className="w-[240px] flex-none rounded-2 bg-panel shadow-[inset_0_0_0_1px_var(--color-seg)] flex flex-col p-2 min-h-0">
-      <PluginPicker label="Search plug-ins" onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
+      <PluginPicker label="Search plug-ins" midi={!!t.midi} onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
     </div>
   );
 }
@@ -761,7 +761,9 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
  * moves from the search into the list; there 1-5 put the plug-in in a
  * collection and 0 takes it out (as Live), and right-click lists them.
  */
-export function PluginPicker({ label, onPick, onClose }: { label: string; onPick: (p: PluginInfo) => void; onClose: () => void }) {
+export function PluginPicker({ label, onPick, onClose, midi = false }: { label: string; onPick: (p: PluginInfo) => void; onClose: () => void;
+  /** A MIDI track's picker: its instruments first (Leo 2026-11-28); elsewhere instruments aren't offered. */
+  midi?: boolean }) {
   const { bridge, toast, act } = useApp();
   useCollections();
   const [q, setQ] = useState("");
@@ -769,8 +771,11 @@ export function PluginPicker({ label, onPick, onClose }: { label: string; onPick
   const search = useTypingFocus<HTMLInputElement>().ref;
   const query = q.trim().toLowerCase();
   const byName = (a: PluginInfo, b: PluginInfo) => a.name.localeCompare(b.name) || a.format.localeCompare(b.format);
-  const kept = query ? [] : bridge.plugins.filter((p) => collectionsOf(p).length).sort(byName);
-  const rest = bridge.plugins.filter((p) => (query ? `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(query) : !collectionsOf(p).length)).slice(0, 60);
+  const offered = bridge.plugins.filter((p) => midi || !isInstrument(p));
+  const instFirst = (a: PluginInfo, b: PluginInfo) => (midi ? Number(isInstrument(b)) - Number(isInstrument(a)) : 0);
+  const kept = query ? [] : offered.filter((p) => collectionsOf(p).length).sort((a, b) => instFirst(a, b) || byName(a, b));
+  const rest = offered.filter((p) => (query ? `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(query) : !collectionsOf(p).length))
+    .sort(instFirst).slice(0, 60);
   const list = [...kept, ...rest];
   const options = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-fx-insert]") ?? [])];
   const move = (from: HTMLElement, by: number) => {

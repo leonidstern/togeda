@@ -8,7 +8,8 @@
 import { parseBridgeMessage, type BridgeMessage } from "./messages";
 
 const BLOCK = 1024, SLOTS = 32, RET = 1 << 16;
-const SLOT_BYTES = 64 + 8 * BLOCK;
+const EVENTS = 128; // an instrument's notes per block, 8 bytes each after the audio (engine/include/daw/bridge.h)
+const SLOT_BYTES = 64 + 8 * BLOCK + 8 * EVENTS;
 const RET_OFF = 64 + SLOTS * SLOT_BYTES;
 const W = { on: 0, epoch: 1, sendW: 2, sendR: 3, latency: 4, horizon: 5, dropouts: 6, warmup: 7, playPos: 8,
   sendPos: 9, minAhead: 10, resetReq: 11, cue: 14 }; // int32 words
@@ -78,18 +79,20 @@ function pump() {
       const slot = linksPtr + k * linkSize + 64 + (r % SLOTS) * SLOT_BYTES;
       const h = new Int32Array(buf, slot, 8);
       if (h[0] !== epoch) continue; // an old epoch's block: the bridge would only reset twice
-      const frames = h[2];
-      const out = new ArrayBuffer(64 + frames * 8);
+      const frames = h[2], events = Math.max(0, Math.min(EVENTS, h[6]));
+      const out = new ArrayBuffer(64 + frames * 8 + events * 8);
       const dv = new DataView(out);
       const hd = new Float64Array(buf, slot + 32, 2);
       dv.setUint8(0, 1); dv.setUint8(1, 2); dv.setUint16(2, stream, true);
       dv.setInt32(4, h[0], true); dv.setInt32(8, h[1], true); dv.setInt32(12, frames, true);
-      dv.setInt32(16, h[3], true); dv.setInt32(20, h[4], true); dv.setInt32(24, h[5], true);
+      dv.setInt32(16, h[3], true); dv.setInt32(20, h[4], true); dv.setInt32(24, h[5], true); dv.setInt32(28, events, true);
       dv.setFloat64(32, hd[0], true); dv.setFloat64(40, hd[1], true); dv.setFloat64(48, performance.now(), true);
       // left[BLOCK] then right[BLOCK] in the slot; the wire wants planar with `frames` per channel.
       const audio = new Float32Array(out, 64);
       audio.set(f32.subarray((slot + 64) >> 2, ((slot + 64) >> 2) + frames), 0);
       audio.set(f32.subarray((slot + 64 + 4 * BLOCK) >> 2, ((slot + 64 + 4 * BLOCK) >> 2) + frames), frames);
+      // The notes for its instrument, as the bridge reads them (Protocol.h MidiEvent).
+      if (events) new Uint8Array(out, 64 + frames * 8).set(new Uint8Array(buf, slot + 64 + 8 * BLOCK, events * 8));
       ws.send(out);
       sentBytes += out.byteLength;
     }

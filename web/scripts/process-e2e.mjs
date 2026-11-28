@@ -54,7 +54,7 @@ await page.click("[data-fx=connect]");
 await until(() => __arrange.bridge.state === "pairing");
 await page.fill("#fx-code", CODE);
 await page.click("[data-fx=pair]");
-ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 2));
+ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 3));
 
 // Bass's first clip, split in the middle: two clips that play one recording.
 const orig = await page.evaluate((t) => {

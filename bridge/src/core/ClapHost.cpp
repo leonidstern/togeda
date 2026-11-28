@@ -150,13 +150,21 @@ public:
         gui_ = ext<clap_plugin_gui_t>(CLAP_EXT_GUI);
         auto* ports = ext<clap_plugin_audio_ports_t>(CLAP_EXT_AUDIO_PORTS);
 
+        // An instrument (Leo 2026-11-28): a note input, no audio input; its notes come from the chain (midi()).
+        auto* notePorts = ext<clap_plugin_note_ports_t>(CLAP_EXT_NOTE_PORTS);
+        clap_note_port_info_t np{};
+        if (ports && ports->count(plugin_, true) < 1 && notePorts && notePorts->count(plugin_, true) > 0 && notePorts->get(plugin_, 0, true, &np)) {
+            instrument_ = true;
+            midiDialect_ = !(np.supported_dialects & CLAP_NOTE_DIALECT_CLAP) && (np.supported_dialects & CLAP_NOTE_DIALECT_MIDI);
+        }
         // Stereo in, stereo out on the main ports (no sidechains yet).
         clap_audio_port_info_t in{}, out{};
-        if (!ports || ports->count(plugin_, true) < 1 || ports->count(plugin_, false) < 1 ||
-            !ports->get(plugin_, 0, true, &in) || !ports->get(plugin_, 0, false, &out)) {
+        if (!ports || (!instrument_ && ports->count(plugin_, true) < 1) || ports->count(plugin_, false) < 1 ||
+            (!instrument_ && !ports->get(plugin_, 0, true, &in)) || !ports->get(plugin_, 0, false, &out)) {
             error = "not an effect with an audio input";
             return false;
         }
+        if (instrument_) in.channel_count = 2;
         if (in.channel_count != 2 || out.channel_count != 2) {
             error = "this plug-in does not take stereo audio";
             return false;
@@ -186,6 +194,9 @@ public:
         if (active_) plugin_->reset(plugin_);
     }
 
+    bool instrument() const override { return instrument_; }
+    void midi(const MidiEvent* e, int n) override { pendingMidi_ = e, nPendingMidi_ = n; }
+
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
         tAudioThread = true;
         if (!processing_) {
@@ -195,8 +206,10 @@ public:
                 return false;
             }
         }
-        std::memcpy(in_[0].data(), left, size_t(frames) * sizeof(float));
-        std::memcpy(in_[1].data(), right, size_t(frames) * sizeof(float));
+        if (!instrument_) {
+            std::memcpy(in_[0].data(), left, size_t(frames) * sizeof(float));
+            std::memcpy(in_[1].data(), right, size_t(frames) * sizeof(float));
+        }
 
         events_.clear();
         {
@@ -214,6 +227,34 @@ public:
                 pending_.clear();
             }
         }
+        // An instrument's notes, after the parameter changes (all at 0), in time order.
+        notes_.clear();
+        for (int i = 0; i < nPendingMidi_; ++i) {
+            const MidiEvent& m = pendingMidi_[i];
+            const int kind = m.status & 0xF0;
+            NoteOrMidi x{};
+            const uint32_t at = uint32_t(std::clamp(m.frame, 0, frames - 1));
+            if (midiDialect_) {
+                x.midi.header = {sizeof x.midi, at, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
+                x.midi.port_index = 0;
+                x.midi.data[0] = m.status, x.midi.data[1] = m.data1, x.midi.data[2] = m.data2;
+            } else if (kind == 0x90 || kind == 0x80) {
+                const bool on = kind == 0x90 && m.data2 > 0;
+                x.note.header = {sizeof x.note, at, CLAP_CORE_EVENT_SPACE_ID, uint16_t(on ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0};
+                x.note.note_id = -1;
+                x.note.port_index = 0;
+                x.note.channel = int16_t(m.status & 0x0F);
+                x.note.key = int16_t(m.data1);
+                x.note.velocity = double(m.data2) / 127.0;
+            } else {
+                continue;
+            }
+            notes_.push_back(x);
+        }
+        nPendingMidi_ = 0;
+        order_.clear();
+        for (auto& e : events_) order_.push_back(&e.header);
+        for (auto& x : notes_) order_.push_back(midiDialect_ ? &x.midi.header : &x.note.header);
 
         const double seconds = t.sample / t.rate, beats = seconds * t.bpm / 60.0;
         const double barBeats = t.sigNum * 4.0 / std::max(1, t.sigDen);
@@ -238,15 +279,15 @@ public:
         std::vector<clap_audio_buffer_t>& outs = outBufs_;
         ins.assign(inPorts_, clap_audio_buffer_t{sparePtr, nullptr, 2, 0, 0});
         outs.assign(outPorts_, clap_audio_buffer_t{sparePtr, nullptr, 2, 0, 0});
-        ins[0].data32 = inPtr;
+        if (!ins.empty()) ins[0].data32 = inPtr;
         outs[0].data32 = outPtr;
 
         clap_input_events_t inEvents{this, [](const clap_input_events_t* l) {
-                                         return uint32_t(static_cast<ClapPlugin*>(l->ctx)->events_.size());
+                                         return uint32_t(static_cast<ClapPlugin*>(l->ctx)->order_.size());
                                      },
                                      [](const clap_input_events_t* l, uint32_t i) -> const clap_event_header_t* {
-                                         auto& ev = static_cast<ClapPlugin*>(l->ctx)->events_;
-                                         return i < ev.size() ? &ev[i].header : nullptr;
+                                         auto& ev = static_cast<ClapPlugin*>(l->ctx)->order_;
+                                         return i < ev.size() ? ev[i] : nullptr;
                                      }};
         clap_output_events_t outEvents{this, [](const clap_output_events_t* l, const clap_event_header_t* h) {
                                            static_cast<ClapPlugin*>(l->ctx)->fromPlugin(h);
@@ -256,7 +297,7 @@ public:
         p.steady_time = steady_;
         p.frames_count = uint32_t(frames);
         p.transport = &tr;
-        p.audio_inputs = ins.data();
+        p.audio_inputs = ins.empty() ? nullptr : ins.data();
         p.audio_outputs = outs.data();
         p.audio_inputs_count = uint32_t(ins.size());
         p.audio_outputs_count = uint32_t(outs.size());
@@ -525,6 +566,12 @@ private:
     std::vector<float> in_[2], out_[2], spare_;
     std::vector<clap_audio_buffer_t> inBufs_, outBufs_;
     std::vector<clap_event_param_value_t> events_;
+    union NoteOrMidi { clap_event_note_t note; clap_event_midi_t midi; };
+    std::vector<NoteOrMidi> notes_;
+    std::vector<const clap_event_header_t*> order_;
+    bool instrument_ = false, midiDialect_ = false;
+    const MidiEvent* pendingMidi_ = nullptr;
+    int nPendingMidi_ = 0;
     int64_t steady_ = 0;
     std::mutex pendingMutex_;
     std::vector<std::pair<clap_id, double>> pending_;
@@ -569,8 +616,8 @@ public:
                 d.name = c.value("name", "");
                 d.vendor = c.value("vendor", "");
                 d.version = c.value("version", "");
-                d.category = "Effect";
                 d.tags = c.value("features", "");
+                d.category = (("|" + d.tags + "|").find("|instrument|") != std::string::npos && ("|" + d.tags + "|").find("|audio-effect|") == std::string::npos) ? "Instrument" : "Effect";
                 paths[d.id] = path;
                 out.push_back(d);
             }
@@ -673,7 +720,7 @@ private:
 
 }  // namespace
 
-// Audio effects only: instruments and note effects wait for armed tracks.
+// Audio effects and instruments (Leo 2026-11-28: instruments on MIDI tracks); note effects wait.
 json clapScanFile(const std::string& path) {
     gMainThread = std::this_thread::get_id();  // the helper's main thread
     json plugins = json::array();
@@ -682,7 +729,7 @@ json clapScanFile(const std::string& path) {
     if (!module) return {{"plugins", plugins}, {"error", error}};
     for (uint32_t i = 0, n = module->factory->get_plugin_count(module->factory); i < n; ++i) {
         const clap_plugin_descriptor_t* d = module->factory->get_plugin_descriptor(module->factory, i);
-        if (!d || !d->id || !hasFeature(d->features, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) continue;
+        if (!d || !d->id || !(hasFeature(d->features, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT) || hasFeature(d->features, CLAP_PLUGIN_FEATURE_INSTRUMENT))) continue;
         plugins.push_back({{"id", d->id},
                            {"name", d->name ? d->name : d->id},
                            {"vendor", d->vendor ? d->vendor : ""},

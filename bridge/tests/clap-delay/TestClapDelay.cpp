@@ -160,13 +160,83 @@ const void* extension(const clap_plugin_t*, const char* id) {
 }
 void onMainThread(const clap_plugin_t*) {}
 
+// ---------- "Test CLAP Synth": an instrument (Leo 2026-11-28), a square wave at 0.25 per held note ----------
+
+struct Synth {
+    clap_plugin_t plugin;
+    double rate = 48000, inc[128] = {}, ph[128] = {};
+};
+Synth* synth(const clap_plugin_t* p) { return static_cast<Synth*>(p->plugin_data); }
+const char* const kSynthFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr};
+const clap_plugin_descriptor_t kSynthDesc = {CLAP_VERSION_INIT, "com.dawbridge.test-synth", "Test CLAP Synth", "DAW Bridge",
+                                             "", "", "", "1.0.0", "A square wave per note.", kSynthFeatures};
+uint32_t synthPortCount(const clap_plugin_t*, bool isInput) { return isInput ? 0 : 1; }
+bool synthPortGet(const clap_plugin_t*, uint32_t index, bool isInput, clap_audio_port_info_t* info) {
+    if (isInput || index != 0) return false;
+    info->id = 1;
+    std::snprintf(info->name, sizeof info->name, "Out");
+    info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+    info->channel_count = 2;
+    info->port_type = CLAP_PORT_STEREO;
+    info->in_place_pair = CLAP_INVALID_ID;
+    return true;
+}
+const clap_plugin_audio_ports_t kSynthPorts = {synthPortCount, synthPortGet};
+uint32_t notePortCount(const clap_plugin_t*, bool isInput) { return isInput ? 1 : 0; }
+bool notePortGet(const clap_plugin_t*, uint32_t index, bool isInput, clap_note_port_info_t* info) {
+    if (!isInput || index != 0) return false;
+    info->id = 0;
+    info->supported_dialects = CLAP_NOTE_DIALECT_CLAP;
+    info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+    std::snprintf(info->name, sizeof info->name, "Notes");
+    return true;
+}
+const clap_plugin_note_ports_t kNotePorts = {notePortCount, notePortGet};
+bool synthActivate(const clap_plugin_t* p, double rate, uint32_t, uint32_t) { synth(p)->rate = rate; return true; }
+void synthReset(const clap_plugin_t* p) { std::fill(std::begin(synth(p)->inc), std::end(synth(p)->inc), 0.0); }
+clap_process_status synthProcess(const clap_plugin_t* p, const clap_process_t* pr) {
+    Synth* s = synth(p);
+    if (pr->audio_outputs_count < 1) return CLAP_PROCESS_ERROR;
+    float* const* out = pr->audio_outputs[0].data32;
+    const uint32_t n = pr->in_events ? pr->in_events->size(pr->in_events) : 0;
+    uint32_t e = 0;
+    for (uint32_t i = 0; i < pr->frames_count; ++i) {
+        for (; e < n; ++e) {
+            const clap_event_header_t* h = pr->in_events->get(pr->in_events, e);
+            if (h->time > i) break;
+            if (h->space_id != CLAP_CORE_EVENT_SPACE_ID || (h->type != CLAP_EVENT_NOTE_ON && h->type != CLAP_EVENT_NOTE_OFF)) continue;
+            const auto* ne = reinterpret_cast<const clap_event_note_t*>(h);
+            if (ne->key < 0 || ne->key > 127) continue;
+            s->inc[ne->key] = h->type == CLAP_EVENT_NOTE_ON ? std::pow(2.0, (ne->key - 69) / 12.0) * 440.0 / s->rate : 0.0;
+            s->ph[ne->key] = 0;
+        }
+        float v = 0;
+        for (int k = 0; k < 128; ++k)
+            if (s->inc[k] > 0) { v += s->ph[k] < 0.5 ? 0.25f : -0.25f; s->ph[k] = std::fmod(s->ph[k] + s->inc[k], 1.0); }
+        out[0][i] = out[1][i] = v;
+    }
+    return CLAP_PROCESS_CONTINUE;
+}
+const void* synthExtension(const clap_plugin_t*, const char* id) {
+    if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kSynthPorts;
+    if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &kNotePorts;
+    return nullptr;
+}
+void synthDestroy(const clap_plugin_t* p) { delete synth(p); }
+
 // ---------- Factory and entry ----------
 
-uint32_t count(const clap_plugin_factory_t*) { return 1; }
+uint32_t count(const clap_plugin_factory_t*) { return 2; }
 const clap_plugin_descriptor_t* descriptor(const clap_plugin_factory_t*, uint32_t index) {
-    return index == 0 ? &kDesc : nullptr;
+    return index == 0 ? &kDesc : index == 1 ? &kSynthDesc : nullptr;
 }
 const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* host, const char* id) {
+    if (std::strcmp(id, kSynthDesc.id) == 0) {
+        auto* s = new Synth();
+        s->plugin = {&kSynthDesc, s, init, synthDestroy, synthActivate, deactivate, startProcessing, stopProcessing, synthReset,
+                     synthProcess, synthExtension, onMainThread};
+        return &s->plugin;
+    }
     if (std::strcmp(id, kDesc.id) != 0) return nullptr;
     auto* d = new Delay();
     d->host = host;

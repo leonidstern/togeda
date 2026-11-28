@@ -74,6 +74,8 @@ export type FxSlot = {
   preset: PresetRef | null;
   /** Folded to a narrow strip in Track View, as Live's devices (shared, like a rack's fold). */
   folded: boolean;
+  /** An instrument (Leo 2026-11-28, "just instrument on track"): first on a MIDI track it plays the notes. */
+  inst?: boolean;
 };
 /**
  * Plug-ins grouped together, as Live's Audio Effect Rack (Leo 2026-10-27;
@@ -172,6 +174,9 @@ export function presetOf(t: Track, unit: string): { body: PresetBody; slots: FxS
 
 /** Whether a slot is off: its own switch, or its rack's. */
 /** A plug-in that doesn't run: bypassed, in a bypassed rack, or on an inactive track. */
+/** The instrument that plays a MIDI track's notes: its first plug-in, when that is one and is on. */
+export const instrumentOf = (t: Pick<Track, "racks" | "off" | "fx" | "midi">): FxSlot | null =>
+  t.midi && t.fx[0]?.inst && !fxOff(t, t.fx[0]) ? t.fx[0] : null;
 export const fxOff = (t: Pick<Track, "racks" | "off">, s: FxSlot) => !!t.off || s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
 /** A saved parameter: `steps` is how many values it has when it steps (2: on/off), absent when smooth. */
 export type FxParamInfo = { id: string; name: string; unit: string; text: string; steps?: number };
@@ -1719,14 +1724,15 @@ export class Model {
     const m = this.fxNode(trackId)?.get(`fx:${key}`);
     return m instanceof LoroMap && !m.get("deleted") ? m : undefined;
   }
-  addFx(trackId: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format">, commit = true) {
+  addFx(trackId: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "inst">, commit = true) {
     if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
-    const pos = Math.max(-1, ...readFx(data).map((s) => s.pos)) + 1;
+    // An instrument goes first, ahead of the effects it plays into.
+    const pos = slot.inst ? Math.min(1, ...readFx(data).map((s) => s.pos)) - 1 : Math.max(-1, ...readFx(data).map((s) => s.pos)) + 1;
     const m = data.setContainer(`fx:${slot.key}`, new LoroMap());
     for (const [k, v] of Object.entries({ plugin: slot.plugin, name: slot.name, vendor: slot.vendor, format: slot.format,
-      bypass: false, pos, by: this.user })) m.set(k, v as never);
+      bypass: false, pos, by: this.user, ...(slot.inst ? { inst: true } : {}) })) m.set(k, v as never);
     if (commit) this.doc.commit();
   }
   removeFx(trackId: string, key: string) {
@@ -4132,6 +4138,7 @@ function readFx(d: LoroMap): FxSlot[] {
       look: { kind: peer.or(peer.str, m.get("kind"), null), knobs: peer.or(peer.knobs, m.get("knobs"), null) },
       preset: peer.or(peer.presetRef, m.get("preset"), null),
       folded: !!m.get("folded"),
+      ...(m.get("inst") === true ? { inst: true } : {}),
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);

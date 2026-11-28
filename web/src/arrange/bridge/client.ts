@@ -33,6 +33,9 @@ const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever i
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
 export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string; tags?: string };
+/** An instrument (Leo 2026-11-28): a MIDI track's first plug-in, which plays its notes. */
+export const isInstrument = (p: Pick<PluginInfo, "category" | "format" | "tags">) =>
+  p.category === "Instrument" || (p.format === "CLAP" && /(^|\|)instrument(\||$)/.test(p.tags ?? ""));
 const SLEEP_KEY = "daw-plugin-sleep";
 /** Togeda Bridge closed while loading a song's plug-ins: how often in a row, and what was loading (safe mode). */
 export type LoadCrash = { n: number; plugin?: string; track?: string };
@@ -74,6 +77,8 @@ export type RenderOptions = {
   tail?: number;
   /** Timeline frame of position 0, and the tempo, for tempo-synced plug-ins. */
   timeline?: number; bpm?: number; sigNum?: number; sigDen?: number;
+  /** An instrument's notes at pos .. pos + n: 8-byte events, frames within that block (Protocol.h MidiEvent). */
+  events?(pos: number, n: number): Uint8Array | null;
   /** These plug-ins instead of the track's (Process Clip): one chain made for this render. */
   chain?: { name: string; slots: RenderSlot[] };
   signal?: AbortSignal;
@@ -951,14 +956,16 @@ export class BridgeClient {
         while (sent < end && sent - got < RENDER_AHEAD * RENDER_BLOCK) {
           if (failed) throw failed;
           const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await input(sent, n);
-          const data = new ArrayBuffer(64 + n * 8), dv = new DataView(data);
+          const ev = sent < frames ? o.events?.(sent, Math.min(n, frames - sent)) ?? null : null, ne = ev ? ev.length >> 3 : 0;
+          const data = new ArrayBuffer(64 + n * 8 + ne * 8), dv = new DataView(data);
           dv.setUint8(0, 1); dv.setUint8(1, 2); dv.setUint16(2, stream, true);
           dv.setInt32(4, 1, true); dv.setInt32(8, sent, true); dv.setInt32(12, n, true);
           dv.setInt32(16, 1, true); // playing
-          dv.setInt32(20, o.sigNum ?? 4, true); dv.setInt32(24, o.sigDen ?? 4, true);
+          dv.setInt32(20, o.sigNum ?? 4, true); dv.setInt32(24, o.sigDen ?? 4, true); dv.setInt32(28, ne, true);
           dv.setFloat64(32, (o.timeline ?? 0) + sent, true); dv.setFloat64(40, o.bpm ?? 120, true);
           const audio = new Float32Array(data, 64, n * 2);
           audio.set(l); audio.set(r, n);
+          if (ne) new Uint8Array(data, 64 + n * 8).set(ev!.subarray(0, ne * 8));
           this.worker?.postMessage({ type: "block", data } satisfies ToWorker, [data]);
           sent += n;
         }

@@ -177,7 +177,7 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
       <Popover placement="bottom start" offset={4} containerPadding={8}
         className={cx("w-[240px] h-[260px]", popPanel)}>
         <Dialog aria-label={`Add a plug-in to ${t.name}`} className="h-full outline-none p-2 flex flex-col">
-          <PluginPicker label="Search plug-ins" onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
+          <PluginPicker label="Search plug-ins" midi={!!t.midi} onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
         </Dialog>
       </Popover>
     </DialogTrigger>
