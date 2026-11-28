@@ -32,7 +32,9 @@ const oneReply = z.object({ ...entry.shape, body: peer.presetBody });
 let list: PresetEntry[] = [];
 let loaded = false;
 const listeners = new Set<() => void>();
-const bodies = new Map<string, PresetBody>();   // id -> body, as last read or saved
+/** A body is good for one revision of its preset (the list's `updatedAt`): another computer's overwrite makes it stale. */
+type KeptBody = { at: number; body: PresetBody };
+const bodies = new Map<string, KeptBody>();   // id -> body, as last read or saved
 const uploaded = new Set<string>();              // settings hashes in the account's storage
 const set = (next: PresetEntry[]) => {
   list = next.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -93,13 +95,22 @@ export function presetsFor(p: { vendor: string; name: string; format: string }) 
 }
 export const rackPresets = () => list.filter((e) => e.kind === "rack");
 
-async function body(id: string): Promise<PresetBody> {
-  const have = bodies.get(id) ?? (await getKept<PresetBody>(`preset:${id}`));
-  if (have) { bodies.set(id, have); return have; }
-  const r = checked(oneReply, await api(`/v1/presets/${id}`, { schema: z.unknown() }), "/v1/presets/{id}");
-  bodies.set(id, r.body);
-  void putKept(`preset:${id}`, r.body);
-  return r.body;
+async function body(e: PresetEntry): Promise<PresetBody> {
+  const id = e.id;
+  const have = bodies.get(id) ?? await getKept<KeptBody | PresetBody>(`preset:${id}`).then((k) => (k && "at" in k && "body" in k ? k : null));
+  if (have && have.at === e.updatedAt) { bodies.set(id, have); return have.body; }
+  try {
+    const r = checked(oneReply, await api(`/v1/presets/${id}`, { schema: z.unknown() }), "/v1/presets/{id}");
+    const got: KeptBody = { at: e.updatedAt, body: r.body };
+    bodies.set(id, got);
+    void putKept(`preset:${id}`, got);
+    return r.body;
+  } catch (err) {
+    // Offline: the copy kept for an older revision is better than none (an unrevised one from before this was kept counts too).
+    const old = have ?? await getKept<PresetBody>(`preset:${id}`).then((k) => (k && !("at" in k) ? { at: 0, body: k } : null));
+    if (old) return old.body;
+    throw err;
+  }
 }
 
 function toBytes(b64: string): Uint8Array {
@@ -185,9 +196,9 @@ export async function savePreset(h: PresetHost, trackId: string, unit: string, n
   await sendOrKeep(over
     ? { kind: "preset", method: "PUT", path: `/v1/presets/${id}`, body: req, what: `Save preset “${req.name}”` }
     : { kind: "preset", method: "POST", path: "/v1/presets", body: { ...req, id }, what: `Save preset “${req.name}”` });
-  bodies.set(id, b);
-  void putKept(`preset:${id}`, b);
   const saved: PresetEntry = { id, kind, name: req.name, plugin: req.plugin, plugins: req.plugins, colors: over ? over.colors : colors & 31, updatedAt: Date.now() };
+  bodies.set(id, { at: saved.updatedAt, body: b });
+  void putKept(`preset:${id}`, { at: saved.updatedAt, body: b } satisfies KeptBody);
   set([...list.filter((e) => e.id !== id), saved]);
   void keepList();
   // view-only: saved to the account, but the project isn't mine to mark
@@ -203,7 +214,7 @@ export async function savePreset(h: PresetHost, trackId: string, unit: string, n
  * `index`, or in place of `replace` (a slot or `rack:<id>`). The new unit.
  */
 export async function loadPreset(h: PresetHost, e: PresetEntry, trackId: string, index: number, replace: string | null): Promise<string | null> {
-  const saved = await body(e.id);
+  const saved = await body(e);
   await toProject(h.project(), saved);
   // a rack takes the preset's name, as in Live
   const b = saved.rack ? { ...saved, rack: { ...saved.rack, name: e.name } } : saved;

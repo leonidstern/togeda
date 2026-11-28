@@ -30,7 +30,9 @@ import { readSongFile, type SongParts } from "./songFile";
  * place, its sounds and plug-in settings follow; `merge`: a song this
  * computer has, the file's edits offered once it's open.
  */
-type Pending = { token: string; kind: "togeda" | "import" | "merge"; name: string; audio: string[]; plugins?: string[] };
+type Pending = { token: string; kind: "togeda" | "import" | "merge"; name: string; audio: string[]; plugins?: string[]; tries?: number };
+/** How often a failed opening is picked up again when the song is opened, so a file that can never be read doesn't wait forever. */
+const MAX_TRIES = 3;
 
 /** A .togeda as Bridge offered it, for bringing its edits in (./songMerge.ts). */
 export type Offer = { token: string; name: string; audio: string[] };
@@ -64,14 +66,22 @@ export async function seed(store: string, snapshot: Uint8Array): Promise<void> {
     r.onsuccess = () => ok(r.result);
     r.onerror = () => err(r.error);
   });
-  const tx = db.transaction("kv", "readwrite");
-  const kv = tx.objectStore("kv");
-  kv.put(doc.export({ mode: "snapshot" }), "snap");
-  kv.put(authors, "peers");
-  kv.put(authors, "retired");
-  kv.put(authors, "adopted"); // someone else's: never claimed as this person's comments (claimComments.ts)
-  await new Promise<void>((ok, err) => { tx.oncomplete = () => ok(); tx.onerror = () => err(tx.error); });
-  db.close();
+  try {
+    const tx = db.transaction("kv", "readwrite");
+    const kv = tx.objectStore("kv");
+    kv.put(doc.export({ mode: "snapshot" }), "snap");
+    kv.put(authors, "peers");
+    kv.put(authors, "retired");
+    kv.put(authors, "adopted"); // someone else's: never claimed as this person's comments (claimComments.ts)
+    // A commit can abort with no request error (the disk is full, the browser stops it): that ends the wait too.
+    await new Promise<void>((ok, err) => {
+      tx.oncomplete = () => ok();
+      tx.onerror = () => err(tx.error);
+      tx.onabort = () => err(tx.error ?? new Error("The browser couldn't save the project."));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -122,14 +132,18 @@ export async function runPendingOpen(project: string, bridge: BridgeClient, step
 }): Promise<void> {
   const p = await getKept<Pending>(`open:${project}`);
   if (!p) return;
-  await putKept(`open:${project}`, null);
+  // The record stays until the opening has worked, so a bridge that drops partway can be picked up again.
+  const done = () => putKept(`open:${project}`, null);
+  const again = (rest: Pending) => (rest.tries ?? 0) + 1 < MAX_TRIES ? putKept(`open:${project}`, { ...rest, tries: (rest.tries ?? 0) + 1 } satisfies Pending) : done();
   try {
     if (p.kind === "merge") {
       await steps.merge(await readSongFile(await bridge.openRead(p.token)), { token: p.token, name: p.name, audio: p.audio });
+      await done();
       return;
     }
     if (p.kind === "import") {
       await steps.importProject(new File([await bridge.openRead(p.token) as BlobPart], `${p.name}.dawproject`));
+      await done();
       return;
     }
     // Its plug-in settings belong to this song now: kept here, and up to the server when it's shared.
@@ -138,15 +152,19 @@ export async function runPendingOpen(project: string, bridge: BridgeClient, step
       if (b64) await storeFxState(project, b64).catch(() => {});
     }
     let n = 0;
+    const left = [...p.audio]; // the sounds not in yet: a retry brings only these
     for (const name of p.audio) {
       try {
         await steps.importAudio(new File([await bridge.openRead(p.token, name) as BlobPart], name));
         n++;
+        left.splice(left.indexOf(name), 1);
+        await putKept(`open:${project}`, { ...p, audio: left } satisfies Pending);
       } catch { /* one unreadable file: the rest still come */ }
     }
+    if (left.length) await again({ ...p, audio: left }); else await done();
     steps.say(`Opened “${p.name}” as a project on this computer${n ? ` with ${n} sound${n === 1 ? "" : "s"} from its folder` : ""}. Share puts it online.`);
   } catch (e) {
+    await again(p).catch(() => {});
     steps.say(`Couldn't finish opening “${p.name}”: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
-
