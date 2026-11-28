@@ -338,8 +338,16 @@ public:
         NSString* f = [NSString stringWithFormat:@"%@/.togeda/libraries/omni-units/%@.json", NSHomeDirectory(), safe];
         NSData* d = [NSData dataWithContentsOfFile:f];
         NSDictionary* j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        // A name confirmed by a knob assigned in Omnisphere (truth.json, or the unit's own "truth") as it is; a measured one
+        // is a guess: "Level?".
+        NSData* td = [NSData dataWithContentsOfFile:[NSString stringWithFormat:@"%@/.togeda/libraries/omni-units/truth.json", NSHomeDirectory()]];
+        NSDictionary* truth = td ? [NSJSONSerialization JSONObjectWithData:td options:0 error:nil] : nil;
+        NSString* sure = [truth[type] isKindOfClass:NSDictionary.class] ? truth[type][pn] : nil;
+        if (sure) return sure;
         NSString* n = [j[@"names"] isKindOfClass:NSDictionary.class] ? j[@"names"][pn] : nil;
-        return n && ![n isEqualToString:pn] ? n : nil;
+        if (!n || [n isEqualToString:pn]) return nil;
+        NSString* base = [n stringByReplacingOccurrencesOfString:@"\\s\\d+$" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, n.length)];
+        return [NSString stringWithFormat:@"%@?", base];
     }
 
     std::vector<ParamInfo> params() override {

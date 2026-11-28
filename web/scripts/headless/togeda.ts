@@ -2008,7 +2008,18 @@ async function fxVibes(product: string, a: Args): Promise<string> {
 const UNIT_DIR = join(LIB_DIR, "omni-units");
 const KNOB: Record<string, [string, string]> = { wet: ["Mix", "Mix"], decay: ["Decay", "Decay"], predelay: ["Pre-delay", "Pre-delay"], wm: ["Width", "Width"], cen: ["Tone", "Tone"],
   harsh: ["Drive", "Drive"], level: ["Level", "Level"], motion: ["Rate", "Rate"], grit: ["Grit", "Grit"] };
-const unitNames = (type: string): Record<string, string> => { const f = join(UNIT_DIR, `${type.replace(/[^\w .+-]+/g, "_")}.json`); return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as { names: Record<string, string> }).names : {}; };
+// Names known for sure: the knobs Leo assigned in Omnisphere's own window (2026-11-28: Super Verb's Mix is P13). They
+// win over the measured ones (measuring alone named P13 "Level": a mix change moves the level too).
+// Kept for every project in ~/.togeda/libraries/omni-units/truth.json; a measured name not confirmed there is a guess,
+// shown with a "?" ("Level?"), here and in the plug-in host's lane names.
+const TRUTH_FILE = join(UNIT_DIR, "truth.json");
+const unitTruth = (): Record<string, Record<string, string>> => { const seed = { "Super Verb": { P13: "Mix" } }; try { return { ...seed, ...JSON.parse(readFileSync(TRUTH_FILE, "utf8")) }; } catch { return seed; } };
+const UNIT_TRUTH = unitTruth();
+const unitNames = (type: string): Record<string, string> => {
+  const f = join(UNIT_DIR, `${type.replace(/[^\w .+-]+/g, "_")}.json`), truth = unitTruth()[type] ?? {};
+  const measured = existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as { names: Record<string, string> }).names : {};
+  return Object.fromEntries([...new Set([...Object.keys(measured), ...Object.keys(truth)])].map((pp) => [pp, truth[pp] ?? (measured[pp] && measured[pp] !== pp ? `${measured[pp].replace(/ \d+$/, "")}?` : pp)]));
+};
 async function omniUnits(a: Args): Promise<string> {
   const lib = mappedLibrary("Omnisphere");
   if (!lib) throw new Error("togeda library map Omnisphere first");
@@ -2050,7 +2061,8 @@ async function omniUnits(a: Args): Promise<string> {
         names[`P${pn}`] = nm;
         await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]);  // back to its default
       }
-      writeFileSync(f, JSON.stringify({ type, names, effects, mappedAt: new Date().toISOString() }));
+      for (const [pp, nm] of Object.entries(UNIT_TRUTH[type] ?? {})) { for (const [q, n] of Object.entries(names)) if (q !== pp && n === nm) names[q] = q; names[pp] = nm; }
+      writeFileSync(f, JSON.stringify({ type, names, effects, truth: UNIT_TRUTH[type] ?? {}, mappedAt: new Date().toISOString() }));
       said.push(`${type}: ${Object.entries(names).filter(([p, n]) => n !== p).map(([p, n]) => `${p} ${n}`).join(", ") || "no clear controls"}`);
     }
   } finally { rmSync(work, { recursive: true, force: true }); }

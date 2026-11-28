@@ -822,7 +822,12 @@ follow, add one line here in the same PR.
   by primitives then map fx to vibes", "do 2"): patches auditioned dry as
   primitives (`patch --audition`), FX mapped to vibe deltas (`library
   fx-vibes`), and a parameter map under them (`fx … map`, `tweak`); all kept
-  in ~/.togeda/libraries, local only.
+  in ~/.togeda/libraries, local only. Omnisphere FX control (Leo
+  2026-11-28, "1-2", not 3 the panel): its host automation named from its
+  state's `<ML … Kind="16" PID>` entries; a part's FX units linked to free
+  AU parameters (`PID="p<part>_E<unit>_P<n>"`, `fx … omni link`) so lanes,
+  knobs, Touch/Latch and prints use them; measured setting names are
+  guesses ("?") until a knob assigned in Omnisphere confirms them.
   `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
   `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
   a new chord loop, bass, top line) from the songs' statistics only, never
