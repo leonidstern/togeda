@@ -7,7 +7,8 @@
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { Model, type Track } from "../../src/arrange/model";
@@ -101,7 +102,10 @@ function probe(path: string, bytes?: Uint8Array): { frames: number; channels: nu
   const bin = process.env.DAW_MEDIA ?? join(ROOT, "build/daw-media");
   if (!existsSync(bin)) throw new Error(`no daw-media at ${bin}: cmake --build build --target daw-media (docs/dev/agents.md)`);
   let out = "";
-  try { out = execFileSync(bin, ["derive", path, "-", "-"], { encoding: "utf8" }); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
+  // Its peaks and proxy go to a throwaway folder (a "-" output was written as a file named "-" in the working folder).
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-probe-"));
+  try { out = execFileSync(bin, ["derive", path, join(tmp, "peaks"), join(tmp, "proxy")], { encoding: "utf8" }); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
+  finally { rmSync(tmp, { recursive: true, force: true }); }
   const j = JSON.parse(out.trim().split("\n").pop() || "{}");
   if (j.error || !(j.frames > 0)) throw new Error(`${basename(path)}: ${j.error ?? "not audio"}`);
   return { frames: Math.round((j.frames * RATE) / j.rate), channels: j.channels, rate: j.rate };
