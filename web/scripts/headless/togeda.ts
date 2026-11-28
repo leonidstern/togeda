@@ -7,7 +7,7 @@
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { LoroDoc, VersionVector } from "loro-crdt";
@@ -94,14 +94,14 @@ function genesis(doc: LoroDoc, name: string) {
 // ---------- Audio files ----------
 
 /** A plain WAV's (or BWF's, RF64 aside) frames from its header: no decode needed. */
-function wavInfo(b: Uint8Array): { frames: number; channels: number; rate: number } | null {
+function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: number; rate: number } | null {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
   if (b.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
   let channels = 0, rate = 0, align = 0;
   for (let o = 12; o + 8 <= b.length;) {
     const id = tag(o), size = v.getUint32(o + 4, true);
     if (id === "fmt ") { channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); align = v.getUint16(o + 20, true); }
-    if (id === "data") return channels && rate && align ? { frames: Math.floor(Math.min(size, b.length - o - 8) / align), channels, rate } : null;
+    if (id === "data") return channels && rate && align ? { frames: Math.floor(Math.min(size, total - o - 8) / align), channels, rate } : null;
     o += 8 + size + (size & 1);
   }
   return null;
@@ -368,6 +368,74 @@ function bounce(o: Open, b: BounceOpts) {
   return named.length === 1 ? { ...named[0], ...(notes.length ? { notes } : {}) } : { files: named, ...(notes.length ? { notes } : {}) };
 }
 
+// ---------- Sounds (idea 5) ----------
+
+const AUDIO_EXT = /\.(wav|wave|aif|aiff|flac|mp3|m4a|ogg|caf)$/i;
+type Sound = { path: string; name: string; seconds: number | null; bpm: number | null; key: string | null };
+
+/** Where sounds are looked for: the app's Places (Togeda Settings › Places), ~/Music and ~/Splice, or --in. */
+function soundRoots(extra?: string): string[] {
+  if (extra) return [resolve(extra.replace(/^~(?=\/|$)/, homedir()))];
+  const data = process.env.TOGEDA_APP_DATA ?? join(homedir(), "Library", "Application Support", "DAW Bridge");
+  let places: string[] = [];
+  try { places = (JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).places ?? []).map((p: { path?: string } | string) => (typeof p === "string" ? p : p.path ?? "")).filter(Boolean); } catch { /* none */ }
+  return [...places, join(homedir(), "Music"), join(homedir(), "Splice")].filter((d) => existsSync(d));
+}
+
+/** Tempo and key a sound's name says ("Kick_124bpm", "Pad Amin 90 BPM", "loop_C#m"). */
+function fromName(name: string): { bpm: number | null; key: string | null } {
+  // "124bpm" first; else the first separate number of 50-220 ("TM_124_…", "…_Seq_B_134").
+  const said = /(?:^|[^\d])(\d{2,3})\s*-?\s*bpm/i.exec(name);
+  const loose = [...` ${name} `.matchAll(/[_\s-](\d{2,3})(?=[_\s-])/g)].map((x) => Number(x[1])).find((n) => n >= 50 && n <= 220);
+  const key = /(?:^|[\s_-])([A-G](?:#|b)?)\s*(maj|major|min|minor|m)?(?=[\s_.-]|$)/.exec(name);
+  const b = said ? Number(said[1]) : loose ?? NaN;
+  return { bpm: b >= 50 && b <= 220 ? b : null, key: key ? `${key[1]}${key[2] ? (/^m(in|inor)?$/i.test(key[2]) ? "m" : "") : ""}` : null };
+}
+
+/** Sound files under the roots whose path has every word (case-insensitive), up to `limit`, shortest name first. */
+function findSounds(words: string[], o: { in?: string; limit: number; min?: number; max?: number; bpm?: number; key?: string }): Sound[] {
+  const want = words.map((w) => w.toLowerCase());
+  const hits: Sound[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 12) return;
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const n of names) {
+      if (n.startsWith(".") || n === "Backups" || n === "Bounced Files" || n.endsWith(".app") || n.endsWith(".photoslibrary") || n.endsWith(".musiclibrary")) continue;
+      const p = join(dir, n);
+      let st;
+      try { st = statSync(p); } catch { continue; }
+      if (st.isDirectory()) { walk(p, depth + 1); continue; }
+      if (!AUDIO_EXT.test(n)) continue;
+      const hay = p.toLowerCase();
+      if (!want.every((w) => hay.includes(w))) continue;
+      const meta = fromName(basename(n, extname(n)));
+      if (o.bpm && meta.bpm !== null && Math.abs(meta.bpm - o.bpm) > 1) continue;
+      if (o.key && (meta.key ?? "").toLowerCase() !== o.key.toLowerCase()) continue;
+      hits.push({ path: p, name: basename(n, extname(n)), seconds: null, ...meta });
+    }
+  };
+  for (const r of soundRoots(o.in)) walk(r, 0);
+  hits.sort((x, y) => x.name.length - y.name.length || x.name.localeCompare(y.name));
+  // Lengths for the ones shown (a WAV's header here; others through togeda-render probe).
+  const out: Sound[] = [];
+  for (const h of hits) {
+    if (out.length >= o.limit) break;
+    try {
+      // The header only (the first 64 KB), with the file's real size.
+      const fd = openSync(h.path, "r"), head = new Uint8Array(1 << 16), got = readSync(fd, head, 0, head.length, 0);
+      closeSync(fd);
+      const w = wavInfo(head.subarray(0, got), statSync(h.path).size);
+      const len = w ? w.frames / w.rate : (() => { const j = JSON.parse(execFileSync(renderBin(), ["probe", h.path], { encoding: "utf8" })); return j.frames / j.rate; })();
+      h.seconds = Math.round(len * 100) / 100;
+    } catch { /* unreadable: left out */ continue; }
+    if (o.min !== undefined && h.seconds! < o.min) continue;
+    if (o.max !== undefined && h.seconds! > o.max) continue;
+    out.push(h);
+  }
+  return out;
+}
+
 // ---------- Plug-ins ----------
 
 /** A slot key, as the page makes ids (16 url-safe characters). */
@@ -402,7 +470,10 @@ function findPlugin(q: string): PluginInfo {
   const want = q.toLowerCase(), fmt = all.find((p) => want.endsWith(` ${p.format.toLowerCase()}`))?.format;
   const base = fmt ? want.slice(0, -(fmt.length + 1)) : want;
   const hit = (p: PluginInfo) => p.name.toLowerCase() === base || `${p.vendor} ${p.name}`.toLowerCase() === base;
-  const order = ["AU", "VST3", "CLAP"];
+  // The formats the person shows in the app first (Togeda Settings › Plug-ins hides some: hiddenFormats), AU, VST3, CLAP.
+  let hidden: string[] = [];
+  try { hidden = JSON.parse(readFileSync(join(process.env.TOGEDA_APP_DATA ?? join(homedir(), "Library", "Application Support", "DAW Bridge"), "settings.json"), "utf8")).hiddenFormats ?? []; } catch { /* none */ }
+  const order = ["AU", "VST3", "CLAP"].sort((x, y) => Number(hidden.includes(x)) - Number(hidden.includes(y)));
   const found = all.filter((p) => hit(p) && (!fmt || p.format === fmt)).sort((a, b) => order.indexOf(a.format) - order.indexOf(b.format))[0];
   if (found) return found;
   const near = all.filter((p) => `${p.vendor} ${p.name}`.toLowerCase().includes(base)).slice(0, 8).map((p) => `${p.name} (${p.vendor}, ${p.format})`);
@@ -842,6 +913,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return ["togeda new <folder> [--name <name>]   a new project folder (Audio 1, 120 BPM)",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
+      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar]]   find audio in your Places, ~/Music, ~/Splice",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
@@ -851,6 +923,27 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
     return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+  }
+  if (cmd === "sounds") {
+    // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
+    const a = parse(rest);
+    const list = findSounds(a.pos, {
+      in: a.flags.in ? String(a.flags.in) : undefined, limit: a.flags.limit ? num(a.flags.limit, "limit") : 30,
+      min: a.flags.min !== undefined ? num(a.flags.min, "min") : undefined, max: a.flags.max !== undefined ? num(a.flags.max, "max") : undefined,
+      bpm: a.flags.bpm ? num(a.flags.bpm, "bpm") : undefined, key: a.flags.key ? String(a.flags.key) : undefined,
+    });
+    // --tempo: the tempo from the audio itself (Auto-Warp's beat finder) where the name doesn't say it.
+    if (a.flags.tempo) for (const x of list) if (x.bpm === null) {
+      try { const j = JSON.parse(execFileSync(renderBin(), ["beats", x.path], { encoding: "utf8" })); if (j.bpm > 0 && j.confidence > 2) x.bpm = Math.round(j.bpm * 10) / 10; } catch { /* none */ }
+    }
+    if (a.flags.import) {
+      const pick = a.flags.pick ? String(a.flags.pick).split(",").map((x) => num(x, "pick") - 1) : [0];
+      const files = pick.map((i) => list[i]?.path).filter(Boolean) as string[];
+      if (!files.length) throw new Error("no sound to import: nothing matched");
+      return run(["import", String(a.flags.import), ...files, ...(a.flags.track ? ["--track", String(a.flags.track)] : []), ...(a.flags.at ? ["--at", String(a.flags.at)] : []), "--agent", agent, ...(asJson ? ["--json"] : []), ...(dry ? ["--dry-run"] : [])]);
+    }
+    if (asJson) return text(list);
+    return list.map((x, i) => `${i + 1} ${x.name}  ${x.seconds ?? "?"} s${x.bpm ? `  ${x.bpm} BPM` : ""}${x.key ? `  ${x.key}` : ""}  ${x.path}`).join("\n") || `no sounds with ${a.pos.join(" ")} in ${soundRoots(a.flags.in ? String(a.flags.in) : undefined).join(", ")}`;
   }
   if (cmd === "plugins") {
     const q = rest.filter((x) => !x.startsWith("--")).join(" ").toLowerCase();
