@@ -824,7 +824,10 @@ thread, an agent's progress line, its choices picked with 1-6, `c` comment,
 enter reply, `a` asks Claude Code headless as the app's Ask Agent does, `k`
 keep and `r` revert the last agent edit via `taste decide`). MIDI tracks show notes per bar against their busiest bar (▁ ▃ ▅ █), and a
 Notes view (4, or Enter on a MIDI track) draws `togeda grid` for the bars in
-view: kit lanes or pitches, velocity as shade. Edits made in
+view: kit lanes or pitches, velocity as shade. A Plug-ins view (5) lists the
+selected track's chain with each plug-in's main settings by name (space bypass,
+[ ] move, d remove, a add); enter shows its parameters from the project (no
+plug-in loaded to look) and sets one (0-1). Edits made in
 it are named "you: …". The file is watched every 500 ms, so the window's or
 an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
 playback.
