@@ -25,6 +25,7 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { copyBars, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, replyTakes, replyTo } from "./comments";
+import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
@@ -1143,6 +1144,25 @@ function sectionSpan(o: Open, key: string) {
 }
 
 /** export --m4a (afconvert, the Mac's AAC encoder) or --dawproject (dawproject/write.ts, the audio decoded by togeda-render). */
+/** togeda similar's answer: the reference against every audio file under the folders (your sound places by default). */
+async function similarText(ref: string, a: Args, asJson: boolean): Promise<string> {
+  const ins = a.flags.in ? [String(a.flags.in)] : [];
+  for (let i = 0; i < process.argv.length; i++) if (process.argv[i] === "--in" && process.argv[i + 1] && !ins.includes(process.argv[i + 1])) ins.push(process.argv[i + 1]);
+  const roots = ins.length ? ins.map((x) => resolve(x.replace(/^~(?=\/|$)/, homedir()))) : [...soundRoots(), join(homedir(), ".togeda", "freesound")].filter((d) => existsSync(d));
+  const files = audioUnder(roots, AUDIO_EXT).filter((f) => f !== ref);
+  const t0 = Date.now();
+  const feats = await featuresFor([ref, ...files], renderBin(), (d, n) => { if (n > 50 && d % 50 === 0) process.stderr.write(`\rreading ${d}/${n} files…${d === n ? "\n" : ""}`); });
+  const rf = feats.get(ref);
+  if (!rf) throw new Error(`can't read ${ref}`);
+  feats.delete(ref);
+  const by = String(a.flags.by ?? "all") as By;
+  if (!["all", "timbre", "rhythm", "harmony"].includes(by)) throw new Error("--by timbre, rhythm or harmony");
+  const ranked = rank(rf, feats, by).slice(0, a.flags.max ? num(a.flags.max, "max") : 20);
+  if (asJson) return JSON.stringify({ reference: ref, compared: feats.size, by, closest: ranked }, null, 2);
+  return [`closest to ${basename(ref)} by ${by} (of ${feats.size} files, ${((Date.now() - t0) / 1000).toFixed(1)} s):`,
+    ...ranked.map((r, i) => `${String(i + 1).padStart(3)}  ${r.distance.toFixed(2)}  ${by === "all" ? `(${Object.entries(r.parts).map(([k, v]) => `${k} ${v}`).join(", ")})  ` : ""}${r.file.replace(homedir(), "~")}`)].join("\n");
+}
+
 async function exportAs(o: Open, a: Args): Promise<string> {
   if (a.flags.m4a) {
     if (process.platform !== "darwin") throw new Error("export --m4a uses the Mac's own AAC encoder (afconvert); on this computer bounce a WAV instead");
@@ -2020,7 +2040,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
-      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
+      "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
+      "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
@@ -2330,6 +2351,19 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return [...list.slice(0, max).map((p) => `${p.name}  ${p.kind}${p.bpm ? `  ${p.bpm} BPM` : ""}  ${p.bars} bar${p.bars === 1 ? "" : "s"}  ${genSource(p.source)?.name ?? p.source}${p.drummer ? ` (${p.drummer})` : ""}${p.loop ? `  loop: ${p.loop.bars} bar${p.loop.bars > 1 ? "s" : ""} from bar ${p.loop.at}, ×${p.loop.repeats}` : ""}${p.sameAs ? `  (${p.sameAs} takes share it)` : ""}  ${p.tags.filter((t) => !t.startsWith("kit ")).join(", ")}`),
       `${list.length} found${missing.length ? ` (more after: togeda patterns fill ${missing.join(" / ")})` : ""}`].join("\n");
   }
+  if (cmd === "similar") {
+    // togeda similar <file> [--in dir]… [--by timbre|rhythm|harmony] [--max n]: the closest files in your library.
+    const a = parse(rest);
+    let ref = a.pos[0] ? resolve(a.pos[0].replace(/^~(?=\/|$)/, homedir())) : "";
+    if (!ref || !existsSync(ref)) throw new Error("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]");
+    // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library.
+    if (ref.endsWith(".togeda") || (statSync(ref).isDirectory() && readdirSync(ref).some((n) => n.endsWith(".togeda")))) {
+      const out = join(mkdtempSync(join(tmpdir(), "togeda-similar-")), "mix.wav");
+      await run(["bounce", ref, out, "--dry", "--json"]);
+      ref = out;
+    }
+    return similarText(ref, a, asJson);
+  }
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
     const a = parse(rest);
@@ -2338,6 +2372,16 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       min: a.flags.min !== undefined ? num(a.flags.min, "min") : undefined, max: a.flags.max !== undefined ? num(a.flags.max, "max") : undefined,
       bpm: a.flags.bpm ? num(a.flags.bpm, "bpm") : undefined, key: a.flags.key ? String(a.flags.key) : undefined,
     });
+    // --like <file>: the sounds found, closest to it first (the find-similar fingerprint).
+    if (typeof a.flags.like === "string") {
+      const ref = resolve(a.flags.like.replace(/^~(?=\/|$)/, homedir()));
+      const feats = await featuresFor([ref, ...list.map((x) => x.path)], renderBin());
+      const rf = feats.get(ref);
+      if (!rf) throw new Error(`--like: can't read ${a.flags.like}`);
+      feats.delete(ref);
+      const order = new Map(rank(rf, feats, (String(a.flags.by ?? "all")) as By).map((r, i) => [r.file, i]));
+      list.sort((x, y) => (order.get(x.path) ?? 1e9) - (order.get(y.path) ?? 1e9));
+    }
     // --tempo: the tempo from the audio itself (Auto-Warp's beat finder) where the name doesn't say it.
     if (a.flags.tempo) for (const x of list) if (x.bpm === null) {
       try { const j = JSON.parse(execFileSync(renderBin(), ["beats", x.path], { encoding: "utf8" })); if (j.bpm > 0 && j.confidence > 2) x.bpm = Math.round(j.bpm * 10) / 10; } catch { /* none */ }

@@ -461,3 +461,18 @@ one plays its start again, another grid moves notes to the nearest step,
 `--bpm`, takes `--sig`, `--bars` (form scaled, parts in 2-bar steps) and
 `--form "name bars [low|build|high|break]"`; `--style a+b` mixes styles
 per drum.
+
+**Find similar** (Leo 2026-11-28, "what algos there to find similar
+music", "do recs"): `togeda-render features <file>` (13 MFCCs' mean and
+spread, chroma turned to the key's tonic with major/minor from
+Krumhansl-Kessler, tempo and beat strength, onsets a second and their
+band shares per bin, 10 octave bands, RMS, crest, spectral flatness
+100 Hz-5 kHz) over up to 2 minutes from the 15% mark; web/scripts/headless/
+similar.ts caches them in ~/.togeda/similar (by path, size, time; the file
+name carries the fingerprint's version) and ranks by a weighted distance
+(timbre 0.45, rhythm 0.35, harmony 0.2; each feature scaled by its spread
+across the set; harmony only between two tonal files, flatness under 0.25;
+flatness weighs into timbre). `similar <file|project>` (a project is
+bounced dry first), `sounds … --like`. Checked on the Loopcloud exports:
+drums find percussion loops, vocals find vocals, Rhodes find chord loops;
+keys against keys is the weakest.

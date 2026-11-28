@@ -10,7 +10,7 @@
 //
 //   node web/scripts/headless-e2e.mjs        (togeda-render built in build-bridge/ or build/)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -154,6 +154,15 @@ try {
     ok(/bass-in-gaps on Bass 2 at 25\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "bass-in-gaps", "--at", "25", "--bars", "4", "--track", "Bass 2")), "pattern bass-in-gaps: a bass in the kick's gaps from the Drums track");
     ok(/melody on Lead at 1\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "melody", "--bars", "4", "--track", "Lead")), "pattern melody: a motif tune in the key");
     ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
+  }
+
+  // Find similar (Leo 2026-11-28): in a folder of a tone, a louder tone, a chord and clicks, the tone's closest is the louder tone.
+  {
+    const dir = join(tmp, "Similar");
+    mkdirSync(dir, { recursive: true });
+    wav(join(dir, "tone-a.wav"), 4, 220, 0.3); wav(join(dir, "tone-b.wav"), 4, 220, 0.6); chord(join(dir, "chord.wav"), 4, [262, 330, 392]); clicks(join(dir, "clicks.wav"), 4, 120);
+    const sim = JSON.parse(togeda("similar", join(dir, "tone-a.wav"), "--in", dir, "--json"));
+    ok(sim.closest[0].file.endsWith("tone-b.wav") && sim.closest.at(-1).file.endsWith("clicks.wav"), `similar: the same tone louder first, clicks last (${sim.closest.map((x) => x.file.split("/").pop()).join(", ")})`);
   }
 
   // Sends, section edits, exports (Leo 2026-11-28, "do recs, 9, 10").
