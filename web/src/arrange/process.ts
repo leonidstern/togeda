@@ -132,7 +132,7 @@ export async function stepSettings(project: string, s: ProcStep): Promise<ProcSe
 }
 
 function missing(bridge: BridgeClient, steps: ProcStep[]): string | null {
-  const gone = steps.find((s) => !bridge.plugins.some((p) => p.id === s.p.id));
+  const gone = steps.find((s) => !bridge.installed(s.p.id));
   return gone ? `${gone.p.name} isn't among the plug-ins ${BRIDGE} lists, so the steps after it can't render again.` : null;
 }
 

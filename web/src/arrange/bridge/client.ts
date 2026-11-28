@@ -125,7 +125,8 @@ export class BridgeClient {
   access: LocalAccess = null;
   url = "";
   version = "";
-  plugins: PluginInfo[] = [];
+  plugins: PluginInfo[] = [];              // what the picker offers: the formats shown in Settings › Plug-ins
+  private hiddenIds = new Set<string>();   // installed, in a hidden format: not offered, still loads and plays
   scanning = false;                        // the bridge is still reading installed plug-ins; the list grows
   chains = new Map<string, { stream: number; latency: number; slots: SlotStatus[] }>();
   params = new Map<string, Param[]>();     // "track|key"
@@ -389,6 +390,7 @@ export class BridgeClient {
       }
       case "plugins":
         this.plugins = msg.list;
+        this.hiddenIds = new Set(msg.hidden ?? []);
         this.scanning = msg.scanning ?? false;
         return this.onChange();
       case "chain": {
@@ -881,6 +883,8 @@ export class BridgeClient {
 
   /** A track with plug-ins that plays without them: every engine link is taken (LINKS). */
   noLink(trackId: string): boolean { return this.unlinked.has(trackId); }
+  /** This computer has the plug-in, offered or in a format hidden in Settings › Plug-ins. */
+  installed(id: string): boolean { return this.hiddenIds.has(id) || this.plugins.some((p) => p.id === id); }
   private unlinked = new Set<string>();
   private project = { id: "", name: "" };
 

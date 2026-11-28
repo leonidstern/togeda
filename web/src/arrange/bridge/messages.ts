@@ -29,7 +29,8 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))) }),
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
-  z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)), scanning: z.optional(z.boolean()) }),
+  // hidden: ids of installed plug-ins in a format hidden in Settings › Plug-ins (not offered, still installed).
+  z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)), hidden: z.optional(z.array(str).check(z.maxLength(20_000))), scanning: z.optional(z.boolean()) }),
   // realign: the bridge lines a running stream up with a new latency itself (Chain::refreshLatency);
   // older bridges need a new epoch for it.
   // lead: frames play waits for outboard gear in the chain (bridge core/Hardware.h), 0 without.
