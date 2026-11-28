@@ -80,8 +80,24 @@ function genesis(doc: LoroDoc, name: string) {
 
 // ---------- Audio files ----------
 
+/** A plain WAV's (or BWF's, RF64 aside) frames from its header: no decode needed. */
+function wavInfo(b: Uint8Array): { frames: number; channels: number; rate: number } | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (b.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+  let channels = 0, rate = 0, align = 0;
+  for (let o = 12; o + 8 <= b.length;) {
+    const id = tag(o), size = v.getUint32(o + 4, true);
+    if (id === "fmt ") { channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); align = v.getUint16(o + 20, true); }
+    if (id === "data") return channels && rate && align ? { frames: Math.floor(Math.min(size, b.length - o - 8) / align), channels, rate } : null;
+    o += 8 + size + (size & 1);
+  }
+  return null;
+}
+
 /** Frames at 48 kHz and channels of an audio file, from daw-media (the media library the servers use). */
-function probe(path: string): { frames: number; channels: number; rate: number } {
+function probe(path: string, bytes?: Uint8Array): { frames: number; channels: number; rate: number } {
+  const wav = bytes && wavInfo(bytes);
+  if (wav) return { ...wav, frames: Math.round((wav.frames * RATE) / wav.rate) };
   const bin = process.env.DAW_MEDIA ?? join(ROOT, "build/daw-media");
   if (!existsSync(bin)) throw new Error(`no daw-media at ${bin}: cmake --build build --target daw-media (docs/dev/agents.md)`);
   let out = "";
@@ -99,9 +115,11 @@ function addAudio(o: Open, path: string): { hash: string; name: string; frames: 
   mkdirSync(dir, { recursive: true });
   const have = o.model.files().find((f) => f.hash === hash && !f.deleted);
   const name = basename(path, extname(path));
-  const { frames } = probe(path);
+  const { frames } = probe(path, bytes);
   let target = join(dir, basename(path));
-  for (let i = 2; existsSync(target) && createHash("sha256").update(readFileSync(target)).digest("hex") !== hash; i++) target = join(dir, `${name} ${i}${extname(path)}`);
+  // A file of that name already there: the same sound (same size and hash) is kept, another gets "name 2".
+  const same = (p: string) => statSync(p).size === bytes.length && createHash("sha256").update(readFileSync(p)).digest("hex") === hash;
+  for (let i = 2; existsSync(target) && !same(target); i++) target = join(dir, `${name} ${i}${extname(path)}`);
   if (!existsSync(target)) copyFileSync(path, target);
   if (!have) o.model.addFile(hash, name, frames);
   return { hash, name: have?.name ?? name, frames };
