@@ -20,6 +20,8 @@ export type AgentEdit = {
   at: number;
   /** Its place in the history, newest highest (lamport). */
   order: number;
+  /** A project the agent made: how many runs this one edit folds (foldBuild). */
+  build?: number;
 };
 
 /** "<agent>: <what>" (the togeda command line names every commit so). Togeda's own commits ("restore …") have no colon. */
@@ -48,6 +50,30 @@ export function agentEdits(doc: LoroDoc, since = 0): AgentEdit[] {
     }
   }
   return [...runs.values()].sort((a, b) => b.order - a.order);
+}
+
+/**
+ * A project an agent made (`togeda new`: meta `madeBy`) is one edit until a person edits it (Leo 2026-11-28, "not
+ * useful info on new tracks"): its runs (arrange, the tracks, their plug-ins, patches, mixes) fold into "made
+ * <project>", whose Revert takes the whole build back. Runs after a person's first edit stay one card each.
+ */
+export function foldBuild(doc: LoroDoc, list: AgentEdit[]): AgentEdit[] {
+  const by = doc.getMap("meta").get("madeBy");
+  if (typeof by !== "string" || list.length < 2) return list;
+  // A person's edit: any commit without an agent's name (this window's own too) after the agents' first run (the
+  // project's own start, before it, made by `togeda new`).
+  const all = [...doc.getAllChanges().values()].flat(), named = (c: { message?: string }) => !!c.message && NAMED.test(c.message);
+  const start = Math.min(...all.filter(named).map((c) => c.lamport));
+  const person = Math.min(...all.filter((c) => !named(c) && c.lamport > start).map((c) => c.lamport));
+  const build = list.filter((e) => e.order < person);
+  if (build.length < 2) return list;
+  const first = build.reduce((a, b) => (a.order <= b.order ? a : b));
+  const name = doc.getMap("meta").get("name");
+  // Its id names its newest run too: one more run is a new thread (a Keep of the build before it doesn't hide it).
+  const last = build.reduce((a, b) => (a.order >= b.order ? a : b));
+  const made: AgentEdit = { id: `${first.id}..${last.id}`, changes: build.flatMap((e) => e.changes), by, what: `made ${typeof name === "string" && name ? name : "this project"}`,
+    at: Math.max(...build.map((e) => e.at)), order: Math.max(...build.map((e) => e.order)), build: build.length };
+  return [made, ...list.filter((e) => !build.includes(e))].sort((a, b) => b.order - a.order);
 }
 
 /** A command line as a person reads it: notes given as JSON become "3 notes". */
@@ -188,6 +214,8 @@ let openMemo: { key: string; list: AgentEdit[] } | null = null;
 export function openAgentEdits(doc: LoroDoc, project: string): AgentEdit[] {
   const k = keptOf(project);
   const key = `${project}|${JSON.stringify(doc.oplogFrontiers())}|${Math.floor(Date.now() / 60000)}|${k.length}|${reverted.size}`;
-  if (openMemo?.key !== key) openMemo = { key, list: agentEdits(doc, Date.now() - DAY).filter((e) => !reverted.has(e.id) && !k.includes(e.id)) };
+  // As the Comments panel lists them: an agent-made project's build as one (foldBuild). The command line's
+  // decisions (taste decide) still see each run.
+  if (openMemo?.key !== key) openMemo = { key, list: foldBuild(doc, agentEdits(doc, Date.now() - DAY)).filter((e) => !reverted.has(e.id) && !k.includes(e.id)) };
   return openMemo.list;
 }

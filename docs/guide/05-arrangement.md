@@ -845,6 +845,12 @@ keeps it; either one clears the thread. Edit ›
 **Revert Last Agent Edit** reverts the newest one. Anything you changed after
 the agent stays as you left it, and **Cmd+Z** brings the agent's edit back.
 
+A project an agent made for you shows as one thread until you edit it: "made
+Windhover test: 4 tracks (Drums, Bass, Chords, Melody), Omnisphere on 4", not a
+thread for each track and plug-in it added. **Revert** takes the whole project
+back to where it started. After your first edit, each agent edit has its own
+thread again.
+
 The bars an agent changed are also tinted in its color on the tracks until
 you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.

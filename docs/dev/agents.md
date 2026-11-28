@@ -145,7 +145,13 @@ edits too, versioning, smart undo"): every commit of a run is named
 minutes, the newest 10, the CLI keeps to it). The open window saves a version
 before each run it brings in, named after it ("Before Claude: tempo 98"), so
 History › Versions goes back to just before any agent's edit. Edit's Revert
-Agent Edit (the window's smart undo) reads the same names.
+Agent Edit (the window's smart undo) reads the same names. Plug-in ids in a
+command are written as the plug-in's name ("fx Bass add Omnisphere"). A project
+`togeda new` made carries meta `madeBy`. Until a person's first edit (any commit
+without an agent's name), all its agent runs are one edit, "made <project>"
+(agentEdits.ts `foldBuild`; the Comments thread names its tracks and plug-ins).
+Its Revert takes the whole build back. Runs after that are an edit each (Leo
+2026-11-28, "not useful info on new tracks").
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 

@@ -739,7 +739,16 @@ export async function mountCollab(h: CollabHooks) {
       }).join("; ");
       if (!firstSeen.has(e.id)) firstSeen.set(e.id, e.at || Date.now());
       const anchor: Anchor = p0 ? { k: "time", s: p0.s, e: Math.max(...places.filter((x) => x.track === p0.track).map((x) => x.e)), track: p0.track } : { k: "song" };
-      return { id: `ag:${e.id}`, author: `agent:${e.by}`, at: firstSeen.get(e.id)!, body: `${e.what}${where ? `\n${where}` : ""}`, anchor, resolved: null,
+      // A project the agent made (foldBuild): one line for what it is, not every step.
+      let body = `${e.what}${where ? `\n${where}` : ""}`;
+      if (e.build) {
+        const ts = model.tracks().filter((x) => x.fx.length || x.midi);
+        const plugs = new Map<string, number>();
+        for (const x of ts) for (const f of x.fx) plugs.set(f.name, (plugs.get(f.name) ?? 0) + 1);
+        const tail = [...plugs].map(([n, k]) => `${n}${k > 1 ? ` on ${k}` : ""}`).join(", ");
+        body = `${e.what}: ${ts.length} track${ts.length === 1 ? "" : "s"} (${ts.slice(0, 6).map((x) => x.name).join(", ")}${ts.length > 6 ? ", …" : ""})${tail ? `, ${tail}` : ""}\n${e.build} steps in one edit`;
+      }
+      return { id: `ag:${e.id}`, author: `agent:${e.by}`, at: firstSeen.get(e.id)!, body, anchor: e.build ? { k: "song" } : anchor, resolved: null,
         editedAt: null, deleted: null, replies: [], mentions: [], voice: null, agent: e };
     });
   }

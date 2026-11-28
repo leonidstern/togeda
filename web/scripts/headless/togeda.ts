@@ -3209,6 +3209,15 @@ function setIcon(o: Open, agent: string, icon: string | null) {
 }
 
 /**
+ * A run as a person reads it in Comments and History: plug-in ids as their names ("fx Bass add Omnisphere",
+ * not AU:aumu:Ambr:GOSW), so a card says what was added.
+ */
+function whatOf(cmd: string, args: string[]): string {
+  const named = args.map((x) => { if (!/^(AU|VST3|CLAP):/.test(x)) return x; try { return findPlugin(x).name; } catch { return x; } });
+  return [cmd, ...named].join(" ");
+}
+
+/**
  * Names every commit of this run "<agent>: <what>" (Leo 2026-11-28, "versioning, smart undo"):
  * the window's version before it brings them in and Edit's Revert Agent Edit read it.
  * Returns the unsubscribe (a project kept open by `serve` runs many).
@@ -3755,6 +3764,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       o.parts.plugins = new Map(src.parts.plugins); // plug-in settings stored by hash travel with the file
       doc.commit();
     }
+    // Made by an agent (Leo 2026-11-28, "not useful info on new tracks"): until a person edits it, the agents'
+    // runs on it are one edit in Comments ("Claude made Windhover test"), not a card per step (agentEdits.ts).
+    o.model.meta.set("madeBy", agent);
+    doc.commit({ message: `${agent}: new ${name}` });
     await saveKept(o);
     return info(o);
   }
@@ -3771,7 +3784,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     o.agent = agent;
     o.what = lines.length === 1 ? lines[0] : `batch of ${lines.length}`;
     // One name for the whole batch: Revert takes it back as one.
-    const off = nameCommits(o, agent, lines.length === 1 ? lines[0] : `batch of ${lines.length}: ${lines.slice(0, 3).join("; ")}${lines.length > 3 ? "; …" : ""}`);
+    const said = lines.map((l) => { const [c, ...r] = l.split(/\s+/); return whatOf(c, r); });
+    const off = nameCommits(o, agent, said.length === 1 ? said[0] : `batch of ${said.length}: ${said.slice(0, 3).join("; ")}${said.length > 3 ? "; …" : ""}`);
     const before = o.doc.oplogVersion();
     setIcon(o, agent, icon);
     const look = dry || asJson ? data(o) : null;
@@ -3801,7 +3815,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const runOp = async () => {
   const o = await openKept(path);
   o.agent = agent;
-  o.what = [cmd, ...rest.filter((x) => x !== path)].join(" ");
+  o.what = whatOf(cmd, rest.filter((x) => x !== path));
   const off = op.write ? nameCommits(o, agent, o.what) : () => {};
   const before = o.doc.oplogVersion();
   const look = op.write && (dry || asJson) ? data(o) : null;
