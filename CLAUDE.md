@@ -803,6 +803,13 @@ follow, add one line here in the same PR.
   (listening notes, monotony, transitions), taste profiles in
   ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
+  The vibe read (Leo 2026-11-28, "do recs" on vibe measures 1, 3, 5, 9, 10,
+  11, 12; not 2, 4, 6, 7, 8): plain DSP in togeda-render's ear plus
+  `web/scripts/headless/vibe.ts` (space, sound character, felt tempo, layers,
+  texture, harmony colour) and a vibe line in Omnisphere's browser words built
+  only from sure readings (each measure carries how sure it is); `arrange
+  --like` takes the felt tempo, `fx … patch --like <profile>` picks by the
+  words; vibe-bench in local-tests gives each measure's hit rate.
   `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
   `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
   a new chord loop, bass, top line) from the songs' statistics only, never

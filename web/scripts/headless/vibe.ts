@@ -1,0 +1,305 @@
+// The vibe read (Leo 2026-11-28, "do recs" on the vibe measures 1, 3, 5, 9, 10, 11, 12): plain DSP numbers from
+// togeda-render's ear (space, character, texture, pulse) and music (key, chords, bass), turned into a song's felt
+// tempo, its layers, its harmony's colour and a line of the words Omnisphere's browser uses (mood, timbre, genre).
+// No learned models: thresholds, each reading with how sure it is, and the line built only from sure ones.
+
+/** What togeda-render's ear adds for the vibe (earOf). Per band arrays are [low, mids, top]. */
+export type EarVibe = {
+  space?: { dip: number[]; decay: number[]; sustain: number[]; attack: number[]; predelay: number[]; early: number[]; width: number[]; wet: number;
+    sure: { dip: number[]; decay: number[]; attack: number[] } };
+  character?: { flatness: number; centroid: number; harsh: number; density: number; voicing: number; sure: number };
+  texture?: { floorDb: number; hiss: number; grit: number; sure: number };
+  pulse?: [number, number][];
+  /** The onset envelope's autocorrelation at 40, 41 … 200 BPM. */
+  pulseCurve?: number[];
+};
+type MusicLike = {
+  bpm: number; bars: number; seconds: number; beatConfidence?: number; chords: string[]; key?: { fromBar: number; key: string }[];
+  tempo?: { fromBar: number; bpm: number }[]; bass?: { pitch: number; at: number; length: number }[];
+  ear: { bars: { on: number[]; band: number[]; level: number; db?: number[]; bright?: number[]; width?: number; pan?: number; cen?: number; dip?: number }[]; novelty?: number[] } & EarVibe & { mod?: { hz: number; strength: number; depthDb: number } };
+};
+
+/** A reading and how sure it is (0-1); `null` when it can't be read. */
+export type Sure<T> = { v: T; sure: number } | null;
+export type Vibe = {
+  tempo: { felt: number; read: number; candidates: { bpm: number; score: number; why: string }[]; sure: number; drift: number; unsure: boolean };
+  space: { decayMs: Sure<number>; predelayMs: Sure<number>; wet: Sure<number>; early: Sure<number>; width: Sure<number[]> };
+  character: { attackMs: Sure<number>; sustainMs: Sure<number>; noisy: Sure<number>; centroid: Sure<number>; harsh: Sure<number>; saturation: Sure<number> };
+  layers: { kind: Layer; score: number }[];
+  texture: { floorDb: Sure<number>; hiss: Sure<number>; grit: Sure<number>; field: Sure<number> };
+  harmony: { mode: Sure<string>; drone: Sure<string>; voicing: Sure<string> };
+  motion: Motion;
+  words: { mood: string[]; timbre: string[]; genre: string[] };
+};
+export type Layer = "kick" | "percussion" | "bass" | "pad" | "pluck" | "drone";
+
+const median = (v: number[]) => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+const r = (x: number, d = 1) => Math.round(x * 10 ** d) / 10 ** d;
+const ok = <T>(v: T, sure: number): Sure<T> => (sure > 0 ? { v, sure: r(Math.max(0, Math.min(1, sure)), 2) } : null);
+const PCS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const pcOf = (name: string) => PCS.indexOf(name.replace(/m$|maj7?$|7$|dim$|sus\d?$/, "").replace("Db", "C#").replace("Eb", "D#").replace("Gb", "F#").replace("Ab", "G#").replace("Bb", "A#"));
+const noteName = (hz: number) => { const n = Math.round(69 + 12 * Math.log2(hz / 440)); return `${PCS[((n % 12) + 12) % 12]}${Math.floor(n / 12) - 2}`; };
+
+/**
+ * The felt tempo (rec 5): the reading's half and double and the onset envelope's own periodicities, each scored by
+ * what a listener counts: hits a beat (1-4 feels like the beat), chord changes a bar (one or two), phrases of 4 or 8
+ * bars from the song's novelty, and nearness to 60-110 BPM. The slower one wins a tie (a flat kick grid reads double).
+ */
+export function feltTempo(m: MusicLike): Vibe["tempo"] {
+  const read = m.bpm, seconds = Math.max(1, m.seconds);
+  const hitsPerSec = median(m.ear.bars.map((b) => b.on.reduce((a, x) => a + x, 0))) || 0;
+  // Kicks (the low band's hits a second): most songs with drums have about one a beat, rarely under a half or over two.
+  const lowPerSec = median(m.ear.bars.filter((b) => b.level > -60).map((b) => b.on[0])) || 0;
+  const changes = m.chords.filter((c, i) => i > 0 && c !== m.chords[i - 1] && c !== "N").length;
+  // music's bars are at the reading: chord changes a second.
+  const chordsPerSec = changes / seconds;
+  const nov = m.ear.novelty ?? [];
+  const cands = new Map<number, string>();
+  // The hits' periodicity as a family: a tempo with its half and double (a beat heard at 90 rings at 45 and 180 too).
+  const curve = m.ear.pulseCurve ?? [], at = (b: number) => (b >= 40 && b <= 200 ? curve[Math.round(b - 40)] ?? 0 : 0);
+  const fam = (b: number) => Math.max(0, at(b)) + Math.max(0, at(b / 2)) * 0.8 + Math.max(0, at(b * 2)) * 0.8;
+  const famMax = Math.max(1e-6, ...Array.from({ length: 131 }, (_, i) => fam(50 + i)));
+  // (A peak within 3% of the reading, its half or its double is that tempo: the curve has whole BPM only.)
+  const snap = (b: number) => { for (const k of [0.5, 1, 2]) if (Math.abs(b - read * k) / (read * k) < 0.03) return r(read * k); return b; };
+  for (let i = 1; i + 1 < curve.length; i++) if (curve[i] > curve[i - 1] && curve[i] >= curve[i + 1] && 40 + i >= 50 && 40 + i <= 180 && fam(40 + i) >= famMax * 0.6) cands.set(snap(40 + i), "the hits' own periodicity");
+  for (const k of [0.5, 1, 2]) if (![...cands.keys()].some((c) => Math.abs(c - read * k) < 3)) cands.set(r(read * k), k === 1 ? "the beat tracker's reading" : k < 1 ? "half the reading" : "double the reading");
+  const scored = [...cands].filter(([b]) => b >= 40 && b <= 200).map(([bpm, why]) => {
+    const beatSec = 60 / bpm, barSec = beatSec * 4;
+    const hitsBeat = hitsPerSec * beatSec, chordsBar = chordsPerSec * barSec;
+    let score = 0;
+    // Hits a beat: most often 8ths, two a beat (1-4 still fine).
+    score += hitsBeat > 0 ? Math.max(0, 1 - Math.abs(Math.log2(hitsBeat / 2)) / 2) : 0;
+    // Chords change about once a bar in most songs (a half or two at the edges).
+    score += chordsBar > 0 ? 1.5 * Math.max(0, 1 - 0.8 * Math.abs(Math.log2(chordsBar))) : 0;
+    // Phrases: novelty peaks every 4 or 8 bars at this tempo (bars of the reading scaled to this one's).
+    if (lowPerSec > 0.3) score += 0.75 * (1 - Math.min(1, Math.abs(Math.log2((lowPerSec * beatSec) / 2)) / 2));
+    if (nov.length >= 16 && read > 0) {
+      const scale = read / bpm; // a bar here is `1 / scale` bars of the reading
+      const step = Math.max(1, Math.round(4 / scale));
+      const at = (k: number) => nov.filter((_, i) => i % step === k).reduce((a, x) => a + x, 0) / Math.max(1, Math.floor(nov.length / step));
+      const best = Math.max(...Array.from({ length: step }, (_, k) => at(k))), all = nov.reduce((a, x) => a + x, 0) / nov.length;
+      score += all > 0 ? Math.min(1, Math.max(0, best / all - 1)) : 0;
+    }
+    score += bpm >= 60 && bpm <= 110 ? 0.5 : bpm < 60 ? 0.5 * bpm / 60 : 0.5 * 110 / bpm;
+    if (curve.length) score += 2 * fam(bpm) / famMax;
+    return { bpm, score: r(score, 2), why };
+  }).sort((a, b) => b.score - a.score || a.bpm - b.bpm);
+  const top = scored[0], second = scored[1];
+  // A near tie goes to the slower reading (Leo hears these slower; a flat kick grid reads double).
+  const tie = second && top.score - second.score < 0.15 && second.bpm < top.bpm;
+  const felt = tie ? second : top;
+  const margin = second ? Math.abs(top.score - second.score) : 1;
+  const sure = Math.min(1, (m.beatConfidence ?? 5) / 10) * Math.min(1, margin / 0.5 + 0.2);
+  // Unsure: the slowest reading still close to the best (within 15%) wins: with no clear beat, people count slower.
+  if (sure < 0.5) {
+    const slow = scored.filter((c) => c.bpm >= 50 && c.score >= top.score * 0.85).sort((a, b) => a.bpm - b.bpm)[0];
+    if (slow && slow.bpm < felt.bpm) return { felt: Math.round(slow.bpm), read: r(read), candidates: scored.slice(0, 5), sure: r(sure, 2), drift: (m.tempo ?? []).length > 1 ? r(Math.max(...m.tempo!.map((t) => t.bpm)) - Math.min(...m.tempo!.map((t) => t.bpm))) : 0, unsure: true };
+  }
+  const ts = (m.tempo ?? []).map((t) => t.bpm);
+  const drift = ts.length > 1 ? r(Math.max(...ts) - Math.min(...ts)) : 0;
+  return { felt: Math.abs(felt.bpm - read) < 0.5 ? read : Math.round(felt.bpm), read: r(read), candidates: scored.slice(0, 4), sure: r(sure, 2), drift, unsure: sure < 0.5 };
+}
+
+/** Which kinds of sound are in it (rec 9), from register and envelope: each 0-1, kept when 0.5 or more. */
+export function layersOf(m: MusicLike, t: Vibe["tempo"]): Vibe["layers"] {
+  const s = m.ear.space, c = m.ear.character, bars = m.ear.bars.filter((b) => b.level > -60);
+  if (!s || !c || !bars.length) return [];
+  const on = [0, 1, 2].map((k) => median(bars.map((b) => b.on[k])) || 0), band = [0, 1, 2].map((k) => median(bars.map((b) => b.band[k])));
+  const lv = median(bars.map((b) => b.level));
+  const beat = t.felt / 60;
+  const clamp = (x: number) => Math.max(0, Math.min(1, x));
+  const out: Vibe["layers"] = [
+    // Kicks: low hits about every beat that fall far and fast.
+    { kind: "kick", score: clamp((on[0] / beat) * 0.6) * clamp(s.dip[0] / 12) * (s.decay[0] > 0 && s.decay[0] < 250 ? 1 : 0.6) },
+    // Percussion: top hits, sharp, noisy, falling far.
+    { kind: "percussion", score: clamp(on[2] / (beat * 1.5)) * clamp(s.dip[2] / 14) * clamp(c.flatness * 40 + 0.4) },
+    // Bass: a low band within 12 dB of the mids, with notes.
+    { kind: "bass", score: clamp((band[0] - band[1] + 18) / 12) * clamp(on[0] / beat + 0.3) },
+    // Pads: mids that hardly fall between hits (held, wet), tonal.
+    { kind: "pad", score: clamp((12 - s.dip[1]) / 8) * clamp((0.05 - c.flatness) / 0.04 + 0.3) },
+    // Plucks: mid or top hits that ring 60-500 ms and fall far.
+    { kind: "pluck", score: clamp(Math.max(on[1], on[2]) / beat) * clamp(Math.max(s.dip[1], s.dip[2]) / 10) * (Math.max(s.decay[1], s.decay[2]) >= 60 && Math.max(s.decay[1], s.decay[2]) <= 500 ? 1 : 0.4) },
+    // Drones: a low band that never falls (low dip), few low hits, steady level.
+    { kind: "drone", score: clamp((8 - s.dip[0]) / 6) * clamp(1 - on[0] / beat) * clamp(lv > -40 ? 1 : 0.5) },
+  ];
+  return out.map((x) => ({ kind: x.kind, score: r(x.score, 2) })).filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score);
+}
+
+/** The harmony's colour (rec 11): the mode from the chords against the key, a drone or pedal note, the voicing's height. */
+export function harmonyColour(m: MusicLike): Vibe["harmony"] {
+  const named = m.chords.filter((c) => c && c !== "N");
+  // The tonic: the first chord when it's one of the two most played (the key finder can name the relative key of
+  // a modal song: D major for A Dorian), else the key's.
+  const count = new Map<string, number>();
+  for (const c of named) count.set(c, (count.get(c) ?? 0) + 1);
+  const top2 = [...count].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([c]) => c);
+  const key = named.length && top2.includes(named[0]) ? named[0] : m.key?.[0]?.key ?? "", tonic = pcOf(key), minor = /m$/.test(key);
+  let mode: Sure<string> = null;
+  if (tonic >= 0 && named.length >= 8) {
+    const rel = (c: string) => (((pcOf(c) - tonic) % 12) + 12) % 12, isMin = (c: string) => /m$/.test(c) && !/maj/.test(c);
+    const has = (iv: number, min: boolean) => named.filter((c) => rel(c) === iv && isMin(c) === min).length / named.length;
+    let name = minor ? "Aeolian" : "Ionian", ev = 0;
+    if (minor && has(5, false) > 0.05) name = "Dorian", ev = has(5, false);            // a major IV in minor
+    else if (minor && has(1, false) > 0.05) name = "Phrygian", ev = has(1, false);     // a bII
+    else if (!minor && has(10, false) > 0.05) name = "Mixolydian", ev = has(10, false); // a bVII in major
+    else if (!minor && has(2, false) > 0.05) name = "Lydian", ev = has(2, false);       // a major II
+    else ev = 0.3;
+    mode = ok(name, Math.min(1, named.length / 32) * Math.min(1, 0.5 + ev * 4) * (m.key?.length ? 1 : 0.5));
+  }
+  // A pedal: one bass note class under most of the song.
+  let drone: Sure<string> = null;
+  const bass = m.bass ?? [];
+  if (bass.length >= 16) {
+    const dur = new Array(12).fill(0);
+    for (const n of bass) dur[((n.pitch % 12) + 12) % 12] += n.length;
+    const total = dur.reduce((a, x) => a + x, 0), top = dur.indexOf(Math.max(...dur)), share = total ? dur[top] / total : 0;
+    if (share >= 0.45) drone = ok(`${PCS[top]} (${Math.round(share * 100)}% of the bass)`, Math.min(1, (share - 0.35) * 3));
+  }
+  const c = m.ear.character;
+  const voicing = c && c.voicing > 0 ? ok(`around ${noteName(c.voicing)}`, c.sure * 0.8) : null;
+  return { mode, drone, voicing };
+}
+
+/**
+ * Automation heard (Leo 2026-11-28, "add 6"), from the ear's bars (no extra pass over the audio): filter sweeps
+ * (brightness opening or closing over 2-8 bars while the level holds), swells and fades (6 dB or more over 1-8 bars),
+ * width and pan moves, throws (a bar whose tail rings 6 dB longer than the song's usual: a reverb or delay sent one
+ * hit), tremolo or wobble (a repeating rise and fall inside bars: its rate in Hz) and how much moves at all (the
+ * share of bars where something does: static under 10%, drift under 35%, else busy). Rates are per 16 bars.
+ */
+export type Motion = {
+  sweeps: Sure<number>; swells: Sure<number>; fades: Sure<number>; widthMoves: Sure<number>; panMoves: Sure<number>; throws: Sure<number>;
+  lfo: Sure<{ hz: number; share: number; depthDb: number }>; moving: Sure<number>; kind: "static" | "drift" | "busy" | null;
+};
+export function motionOf(m: MusicLike, bpm: number): Motion {
+  const bars = m.ear.bars.filter((b) => b.level > -60 && b.db && b.bright);
+  const n = bars.length, per16 = (k: number) => r((k / Math.max(1, n)) * 16, 2), sureN = Math.min(1, n / 32);
+  if (n < 8) return { sweeps: null, swells: null, fades: null, widthMoves: null, panMoves: null, throws: null, lfo: null, moving: null, kind: null };
+  // Tone per bar: its centroid on a log scale (a sweep moves it by half an octave or more), else the bright share.
+  const L = bars.map((b) => b.level), B = bars.map((b) => (b.cen ? Math.log2(Math.max(50, b.cen)) * 6 : b.bright!.reduce((a, x) => a + x, 0) / 16)), W = bars.map((b) => b.width ?? 0), P = bars.map((b) => b.pan ?? 0);
+  const moved = new Array(n).fill(false);
+  // Runs: from bar i, the furthest bar within 8 where the change keeps one direction and reaches `need`.
+  const runs = (v: number[], need: number, ok: (i: number, j: number) => boolean = () => true) => {
+    let up = 0, down = 0;
+    for (let i = 0; i < n - 1; ) {
+      let j = i + 1, dir = Math.sign(v[j] - v[i]);
+      while (j + 1 < n && j - i < 8 && Math.sign(v[j + 1] - v[j]) === dir) j++;
+      if (dir && Math.abs(v[j] - v[i]) >= need && ok(i, j)) { if (dir > 0) up++; else down++; for (let k = i; k <= j; k++) moved[k] = true; i = j; } else i++;
+    }
+    return { up, down };
+  };
+  const lv = runs(L, 6), br = runs(B, 3, (i, j) => Math.abs(L[j] - L[i]) < 4);
+  let wm = 0, pm = 0;
+  for (let i = 2; i < n; i++) { if (Math.abs(W[i] - W[i - 2]) >= 20) wm++, moved[i] = true; if (Math.abs(P[i] - P[i - 2]) >= 15) pm++, moved[i] = true; }
+  // Tremolo / wobble: the mids' level repeating at 1-12 Hz (togeda-render's mod), not the song's own hits: its rate
+  // isn't the beat's, 8ths or 16ths (within 8%), unless the mids have few hits.
+  const mod = m.ear.mod, beatHz = bpm / 60, midHits = median(bars.map((b) => b.on[1])) || 0;
+  const onGrid = mod ? [1, 2, 4].some((k) => Math.abs(mod.hz - beatHz * k) / (beatHz * k) < 0.08) : false;
+  // (A held chord beats at a few Hz too, 3-4 dB deep: a tremolo is 6 dB or more.)
+  const lfoOk = !!mod && mod.strength >= 0.7 && mod.depthDb >= 6 && (!onGrid || midHits < beatHz * 0.5);
+  if (lfoOk) for (let i = 0; i < n; i++) moved[i] = true;
+  // Throws: a bar whose mids fall 6 dB less between hits than the song's usual (a tail filling the gaps), alone.
+  // (Gaps of digital silence read 100 dB and more: 40 is "falls all the way".)
+  const dips = bars.map((b) => (typeof b.dip === "number" && b.dip >= 0 ? Math.min(40, b.dip) : NaN)), md = median(dips);
+  let throws = 0;
+  dips.forEach((x, i) => { if (Number.isFinite(x) && Number.isFinite(md) && md - x >= 6 && !(md - (dips[i - 1] ?? md) >= 6) && !(md - (dips[i + 1] ?? md) >= 6)) throws++, moved[i] = true; });
+  const share = moved.filter(Boolean).length / n;
+  const lfo = lfoOk ? ok({ hz: mod!.hz, share: 1, depthDb: mod!.depthDb }, sureN * Math.min(1, mod!.strength / 0.6)) : null;
+  return {
+    sweeps: ok(per16(br.up + br.down), sureN), swells: ok(per16(lv.up), sureN), fades: ok(per16(lv.down), sureN),
+    widthMoves: ok(per16(wm), sureN * 0.8), panMoves: ok(per16(pm), sureN * 0.8), throws: ok(per16(throws), sureN * 0.6), lfo,
+    moving: ok(r(share, 2), sureN), kind: share < 0.1 ? "static" : share < 0.35 ? "drift" : "busy",
+  };
+}
+
+/** The whole read for one song. */
+export function vibeOf(m: MusicLike): Vibe {
+  const tempo = feltTempo(m), s = m.ear.space, c = m.ear.character, x = m.ear.texture;
+  const sd = s?.sure;
+  const space: Vibe["space"] = {
+    decayMs: s && s.decay[1] > 0 ? ok(s.decay[1], sd!.decay[1]) : null,
+    predelayMs: s && s.predelay[1] > 0 ? ok(s.predelay[1], sd!.dip[1] * 0.5) : null,
+    wet: s && s.wet >= 0 ? ok(s.wet, sd!.dip[1]) : null,
+    early: s ? ok(s.early[1], sd!.dip[1] * 0.7) : null,
+    width: s ? ok(s.width, 1) : null,
+  };
+  const character: Vibe["character"] = {
+    // No hits in the mids or the top but a sound that never falls: slow (swelling) attacks.
+    attackMs: s && Math.max(sd!.attack[1], sd!.attack[2]) > 0 ? ok(Math.max(s.attack[1], s.attack[2]), Math.max(sd!.attack[1], sd!.attack[2]))
+      : s && s.wet >= 0.8 && s.dip[1] >= 0 && s.dip[1] < 4 ? ok(200, 0.5) : null,
+    sustainMs: s && s.sustain[1] > 0 ? ok(s.sustain[1], sd!.decay[1] * 0.8 + 0.2) : null,
+    noisy: c ? ok(c.flatness, c.sure) : null,
+    centroid: c ? ok(c.centroid, c.sure) : null,
+    harsh: c ? ok(c.harsh, c.sure) : null,
+    saturation: c ? ok(c.density, c.sure * 0.7) : null,
+  };
+  // Field recording: a steady floor that's noise, not tone (high floor, flat top while quiet).
+  const texture: Vibe["texture"] = {
+    floorDb: x ? ok(x.floorDb, x.sure) : null, hiss: x ? ok(x.hiss, x.sure) : null, grit: x ? ok(x.grit, x.sure * 0.8) : null,
+    // (hiss is the quiet moments' top band against the song's median level, dB: -60 is none, -30 a lot.)
+    field: x ? ok(r(Math.max(0, Math.min(1, (x.hiss + 50) / 20)) * Math.max(0, Math.min(1, (x.floorDb + 20) / 10)), 2), x.sure * 0.6) : null,
+  };
+  const layers = layersOf(m, tempo), harmony = harmonyColour(m), motion = motionOf(m, m.bpm);
+  return { tempo, space, character, layers, texture, harmony, motion, words: wordsOf({ tempo, space, character, layers, texture, harmony, motion }, m) };
+}
+
+const SURE = 0.5;
+const v = <T>(x: Sure<T>) => (x && x.sure >= SURE ? x.v : null);
+
+/**
+ * The vibe line (rec 12): the numbers as the words of Omnisphere's browser (its mood, timbre and genre values, as
+ * `library filters Omnisphere` lists them), only from sure readings. Each word comes from one rule, so a page can say
+ * why: dark from a low centroid or a minor mode, soft from slow attacks, ambient from a wet space…
+ */
+export function wordsOf(vb: Omit<Vibe, "words">, m: MusicLike): Vibe["words"] {
+  const mood = new Set<string>(), timbre = new Set<string>(), genre = new Set<string>();
+  const cen = v(vb.character.centroid), wet = v(vb.space.wet), att = v(vb.character.attackMs), mode = v(vb.harmony.mode), harsh = v(vb.character.harsh);
+  const noisy = v(vb.character.noisy), drone = v(vb.harmony.drone), field = v(vb.texture.field), grit = v(vb.texture.grit), sat = v(vb.character.saturation);
+  const minor = !!mode && /Aeolian|Phrygian|Dorian/.test(mode);
+  const hits = median(m.ear.bars.filter((b) => b.level > -60).map((b) => b.on.reduce((a, x) => a + x, 0))) || 0;
+  const beats = vb.tempo.felt / 60;
+  if (cen !== null && cen < 900) mood.add("Dark"), timbre.add("Warm");
+  if (cen !== null && cen > 2500) timbre.add("Bright");
+  if (minor || (mode && /Aeolian|Phrygian|Dorian/.test(mode))) mood.add(cen !== null && cen < 1100 ? "Dark" : "Somber");
+  if (mode === "Dorian") mood.add("Mysterious");
+  if (mode === "Phrygian") mood.add("Tense");
+  if (mode === "Lydian") mood.add("Dreamlike");
+  if (!minor && mode && /Ionian|Mixolydian/.test(mode)) mood.add("Upbeat");
+  if (wet !== null && wet >= 0.6) timbre.add("Ambient"), timbre.add("Reverberant"), genre.add("Ambient");
+  if (att !== null && att >= 40) timbre.add("Soft"), timbre.add("Mellow");
+  if (att !== null && att < 10 && hits / beats > 2) timbre.add("Percussive"), timbre.add("Punchy");
+  if (harsh !== null && harsh > 0.12) timbre.add("Aggresive");  // (sic: Omnisphere's own spelling)
+  if (noisy !== null && noisy > 0.08) timbre.add("Noisy");
+  if (noisy !== null && noisy < 0.02 && sat !== null && sat < 0.4) timbre.add("Pure");
+  if (sat !== null && sat > 0.7) timbre.add("Distorted");
+  if (drone) timbre.add("Deep"), mood.add("Meditative");
+  if (field !== null && field > 0.5) timbre.add("Natural"), timbre.add("Organic"), genre.add("Experimental");
+  if (vb.layers.some((l) => l.kind === "pad") && wet !== null && wet >= 0.5) genre.add("Film");
+  if (hits / beats < 1.2 && vb.tempo.felt < 90) mood.add("Calm");
+  if (hits / beats > 3 && vb.tempo.felt >= 110) mood.add("Energetic");
+  // Motion (rec 6): the browser's words for it.
+  const mo = vb.motion, mv = v(mo.moving), sw = v(mo.sweeps), lf = mo.lfo && mo.lfo.sure >= SURE ? mo.lfo.v : null, swl = v(mo.swells);
+  if ((mv !== null && mv >= 0.35) || (sw !== null && sw >= 1)) timbre.add("Evolving");
+  if (lf && lf.share >= 0.3) timbre.add(lf.hz >= 1 && lf.hz <= 8 ? "Pulsing" : "Wobble");
+  if (sw !== null && sw >= 1) timbre.add("Sweep");
+  if (swl !== null && swl >= 1) timbre.add("Swell");
+  return { mood: [...mood], timbre: [...timbre], genre: [...genre] };
+}
+
+/** One line for a person ("Dark, Mysterious · Warm, Ambient, Soft · Ambient, Film"). */
+export const vibeLine = (w: Vibe["words"]) => [w.mood, w.timbre, w.genre].map((x) => x.join(", ")).filter(Boolean).join(" · ") || "(nothing sure enough)";
+
+/** The measures a taste profile keeps from the read (sure ones only; null otherwise). */
+export function vibeMeasures(vb: Vibe): Record<string, number | null> {
+  const n = (x: Sure<number>) => (x && x.sure >= SURE ? r(x.v, 3) : null);
+  const w = vb.space.width && vb.space.width.sure >= SURE ? vb.space.width.v : null;
+  return {
+    feltBpm: vb.tempo.sure >= 0.3 ? vb.tempo.felt : null,
+    decayMs: n(vb.space.decayMs), predelayMs: n(vb.space.predelayMs), wet: n(vb.space.wet), earlyDb: n(vb.space.early),
+    widthLow: w ? w[0] : null, widthMid: w ? w[1] : null, widthHigh: w ? w[2] : null,
+    attackMs: n(vb.character.attackMs), sustainMs: n(vb.character.sustainMs), noisy: n(vb.character.noisy), centroidHz: n(vb.character.centroid),
+    harsh: n(vb.character.harsh), saturation: n(vb.character.saturation), floorDb: n(vb.texture.floorDb), hiss: n(vb.texture.hiss), grit: n(vb.texture.grit),
+    sweeps: n(vb.motion.sweeps), swells: n(vb.motion.swells), fades: n(vb.motion.fades), widthMoves: n(vb.motion.widthMoves), panMoves: n(vb.motion.panMoves),
+    throws: n(vb.motion.throws), lfoHz: vb.motion.lfo && vb.motion.lfo.sure >= SURE ? vb.motion.lfo.v.hz : null, moving: n(vb.motion.moving),
+  };
+}

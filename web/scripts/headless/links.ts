@@ -5,14 +5,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Measures, Shape } from "./taste";
+import type { Measures, Shape, Song } from "./taste";
 
 const DIR = () => process.env.TOGEDA_TASTE_DIR ?? join(homedir(), ".togeda", "taste");
 // In a folder of its own: a profile named "Links" would be links.json too (Mac file names ignore case).
 const FILE = () => join(DIR(), "links", "links.json");
 export type LinkStore = {
   /** Measurements by a track's address: a track is played once ever. */
-  songs: Record<string, { title: string; url: string; measures: Measures; shape?: Shape; at: string; via: string }>;
+  songs: Record<string, { title: string; url: string; measures: Measures; shape?: Shape; vibe?: Song["vibe"]; at: string; via: string }>;
   /** Per site: today's count. */
   sites: Record<string, { day: string; count: number }>;
 };

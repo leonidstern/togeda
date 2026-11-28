@@ -23,15 +23,16 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, guessRole, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
-import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
+import { vibeLine, vibeOf, type Vibe } from "./vibe";
+import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
 import { overall, tonicOf, contrast, hook, tension, shapeOf, type Shape } from "./taste";
-import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
+import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Profile, type Song } from "./taste";
 import { arrangeLike, type LikeSong } from "../../generative/like";
 import { allPatterns, arrangeSong, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
@@ -850,6 +851,8 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
       swing: mu.swingPercent, pitched: mean0(ear.bars.map((x) => x.flat)) < 0.25, playing, repeats, project: o.dir, drumTrack,
       clipAt: (tr, bi) => clipAt.get(`${tr}|${bi}`) ?? null, tracks, register, audioParts: m.clips().some((c) => !c.notes && !c.mute && !c.lane),
       top: full ? mu.top?.map((nt) => ({ ...nt, at: nt.at + (mu.firstBarAt * mu.bpm) / 60 })) : undefined, drumFeel: full ? mu.feel : undefined, tonic: full ? tonicOf(mu.key?.[0]?.key) : null,
+      // The vibe read on the mix (its own space read rides on the project's ear).
+      vibe: full && (ear as { space?: unknown }).space ? vibeOf({ ...mu, ear } as never) : undefined,
     };
     return { ...hp, lufs: b.lufs ?? null, music: full ? mu : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -980,8 +983,11 @@ function earlyReading(file: string): string {
  * per site; a first reading after 30 s of each, the final one when it has played to its end (only finished tracks
  * count). Closing a player's window stops the run; what finished is kept.
  */
+/** Where a played link's music numbers are kept (no audio): ~/.togeda/taste/links/music/<hash>.json. */
+const linkMusicFile = (key: string) => join(process.env.TOGEDA_TASTE_DIR ?? join(KEEP, "taste"), "links", "music", `${createHash("sha1").update(key).digest("hex").slice(0, 20)}.json`);
+
 async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
-  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures; shape?: Shape }) => void, how: string[], failed: string[]) {
+  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures; shape?: Shape; vibe?: Song["vibe"] }) => void, how: string[], failed: string[]) {
   const tracks: { url: string; title: string; site: string; key: string }[] = [];
   for (const l of links) {
     if (l.why) say(`${l.url}: played silently (${l.why})`);
@@ -990,7 +996,15 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       const key = `played:${t.url.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`;
       if (tracks.some((x) => x.key === key)) continue;
       const kept = store.songs[key];
-      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures, shape: kept.shape }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
+      // Its numbers kept from when it played (music's ear, no audio): measured again from them, never played again.
+      const earFile = linkMusicFile(key);
+      if (kept && !o.refresh && existsSync(earFile)) {
+        const mu = JSON.parse(readFileSync(earFile, "utf8")) as Music, h = heardFile(kept.title, mu), harm = h.pitched ? harmonyOf(mu) : null;
+        const again = { title: kept.title, url: t.url, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion } };
+        store.songs[key] = { ...kept, ...again };
+        put(again); how.push(`${kept.title}: measured again from its kept numbers (played ${kept.at.slice(0, 10)})`); continue;
+      }
+      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures, shape: kept.shape, vibe: kept.vibe }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
       tracks.push({ url: t.url, title: t.title || t.url, site, key });
     }
   }
@@ -1014,9 +1028,13 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       try {
         const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
         const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null), shape = shapeOf(h, r.music, harm);
-        store.songs[t.key] = { title: r.title, url: t.url, measures, shape, at: new Date().toISOString(), via: "played" };
+        const vibe = h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion };
+        store.songs[t.key] = { title: r.title, url: t.url, measures, shape, vibe, at: new Date().toISOString(), via: "played" };
+        // Music's numbers (beats, chords, the ear: no audio) kept, so a new measure needs no second play.
+        mkdirSync(dirname(linkMusicFile(t.key)), { recursive: true });
+        writeFileSync(linkMusicFile(t.key), JSON.stringify(r.music));
         saveLinks(store);
-        put({ url: t.url, title: r.title, measures, shape });
+        put({ url: t.url, title: r.title, measures, shape, vibe });
         how.push(`${r.title}: played silently, whole`);
         say(`${r.title}: sound ✓ form ✓`);
       } catch (e) {
@@ -1045,8 +1063,21 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
 function arrangeFromProfile(o: Open, a: Args, name: string): string {
   const p = loadProfile(name);
   if (!p) throw new Error(`no taste profile "${name}" (togeda taste list)`);
-  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => ({ ...x.shape!, fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: x.measures.introBars, contrastDb: x.measures.contrastDb, longestStill: x.measures.longestStill, fullEnergyBar: x.measures.fullEnergyBar,
-    busyLow: x.measures.busyLow, busyMid: x.measures.busyMid, busyHigh: x.measures.busyHigh, breakShare: x.measures.breakShare }));
+  // Each song at its felt tempo (vibe.ts feltTempo), not the beat tracker's reading: a song read at 120 but felt at
+  // 60 has half as many bars, its chords change twice as often a bar and its top line has twice the notes a bar.
+  const tempoSaid: string[] = [];
+  const songs: LikeSong[] = p.songs.filter((x) => x.shape).map((x) => {
+    const read = x.shape!.bpm, felt = x.vibe?.tempo.felt ?? (typeof x.measures.feltBpm === "number" ? x.measures.feltBpm : null) ?? read, k = read > 0 ? felt / read : 1;
+    if (Math.abs(k - 1) > 0.03) tempoSaid.push(`${x.title}: felt ${felt} BPM (read ${Math.round(read)})${x.vibe?.tempo.unsure ? ", unsure" : ""}`);
+    else if (x.vibe?.tempo.unsure) tempoSaid.push(`${x.title}: ${felt} BPM, unsure (${x.vibe.tempo.candidates.map((c) => c.bpm).join(" or ")})`);
+    const bars = (n: number | null | undefined) => (typeof n === "number" ? Math.max(1, Math.round(n * k)) : n ?? null);
+    return { ...x.shape!, bpm: felt, sections: x.shape!.sections.map((sec) => ({ ...sec, bars: Math.max(1, Math.round(sec.bars * k)) })),
+      chords: x.shape!.chords ? { ...x.shape!.chords, barsPerChord: x.shape!.chords.barsPerChord * k } : x.shape!.chords,
+      melody: x.shape!.melody ? { ...x.shape!.melody, notesPerBar: x.shape!.melody.notesPerBar / k } : x.shape!.melody,
+      fillShare: x.measures.fillShare, gapShare: x.measures.gapShare, impactShare: x.measures.impactShare, tensionBuilt: x.measures.tensionBuilt, introBars: bars(x.measures.introBars),
+      contrastDb: x.measures.contrastDb, longestStill: bars(x.measures.longestStill), fullEnergyBar: bars(x.measures.fullEnergyBar),
+      busyLow: x.measures.busyLow, busyMid: x.measures.busyMid, busyHigh: x.measures.busyHigh, breakShare: x.measures.breakShare };
+  });
   if (!songs.length) throw new Error(`${name} has no song shapes yet: taste add its songs again (they're measured from the cache)`);
   const m = o.model;
   if (typeof a.flags.key === "string") { const sc = parseScale(a.flags.key); if (!sc) throw new Error(`--key ${a.flags.key}?`); m.setScale(sc); }
@@ -1063,6 +1094,7 @@ function arrangeFromProfile(o: Open, a: Args, name: string): string {
   const total = plan.sections.reduce((x, y) => x + y.bars, 0);
   return [`like ${p.name} (${songs.length} song${songs.length === 1 ? "" : "s"}): ${m.bpm()} BPM, ${sc ? scaleName(sc) : ""}, ${total} bars:`,
     ...plan.sections.map((x) => `  ${bar(o, start + x.at * tpb)}  ${x.name} (${x.bars} bars, ${x.energy}, ${x.db} dB against the loudest)`), ...plan.notes.map((x) => `  ${x}`),
+    ...tempoSaid.slice(0, 6).map((x) => `  tempo: ${x}`),
     `${plan.clips.length} clips on ${[...new Set(plan.clips.map((c) => c.part))].join(", ")}`].join("\n");
 }
 
@@ -1099,7 +1131,8 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
         try {
           const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
           measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
-            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm), added: new Date().toISOString(), via: "file" as const }; })());
+            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), shape: shapeOf(h, mu, harm),
+              vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion }, added: new Date().toISOString(), via: "file" as const }; })());
         } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
         say(`taste add: ${++done} of ${files.length} files read`);
       }
@@ -1112,7 +1145,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     if (links.length) {
       const store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
       await playQueue(links.map((url) => ({ url, why: "" })), store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
-        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, shape: song.shape, added: new Date().toISOString(), via: "link" }); }, how, failed);
+        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, shape: song.shape, vibe: song.vibe, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
     saveProfile(p);
     return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
@@ -1148,6 +1181,14 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
   throw new Error("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>");
 }
 
+/** A profile's vibe words: the ones at least half its songs have (or the one song's), most shared first. */
+function profileWords(p: Profile): Vibe["words"] | null {
+  const vs = p.songs.map((x) => x.vibe?.words).filter((x): x is Vibe["words"] => !!x);
+  if (!vs.length) return null;
+  const pick = (k: keyof Vibe["words"]) => { const c = new Map<string, number>(); for (const w of vs) for (const x of w[k]) c.set(x, (c.get(x) ?? 0) + 1); return [...c].filter(([, n]) => n >= vs.length / 2).sort((a, b) => b[1] - a[1]).map(([x]) => x); };
+  return { mood: pick("mood"), timbre: pick("timbre"), genre: pick("genre") };
+}
+
 /** taste check, and compare --taste: the project's measures against a profile. */
 async function tasteCheck(target: string, name: string): Promise<[unknown, string]> {
   const p = loadProfile(name);
@@ -1156,7 +1197,11 @@ async function tasteCheck(target: string, name: string): Promise<[unknown, strin
   const { heard, barsPerChord } = await hearAny(target);
   const ms = measure(heard, barsPerChord), tr = transitions(heard), mono = monotony(heard);
   const r = check(ms, p, { project: heard.project, transitionsOf: tr, monotonyOf: mono, drumTrack: heard.drumTrack });
-  return [r, [`${heard.name} against ${p.name} (${p.songs.length} song${p.songs.length === 1 ? "" : "s"}):`, ...(r.note ? [`  (${r.note})`] : []), ...r.outside.map((l) => `  ${l}`),
+  // The vibe (rec 12): yours and theirs in the browser's words, and the words theirs have that yours lacks.
+  const theirs = profileWords(p), mine = heard.vibe?.words;
+  const vibeLines = mine && theirs ? [`  vibe: yours ${vibeLine(mine)}; ${p.name} ${vibeLine(theirs)}`,
+    ...((): string[] => { const have = new Set([...mine.mood, ...mine.timbre, ...mine.genre]), miss = [...theirs.mood, ...theirs.timbre, ...theirs.genre].filter((w) => !have.has(w)); return miss.length ? [`  missing from yours: ${miss.join(", ")}`] : []; })()] : [];
+  return [{ ...r, vibe: mine ?? null, theirVibe: theirs }, [`${heard.name} against ${p.name} (${p.songs.length} song${p.songs.length === 1 ? "" : "s"}):`, ...(r.note ? [`  (${r.note})`] : []), ...vibeLines, ...r.outside.map((l) => `  ${l}`),
     ...(r.suggested.length ? ["", "to try (not run):", ...r.suggested.map((l) => `  ${l}`)] : [])].join("\n")];
 }
 
@@ -2010,6 +2055,13 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
   }
 }
 
+/** Where a part's patches are, by its role (Omnisphere's categories). */
+const PART_CATEGORIES: Record<string, string[]> = {
+  chords: ["Strings", "Pads + Strings", "Pads", "Keyboards", "Bowed Colors"], pad: ["Pads", "Pads + Strings", "Textures", "Textures Playable", "Vox Humana"],
+  bass: ["Bass Sounds", "Synth Bass", "Strings"], lead: ["Picked + Plucked", "Bell Tones", "Keyboards", "Winds", "Bells and Vibes", "Guitars"],
+  drums: ["Drums + Perc", "Percussive Organic", "Percussive Tonal", "Electro Perc"],
+};
+
 /** A slot's saved settings now: the project's, else the plug-in's own default read through the host. */
 async function currentState(o: Open, t: Track, s: FxSlot): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
   const have = slotState(o, s);
@@ -2066,8 +2118,27 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
   const product = ["Omnisphere", "Keyscape", "Trilian"].find((p) => s.name.toLowerCase().includes(p.toLowerCase()));
   if (!product || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: patches load only into Spectrasonics plug-ins (Omnisphere, Keyscape, Trilian)`);
   const filters = filterFlags(a), search = typeof a.flags.search === "string" ? a.flags.search.split(/\s+/) : [];
-  let pick = name;
-  if (!name || Object.keys(filters).length || search.length || a.flags.list) {
+  delete filters.like;
+  let pick = name, why = "";
+  // --like <profile>: the profile's vibe words, in the part's categories (the track's role unless --role is given).
+  if (typeof a.flags.like === "string") {
+    const p = loadProfile(a.flags.like);
+    if (!p) throw new Error(`no taste profile "${a.flags.like}"`);
+    const words = profileWords(p);
+    if (!words) throw new Error(`${p.name} has no vibe read yet: taste add its songs again (links with --refresh)`);
+    const lib = mappedLibrary(product);
+    if (!lib) throw new Error(`togeda library map ${product} first`);
+    const role = String(a.flags.role ?? t.role ?? guessRole(t.name) ?? "chords");
+    const cats = PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
+    const ranked = libRank(lib.entries.filter((e) => e.kind !== "multi"), cats, words);
+    if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [`${p.name}'s vibe: ${vibeLine(words)}; ${role}: ${cats.join(", ")}`, ...ranked.slice(0, n).map((x, i) => `${i + 1} ${entryLine(x.e)}  (${x.matched.join(", ")})`), `${ranked.length} found`].join("\n"); }
+    // Not the very first every time: the seed picks among the top few (one song makes many ties).
+    const top = ranked.filter((x) => x.score >= (ranked[0]?.score ?? 0) - 0.5).slice(0, 8);
+    if (!top.length) throw new Error(`no ${product} ${role} patch with ${p.name}'s words (${vibeLine(words)})`);
+    const k = (a.flags.seed ? num(a.flags.seed, "seed") : 0) % top.length;
+    pick = top[k].e.name; why = ` (for ${p.name}'s ${top[k].matched.join(", ")}, as ${role})`;
+  }
+  if (!why && (!name || Object.keys(filters).length || search.length || a.flags.list)) {
     const lib = mappedLibrary(product);
     if (!lib) throw new Error(`togeda library map ${product} first (filters and search use the map)`);
     const hits = libFind(lib.entries.filter((e) => e.kind !== "multi"), filters, [...(name ? name.split(/\s+/) : []), ...search]);
@@ -2087,7 +2158,7 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
     const end = xml.indexOf("</SynthEngine>", at);
     return xml.slice(0, at) + patch.engine + xml.slice(end + "</SynthEngine>".length);
   });
-  return `${s.name} part ${part}: ${patch.name}  [${patch.folder}]`;
+  return `${s.name} part ${part}: ${patch.name}  [${patch.folder}]${why}`;
 }
 
 /** Omnisphere's values as its files keep them: a 32-bit float's bits in hex ("3f800000" is 1), "0" for 0. */

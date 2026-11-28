@@ -622,6 +622,45 @@ where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
 (cached in ~/.togeda/taste/music-1 by path, size, time).
 
+The vibe read (Leo 2026-11-28, "do recs" on the vibe measures 1, 3, 5, 9, 10, 11,
+12; plain DSP, local only). togeda-render's ear adds, per song:
+- `space`, per band (low, mids, top):
+  - dip: dB the band falls between one hit and the next
+  - decay: ms to 12 dB under a hit
+  - sustain: ms to 6 dB under
+  - attack: ms from 10% to the peak
+  - pre-delay: a rise 10-120 ms after the peak
+  - early reflections: 10-50 ms after the peak against it
+  - width: side against mid per band
+  - wet: 1 − mids' dip / 24
+  - each with how sure it is: how many hits, and how many fall within a factor of 2 of the median
+- `character`: flatness (tonal 0 … noise 1), centroid, 2-5 kHz share, partial density (saturation), the voicing's height.
+- `texture`: the noise floor, the top band's floor (hiss, dB), the loud frames' top flatness (grit).
+- `pulse`: the onset envelope's autocorrelation peaks; `pulseCurve` holds 40-200 BPM.
+
+`web/scripts/headless/vibe.ts` reads them:
+- **felt tempo:** candidates are the reading, its half and double, and the curve's peaks with strong half/double families. Each is scored on hits a beat (8ths most likely), kicks a beat, chord changes a bar (one), phrases of 4 bars in the novelty, and nearness to 60-110 BPM. A near tie goes to the slower; `unsure` under 0.5.
+- **layers:** kick, percussion, bass, pad, pluck, drone, from register and envelope.
+- **harmony colour:**
+  - mode: from the chords against the tonic (the first chord when it's among the two most played), so A Dorian isn't read as D major
+  - a pedal: one bass pitch class under 45% or more of the bass
+  - the voicing's height
+- **vibe line:** the browser's own mood, timbre and genre words (Dark, Mysterious, Warm, Ambient, Reverberant, Soft, Percussive, Film…), each from one rule on a sure reading.
+
+Taste profiles keep the numbers (`feltBpm`, `decayMs`, `wet`, `predelayMs`, `earlyDb`, `widthLow|Mid|High`, `attackMs`, `sustainMs`, `noisy`, `centroidHz`, `harsh`, `saturation`, `floorDb`, `hiss`) and each song's words, layers, tempo and harmony. `taste check` prints the vibe, yours and theirs, and the words yours lacks.
+
+`arrange --like` takes each song's felt tempo, scaling bars, chords a bar and notes a bar by it, and says when a reading is unsure. `fx <p> <track> patch 1 --like <profile> [--role chords|pad|bass|lead|drums] [--list n] [--seed n]` ranks the patches in the part's categories by the profile's words.
+
+`web/scripts/vibe-bench.mjs` (local-tests) synthesizes songs with known answers:
+- tempos 60-140 with drums and soft drums
+- plucks dry, wet, and wet with pre-delay
+- pads, percussion, kick and bass
+- bright saws, hiss
+- Aeolian, Dorian and Ionian progressions
+- pedal and moving bass
+
+With `OMNI=1`, the same notes also go through Omnisphere: dry and in Majestic Hall, and as a pad, a pluck and a percussion patch. It prints each measure's hit rate and fails under the floors.
+
 A draft like a profile (Leo 2026-11-28, "ok", "why not drums/melody?"; named
 `--like`): `arrange <p> --like <profile> [--bars n] [--bpm n] [--key …] [--seed n]`
 (web/generative/like.ts) writes a whole draft whose numbers fall inside the

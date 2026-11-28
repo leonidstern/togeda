@@ -13,6 +13,8 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
 export type EarBar = { db: number[]; bright: number[]; hit: number[]; steps: string[]; on: number[]; band: number[]; flat: number; level: number; width: number };
+import { vibeMeasures, vibeOf, type Vibe } from "./vibe";
+
 export type Ear = {
   bars: EarBar[]; novelty: number[]; novelty2?: number[]; novelty8?: number[]; prev: number[];
   still: { fromBar: number; toBar: number; most: number }[]; copies: { fromBar: number; toBar: number; sameAsBar: number; lag: number }[];
@@ -65,6 +67,8 @@ export type Heard = {
   tonic?: number | null;
   /** A project with audio clips playing (the mix's band feel means something only then; MIDI parts have their own). */
   audioParts?: boolean;
+  /** The vibe read (vibe.ts): felt tempo, space, character, layers, texture, harmony colour, words. */
+  vibe?: Vibe;
 };
 
 const r1 = (x: number) => Math.round(x * 10) / 10;
@@ -122,7 +126,8 @@ const PCS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 export const tonicOf = (key?: string) => { if (!key) return null; const i = PCS.indexOf(key.replace(/m$/, "")); return i < 0 ? null : i; };
 /** A file heard: music's bars, sections from the ear. */
 export function heardFile(name: string, m: Music): Heard {
-  return {
+  const vb = (m.ear as { space?: unknown }).space ? vibeOf(m as never) : undefined;
+  return { vibe: vb,
     name, kind: "file", bpm: m.bpm, ear: m.ear, chords: m.chords, swing: m.swingPercent,
     pitched: mean(m.ear.bars.map((b) => b.flat)) < 0.25 && m.chords.filter((c) => c !== "N").length > m.chords.length / 2,
     sections: sectionsOf(m), top: m.top, drumFeel: m.feel, tonic: tonicOf(m.key?.[0]?.key),
@@ -418,6 +423,7 @@ export function measure(h: Heard, barsPerChord: number | null): Measures {
   lev.forEach((x, k) => (out[`energy${k + 1}`] = r1(x - levTop)));
   arc((b) => mean(b.bright)).forEach((x, k) => (out[`bright${k + 1}`] = r1(x)));
   arc((b) => b.width).forEach((x, k) => (out[`width${k + 1}`] = r1(x)));
+  if (h.vibe) Object.assign(out, vibeMeasures(h.vibe));
   return out;
 }
 
@@ -440,7 +446,9 @@ export function shapeOf(h: Heard, m: Music, harm: Harmony): Shape {
 
 // ---------- Taste profiles (rec 1) ----------
 
-export type Song = { file: string; title: string; measures: Measures; added: string; via: "file" | "link"; shape?: Shape };
+export type Song = { file: string; title: string; measures: Measures; added: string; via: "file" | "link"; shape?: Shape;
+  /** The vibe read's words, layers and felt tempo (for `patch --like` and the profile's vibe line). */
+  vibe?: Pick<Vibe, "words" | "layers" | "tempo" | "harmony"> & { motion?: Vibe["motion"] } };
 export type Profile = { name: string; made: string; songs: Song[] };
 export type Range = { median: number; p10: number; p90: number; n: number; values: number[] };
 const profileFile = (name: string) => join(TASTE(), `${name.replace(/[^\w .-]+/g, "_").trim()}.json`);
@@ -481,6 +489,27 @@ const WORDS: Record<string, { what: string; is: (x: number) => string; range: (x
   busyMid: { what: "mids", is: (x) => `have ${x} hits a second (150 Hz-4 kHz)`, range: String, more: "busier", less: "sparser" },
   busyHigh: { what: "top", is: (x) => `has ${x} hits a second (over 4 kHz)`, range: String, more: "busier", less: "sparser" },
   swing: { what: "swing", is: (x) => `is ${x}%`, range: (x) => `${x}%`, more: "more", less: "less" },
+  feltBpm: { what: "felt tempo", is: (x) => `is ${x} BPM`, range: (x) => `${Math.round(x)} BPM`, more: "faster", less: "slower" },
+  decayMs: { what: "sound", is: (x) => `rings ${Math.round(x)} ms after a hit (to 12 dB under)`, range: (x) => `${Math.round(x)} ms`, more: "longer", less: "shorter" },
+  wet: { what: "space", is: (x) => `is ${Math.round(x * 100)}% wet (how little it falls between hits)`, range: (x) => `${Math.round(x * 100)}%`, more: "wetter", less: "drier" },
+  predelayMs: { what: "reverb", is: (x) => `starts ${Math.round(x)} ms after a hit`, range: (x) => `${Math.round(x)} ms`, more: "later", less: "sooner" },
+  earlyDb: { what: "early reflections", is: (x) => `are ${x} dB against the hit`, range: (x) => `${x} dB`, more: "stronger", less: "weaker" },
+  widthLow: { what: "low end", is: (x) => `is ${Math.round(x)}% wide`, range: (x) => `${Math.round(x)}%`, more: "wider", less: "narrower" },
+  widthMid: { what: "mids", is: (x) => `are ${Math.round(x)}% wide`, range: (x) => `${Math.round(x)}%`, more: "wider", less: "narrower" },
+  widthHigh: { what: "top", is: (x) => `is ${Math.round(x)}% wide`, range: (x) => `${Math.round(x)}%`, more: "wider", less: "narrower" },
+  attackMs: { what: "attacks", is: (x) => `take ${Math.round(x)} ms`, range: (x) => `${Math.round(x)} ms`, more: "softer", less: "sharper" },
+  sustainMs: { what: "notes", is: (x) => `hold ${Math.round(x)} ms (to 6 dB under)`, range: (x) => `${Math.round(x)} ms`, more: "longer", less: "shorter" },
+  noisy: { what: "sound", is: (x) => `is ${x} noisy (flatness; tonal is near 0)`, range: String, more: "noisier", less: "more tonal" },
+  centroidHz: { what: "tone", is: (x) => `centres at ${Math.round(x)} Hz`, range: (x) => `${Math.round(x)} Hz`, more: "brighter", less: "darker" },
+  harsh: { what: "2-5 kHz", is: (x) => `hold ${Math.round(x * 100)}% of the energy`, range: (x) => `${Math.round(x * 100)}%`, more: "harsher", less: "softer" },
+  saturation: { what: "harmonics", is: (x) => `fill ${Math.round(x * 100)}% of the spectrum`, range: (x) => `${Math.round(x * 100)}%`, more: "more saturated", less: "cleaner" },
+  floorDb: { what: "quiet moments", is: (x) => `sit ${x} dB under the middle`, range: (x) => `${x} dB`, more: "fuller", less: "emptier" },
+  hiss: { what: "hiss", is: (x) => `is ${x} dB`, range: (x) => `${x} dB`, more: "more", less: "less" },
+  sweeps: { what: "filter sweeps", is: (x) => `come ${x} times in 16 bars`, range: String, more: "more often", less: "less often" },
+  swells: { what: "swells", is: (x) => `come ${x} times in 16 bars`, range: String, more: "more often", less: "less often" },
+  moving: { what: "motion", is: (x) => `moves in ${Math.round(x * 100)}% of the bars (static under 10%)`, range: (x) => `${Math.round(x * 100)}%`, more: "busier", less: "stiller" },
+  lfoHz: { what: "tremolo or wobble", is: (x) => `runs at ${x} Hz`, range: (x) => `${x} Hz`, more: "faster", less: "slower" },
+  throws: { what: "throws (one hit sent to a reverb or delay)", is: (x) => `come ${x} times in 16 bars`, range: String, more: "more often", less: "less often" },
   breakShare: { what: "breaks", is: (x) => `take ${pc(x)} of the bars`, range: pc, more: "more", less: "less" },
   dropoutShare: { what: "low end", is: (x) => `drops out in ${pc(x)} of the bars`, range: pc, more: "more", less: "less" },
   longestStill: { what: "longest stretch with nothing new", is: (x) => (x ? `is ${x} bars` : "is under 8 bars"), range: String, more: "longer", less: "shorter" },

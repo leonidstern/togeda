@@ -62,6 +62,26 @@ export function libFind(entries: LibEntry[], filters: Record<string, string[]>, 
   return scored.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length).map((x) => x.e);
 }
 
+/**
+ * Sounds that suit a vibe (Leo 2026-11-28, vibe measures rec 12: `patch --like <profile>`): in one of `categories`,
+ * ranked by how many of the vibe's words their tags carry (moods count most, then timbres, then genres). Each comes
+ * with the words it matched, so a pick can say why.
+ */
+export function libRank(entries: LibEntry[], categories: string[], words: { mood: string[]; timbre: string[]; genre: string[] }): { e: LibEntry; score: number; matched: string[] }[] {
+  const cats = categories.map((c) => c.toLowerCase());
+  const out: { e: LibEntry; score: number; matched: string[] }[] = [];
+  for (const e of entries) {
+    const f = facets(e), cat = (f.category ?? []).map((x) => x.toLowerCase());
+    if (cats.length && !cat.some((c) => cats.includes(c))) continue;
+    const has = (k: string, w: string) => (f[k] ?? []).some((x) => x.toLowerCase() === w.toLowerCase());
+    const matched: string[] = [];
+    let score = 0;
+    for (const [k, wt] of [["mood", 2], ["timbre", 1.5], ["genre", 1]] as const) for (const w of words[k]) if (has(k, w)) { score += wt; matched.push(w); }
+    if (score > 0) out.push({ e, score, matched });
+  }
+  return out.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length);
+}
+
 /** Each filter's values and how many sounds have them, most first. */
 export function libFacetValues(entries: LibEntry[]): Map<string, Map<string, number>> {
   const out = new Map<string, Map<string, number>>();
