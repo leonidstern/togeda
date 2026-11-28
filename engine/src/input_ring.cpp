@@ -25,6 +25,7 @@ bool InputRing::begin(int frames, uint64_t frame, uint64_t clock, uint64_t& w) {
         overflow_.store(0, std::memory_order_relaxed);
         start_.store(frame, std::memory_order_relaxed);
         clock_.store(clock, std::memory_order_relaxed);
+        stale_.store(false, std::memory_order_release);
         // A stop() since the load above wins: skip the capture.
         if (!state_.compare_exchange_strong(s, kRecording, std::memory_order_acq_rel, std::memory_order_acquire)) return false;
     }

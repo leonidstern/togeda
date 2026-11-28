@@ -550,7 +550,9 @@ EMSCRIPTEN_KEEPALIVE int daw_export_render(int frames, int format, float gain, u
         n = got, l = gResL.data(), r = gResR.data();
         // The resampler can hold a small request back while it waits for
         // later input: render on, so 0 only ever means the end of the export.
-        if (n > 0 || gFlushed) break;
+        // Not with prints: they cover this call's window only, past it a
+        // block would play unprinted.
+        if (n > 0 || gFlushed || gPrints.frames) break;
     }
     if (gain != 1.0f)
         for (int i = 0; i < n; ++i) l[i] *= gain, r[i] *= gain;
