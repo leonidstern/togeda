@@ -165,7 +165,10 @@ await page.keyboard.press("Escape");
 
 // Record the gear's return (Leo 2026-11-10, "add it back"): a new track
 // whose Input is Synth records it as a take while it plays, in time.
-const view = (v) => page.evaluate(async (v) => { const b = () => document.querySelector("button[data-view]"); if (b()?.dataset.view !== v) b()?.click(); while (b()?.dataset.view !== v) await new Promise((r) => setTimeout(r, 20)); }, v);
+const view = async (v) => {
+  await page.evaluate((v) => { const b = document.querySelector("button[data-view]"); if (b?.dataset.view !== v) b?.click(); }, v);
+  if (!(await until((v) => document.querySelector("button[data-view]")?.dataset.view === v, v, 5000))) throw new Error(`the "${v}" view didn't show within 5 s`);
+};
 const take = await page.evaluate((synth) => { const m = __arrange.model, id = m.addTrack("Synth Take", undefined, synth); m.doc.commit(); return id; }, synth);
 await view("session");
 ok("a new track's Input is None (Leo 2026-11-10)", await page.evaluate((id) => __arrange.model.track(id).input === null
@@ -299,7 +302,7 @@ if (committed) {
     for (let i = 0; i < l.length; i++) if (Math.abs(l[i]) > 0.25) { hits.push(i); i += 1000; }
     return { hits: hits.slice(0, 6), perBeat };
   });
-  if (beats) ok("its clicks are on the beats", beats.hits.length > 2 && beats.hits.every((h) => Math.abs(h / beats.perBeat - Math.round(h / beats.perBeat)) * beats.perBeat < 2), JSON.stringify(beats));
+  ok("its clicks are on the beats (decoded audio, not none)", !!beats && beats.hits.length > 2 && beats.hits.every((h) => Math.abs(h / beats.perBeat - Math.round(h / beats.perBeat)) * beats.perBeat < 2), JSON.stringify(beats));
 }
 
 await browser.close();
