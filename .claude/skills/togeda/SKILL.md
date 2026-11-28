@@ -54,6 +54,8 @@ command; `pnpm togeda guide` prints this page.
 | Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
+| A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A) · `music ref.wav --sections-to <p>` (its tempo and sections into the project) |
+| The plan | `brief <p> "Like ref.wav: 124 BPM, Am F C G, 3 min"` · `brief <p> --add "Mood: dark"` · `brief <p>` (read it): the project's Notes, shared with the person |
 | Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (measure it) · `--import <p> --pick 1,3 --at 9` |
 | Look back | `diff <p>` (what the last run changed) · `--runs 3` · `--since 10m` · `history <p>` |
 | Follow the person | `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |

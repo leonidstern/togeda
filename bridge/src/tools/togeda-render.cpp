@@ -9,6 +9,7 @@
 //   togeda-render probe <file>
 //   togeda-render au
 //   togeda-render beats <file>
+//   togeda-render music <file>       chords by bar, sections, tempo and key over time
 //   togeda-render analyze-wav <file> [--section <start>:<end>:<name>]...
 //   togeda-render <snapshot.esn1> <sources.tsv> <frames> - --analyze [--section <start>:<end>:<name>]...
 //
@@ -29,6 +30,7 @@
 // probe: an audio file's format from its header (no decode), for import:
 // {"rate","channels","frames"}, or {"error"} with exit code 2.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -241,11 +243,17 @@ void fft(std::vector<double>& re, std::vector<double>& im) {
         j ^= bit;
         if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
     }
+    // Twiddles once per size (the same few sizes are used over and over).
+    static thread_local std::vector<double> tc, ts;
+    if (tc.size() != n / 2) {
+        tc.resize(n / 2), ts.resize(n / 2);
+        for (size_t k = 0; k < n / 2; ++k) tc[k] = std::cos(-2 * M_PI * double(k) / double(n)), ts[k] = std::sin(-2 * M_PI * double(k) / double(n));
+    }
     for (size_t len = 2; len <= n; len <<= 1) {
-        const double a = -2 * M_PI / double(len);
+        const size_t step = n / len;
         for (size_t i = 0; i < n; i += len)
             for (size_t k = 0; k < len / 2; ++k) {
-                const double wr = std::cos(a * double(k)), wi = std::sin(a * double(k));
+                const double wr = tc[k * step], wi = ts[k * step];
                 const size_t u = i + k, v = u + len / 2;
                 const double tr = re[v] * wr - im[v] * wi, ti = re[v] * wi + im[v] * wr;
                 re[v] = re[u] - tr, im[v] = im[u] - ti, re[u] += tr, im[u] += ti;
@@ -330,6 +338,159 @@ std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r
     std::snprintf(out, sizeof out, ",\"dynamics\":{\"crestDb\":%s,\"punchDb\":%s,\"transientsPerSecond\":%.2f},\"tempo\":{\"bpm\":%.1f,\"confidence\":%.2f},\"key\":{\"name\":\"%s\",\"confidence\":%.2f}",
                   num1(crest).c_str(), num1(punch).c_str(), tcap > 0 ? double(onsets.size()) / (double(tcap) / kRate) : 0.0, beats.bpm, beats.confidence, key.c_str(), best);
     return ",\"bands\":[" + bands + "]" + out;
+}
+
+// A reference as music (Leo 2026-11-28, "do recs" for composing like a reference): its
+// beats and bars (findBeats), the chord of each bar (a chroma against major and
+// minor triads, a bass chroma for the root), its sections (where the bars'
+// loudness, tone and harmony change, lettered by likeness), and tempo and key
+// over time (every 8 bars). One JSON object.
+std::string musicOf(const Decoded& d) {
+    const long long frames = d.frames;
+    std::vector<float> mono(static_cast<size_t>(frames)), inter(size_t(frames) * 2);
+    for (long long i = 0; i < frames; ++i) {
+        const float a = d.planar[size_t(i)], b = d.channels > 1 ? d.planar[size_t(frames + i)] : a;
+        mono[size_t(i)] = 0.5f * (a + b), inter[size_t(i) * 2] = a, inter[size_t(i) * 2 + 1] = b;
+    }
+    const auto grid = daw::media::findBeats(inter.data(), size_t(frames), 2, kRate, 4);
+    // Chroma frames (16384, hop 4096): harmony 110 Hz to 2 kHz, bass 40 to 220 Hz.
+    constexpr size_t N = 16384, H = 4096;  // 2.9 Hz a bin: bass notes a semitone apart stay apart
+    std::vector<std::array<double, 12>> chroma, bass;
+    std::vector<double> energy;
+    std::vector<double> re(N), im(N), win(N);
+    for (size_t i = 0; i < N; ++i) win[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(N - 1));
+    for (long long at = 0; at + (long long)N <= frames; at += H) {
+        double e = 0;
+        for (size_t i = 0; i < N; ++i) re[i] = mono[size_t(at) + i] * win[i], im[i] = 0, e += double(mono[size_t(at) + i]) * mono[size_t(at) + i];
+        fft(re, im);
+        std::array<double, 12> c{}, b{};
+        for (size_t k = 1; k < N / 2; ++k) {
+            const double f = double(k) * kRate / double(N);
+            if (f < 40 || f > 2000) continue;
+            const int pc = ((int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12) + 12) % 12;
+            const double mag = std::sqrt(re[k] * re[k] + im[k] * im[k]);
+            if (f >= 110) c[size_t(pc)] += mag;
+            if (f <= 220) b[size_t(pc)] += mag;
+        }
+        chroma.push_back(c), bass.push_back(b), energy.push_back(e / double(N));
+    }
+    const auto frameOf = [&](long long sample) { return size_t(std::max(0LL, sample / (long long)H)); };
+    const char* names[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+    // A span's chord: the triad (major or minor) whose tones the chroma holds most, the bass helping the root.
+    const auto chordOf = [&](size_t f0, size_t f1, double& level) -> std::string {
+        std::array<double, 12> c{}, b{};
+        double e = 0;
+        for (size_t f = f0; f < std::min(f1, chroma.size()); ++f)
+            for (int i = 0; i < 12; ++i) c[size_t(i)] += chroma[f][size_t(i)], b[size_t(i)] += bass[f][size_t(i)], e += i == 0 ? energy[f] : 0;
+        level = f1 > f0 ? e / double(f1 - f0) : 0;
+        double tot = 0, btot = 0;
+        for (int i = 0; i < 12; ++i) tot += c[size_t(i)], btot += b[size_t(i)];
+        if (tot <= 0 || level < 1e-7) return "N";
+        double best = -1;
+        std::string name = "N";
+        for (int root = 0; root < 12; ++root)
+            for (int minor = 0; minor < 2; ++minor) {
+                const int third = (root + (minor ? 3 : 4)) % 12, fifth = (root + 7) % 12;
+                const double score = (c[size_t(root)] + 0.8 * c[size_t(third)] + 0.8 * c[size_t(fifth)]) / tot + (btot > 0 ? 0.5 * b[size_t(root)] / btot : 0);
+                if (score > best) best = score, name = std::string(names[root]) + (minor ? "m" : "");
+            }
+        return name;
+    };
+    // Bars from the beats (4 a bar from the downbeat); without a steady beat, 2-second pieces.
+    struct Bar { long long start, end; std::string chord; double level; std::array<double, 12> c; };
+    std::vector<Bar> bars;
+    const bool beat = grid.beats.size() >= 8 && grid.confidence > 2;
+    if (beat) {
+        for (size_t i = grid.downbeat; i + 4 <= grid.beats.size(); i += 4) bars.push_back({grid.beats[i], i + 4 < grid.beats.size() ? (long long)grid.beats[i + 4] : frames, "", 0, {}});
+    } else {
+        for (long long at = 0; at < frames; at += 2 * kRate) bars.push_back({at, std::min(frames, at + 2 * kRate), "", 0, {}});
+    }
+    for (auto& b : bars) {
+        b.chord = chordOf(frameOf(b.start), frameOf(b.end), b.level);
+        for (size_t f = frameOf(b.start); f < std::min(frameOf(b.end), chroma.size()); ++f)
+            for (int i = 0; i < 12; ++i) b.c[size_t(i)] += chroma[f][size_t(i)];
+    }
+    // Sections: a boundary where the 4 bars after differ most from the 4 before (loudness, harmony), at least 4 bars apart.
+    const auto feat = [&](size_t a, size_t z) {
+        std::array<double, 13> v{};
+        for (size_t i = a; i < z && i < bars.size(); ++i) {
+            double t = 0;
+            for (double x : bars[i].c) t += x;
+            for (int k = 0; k < 12; ++k) v[size_t(k)] += t > 0 ? bars[i].c[size_t(k)] / t : 0;
+            v[12] += 10 * std::log10(bars[i].level + 1e-12) / 10;
+        }
+        const double n = double(std::max<size_t>(1, std::min(z, bars.size()) - a));
+        for (auto& x : v) x /= n;
+        return v;
+    };
+    const auto dist = [](const std::array<double, 13>& a, const std::array<double, 13>& b) {
+        double s = 0;
+        for (size_t i = 0; i < 13; ++i) s += (a[i] - b[i]) * (a[i] - b[i]) * (i == 12 ? 0.05 : 1.0);
+        return std::sqrt(s);
+    };
+    std::vector<double> nov(bars.size(), 0);
+    for (size_t b = 4; b + 4 <= bars.size(); ++b) nov[b] = dist(feat(b - 4, b), feat(b, b + 4));
+    double mean = 0, sd = 0, n = 0;
+    for (double x : nov) if (x > 0) mean += x, n += 1;
+    mean = n ? mean / n : 0;
+    for (double x : nov) if (x > 0) sd += (x - mean) * (x - mean);
+    sd = n ? std::sqrt(sd / n) : 0;
+    std::vector<size_t> cuts = {0};
+    for (size_t b = 4; b + 4 <= bars.size(); ++b)
+        if (nov[b] > mean + 0.5 * sd && nov[b] >= nov[b - 1] && nov[b] >= nov[b + 1] && b - cuts.back() >= 4) cuts.push_back(b);
+    cuts.push_back(bars.size());
+    // Letters by likeness: a section like an earlier one takes its letter.
+    std::vector<std::array<double, 13>> seen;
+    std::vector<char> letters;
+    std::string sections;
+    for (size_t k = 0; k + 1 < cuts.size(); ++k) {
+        const auto f = feat(cuts[k], cuts[k + 1]);
+        char letter = 0;
+        for (size_t j = 0; j < seen.size(); ++j) if (dist(f, seen[j]) < 0.12) { letter = letters[j]; break; }
+        if (!letter) letter = char('A' + std::min<size_t>(25, seen.size())), seen.push_back(f), letters.push_back(letter);
+        double e = 0;
+        for (size_t i = cuts[k]; i < cuts[k + 1]; ++i) e += bars[i].level;
+        e /= double(std::max<size_t>(1, cuts[k + 1] - cuts[k]));
+        char row[200];
+        std::snprintf(row, sizeof row, "{\"label\":\"%c\",\"fromBar\":%zu,\"toBar\":%zu,\"start\":%.2f,\"end\":%.2f,\"levelDb\":%s}", letter, cuts[k] + 1, cuts[k + 1],
+                      double(bars.empty() ? 0 : bars[cuts[k]].start) / kRate, double(bars.empty() ? 0 : bars[cuts[k + 1] - 1].end) / kRate, num1(10 * std::log10(e + 1e-12)).c_str());
+        sections += (sections.empty() ? "" : ",") + std::string(row);
+    }
+    // Tempo and key every 8 bars.
+    std::string tempos, keys;
+    const double major[12] = {6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88};
+    const double minor[12] = {6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17};
+    for (size_t b0 = 0; b0 < bars.size(); b0 += 8) {
+        const size_t b1 = std::min(bars.size(), b0 + 8);
+        if (beat) {
+            std::vector<double> iv;
+            for (size_t i = grid.downbeat + b0 * 4; i + 1 < grid.beats.size() && i < grid.downbeat + b1 * 4; ++i) iv.push_back(double(grid.beats[i + 1]) - grid.beats[i]);
+            std::sort(iv.begin(), iv.end());
+            if (!iv.empty()) tempos += (tempos.empty() ? "" : ",") + std::string("{\"fromBar\":") + std::to_string(b0 + 1) + ",\"bpm\":" + num1(60.0 * kRate / iv[iv.size() / 2]) + "}";
+        }
+        double c[12] = {};
+        for (size_t i = b0; i < b1; ++i) for (int k = 0; k < 12; ++k) c[k] += bars[i].c[size_t(k)];
+        double best = -2;
+        std::string key;
+        for (int root = 0; root < 12; ++root)
+            for (int m = 0; m < 2; ++m) {
+                const double* prof = m ? minor : major;
+                double mx = 0, my = 0;
+                for (int i = 0; i < 12; ++i) mx += c[(i + root) % 12], my += prof[i];
+                mx /= 12, my /= 12;
+                double sxy = 0, sxx = 0, syy = 0;
+                for (int i = 0; i < 12; ++i) { const double x = c[(i + root) % 12] - mx, y = prof[i] - my; sxy += x * y, sxx += x * x, syy += y * y; }
+                const double r = sxx > 0 && syy > 0 ? sxy / std::sqrt(sxx * syy) : 0;
+                if (r > best) best = r, key = std::string(names[root]) + (m ? "m" : "");
+            }
+        keys += (keys.empty() ? "" : ",") + std::string("{\"fromBar\":") + std::to_string(b0 + 1) + ",\"key\":\"" + key + "\",\"confidence\":" + num1(best) + "}";
+    }
+    std::string chords;
+    for (size_t i = 0; i < bars.size(); ++i) chords += (chords.empty() ? "\"" : ",\"") + bars[i].chord + "\"";
+    char head[300];
+    std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
+                  grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
+    return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "]}";
 }
 
 template <class S>
@@ -457,6 +618,12 @@ int main(int argc, char** argv) {
         std::vector<float> l(d.planar.begin(), d.planar.begin() + d.frames), r(d.channels > 1 ? d.planar.begin() + d.frames : d.planar.begin(),
                                                                               d.channels > 1 ? d.planar.begin() + 2 * d.frames : d.planar.begin() + d.frames);
         std::printf("%s\n", analyzeBuffers(l, r, 0, d.frames, secs, "", "").c_str());
+        return 0;
+    }
+    if (argc == 3 && std::string(argv[1]) == "music") {
+        Decoded d;
+        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        std::printf("%s\n", musicOf(d).c_str());
         return 0;
     }
     if (argc == 3 && std::string(argv[1]) == "beats") {

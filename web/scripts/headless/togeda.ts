@@ -999,6 +999,19 @@ export const OPS: Record<string, Op> = {
     help: "gain staging: each track's fader so it plays at the target LUFS in the mix (not tracks with volume automation)",
     run: (o, a) => level(o, { target: a.flags.target !== undefined ? num(a.flags.target, "target") : -20, only: a.flags.tracks ? String(a.flags.tracks).split(",") : undefined }),
   },
+  brief: {
+    usage: "brief <project> [<text> | --file <f> | --add <line>]", write: true,
+    help: "the plan in the project's Notes (what was asked, the reference, mood, length, sections): show it, write it, or add a line",
+    run: (o, a) => {
+      const m = o.model;
+      if (a.flags.file) m.setNotes(readFileSync(resolve(String(a.flags.file)), "utf8"));
+      else if (a.flags.add) m.setNotes(`${m.notes()}${m.notes() && !m.notes().endsWith("\n") ? "\n" : ""}${String(a.flags.add)}`);
+      else if (a.pos.length) m.setNotes(a.pos.join(" "));
+      else { o.readOnly = true; return m.notes() || "no notes yet"; }
+      o.doc.commit();
+      return m.notes();
+    },
+  },
   analyze: {
     usage: "analyze <project> [--from <bar>] [--to <bar>]",
     help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share",
@@ -1221,6 +1234,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--import <project> [--pick 1,3] [--track t] [--at bar]]   find audio in your Places, ~/Music, ~/Splice",
+      "togeda music <audio file> [--sections-to <project>]   a reference as music: tempo, key, chords by bar, sections (and those into a project)",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
@@ -1232,6 +1246,42 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
     return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+  }
+  if (cmd === "music") {
+    // togeda music <file> [--sections-to <project>]: a reference as music: tempo, key, chords by bar, sections (Leo 2026-11-28).
+    const a = parse(rest);
+    const file = a.pos[0] ? resolve(a.pos[0].replace(/^~(?=\/|$)/, homedir())) : "";
+    if (!file || !existsSync(file)) throw new Error("usage: togeda music <audio file> [--sections-to <project>]");
+    const r = JSON.parse(execFileSync(renderBin(), ["music", file], { encoding: "utf8", maxBuffer: 64 << 20 }).trim());
+    // Chords as rows of 4 bars, a section's letter where it starts.
+    const starts = new Map<number, string>(r.sections.map((x: { fromBar: number; label: string }) => [x.fromBar, x.label]));
+    const rows: string[] = [];
+    for (let i = 0; i < r.chords.length; i += 4) {
+      const label = [0, 1, 2, 3].map((k) => starts.get(i + k + 1)).find(Boolean);
+      rows.push(`${String(i + 1).padStart(4)}  ${r.chords.slice(i, i + 4).map((c: string) => c.padEnd(4)).join(" | ")}${label ? `   ← ${label}` : ""}`);
+    }
+    const changes = <T extends { fromBar: number }>(list: T[], key: (x: T) => string) => list.filter((x, i) => i === 0 || key(x) !== key(list[i - 1]));
+    const out = {
+      file: basename(file), seconds: r.seconds, bpm: r.beatConfidence > 2 ? Math.round(r.bpm * 10) / 10 : null, bars: r.bars, barsAreBeats: r.barsAreBeats, firstBarAt: r.firstBarAt,
+      key: changes(r.key as { fromBar: number; key: string }[], (x) => x.key).map((x) => `${x.key} from bar ${x.fromBar}`),
+      tempo: changes(r.tempo as { fromBar: number; bpm: number }[], (x) => String(Math.round(x.bpm))).map((x) => `${x.bpm} BPM from bar ${x.fromBar}`),
+      sections: r.sections.map((x: { label: string; fromBar: number; toBar: number; start: number; end: number; levelDb: number }) => `${x.label}  bars ${x.fromBar}-${x.toBar}  ${x.start.toFixed(1)}-${x.end.toFixed(1)} s  ${x.levelDb} dB`),
+      chords: r.chords,
+    };
+    // --sections-to: the reference's tempo and its sections as the project's sections, at the same bars.
+    if (a.flags["sections-to"]) {
+      const o = await openKept(String(a.flags["sections-to"]));
+      o.agent = agent; o.what = `sections from ${basename(file)}`;
+      const off = nameCommits(o, agent, o.what);
+      try {
+        if (out.bpm) o.model.setTempo(Math.round(out.bpm));
+        for (const x of r.sections as { label: string; fromBar: number }[]) o.model.addMarker(o.model.parseBarsText(String(x.fromBar)) ?? 0, x.label);
+      } finally { off(); }
+      if (!dry) await saveKept(o); else kept.delete(o.file);
+    }
+    if (asJson) return text(out);
+    return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
+      `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows].join("\n");
   }
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]

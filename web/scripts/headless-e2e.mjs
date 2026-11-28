@@ -163,6 +163,37 @@ try {
   ok(bt.tempo.reference[0] !== null && Math.abs(bt.tempo.reference[0] - 120) < 2, `the reference's tempo (clicks at 120: ${bt.tempo.reference[0]})`);
   togeda("level", P, "--target", "-24");
   const after = json("analyze", P).result.tracks.filter((t) => t.lufs !== null);
+  // A reference as music: chords by bar, sections, tempo; its sections into a project; the brief in Notes.
+  {
+    const sr = 48000, beat = sr / 2, bar = beat * 4;
+    const tri = (root, minor) => [root / 2, (root / 2) * 2 ** ((minor ? 3 : 4) / 12), (root / 2) * 2 ** (7 / 12), root / 4];
+    const A = 440, F = 349.23, C = 261.63, G = 392;
+    const plan = [[A, 1], [F, 0], [C, 0], [G, 0], [A, 1], [F, 0], [C, 0], [G, 0], [F, 0], [G, 0], [C, 0], [A, 1], [F, 0], [G, 0], [C, 0], [A, 1]];
+    const frames = plan.length * bar, b = Buffer.alloc(44 + frames * 6);
+    b.write("RIFF", 0); b.writeUInt32LE(36 + frames * 6, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+    b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 6, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write("data", 36); b.writeUInt32LE(frames * 6, 40);
+    plan.forEach(([root, minor], n) => {
+      const fr = tri(root, minor), amp = n >= 8 ? 0.6 : 0.25;
+      for (let i = 0; i < bar; i++) {
+        const k = i % beat, v = fr.reduce((x, f) => x + Math.sin((2 * Math.PI * f * i) / sr), 0) * (amp / 4) + Math.sin((2 * Math.PI * 1500 * k) / sr) * Math.exp(-k / 200) * 0.3;
+        const q = Math.round(Math.max(-1, Math.min(1, v)) * 8388607);
+        for (let c = 0; c < 2; c++) b.writeIntLE(q, 44 + (n * bar + i) * 6 + c * 3, 3);
+      }
+    });
+    writeFileSync(join(tmp, "prog.wav"), b);
+    const mu = json("music", join(tmp, "prog.wav")).result;
+    const want = ["Am", "F", "C", "G", "Am", "F", "C", "G", "F", "G", "C", "Am"];
+    const hit = want.filter((c, i) => mu.chords[i] === c).length;
+    ok(Math.abs(mu.bpm - 120) < 1 && hit >= 10, `music: tempo ${mu.bpm} and chords by bar (${hit} of 12 right: ${mu.chords.slice(0, 12).join(" ")})`);
+    ok(mu.sections.length >= 2, `music: sections (${mu.sections.join(" · ")})`);
+    const Cp = join(tmp, "Compose");
+    togeda("new", Cp);
+    togeda("music", join(tmp, "prog.wav"), "--sections-to", Cp);
+    ok(json("info", Cp).result.sections.length >= 2, "music --sections-to: the reference's sections in the project");
+    togeda("brief", Cp, "Like prog.wav: 120 BPM, Am F C G");
+    togeda("brief", Cp, "--add", "Mood: bright");
+    ok(/Am F C G[\s\S]*Mood: bright/.test(togeda("brief", Cp)), "brief: the plan in the project's Notes");
+  }
   const self = json("compare", P, "--before").result;
   ok(/before the last run/.test(self.comparedWith) && self.lufs[2] !== 0, "compare --before: the mix against itself before the last run (level)");
   ok(after.every((t) => Math.abs(t.lufs - -24) < 0.6), `level: every track at the target (${after.map((t) => t.lufs).join(", ")})`);
