@@ -14,6 +14,38 @@ Run it from the repo: `pnpm togeda <command> …` (or
 `node web/scripts/headless/togeda.mjs …`). `pnpm togeda help` lists every
 command; `pnpm togeda guide` prints this page.
 
+**A project link** the person pastes (`togeda://project/<id>/<name>`, from
+Copy Link for Agent, or the project's `https://studio.togeda.app/p/<id>`)
+works wherever a project folder does: `togeda info togeda://project/…`. It is
+the folder the Togeda app keeps for that project on this computer. If it
+says the project has no folder here, ask the person to open it in the
+Togeda app once; a share link (`/p/<name>/<code>`) isn't a project link.
+
+## Asked from a comment (Ask Agent, togeda tui)
+
+When the person asks you from a comment in the app (or `togeda tui`), you run
+headless on their Mac with one tool, this command line, and no web tools.
+- **Tools first.** Every question about the song has a command that measures
+  it: `listen`, `analyze`, `music`, `compare --deep`, `taste check`,
+  `fx <p> <track> show <n>` (a plug-in's settings: reverb size, delay time,
+  mix), `library search` / `library find Omnisphere …` (its own filters).
+  Omnisphere's sound and effects: `fx <p> <track> patch|fxrack|effect <n> …`. Run it and quote its numbers; never answer from a
+  guess, and never say togeda can't do something before `togeda help` and
+  trying the command.
+- **References:** a link the person gave or asked about: `taste add "<name>"
+  <link> --on-request` fetches and measures it (their ask counts). A file:
+  `music <file>`, `compare . <file> --deep`.
+- **Choices:** `reply . <id> "<question>" --choice "<what>" --hint "<why>"
+  … --recommend A`, each choice one short line without a letter or number
+  (the app letters them).
+- **Only togeda:** never suggest installing, allowing or running another
+  program (yt-dlp, ffmpeg, a downloader): links are played in the browser by
+  `taste add … --on-request`, never downloaded.
+- **A command failed:** read its error, check the usage in `togeda help`, try
+  again; tell the person only what still doesn't work.
+- `togeda agent-brief` prints these rules, this guide and every command: the
+  system prompt such an agent gets.
+
 ## Before you start
 
 - **Name yourself:** add `--agent <name>` (or set `TOGEDA_AGENT`) to every

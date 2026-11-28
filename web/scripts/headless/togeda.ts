@@ -28,9 +28,11 @@ import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/
 import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
 import { vibeLine, vibeOf, type Vibe } from "./vibe";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
+import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
+import { folderOfLink, parseAgentLink } from "./projectLink";
 import { overall, tonicOf, contrast, hook, tension, shapeOf, type Shape } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Profile, type Song } from "./taste";
 import { arrangeLike, type LikeSong } from "../../generative/like";
@@ -3535,9 +3537,9 @@ export const OPS: Record<string, Op> = {
     }),
   },
   fx: {
-    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n> | presets <n> [words] | preset <n> <name|number>]",
+    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <value> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
     write: true,
-    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet), list its own presets or load one by name",
+    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1), show one's parameters (read from the plug-in itself when the project has none yet), list its own presets or load one by name; Omnisphere (Spectrasonics): load a patch from the person's library, an FX rack preset or one effect",
     run: async (o, a) => {
       const [tname, action, ...args] = a.pos;
       const m = o.model;
@@ -3855,6 +3857,9 @@ async function saveKept(o: Open) {
 /** One command line (without "togeda"): its output text. `stdin` is batch's "-". */
 export async function run(argv: string[], stdin?: () => string): Promise<string> {
   argv = [...argv];
+  // A project link (Copy Link for Agent: togeda://project/<id>/<name>, or the project's studio address) works
+  // wherever a project folder does: it is the folder the Togeda app keeps for that project here (./projectLink.ts).
+  for (let i = 0; i < argv.length; i++) if (parseAgentLink(argv[i])) argv[i] = await folderOfLink(argv[i]);
   // --agent <name> (or TOGEDA_AGENT): who's editing, in every commit's name and backup.
   const ai = argv.indexOf("--agent");
   const agent = String((ai >= 0 ? argv.splice(ai, 2)[1] : undefined) ?? process.env.TOGEDA_AGENT ?? "agent").replace(/[:\n]/g, " ").trim() || "agent";
@@ -3877,6 +3882,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
+      "togeda agent-brief   the system prompt of an agent asked from the app or togeda tui: the rules, the guide and every command",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change",
@@ -3885,17 +3891,40 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords|arp] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   the generative side: patterns to place: Togeda's electronic rules and, once fetched, Groove MIDI's real drummers (CC BY 4.0)",
-      "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags",
+      "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
+      "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
-      "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits; --dry-run says what a",
+      "", "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); edits save at once. --agent <name> names the edits; --dry-run says what a",
       "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error});",
       "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
   }
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
     return readFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+  }
+  if (cmd === "agent-brief") {
+    // What an agent started from the app (Ask Agent) or togeda tui gets as its system prompt (Leo 2026-11-28, "claude
+    // dont understand tooling from togeda calls"): the guide and every command, from this very CLI, so it is never
+    // behind what togeda can do.
+    const guide = await run(["guide"]), all = await run(["help"]);
+    return [
+      "# You are Togeda's agent, asked from a comment",
+      "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
+      "- A project link the person pastes (togeda://project/<id>/<name>, from Copy Link for Agent) names another project on this computer: use it as the project in any command.",
+      "- Use the commands below for everything: listening, analysis, references, sounds, plug-ins, edits. Never say togeda can't do something, or that a tool is missing, before checking `togeda help` and trying the command.",
+      "- Answer from measurements, not guesses: run the command that measures it (listen, analyze, music, compare --deep, taste check, fx … show, library search) and quote its numbers.",
+      "- No web tools here. A reference given as a link: `togeda taste add \"<name>\" <link> --on-request` fetches and measures it (the person's comment asking about it counts as asking). A file: `togeda music <file>`, `togeda compare . <file> --deep`.",
+      "- Plug-ins and their effects: `togeda fx . <track>` lists them, `togeda fx . <track> show <n>` reads a plug-in's parameters (reverb size, delay time, mix), `togeda library search` finds sounds and presets.",
+      "- If a command fails, read its error and try the right form (`togeda help` has every usage) before telling the person.",
+      "- Never suggest installing, allowing or running another program (yt-dlp, ffmpeg, a downloader, a browser): togeda has what you need, and only togeda commands run here. Links are played in the browser by `togeda taste add … --on-request`, never downloaded.",
+      "",
+      guide,
+      "",
+      "## Every command (togeda help)",
+      all,
+    ].join("\n");
   }
   if (cmd === "picture") {
     // togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]] (Leo 2026-11-28, video from the
@@ -4492,6 +4521,12 @@ export async function main(argv: string[]) {
     const a = parse(argv.slice(1));
     if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json]");
     return watch(a.pos[0], { json: !!a.flags.json, once: !!a.flags.once, timeout: a.flags.timeout ? Number(a.flags.timeout) : 0 });
+  }
+  if (argv[0] === "tui") {
+    // The project in the terminal (tui.ts), over the same kept projects as serve.
+    if (!argv[1]) throw new Error("usage: togeda tui <project>");
+    serving = true;
+    return tui(argv[1], { open: (p) => openKept(p), run: (a) => run(a), comments: (o) => listComments(o as never, true) as never });
   }
   if (argv[0] === "serve") {
     const a = parse(argv.slice(1));

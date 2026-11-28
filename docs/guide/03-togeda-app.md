@@ -215,6 +215,15 @@ what it did last. Before each of an agent's runs Togeda saves a version
 named after it ("Before Claude: tempo 98"), so **History › Versions** goes
 back to just before any of them.
 
+**Send a project to any agent.** Choose **Copy Link for Agent** (File menu,
+the Share window's **For agents** line, or a project's menu in **Projects**)
+and paste it into Claude Code, the Claude app or any agent on this Mac. It
+copies the project's link and one line on what to run, so the agent finds
+that exact project and works on it with `togeda`. The link opens nothing
+anywhere else: it gives no one access. An online project works the same way
+once you've opened it in the Togeda app on this Mac: the window asks once
+before it brings the agent's edits in, and then they go online like yours.
+
 **Ask an agent from a comment.** With Claude Code installed on your Mac,
 write a comment (on bars, a clip or the whole project) and choose **Ask
 Agent** instead of **Comment**. Togeda starts Claude on that project: it

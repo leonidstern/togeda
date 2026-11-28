@@ -256,6 +256,18 @@ it readable) and gives them stand-ins for
 `location` and `localStorage`. The snapshot is the page's own
 `Engine.prototype.fill` on an Engine with no audio.
 
+**Project links** (Leo 2026-11-28, picks 1 and 2): Copy Link for Agent (File
+menu, Share's For agents line, a project's menu in Projects) copies
+`togeda://project/<id>/<name>` and a line on what to run
+(`web/src/agentLink.ts`). `run()` turns any argument that is such a link, or
+a project's `https://studio.togeda.app/p/<id>`, into the project's folder
+(`web/scripts/headless/projectLink.ts`): the app's `song-folders.json`
+(`DAW_BRIDGE_DATA`, else the Mac's or Windows' data folder) under
+`TOGEDA_SONGS`, ~/Music/Togeda or ~/Togeda, else the folder whose .togeda
+has that id. Nothing is fetched: a project with no folder here says to open
+it in the app once; a share link says it isn't one. Tested in
+headless-e2e.mjs.
+
 **With the project open in the Togeda window** (Leo 2026-11-28, "do 1"):
 work on the folder the window keeps (`~/Music/Togeda/<name>`, File › Show
 in Finder). The app remembers the song file as it last wrote it
@@ -854,3 +866,17 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
   checkout that's gone (`TOGEDA_SHIM=1` forces it).
 - daw-bridge-headless is dead-stripped and symbol-stripped like
   togeda-render: 3.8 → 2.7 MB.
+
+**togeda tui** (Leo 2026-11-28, "build it" on the TUI mockup): `togeda tui
+<project>` (`web/scripts/headless/tui.ts`), the project in a terminal over the
+same kept projects as `serve`. Views: arrangement (tracks × bars, sections,
+the newest six agent edits' bars tinted, not edits by "you"), mix (fader,
+pan, plug-ins, LUFS and peak from `b`, which runs analyze), comments (the
+thread, an agent's progress line, its choices picked with 1-6, `c` comment,
+enter reply, `a` asks Claude Code headless as the app's Ask Agent does, `k`
+keep and `r` revert the last agent edit via `taste decide`). MIDI tracks show notes per bar against their busiest bar (▁ ▃ ▅ █), and a
+Notes view (4, or Enter on a MIDI track) draws `togeda grid` for the bars in
+view: kit lanes or pitches, velocity as shade. Edits made in
+it are named "you: …". The file is watched every 500 ms, so the window's or
+an agent's edits redraw. Plain ANSI, raw keys, alternate screen. Not yet:
+playback.

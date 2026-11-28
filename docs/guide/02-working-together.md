@@ -119,7 +119,7 @@ Everyone who can comment can also:
 
 **Never miss a comment.** Comments you haven't read show **New**, and the
 Comments button counts the threads with something new. Opening a thread
-reads it. **Mark All Read** in the panel's **⋯** menu clears them all.
+reads it and shows its latest reply, right above the reply field. **Mark All Read** in the panel's **⋯** menu clears them all.
 Togeda remembers this for your account, on any computer. Togeda doesn't
 send emails about comments yet.
 

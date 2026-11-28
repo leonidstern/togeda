@@ -24,7 +24,7 @@ import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./Voi
 import { spoken, type Take } from "../voice";
 import { newerUrl } from "../../review/data";
 import { isLocalProject } from "../../localProjects";
-import { agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
+import { agentAsked, agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
 
 const small = "text-text2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
@@ -359,8 +359,22 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
     setReply(""); rec.discard();
     await ask(text);
   };
+  // A thread you're having with the agent (it answered here, or you asked it here): a plain Reply goes to it too, as
+  // a reply to a person would (Leo 2026-11-28, "why agent not answered?" after a Reply on its thread).
+  const withAgent = agentOk && (agentAsked(t.id) || t.replies.some((r) => r.author.startsWith("agent:")));
+  // Opening a thread shows its latest reply and the reply field (Leo 2026-11-28, "when click unpack with replies
+  // show last message not first"): the list scrolls so the card's foot is in view; a card taller than the panel
+  // shows its end, the first message above it.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current, list = el?.closest<HTMLElement>(".pb");
+    if (!open || !el || !list) return;
+    const r = el.getBoundingClientRect(), l = list.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(list).paddingBottom) || 0;
+    if (r.bottom > l.bottom - pad || r.top < l.top) list.scrollTop += r.bottom - (l.bottom - pad);
+  }, [open]);
   return (
-    <div data-open-thread={t.id}
+    <div ref={box} data-open-thread={t.id}
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group], .acts, .agent-run")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
@@ -438,16 +452,18 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
             (Leo 2026-11-28, "cluttered ui": Ask Agent had a row of its own). */}
         {c.canComment() && (() => {
           const field = <MentionBox c={c} className={cx(textarea, agentOk ? "w-full" : "flex-1 w-0")} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
-            onSend={() => void send()} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />;
+            onSend={() => void (withAgent ? askAgain() : send())} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />;
           const mic = c.canVoice(t) && <span className={cx("h-ctl flex items-center", agentOk && "mr-auto")}><RecordButton rec={rec} disabled={!!c.sending} icon /></span>;
-          const replyBtn = <span className="h-ctl flex items-center"><Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push></span>;
+          const replyBtn = <span className="h-ctl flex items-center"><Push small primary data-reply={t.id} isDisabled={!ready || (withAgent && (busy || !reply.trim()))}
+            onPress={() => void (withAgent ? askAgain() : send())}
+            data-info={withAgent ? "Reply: sends it, and the agent answers in this thread (it remembers what it did here)" : undefined}>{c.sending === t.id ? "Sending…" : "Reply"}</Push></span>;
           if (!agentOk) return <div className="acts flex items-end gap-1">{field}{mic}{replyBtn}</div>;
           return <>
             {field}
             <div className="acts flex flex-wrap items-center justify-end gap-1.5">
               {mic}
-              <Push small data-ask-agent={t.id} isDisabled={!ready || !reply.trim() || busy} onPress={() => void askAgain()}
-                data-info="Ask Agent: sends the reply and asks the agent again in this thread (it remembers what it did here)">Ask Agent</Push>
+              {!withAgent && <Push small data-ask-agent={t.id} isDisabled={!ready || !reply.trim() || busy} onPress={() => void askAgain()}
+                data-info="Ask Agent: sends the reply and asks the agent in this thread (it remembers what it did here)">Ask Agent</Push>}
               {replyBtn}
             </div>
           </>;

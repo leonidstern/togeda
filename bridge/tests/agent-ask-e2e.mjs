@@ -37,7 +37,7 @@ const fakeClaude = `#!/bin/sh
 case "$*" in *"--resume"*) s="11111111-2222-3333-4444-555555555555" ;; *) s="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac
 echo "{\\"type\\":\\"result\\",\\"is_error\\":false,\\"result\\":\\"done\\",\\"session_id\\":\\"$s\\"}"
 `;
-fs.writeFileSync(path.join(tools, "togeda"), "#!/bin/sh\necho togeda\n", { mode: 0o755 });
+fs.writeFileSync(path.join(tools, "togeda"), "#!/bin/sh\n[ \"$1\" = agent-brief ] && echo 'THE BRIEF: every command' && exit 0\necho togeda\n", { mode: 0o755 });
 
 const proc = spawn(bin, [], {
   env: { ...process.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
@@ -95,6 +95,7 @@ try {
   ok(args[0] === "-p" && args[1].includes("make the hats busier") && args[1].includes("togeda reply . K9P7Rq_t-1 --done"), "the comment and its thread in the task");
   ok(args.includes("--allowedTools") && args.includes("Bash(togeda:*)") && !args.some((a) => a === "Bash" || a === "Bash(*)"), "only the togeda command line allowed");
   ok(args.includes("--disallowedTools") && args.includes("WebFetch") && args.includes("WebSearch") && !args.includes("--resume"), "no web, a new session");
+  ok(args[args.indexOf("--append-system-prompt") + 1] === "THE BRIEF: every command", "the agent-brief (guide and every command) as its system prompt");
 
   s = await ask(app, { t: "agentAsk", project: "p1", thread: "K9P7Rq_t-1", text: "a bit less", resume: d.session });
   d = await done(app, "K9P7Rq_t-1");

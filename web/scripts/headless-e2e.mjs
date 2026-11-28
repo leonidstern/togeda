@@ -446,6 +446,24 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
   await new Promise((ok2) => watcher.on("exit", ok2));
   ok(/Watcher/.test(seen) && /Chorus/.test(seen), "watch: the next change and who made it");
 
+  // Copy Link for Agent (web/src/agentLink.ts): the link works wherever a project folder does, found through the
+  // app's song-folders.json, else by the id in each folder's .togeda; a share link or an unknown id says what to do.
+  {
+    const id = JSON.parse(execFileSync("unzip", ["-p", join(P, readdirSync(P).find((n) => n.endsWith(".togeda"))), "togeda.json"], { encoding: "utf8" })).project;
+    const data = join(tmp, "app-data"); mkdirSync(data, { recursive: true });
+    const env = { ...process.env, TOGEDA_AGENT: "test", TOGEDA_SONGS: join(P, ".."), DAW_BRIDGE_DATA: data };
+    const viaLink = (...args) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env });
+    const link = `togeda://project/${id}/Some-Name`;
+    ok(viaLink("info", link).stdout.includes(".togeda"), "a project link finds its folder by the id in its .togeda");
+    writeFileSync(join(data, "song-folders.json"), JSON.stringify({ [id]: { folder: P.split(/[\\/]/).pop(), name: "x" } }));
+    ok(viaLink("info", `https://studio.togeda.app/p/${id}`).status === 0, "…and the project's studio address, through the app's song-folders.json");
+    ok(viaLink("section", link, "9", "Linked", "--agent", "Linker").status === 0 && /Linked/.test(togeda("info", P)), "…and a write through the link lands in the folder");
+    const missing = viaLink("info", "togeda://project/nothing-here-1234");
+    ok(missing.status !== 0 && /open it in the Togeda app/.test(missing.stderr + missing.stdout), "an unknown project says to open it in the app");
+    const share = viaLink("info", "https://studio.togeda.app/p/night-drive/ABCDEFGHabcdefgh");
+    ok(share.status !== 0 && /Copy Link for Agent/.test(share.stderr + share.stdout), "a share link says to use Copy Link for Agent");
+  }
+
   // The open window (Mac app, local build): an agent's edit comes in, with a version and the agent shown.
   if (process.env.TOGEDA_APP) {
     const A = join(HERE, "agent", "togeda-agent.mjs"), name = `e2e-${process.pid}`;

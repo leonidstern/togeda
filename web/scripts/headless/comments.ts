@@ -12,7 +12,7 @@ import { readable } from "../../src/arrange/agentEdits";
 
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
 type Choice = { label: string; hint?: string };
-type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean;
+type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean; progress?: { by: string; text: string; at: number } | null;
   replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown; takes?: Takes; choices?: Choice[]; recommend?: number }> };
 
 export type CommentHost = { model: Model; parts: { comments: Uint8Array | null }; commentsChanged?: boolean };
@@ -62,7 +62,8 @@ export function listComments(o: CommentHost, all = false, forName?: string) {
       const at = new RegExp(`@${forName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
       if (![r.body, ...replies.map((x) => x.body)].some((b) => at.test(b ?? ""))) continue;
     }
-    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}), replies });
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
+      ...(r.progress ? { progress: { by: r.progress.by, text: r.progress.text } } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -80,7 +81,8 @@ export function replyTo(o: CommentHost, id: string, body: string, by: string, re
   const doc = open(o), map = doc.getMap("comments"), t = map.get(id);
   if (!(t instanceof LoroMap)) throw new Error(`no comment "${id}" (togeda comments lists them)`);
   repliesOf(t).set(newId(), { author: `agent:${by}`, at: Date.now(), body: text, mentions: [], deleted: null,
-    ...(choices.length ? { choices: choices.map((c) => ({ label: c.label.slice(0, 200), ...(c.hint ? { hint: c.hint.slice(0, 120) } : {}) })), ...(recommend !== undefined ? { recommend } : {}) } : {}) });
+    // The app and the TUI letter or number the choices themselves: an agent's own "A: " or "1. " comes off.
+    ...(choices.length ? { choices: choices.map((c) => ({ label: c.label.replace(/^\s*(?:[A-Fa-f]|[1-6])\s*[:.)]\s+/, "").slice(0, 200), ...(c.hint ? { hint: c.hint.slice(0, 120) } : {}) })), ...(recommend !== undefined ? { recommend } : {}) } : {}) });
   t.set("progress", null);
   if (resolve) t.set("resolved", { by: `agent:${by}`, at: Date.now() });
   doc.setNextCommitMessage(`${by}: reply ${id}`);
