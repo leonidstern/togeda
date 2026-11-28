@@ -710,8 +710,8 @@ follow, add one line here in the same PR.
   Links for taste profiles (Leo 2026-11-28, pick 2): rendered with the person's
   own yt-dlp when installed (never bundled), audio deleted after measuring; else
   played through the sites' own players, muted, whole tracks, up to 5 at once at
-  1x (`--play`; Leo "muted players, 5 at once", "listen full tracks", "1x, exact
-  form"; `--speed 2` twice as fast),
+  1x, always (`--play`; Leo "muted players, 5 at once", "listen full tracks",
+  "1x, exact form", "dont keep 2"),
   out of sight except YouTube's (Leo "why opening browser windows"). Polite limits (no cookies,
   8-12 s apart, once per song, 50 a day per site, 24 h stop on a 429). Only on
   request: an agent takes a link only when the person asked for it

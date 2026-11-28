@@ -719,16 +719,16 @@ const LINK = /^https?:\/\//i;
 /**
  * A link played silently (taste 1b, the fallback without yt-dlp): togeda-listen (bridge/src/tools/togeda-listen.mm,
  * Mac) opens it in a hidden WKWebView and takes only that web view's sound through a muted Core Audio process tap
- * (macOS 14.2+; nothing reaches the speakers), at 1x (--speed 2: twice as fast, relabelled), into a temp file read here
+ * (macOS 14.2+; nothing reaches the speakers), at 1x, into a temp file read here
  * and deleted at once. TOGEDA_LISTEN_OFF=1 turns it off (tests).
  */
 const listenBin = () => process.env.TOGEDA_LISTEN_BIN ?? [join(ROOT, "build-bridge", "togeda-listen"), join(ROOT, "build", "togeda-listen")].find((p) => existsSync(p));
 const STOPPED = "stopped";
 /**
- * One track played by a player (slot of of): the whole track, muted, at 1x (or --speed); `early` gets the growing file after 30 s
+ * One track played by a player (slot of of): the whole track, muted, at 1x; `early` gets the growing file after 30 s
  * of it (a first reading), `live` the process (to stop it). Rejects with "closed" when the person closed the player.
  */
-async function listenToLink(url: string, maxSeconds: number, say: (w: string) => void, o: { speed?: number; slot?: number; of?: number; early?: (file: string) => void; live?: (p: import("node:child_process").ChildProcess) => void } = {}):
+async function listenToLink(url: string, maxSeconds: number, say: (w: string) => void, o: { slot?: number; of?: number; early?: (file: string) => void; live?: (p: import("node:child_process").ChildProcess) => void } = {}):
   Promise<{ title: string; music: Music; speed: number }> {
   if (process.env.TOGEDA_LISTEN_OFF) throw new Error("silent playback is off (TOGEDA_LISTEN_OFF)");
   const exe = listenBin();
@@ -736,7 +736,7 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
   const dir = mkdtempSync(join(tmpdir(), "togeda-listen-")), out = join(dir, "heard.wav");
   try {
     const r = await new Promise<{ code: number; json: string }>((ok) => {
-      const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds), ...(o.speed ? ["--speed", String(o.speed)] : []), "--slot", String(o.slot ?? 0), "--of", String(o.of ?? 1)], { stdio: ["ignore", "pipe", "pipe"] });
+      const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds), "--slot", String(o.slot ?? 0), "--of", String(o.of ?? 1)], { stdio: ["ignore", "pipe", "pipe"] });
       o.live?.(p);
       let so = "";
       p.stdout.on("data", (d) => (so += d));
@@ -775,7 +775,7 @@ function earlyReading(file: string): string {
  * per site; a first reading after 30 s of each, the final one when it has played to its end (only finished tracks
  * count). Closing a player's window stops the run; what finished is kept.
  */
-async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; speed?: number; refresh: boolean },
+async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
   say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures }) => void, how: string[], failed: string[]) {
   const tracks: { url: string; title: string; site: string; key: string }[] = [];
   for (const l of links) {
@@ -791,7 +791,7 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
   }
   if (!tracks.length) return;
   const players = Math.max(1, Math.min(5, Math.round(o.players)));
-  say(`playing ${tracks.length} track${tracks.length === 1 ? "" : "s"} silently, whole, ${Math.min(players, tracks.length)} at a time (muted players at ${o.speed ?? 1}x; Ctrl+C stops)`);
+  say(`playing ${tracks.length} track${tracks.length === 1 ? "" : "s"} silently, whole, ${Math.min(players, tracks.length)} at a time (muted players at 1x; Ctrl+C stops)`);
   const running = new Set<import("node:child_process").ChildProcess>(), perSite = new Map<string, number>();
   let next = 0, stopped = false;
   const onInt = () => { stopped = true; for (const p of running) p.kill("SIGTERM"); };
@@ -807,12 +807,12 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       perSite.set(t.site, (perSite.get(t.site) ?? 0) + 1);
       let child: import("node:child_process").ChildProcess | null = null;
       try {
-        const r = await listenToLink(t.url, o.max, say, { speed: o.speed, slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
+        const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
         const h = heardFile(r.title, r.music), measures = measure(h, h.pitched ? harmonyOf(r.music)?.barsPerChord ?? null : null);
-        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: `played ${r.speed}x` };
+        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: "played" };
         saveLinks(store);
         put({ url: t.url, title: r.title, measures });
-        how.push(`${r.title}: played silently at ${r.speed}x, whole`);
+        how.push(`${r.title}: played silently, whole`);
         say(`${r.title}: sound ✓ form ✓`);
       } catch (e) {
         store.sites[t.site].count--;
@@ -923,7 +923,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
         } else for (const f of r.failed) failed.push(`${songs.find((x) => x.key === f.key)?.title ?? f.key}: ${f.error}`);
         saveLinks(store);
       }
-      if (queue.length) await playQueue(queue, store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, speed: a.flags.speed ? num(a.flags.speed, "speed") : undefined, refresh: !!a.flags.refresh },
+      if (queue.length) await playQueue(queue, store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
         say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
     saveProfile(p);
@@ -2810,7 +2810,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda listen <project | audio file> [--every 4|8]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new), then monotony and what happens at each section change",
-      "togeda taste add <name> <files|folders|links… --on-request> [--play] [--players 5] [--speed 1|2] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links: rendered with your own yt-dlp when installed (audio only, deleted after measuring; each song once ever, 8-12 s apart, 2 MB/s, 50 a day per site, a site that answers 429 or a bot check left alone 24 h; no cookies or sign-in), else played through the sites' own players, muted, whole tracks, 5 at once at 1x (--speed 2: twice as fast, section cuts rough)",
+      "togeda taste add <name> <files|folders|links… --on-request> [--play] [--players 5] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links: rendered with your own yt-dlp when installed (audio only, deleted after measuring; each song once ever, 8-12 s apart, 2 MB/s, 50 a day per site, a site that answers 429 or a bot check left alone 24 h; no cookies or sign-in), else played through the sites' own players, muted, whole tracks, 5 at once, at 1x",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",

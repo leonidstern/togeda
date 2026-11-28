@@ -589,8 +589,8 @@ be banned"; web/scripts/headless/links.ts):
   `brew upgrade yt-dlp`.
 - **Muted players** (Leo 2026-11-28, "muted players, 5 at once at 2x", "listen full
   tracks", then "1x, exact form"): `--play` (or no yt-dlp) plays each track through
-  the site's own page player, whole, at 1x by default (`--speed 2` twice as fast,
-  with section cuts and brightness rougher, as measured below), in up to 5 players at once (`--players`, 5 per site at most),
+  the site's own page player, whole, always at 1x (Leo "dont keep 2": 2x lost the
+  top end and half the section cuts, as measured below), in up to 5 players at once (`--players`, 5 per site at most),
   each its own app with its own muted tap on exactly its web view's WebKit
   processes (by pid: WKWebView's `_gpuProcessIdentifier` and
   `_webProcessIdentifier`, not in its public header; without them one player at a
@@ -608,7 +608,7 @@ be banned"; web/scripts/headless/links.ts):
   Ctrl+C the same.
   Checked 2026-11-28 on Viatrium's The Fallen (Bandcamp, 17 tracks), 5 players out
   of sight: all 17 finished in 449 s (7.5 min), each played whole at 2x; nothing
-  heard (Leo listened to the first check) and nothing on screen. At 1x (the default
+  heard (Leo listened to the first check) and nothing on screen. At 1x (always,
   since) it takes about twice that, about 15 min.
 - **Played silently** without yt-dlp: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
   Mac) opens the page in a WKWebView in a transparent window (a page plays only
@@ -622,17 +622,11 @@ be banned"; web/scripts/headless/links.ts):
   once. Other apps are never in the tap: not muted, not taken. (2026-11-28 Leo
   heard ticking from a first version that tapped "every new process" and changed
   its list as other apps made sound.) On 13-14.1 it's ScreenCaptureKit, and it
-  says you will hear it. With `--speed 2` it plays at 2x with no pitch kept
-  (`preservesPitch` off: a plain resample) and the WAV's header rate is halved, so
-  it reads back as the song; the speed is checked against the page's clock and it
-  starts again at 1x when a site holds it (SoundCloud's embed: always 1x). The mix
-  is at the output's 48 kHz before the tap, so N times faster keeps 24/N kHz: 2x
-  keeps 12 kHz, 3x only 8 kHz (a 96 kHz aggregate adds nothing; 192 kHz gives
-  silence). `--speed 1-4` on `taste add`. Checked on one song, file against the
-  same song played by the web view (FUKAQ-2, 247 s): 1x: tempo 140.6, key G, 143
-  of 144 bars, 12 of 13 section cuts, ten bands within 0.1 dB, onsets within 0.1 a
-  second; 2x (124 s): the same tempo and key, bands within 0.1 dB to 8 kHz (16 kHz
-  lost), brightness 1.02 against 1.15, 6 of 13 cuts; 3x (83 s): over 8 kHz lost.
+  says you will hear it. It plays at 1x. Checked on one song, the file against the
+  same song played by the web view (FUKAQ-2, 247 s): tempo 140.6, key G, 143 of 144
+  bars, 12 of 13 section cuts, ten bands within 0.1 dB, onsets within 0.1 a second.
+  2x was tried and dropped: the mix is at the output's 48 kHz before the tap, so it
+  kept only 12 kHz, brightness 11% low and 6 of 13 cuts; 3x lost all over 8 kHz.
   The tap comes in about 17 dB under the file (measures are relative).
 
 Learning from Keep and Revert: the window keeps each Keep, Revert (Comments

@@ -234,7 +234,7 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
       const lines = readFileSync(log, "utf8").trim().split("\n");
       let now = 0, most = 0;
       for (const l of lines) { now += l.startsWith("start") ? 1 : -1; most = Math.max(most, now); }
-      ok(/Track a: played silently at 2x, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
+      ok(/Track a: played silently, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
       ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request", "--play")), "players: a track played once ever");
       delete process.env.TOGEDA_LISTEN_BIN;
     }

@@ -6,12 +6,8 @@
 // it. Nothing is downloaded: the page plays as it would in a browser. Ads (YouTube's) aren't kept: while one
 // shows, the sound is dropped and Skip is pressed when it appears.
 //
-//   togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds] [--speed 1-4] [--slot i --of n]
+//   togeda-listen <url> --out <file.wav> [--max seconds] [--wait seconds] [--slot i --of n]
 //   togeda-listen <url> --list         (an album's, set's or playlist's own track list, as JSON; nothing played)
-//
-// Faster than real time by default (silent tap only): the page's player at up to 4x with its pitch not kept (a plain
-// resample, read at 192 kHz where the device allows), the WAV's header rate divided by the speed, so it reads back
-// exactly as the song. The speed is checked against the page's clock; a site that caps it gets 2x, then 1x.
 //
 // Progress on stderr; one JSON line on stdout: {"title","seconds","site"} or {"error"}.
 // macOS asks once for System Audio Recording (or Screen & System Audio Recording on 13-14.1) for the app this runs from.
@@ -355,21 +351,6 @@ pid_t webkitPid(WKWebView* w, const char* name) {
         if ([j[@"title"] length] && !self->_played) self.title = j[@"title"];
         if (!ad && d > 0) self->_songLength = d;
         if (@available(macOS 14.2, *)) [self guardSilence];
-        // The speed the page really plays at (media time against the clock, over 3 s): a site that caps it or a
-        // player that resets it would leave the capture mislabelled, so it starts again at 2x, then 1x.
-        if (playing && !ad && t > 0 && !self->_speedChecked) {
-            const double wall = NSDate.timeIntervalSinceReferenceDate;
-            if (self->_t0 < 0) self->_t0 = t, self->_w0 = wall;
-            else if (wall - self->_w0 >= 3) {
-                const double seen = (t - self->_t0) / (wall - self->_w0);
-                self->_speedChecked = true;
-                if (std::fabs(seen - self.speed) > 0.12 * self.speed) {
-                    const double next = seen >= 1.8 && self.speed > 2 ? 2 : 1;
-                    say([NSString stringWithFormat:@"togeda-listen: the page plays at %.1fx, not %gx: starting again at %gx", seen, self.speed, next]);
-                    [self setSpeed:next restart:YES];
-                }
-            }
-        }
         // Kept while no ad shows and the page plays (or its sound comes: embed players keep their state to themselves).
         self->_keep = !ad && (playing || self->_tapping || self.stream);
         const double now = NSDate.timeIntervalSinceReferenceDate, heard = double(self->_wav.frames) / self->_wav.label;
@@ -447,11 +428,8 @@ pid_t webkitPid(WKWebView* w, const char* name) {
     });
     if (AudioDeviceStart(_agg, _io) != noErr) fail(@"the tap didn't start");
     _tapping = true;
-    // 1x by default (Leo 2026-11-28, "1x, exact form"): the song as it is, section cuts exact. --speed 2 is twice as
-    // fast: the mix is at 48 kHz, so N times faster keeps 24/N kHz after the relabel (2x: 12 kHz; section cuts rough).
-    double sp = std::clamp(self.speed > 0 ? self.speed : 1, 1.0, 4.0);
-    if ([self.site isEqualToString:@"soundcloud"]) sp = 1;  // its embed player has no speed
-    [self setSpeed:sp restart:NO];
+    // Always 1x (Leo 2026-11-28, "1x, exact form", "dont keep 2"): faster lost the top end and the section cuts.
+    [self setSpeed:1 restart:NO];
     say([NSString stringWithFormat:@"togeda-listen: silent: only this web view's sound (%zu process%@, muted for every output); %u Hz", ours.size(), ours.size() == 1 ? @"" : @"es", _wav.rate]);
 }
 
@@ -526,7 +504,7 @@ pid_t webkitPid(WKWebView* w, const char* name) {
 
 int main(int argc, char** argv) {
     @autoreleasepool {
-        if (argc < 3) return std::fprintf(stderr, "togeda-listen <url> --out <file.wav> [--max s] [--wait s] [--speed 1-4] [--slot i --of n] | <url> --list\n"), 1;
+        if (argc < 3) return std::fprintf(stderr, "togeda-listen <url> --out <file.wav> [--max s] [--wait s] [--slot i --of n] | <url> --list\n"), 1;
         if (@available(macOS 13.0, *)) {} else fail(@"listening to links needs macOS 13 or later (ScreenCaptureKit's audio)");
         Listener* l = [Listener new];
         l.url = [NSURL URLWithString:@(argv[1])];
@@ -536,7 +514,6 @@ int main(int argc, char** argv) {
             if (a == "--out") l.out = @(argv[i + 1]);
             else if (a == "--max") l.maxSeconds = std::atof(argv[i + 1]);
             else if (a == "--wait") l.waitSeconds = std::atof(argv[i + 1]);
-            else if (a == "--speed") l.speed = std::atof(argv[i + 1]);
             else if (a == "--slot") l.slot = std::atoi(argv[i + 1]);
             else if (a == "--of") l.of = std::atoi(argv[i + 1]);
         }
