@@ -176,3 +176,146 @@ export function checkPlan(m: Model, plan: Plan, heard?: Heard): { lines: string[
 }
 const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0);
 const r1 = (x: number) => Math.round(x * 10) / 10;
+
+// ---------- Parts, density, lifts, repeats (Leo 2026-11-28, "it sucks" on the rebuilt take 5: check passed it) ----------
+
+type PartNote = { track: string; part: string; p: number; v: number; len: number; bar: number; pos: number; sec: number };
+/** What a track plays: a drum piece (kick, snare, hat… by its name, or by each note on a GM drum track), bass, lead, pad or chords. */
+function partOfTrack(name: string, role: string | null | undefined): string | null {
+  const piece = S.pieceOfTrack(name);
+  if (role === "drums" || (piece && /kick|snare|hat|clap|crash|ride|tom|shaker|rim/i.test(name))) return /^drums?\b/i.test(name) ? "drums" : piece ?? "drums";
+  if (role === "bass" || /bass/i.test(name)) return "bass";
+  if (role === "lead" || /lead|melody|bell|hook|vocal/i.test(name)) return "lead";
+  if (role === "pad" || /pad|string/i.test(name)) return "pad";
+  if (/riser|sweep|fx|cue/i.test(name)) return null;
+  return "chords";
+}
+/** Every note of the project's unmuted MIDI tracks with its part, bar (1-based) and place in the bar (beats). */
+export function partNotes(m: Model): PartNote[] {
+  const map = m.tempoMap(), bt = beatTicks(m), out: PartNote[] = [];
+  const last = Math.max(1, ...m.clips().map((c) => barOfTick(m, m.clipEnd(c) - 1)));
+  for (const t of m.tracks().filter((x) => x.midi && !x.mute)) {
+    const part = partOfTrack(t.name, t.role);
+    if (!part) continue;
+    for (const x of readBars(m, t.id, `1-${last}`)) {
+      if (m.clipById(x.clip)?.mute) continue;
+      const tick = map.tickOfBar(0) + x.at * bt, bar = barOfTick(m, tick);
+      const p = part === "drums" ? S.pieceOf(x.note) : part;
+      out.push({ track: t.name, part: p, p: x.note, v: x.velocity, len: x.length, bar, pos: (tick - map.tickOfBar(bar - 1)) / bt, sec: secondsOfTick(m, tick) });
+    }
+  }
+  return out;
+}
+const PARTS = ["kick", "snare", "clap", "hat", "openhat", "shaker", "crash", "bass", "chords", "pad", "lead"];
+/** Notes a bar of each part in bars a..b. */
+function density(ns: PartNote[], a: number, b: number): Record<string, number> {
+  const out: Record<string, number> = {}, n = b - a + 1;
+  for (const x of ns) if (x.bar >= a && x.bar <= b) out[x.part] = (out[x.part] ?? 0) + 1 / n;
+  for (const k of Object.keys(out)) out[k] = r1(out[k]);
+  return out;
+}
+/** Swing as a percent (50 straight): how late the 8th off each beat comes, from the parts' notes there. */
+export function swingOf(ns: PartNote[]): number | null {
+  const d = ns.map((x) => x.pos - Math.floor(x.pos)).filter((f) => f > 0.4 && f < 0.75).map((f) => f - 0.5);
+  if (d.length < 8) return null;
+  const s = [...d].sort((a, b) => a - b)[Math.floor(d.length / 2)];
+  return Math.round(50 + s * 100);
+}
+/** The register: each pitched part's middle note, and how much of the pitched notes (bass aside) sit in one octave. */
+function registerOf(ns: PartNote[]) {
+  const pitched = ns.filter((x) => ["chords", "pad", "lead"].includes(x.part));
+  const mid = (part: string) => { const v = ns.filter((x) => x.part === part).map((x) => x.p).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  let best = 0;
+  for (let lo = 24; lo < 108; lo++) best = Math.max(best, pitched.filter((x) => x.p >= lo && x.p < lo + 12).length);
+  return { chords: mid("chords"), pad: mid("pad"), lead: mid("lead"), oneOctave: pitched.length ? best / pitched.length : 0 };
+}
+/** Runs of bars a track plays exactly the same (notes, places, loudness), longest first. */
+function repeatsOf(ns: PartNote[], n: number): { track: string; from: number; to: number }[] {
+  const out: { track: string; from: number; to: number }[] = [];
+  for (const t of new Set(ns.map((x) => x.track))) {
+    const prints = new Map<number, string>();
+    for (const x of ns.filter((y) => y.track === t)) prints.set(x.bar, `${prints.get(x.bar) ?? ""}${x.p}@${Math.round(x.pos * 48)}:${x.v};`);
+    const bars = [...prints.keys()].sort((a, b) => a - b);
+    let i = 0;
+    while (i < bars.length) {
+      let j = i;
+      while (j + 1 < bars.length && bars[j + 1] === bars[j] + 1 && prints.get(bars[j + 1]) === prints.get(bars[i])) j++;
+      if (bars[j] - bars[i] + 1 >= n) out.push({ track: t, from: bars[i], to: bars[j] });
+      i = j + 1;
+    }
+  }
+  return out.sort((a, b) => b.to - b.from - (a.to - a.from));
+}
+/** What changes from bar b-1 to bar b: parts that come in or go, a crash, the MIDI energy's step. */
+function changeAt(ns: PartNote[], b: number, energy: number[]) {
+  const before = new Set(ns.filter((x) => x.bar === b - 1).map((x) => x.part)), now = new Set(ns.filter((x) => x.bar === b).map((x) => x.part));
+  const inn = [...now].filter((p) => !before.has(p)), out = [...before].filter((p) => !now.has(p));
+  const crash = ns.some((x) => x.bar === b && x.part === "crash" && x.pos < 0.1);
+  const step = (energy[b - 1] ?? 0) - (energy[b - 2] ?? 0);
+  return { inn, out, crash, step, size: inn.length + out.length + (crash ? 1 : 0) + Math.abs(step) / Math.max(1e-9, Math.max(...energy)) * 4 };
+}
+export function energyPerBar(ns: PartNote[], n: number): number[] {
+  const bars = Array(n).fill(0);
+  for (const x of ns) if (x.bar >= 1 && x.bar <= n) bars[x.bar - 1] += S.noteEnergy(x.p, x.v, x.len, PIECES.has(x.part));
+  return bars;
+}
+const PIECES = new Set(["kick", "snare", "clap", "hat", "openhat", "shaker", "crash", "ride", "rim", "tom", "perc", "drums"]);
+
+/**
+ * How the parts play (Leo 2026-11-28): each section's notes a bar per part, and the swing, register and exact
+ * repeats; at each bar the plan marks, what changes there (and the song's biggest change against the plan's
+ * biggest rise). With `ref`, a project to match (take 4): each part's density against its, swing and register too.
+ */
+export function checkParts(m: Model, plan: Plan, ref?: Model, opts: { repeats?: number } = {}): { lines: string[]; broken: string[] } {
+  const lines: string[] = [], broken: string[] = [];
+  const ns = partNotes(m), n = Math.max(1, ...ns.map((x) => x.bar));
+  const rs = ref ? partNotes(ref) : null;
+  const secs = plan.energy.length ? S.energySections(plan.energy, n) : [{ from: 1, to: n, level: 5, kind: "level" as const }];
+  // Density per section and part.
+  lines.push(`notes a bar by section${rs ? " (yours / the reference's)" : ""}:`);
+  const flat = new Map<string, number[]>();
+  for (const s of secs) {
+    const d = density(ns, s.from, s.to), rd = rs ? density(rs, s.from, s.to) : null;
+    const parts = PARTS.filter((p) => d[p] || rd?.[p]);
+    lines.push(`  ${s.from === s.to ? `bar ${s.from}` : `bars ${s.from}-${s.to}`} (${s.kind === "build" ? "build" : s.level}): ${parts.map((p) => `${p} ${d[p] ?? 0}${rd ? `/${rd[p] ?? 0}` : ""}`).join(", ") || "nothing"}`);
+    for (const p of parts) {
+      if (rd && (rd[p] ?? 0) >= 1 && (d[p] ?? 0) < rd[p] * 0.6) broken.push(`${s.from === s.to ? `bar ${s.from}` : `bars ${s.from}-${s.to}`}: ${p} plays ${d[p] ?? 0} a bar, the reference ${rd[p]}`);
+      if (s.kind !== "build") (flat.get(p) ?? flat.set(p, []).get(p)!).push(d[p] ?? 0);
+    }
+  }
+  // A part that plays as much in the quiet as in the loud doesn't follow the energy (without a reference).
+  if (!rs && secs.length > 2) {
+    const lv = secs.filter((s) => s.kind !== "build").map((s) => s.level);
+    for (const [p, v] of flat) if (v.length === lv.length && v.every((x) => x > 0) && Math.max(...lv) - Math.min(...lv) >= 4 && Math.max(...v) <= Math.min(...v) * 1.15 && ["kick", "hat", "bass", "lead"].includes(p))
+      broken.push(`${p} plays about ${v[0]} a bar in every section, whatever its energy`);
+  }
+  // Swing and register.
+  const sw = swingOf(ns.filter((x) => PIECES.has(x.part))), rsw = rs ? swingOf(rs.filter((x) => PIECES.has(x.part))) : null;
+  if (sw !== null || rsw !== null) lines.push(`swing: ${sw ?? "-"}%${rs ? ` (reference ${rsw ?? "-"}%)` : ""}`);
+  if (sw !== null && rsw !== null && Math.abs(sw - rsw) >= 5) broken.push(`swing ${sw}%, the reference ${rsw}%`);
+  const reg = registerOf(ns), rreg = rs ? registerOf(rs) : null;
+  const pn = (p: number | null) => (p === null ? "-" : `${["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][p % 12]}${Math.floor(p / 12) - 2}`);
+  lines.push(`register: pad ${pn(reg.pad)}, chords ${pn(reg.chords)}, lead ${pn(reg.lead)}; ${Math.round(reg.oneOctave * 100)}% of the pitched notes in one octave${rreg ? ` (reference ${pn(rreg.pad)}, ${pn(rreg.chords)}, ${pn(rreg.lead)}; ${Math.round(rreg.oneOctave * 100)}%)` : ""}`);
+  if (reg.oneOctave > 0.7 && (!rreg || rreg.oneOctave < reg.oneOctave - 0.1)) broken.push(`${Math.round(reg.oneOctave * 100)}% of the pitched notes sit in one octave`);
+  // Exact repeats.
+  const max = opts.repeats ?? 8, reps = repeatsOf(ns, max);
+  for (const r of reps.slice(0, 8)) broken.push(`${r.track} plays bars ${r.from}-${r.to} exactly the same (${r.to - r.from + 1} bars)`);
+  // At each bar the plan marks (and the end): something must happen.
+  const e = energyPerBar(ns, n), marks = [...new Set(plan.energy.flatMap((x) => [x.from, ...(x.to ? [x.to + 1] : [])]).filter((b) => b > 1 && b <= n))].sort((a, b) => a - b);
+  for (const b of marks) {
+    const c = changeAt(ns, b, e);
+    lines.push(`  bar ${b}: ${[c.inn.length ? `in ${c.inn.join(", ")}` : "", c.out.length ? `out ${c.out.join(", ")}` : "", c.crash ? "a crash" : "", `energy ${c.step >= 0 ? "+" : ""}${r1(c.step)}`].filter(Boolean).join(", ")}`);
+    if (!c.inn.length && !c.out.length && !c.crash && Math.abs(c.step) < Math.max(...e) * 0.1) broken.push(`bar ${b}: nothing happens where the plan changes (no part in or out, no crash, energy the same)`);
+  }
+  if (marks.length) lines.splice(lines.length - marks.length, 0, "at the plan's changes:");
+  // The biggest change should be where the plan rises most.
+  if (secs.length > 1) {
+    let want = secs[1].from, rise = -Infinity;
+    for (let i = 1; i < secs.length; i++) { const d = secs[i].level - (secs[i - 1].kind === "build" ? secs[i - 1].level : secs[i - 1].level); if (secs[i].kind !== "build" && d > rise) { rise = d; want = secs[i].from; } }
+    let big = 2, size = -1;
+    for (let b = 2; b <= n; b++) { const c = changeAt(ns, b, e); if (c.size > size) { size = c.size; big = b; } }
+    lines.push(`the biggest change is at bar ${big}; the plan rises most at bar ${want}`);
+    if (Math.abs(big - want) >= 1 && changeAt(ns, want, e).size < size * 0.8) broken.push(`the biggest change lands at bar ${big}, not at bar ${want} where the plan rises most`);
+  }
+  return { lines, broken };
+}

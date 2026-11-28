@@ -37,7 +37,8 @@ import { overall, tonicOf, contrast, hook, tension, shapeOf, type Shape } from "
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
 import { arrangeLike, type LikeSong } from "../../generative/like";
 import { Session } from "../../src/arrange/session";
-import { planFor, kitOf, kickTrack, getPlan, setPlan, checkPlan, cueBar, tickOfSecond } from "./score";
+import { renderScore, type ScoreFile } from "./scoreFile";
+import { planFor, kitOf, kickTrack, getPlan, setPlan, checkPlan, checkParts, cueBar, tickOfSecond } from "./score";
 import { allPatterns, arrangeSong, formFromPlan, score as SC, savePart, savedPatterns, removeSaved, FORMS, indexRepeats, makeNotes, nearestLoop, parseForm, source as genSource, SOURCES, timeOf, vary } from "../../generative";
 
 const RATE = 48000;
@@ -2890,10 +2891,17 @@ export const OPS: Record<string, Op> = {
     },
   },
   score: {
-    usage: "score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
-    help: "the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it",
+    usage: "score <project> --file score.json [--keep] | score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
+    help: "--file: a score file an agent writes as the composer (parts with bar patterns, notes at beats, seconds or cue names, chords voiced by name, swing and velocity per part, rests; generators only where asked: fills, ghosts, vary, feel, takes) rendered into MIDI clips, one per part's track (--keep leaves what's there); its chords, sections and cues become the plan. Without --file, the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it",
     run: (o, a) => {
       const m = o.model, sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
+      // A score file (Leo 2026-11-28, "yes": the agent composes, generators help): rendered into MIDI clips.
+      if (typeof a.flags.file === "string") {
+        const file = resolve(home(String(a.flags.file)));
+        let f: ScoreFile;
+        try { f = JSON.parse(readFileSync(file, "utf8")); } catch (e) { throw new Error(`${file}: ${e instanceof Error ? e.message : e}`); }
+        return renderScore(m, f, { by: by(a, o), replace: !a.flags.keep }).join("\n");
+      }
       let plan = a.flags.clear ? SC.emptyPlan() : getPlan(m) ?? SC.emptyPlan();
       const chords = sp("chords"), energy = sp("energy"), cues = sp("cues"), add = sp("add-cues");
       const fromPicture = () => {
@@ -2923,7 +2931,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   check: {
-    usage: "check <project> [--rules <text>] [--mix <wav>]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
+    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
     run: async (o, a) => {
       const r = checkBrief(o.model, a.flags.rules ? String(a.flags.rules) : o.model.notes());
       const plan = getPlan(o.model);
@@ -2939,6 +2947,12 @@ export const OPS: Record<string, Op> = {
         });
       }
       const pc = plan ? checkPlan(o.model, plan, heard) : null;
+      // How the parts play (Leo 2026-11-28, "it sucks"): densities, swing, register, repeats, the plan's changes; --against a project to match.
+      if (pc && plan) {
+        const ref = typeof a.flags.against === "string" ? (await openKept(String(a.flags.against))).model : undefined;
+        const pp = checkParts(o.model, plan, ref, { repeats: a.flags.repeats ? num(a.flags.repeats, "repeats") : undefined });
+        pc.lines.push(...pp.lines); pc.broken.push(...pp.broken);
+      }
       if (jsonOut || a.flags.json) return { ...r, ...(pc ? { plan: pc } : {}) };
       if (!r.rules.length && !pc) return "no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat) and no score plan (togeda score)";
       return [...(r.rules.length ? [`rules: ${r.rules.join(" · ")}`, r.broken.length ? `broken (${r.broken.length}):` : "all kept", ...r.broken.slice(0, 40).map((x) => `  ${x}`)] : []),

@@ -188,6 +188,37 @@ try {
     delete process.env.TOGEDA_PATTERNS;
   }
 
+  // Score files (Leo 2026-11-28, "yes": the agent composes, generators help): parts with bar patterns, notes at cue names
+  // and seconds, chords voiced by name, rests, swing; helpers inside (vary, a generated fill onto the kit, takes).
+  {
+    const F = join(tmp, "ScoreFile");
+    togeda("new", F); togeda("scale", F, "F major");
+    for (const n of ["Kick", "Snare", "Hat"]) togeda("midi-track", F, n, "--role", "drums");
+    const sf = join(tmp, "score.json");
+    writeFileSync(sf, JSON.stringify({
+      swing: 62, cues: { land: "4.25s", hits: ["6.25s", "7.25s"] }, chords: ["Fmaj9", "Bbmaj9", "A7b13", "Dm9"],
+      voicings: { keys: { Fmaj9: ["E3", "G3", "A3", "C4"] } },
+      sections: [{ name: "In", bars: "1-2", energy: 4 }, { name: "Up", bars: "3-4", energy: 9 }],
+      parts: {
+        Kick: { bars: "1-4", rest: ["2.3-3.1"], pattern: { at: [0, 0.75, 2.5], length: 0.5, velocity: [110, 90, 90] } },
+        Snare: { bars: "1-4", pattern: { at: [1, 3], velocity: 100 }, vary: [{ bars: "3-4", ghosts: 1 }], generate: [{ pattern: "techno-fill", at: "4.1", bars: 1 }] },
+        Bass: { bars: "1-4", pattern: { at: [0, 0.75, 2.5, 3.5], pitch: ["root", "root", "root", "fifth"], length: 0.4 } },
+        Keys: { voicing: "keys", bars: "1-4", pattern: { at: [0, 1.5], pitch: "chord", length: 0.4 }, notes: [{ at: "hits", pitch: "chord", velocity: 110 }] },
+        Lead: { notes: [{ at: "land", pitch: "C5", length: 0.8, velocity: 90 }], generate: [{ pattern: "melody", at: 9, bars: 2, takes: 3 }] },
+      },
+    }));
+    const r = togeda("score", F, "--file", sf);
+    const bars = (t, b) => json("bars", F, t, b).result;
+    const k1 = bars("Kick", "1").map((n) => n.at), k2 = bars("Kick", "2").map((n) => n.at);
+    ok(/5 bars?, \d+ tracks/.test(r) || /bars, \d+ tracks/.test(r), `score --file renders the parts (${r.split("\n")[0]})`);
+    ok(k1.length === 3 && Math.abs(k1[1] - 0.81) < 0.001 && k2.length === 2, `bar patterns swung 62% (${k1.join(",")}), the rest before the drop (${k2.join(",")})`);
+    ok(JSON.stringify(bars("Keys", "1").filter((n) => n.at === 0).map((n) => n.pitch)) === JSON.stringify(["E3", "G3", "A3", "C4"]), "a chord voiced by name");
+    ok(bars("Bass", "1").map((n) => n.pitch).join(" ") === "F1 F1 F1 C2", `the bass on the root with a fifth leading on (${bars("Bass", "1").map((n) => n.pitch).join(" ")})`);
+    ok(bars("Keys", "4").some((n) => Math.abs(n.at - 0.5) < 0.01 && n.velocity === 110) && bars("Lead", "3").some((n) => Math.abs(n.at - 0.5) < 0.01 && n.pitch === "C5"), "notes on named cues in seconds (hits, land)");
+    ok(bars("Snare", "3").some((n) => n.velocity === 35) && bars("Snare", "4").length > 4 && /toms on Snare/.test(r), "helpers: ghosts on a one-sound Snare, a generated fill onto the kit (toms on the Snare)");
+    ok(/Lead: .*\(\+2 takes\)/.test(r) && /chords: 1=Fmaj9/.test(togeda("score", F)), "a generated melody with two more takes; the chords became the plan");
+  }
+
   // Session View scenes headless (Leo 2026-11-28, "ok do it"): from sections, add, a clip in a slot, rename, delete.
   {
     const V = join(tmp, "Scenes");

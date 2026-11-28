@@ -861,6 +861,10 @@ follow, add one line here in the same PR.
   onto a project's own one-sound drum tracks, never toms it has no track for (they play on the
   Snare and the command says so); velocities vary by default (`--straight`); `--takes n` and
   `togeda groove save` (parts kept in ~/.togeda/patterns/saved) give options and reuse.
+  The agent is the composer (Leo 2026-11-28, "yes", after generated takes lost to a hand-written one twice):
+  an agent writes a score file (`togeda score <p> --file`: parts, patterns, cue-timed notes, voicings, swing)
+  and uses generators only as helpers inside it (fills, ghosts, vary, feel, takes); don't chase a hand-written
+  take with generators alone.
   Scenes headless (Leo 2026-11-28, "ok do it"): `togeda scene` makes, fills and commits Session
   View scenes through arrange/session.ts, so agents offer variant scenes to launch and pick.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,

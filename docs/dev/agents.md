@@ -587,6 +587,30 @@ plan, take 5 (the old generators) off it in 8 places (6 chords, the drop
 smaller than the build); take 5 rebuilt with the plan is on it, its drop
 +2.0 dB over the build as heard (take 4 +1.8, old take 5 0).
 
+**Score files** (Leo 2026-11-28, "yes" to "the agent is the composer, the
+generators are helpers", after the rebuilt take 5 still lost to the
+hand-written take 4): `togeda score <p> --file score.json` renders what an
+agent writes as a composer into MIDI clips, one per part's track (what was
+there goes; `--keep` leaves it). The file (scripts/headless/scoreFile.ts,
+example docs/dev/examples/labit-score.json, take 4 of the labit demo score
+note for note): `swing` (and per part), `cues` by name (seconds `4.25s`,
+`bar.beat`, beats; a list), `chords` (one a bar, or `"1=Fmaj9 3=Bbmaj9"`),
+`voicings` (sets of chord name to notes), `sections` (name, bars, energy:
+they become the plan and markers), and `parts`: each with `track`, `bars`
+and a bar `pattern` (`at` beats in the bar, `pitch`: a note, `root`,
+`fifth`, `third`, `seventh`, `chord`, `chord+12`; `length`, `velocity`;
+lists take turns), `at` (other patterns for some bars, `"12,18"`), `notes`
+(at beats, seconds, bar.beat or a cue's name; `chord` voices it there),
+`rest` (`"8.3-9.1"`, a breath), `velocity` (a percent), `voicing` (the set
+to use), and the helpers: `vary` (ghosts, busier, accents… bar by bar so no
+two bars are the same), `feel` (a drummer's or saved part's), `generate`
+(any pattern at a place, `takes` for alternatives; drums go onto the kit).
+`check --against <project>` sets a project next to another part by part:
+notes a bar per section, swing, register, bars repeated exactly, what
+happens at each change the plan marks, where the biggest change lands.
+`vary --ghosts` works on a one-sound Snare track; `--accents shift` moves
+the accent to the next place that plays (8th hats: the offbeats).
+
 **Scenes** (Leo 2026-11-28, "ok do it", "this way agents can upload more
 scenes to pick variants"): `togeda scene <p> list | from-sections | add
 <name> | rename <scene> <name> | delete <scene>`, `scene <p> <scene> --track

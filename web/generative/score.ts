@@ -18,7 +18,8 @@ const QUALITY: [RegExp, number[]][] = [
   [/^(m6|min6)$/, [0, 3, 7, 9]], [/^6$/, [0, 4, 7, 9]], [/^(69|6\/9)$/, [0, 4, 7, 9, 14]], [/^(mmaj7|mM7)$/, [0, 3, 7, 11]],
   [/^sus2$/, [0, 2, 7]], [/^sus4?$/, [0, 5, 7]], [/^7sus4?$/, [0, 5, 7, 10]], [/^9sus4?$/, [0, 5, 7, 10, 14]], [/^(maj7sus2|maj9sus4?)$/, [0, 2, 7, 11]],
   [/^add9$/, [0, 4, 7, 14]], [/^(madd9|m\(add9\))$/, [0, 3, 7, 14]], [/^add11$/, [0, 4, 7, 17]],
-  [/^dim$/, [0, 3, 6]], [/^dim7$/, [0, 3, 6, 9]], [/^(m7b5|ø7?)$/, [0, 3, 6, 10]], [/^(aug|\+)$/, [0, 4, 8]], [/^7(#5|\+5)$/, [0, 4, 8, 10]], [/^7b9$/, [0, 4, 7, 10, 13]],
+  [/^dim$/, [0, 3, 6]], [/^dim7$/, [0, 3, 6, 9]], [/^(m7b5|ø7?)$/, [0, 3, 6, 10]], [/^(aug|\+)$/, [0, 4, 8]], [/^7(#5|\+5)$/, [0, 4, 8, 10]], [/^7b9$/, [0, 4, 7, 10, 13]], [/^7#9$/, [0, 4, 7, 10, 15]], [/^7(b13|#5b9)$/, [0, 4, 7, 10, 20]], [/^7#11$/, [0, 4, 7, 10, 18]],
+  [/^(maj7#11|M7#11)$/, [0, 4, 7, 11, 18]], [/^m7b9$/, [0, 3, 7, 10, 13]], [/^13sus4?$/, [0, 5, 7, 10, 14, 21]], [/^(m\/maj9|mM9)$/, [0, 3, 7, 11, 14]],
 ];
 const pc = (n: number) => ((n % 12) + 12) % 12;
 function noteOf(s: string): number | null {
@@ -173,8 +174,8 @@ export function voicing(h: Harm, opts: { center?: number; max?: number; prev?: n
   }
   return best;
 }
-/** The chord's bass note low (E1 to D#2). */
-export const bassPitch = (h: Harm) => 28 + pc(h.bass - 4);
+/** The chord's bass note low (E1 to D#2, C3 being middle C). */
+export const bassPitch = (h: Harm) => 40 + pc(h.bass - 4);
 /** An interval over the chord's root moved to the chord's nearest tone (keeping its octave): an acid line's 3rd becomes this chord's 3rd. */
 export function snapToChord(interval: number, h: Harm): number {
   const oct = Math.floor(interval / 12) * 12, x = pc(interval), tones = [...new Set(h.tones.map(pc))];
