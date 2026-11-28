@@ -203,9 +203,14 @@ function AgentsAtWork({ first }: { first: boolean }) {
   return agents.slice(0, 3).map((a, i) => {
     let h = 0;
     for (const ch of a.name) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    const info = `${a.name} (agent) is editing this project. Last: ${a.what}`;
     return <span key={a.name} id={`agent-${a.name}`} className="contents">
-      <Avatar name={a.name} title={`${a.name} (agent) is editing this project. Last: ${a.what}`} color={PEOPLE[Math.abs(h) % 12]} ring="var(--color-panel)"
-        className={first && i === 0 ? "" : "-ml-1.5"} />
+      {a.icon
+        // Its own icon (togeda --icon), in the avatar's circle: an image, so nothing in it runs.
+        ? <span data-info={info} className={cx("avatar size-6 rounded-full overflow-hidden flex-none bg-ctl border-2 border-panel", first && i === 0 ? "" : "-ml-1.5")}>
+            <img src={a.icon} alt={a.name} className="size-full object-cover" draggable={false} />
+          </span>
+        : <Avatar name={a.name} title={info} color={PEOPLE[Math.abs(h) % 12]} ring="var(--color-panel)" className={first && i === 0 ? "" : "-ml-1.5"} />}
     </span>;
   });
 }

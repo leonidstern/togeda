@@ -8116,6 +8116,7 @@ agentHook.bringIn = async (songB64, sounds) => {
       return n;
     },
     openAsNew: async () => {}, ask: async () => true, say: () => {},
+    agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
   }, parts, "the project file");
   return r;
 };
@@ -8141,6 +8142,7 @@ startSongFolder(bridge, () => {
     openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => location.assign(projectUrl(id))),
     ask: (o) => askConfirm(o),
     say: toast,
+    agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
   }, parts, `${collab?.info?.name ?? "the project"}.togeda`);
 });
 

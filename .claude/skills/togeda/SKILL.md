@@ -19,6 +19,9 @@ command; `pnpm togeda guide` prints this page.
 - **Name yourself:** add `--agent <name>` (or set `TOGEDA_AGENT`) to every
   write. Your edits are then named "<name>: <command>" in History, in
   `togeda history`, and in Edit › Revert Agent Edit.
+- **Your picture:** `--icon <file>` (or `TOGEDA_AGENT_ICON`): a small SVG, PNG,
+  JPEG or WebP (up to 16 KB) the person's toolbar shows for you while you
+  work; your initial otherwise. Only use a picture you may use.
 - **Which project:** a project folder or its `.togeda`. The person's projects
   are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
   Show in Finder). A new one: `pnpm togeda new <folder> --name "<name>"`.

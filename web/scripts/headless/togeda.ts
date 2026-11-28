@@ -860,6 +860,22 @@ function parse(argv: string[]): Args {
   return { pos, flags };
 }
 
+/** An agent's icon file as a data: URL for the window's toolbar. */
+function agentIcon(file: string): string {
+  const p = resolve(file.replace(/^~(?=\/|$)/, homedir()));
+  const type = ({ ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" } as Record<string, string>)[extname(p).toLowerCase()];
+  if (!type) throw new Error("--icon: an .svg, .png, .jpg or .webp file");
+  const bytes = readFileSync(p);
+  if (bytes.length > 16 * 1024) throw new Error(`--icon: ${Math.round(bytes.length / 1024)} KB; keep it under 16 KB (it travels in the project)`);
+  return `data:${type};base64,${bytes.toString("base64")}`;
+}
+/** Puts the agent's icon in the project when it's new or changed (part of the run's own edits). */
+function setIcon(o: Open, agent: string, icon: string | null) {
+  if (!icon || o.model.meta.get(`agentIcon:${agent}`) === icon) return;
+  o.model.meta.set(`agentIcon:${agent}`, icon);
+  o.doc.commit();
+}
+
 /**
  * Names every commit of this run "<agent>: <what>" (Leo 2026-11-28, "versioning, smart undo"):
  * the window's version before it brings them in and Edit's Revert Agent Edit read it.
@@ -902,6 +918,11 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   // --json: one JSON answer ({ok, command, result, changes}); --dry-run: a write says what it would change and saves nothing.
   const flag = (f: string) => { const i = argv.indexOf(f); if (i < 0) return false; argv.splice(i, 1); return true; };
   const asJson = flag("--json"), dry = flag("--dry-run");
+  // --icon <file> (Leo 2026-11-28, "2"): the agent's own picture for the person's toolbar, kept in the project
+  // (meta agentIcon:<agent>) with its next write. SVG, PNG, JPEG or WebP, up to 16 KB.
+  const ii = argv.indexOf("--icon");
+  const iconFile = ii >= 0 ? argv.splice(ii, 2)[1] : process.env.TOGEDA_AGENT_ICON;
+  const icon = iconFile ? agentIcon(iconFile) : null;
   const [cmd, ...rest] = argv;
   const plain = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   const text = (v: unknown, chg?: Change[] | null) => {
@@ -919,7 +940,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda; edits save at once. --agent <name> names the edits; --dry-run says what a",
-      "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error})."].join("\n");
+      "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error});",
+      "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
   }
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
@@ -977,6 +999,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     // One name for the whole batch: Revert takes it back as one.
     const off = nameCommits(o, agent, lines.length === 1 ? lines[0] : `batch of ${lines.length}: ${lines.slice(0, 3).join("; ")}${lines.length > 3 ? "; …" : ""}`);
     const before = o.doc.oplogVersion();
+    setIcon(o, agent, icon);
     const look = dry || asJson ? data(o) : null;
     const results: string[] = [];
     try {
@@ -1008,7 +1031,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const before = o.doc.oplogVersion();
   const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
-  try { r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
+  try { if (op.write) setIcon(o, agent, icon); r = op.run(o, a); } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
     if (dry) { kept.delete(o.file); return text(r, chg); }
