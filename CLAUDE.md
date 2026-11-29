@@ -362,6 +362,13 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
+  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
+  or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
+  (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
+  Velocity, Chance, Pitch Bend, Mod Wheel and More (at most two lanes; its free part sizes them), the selected
+  notes' Pitch, Start, Length, Velocity and Chance typed or dragged in the Notes tab (Bitwig's Inspector), and
+  Expand (Option+Shift+E, View › Expand Clip View): the Clip View takes the tracks' room. Row height, lanes and
+  Expand are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts).
   MIDI recording and Capture (pick 1): controllers through the app reach the
   armed MIDI track (else the selected one) twice: the app hands them to its
   chain's first plug-in with the next block (`midiThru`, Chain::liveMidi),
@@ -758,7 +765,7 @@ follow, add one line here in the same PR.
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
-  (Leo 2026-10-28).
+  (Leo 2026-10-28); Expand (pick 72, 2026-11-29) is the one exception.
 - The plug-in picker keeps favorites only: no Recent or By Type lists
   (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on

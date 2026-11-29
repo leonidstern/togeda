@@ -31,13 +31,16 @@ const head = "text-xs font-medium text-text2";
 // One height, not resizable (Leo 2026-10-28): room for a plug-in card's
 // picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
 const DETAIL_H = 304;
+// Expanded (Leo 2026-11-29, pick 72, Bitwig's Edit view): the Clip View takes the tracks' room, a strip of them stays.
+const EXPANDED_H = `max(${DETAIL_H}px, calc(100vh - 280px))`;
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
   if (st.detailHidden) return null;
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: DETAIL_H }}>
+    <section id="bottom" data-expanded={st.rollExpanded && !st.fx ? 1 : 0} className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden"
+      style={{ height: st.rollExpanded && !st.fx ? EXPANDED_H : DETAIL_H }}>
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />
@@ -163,8 +166,13 @@ function Detail() {
             <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
           </>
         )}
+        {/* Expand (pick 72): the Clip View takes the tracks' room; the shortcut is on the button, as Hide's. */}
+        {view === "clip" && <ToggleButton id="detail-expand" isSelected={st.rollExpanded} onChange={() => run("detail-expand")}
+          data-info="Expand: the Clip View takes the tracks' room, so the piano roll shows more rows"
+          className={cx("lbl h-ctl-sm px-2.5 border-0 rounded-2 text-sm whitespace-nowrap flex-none ml-auto", st.rollExpanded ? "bg-accent text-white" : "bg-ctl text-text")}>
+          {st.rollExpanded ? "Collapse" : "Expand"} {keyLabel("Alt+Shift+E")}</ToggleButton>}
         {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}
-        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-white/6 flex-none ml-auto"
+        <Button id="detail-hide" className={cx("lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-white/6 flex-none", view !== "clip" && "ml-auto")}
           onPress={() => commands.find((c) => c.id === "detail-view")?.run()}>Hide {keyLabel("Alt+D")}</Button>
       </div>
       {view === "track"

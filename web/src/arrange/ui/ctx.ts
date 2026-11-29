@@ -79,8 +79,12 @@ export type LocalState = {
   /** The clip selection when a track's header was last clicked: while it's still the selection, the Clip View follows that track. */
   trackClick: string[] | null;
   /** A drum track's clip in the Clip View: the step sequencer (pick 4) or the piano roll. */
-  /** The roll's bottom lane: velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts). */
-  rollLane: "vel" | "chance" | `cc:${string}`;
+  /** The lanes under the roll, top first (at most two, Leo 2026-11-29 pick 74): velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts); none hides them. */
+  rollLanes: RollLane[];
+  /** Each lane's height in px (pick 74), the roll's row height (pick 71) and Expand (pick 72): per person, kept in localStorage. */
+  rollLaneH: number;
+  rollRow: number;
+  rollExpanded: boolean;
   noteSel: { clip: string; ids: string[] };
   /** Multi-clip editing (Leo 2026-11-28, pick 14, Live's): the selected MIDI clip the piano roll edits; the others show. */
   rollFocus: string | null;
@@ -482,3 +486,5 @@ export type QuantizeApi = {
   /** Quantizes (one undo step); returns what it did, or why it couldn't. */
   apply(v: QuantizeSettings): { ok: boolean; text: string };
 };
+
+export type RollLane = "vel" | "chance" | `cc:${string}`;

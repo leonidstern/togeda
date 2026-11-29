@@ -71,6 +71,7 @@ import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetStat
 import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
 import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
+import { keepRollPrefs, rollPrefs } from "./rollPrefs";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
@@ -279,7 +280,7 @@ const freshState = (): LocalState => ({
   rollFold: "off",
   rollDraw: false,
   trackClick: null,
-  rollLane: "vel",
+  ...rollPrefs(),
   noteSel: { clip: "", ids: [] },
   rollFocus: null,
   notesOver: null,
@@ -5986,6 +5987,23 @@ commands.push(
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab", "Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
   // Pro Tools keys: Option+Shift+D is Duplicate Track there, so this one is clicked (Clip | Track) or Shift+Tab in Live keys.
   { id: "detail", label: "Clip View or Track View", group: "View", keys: [], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
+  // Expand (Leo 2026-11-29, pick 72, Bitwig's Edit view): the Clip View takes the tracks' room, its piano roll most of the window.
+  { id: "detail-expand", label: "Expand Clip View", group: "View", keys: ["Alt+Shift+E"], run: () => {
+    // Hidden or showing Track View: opens it expanded, never just flips the setting out of sight.
+    st.rollExpanded = !(st.rollExpanded && !st.detailHidden && !st.fx);
+    if (st.rollExpanded) { showDetail(true); ctx.act.setDetail("clip"); }
+    keepRollPrefs(st); ui.bump(); invalidate();
+    // The strip left above shows the open clip's track (it was often scrolled out of the short strip).
+    // A track header clicked after the clips: Clip View follows that track (Bottom.tsx), so the strip shows it.
+    const follow = st.trackClick === st.selection && !!st.selectedTrack && holdsClips(model.track(st.selectedTrack));
+    const c = !follow && st.selection.length ? model.clipById(st.selection[0].split("@")[0]) : undefined, t = c?.span.t ?? st.selectedTrack;
+    if (st.rollExpanded && t) requestAnimationFrame(() => requestAnimationFrame(() => {
+      reveal(t, c ? c.span.s : null);
+      // The strip is short: the track's top (its name) goes to the strip's top, not its bottom edge.
+      const r = rows.find((x) => x.key === t);
+      if (r) { scrollYTo(r.y); invalidate(); }
+    }));
+  }, viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+Shift+P"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
@@ -6035,6 +6053,7 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "overview": { menuLabel: () => (overviewOn ? "Hide Overview" : "Show Overview") },
   "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length) ? "Hide Clip Launcher" : "Show Clip Launcher") },
   "detail": { menuLabel: () => (st.fx ? "Show Clip View" : "Show Track View") },
+  "detail-expand": { menuLabel: () => (st.rollExpanded ? "Collapse Clip View" : "Expand Clip View") },
   "view": { menuLabel: () => (st.view === "session" ? "Show Arrangement View" : "Show Session View") },
   "snap": { menuLabel: "Snap to Grid", checked: () => st.snap !== "off" },
   "grid-triplet": { menuLabel: "Triplet Grid", checked: () => st.snap !== "off" && st.snap.endsWith("t") },
@@ -8168,7 +8187,7 @@ const menuBar = (() => {
         cmdItem("commit-track"), cmdItem("save-as-project"),
       ] },
       { title: "View", items: [
-        cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("overview"),
+        cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
         act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
         act("view:comments", panel("comments", "comments") ? "Hide Comments" : "Show Comments", () => showPanel("comments", "comments"), { enabled: !!collab }),
         act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),

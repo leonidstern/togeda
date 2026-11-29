@@ -25,6 +25,8 @@ const GESTURES: [string, string][] = [
   ["Zoom", `${mod}scroll, ${alt}scroll or pinch`],
   ["Scroll sideways", `${shift}scroll`],
   ["Zoom the waveforms", `${alt}${shift}scroll`],
+  ["Taller or shorter rows (piano roll)", `${alt}scroll, or drag sideways on the keys`],
+  ["Select a pitch's notes (piano roll)", `Click its key (${shift}click adds); drag down the keys for a range`],
   ["Set the loop", "Hold on the play strip, then drag"],
   ["Reorder tracks", "Drag a track header"],
   ["Resize the selected tracks", `${alt}${shift}drag a track's bottom edge`],
