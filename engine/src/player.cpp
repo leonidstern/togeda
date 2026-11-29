@@ -644,7 +644,6 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
                    int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
                    float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv) {
     const bool mix = target < 0;
-    if (!mix) sm = nullptr;
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
     auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
@@ -791,20 +790,20 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
 }
 
 void Player::renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
-                         RouteBuffers& rb, const float* const* ext) {
+                         RouteBuffers& rb, const float* const* ext, TrackSmooth* sm, const LiveControls* lv) {
     frames = std::clamp(frames, 0, kMaxBlock);
-    route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr);
+    route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr, sm, lv);
 }
 
 void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                       const float* const* ext, float* trackPeaks) {
+                       const float* const* ext, float* trackPeaks, TrackSmooth* sm, const LiveControls* lv) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
     float peaks[kMaxTracks];
     float* pk = trackPeaks ? trackPeaks : peaks;
     std::fill(pk, pk + std::min(s.tracks.size(), std::size_t(kMaxTracks)), 0.0f);
-    route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr);
+    route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr, sm, lv);
 }
 
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {

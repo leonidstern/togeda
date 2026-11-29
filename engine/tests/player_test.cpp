@@ -426,6 +426,26 @@ int main() {
         RT(p.process(s, t, l, r, 128, peaks, master, ext));
         check(near(l[5], sine[5] + 0.125f) && near(peaks[1], 0.125f), "a bridged return plays its processed audio");
     }
+    {  // Main's plug-ins' input mix ramps a fader move from what it played, as the output does (live edits 2).
+        std::vector<float> ones(48000, 1.0f);
+        auto s = oneTrack(ones);
+        s.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        s.prepare();
+        float l[128], r[128];
+        daw::RouteBuffers rb;
+        std::vector<daw::TrackSmooth> sm(daw::kMaxTracks);
+        daw::Player::renderMix(s, 0, l, r, 128, rb, nullptr, nullptr, sm.data());
+        auto s2 = oneTrack(ones);
+        s2.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        s2.tracks[0].gain = 0.0f;
+        s2.prepare();
+        daw::Player::renderMix(s2, 128, l, r, 128, rb, nullptr, nullptr, sm.data());
+        float step = 0.0f;
+        for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l[i] - l[i - 1]));
+        check(l[0] > 0.9f && l[127] < l[0] && step < 0.05f, "renderMix with smoothing: a fader move ramps");
+        daw::Player::renderMix(s2, 128, l, r, 128, rb);
+        check(near(l[0], 0.0f) && near(l[127], 0.0f), "and without it (exports) the move is exact");
+    }
 
     // Audio To. Tracks 0 and 1 play the sine at 1.0 and 0.25; track 2 is a
     // bus with a clip of its own at 0.5.

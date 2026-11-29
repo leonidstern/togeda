@@ -14,10 +14,13 @@ static_assert(offsetof(BridgeLink, cue) == 56, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, send) == 64, "worker.ts offsets");
 static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock + 8 * kBridgeEvents, "worker.ts offsets");
 
-void BridgeStreams::start(int k, const Transport& t) {
+void BridgeStreams::start(int k, const Transport& t, int mode) {
     Lane& L = lanes_[k];
     BridgeLink& B = links_[k];
-    int64_t pre = kPreroll;
+    // While playing the plug-ins keep what they have (a reverb's tail is its warm-up), so a block is enough and
+    // the processed audio is back soon. Outboard gear (a cue) keeps its whole pre-roll, which its chain counts on.
+    if (B.cue.load(std::memory_order_relaxed) > 0) mode = 0;
+    int64_t pre = mode ? kBridgeBlock : kPreroll;
     // Starting after the loop's end: the pre-roll must not cross back into it.
     if (t.loop && t.loopEnd > t.loopStart && t.position >= t.loopEnd)
         pre = std::min<int64_t>(pre, t.position - t.loopEnd);
@@ -34,7 +37,10 @@ void BridgeStreams::start(int k, const Transport& t) {
     L.dry = false;
     L.part = 0;
     L.base = int32_t(pre);
-    L.held[0] = L.held[1] = 0;  // the chain resets its plug-ins at a new epoch
+    for (TrackSmooth& m : L.smooth) m.set = false;  // jump to the targets, as a play start does
+    L.soft = mode != 0;
+    L.follow = mode == 2;
+    if (!L.soft) L.held[0] = L.held[1] = 0;  // the chain resets its plug-ins at a new epoch; a soft one keeps them
     L.evNext = -1;  // so the first piece chases what sounds there
     // The counts are for this play (Leo 2026-10-28): a long session's old gaps don't stay on.
     if (L.play != plays_) {
@@ -94,7 +100,7 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             slot.epoch = L.epoch;
             slot.pos = sendPos;
             slot.frames = kBridgeBlock;
-            slot.flags = 1 | (L.loop ? 2 : 0);
+            slot.flags = 1 | (L.loop ? 2 : 0) | (L.soft ? 4 : 0);
             slot.sigNum = tempo.sigNum;
             slot.sigDen = tempo.sigDen;
             slot.timeline = double(L.render.position);
@@ -122,9 +128,12 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 int k = 0;
                 // Let go of what the song doesn't sound here any more: all of it at a jump (the notes sounding
                 // there come again with the chase), else what an edit took away.
+                // After a loop change (follow) the notes still sounding here hold on: not let go and played again.
+                const bool follow = chase && L.follow;
+                L.follow = false;
                 if (L.held[0] | L.held[1]) {
                     uint64_t keep[2] = {0, 0};
-                    if (!chase) soundingPitches(s, track, r.position, keep);
+                    if (!chase || follow) soundingPitches(s, track, r.position, keep);
                     for (int h = 0; h < 2; ++h)
                         for (uint64_t go = L.held[h] & ~keep[h]; go && k < room; go &= go - 1) {
                             const int p = h * 64 + std::countr_zero(go);
@@ -132,7 +141,18 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                             L.held[h] &= ~(uint64_t(1) << (p & 63));
                         }
                 }
+                const uint64_t still[2] = {follow ? L.held[0] : 0, follow ? L.held[1] : 0};
+                const int offs = k;
                 k += noteEvents(s, track, r.position, n, ev + k, room - k, chase);
+                if (still[0] | still[1]) {  // the chase's note ons for notes held on: dropped
+                    int w = offs;
+                    for (int e = offs; e < k; ++e) {
+                        const int p = ev[e].data1 & 0x7F;
+                        const bool again = ev[e].frame == 0 && (ev[e].status & 0xF0) == 0x90 && (still[p >> 6] >> (p & 63) & 1);
+                        if (!again) ev[w++] = ev[e];
+                    }
+                    k = w;
+                }
                 L.evNext = r.position + n;
                 for (int e = 0; e < k; ++e) {
                     const int kind = ev[e].status & 0xF0, p = ev[e].data1 & 0x7F;
@@ -149,10 +169,12 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 bind(k, s, track, done, n);
                 if (master) {
                     float peaks[kMaxTracks];
-                    Player::renderMix(s, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_, peaks);
+                    Player::renderMix(s, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_, peaks,
+                                      smooth ? L.smooth : nullptr, live);
                     keepPeaks(L, slot.pos + done, n, peaks, int(s.tracks.size()));
                 } else
-                    Player::renderInput(s, track, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_);
+                    Player::renderInput(s, track, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_,
+                                        smooth ? L.smooth : nullptr, live);
                 std::fill(extTmp_, extTmp_ + kMaxTracks, nullptr);
             }
             r.position += n;
@@ -288,11 +310,13 @@ bool BridgeStreams::loopRestarts(int k, const Transport& t) const {
     return t.loopEnd > std::min(p, e) && t.loopEnd <= std::max(p, e);
 }
 
-void BridgeStreams::keep(int k, const Transport& t, bool restart) {
+void BridgeStreams::keep(int k, const Transport& t, bool restart, bool jump) {
     Lane& L = lanes_[k];
     const bool changed = L.loop != t.loop || L.loopStart != t.loopStart || L.loopEnd != t.loopEnd;
-    if (!L.active || links_[k].resetReq.load(std::memory_order_relaxed) || (changed && loopRestarts(k, t))) {
-        start(k, t);
+    const bool reset = links_[k].resetReq.load(std::memory_order_relaxed) != 0;
+    if (!L.active || reset || (changed && loopRestarts(k, t))) {
+        // A play starts the plug-ins fresh; a jump or a loop change while playing keeps them (live edits 6, 9).
+        start(k, t, restart ? (jump ? 1 : 0) : (L.active && !reset ? 2 : 0));
         if (restart) cueing_ = true;
         return;
     }
@@ -317,6 +341,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         ++plays_;
         starts_ = 0;
     }
+    const bool jump = restart && t.playing && playing_;  // a locate while playing, not a play
     playing_ = t.playing;
     if (restart) {
         for (auto& L : lanes_) L.active = false;
@@ -333,17 +358,21 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
             const int k = tp.link;
             if (k < 0 || k >= kBridgeLinks || seen[k] || !links_[k].on.load(std::memory_order_relaxed)) continue;
             seen[k] = true;
-            keep(k, t, restart);
+            keep(k, t, restart, jump);
             order[lanes] = k;
             track[lanes++] = ti;
         }
         if (masterOn && !seen[mk]) {
             seen[mk] = true;
             masterLane = true;
-            keep(mk, t, restart);
+            keep(mk, t, restart, jump);
             order[lanes] = mk;
             track[lanes++] = -1;
         }
+        // A jump plays the tracks without plug-ins from the new place at once (live edits 6): the plug-in tracks
+        // play dry until their audio is back, then cross into it. With a plug-in on Main everything goes through
+        // it, so the output still waits for it.
+        if (jump && !masterLane) cueing_ = false;
         spare_ = kCatchUp;
         for (int i = 0; i < lanes; ++i) fill(order[i], s, track[i], tempo, true);
         for (int i = 0; i < lanes; ++i) fill(order[i], s, track[i], tempo, false);

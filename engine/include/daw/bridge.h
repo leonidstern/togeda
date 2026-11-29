@@ -129,6 +129,11 @@ public:
     // Lanes (re)started since the last play, for tests: a loop change that
     // keeps the stream doesn't count.
     int starts() const { return starts_; }
+    // Playback only (exports leave them off): the input mixes of Main's and
+    // returns' plug-ins ramp fader, pan, send and mute changes, and take live
+    // drags, as the output does (Leo 2026-11-29, "do recs" 2).
+    bool smooth = false;
+    const LiveControls* live = nullptr;
 
 private:
     struct Lane {
@@ -153,13 +158,20 @@ private:
         int32_t srcAt[kBridgeLinks];
         float buf[2 * Player::kMaxBlock];
         float lastL = 0.0f, lastR = 0.0f;  // the last sample this lane played processed
+        // What this lane's input mix last played per track (fader, pan, sends, mutes): moves ramp from it.
+        TrackSmooth smooth[kMaxTracks];
         bool dry = false;       // the last quantum played dry: a gap already counted
+        // Started while playing (a jump, or a loop change the stream can't follow): its blocks say so (flag 4,
+        // kSoft), and the chain keeps its plug-ins' state, so reverbs and delays ring on (Leo 2026-11-29, live
+        // edits 6 and 9). follow: the notes the instrument holds that still sound here are kept, not played again.
+        bool soft = false, follow = false;
         int32_t base = 0;       // the stream position playback starts at (after the pre-roll)
     };
-    void start(int k, const Transport& t);
+    // mode 0: a play (plug-ins start fresh); 1: a jump while playing; 2: a loop change while playing (see Lane::soft).
+    void start(int k, const Transport& t, int mode = 0);
     // Starts lane k when it isn't running or must start again; else takes a
     // loop change in place when the audio already sent stays right.
-    void keep(int k, const Transport& t, bool restart);
+    void keep(int k, const Transport& t, bool restart, bool jump);
     bool loopRestarts(int k, const Transport& t) const;
     // urgent: only up to latency + 2 blocks ahead, all from the shared
     // budget; else up to the horizon, the steady share plus what is left.

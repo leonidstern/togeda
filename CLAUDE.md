@@ -371,7 +371,8 @@ follow, add one line here in the same PR.
   Live's key) takes the last phrase (10 s gaps) of the last 10 minutes.
   Chains run only while playing and ahead of the output (BridgeStreams, in
   Browser and Native), so the instrument sounds only while playing and late
-  by the cue; playing it while stopped and with low latency is not built.
+  by the cue; stopped, in Native only, the controller's track plays live at
+  the interface's buffer (live edits 5); in Browser it plays only while playing.
   Live edits (Leo 2026-11-29, "do recs" 1-4 on the live edits page): notes
   are chased at every jump (play, locate, loop; exports too) and a lane lets
   go of notes an edit took away or the loop left (`BridgeStreams` `held`);
@@ -382,6 +383,14 @@ follow, add one line here in the same PR.
   `held_`); in Native the tracks being touched (selected, the controller's,
   plug-in window open: `nativeFocus`) lead by their latency + 2.5 blocks +
   what downstream lanes need instead of 300 ms, back to safe after a dropout.
+  Live edits 2 (Leo 2026-11-29, "do recs" 1-9 on the second page): the
+  focus takes in every track a touched one plays or sends into, in Browser
+  too (the worker's lead from measured round trips); Main's and returns'
+  plug-in inputs ramp mixer moves; a jump or loop change while playing
+  keeps plug-in state and held notes (block flag kSoft) and, without a
+  plug-in on Main, doesn't hold the output; plug-ins fade in and out; edits
+  under the playhead crossfade; a tempo change while playing relocates to
+  the same beat. Docs: docs/dev/bridge.md.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made

@@ -88,6 +88,7 @@ const bool gPlayerSetUp = (gPlayer.declick = true, gPlayer.live = &gLive, true);
 // Plug-in tracks (daw/bridge.h): shared with the bridge worker.
 daw::BridgeLink gLinks[daw::kBridgeLinks];
 daw::BridgeStreams gStreams(gLinks);
+const bool gStreamsSetUp = (gStreams.smooth = true, gStreams.live = &gLive, true);
 // Main's live loudness (daw::LiveLoudness), measured on the mix while
 // playing, before Mono folds it: momentary, short-term, integrated, true peak.
 daw::LiveLoudness gLoudness(48000);

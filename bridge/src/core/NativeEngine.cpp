@@ -54,6 +54,8 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
     for (int k = 0; k < daw::kBridgeLinks; ++k) links_[k].minAhead.store(0x7fffffff, std::memory_order_relaxed);
     streams_ = std::make_unique<daw::BridgeStreams>(links_.get());
+    streams_->smooth = true;  // as the output: moves ramp, live drags count
+    streams_->live = &liveControls_;
     monNow_ = std::make_unique<MonCfg>(nullptr, -1, -1, ++monGen_);  // monitoring off
     monCfg_.store(monNow_.get(), std::memory_order_release);
     // A thread that can't start leaves the ones already running joinable, and the destructor of a half-made

@@ -307,14 +307,19 @@ public:
     // ext as in process (a bridged track's processed audio, offset 0); null
     // entries render dry.
     static void renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
-                            RouteBuffers& rb, const float* const* ext = nullptr);
+                            RouteBuffers& rb, const float* const* ext = nullptr, TrackSmooth* sm = nullptr,
+                            const LiveControls* lv = nullptr);
 
     // What the master's plug-ins get: the mix before the master volume, as
     // process would play it, for `frames` (<= kMaxBlock) from `pos` with no
     // loop. ext as in renderInput. trackPeaks (optional, size >= tracks)
     // receive the tracks' peaks, as process gives them.
     static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                          const float* const* ext = nullptr, float* trackPeaks = nullptr);
+                          const float* const* ext = nullptr, float* trackPeaks = nullptr, TrackSmooth* sm = nullptr,
+                          const LiveControls* lv = nullptr);
+    // sm (kMaxTracks, playback only): ramps fader, pan, sends and mutes from
+    // what this stream played, as process does; lv: live drags (Leo
+    // 2026-11-29, a fader into a plug-in on Main or a return moves smoothly).
 
     // Playback only (the shell's; export leaves these off so a bounce is the
     // song exactly): live drags, and short fades wherever the audio would

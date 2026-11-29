@@ -601,6 +601,19 @@ export class Engine {
   // Audio tracks, then the return tracks (ENG-24: A to D), each with the
   // tracks' sends to them and Audio To. Gains here leave out the master volume.
   // live: playback (not export), which may play live warp streams.
+  /** Where each track's sound goes (its Output, its sends' returns, Main), from the last pass. */
+  private into = new Map<string, string[]>();
+  /** The tracks a change on these tracks is heard through: themselves and every one they play or send into, down to
+   *  Main (a fader into a plug-in on a return or Main is heard through that plug-in; live edits 2). */
+  downstream(tracks: Iterable<string>): Set<string> {
+    const out = new Set<string>(), todo = [...tracks];
+    for (let t = todo.pop(); t !== undefined; t = todo.pop()) {
+      if (out.has(t)) continue;
+      out.add(t);
+      todo.push(...(this.into.get(t) ?? []));
+    }
+    return out;
+  }
   /** The media store the last pass read, for render recipes (sendSong). */
   private lastMedia: Media | null = null;
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
@@ -647,10 +660,14 @@ export class Engine {
     });
     const mainId = model.masterId();
     if (mainId) auto(-1, 0, mainId, "vol", liveVol.has("master"));
+    const into = new Map<string, string[]>();
+    returns.forEach((r) => tracks.forEach((t) => { if (t.sends[r.id]) (into.get(t.id) ?? into.set(t.id, []).get(t.id)!).push(r.id); }));
     for (const [id, r] of model.routes(tracks, returns)) {
       const i = this.trackIndex.get(id), to = r.to === null ? undefined : this.trackIndex.get(r.to);
       if (i !== undefined && to !== undefined) sw.out(i, to);
+      if (mainId || r.to !== null) (into.get(id) ?? into.set(id, []).get(id)!).push(r.to ?? mainId!);
     }
+    this.into = into;
 
     // Spans, fades and offsets are in the clip's source frames. A warped clip
     // plays its render at the project tempo (./warp.ts), which says where in

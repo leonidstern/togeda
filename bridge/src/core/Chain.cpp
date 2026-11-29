@@ -386,16 +386,23 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             nextOut_ = xfFrom_ = xfTo_ = h.pos;
             kept_ = 0;
             fadeFrom_ = INT32_MIN;
+            // A jump or a loop change while playing (kSoft): the plug-ins keep their state and the notes they hold
+            // (the stream lets go of what no longer sounds), so a reverb or delay rings on (Leo 2026-11-29, live
+            // edits 6 and 9), as in Pro Tools and Live.
+            const bool soft = (h.flags & kSoft) != 0;
             ++resets_;
-            std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
+            if (!soft) std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
-                s->plugin->reset();
-                for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
-                s->delayPos = 0;
-                s->mix = -1;
+                if (!soft) {
+                    s->plugin->reset();
+                    for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
+                    s->delayPos = 0;
+                    s->mix = -1;
+                }
                 s->quiet = 0;
                 for (auto& a : s->automation) a.last = NAN;  // a play or a locate sets every lane again
-                if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
+                if (!soft)
+                    if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
         } else if (latency_ != epochLatency_) {
             realign = true;
