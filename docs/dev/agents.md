@@ -472,6 +472,30 @@ window does (conform.ts `compareCuts`, `applyConform`, one named step), the new
 cut copied into Picture/). `TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
 Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
 
+**Loops from recordings** (Leo 2026-11-29, "yes"): `loop <audio file>` or
+`loop <p> <#clip>` lists a recording's 1, 2, 4 and 8 bar loops (`--bars`),
+best first; `--pick n` makes one (`--import <p>` for a file). The bars are
+`togeda-render music`'s (`barStarts`, with its busy-track tempo check), shifted
+together onto the low end's hits when the beat finder locked onto a sixteenth
+(`phaseFix`), then each line onto its hit (onsets, 1 ms ahead, the quietest
+sample within 0.5 ms). Each seam is judged against the recording's own audio
+around both bar lines (web/src/arrange/loops.ts): a tail ringing past the end
+that the start lacks, a tail carried in at the start, the last beat's level and
+tone against the beat before the start, the hard cut's click; over the loop the
+bars' drift and how much the next loop's length sounds like it (repeats);
+starting on a section line counts as a phrase, running from inside a section
+into the next is marked. A made loop is a copy of the clip on its own track
+(`--track`), warped at its own tempo with a warp marker on each bar line (so
+it is exactly its bars at the project's tempo; none when it already fits to a
+millisecond, `--no-warp`), repeated with `loopClip` (`--times`, `--to`), each
+repeat crossfaded in (`--xf`, 15 ms) from the audio before the loop, the last
+with a 10 ms fade-out. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
+a clip's warp, markers, gain line, fades and Clip FX (`Model.copyClip`);
+`sounds` takes a loop's tempo and key as heard (`soundTempo`: the beat
+finder's, the name's only on a half or double slip, then the whole-bar tempo
+its length makes; `soundKey`: analyze-wav when sure) and leaves projects'
+Audio Files out of its list, so `--pick` numbers stay put after an import.
+
 **UI trim round 2** (Leo 2026-11-29, "do recs" 8-12 on the UI trim page): the
 window's editing tools agents now run too. `comments <p> --csv <file> | --mid
 <file>` (Export Comments, comment-export.ts: a spreadsheet, or markers for Pro

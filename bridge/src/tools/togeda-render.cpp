@@ -1504,7 +1504,10 @@ std::string musicOf(const Decoded& d) {
     char head[300];
     std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
-    return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
+    // Each bar's first frame (loop finding: togeda loop snaps them to the hits, web/src/arrange/loops.ts).
+    std::string barStarts;
+    for (const auto& b : bars) barStarts += (barStarts.empty() ? "" : ",") + std::to_string(b.start);
+    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
 }
 

@@ -415,6 +415,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
   # an asked agent's thread on its commits (about 5 s).
   run_e2e comment-pieces-test
+  # Loops from recordings (Leo 2026-11-29): a made-up jam's bars and seams, a picked loop bounced and its seams
+  # checked (never played), copy keeping warp, sounds hearing a loop's tempo over its name (about 6 s).
+  [ "$HEADLESS_OK" = 1 ] && run_e2e loop-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).

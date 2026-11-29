@@ -951,6 +951,11 @@ follow, add one line here in the same PR.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
+- Loops from recordings (Leo 2026-11-29, "yes"): `togeda loop` finds a take's
+  bar lines and ranks its 1/2/4/8 bar loops by the seam (tails, level, tone,
+  click, drift, repeats; web/src/arrange/loops.ts); a picked loop is warped to
+  exactly its bars and its repeats crossfade from the audio before it.
+  `sounds` trusts the audio's tempo and key over a file's name.
 - CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
