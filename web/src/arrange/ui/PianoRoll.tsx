@@ -35,7 +35,7 @@ import { isMac } from "../keys";
 import { rulerMarks } from "../rulerMarks";
 import { fmtBars } from "../values";
 import { useApp, type RollLane } from "./ctx";
-import { keepRollPrefs } from "../rollPrefs";
+import { keepRollPrefs, LANE_MAX, LANE_MIN } from "../rollPrefs";
 import { useSignal } from "../../ui/store";
 import { drumName, inScale, scaleStep, snapToScale } from "../midiTools";
 import { CC_NAMED, ccAt, ccName, ccShort, ccShown, thinCc, type CcPt } from "../ccLanes";
@@ -128,7 +128,11 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     : base;
   const loop = draft.loop ?? clip.ml ?? null;
   // The lanes under the roll (pick 74), their height, and the row height (pick 71).
-  const ROW = app.st.rollRow, LH = app.st.rollLaneH, shownLanes = app.st.rollLanes;
+  const ROW = app.st.rollRow, shownLanes = app.st.rollLanes;
+  /** The tallest a lane can be with this many lanes: the grid keeps eight rows. */
+  const laneMax = (n: number) => Math.max(LANE_MIN, Math.floor(((box.current?.clientHeight ?? 300) - RULER - BAR - 8 * ROW - (Math.max(1, n) - 1)) / Math.max(1, n)));
+  // The kept height is what the person asked for; a second lane or a shorter view shows less of it.
+  const LH = Math.min(app.st.rollLaneH, laneMax(shownLanes.length));
   const lanesH = shownLanes.length ? shownLanes.length * LH + shownLanes.length - 1 : 0;
   /** A controller lane's points (pick 2), as they are mid-drag. */
   const ptsOf = (cc: string): CcPt[] => (draft.cc?.lane === cc ? draft.cc.pts : clip.cc?.[cc] ?? []);
@@ -1042,9 +1046,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       )}
       <LaneBar shown={shownLanes} bottom={lanesH} onToggle={toggleLane} onMore={(x, y) => laneMenu(x, y, "more")}
         onSize={(lh) => {
-          // Each lane 30 px or more; the grid keeps three rows.
-          const n = Math.max(1, app.st.rollLanes.length), h = box.current?.clientHeight ?? 300;
-          app.st.rollLaneH = clamp(Math.round(lh), 30, Math.max(30, Math.floor((h - RULER - BAR - 8 * ROW - (n - 1)) / n)));
+          // Each lane 30 px or more; the grid keeps eight rows.
+          app.st.rollLaneH = clamp(Math.round(lh), LANE_MIN, Math.min(LANE_MAX, laneMax(app.st.rollLanes.length)));
           app.ui.bump(); redraw((k) => k + 1);
         }} laneH={LH} onSized={() => keepRollPrefs(app.st)} />
       <canvas ref={cv} tabIndex={0} className="absolute inset-0 touch-none outline-none" aria-label={`Piano roll of ${clip.name}: ${notes.length} notes`} role="img"

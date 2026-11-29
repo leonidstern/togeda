@@ -244,7 +244,7 @@ function Selected({ c, picked }: { c: Clip; picked: Note[] }) {
         format={(v) => model.barsText(v)} parse={(t) => model.parseBarsText(t)} disabled={!edit} className={cls}
         onSet={(v) => { const d = Math.max(-t0, Math.round(v - shift - lead.t)); if (d) put("Move Notes", (n) => ({ ...n, t: n.t + d })); }} />
       <span className={rowLabel}>Length</span>
-      <ScrubField id="note-length" label="Length of the selected notes" value={lead.d} mixed={mixed((n) => n.d)} digits={0} min={1} max={PPQ * 4 * 64} step={PPQ / 4} fine={PPQ / 16} perPx={PPQ / 32} dragStep={PPQ / 16}
+      <ScrubField id="note-length" label="Length of the selected notes" value={lead.d} mixed={mixed((n) => n.d)} digits={0} min={1} max={PPQ * 4 * 1024} step={PPQ / 4} fine={PPQ / 16} perPx={PPQ / 32} dragStep={PPQ / 16}
         format={(v) => fmtBars(v, tpb, beat, true)} parse={(t) => parseBars(t, tpb, beat, true)} disabled={!edit} className={cls}
         onSet={(v) => { const d = Math.round(v - lead.d); if (d) put("Change Note Length", (n) => ({ ...n, d: Math.max(1, n.d + d) })); }}
         onType={(v) => put("Change Note Length", (n) => ({ ...n, d: Math.max(1, Math.round(v)) }))} />

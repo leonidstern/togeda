@@ -140,14 +140,15 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
         // From the ref: Esc clears it just before it blurs.
         const c = cur.current, n = parse(c.text);
         if (c.live !== null) flush();
-        else if (n !== null && c.text !== fmt(c.value) && n >= min && n <= max) typed(clamp(n));
+        // Typed over Mixed, even the lead's own value sets every note (onType); else only a change counts.
+        else if (n !== null && c.text !== null && (onType ? mixed || c.text !== fmt(c.value) : c.text !== fmt(c.value)) && n >= min && n <= max) typed(clamp(n));
         setText(null);
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
         const el = e.currentTarget;
         if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); nudge(e.key === "ArrowUp" ? 1 : -1, e.shiftKey); return; }
-        if (e.key === "Enter") {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
           const n = live ?? parse(text);
           if (n !== null && n >= min && n <= max) { if (live === null) typed(clamp(n)); else commit(clamp(n)); }
           setText(null); // shows the value; typing starts a new text
