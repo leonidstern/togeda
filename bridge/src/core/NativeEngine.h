@@ -272,8 +272,9 @@ private:
     std::atomic<uint64_t> focus_{0};
     std::atomic<Chain*> thru_{nullptr};
     std::atomic<int> thruLink_{-1};
-    // main thread: the chain thru_ points at, and ones it pointed at (with when), let go a second after
-    std::vector<std::pair<std::shared_ptr<Chain>, std::chrono::steady_clock::time_point>> thruKept_;
+    // main thread: the chain thru_ points at, and ones it pointed at (with thruBlocks_ then), let go two blocks after
+    std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> thruKept_;
+    std::atomic<uint64_t> thruBlocks_{0};  // audio thread: blocks finished (after their last read of thru_)
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};

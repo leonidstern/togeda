@@ -1201,6 +1201,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
                 if (ti < std::size_t(daw::kMaxTracks)) peaks[ti] = std::max(peaks[ti], pk);
             }
         }
+        thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)
         // Input monitoring: the newest frames from the interface, at the track's fader and pan.
         if (mon && mon->hub) {
             HardwareHub* hub = mon->hub.get();
@@ -1368,17 +1369,17 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
     thru_.store(nullptr, std::memory_order_release);
     thruLink_.store(link, std::memory_order_relaxed);
     thru_.store(chain.get(), std::memory_order_release);
-    // The audio thread reads thru_ once a block: a chain it no longer points at is let go a second later.
-    const auto now = std::chrono::steady_clock::now();
+    // The audio thread reads thru_ once a block and counts each block it finished (thruBlocks_): a chain it no
+    // longer points at is let go once two blocks have finished since (one may have started before the switch).
+    const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
+    constexpr uint64_t kHeld = UINT64_MAX;
     for (auto& [c, since] : thruKept_)
-        if (c != chain && since == std::chrono::steady_clock::time_point{}) since = now;
-    std::erase_if(thruKept_, [&](const auto& e) {
-        return e.first != chain && e.second != std::chrono::steady_clock::time_point{} && now - e.second > std::chrono::seconds(1);
-    });
+        if (c != chain && since == kHeld) since = now;
+    std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2; });
     bool kept = false;
     for (auto& [c, since] : thruKept_)
-        if (c == chain) kept = true, since = {};
-    if (chain && !kept) thruKept_.emplace_back(chain, std::chrono::steady_clock::time_point{});
+        if (c == chain) kept = true, since = kHeld;
+    if (chain && !kept) thruKept_.emplace_back(chain, kHeld);
 }
 
 void NativeEngine::monitor(int track, int pair, std::shared_ptr<HardwareHub> hub) {

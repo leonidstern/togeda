@@ -318,9 +318,17 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     if (n < 2) return;
     // Nothing runs the chain (stopped, and not played live): what's played now must not all go off at the next
     // Play, some notes without their note-offs.
-    // Expired together, so a queued note on never waits without its note off.
+    // Expired: everything but note offs (a note an instrument already sounds must still be let go; an off for a
+    // note it never got does nothing).
     std::lock_guard<std::mutex> lock(liveMutex_);
-    if (nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) { nLive_ = 0; return; }
+    const auto off = [](uint8_t st, uint8_t vel) { return (st & 0xF0) == 0x80 || ((st & 0xF0) == 0x90 && vel == 0); };
+    if (nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) {
+        int w = 0;
+        for (int i = 0; i < nLive_; ++i)
+            if (off(liveQ_[i].status, liveQ_[i].data2)) liveQ_[w++] = liveQ_[i];
+        nLive_ = w;
+        if (!off(d[0], uint8_t(n > 2 ? d[2] : 0))) return;
+    }
     if (nLive_ >= int(std::size(liveQ_))) return;
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
@@ -350,7 +358,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
-        if (live.owns_lock() && nLive_ > 0 && nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) nLive_ = 0;
+        if (live.owns_lock() && nLive_ > 0 && nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) {
+            int w = 0;  // note offs stay
+            for (int i = 0; i < nLive_; ++i) {
+                const int st = liveQ_[i].status & 0xF0;
+                if (st == 0x80 || (st == 0x90 && liveQ_[i].data2 == 0)) liveQ_[w++] = liveQ_[i];
+            }
+            nLive_ = w;
+        }
         if (live.owns_lock() && nLive_ > 0) {
             int k = 0;
             for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];

@@ -2868,16 +2868,18 @@ function toggleLoop() {
 let TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
 function setTempo(v: number) {
   if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return; }
+  // A take is recorded on one timeline: its audio is a run of frames and its notes' ticks come from the tempo.
+  if (rec.on) { toast("Stop recording to change the tempo"); ui.bump(); return; }
   // The tempo where the playhead is: the first tempo, or the tempo point in force there.
   const at = playheadTick();
   if (v === model.tempoMap().bpmAt(model.tempoMap().points.filter((p) => p.tick <= at).at(-1)?.tick ?? 0)) return;
   undo.step("Change Tempo", () => model.setTempo(v, at));
   // While playing, the playhead stays on its beat (Logic, Live): the same tick at the new tempo, crossfaded.
-  // Not while recording: a take is one run of frames from where it started, so the transport keeps its frame.
-  // Play Selection's end (a tick) stays.
-  if (engine.playing() && !rec.on) {
-    const end = stopAt;
+  // Play Selection's start and end (ticks) stay.
+  if (engine.playing()) {
+    const end = stopAt, from = playStart;
     locate(at);
+    playStart = from;
     if (end !== null) { stopAt = end; applyLoop(); }
   }
   let noted = false;

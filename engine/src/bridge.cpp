@@ -26,6 +26,17 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
         pre = std::min<int64_t>(pre, t.position - t.loopEnd);
     // A soft start keeps the notes the instrument holds: the open block is never sent, so what its notes did to
     // `held` is undone (a note off in it must still go out after the restart).
+    // Blocks sent but not read yet belong to the old epoch and are skipped: their note offs must go out again
+    // (an off twice does nothing; their note ons stay counted as held, so they get an off too).
+    if (mode && L.active)
+        for (int32_t r = B.sendR.load(std::memory_order_acquire), w = B.sendW.load(std::memory_order_relaxed); r < w; ++r) {
+            const BridgeSendSlot& sent = B.send[uint32_t(r) % kBridgeSlots];
+            if (sent.epoch != L.epoch) continue;
+            for (int e = 0; e < std::min(sent.events, kBridgeEvents); ++e) {
+                const int kind = sent.event[e].status & 0xF0, p = sent.event[e].data1 & 0x7F;
+                if (kind == 0x80 || (kind == 0x90 && sent.event[e].data2 == 0)) L.held[p >> 6] |= uint64_t(1) << (p & 63);
+            }
+        }
     if (mode && L.active && L.part > 0) {
         const BridgeSendSlot& open = B.send[uint32_t(B.sendW.load(std::memory_order_relaxed)) % kBridgeSlots];
         for (int e = std::min(open.events, kBridgeEvents) - 1; e >= 0; --e) {
