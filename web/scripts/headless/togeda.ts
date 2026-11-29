@@ -1600,7 +1600,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       const ws = queue.length ? await hostWs() : null;
       // The sound map keeps its chains open on the warm host and swaps only their settings (TOGEDA_KEEP_CHAINS).
       const kept = keepChains && opened ? ((opened as { keep?: Map<string, unknown> }).keep ??= new Map()) : undefined;
-      if (kept) for (const j of queue) Object.assign(j, { keep: kept, hostPid: (opened as { pid?: number }).pid, extraEvents: printExtraEvents ?? undefined });
+      if (kept) for (const j of queue) Object.assign(j, { keep: kept, extraEvents: printExtraEvents ?? undefined });
       const MAX_CHAINS = Math.max(1, Number(process.env.TOGEDA_MAX_CHAINS) || 8), MAX_PLUGINS = 192;
       await new Promise<void>((done, fail) => {
         let running = 0, busy = 0, failed = false;
@@ -2255,7 +2255,7 @@ function pulseIn(x: Float32Array, rate: number, a: number, z: number): number | 
   for (let k = 12; k + 1 < cs.length; k++) if (cs[k] > cs[k - 1] && cs[k] >= cs[k + 1] && cs[k] > best) { best = cs[k]; lag = k; }
   return best >= 0.5 && Math.sqrt(e0 / d.length) >= 0.7 ? Math.round((100 / lag) * 100) / 100 : null;
 }
-function measureExtra(out120: string, out90: string | null, cost: { loadMs: number | null; memKb: number | null; renderMs: number | null } | null): Record<string, unknown> {
+function measureExtra(out120: string, out90: string | null): Record<string, unknown> {
   const w = readWav(out120), rate = w.rate, x = monoOf(w.ch), L = w.ch[0], R = w.ch[w.ch.length - 1], S = (t: number) => Math.floor(t * rate);
   const seg = (a: number, z: number) => x.subarray(S(a), S(z)), lv = (a: number, z: number) => { const y = seg(a, z); let e = 0; for (const v of y) e += v * v; return 10 * Math.log10(e / Math.max(1, y.length) + 1e-14); };
   const abs = (a: number, z: number) => average(thirdsPerSecond(seg(a, z), rate)), cen = (a: number, z: number) => centroidOf(abs(a, z));
@@ -2292,9 +2292,7 @@ function measureExtra(out120: string, out90: string | null, cost: { loadMs: numb
     releaseMs: rel < 0 ? 1500 : rel, releaseCapped: rel < 0, release20Ms: rel20 < 0 ? 1500 : rel20,
     modWheel: { ...mw, word: mwWords.length ? mwWords.join(", ") : "nothing heard" },
     tempo: { pulse120Hz: p120, pulse90Hz: p90, synced, word: synced ? "tempo-synced" : p120 !== null ? "free pulse" : "no pulse" },
-    monoLossDb, mono: monoLossDb >= -1.5 ? "mono-safe" : monoLossDb >= -4 ? "some loss" : "cancels in mono",
-    // (Load time only: CPU and memory were dropped, Leo 2026-11-29 "no need cpu and memory".)
-    loadMs: cost?.loadMs ?? null };
+    monoLossDb, mono: monoLossDb >= -1.5 ? "mono-safe" : monoLossDb >= -4 ? "some loss" : "cancels in mono" };
 }
 /** One standard take (SOUND_TAKE) read: the sound map's numbers for a patch. */
 const musicOf2 = (wav: string) => new Promise<string>((ok, no) => execFile(renderBin(), ["music", wav], { encoding: "utf8", maxBuffer: 256 << 20 }, (e, out) => (e ? no(e) : ok(out))));
@@ -2395,8 +2393,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
       const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: LONG ? "17" : EXTRA ? "10" : "5", heard: true, dry: false, app: false }).finally(() => { printExtraEvents = null; })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
       rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
       if (EXTRA) {
-        const costs = (warmHost as { keep?: { costs?: Map<string, { loadMs: number | null; memKb: number | null; renderMs: number | null }> } } | null)?.keep?.costs;
-        const got = jobs.map((_, i) => costs?.get(`keep:${tracks[i].id}`) ?? null), file = (dir: string, i: number) => (jobs.length === 1 ? join(dir, "one.wav") : join(dir, `take - ${names[i]}.wav`));
+        const file = (dir: string, i: number) => (jobs.length === 1 ? join(dir, "one.wav") : join(dir, `take - ${names[i]}.wav`));
         // The held chord again at 90 BPM (bars 8-10), for tempo sync: only the patches whose chord pulses at 120.
         const d90 = join(work, "stems90"); rmSync(d90, { recursive: true, force: true }); mkdirSync(d90, { recursive: true });
         const pulses = jobs.map((_, i) => { try { const w2 = readWav(file(outDir, i)); return pulseIn(monoOf(w2.ch), w2.rate, Math.floor(14.3 * w2.rate), Math.floor(17 * w2.rate)) !== null; } catch { return false; } });
@@ -2406,7 +2403,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
           await bounce(fo, { ...(jobs.length === 1 ? { track: names[0], out: join(d90, "one.wav") } : { stems: true, out: d90 }), tail: 0.5, tailGiven: true, from: "8", to: "10", heard: true, dry: false, app: false }).catch(() => null);
           rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
         }
-        return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), extra: measureExtra(file(outDir, i), existsSync(file(d90, i)) ? file(d90, i) : null, got[i]) as unknown as string }));
+        return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), extra: measureExtra(file(outDir, i), existsSync(file(d90, i)) ? file(d90, i) : null) as unknown as string }));
       }
       const ms = Math.round((Date.now() - ti) / jobs.length), tPrint = Date.now() - ti, tm = Date.now();
       if (LONG) return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), long: measureLong(jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`)) as unknown as string }));

@@ -1,6 +1,5 @@
 // One plug-in chain printed through the headless plug-in host (togeda.ts printPlugins): the chain sent,
 // its input (a planar f32 file) streamed through in blocks, every frame back, the print written.
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { block, parseOut } from "../../../bridge/tests/ws.mjs";
 
@@ -11,38 +10,17 @@ export async function printChain(ws, j) {
   // Kept chains (the sound map, j.keep: a Map on the warm host): a chain already open for this id gets only its
   // plug-ins' new settings ("setState"), so Omnisphere isn't made again for every print; it stays open after.
   let chain = j.keep?.get(j.id);
-  const cost = { loadMs: null, memKb: null, renderMs: null };
   if (chain) {
-    // One chain's settings at a time (the sound map's cost per patch: how long it loads, how much the host grows).
-    // (Only when the cost is wanted, TOGEDA_MAP_COST: one after another is slower than side by side.)
-    const serial = !!process.env.TOGEDA_MAP_COST;
-    const turn = (serial ? j.keep.turn ?? Promise.resolve() : Promise.resolve()).then(async () => {
-      // (The plug-ins run in the host's helper process: its memory, not the host's.)
-      if (j.hostPid && !j.keep.helper) { try { j.keep.helper = Number(execFileSync("pgrep", ["-P", String(j.hostPid)], { encoding: "utf8" }).trim().split("\n")[0]) || null; } catch { j.keep.helper = null; } }
-      const rss = () => { try { return Number(execFileSync("ps", ["-o", "rss=", "-p", String(j.keep.helper ?? j.hostPid)], { encoding: "utf8" }).trim()) || null; } catch { return null; } };
-      const m0 = j.hostPid ? rss() : null, t0 = Date.now();
-      for (const sl of j.slots) {
-        if (!sl.state) continue;
-        ws.send({ t: "setState", track: j.id, key: sl.key, data: sl.state });
-        const r = await ws.next((x) => (x.t === "stateSet" && x.track === j.id && x.key === sl.key) || (x.t === "error" && x.track === j.id), false, 60_000);
-        if (r.t === "error" || !r.ok) throw new Error(`${j.name}: ${sl.plugin} didn't take its settings${r.message ? ` (${r.message})` : ""}`);
-        chain = { ...chain, latency: r.latency ?? chain.latency };
-      }
-      cost.loadMs = Date.now() - t0;
-      const m1 = j.hostPid ? rss() : null;
-      if (m0 !== null && m1 !== null) cost.memKb = m1 - m0;
-    });
-    if (serial) j.keep.turn = turn.catch(() => {});
-    await turn;
-  } else {
-    // (A first print: the plug-in made and loaded, both in its cost.)
-    const t0 = Date.now(); chain = await openChain(ws, j); cost.loadMs = Date.now() - t0;
-  }
+    for (const sl of j.slots) {
+      if (!sl.state) continue;
+      ws.send({ t: "setState", track: j.id, key: sl.key, data: sl.state });
+      const r = await ws.next((x) => (x.t === "stateSet" && x.track === j.id && x.key === sl.key) || (x.t === "error" && x.track === j.id), false, 60_000);
+      if (r.t === "error" || !r.ok) throw new Error(`${j.name}: ${sl.plugin} didn't take its settings${r.message ? ` (${r.message})` : ""}`);
+      chain = { ...chain, latency: r.latency ?? chain.latency };
+    }
+  } else chain = await openChain(ws, j);
   if (j.keep) j.keep.set(j.id, chain);
-  const t1 = Date.now();
-  await streamThrough(ws, j, chain);
-  cost.renderMs = Date.now() - t1;
-  if (j.keep) (j.keep.costs ??= new Map()).set(j.id, cost);
+  return streamThrough(ws, j, chain);
 }
 async function openChain(ws, j) {
   ws.send({ t: "chain", track: j.id, trackName: j.trackName, project: j.project, projectName: j.projectName, rate: RATE, slots: j.slots });
