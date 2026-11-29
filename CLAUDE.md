@@ -903,7 +903,7 @@ the review reply's `likes` fields stay for pages from before; claimComments
 still rewrites old offline `reactions` keys so the relay takes them),
 new comments in Togeda Bridge (banners, an inbox that works with the browser
 closed, reply from a banner; Leo 2026-10-29 "no"),
-and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
+a faster patch nudge (predicting knob effects, or a warm patch moved live; Leo 2026-11-29, "drop it": `fx … nudge` stays as it is, about 45 s), and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
 no clashes, no rudiments"): Samples/Feet+Frames/Timecode 2 scales, Current
 Timecode Position, interleaved multichannel stems, 48.048 kHz pull-down,
 Shuffle mode, Clip Groups, the Separation Grabber, Cut/Paste Time,
