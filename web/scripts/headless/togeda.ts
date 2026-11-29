@@ -963,6 +963,10 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
     if (r.code === 4 || r.code === 143) throw new Error(STOPPED);
     if (r.code !== 0 || j.error || !existsSync(out)) throw new Error(`${url}: ${j.error ?? "nothing heard"}`);
     const music = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
+    // Nothing captured is never a ✓ (Leo 2026-11-29, Envato previews read as empty songs): too short or silent.
+    const loudest = Math.max(-200, ...((music as unknown as { sections?: { levelDb: number }[] }).sections ?? []).map((x) => x.levelDb));
+    if ((music.seconds ?? 0) < 15) throw new Error(`no audio captured: only ${Math.round(music.seconds ?? 0)} s played`);
+    if (loudest < -60) throw new Error("no audio captured: it played silence (the page's player never made a sound)");
     // A page's title as the song's: Bandcamp's "▶︎ " while playing and " | Album | Artist" after it, YouTube's " - YouTube".
     const title = (j.title || url).replace(/^[\s▶︎►]+/u, "").replace(/ - YouTube$/, "").replace(/^(.+?) \| (.+?) \| (.+)$/, "$3 - $1");
     return { title, music, speed: j.speed ?? 1 };
@@ -970,7 +974,7 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
 }
 /** An album's, set's or playlist's own track list, read from its page by a player that plays nothing. */
 async function listTracks(url: string): Promise<{ url: string; title: string }[]> {
-  if (!/bandcamp\.com\/album\/|soundcloud\.com\/[^/]+\/sets\/|[?&]list=|youtube\.com\/playlist/.test(url)) return [{ url, title: "" }];
+  if (!/bandcamp\.com\/album\/|soundcloud\.com\/[^/]+\/sets\/|[?&]list=|youtube\.com\/playlist|elements\.envato\.com\/.*music/.test(url)) return [{ url, title: "" }];
   const exe = listenBin();
   if (!exe) return [{ url, title: "" }];
   const r = await new Promise<string>((ok) => execFile(exe, [url, "--list"], { encoding: "utf8", timeout: 60_000 }, (_e, so) => ok(so)));

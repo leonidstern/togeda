@@ -267,6 +267,9 @@ pid_t webkitPid(WKWebView* w, const char* name) {
             "if (!t.length) { try { const d = JSON.parse(document.querySelector('script[data-tralbum]').dataset.tralbum); t = (d.trackinfo || []).filter((x) => x.title_link).map((x) => ({ url: new URL(x.title_link, location.href).href, title: x.title })); } catch (e) {} }"
             "if (!t.length) t = pick('.trackList__item a.trackItem__trackTitle, a.trackItem__trackTitle');"
             "if (!t.length) t = pick('ytd-playlist-video-renderer a#video-title, ytd-playlist-panel-video-renderer a#wc-endpoint');"
+            // A store's listing (Envato Elements): each item's preview audio file, from the page's own markup and data.
+            "if (!t.length) { const seen = new Set(); const html = document.documentElement.innerHTML.replace(/\\\\u002F/g, '/').replace(/\\\\\//g, '/');"
+            "  for (const m of html.matchAll(/https:\\/\\/[^\"'\\s<>]+?\\.(?:mp3|m4a)(?:\\?[^\"'\\s<>]*)?/g)) { const u = m[0]; if (!seen.has(u)) { seen.add(u); t.push({ url: u, title: '' }); } } }"
             "const by = new Map(); for (const x of t) if (!by.has(x.url) || (!by.get(x.url).title && x.title)) by.set(x.url, x); return JSON.stringify([...by.values()]); })()";
         [self.web evaluateJavaScript:js completionHandler:^(id r, NSError*) {
             NSArray* a = [r isKindOfClass:NSString.class] ? [NSJSONSerialization JSONObjectWithData:[(NSString*)r dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
@@ -298,6 +301,17 @@ pid_t webkitPid(WKWebView* w, const char* name) {
             "w.bind(SC.Widget.Events.PLAY_PROGRESS, (e) => window.__sc.t = e.currentPosition / 1000);"
             "w.bind(SC.Widget.Events.FINISH, () => { window.__sc.ended = true; window.__sc.playing = false; w.pause(); });"
             "</script></body></html>", w.URL.absoluteString];
+        [self.web loadHTMLString:html baseURL:[NSURL URLWithString:@"https://localhost/"]];
+        return;
+    }
+    // A link straight to an audio file (a store's preview .mp3): the web view's own page for it never plays, so an
+    // audio element of ours plays it (Leo 2026-11-29, Envato previews came back empty).
+    NSString* ext = self.url.pathExtension.lowercaseString;
+    if (!self.url.isFileURL && [@[ @"mp3", @"m4a", @"aac", @"wav", @"ogg", @"oga", @"flac", @"opus" ] containsObject:ext]) {
+        NSString* src = [self.url.absoluteString stringByReplacingOccurrencesOfString:@"'" withString:@"%27"];
+        NSString* html = [NSString stringWithFormat:@"<!doctype html><html><head><title>%@</title></head><body><audio id='a' preload='auto' autoplay src='%@'></audio>"
+            "<script>const a = document.getElementById('a'); a.addEventListener('canplay', () => a.play().catch(() => {})); a.play().catch(() => {});</script></body></html>",
+            self.url.lastPathComponent, src];
         [self.web loadHTMLString:html baseURL:[NSURL URLWithString:@"https://localhost/"]];
         return;
     }
@@ -370,7 +384,9 @@ pid_t webkitPid(WKWebView* w, const char* name) {
         // Done at the song's end by the page's own clock (media time), or its length heard, or --max.
         if ((ended && heard > 5) || (self->_songLength > 0 && !ad && self->_played && (t >= self->_songLength - 0.3 || heard >= self->_songLength - 0.5)) || heard >= self.maxSeconds) [self finish:nil];
         else if (heard < 1 && now - self->_started > self.waitSeconds) [self finish:@"the page didn't play (sign-in, region, or a player this doesn't know)"];
-        else if (heard >= 10 && !ad && now - self->_lastSound > 5) [self finish:nil];  // 5 s of silence: the song is over
+        // (Silence the tap wrote while nothing played is no song: a page that never played says so.)
+        else if (!self->_played && !playing && self->_lastSound == 0 && now - self->_started > self.waitSeconds) [self finish:@"nothing played (the page's player never started)"];
+        else if (heard >= 10 && !ad && self->_played && now - self->_lastSound > 5) [self finish:nil];  // 5 s of silence: the song is over
         else if (self->_played && !playing && !ad && heard >= 10 && ++self->_stopped >= 3) [self finish:nil];  // the player stopped at the song's end
         if (playing) self->_played = true, self->_stopped = 0;
     }];
