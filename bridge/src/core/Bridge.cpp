@@ -2336,7 +2336,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             // state blob, which can be older (saved after a quiet moment).
             json values = sl.contains("params") && sl["params"].is_object() ? sl["params"] : json::object();
             const std::string name = desc->name;
-            Host::Start start{state, {}};
+            Host::Start start{state, {}, {}};
+            if (track.rfind("render:", 0) == 0) start.group = "print";  // an export's copies: a helper apart from the playing ones
             for (auto& [id, v] : values.items())
                 if (v.is_number()) start.values.emplace_back(id, std::clamp(v.get<float>(), 0.0f, 1.0f));
             host->createStarted(plugin, rate, kMaxFrames, std::move(start),

@@ -676,7 +676,10 @@ follow, add one line here in the same PR.
   Bridge" (Mac or Windows, since 2026-11-09). Plug-ins run in their own process (rec 8,
   `core/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper
   per plug-in by default; a crash stops only that plug-in's card ("Stopped
-  working · Reload"), never the window or the song. Windows: in process.
+  working · Reload"), never the window or the song. An export's or render's own
+  copies (`render:` chains, Host::Start `group` "print") get helpers apart
+  from the playing ones (Leo 2026-11-28, "no audio" after Export: Omnisphere
+  crashed disposing the export's copies and took the 11 playing with it). Windows: in process.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
   "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback
