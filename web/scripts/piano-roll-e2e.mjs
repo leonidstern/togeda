@@ -76,7 +76,7 @@ await page.mouse.dblclick(r.x(PPQ + 20), r.y(pitch0));
 await sleep(200);
 let n = await notes();
 ok("a double-click adds a note on the grid at that pitch", n.length === 1 && n[0].p === pitch0 && n[0].t % (PPQ / 4) === 0, JSON.stringify(n));
-if (SHOTS) await page.locator("#detail").screenshot({ path: join(SHOTS, "roll-1-note.png") }).catch(() => {});
+if (SHOTS) await page.locator("#bottom").screenshot({ path: join(SHOTS, "roll-1-note.png") }).catch(() => {});
 
 // 3. Drag it a beat later and two rows up.
 const first = n[0];
@@ -665,7 +665,7 @@ if (seen) {
   await page.mouse.move(bar0.x + bar0.width - 30, bar0.y - 40, { steps: 5 });
   await page.mouse.up();
   ok("dragging the bar up makes the lanes taller", (await page.evaluate(() => __arrange.st.rollLaneH)) > lh0);
-  if (SHOTS) await page.locator("#detail").screenshot({ path: join(SHOTS, "roll-layout.png") }).catch(() => {});
+  if (SHOTS) await page.locator("#bottom").screenshot({ path: join(SHOTS, "roll-layout.png") }).catch(() => {});
   await page.click('#roll-lanes [data-lane="cc:1"]');
   await page.locator("#roll-lanes").dblclick({ position: { x: bar0.width - 30, y: 10 } });
   await sleep(150);
