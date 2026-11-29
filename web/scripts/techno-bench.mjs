@@ -4,7 +4,8 @@
 //    changes has no changes and one long run.
 //  - break routine: a breakdown with a riser into a drop on bar 41 is found there, built, on the line, with the low
 //    end back by 12 dB or more; the same drop on bar 44 is off the line; a song with no breakdown has no drop.
-//  - low end timing: a kick and bass 12 ms loose against tight hats is flagged, the tight one isn't.
+//  - low end timing: a kick and bass 12 ms loose against tight hats is flagged; the tight one isn't, nor one that
+//    sits 25 ms later after the drop (another kick, a sidechained bass).
 //  - club level and very low bass (headless/hearing.ts): a 30 Hz sub reads as very low bass, a 70 Hz bass alone
 //    doesn't; on a club system the low end weighs more than at 80 dB.
 //   node web/scripts/techno-bench.mjs      (SHOW=1 prints each case's lines)
@@ -43,10 +44,11 @@ function wav(path, x) {
  * A 64-bar track at 128 BPM. `plan` says from which bar each part plays (an 8-bar grid by default), the breakdown's
  * bars (kick and bass out, a noise riser through its last 4 bars) and how loose the kick and bass are (ms).
  */
-function track({ hats = 9, bassAt = 17, clap = 25, breakdown = [33, 40], hatsOut = 57, loose = 0, still = false, bars = 64 }) {
+function track({ hats = 9, bassAt = 17, clap = 25, breakdown = [33, 40], hatsOut = 57, loose = 0, still = false, bars = 64, later = 0 }) {
   const o = new Float32Array(at(bars + 1) + R);
-  const jit = () => (loose ? rnd() * loose : 0);
   for (let b = 1; b <= bars; b++) {
+    // `later`: from the drop on, the kick and bass sit that many ms late (another kick, a sidechained bass): not loose.
+    const jit = () => (loose ? rnd() * loose : 0) + (b > (breakdown?.[1] ?? bars) ? later : 0);
     const down = !still && breakdown && b >= breakdown[0] && b <= breakdown[1];
     if (b >= 1 && !down) for (let q = 0; q < 4; q++) kick(o, at(b, q, jit()));
     if ((still || b >= bassAt) && !down) for (let q = 0; q < 4; q++) bass(o, at(b, q + 0.5, jit()));
@@ -100,6 +102,8 @@ ok("…and no drop", (C.br?.drops.length ?? 0) === 0);
 
 const D = read("loose", track({ loose: 12 }));
 ok("a kick and bass 12 ms loose are flagged", D.lt?.loose === true, D.lt && `${D.lt.lowJitter} ms, top ${D.lt.topJitter}`);
+const E = read("later-after-the-drop", track({ later: 25 }));
+ok("a low end 25 ms later after the drop isn't loose", E.lt && !E.lt.loose, E.lt && `${E.lt.lowJitter} ms, top ${E.lt.topJitter}`);
 
 if (process.env.KEEP) console.log(`kept ${DIR}`); else rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : "\nall passed");
