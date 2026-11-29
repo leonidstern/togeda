@@ -1,6 +1,7 @@
 #include "NativeEngine.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -188,6 +189,21 @@ void NativeEngine::publish() {
     song->snapshot.seq = ++seq_;
     song->snapshot.pageFades = true;  // a page late: fade, don't cut (as the page's playback)
     song->snapshot.prepare();
+    {  // which lanes take each link's processed audio (a short lead for it must leave them room)
+        const daw::Snapshot& sn = song->snapshot;
+        uint64_t below[daw::kBridgeLinks] = {};
+        const int n = int(std::min<std::size_t>(sn.tracks.size(), daw::kMaxTracks));
+        for (int from = 0; from < n; ++from) {
+            const int k = sn.tracks[std::size_t(from)].link;
+            if (k < 0 || k >= daw::kBridgeLinks) continue;
+            for (int to = 0; to < n; ++to) {
+                const int d = sn.tracks[std::size_t(to)].link;
+                if (to != from && d >= 0 && d < daw::kBridgeLinks && sn.feeds(from, to)) below[k] |= uint64_t(1) << d;
+            }
+            if (sn.masterLink >= 0 && sn.masterLink < daw::kBridgeLinks) below[k] |= uint64_t(1) << sn.masterLink;
+        }
+        for (int k = 0; k < daw::kBridgeLinks; ++k) below_[k].store(below[k], std::memory_order_relaxed);
+    }
     delete pending_.exchange(song, std::memory_order_acq_rel);
 }
 
@@ -808,6 +824,8 @@ void NativeEngine::setTempo(double bpm, int num, int den) {
 namespace {
 constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
 constexpr int kMaxHorizon = daw::kBridgeRet - 4 * daw::kBridgeBlock;
+// A lane the person is touching (setFocus): two blocks and a half on top of its latency, about 53 ms at 48 kHz.
+constexpr int kLiveHorizon = 2 * daw::kBridgeBlock + daw::kBridgeBlock / 2;
 }  // namespace
 
 void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links) {
@@ -863,10 +881,12 @@ void NativeEngine::unwire() {
 
 void NativeEngine::linkThread() {
     AudioHelper rt(0.25);  // feeds the plug-in chains for the output: its priority and workgroup
+    std::fill(std::begin(liveDrops_), std::end(liveDrops_), -1);
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         rt.refresh();
         {
             std::lock_guard<std::mutex> l(wiresMutex_);
+            const uint64_t focus = focus_.load(std::memory_order_relaxed);
             for (auto& [k, w] : wires_) {
                 // A latency change: Togeda Bridge realigns the running stream itself
                 // (Chain::refreshLatency), so only the horizon follows; no restart.
@@ -874,8 +894,30 @@ void NativeEngine::linkThread() {
                 if (latency != w.latency) {
                     w.latency = latency;
                     links_[k].latency.store(latency, std::memory_order_relaxed);
-                    links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
                 }
+                // A lane being touched leads by little, so an edit there is heard almost at once; the lanes that take
+                // its audio wait for it, so it leads by their latency and blocks too. One that drops out goes back
+                // to the safe lead until the focus moves away and comes back.
+                const int drops = links_[k].dropouts.load(std::memory_order_relaxed);
+                if (!(focus >> k & 1)) {
+                    liveDrops_[k] = -1;
+                    liveOff_[k] = false;
+                } else if (liveDrops_[k] < 0 || drops < liveDrops_[k]) {
+                    liveDrops_[k] = drops;  // from now (a new play counts from 0 again)
+                } else if (drops > liveDrops_[k]) {
+                    liveOff_[k] = true;
+                }
+                const bool live = (focus >> k & 1) && !liveOff_[k];
+                int horizon = kBaseHorizon + latency;
+                if (live) {
+                    int lead = latency + kLiveHorizon;
+                    for (uint64_t b = below_[k].load(std::memory_order_relaxed); b; b &= b - 1) {
+                        const int d = std::countr_zero(b);
+                        lead += std::max(0, links_[d].latency.load(std::memory_order_relaxed)) + 2 * daw::kBridgeBlock;
+                    }
+                    horizon = std::min(horizon, lead);
+                }
+                links_[k].horizon.store(std::min(kMaxHorizon, horizon), std::memory_order_relaxed);
                 links_[k].cue.store(w.chain->lead(), std::memory_order_relaxed);
                 pump(k, *w.chain);
             }

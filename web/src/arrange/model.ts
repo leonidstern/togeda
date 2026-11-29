@@ -2099,6 +2099,28 @@ export class Model {
     if (!data || !body.slots.length) return null;
     const gone = { by: this.user, at: Date.now() };
     let fx = readFx(data);
+    const stored = ref && { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } };
+    // A preset of the same plug-in goes into the slot that plays (Leo 2026-11-29, live edits: as Live, Logic and
+    // Pro Tools): same key, new settings, so the plug-in takes them in place (Bridge setState) with no new copy,
+    // no gap and no lost notes. Its place, rack, macros and lanes stay.
+    const same = replace && !replace.startsWith("rack:") && !body.rack && body.slots.length === 1 ? fx.find((s) => s.key === replace) : null;
+    const m0 = same && data.get(`fx:${same.key}`);
+    // A preset with no settings of its own needs the plug-in's defaults: a new copy (below).
+    if (same && m0 instanceof LoroMap && same.plugin === body.slots[0].plugin && (body.slots[0].sh || inline[0])) {
+      const p = body.slots[0];
+      m0.set("bypass", p.bypass);
+      if (p.sh) { m0.set("sh", p.sh); m0.delete("state"); }
+      else if (inline[0]) { m0.set("state", inline[0]); m0.delete("sh"); }
+      if (p.info) m0.set("info", p.info.slice(0, MAX_FX_INFO));
+      for (const k of m0.keys()) if (k.startsWith("p:") && !(k.slice(2) in p.params)) m0.delete(k);
+      for (const [id, v] of Object.entries(p.params)) m0.set(`p:${id}`, v);
+      if (p.look.kind !== null) m0.set("kind", p.look.kind);
+      if (p.look.knobs) m0.set("knobs", p.look.knobs.slice(0, 16));
+      if (stored) m0.set("preset", stored as never);
+      else m0.delete("preset");
+      this.doc.commit();
+      return same.key;
+    }
     const keys = body.slots.map(() => newId());
     let joins: string | null = null;
     if (replace) {
@@ -2126,7 +2148,6 @@ export class Model {
     const pos = (i: number) => (before !== undefined && after !== undefined ? before + ((after - before) * (i + 1)) / (n + 1)
       : before !== undefined ? before + 1 + i : after !== undefined ? after - n + i : i);
     const rackId = body.rack ? newId() : joins;
-    const stored = ref && { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } };
     body.slots.forEach((p, i) => {
       const m = data.setContainer(`fx:${keys[i]}`, new LoroMap());
       for (const [k, v] of Object.entries({ plugin: p.plugin, name: p.name, vendor: p.vendor, format: p.format, bypass: p.bypass, pos: pos(i), by: this.user }))

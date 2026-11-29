@@ -169,7 +169,9 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
 // the icon the agent gave (Leo 2026-11-28, "2": `togeda --icon`, the
 // project's meta `agentIcon:<name>`), else its initial.
 
-export type AgentAtWork = { name: string; what: string; at: number; icon: string | null };
+export type AgentAtWork = { name: string; what: string; at: number; icon: string | null;
+  /** Where its last run changed things (agent cursor, Leo 2026-11-29 "5"): a tick and a track, drawn in its color. */
+  place?: { tick: number; track: string } };
 const QUIET_MS = 2 * 60_000;
 const working = new Map<string, AgentAtWork>();
 const listeners = new Set<() => void>();
@@ -193,5 +195,14 @@ export function noteAgents(messages: string[], iconOf?: (name: string) => string
   }
   if (messages.length) publish();
 }
+/** Where an agent's last run landed (the window works it out from the run's places): its cursor. */
+export function placeAgent(name: string, place: { tick: number; track: string }) {
+  const a = working.get(name);
+  if (!a) return;
+  working.set(name, { ...a, place });
+  publish();
+}
+/** The agents at work now, for drawing their cursors. */
+export const agentsNow = () => shown;
 /** For useSyncExternalStore: the agents at work, newest first. */
 export const agentsAtWork = { subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; }, get: () => shown };

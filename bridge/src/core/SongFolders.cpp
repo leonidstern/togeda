@@ -439,6 +439,24 @@ void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty) 
     fs::rename(tmp, f, ec);
 }
 
+void SongFolders::event(const std::string& project, const std::string& line) {
+    const fs::path dir = folder(project);
+    if (dir.empty() || line.empty() || line.size() > 16384 || line.find('\n') != std::string::npos) return;
+    const fs::path f = dir / ".togeda-events.jsonl";
+    std::error_code ec;
+    if (fs::file_size(f, ec) > 2 * 1024 * 1024 && !ec) {  // keep the newest 1 MB, from a whole line
+        std::ifstream in(f, std::ios::binary);
+        std::string all((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        auto from = all.size() - 1024 * 1024;
+        from = all.find('\n', from);
+        std::ofstream out(f, std::ios::binary | std::ios::trunc);
+        if (from != std::string::npos) out << all.substr(from + 1);
+    }
+    std::ofstream o(f, std::ios::binary | std::ios::app);
+    o << line << '\n';
+}
+
 size_t SongFolders::inboxWaiting(const std::string& project) const { return inbox(project).size(); }
 
 void SongFolders::heartbeatEnd(const std::string& project) {
@@ -460,8 +478,14 @@ std::vector<SongFolders::InboxItem> SongFolders::inbox(const std::string& projec
         const auto dot = name.rfind('.');
         if (dot == std::string::npos) continue;
         const std::string id = name.substr(0, dot), ext = name.substr(dot + 1);
-        if (!inboxId(id) || (ext != "flush" && ext != "togeda")) continue;
-        out.push_back({id, ext == "flush" ? "flush" : "edit", e.path()});
+        if (!inboxId(id) || (ext != "flush" && ext != "togeda" && ext != "ask")) continue;
+        std::string body;
+        if (ext == "ask") {
+            std::ifstream f(e.path(), std::ios::binary);
+            body.assign(std::istreambuf_iterator<char>(f), {});
+            if (body.size() > 8192) continue;  // an ask is a small JSON object
+        }
+        out.push_back({id, ext == "flush" ? "flush" : ext == "ask" ? "ask" : "edit", e.path(), body});
         if (out.size() >= 16) break;
     }
     return out;
@@ -474,11 +498,12 @@ void SongFolders::inboxDone(const std::string& project, const std::string& id, c
     std::error_code ec;
     fs::remove(in / (id + ".flush"), ec);
     fs::remove(in / (id + ".togeda"), ec);
+    fs::remove(in / (id + ".ask"), ec);
     const fs::path tmp = in / (id + ".done.part");
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         if (!o) return;
-        o << answer.substr(0, 500);
+        o << answer.substr(0, 256 * 1024);  // an ask's answer (a selection with its notes) can be long
     }
     fs::rename(tmp, in / (id + ".done"), ec);
 }

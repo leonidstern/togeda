@@ -61,6 +61,14 @@ headless on their Mac with one tool, this command line, and no web tools.
   (`--sections` for its sections too).
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
   their `#id`, sections. `togeda json <project>` gives the same as JSON.
+- **With the person in the window** (the project open in the Togeda app):
+  `togeda selection <project>` says what they have selected (tracks, a time
+  range, clips, notes, the playhead), so "make this busier" means those bars.
+  `togeda show <project> 17-25 [--track Bass] [--play]` selects bars in their
+  window, scrolls there and plays them: say "listen here" with it. `togeda
+  watch <project> --window` streams their edits, comments, play and stop and
+  selection as they happen. Your edits mark where you are in their window in
+  your color.
 
 ## How things are written
 

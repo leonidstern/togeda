@@ -58,16 +58,40 @@ int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out
         const int64_t off = it->start + it->length;
         if (off >= pos && off < end && n < max) out[n++] = {int32_t(off - pos), uint8_t(0x80), it->pitch, uint8_t(0), 0};
         if (it->start >= pos && n < max) out[n++] = {int32_t(it->start - pos), uint8_t(0x90), it->pitch, std::max<uint8_t>(1, it->velocity), 0};
+        // A jump chases the notes sounding there too (Leo 2026-11-29, as Live, Logic and Pro Tools): a pad that
+        // started a bar earlier plays from the middle instead of waiting for its next hit.
+        else if (chase && off > pos && n < max) out[n++] = {0, uint8_t(0x90), it->pitch, std::max<uint8_t>(1, it->velocity), 0};
     }
     // In time order; at one frame offs, then controllers, then ons, so a repeated note sounds again and a note
     // starts with its bend and controllers already set.
     auto rank = [](uint8_t st) { const int k = st & 0xF0; return k == 0x80 ? 0 : k == 0x90 ? 2 : 1; };
-    std::stable_sort(out, out + n, [&](const NoteEvent& a, const NoteEvent& b) {
+    // An insertion sort: stable, nearly sorted already, and std::stable_sort asks for a buffer (no allocating
+    // on the audio thread).
+    const auto before = [&](const NoteEvent& a, const NoteEvent& b) {
         return a.frame != b.frame ? a.frame < b.frame : rank(a.status) < rank(b.status);
-    });
+    };
+    for (int i = 1; i < n; ++i) {
+        const NoteEvent e = out[i];
+        int j = i;
+        for (; j > 0 && before(e, out[j - 1]); --j) out[j] = out[j - 1];
+        out[j] = e;
+    }
     return n;
 }
 
+
+void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) {
+    bits[0] = bits[1] = 0;
+    if (s.notes.empty()) return;
+    auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& n, int track) { return n.track < track; });
+    if (s.noteEndMax.size() == s.notes.size()) {
+        const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& n) { return track < n.track; });
+        const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+        it = s.notes.begin() + (std::upper_bound(e0, e1, pos - 1) - s.noteEndMax.begin());
+    }
+    for (; it != s.notes.end() && it->track == t && it->start < pos; ++it)
+        if (it->out && it->start + it->length >= pos) bits[it->pitch >> 6 & 1] |= uint64_t(1) << (it->pitch & 63);
+}
 
 float GainEnv::dbAt(int64_t f) const {
     if (at.empty()) return 0.0f;

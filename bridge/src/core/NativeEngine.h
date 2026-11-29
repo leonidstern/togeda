@@ -84,6 +84,9 @@ public:
     void setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links);
     // A fader (what 0), pan (1) or send to return r (2 + r) dragged on track i (-1 Main).
     void live(int i, int what, float v);
+    // Engine links the person is touching (Leo 2026-11-29, live edits): each plays with a short lead (its
+    // latency, two blocks and what the lanes taking its audio need) instead of 300 ms, until it drops out.
+    void setFocus(uint64_t links) { focus_.store(links, std::memory_order_relaxed); }
     // Main folded to mono for this person (a mono check), after the loudness meter as in Browser.
     void setMono(bool on) { mono_.store(on ? 1 : 0, std::memory_order_relaxed); }
     // Integrated loudness and true peak start again.
@@ -262,7 +265,13 @@ private:
     void joinWorkers();  // stops and joins every thread started (the destructor, or a failed construction)
     void reapMon(bool wait);
     void reclaimSlots(bool ready);  // pager thread: pool slots of files nothing plays
-    std::atomic<uint64_t> songGen_{0};  // bumped by setSong: a loader result made for an older song is checked again
+    std::atomic<uint64_t> focus_{0};
+    // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
+    // the song (publish); a short lead must leave them room.
+    std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};
+    int liveDrops_[daw::kBridgeLinks] = {};  // link thread: dropouts counted while its short lead runs, -1 off
+    bool liveOff_[daw::kBridgeLinks] = {};   // it dropped out with the short lead: the safe one until refocused
+        std::atomic<uint64_t> songGen_{0};  // bumped by setSong: a loader result made for an older song is checked again
 
     Locate locate_;
     std::mutex mutex_;

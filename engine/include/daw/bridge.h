@@ -144,7 +144,10 @@ private:
         // all render 1,024 frames in the same quantum (Ardour comparison
         // 2026-10-29: that quantum took 9x the others with a Master plug-in).
         int part = 0;
-        int64_t evNext = -1;  // where the instrument's events left off: anywhere else, its controllers are chased
+        int64_t evNext = -1;  // where the instrument's events left off: anywhere else, its controllers and notes are chased
+        // The pitches the instrument holds (note ons sent, offs not yet): one the song no longer sounds there (an
+        // edit took the note away, or the loop went back) gets its note off, so nothing hangs (Leo 2026-11-29).
+        uint64_t held[2] = {0, 0};
         // For a lane that takes other lanes' processed audio: where the open
         // block reads each of them, -1 for dry (see gather).
         int32_t srcAt[kBridgeLinks];

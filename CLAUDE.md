@@ -372,6 +372,16 @@ follow, add one line here in the same PR.
   Chains run only while playing and ahead of the output (BridgeStreams, in
   Browser and Native), so the instrument sounds only while playing and late
   by the cue; playing it while stopped and with low latency is not built.
+  Live edits (Leo 2026-11-29, "do recs" 1-4 on the live edits page): notes
+  are chased at every jump (play, locate, loop; exports too) and a lane lets
+  go of notes an edit took away or the loop left (`BridgeStreams` `held`);
+  a preset of the same plug-in goes into the playing slot (same key,
+  `placePreset`; page `pushStates` → app `setState`, older apps Reload);
+  another plug-in's preset or a rack keeps the old slot playing until the
+  new one is ready, and a new first slot gets the held notes (Chain
+  `held_`); in Native the tracks being touched (selected, the controller's,
+  plug-in window open: `nativeFocus`) lead by their latency + 2.5 blocks +
+  what downstream lanes need instead of 300 ms, back to safe after a dropout.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
@@ -864,6 +874,10 @@ follow, add one line here in the same PR.
   from a copy of its folder moves to that folder (Leo 2026-11-28, "it should
   not open tons of scores projects": one project, one folder), and Projects
   names a project's folder when it isn't named like the project.
+  Agent comms (Leo 2026-11-29, "do recs and 5"): `togeda selection` (what the
+  person selected), `togeda show <bars> [--track] [--play]`, `togeda watch
+  --window` (their edits, comments, play, selection live) and an agent cursor
+  in its color where it last changed something.
   docs/dev/agents.md.
   An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
   picture --attach` copies the video into the project folder's Picture/ and

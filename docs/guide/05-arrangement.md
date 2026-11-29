@@ -730,6 +730,11 @@ notes, live and in every export; effects after it process its sound. A MIDI
 track without an instrument, or with its instrument switched off, plays a
 plain test tone so you can still hear the pitches and timing.
 
+**Start anywhere.** Start the project in the middle of a long note, jump, or
+loop back, and the instrument plays the notes already sounding there, as
+Pro Tools, Logic and Live chase notes. Delete or move a note while it
+sounds, or let one run past the loop's end, and it stops: nothing hangs.
+
 ![A bass line in the piano roll, with the Bass and Keys MIDI tracks above](images/piano-roll.png)
 
 To start:

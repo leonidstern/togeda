@@ -340,6 +340,11 @@ settings the same way.
   delete it. Keys **1** to **5** and **0** work as for plug-ins.
 - An insert's right-click menu has **Load Preset** and **Save Preset…** too,
   as the card's **···** does.
+- **No gap, no lost notes.** A preset of the same plug-in goes into the
+  plug-in that's playing, as in Pro Tools and Logic, so the sound changes
+  while the project plays and held notes keep sounding. A preset of another
+  plug-in, or a rack, loads beside it, and the old one plays on until the new
+  one is ready; a new instrument picks up the notes already held.
 - Loading a preset copies it into the project, so everyone in the project
   hears it, with or without your presets. Deleting a preset leaves tracks
   that use it as they are.
@@ -521,6 +526,12 @@ Togeda says so. It's there within a minute.
 
 - Plug-ins run in the Togeda app too, lined up exactly as in Browser, and
   their windows and knobs work as always.
+- **Hear your tweaks right away.** The track you've selected, the one your
+  MIDI controller plays and any track with a plug-in window open play live,
+  as Logic's live track: a knob, a preset or a note there is heard about
+  0.1 s later instead of 0.3 s. The other tracks keep a safe lead so heavy
+  sessions don't drop out. A track that drops out goes back to the safe lead
+  until you select it again.
 - Main's loudness meter and Mono work too.
 - Warped clips and Session View clips play as well. The app makes each
   warped clip's audio itself. A clip you just changed plays at once,

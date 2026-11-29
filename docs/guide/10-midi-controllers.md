@@ -110,9 +110,10 @@ inside a MIDI clip, it goes into that clip with its notes.
 you played it. Played while stopped, it starts on the playhead's bar at the
 project's tempo.
 
-For now the instrument sounds while the song plays, a moment behind your
-keys: plug-ins work a little ahead of what you hear. The take is still placed
-where you played it.
+For now the instrument sounds while the project plays, a moment behind your
+keys: plug-ins work a little ahead of what you hear. In Playback Engine:
+Native the track you play leads by little, so it's about 0.1 s. The take is
+still placed where you played it.
 
 ## Coming next
 

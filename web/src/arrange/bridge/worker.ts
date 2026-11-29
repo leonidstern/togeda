@@ -138,7 +138,7 @@ function receive(data: ArrayBuffer) {
 }
 
 function onJson(msg: BridgeMessage) {
-  const k = "track" in msg ? linkOfTrack.get(msg.track) : undefined;
+  const k = "track" in msg && msg.track ? linkOfTrack.get(msg.track) : undefined;
   if (msg.t === "chain" && k !== undefined) {
     const old = streamOfLink.get(k);
     if (old !== undefined && old !== msg.stream) linkOfStream.delete(old);
