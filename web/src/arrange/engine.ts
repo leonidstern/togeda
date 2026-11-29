@@ -37,6 +37,8 @@ export type DawArrange = {
   _daw_export_print(track: number, data: number): void;
   _daw_export_print_window(at: number, frames: number): void;
   _daw_export_order(out: number): number;
+  /** Each track's routing level (engine/src/arrange_main.cpp); missing in a Wasm build from before it. */
+  _daw_export_levels?(out: number): number;
   _daw_export_input(track: number, pos: number, frames: number, out: number): void;
   _daw_export_events(track: number, pos: number, frames: number, out: number, max: number): number;
   _daw_wav_header(channels: number, rate: number, format: number, frames: number, out: number): number;

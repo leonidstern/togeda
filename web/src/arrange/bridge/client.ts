@@ -83,6 +83,8 @@ export type RenderOptions = {
   chain?: { name: string; slots: RenderSlot[] };
   signal?: AbortSignal;
   onProgress?(done: number): void;
+  /** The render's plug-ins are loaded (or it failed before): prints.ts lets the next chain load then. */
+  onLoaded?(): void;
 };
 export type RenderSlot = { key: string; plugin: string; state: string | null; params: Record<string, number>; by: string };
 export type BridgePlace = { id: string; name: string };
@@ -994,12 +996,16 @@ export class BridgeClient {
       // Settings stored by hash come from the bucket first (fxstates.ts).
       // Plug-in automation (the lanes in Read), at the render's timeline frames.
       const renderAuto = t && this.model ? fxAutomation(this.model, t.id) : {};
-      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => ({
-        key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params, auto: renderAuto[s.key] ?? {},
-        // Outboard gear: its settings as they are now (a MIDI port, a Ping's Delay are saved a moment later).
-        state: (s.plugin.startsWith("Hardware:") && this.chains.get(trackId)?.slots.some((x) => x.key === s.key && x.status === "ok")
-          ? (await this.slotState(trackId, s.key).catch(() => null))?.data : undefined)
-          ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) })));
+      // Each plug-in as it plays now (Leo 2026-11-28, "its not what in togeda"): the live chain's settings, read
+      // from the plug-in itself, so a patch loaded in its own window a moment ago prints too. Its kept parameter
+      // values stay out then (the settings hold them). Saved settings only for a plug-in not playing here.
+      const live = (key: string) => this.chains.get(trackId)?.slots.some((x) => x.key === key && x.status === "ok")
+        ? this.slotState(trackId, key).then((r) => r.data || null, () => null) : Promise.resolve(null); // an empty blob: none
+      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => {
+        const now = await live(s.key);
+        return { key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},
+          state: now ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) };
+      }));
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
@@ -1007,6 +1013,7 @@ export class BridgeClient {
         this.send({ t: "chain", track: id, trackName: `${o.chain?.name ?? t!.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
       });
       loaded = null;
+      o.onLoaded?.();
       stream = ready.stream;
       this.post({ type: "render", stream, on: true });
       // The last `latency` frames come out after that much more input. Input goes on (the caller's silence past the
