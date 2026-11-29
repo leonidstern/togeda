@@ -28,7 +28,9 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
     // `held` is undone (a note off in it must still go out after the restart).
     // Blocks sent but not read yet belong to the old epoch and are skipped: their note offs must go out again
     // (an off twice does nothing; their note ons stay counted as held, so they get an off too).
-    if (mode && L.active)
+    const bool had = L.active || (mode == 1 && L.was);
+    L.was = false;
+    if (mode && had)
         for (int32_t r = B.sendR.load(std::memory_order_acquire), w = B.sendW.load(std::memory_order_relaxed); r < w; ++r) {
             const BridgeSendSlot& sent = B.send[uint32_t(r) % kBridgeSlots];
             if (sent.epoch != L.epoch) continue;
@@ -37,7 +39,7 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
                 if (kind == 0x80 || (kind == 0x90 && sent.event[e].data2 == 0)) L.held[p >> 6] |= uint64_t(1) << (p & 63);
             }
         }
-    if (mode && L.active && L.part > 0) {
+    if (mode && had && L.part > 0) {
         const BridgeSendSlot& open = B.send[uint32_t(B.sendW.load(std::memory_order_relaxed)) % kBridgeSlots];
         for (int e = std::min(open.events, kBridgeEvents) - 1; e >= 0; --e) {
             const int kind = open.event[e].status & 0xF0, p = open.event[e].data1 & 0x7F;
@@ -375,7 +377,10 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
     const bool jump = restart && t.playing && playing_;  // a locate while playing, not a play
     playing_ = t.playing;
     if (restart) {
-        for (auto& L : lanes_) L.active = false;
+        for (auto& L : lanes_) {
+            L.was = L.active;
+            L.active = false;
+        }
         cueing_ = false;
         cued_ = 0;
     }

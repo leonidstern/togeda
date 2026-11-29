@@ -289,6 +289,9 @@ private:
     static constexpr int32_t kLiveEpoch = INT32_MIN + 1;
     int32_t livePos_ = 0;
     bool monitorBlock_ = false;  // the block being processed is playLive's: nothing is sent
+    // A block's output (nextOut_, kept_, xf*, fadeFrom_, last_) is written after the slot lock is let go:
+    // playLive skips its block meanwhile rather than reset that state under it.
+    std::atomic<bool> outTail_{false};
 };
 
 }  // namespace bridge

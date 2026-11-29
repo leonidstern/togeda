@@ -138,6 +138,7 @@ public:
 private:
     struct Lane {
         bool active = false;
+        bool was = false;  // active before a locate cleared it: a soft start still undoes the old epoch's blocks
         int epoch = 0;
         Transport render;   // where the next send block starts on the timeline
         bool loop = false;

@@ -336,7 +336,7 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
 bool Chain::playLive(float* left, float* right, int frames) {
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);  // never waits in the audio thread
-    if (!lock.owns_lock() || slots_.empty()) return false;
+    if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
     BlockHeader h{};
     h.type = kAudioIn;
     h.channels = 2;
@@ -556,7 +556,12 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         latency = epochLatency_;
         nextIn_ += h.frames;  // under the lock, as playLive's blocks
         if (monitorBlock_) return;  // playLive mixes it in itself
+        outTail_.store(true, std::memory_order_release);  // set under the lock, so playLive sees it
     }
+    struct TailDone {
+        std::atomic<bool>& f;
+        ~TailDone() { f.store(false, std::memory_order_release); }
+    } tailDone{outTail_};
     // A render chain (an export, Commit) with a plug-in that stopped working
     // sends nothing more: the page fails it, naming the plug-in, rather than
     // finish a file without it.
