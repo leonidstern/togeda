@@ -1050,7 +1050,7 @@ const ctx: Ctx = {
     setView,
     setDetail(view) {
       // Switched to Track with a clip picked since a header was: the clip's track (Live).
-      const c = view === "track" && st.selection.length && st.trackClick !== st.selection ? model.clipById(st.selection[0].split("@")[0]) : undefined;
+      const c = view === "track" && st.selection.length && st.trackClick !== st.selection ? model.clipById(st.selection.at(-1)!.split("@")[0]) : undefined;
       if (c) st.selectedTrack = c.span.t;
       st.fx = view === "track"; st.process = view === "process"; keepDetail(); showDetail(true);
     }, // "process": Clip View, picker open
@@ -1163,7 +1163,7 @@ const ctx: Ctx = {
     setNativeExclusive: (on) => setNativeExclusive(on),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
-    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
+    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; keepDetail(); st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
     fxMenu: (track, unit, o) => forRole(fxMenu(track === model.masterId() ? "master" : track, track, unit, o)),
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
@@ -2545,7 +2545,7 @@ function heightSelected(f: number, ids = selectedTracks()) {
 /** The selected tracks share the window's height (Pro Tools' Fit to Window on a selection). */
 function fitSelected(ids = selectedTracks()) {
   if (!ids.length) return;
-  const room = size.h - RULER_H - (ids.includes("master") ? 0 : st.heights.get("master") ?? autoHeight("master"));
+  const room = size.h - RULER_H; // Main scrolls with the tracks: nothing to keep room for
   setTrackHeight(ids, room / ids.length, true);
   reveal(ids[0], null);
 }
@@ -2565,7 +2565,6 @@ let clockChosen = false;
 const DETAIL_KEY = "togeda.detail";
 function keepDetail() { try { localStorage.setItem(DETAIL_KEY, st.fx ? "track" : "clip"); } catch { /* private window */ } }
 function saveView() {
-  keepDetail();
   const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
   const stopTick = engine.playing() ? playheadTick() : st.stopTick;
@@ -6698,7 +6697,7 @@ function fxMenu(sel: string, track: string, unit: string, o: { configure?: (() =
     // The card's Configure (which parameters it shows); null: none to show yet.
     ...(o.configure !== undefined ? [{ id: "fx-configure", label: "Configure…", disabled: ro || !o.configure, run: o.configure ?? (() => {}) }] : []),
     ...(o.rename ? [{ id: "fx-rename", label: "Rename Rack…", disabled: ro, run: o.rename }] : []),
-    ...(header ? [{ id: "fx-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } }] : []),
+    ...(header ? [{ id: "fx-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; keepDetail(); showDetail(true); } }] : []),
     "-",
     // The rack's own presets are on its title bar's preset line (Design A); a plug-in's are here.
     ...(rack && !header ? [] : presetEntries(t, unit, sel, ro)),
@@ -6709,9 +6708,9 @@ function fxMenu(sel: string, track: string, unit: string, o: { configure?: (() =
     { id: "fx-right", label: "Move Right", disabled: ro || last, run: () => move(1) },
     "-",
     ...(rack ? [] : [{ id: "fx-group", label: several ? "Group Selected Plug-ins" : "Group Plug-ins", keys: keyOfId("group-fx"), disabled: ro,
-      run: () => { st.selectedTrack = sel; st.fx = true; if (!st.fxSel.includes(unit)) st.fxSel = [unit]; groupFx(unit); } }]),
+      run: () => { st.selectedTrack = sel; st.fx = true; keepDetail(); if (!st.fxSel.includes(unit)) st.fxSel = [unit]; groupFx(unit); } }]),
     ...(rack || s!.rack ? [{ id: "fx-ungroup", label: "Ungroup Plug-ins", keys: keyOfId("ungroup-fx"), disabled: ro,
-      run: () => { st.selectedTrack = sel; st.fx = true; ungroupFx(unit); } }] : []),
+      run: () => { st.selectedTrack = sel; st.fx = true; keepDetail(); ungroupFx(unit); } }] : []),
     "-",
     { id: "fx-delete", label: rack ? `Delete ${name} and Its Plug-ins` : `Delete ${name}`, keys: rack ? undefined : keyOfId("delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
@@ -7578,15 +7577,13 @@ async function addItem(type: string, data: string, track: string | null, tick: n
     const t = track ?? model.addTrack(e.name.slice(0, 64));
     const at = model.fxTracks().find((x) => x.id === t)?.fx.length ?? 0;
     await loadPreset(presetHost, e, t, at, null).catch((err: unknown) => toast(err instanceof Error ? err.message : String(err)));
-    st.selectedTrack = t; st.fx = true;
-    invalidate();
+    st.selectedTrack = t; st.fx = true; keepDetail(); showDetail(true);
   } else if (type === DRAG.plugin) {
     const p = bridge.plugins.find((x) => x.id === data);
     if (!p) return;
     const t = track ?? model.addTrack(p.name.slice(0, 64));
     fxPanel.insert(p, t);
-    st.selectedTrack = t; st.fx = true;
-    invalidate();
+    st.selectedTrack = t; st.fx = true; keepDetail(); showDetail(true);
   }
 }
 
