@@ -2249,7 +2249,8 @@ async function soundMap(product: string, a: Args): Promise<string> {
       if (process.env.TOGEDA_DEBUG) process.stderr.write(`[map ${jobs.length}] edit ${tEdit} ms, print ${tPrint} ms, measure ${Date.now() - tm} ms\n`);
       return res;
     };
-    let batch: Job[] = [];
+    let batch: Job[] = [], recycled = 0;
+    const recycleAt = Math.max(K, Math.round(num(a.flags.recycle ?? 400, "recycle")));
     const flush = async () => {
       if (!batch.length) return;
       await mapTurn();
@@ -2270,8 +2271,11 @@ async function soundMap(product: string, a: Args): Promise<string> {
         log(`failed ${batch.map((j) => j.e.name).join(", ")}: ${(err as Error).message}`);
         if (inRow >= 5) stopped = `stopped after 5 failures in a row (last: ${(err as Error).message.slice(0, 120)}): a licence or plug-in window may be waiting`;
       } finally {
-        // A song waiting: the warm host closes before the map lets go, so two hosts never load at once.
-        if (wanted().length) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); }
+        // A song waiting: the warm host closes before the map lets go, so two hosts never load at once. Kept
+        // Omnisphere copies also slow down as they go (0.46 s a patch at first, 1.3 s after 6,000) until the host
+        // dies: a new host every --recycle patches (400) keeps the pace.
+        recycled += batch.length;
+        if (wanted().length || recycled >= recycleAt) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); recycled = 0; }
         rmSync(MAP_BUSY, { force: true });
         batch = [];
       }
