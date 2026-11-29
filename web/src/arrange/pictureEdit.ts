@@ -243,7 +243,7 @@ export function createPictureEdit(d: PictureDeps) {
     model.setVideoCode(v.id, r.text);
     model.updateVideo({ ...now, code: r.kind, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
     model.setVideoRate(nearestRate(r.fps));
-    if (r.cuts.length) model.setVideoCuts(v.id, r.cuts);
+    model.setVideoCuts(v.id, r.cuts); // none in the new file: the old marks go (the running code may report its own)
     pic.attachCode(model.video() ?? now, got.handle);
     d.toast(got.handle ? `${v.name} is updated, and saving ${got.file.name} updates it again while the project is open here.` : `${v.name} is updated from ${got.file.name}.`);
     d.invalidate();

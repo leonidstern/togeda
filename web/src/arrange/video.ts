@@ -617,6 +617,7 @@ export class PictureTrack {
         if (now?.id !== v.id) return;
         this.model.setVideoCode(v.id, r.text, true);
         if (Math.abs(now.dur - r.dur) > 1e-3 || now.w !== r.w || now.h !== r.h) this.model.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+        if (now.w !== r.w || now.h !== r.h) this.code?.size(r.w, r.h);
         if (r.cuts.length && r.cuts.join() !== this.model.videoCuts().join()) this.model.setVideoCuts(v.id, r.cuts);
       } catch { /* moved, or the permission went: it plays what the project has */ } finally { busy = false; }
     };

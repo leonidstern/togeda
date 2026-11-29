@@ -240,8 +240,9 @@ export function PictureWindow() {
   // The dropped-frames line, when there is one, is a row more (about 18 px).
   const more = pic.lastPass ? 18 : 0, bar = (w: number) => barH(w) + more;
   const wide = Math.min(innerWidth, (innerHeight - 26 - more) * aspect);
-  const maxW = Math.max(200, wide >= 560 ? wide : Math.min(innerWidth, (innerHeight - 52 - more) * aspect, 559));
-  const fit = (w: number) => Math.max(200, Math.min(w, maxW));
+  // At least 200 px wide, unless the screen can't fit that (a tall picture in a short window).
+  const maxW = Math.max(1, wide >= 560 ? wide : Math.min(innerWidth, (innerHeight - 52 - more) * aspect, 559));
+  const fit = (w: number) => Math.max(Math.min(200, maxW), Math.min(w, maxW));
   const w = fit(box.w), h = w / aspect + bar(w);
   // At first right of the timeline, clear of the comments or history panel (300 px) when it's open.
   const side = app.collab()?.panel ? 300 : 0;

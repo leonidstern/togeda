@@ -4695,7 +4695,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
               m.setVideoCode(now.id, r.text);
               m.updateVideo({ ...now, code: r.kind, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
               m.setVideoRate(rate);
-              if (r.cuts.length) m.setVideoCuts(now.id, r.cuts);
+              m.setVideoCuts(now.id, r.cuts);
               out.attached = "updated: the open window plays the new version on the same frame";
             } else {
               const id = newKey(), v = { id, name, size: r.text.length, dur: r.dur, w: r.w, h: r.h, tc: 0, by: agent, code: r.kind };

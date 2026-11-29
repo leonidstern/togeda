@@ -16,7 +16,9 @@ export class CodeFrame {
   /** What goes where the picture shows: the frame inside, laid out at the code's own size and scaled to fit. */
   readonly el: HTMLDivElement;
   private readonly frame: HTMLIFrameElement;
-  private readonly fit: ResizeObserver | null = null;
+  private readonly fit: ResizeObserver;
+  private w = 0;
+  private h = 0;
   private ready = false;
   private pending: { kind: CodeKind; code: string } | null = null;
   private sent = -1;
@@ -39,24 +41,38 @@ export class CodeFrame {
     f.setAttribute("referrerpolicy", "no-referrer");
     f.setAttribute("title", "Picture");
     f.tabIndex = -1;
-    if (w > 0 && h > 0) {
-      f.className = "absolute left-0 top-0 block border-0 bg-black origin-top-left";
-      f.style.width = `${w}px`;
-      f.style.height = `${h}px`;
-      // Fit (letterboxed, as a video shows) in the box, at whatever size the window is.
-      this.fit = new ResizeObserver(() => {
-        const bw = box.clientWidth, bh = box.clientHeight;
-        if (!bw || !bh) return;
-        const s = Math.min(bw / w, bh / h);
-        f.style.transform = `translate(${(bw - w * s) / 2}px, ${(bh - h * s) / 2}px) scale(${s})`;
-      });
-      this.fit.observe(box);
-    } else f.className = "block w-full h-full border-0 bg-black";
+    this.fit = new ResizeObserver(() => this.place());
+    this.fit.observe(box);
+    this.size(w, h);
     const runtime = `${location.origin}/picture-frame.js`;
     // No network: only the frame's own script, and what the code carries inline (blob: and data: URLs).
     const csp = `default-src 'none'; script-src ${runtime} blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:`;
     f.srcdoc = this.doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script src="${runtime}"></script></head><body style="margin:0;background:#000"></body></html>`;
     addEventListener("message", this.listen);
+  }
+
+  /** The code's own size; 0×0 fills the box. A live reload that changes it calls this again. */
+  size(w: number, h: number) {
+    const f = this.frame;
+    this.w = w > 0 && h > 0 ? w : 0;
+    this.h = this.w ? h : 0;
+    if (this.w) {
+      f.className = "absolute left-0 top-0 block border-0 bg-black origin-top-left";
+      f.style.width = `${this.w}px`;
+      f.style.height = `${this.h}px`;
+    } else {
+      f.className = "block w-full h-full border-0 bg-black";
+      f.style.width = f.style.height = f.style.transform = "";
+    }
+    this.place();
+  }
+  /** Fit (letterboxed, as a video shows) in the box, at whatever size the window is. */
+  private place() {
+    const box = this.el, f = this.frame, w = this.w, h = this.h;
+    const bw = box.clientWidth, bh = box.clientHeight;
+    if (!w || !bw || !bh) return;
+    const s = Math.min(bw / w, bh / h);
+    f.style.transform = `translate(${(bw - w * s) / 2}px, ${(bh - h * s) / 2}px) scale(${s})`;
   }
 
   private listen = (e: MessageEvent) => {
