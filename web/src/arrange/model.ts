@@ -2194,21 +2194,21 @@ export class Model {
    * parameter values still are. Returns false then, so the page can say so.
    */
   /** Parameters of a slot that a lane in Read plays (targets fx:<slot>:<param>, automation.ts parseFxTarget). */
-  private lanedParams(trackId: string, key: string): Set<string> {
+  lanedParams(trackId: string, key: string): Set<string> {
     const out = new Set<string>(), pre = `fx:${key}:`;
     for (const l of this.autoLanes().values())
       if (l.node === trackId && l.read && l.pts.length && l.target.startsWith(pre))
         out.add(l.target.slice(pre.length).replace(/%2F/g, "/").replace(/%25/g, "%"));
     return out;
   }
-  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>): boolean {
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>, lanedThen?: Set<string>): boolean {
     if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
     const fits = state.length <= MAX_FX_STATE;
     const blob = fits ? state : ((m.get("state") as string) ?? null);
     const info = fxInfo(params);
-    const synced = fits && syncParams(m, params, this.lanedParams(trackId, key), kept);
+    const synced = fits && syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
     if (!synced && m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
     const was = m.get("state");
     m.set("state", blob);
@@ -2223,12 +2223,12 @@ export class Model {
    * The same, for settings already stored in the bucket under `hash`: only
    * the hash goes into the project, and an older inline blob is dropped.
    */
-  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>) {
+  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>, lanedThen?: Set<string>) {
     if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return;
     const info = fxInfo(params);
-    const synced = syncParams(m, params, this.lanedParams(trackId, key), kept);
+    const synced = syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
     if (!synced && m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
     const changed = m.get("sh") !== hash;
     if (changed) m.set("sh", hash);
