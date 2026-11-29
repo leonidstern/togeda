@@ -5,7 +5,10 @@ on:
   push:
     branches: [main]
     paths-ignore: ["bridge/**", "**/*.md"]
+  # A draft pull request runs nothing: push to it freely, then mark it ready
+  # (Leo 2026-11-29, "cut it to smallest possible").
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ["bridge/**", "**/*.md"]
   workflow_dispatch:
 
@@ -21,6 +24,7 @@ jobs:
   # change to this file or to the workspace (root package.json, lockfile)
   # runs everything, and so does a manual run.
   changes:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # A pull request's changed files come from the API.
     permissions:
@@ -30,6 +34,7 @@ jobs:
       services: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.services == 'true' }}
       web: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.web == 'true' }}
       smoke: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.smoke == 'true' }}
+      engine: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.engine == 'true' }}
     steps:
       - uses: actions/checkout@v4
       # Fails when a job's code reads a file in another folder that its
@@ -56,6 +61,9 @@ jobs:
               - knip.json
               - edge/**
               - engine/tests/snapshot_v1.bin
+            engine:
+              - *all
+              - engine/**
             smoke:
               - *all
               - engine/**
@@ -64,12 +72,13 @@ jobs:
               - web/**
               - edge/**
 
-  # The engine's tests, and daw-media for the smoke job. A build of this exact
-  # engine that passed before comes from the cache instead (saved only when
-  # the tests pass), so an unchanged engine isn't built or tested again.
+  # The engine's tests, and daw-media for the smoke job. Runs only when engine/
+  # changed; the build is saved in the cache only when the tests pass, and the
+  # smoke job takes daw-media from there (no job, no artifact for an
+  # unchanged engine).
   engine-native:
     needs: changes
-    if: needs.changes.outputs.smoke == 'true'
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,17 +95,12 @@ jobs:
         run: cmake --build build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: ctest --test-dir build --output-on-failure
-      - uses: actions/upload-artifact@v4
-        with:
-          name: daw-media
-          path: build/daw-media
-          retention-days: 7
 
-  # The engine for the browser, from the cache while engine/ (but its tests
-  # and tools) is unchanged. Deploy staging uses the same cache.
+  # The engine for the browser, into the cache, only when engine/ changed.
+  # The smoke job and Deploy staging take it from there.
   engine-wasm:
     needs: changes
-    if: needs.changes.outputs.smoke == 'true'
+    if: needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -118,17 +122,6 @@ jobs:
         run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cmake --build build-wasm
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine-wasm
-          path: |
-            build-wasm/daw_engine.js
-            build-wasm/daw_engine.wasm
-            build-wasm/daw_arrange.js
-            build-wasm/daw_arrange.wasm
-            build-wasm/daw_media.js
-            build-wasm/daw_media.wasm
-          retention-days: 7
 
   services:
     needs: changes
@@ -191,7 +184,7 @@ jobs:
         with:
           name: optimize-rust
           path: optimize/rust.json
-          retention-days: 90
+          retention-days: 30
 
   web:
     needs: changes
@@ -351,20 +344,24 @@ jobs:
         with:
           name: optimize-web
           path: optimize/web.json
-          retention-days: 90
+          retention-days: 30
       - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: optimize-unused
           path: optimize/unused.json
-          retention-days: 90
+          retention-days: 30
 
   # Whole stack on one runner: Postgres, relay, api, the built web app and
   # engine, checked in headless Chromium by the same script staging uses.
   smoke:
     needs: [changes, engine-wasm, engine-native]
-    if: needs.changes.outputs.smoke == 'true'
+    # The engine jobs are skipped when engine/ is unchanged; then both builds
+    # come straight from the cache.
+    if: >-
+      always() && needs.changes.outputs.smoke == 'true' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -385,15 +382,36 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/download-artifact@v4
+      # Same keys as engine-native and engine-wasm. A cache GitHub dropped
+      # (7 days unused, or the 10 GB limit) is built here instead.
+      - id: native
+        uses: actions/cache/restore@v4
         with:
-          name: engine-wasm
-          path: web/public/engine
-      - uses: actions/download-artifact@v4
+          path: build/daw-media
+          key: engine-native-${{ hashFiles('engine/**') }}
+      - id: wasm
+        uses: actions/cache/restore@v4
         with:
-          name: daw-media
-          path: build
-      - run: chmod +x build/daw-media
+          path: |
+            build-wasm/daw_*.js
+            build-wasm/daw_*.wasm
+          key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
+      - if: steps.native.outputs.cache-hit != 'true' || steps.wasm.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y ninja-build
+      - if: steps.native.outputs.cache-hit != 'true'
+        run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
+      - if: steps.wasm.outputs.cache-hit != 'true'
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - if: steps.wasm.outputs.cache-hit != 'true'
+        run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-wasm
+      - name: Engine into the web app
+        run: |
+          mkdir -p web/public/engine
+          cp build-wasm/daw_engine.* build-wasm/daw_arrange.* build-wasm/daw_media.* web/public/engine/
+          chmod +x build/daw-media
       - run: cargo build --locked -p relay -p api -p media-jobs
         working-directory: services
       - name: Start api (migrations), seed dev data, start relay

@@ -262,7 +262,11 @@ node .github/optimize/optimize.mjs report web /tmp/web.json /tmp/main-web.json
 ## Tests on your computer
 
 CI runs only the quick checks (unit tests, builds, smoke, two-browser sync and
-the audio pipeline), so Actions minutes go further. Everything heavier runs on
+the audio pipeline), so Actions minutes go further. Draft pull requests run
+nothing: push to a draft while you work and mark it ready once, which runs CI
+one time. Deploy staging sends only the Railway services whose code changed;
+the Mac and Windows apps build only in a manual Bridge run (docs/dev/bridge.md);
+Actions › Clean storage › Run workflow deletes old artifacts and caches. Everything heavier runs on
 your own Mac with one command:
 
 ```sh
