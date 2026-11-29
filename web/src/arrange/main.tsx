@@ -575,6 +575,9 @@ function midiTarget(): string | null {
 }
 // Its instrument plays along (the app sends it the controllers directly): kept up to date as arming and selection change.
 setInterval(() => bridge.midiThru(midiTarget()), 200);
+// The tracks I'm touching play with a short lead in Native (Leo 2026-11-29, live edits): the selected track and
+// the one my controller plays (plus any with its plug-in window open, which the client adds).
+setInterval(() => bridge.focus([st.selectedTrack, midiTarget()].map((t) => t && autoNode(t))), 200);
 // The Fades dialog's state, here as the page's first render asks for it (applyFades and the rest are with the commands).
 let fadesOpen = false;
 let lastFades: FadeSettings | null = null;

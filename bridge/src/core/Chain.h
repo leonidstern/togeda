@@ -244,6 +244,10 @@ private:
     int epoch_ = -1;
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
+    // The notes the first plug-in holds (velocity, 0 when off) and which slot got them: a new instrument there
+    // gets note ons for them with its first block.
+    uint8_t held_[16][128] = {};  // velocity of each note held now, by channel and pitch
+    const Slot* noteSlot_ = nullptr;
     std::atomic<int> epochLatency_{0};  // written under slotsMutex_, read by the worker under queueMutex_
     // Output of this epoch: where the next frame goes, and the last kept_
     // frames sent before it (at the end of last_) to fade from when the

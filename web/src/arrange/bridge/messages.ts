@@ -26,7 +26,8 @@ const hwDevice = z.object({ id: str, name: str, ins: z.int(), outs: z.int() });
 const midiBytes = z.array(z.int().check(z.gte(0), z.lte(255))).check(z.maxLength(1024));
 
 const message = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))) }),
+  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))),
+    can: z.optional(z.array(id).check(z.maxLength(32))) }),
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
   // hidden: ids of installed plug-ins in a format hidden in Settings › Plug-ins (not offered, still installed).
@@ -42,6 +43,8 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
   z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)), req: z.optional(z.int()) }),
+  // A setState the plug-in took: settings it reports after this are the new ones.
+  z.object({ t: z.literal("stateSet"), track: id, key: id }),
   z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),
   z.object({
     t: z.literal("stats"), cpu: num, net: z.optional(num),
@@ -147,7 +150,7 @@ const message = z.discriminatedUnion("t", [
     // Dropouts since the last state, while playing: the Mac's overloads, plug-in blocks back late, frames not read from disk in time.
     drops: z.optional(z.object({ over: num, plugins: num, disk: num })),
   }),
-  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
+  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()), track: z.optional(id), key: z.optional(id) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
   // MIDI controllers (bridge core/Midi.h): the ports on this computer, whether
   // this page owns them, and their messages, each [port, bytes].
