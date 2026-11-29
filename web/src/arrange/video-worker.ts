@@ -17,6 +17,7 @@ import { SYNC_FRAMES } from "../review/mix";
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
 import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, Muxer, StreamTarget } from "mp4-muxer";
 import { hiding, readPcm, soundTracks, type SoundTrack } from "./mov";
+import { isMatroska, mkvFrames, mkvInfo, mkvRate } from "./mkv";
 import { framesToTc, type Rate } from "./timecode";
 
 // TypeScript 5.6's DOM lib has WebCodecs' video half only; the audio half
@@ -154,6 +155,7 @@ function description(mp4: ISOFile, id: number): Uint8Array | undefined {
 }
 
 async function probe(file: File): Promise<Probe> {
+  if (await isMatroska(file)) return probeMkv(file);
   const { mp4, info } = await open(file);
   const v = info.videoTracks[0];
   if (!v) throw new Error("no picture in the file");
@@ -180,6 +182,61 @@ async function probe(file: File): Promise<Probe> {
   return { dur, w: v.video?.width ?? v.track_width, h: v.video?.height ?? v.track_height, fps, df, tc, codec: v.codec, decodable };
 }
 
+/** A WebM or Matroska file (./mkv.ts, rec 9): no timecode track there, so it starts at 0. */
+async function probeMkv(file: File): Promise<Probe> {
+  const info = await mkvInfo(file), t = info.track;
+  const fps = await mkvRate(file, info);
+  let dur = info.dur;
+  if (!(dur > 0)) { let last = 0; await mkvFrames(file, info, (f) => { last = Math.max(last, f.t); }); dur = last + 1 / fps; }
+  const config: VideoDecoderConfig = { codec: t.codec, codedWidth: t.w, codedHeight: t.h, ...(t.description ? { description: t.description } : {}) };
+  let decodable = false;
+  try { decodable = typeof VideoDecoder !== "undefined" && !!(await VideoDecoder.isConfigSupported(config)).supported; } catch { /* unknown codec string */ }
+  return { dur, w: t.w, h: t.h, fps, df: false, tc: 0, codec: t.codec, decodable };
+}
+
+/** decodeAll for WebM and Matroska: the same frames in the same order, from ./mkv.ts instead of mp4box. */
+async function decodeAllMkv(file: File, onFrame: (frame: VideoFrame, shift: number) => void, post: (m: FromWorker) => void, busy: () => boolean, from: number, done: () => boolean) {
+  const info = await mkvInfo(file), t = info.track;
+  const total = Math.max(1, Math.round(info.dur * (t.frameNs ? 1e9 / t.frameNs : 25)));
+  let decoded = 0, failed: unknown = null, started = from <= 0;
+  const decoder = new VideoDecoder({
+    output: (frame) => {
+      if (failed || done()) { frame.close(); return; }
+      try { onFrame(frame, 0); decoded++; } catch (e) { failed ??= e; }
+    },
+    error: (e) => { failed ??= e; },
+  });
+  decoder.configure({ codec: t.codec, codedWidth: t.w, codedHeight: t.h, ...(t.description ? { description: t.description } : {}) });
+  const waiting: EncodedVideoChunk[] = [];
+  let lastKey: EncodedVideoChunk[] = [];
+  let lastPost = 0;
+  const drain = async () => {
+    while (waiting.length && !failed && !done()) {
+      while (decoder.decodeQueueSize > 4 || busy()) await new Promise((ok) => setTimeout(ok, 2));
+      decoder.decode(waiting.shift()!);
+      if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, decoded / total) }); }
+    }
+  };
+  await mkvFrames(file, info, (f) => {
+    if (failed || done()) return true;
+    const chunk = new EncodedVideoChunk({ type: f.key ? "key" : "delta", timestamp: Math.round(f.t * 1e6), data: f.data });
+    if (!started) {
+      // From the keyframe before `from`: the frames since the last keyframe wait until it's reached.
+      if (f.key) lastKey = [];
+      lastKey.push(chunk);
+      if (f.t >= from - 1e-6) { started = true; waiting.push(...lastKey); lastKey = []; }
+      return false;
+    }
+    waiting.push(chunk);
+    return false;
+  }, drain);
+  if (!done()) await drain();
+  if (!failed) await decoder.flush().catch((e) => { failed ??= e; });
+  decoder.close();
+  if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
+  return { v: { nb_samples: decoded }, decoded, shift: 0 };
+}
+
 /**
  * Decodes every frame of the file's picture in order, handing each to
  * `onFrame` (which closes it) with the seconds to add to its time (editShift),
@@ -188,6 +245,7 @@ async function probe(file: File): Promise<Probe> {
  */
 async function decodeAll(file: File, onFrame: (frame: VideoFrame, shift: number) => void, post: (m: FromWorker) => void, busy: () => boolean = () => false,
   from = 0, done: () => boolean = () => false) {
+  if (await isMatroska(file)) return decodeAllMkv(file, onFrame, post, busy, from, done);
   const { mp4, info, read } = await open(file);
   const v = info.videoTracks[0];
   if (!v) throw new Error("no picture in the file");
@@ -418,6 +476,7 @@ function wav(chans: Float32Array[], rate: number): Blob {
  * through WebCodecs.
  */
 async function sound(file: File, post: (m: FromWorker) => void) {
+  if (await isMatroska(file)) throw new Error("Togeda doesn't read a WebM or MKV file's own sound yet: use the sound as a WAV");
   const first = (await soundTracks(file))[0];
   if (first?.pcm) {
     const chans = await readPcm(file, first, (done) => post({ kind: "progress", done: Math.min(0.99, done) }));

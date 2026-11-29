@@ -14,9 +14,11 @@ collaborators see the picture too.
 
 ## Add a video
 
-**Drop in the cut and start.** Click **+ Video** above the track headers and choose an **.mp4**, **.mov**
-or **.m4v** file. Togeda reads its frame rate, size, length and start
+**Drop in the cut and start.** Click **+ Video** above the track headers and choose an **.mp4**, **.mov**,
+**.m4v**, **.webm** or **.mkv** file. Togeda reads its frame rate, size, length and start
 timecode from the file's timecode track. With none, it starts at 00:00:00:00.
+You can also use an animation or a web page as the picture: see [Animation and code as the
+picture](#animation-and-code-as-the-picture).
 
 ![A picture track with its window](images/picture-track.png)
 
@@ -27,8 +29,23 @@ from the track's menu. See [Sharing the picture](#sharing-the-picture).
 Nothing uploads unless you choose **Share Copy**.
 
 The picture has to be in a format your browser plays. H.264 plays
-everywhere. ProRes plays only in Safari on a Mac. If your browser can't play
-the file, ask the editor for an H.264 review export.
+everywhere, and VP9 and AV1 in .webm and .mkv files too. ProRes plays only in Safari on a Mac. When
+a file won't play, Togeda names its codec and says what to do. In the Togeda app for Mac, choose
+**Make Playable Copy…**: Togeda makes an H.264 copy with the same frames and timecode in the
+project's **Picture** folder and uses it. Elsewhere, ask the editor for an H.264 review export.
+
+### Video from a link
+
+**No download folder in between.** To use a cut the editor posted online, choose **File** ›
+**Import** › **Video from Link…** (or **New Cut from Link…** in the track's menu) and paste the
+address of the video file. Togeda downloads it once, and everyone in the project downloads it
+from the same link.
+
+- The Togeda app for Mac downloads from any https link into the project's **Picture** folder.
+- A browser downloads only from sites that let other sites read their files. When a site
+  doesn't, Togeda says so: download the file and choose **+ Video**.
+- The link has to be the file itself (it ends in .mp4, .mov, .webm or .mkv). YouTube and Vimeo
+  play videos but don't hand out the file, so Togeda says so instead. A Dropbox share link works.
 
 ## Sharing the picture
 
@@ -317,7 +334,8 @@ title bar:
   - **Quarter Size**, **Half Size**, **Actual Size** and **Double Size** of
     the video's own pixels.
   - **Enter Full Screen** fills this screen. **Esc** goes back.
-  - **Add Comment Here** starts a comment at the frame shown.
+  - **Add Comment Here…** on a right-click starts a comment on that spot of the frame, and
+    **Ask Agent Here…** asks an agent about it. **Pin a Spot** is the same as **Pin**.
   - **Timecode Overlay** turns the timecode over the picture on or off, and
     **Overlay Style** sets how it looks (below).
   - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
@@ -327,10 +345,30 @@ title bar:
     **F**, for full screen. **Pop Out to Another Display** fills your second
     screen with it (Chrome and Edge; the browser asks once). **Keep on Top
     of Other Apps** keeps the picture over every app (Chrome and Edge).
-- Drag the title bar to move the window, and its bottom-right corner to
-  resize it.
+- **Pin** comments on a spot of the frame (below).
+- Drag the title bar to move the window. Drag any edge or corner to size it: the picture keeps its
+  shape and the opposite edge stays put. Double-click the title bar to fill the screen with it, and
+  again to go back.
 
 ![The picture window's menu, with the timecode at the top and the bar position under it](images/picture-overlay.png)
+
+### Pins on the picture
+
+**Point at the problem, not just the time.** Click **Pin** in the picture window's title bar, then
+click a spot on the picture or drag a box over it: a logo cut off, a face, a boom in shot. Write
+your comment as usual. It goes on that frame and that spot.
+
+![A pin on the picture, and its comment with the frame](images/picture-pin.png)
+
+- The pin shows on its frame, faded on the rest of the shot, and goes at the next cut. While the
+  project plays it's just its number.
+- Click a pin to open its comment. Drag your own pin or its edges to move or size it.
+- The comment card shows the frame with the pin on it, and the ruler pin has a small box.
+- Reviewers pin too, on the review page. Agents read the spot with `togeda comments`, and
+  `togeda comments --frames` saves each pinned frame with its box drawn on it.
+- **Export Comments** adds the box to the .csv (**Picture X**, **Y**, **Width**, **Height**, in parts of
+  the picture).
+- **Esc** cancels a pin you haven't placed yet.
 
 ### Timecode overlay
 
@@ -339,6 +377,31 @@ set, only for you: on or off, at the top or the bottom, small, medium or
 large (it grows with the window), on no box or a light, dark or black box,
 and with the bar position under it if you like. The pop-out window uses the same, and so does **Burn in timecode**
 when you export a video to share.
+
+## Animation and code as the picture
+
+**Score the motion graphics while they're made.** An animated **.svg** or an **.html** page can be
+the picture: title sequences, lyric videos, UI animations, generative visuals. Choose it with
+**+ Video** like a video file.
+
+![An animated SVG as the picture](images/picture-code.png)
+
+- Togeda holds the clock. Every animation on the page (SVG animation, CSS animations and
+  transitions, Web Animations, GSAP) is paused and set to the playhead's frame, so it plays in
+  sync, scrubs and loops like a video.
+- A page that draws for itself (canvas, WebGL) reads `togeda.time` or calls `togeda.onFrame(t =>
+  …)`.
+- The page says its length, size, frame rate and cuts with `<meta name="togeda:duration"
+  content="12">`, `togeda:size` (1920x1080), `togeda:fps` and `togeda:cuts` (seconds), or
+  `data-duration`, `data-cuts` and the like on the `<svg>` or `<html>` element. A script can set
+  `togeda.cuts` and `togeda.duration`. Cuts become cut marks.
+- The animation is in the project, so everyone sees it without sharing a copy. It can be up to 2 MB
+  of text, with pictures and fonts inside it as data: URLs.
+- Save the file and the picture updates on the same frame (Chrome and Edge, and the Togeda app). An
+  agent updates it with `togeda picture title.svg --attach`. **Update from File…** in the track's
+  menu reads it again.
+- It plays in a sealed frame: it can't reach Togeda, your account or the internet.
+- Pop-out windows and the filmstrip show videos only.
 
 ## Offset for you
 
@@ -365,7 +428,8 @@ Conform…**, **Spot Video…**, **Lock Picture**, **Share Picture Copy…** and
 The setup you do once is in **File** › **Picture** in the menu bar. In a
 browser, it's in the toolbar's **More** › **File** › **Picture**: **Set Picture Timecode…**, **Offset for You…**, **Frame
 Rate**, **Sections from Cut Marks**, **Add Head and Tail Pops…**, **Check
-2-Pop Sync**, **Add Guide Audio from Video**, **Replace with New Cut…** and
+2-Pop Sync**, **Add Guide Audio from Video**, **Replace with New Cut…** (**Update from File…**
+for an animation), **New Cut from Link…**, **Make Playable Copy…** (the Togeda app for Mac) and
 **Unlink on This Computer**.
 
 To send the picture and the mix to a director or client, see [Sending for

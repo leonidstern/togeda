@@ -25,6 +25,7 @@ import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
+import { isCodeName, readCode } from "../../src/arrange/codePicture";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
 import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
@@ -3308,8 +3309,9 @@ export const OPS: Record<string, Op> = {
     },
   },
   comments: {
-    usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file>]", help: "open comments (--all: resolved too) with their place: track and bars; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase)",
+    usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file> | --frames <dir>]", help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means",
     run: async (o, a) => {
+      if (a.flags.frames) return pinnedFrames(o, resolve(String(a.flags.frames)), !!a.flags.all);
       const to = a.flags.csv ?? a.flags.mid;
       if (!to) return listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
       const kind = a.flags.mid ? "mid" : "csv", file = resolve(String(to));
@@ -3319,7 +3321,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   comment: {
-    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes) or a plug-in (--fx); --suggest: a change you propose there, which the person can tap Do It on",
+    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on",
     run: (o, a) => {
       const words = a.pos.join(" ");
       let anchor: Parameters<typeof addComment>[2];
@@ -3337,6 +3339,14 @@ export const OPS: Record<string, Op> = {
         const f = t.fx[num(a.flags.fx, "fx") - 1];
         if (!f) throw new Error(`comment --fx: ${t.name} has no plug-in ${a.flags.fx} (togeda fx lists them)`);
         anchor = { k: "time", s: a.flags.at ? tick(o, String(a.flags.at)) : 0, e: null, track: t.id, piece: { k: "fx", slot: f.key, name: f.name } };
+      } else if (a.flags.spot) {
+        // A pin on the picture (picture pins): --spot x,y for a point or x,y,w,h for a box, parts of the frame (0 to 1).
+        const n = String(a.flags.spot).split(",").map(Number);
+        if (!o.model.video()) throw new Error("comment --spot: the project has no picture");
+        if (!(n.length === 2 || n.length === 4) || n.some((x) => !(x >= 0 && x <= 1)) || (n.length === 4 && (n[0] + n[2] > 1 || n[1] + n[3] > 1)))
+          throw new Error("comment --spot x,y or x,y,w,h: parts of the picture from its top left, 0 to 1");
+        if (!a.flags.at) throw new Error("comment --spot: and --at <bar>, the frame it's on");
+        anchor = { k: "time", s: tick(o, String(a.flags.at)), e: null, track: null, piece: { k: "spot", x: n[0], y: n[1], w: n[2] ?? 0, h: n[3] ?? 0 } };
       } else anchor = a.flags.at
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
@@ -4276,6 +4286,34 @@ async function commitTrack(o: Open, t: Track): Promise<string> {
   }
 }
 
+/**
+ * togeda comments --frames <dir> (picture pins rec 5): every comment with a pin on the picture, as a JPEG of its frame
+ * with the pin drawn on it (togeda-picture --pin), named comment-<id>-<timecode>.jpg. The picture is the project
+ * folder's Picture/<name> (where --attach and the window keep it), or TOGEDA_PICTURE_FILE.
+ */
+function pinnedFrames(o: Open, dir: string, all: boolean) {
+  const v = o.model.video();
+  if (!v) throw new Error("comments --frames: the project has no picture");
+  const pins = listComments(o, all).filter((c) => c.spot);
+  if (!pins.length) return "no comments with a pin on the picture";
+  const file = process.env.TOGEDA_PICTURE_FILE ?? join(dirname(o.file), "Picture", v.name);
+  if (!existsSync(file)) throw new Error(`comments --frames: ${v.name} isn't in the project's folder (Picture/); togeda picture <video> --to <project> --attach puts it there`);
+  const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
+  if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
+  mkdirSync(dir, { recursive: true });
+  const args = [file];
+  const paths: { id: string; path: string; body: string; timecode: string }[] = [];
+  for (const c of pins) {
+    const sp = c.spot!, path = join(dir, `comment-${c.id}-${sp.timecode.replace(/[:;]/g, "-")}.jpg`);
+    args.push("--pin", String(sp.videoSeconds), String(sp.x), String(sp.y), String(sp.w), String(sp.h), path);
+    paths.push({ id: c.id, path, body: c.body, timecode: sp.timecode });
+  }
+  const r = JSON.parse(execFileSync(exe, args, { encoding: "utf8" }).trim() || "{}") as { pins?: string[]; error?: string };
+  if (r.error) throw new Error(`comments --frames: ${r.error}`);
+  const made = new Set(r.pins ?? []);
+  return paths.map((p) => `${made.has(p.path) ? p.path : `(couldn't make) ${p.path}`}  ${p.timecode}  ${p.body.slice(0, 60)}`).join("\n");
+}
+
 /** A video through togeda-picture (Mac): its size, rate, timecode, cuts and, with a file, every frame's fingerprint. */
 function pictureInfo(file: string, printsTo?: string) {
   const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
@@ -4551,7 +4589,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change",
       "togeda taste add <name> <files|folders|links… --on-request> [--players 5] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links (only when the person asked: --on-request): played, never downloaded, by up to 5 hidden muted players through the sites' own pages, whole tracks at 1x; each track once ever, 50 a day per site",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
-      "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
+      "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections; an .svg or .html animation goes into the project (same name again: updated in place)",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
@@ -4633,6 +4671,52 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
+    if (isCodeName(file)) {
+      // togeda picture <file.svg|file.html> [--to <project> --attach] (Leo 2026-11-29, recs 14-17 of the picture pins
+      // page): an animation in code as the picture. Its text goes into the project (everyone has it, the open window
+      // plays the new text on the same frame), and a copy into the folder's Picture/. Attaching the same name again
+      // updates that cut in place, so an agent can work on the animation and its score together; another name is a
+      // new cut.
+      const r = readCode(basename(file), readFileSync(file, "utf8"));
+      if ("error" in r) throw new Error(`${basename(file)}: ${r.error}`);
+      const rate = nearestRate(r.fps);
+      const out: Record<string, unknown> = { file: basename(file), kind: r.kind, size: `${r.w}x${r.h}`, fps: rate.fps, seconds: r.dur,
+        cuts: r.cuts.map((t, i) => ({ shot: i + 2, at: t })) };
+      if (a.flags.to) {
+        const o = await openKept(String(a.flags.to));
+        const m = o.model;
+        for (const c of out.cuts as { at: number; bar?: string }[]) c.bar = bar(o, m.framesToTicks(c.at * RATE));
+        if (a.flags.attach) {
+          o.agent = agent; o.what = `picture ${basename(file)}`;
+          const off = nameCommits(o, agent, o.what);
+          try {
+            const now = m.video(), name = basename(file).slice(0, 255);
+            if (now?.code && now.name === name) {
+              m.setVideoCode(now.id, r.text);
+              m.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+              if (r.cuts.length) m.setVideoCuts(now.id, r.cuts);
+              out.attached = "updated: the open window plays the new version on the same frame";
+            } else {
+              const id = newKey(), v = { id, name, size: r.text.length, dur: r.dur, w: r.w, h: r.h, tc: 0, by: agent, code: r.kind };
+              m.setVideoCode(id, r.text);
+              if (now) m.addVideoVersion(v, rate); else m.setVideo(v, rate);
+              if (r.cuts.length) m.setVideoCuts(id, r.cuts);
+              out.attached = `the project's picture now${now ? " (a new cut; the one before stays in Picture Cut)" : ""}`;
+            }
+            o.doc.commit();
+          } finally { off(); }
+          if (!dry) {
+            const dest = join(dirname(o.file), "Picture", basename(file));
+            if (resolve(file) !== resolve(dest)) { mkdirSync(dirname(dest), { recursive: true }); copyFileSync(file, `${dest}.part`); renameSync(`${dest}.part`, dest); }
+            await saveKept(o);
+          } else kept.delete(o.file);
+        }
+      }
+      if (asJson) return text(out);
+      return [`${out.file}  ${r.kind === "svg" ? "SVG animation" : "HTML page"}  ${out.size}  ${rate.fps} fps  ${r.dur} s`,
+        ...((out.cuts as { shot: number; at: number; bar?: string }[]).map((c) => `cut to shot ${c.shot} at ${c.at} s${c.bar ? `  bar ${c.bar}` : ""}`)),
+        ...(out.attached ? [`attached: ${out.attached}`] : [])].join("\n");
+    }
     const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
     if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
     let raw = "";

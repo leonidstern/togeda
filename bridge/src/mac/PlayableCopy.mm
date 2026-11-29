@@ -1,0 +1,61 @@
+// Make Playable Copy… (PlayableCopy.h). AVAssetExportSession at HighestQuality writes H.264 (SDR) or keeps
+// the picture's own frames; a timecode track passes through, so Spot to Picture still knows the start.
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+#include "PlayableCopy.h"
+
+#include <memory>
+
+namespace bridge {
+
+void macPlayableCopy(const std::string& dir, std::function<void(double)> progress,
+                     std::function<void(std::string, std::string)> done) {
+    auto answer = std::make_shared<std::function<void(std::string, std::string)>>(std::move(done));
+    auto step = std::make_shared<std::function<void(double)>>(std::move(progress));
+    NSString* into = [NSString stringWithUTF8String:dir.c_str()];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSOpenPanel* panel = [NSOpenPanel openPanel];
+      panel.canChooseFiles = YES;
+      panel.canChooseDirectories = NO;
+      panel.allowsMultipleSelection = NO;
+      panel.allowedContentTypes = @[ UTTypeMovie ];
+      panel.prompt = @"Make Copy";
+      panel.message = @"Choose the video. Togeda makes an H.264 copy with the same frames in the project's Picture folder.";
+      [NSApp activateIgnoringOtherApps:YES];
+      if ([panel runModal] != NSModalResponseOK || !panel.URL) return (*answer)("", "");
+      NSURL* from = panel.URL;
+      AVURLAsset* asset = [AVURLAsset URLAssetWithURL:from options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+      AVAssetExportSession* ex = [AVAssetExportSession exportSessionWithAsset:asset presetName:AVAssetExportPresetHighestQuality];
+      if (!ex) return (*answer)("", "macOS can't read this video");
+      [NSFileManager.defaultManager createDirectoryAtPath:into withIntermediateDirectories:YES attributes:nil error:nil];
+      NSString* base = from.lastPathComponent.stringByDeletingPathExtension;
+      NSString* to = [into stringByAppendingPathComponent:[base stringByAppendingString:@" (H.264).mov"]];
+      [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+      ex.outputURL = [NSURL fileURLWithPath:to];
+      ex.outputFileType = AVFileTypeQuickTimeMovie;
+      ex.shouldOptimizeForNetworkUse = YES;
+      // Progress every half second while it runs (a long ProRes takes minutes).
+      dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+      dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 2, NSEC_PER_SEC / 10);
+      __weak AVAssetExportSession* weakEx = ex;
+      dispatch_source_set_event_handler(timer, ^{
+        if (AVAssetExportSession* e = weakEx) (*step)(e.progress);
+      });
+      dispatch_resume(timer);
+      [ex exportAsynchronouslyWithCompletionHandler:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+          dispatch_source_cancel(timer);
+          if (ex.status == AVAssetExportSessionStatusCompleted) (*answer)(std::string(to.UTF8String), "");
+          else {
+            [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+            NSString* why = ex.error.localizedDescription ?: @"the copy didn't finish";
+            (*answer)("", std::string(why.UTF8String));
+          }
+        });
+      }];
+    });
+}
+
+}  // namespace bridge

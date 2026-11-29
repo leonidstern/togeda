@@ -24,7 +24,7 @@
 //!   comments they may see and who else reviews it. Without `poll` it
 //!   counts as an open. A link that is off or expired answers 410 with the
 //!   name of who sent it.
-//! - `POST /v1/review/{token}/comments {at?, until?, body, parent?, voice?}`.
+//! - `POST /v1/review/{token}/comments {at?, until?, body, parent?, voice?, spot?}` (spot: a pin on the picture).
 //! - `POST /v1/review/{token}/voice {hash, size}`, then
 //!   `POST /v1/review/{token}/voice/{hash}/complete {upload}` and
 //!   `GET /v1/review/{token}/voice/{hash}` until it's `ready`: a voice note,
@@ -413,7 +413,7 @@ pub async fn list(
                   (select coalesce(json_agg(json_build_object(
                       'id', c.id, 'parent', c.parent, 'reviewer', c.reviewer,
                       'author', (select {DISPLAY} from users u where u.id = c.author),
-                      'at', c.at, 'until', c.until, 'body', c.body, 'internal', c.internal, 'voice', c.voice,
+                      'at', c.at, 'until', c.until, 'body', c.body, 'internal', c.internal, 'voice', c.voice, 'spot', c.spot,
                       'done', c.done_at is not null,
                       'doneBy', (select {DISPLAY} from users u where u.id = c.done_by),
                       -- Likes were removed (2026-11-28); pages from before still read these two.
@@ -664,7 +664,7 @@ pub async fn view(
                           'id', c.id, 'parent', c.parent, 'reviewer', c.reviewer,
                           'name', coalesce((select v.name from reviewers v where v.id = c.reviewer),
                                            (select {DISPLAY} from users u where u.id = c.author)),
-                          'team', c.author is not null, 'at', c.at, 'until', c.until, 'body', c.body, 'voice', c.voice,
+                          'team', c.author is not null, 'at', c.at, 'until', c.until, 'body', c.body, 'voice', c.voice, 'spot', c.spot,
                           'done', c.done_at is not null,
                           'likes', cardinality(c.likes), 'liked', $2::uuid = any(c.likes), 'likedBy', to_jsonb(c.likes),
                           'created', extract(epoch from c.created_at)::float8) order by c.created_at), '[]')
@@ -737,6 +737,27 @@ pub struct ReviewerComment {
     parent: Option<String>,
     #[serde(default)]
     voice: Option<Voice>,
+    /// A spot on the picture (Leo 2026-11-29, pins on the picture): parts of its width and height.
+    #[serde(default)]
+    spot: Option<Spot>,
+}
+
+/// Where on the picture a reviewer's pin is, 0 to 1 from the top left; w and h are 0 for a point.
+#[derive(Deserialize, serde::Serialize, Clone, Copy)]
+pub struct Spot {
+    x: f64,
+    y: f64,
+    #[serde(default)]
+    w: f64,
+    #[serde(default)]
+    h: f64,
+}
+
+impl Spot {
+    fn ok(&self) -> bool {
+        let unit = |v: f64| v.is_finite() && (0.0..=1.0).contains(&v);
+        unit(self.x) && unit(self.y) && unit(self.w) && unit(self.h) && self.x + self.w <= 1.0001 && self.y + self.h <= 1.0001
+    }
 }
 
 pub async fn comment(
@@ -774,13 +795,18 @@ pub async fn comment(
     if req.parent.as_deref().is_some_and(|p| !is_uuid(p)) {
         return Err(bad("bad parent"));
     }
+    // A pin goes on a comment at a moment of the picture, never on a reply.
+    if req.spot.is_some_and(|p| !p.ok() || req.at.is_none() || req.parent.is_some()) {
+        return Err(bad("bad spot"));
+    }
+    let spot = req.spot.map(|p| json!({ "k": "spot", "x": p.x, "y": p.y, "w": p.w, "h": p.h }).to_string());
     let voice = match &req.voice {
         Some(v) => Some(v.checked(state.db()?, &project).await?),
         None => None,
     };
     let id: Option<String> = sqlx::query_scalar(
-        "insert into review_comments (review, parent, reviewer, at, until, body, voice)
-         select $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::text::jsonb
+        "insert into review_comments (review, parent, reviewer, at, until, body, voice, spot)
+         select $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::text::jsonb, $8::text::jsonb
          where $2::uuid is null or exists (select 1 from review_comments c where c.id = $2::uuid
                                            and c.review = $1::uuid and c.parent is null and not c.internal)
          returning id::text",
@@ -792,6 +818,7 @@ pub async fn comment(
     .bind(if req.parent.is_some() { None } else { req.until })
     .bind(body)
     .bind(voice)
+    .bind(spot)
     .fetch_optional(state.db()?)
     .await?;
     let id = id.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;

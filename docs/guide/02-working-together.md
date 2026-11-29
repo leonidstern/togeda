@@ -145,6 +145,9 @@ name. **✕** or Esc clears it. The row under it picks what the panel shows:
 **Resolved**, from everyone or one person. **Copy Link** in an open thread
 copies a link that opens the project at that comment.
 
+With a picture, **Pin** in the picture window comments on a spot of the
+frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
+
 ### Go from comment to comment
 
 **Work through the notes one by one.** An open comment has **‹ Previous**
@@ -250,7 +253,8 @@ comments the panel shows:
   timecode. The message after the export shows which.
 - **Spreadsheet (.csv):** every comment with its bars, time, track, author,
   voice note length and replies. With a picture, it has each
-  comment's start and end timecode too.
+  comment's start and end timecode too, and a pin's box on the picture
+  (**Picture X**, **Y**, **Width**, **Height**).
 
 Every stems export also lists the open comments in `Session info.txt`.
 

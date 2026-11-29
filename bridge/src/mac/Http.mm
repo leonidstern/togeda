@@ -111,4 +111,43 @@ HttpResult macHttp(const HttpRequest& r) {
     return res;
 }
 
+/**
+ * A video from a link into the project's folder (Leo 2026-11-29, rec 12 of the picture pins page): an https
+ * download straight to `dest`, never whole in memory; "" when it's there, else why not. A session of its own,
+ * without the uploads' Low Data Mode rule (the person asked for this file now) and with a long timeout.
+ */
+std::string macDownload(const std::string& address, const std::string& dest) {
+    @autoreleasepool {
+        NSURL* url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()]];
+        if (!url || ![url.scheme isEqualToString:@"https"]) return "not an https address";
+        static NSURLSession* s = [] {
+            NSURLSessionConfiguration* cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+            cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+            cfg.timeoutIntervalForRequest = 60;
+            cfg.timeoutIntervalForResource = 6 * 3600;
+            return [NSURLSession sessionWithConfiguration:cfg];
+        }();
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block NSString* error = nil;
+        NSString* to = [NSString stringWithUTF8String:dest.c_str()];
+        NSURLSessionDownloadTask* task = [s downloadTaskWithURL:url
+                                              completionHandler:^(NSURL* file, NSURLResponse* response, NSError* err) {
+                                                NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse*)response).statusCode : 0;
+                                                if (err) error = err.localizedDescription;
+                                                else if (status < 200 || status >= 300) error = [NSString stringWithFormat:@"the site answered %ld", (long)status];
+                                                else {
+                                                    // The temporary file goes away when this returns: moved into place now.
+                                                    NSError* mv = nil;
+                                                    [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+                                                    if (![NSFileManager.defaultManager moveItemAtURL:file toURL:[NSURL fileURLWithPath:to] error:&mv])
+                                                        error = mv.localizedDescription ?: @"couldn't keep the file";
+                                                }
+                                                dispatch_semaphore_signal(done);
+                                              }];
+        [task resume];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        return error ? std::string(error.UTF8String) : std::string();
+    }
+}
+
 }  // namespace bridge

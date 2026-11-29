@@ -17,6 +17,7 @@ import type { MediaPipeline } from "../media";
 import type { Model, Video, VideoCopy } from "./model";
 import { FRAME_SLACK, frameAt, framesToTc, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
 import type { Copy, FromWorker, Prints, Probe } from "./video-worker";
+import { CodeFrame, readCode } from "./codePicture";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
 /** none: no video in the project; missing: not linked on this computer; permission: linked before, the browser asks again. */
@@ -34,7 +35,11 @@ export const OVERLAY_SIZE = { small: 4.5, medium: 6.5, large: 9 } as const;
 /** What the last play showed: frames the browser dropped and how far the picture fell out of sync, from where. */
 export type PassReport = { dropped: number; behind: number; at: number };
 
-const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v"] };
+// Video files the page can try (rec 8), and code pictures (recs 14-17): what plays depends on the browser's codecs.
+const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v", ".webm", ".mkv"], "image/svg+xml": [".svg"], "text/html": [".html", ".htm"] };
+const ACCEPT_INPUT = "video/*,.mp4,.mov,.m4v,.webm,.mkv,.svg,image/svg+xml,.html,.htm,text/html";
+/** The names Link Video… takes. */
+const VIDEO_NAME = /\.(mp4|mov|m4v|webm|mkv)$/i;
 const DB = "togeda-picture";
 const THUMB_W = 128;
 const MAX_THUMBS = 900;
@@ -136,8 +141,14 @@ export class PictureTrack {
   file: File | null = null;
   /** The video id the linked file is for. */
   private linked: string | null = null;
-  /** What plays: the original file from this computer, or the shared 720p copy. */
-  source: "original" | "copy" | null = null;
+  /** What plays: the original file from this computer, the shared 720p copy, or a code picture's text from the project. */
+  source: "original" | "copy" | "code" | null = null;
+  /** A code picture's frame (./codePicture.ts), while one plays. */
+  private code: CodeFrame | null = null;
+  private codeOff: (() => void) | null = null;
+  private codeTimer = 0;
+  /** Whether this person may write the project (a code picture's length and marks from what it reported). main.tsx sets it. */
+  canEdit: () => boolean = () => false;
   private copyHash: string | null = null;
   /** For uploading and downloading the shared copy (main.tsx sets it). */
   media: MediaPipeline | null = null;
@@ -154,6 +165,11 @@ export class PictureTrack {
   offset: number;
   /** How far the picture is from the sound while playing, in frames (smoothed). */
   drift = 0;
+  /** Whether the song played at the last frame loop (the pins on the picture shrink to dots meanwhile). */
+  playing = false;
+  /** Pin in the picture window: the next click or drag on the picture places a pin (./ui/PicturePins.tsx). This person's, not kept. */
+  pinning = false;
+  setPinning(on: boolean) { if (this.pinning !== on) { this.pinning = on; this.onChange(); } }
   /** The playhead is before the picture's first frame or after its last. */
   outside: "before" | "after" | null = null;
   /** Cut marks being found: 0..1, null when not running. */
@@ -178,6 +194,11 @@ export class PictureTrack {
    * `togeda picture --attach` puts it), or null: the Togeda window sets it (main.tsx).
    */
   fromFolder: ((v: Video) => Promise<File | null>) | null = null;
+  /**
+   * The Togeda app downloads a link into the project folder's Picture (rec 12): main.tsx sets it in the
+   * window. Elsewhere the browser fetches the link itself, which works only where the site allows it (CORS).
+   */
+  appDownload: ((url: string, name: string) => Promise<File | { error: string }>) | null = null;
 
   constructor(private project: string, private model: Model) {
     this.el = document.createElement("video");
@@ -218,14 +239,19 @@ export class PictureTrack {
   /** The picture's frame at song time `t`, without this person's offset. */
   frame(t: number): number { return frameAt({ ...this.place(), offset: 0 }, t); }
 
+  /** The element that shows the picture: the video, or a code picture's frame. */
+  view(): HTMLElement { return this.code?.el ?? this.el; }
+
   // ---------- Linking the file ----------
 
   /** After the project loads or the video changes: links the file this computer had, or says what's needed. */
   async refresh() {
     const v = this.model.video(), copy = this.model.videoCopy();
     if (!v) { if (this.state !== "none") { this.detach(); this.state = "none"; this.onChange(); } return; }
-    if (this.linked === v.id && (this.source === "original" || (copy && copy.hash === this.copyHash))) return;
+    if (this.linked === v.id && (this.source === "original" || this.source === "code" || (copy && copy.hash === this.copyHash))) return;
     if (this.linked) this.detach();
+    // A code picture is in the project: everyone has it, nothing to link.
+    if (v.code) { this.attachCode(v); this.onChange(); return; }
     this.state = "missing";
     // This look for the file is the current one only until the cut changes, the file is unlinked or the page closes.
     const mine = ++this.req;
@@ -259,6 +285,16 @@ export class PictureTrack {
       if (file) await this.attach(file, v, null);
     }
     if (stale()) return;
+    // A cut from a link (rec 12): downloaded on this computer too, once, and kept like a linked file.
+    if ((this.state as LinkState) === "missing" && v.src && !copy) {
+      const got = await this.fetchLink(v.src, v.name);
+      if (stale()) return;
+      if (got instanceof File) {
+        if (v.size && got.size !== v.size) this.notify(`The file at the link of ${v.name} changed since it was added: link the file you have with Link Video….`);
+        else await this.attach(got, v, null);
+      } else this.notify(`Couldn't download ${v.name} from its link (${got.error}). Link Video… links a copy you have.`);
+    }
+    if (stale()) return;
     if ((this.state as LinkState) !== "linked" && copy) void this.useCopy(v, copy);
     this.onChange();
   }
@@ -290,6 +326,31 @@ export class PictureTrack {
     } finally {
       if (mine()) { this.copyJob = null; this.fetching = null; }
     }
+  }
+  /**
+   * A video from a link (rec 12): the app downloads it into the project's folder; a browser fetches it, when the
+   * site lets other sites read it. Progress shows as `fetching`. The file, or why not.
+   */
+  async fetchLink(url: string, name: string): Promise<File | { error: string }> {
+    this.fetching = 0;
+    this.onChange();
+    try {
+      if (this.appDownload) return await this.appDownload(url, name);
+      let r: Response;
+      try { r = await fetch(url, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer" }); }
+      catch { return { error: "the site doesn't let browsers download it. In the Togeda app for Mac any link works; else download the file and choose Add Video…" }; }
+      if (!r.ok || !r.body) return { error: `the site answered ${r.status}` };
+      const total = Number(r.headers.get("content-length")) || 0, parts: Uint8Array[] = [];
+      let got = 0;
+      for (const reader = r.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        got += value.length;
+        if (total) { this.fetching = Math.min(1, got / total); this.onChange(); }
+      }
+      return new File(parts as BlobPart[], name, { type: r.headers.get("content-type")?.split(";")[0] || "video/mp4" });
+    } finally { this.fetching = null; this.onChange(); }
   }
   private copyJob: string | null = null;
   /** Which look for a cut's file is the current one (bumped by each, by unlink and by close). */
@@ -398,7 +459,7 @@ export class PictureTrack {
       // In the page while it's open: Safari can drop a detached input before it says what was chosen.
       const input = document.createElement("input");
       input.type = "file";
-      input.accept = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
+      input.accept = ACCEPT_INPUT;
       input.hidden = true;
       document.body.append(input);
       const done = (got: { file: File; handle: null } | null) => { input.remove(); ok(got); };
@@ -409,23 +470,47 @@ export class PictureTrack {
   }
 
   /** Reads the file's frame rate, size, length and start timecode; null with a message when it can't be used. */
+  /** The last file probe() turned down because this window can't play it, when the app can make a copy (rec 11). */
+  unplayable: string | null = null;
   async probe(file: File): Promise<Probe | null> {
-    const bad = `Can't read ${file.name}. Use an .mp4 or .mov file, then choose Link Video… again.`;
-    if (!/\.(mp4|mov|m4v)$/i.test(file.name)) { this.notify(bad); return null; }
+    this.unplayable = null;
+    const bad = `Can't read ${file.name}. Use a video (.mp4, .mov, .webm or .mkv) or an animation (.svg or .html), then choose Link Video… again.`;
+    if (!VIDEO_NAME.test(file.name)) { this.notify(bad); return null; }
     // Reading a big file's header and checking it plays can take a few seconds: say so at once.
     this.notify(`Reading ${file.name}…`);
     const r = await this.ask<{ kind: "probe" }>({ kind: "probe", file });
     if (!r || r.kind !== "probe" || !r.probe) {
       const why = r?.kind === "probe" && r.error ? ` (${r.error})` : "";
-      this.notify(`Can't read ${file.name}${why}. Use an .mp4 or .mov file, then choose Link Video… again.`);
+      this.notify(`Can't read ${file.name}${why}. Use a video (.mp4, .mov, .webm or .mkv), then choose Link Video… again.`);
       return null;
     }
     if (!(await this.playable(file))) {
-      this.notify(`This browser can't play ${file.name} (${r.probe.codec.split(".")[0]}). Use an H.264 copy, such as the editor's review export.`);
+      this.unplayable = this.makeCopy ? file.name : null;
+      this.notify(this.cantPlay(file.name, r.probe.codec));
       return null;
     }
+    this.unplayable = null;
     return r.probe;
   }
+
+  /**
+   * Why a file doesn't play here, and the way out (rec 8): its codec by name, and in the Mac app Make Playable
+   * Copy (rec 11), elsewhere an H.264 export.
+   */
+  cantPlay(name: string, codec: string): string {
+    const c = codec.split(".")[0];
+    const named = ({ apcn: "ProRes 422", apch: "ProRes 422 HQ", apcs: "ProRes 422 LT", apco: "ProRes 422 Proxy", ap4h: "ProRes 4444", ap4x: "ProRes 4444 XQ",
+      hvc1: "HEVC", hev1: "HEVC", avc1: "H.264", vp09: "VP9", vp8: "VP8", av01: "AV1", AVdn: "DNxHD", AVdh: "DNxHR", mp4v: "MPEG-4" } as Record<string, string>)[c] ?? c;
+    return this.makeCopy
+      ? `This window can't play ${name} (${named}). Make Playable Copy… makes an H.264 copy with the same frames in the project's folder.`
+      : `This browser can't play ${name} (${named}). Use an H.264 copy, such as the editor's review export, or open it in the Togeda app for Mac, which makes one.`;
+  }
+  /**
+   * The Togeda app for Mac makes an H.264 copy of a video this window can't play (rec 11), with Apple's
+   * AVFoundation, into the project folder's Picture/: main.tsx sets it there. It asks for the file itself
+   * (the app needs its path) and returns the copy, or null.
+   */
+  makeCopy: (() => Promise<File | { error: string } | null>) | null = null;
 
   private playable(file: File): Promise<boolean> {
     return new Promise((ok) => {
@@ -482,6 +567,72 @@ export class PictureTrack {
     }
     this.onChange();
   }
+  /**
+   * Plays a code picture from the project's text (recs 14-17), and plays it again whenever the text changes (an
+   * edit, an agent's `togeda picture --attach`, a collaborator's). With `handle` (Chrome, Edge: the file chosen),
+   * a save in an editor updates the project's text too (rec 16), checked every second while it plays here.
+   */
+  attachCode(v: Video, handle: { getFile(): Promise<File> } | null = null) {
+    this.detach();
+    const text = this.model.videoCodeText(v.id);
+    if (!text || !v.code) { this.state = "missing"; this.onChange(); return; }
+    const frame = this.code = new CodeFrame();
+    const kind = v.code;
+    frame.onError = (t) => console.warn("code picture", t);
+    frame.onLoaded = (r) => this.codeReported(v.id, r);
+    let shown = "";
+    const show = () => { const now = text.toString(); if (now !== shown) { shown = now; frame.load(kind, now); } };
+    show();
+    let wait = 0;
+    const off = text.subscribe(() => { clearTimeout(wait); wait = window.setTimeout(show, 120); });
+    this.codeOff = () => { clearTimeout(wait); off(); };
+    this.linked = v.id;
+    this.state = "linked";
+    this.source = "code";
+    // In the Mac app, the project folder's copy (Picture/<name>) is watched when nothing else was chosen.
+    const folder = this.fromFolder;
+    const watched = handle ?? (folder ? { getFile: async () => { const f = await folder(v); if (!f) throw new Error("not in the folder"); return f; } } : null);
+    if (watched) this.watchCode(v, watched);
+    this.onChange();
+  }
+  /**
+   * Reads the chosen file again each second (in the Mac app, the project folder's Picture/ copy, which an agent or
+   * an editor saves); a change goes into the project as the smallest edit (Undo skips it).
+   */
+  private watchCode(v: Video, handle: { getFile(): Promise<File> }) {
+    let last: { at: number; size: number; text: string } | null = null, busy = false;
+    const look = async () => {
+      if (busy || this.linked !== v.id || this.source !== "code" || document.hidden) return;
+      busy = true;
+      try {
+        const f = await handle.getFile();
+        if (last && f.lastModified === last.at && f.size === last.size) return; // unchanged on disk (a handle's file)
+        const text = await f.text();
+        const first = !last, same = last?.text === text;
+        last = { at: f.lastModified, size: f.size, text };
+        if (first || same || !this.canEdit()) return;
+        const r = readCode(v.name, text);
+        if ("error" in r) { this.notify(`Couldn't reload ${v.name}: ${r.error}.`); return; }
+        const now = this.model.video();
+        if (now?.id !== v.id) return;
+        this.model.setVideoCode(v.id, r.text, true);
+        if (Math.abs(now.dur - r.dur) > 1e-3 || now.w !== r.w || now.h !== r.h) this.model.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+        if (r.cuts.length && r.cuts.join() !== this.model.videoCuts().join()) this.model.setVideoCuts(v.id, r.cuts);
+      } catch { /* moved, or the permission went: it plays what the project has */ } finally { busy = false; }
+    };
+    this.codeTimer = window.setInterval(() => void look(), 1000);
+    void look();
+  }
+  /** What the code said once it ran: its own length and marks, kept in the project when it didn't declare them before. */
+  private codeReported(id: string, r: { duration: number | null; cuts: number[] | null }) {
+    const v = this.model.video();
+    if (!v || v.id !== id || !this.canEdit()) return;
+    const fd = 1 / this.model.videoRate().fps;
+    if (r.duration && Math.abs(r.duration - v.dur) > fd / 2) this.model.updateVideo({ ...v, dur: Math.min(86400, r.duration) });
+    const cuts = (r.cuts ?? []).filter((c) => c > 0 && c < (r.duration ?? v.dur)).sort((a, b) => a - b);
+    if (cuts.length && cuts.join() !== this.model.videoCuts().join()) this.model.setVideoCuts(id, cuts);
+  }
+
   /** Safari, Firefox: the original into the browser's storage, so a reload finds it (see keepOriginal). */
   private async keepForReload(file: File, v: Video) {
     // Unlink waits for this save to stop before it deletes the file, so a late save never brings the original back.
@@ -501,6 +652,10 @@ export class PictureTrack {
   private keeping = new Map<string, { stop: boolean; done: Promise<void> }>();
 
   private detach() {
+    this.codeOff?.();
+    this.codeOff = null;
+    clearInterval(this.codeTimer);
+    if (this.code) { const f = this.code; this.code = null; f.close(); }
     this.el.pause();
     this.el.removeAttribute("src");
     this.thumbEl.removeAttribute("src");
@@ -639,7 +794,19 @@ export class PictureTrack {
 
   /** Each frame: `t` is the song time being heard, in seconds. */
   sync(playing: boolean, t: number) {
+    this.playing = playing;
     const v = this.model.video();
+    if (v && this.state === "linked" && this.code) {
+      // A code picture runs on this clock exactly: the time of the frame showing, never a frame between two.
+      const p = this.place(), want = videoTime(p, t);
+      this.outside = want < 0 ? "before" : want >= v.dur ? "after" : null;
+      const opacity = this.outside ? "0" : "";
+      if (this.code.el.style.opacity !== opacity) this.code.el.style.opacity = opacity;
+      const f = Math.floor(want * p.rate.fps + FRAME_SLACK);
+      this.code.time(Math.max(0, Math.min(v.dur, f / p.rate.fps)), playing);
+      this.drift = 0;
+      return;
+    }
     if (!v || this.state !== "linked" || !this.url) return;
     const p = this.place(), fd = 1 / p.rate.fps;
     const dur = Number.isFinite(this.el.duration) && this.el.duration > 0 ? this.el.duration : v.dur;
@@ -720,6 +887,7 @@ export class PictureTrack {
   private making = false;
   /** A picture of frame `f` for the filmstrip, if made; asks for it otherwise. */
   thumb(f: number): ImageBitmap | null {
+    if (this.source === "code") return null; // a code picture has no filmstrip: its cut marks show on a plain strip
     const b = this.thumbs.get(f);
     if (b) return b;
     if (this.state === "linked" && !this.wanted.includes(f)) { this.wanted.push(f); void this.makeThumbs(); }
@@ -789,6 +957,8 @@ export class PictureTrack {
    * Call it inside a click: browsers open windows only then.
    */
   async popOut(o: { top?: boolean; screen?: { left: number; top: number; width: number; height: number } } = {}): Promise<boolean> {
+    // A code picture's frame talks to this page only (its parent): it stays in this window, docked or floating.
+    if (this.code) { this.notify("An animation plays in this window only: float or dock it, or choose Enter Full Screen."); return false; }
     if (this.popup && !this.popup.closed) { const old = this.popup; this.popup = null; old.close(); this.el.style.cssText = ""; }
     const v = this.model.video();
     const h = 540, wd = Math.round((h * (v?.w || 16)) / (v?.h || 9));

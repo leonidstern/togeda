@@ -22,6 +22,7 @@ import { useApp } from "./ctx";
 import { REVIEW } from "../../review/data";
 import { HeightGrip } from "./Headers";
 import { ScrubField } from "./ScrubField";
+import { PinButton, PicturePins } from "./PicturePins";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-1.5 ml-1 rounded-1 flex-none";
@@ -150,7 +151,8 @@ function useVideoHost(on: boolean) {
   const { picture } = useApp();
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (on && host.current && picture.track.el.parentElement !== host.current) host.current.prepend(picture.track.el);
+    const el = picture.track.view();
+    if (on && host.current && el.parentElement !== host.current) host.current.prepend(el);
   });
   return host;
 }
@@ -177,7 +179,14 @@ function TcOverlay() {
 /** The picture's menu on a right-click: sizes, full screen, pop out, on top, overlay. */
 function useWindowMenu() {
   const app = useApp();
-  return (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); app.act.openMenu(e.clientX, e.clientY, app.picture.edit.windowItems()); };
+  return (e: React.MouseEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    // Where on the picture (0 to 1), for Add Comment Here… and Ask Agent Here… on that spot.
+    const v = app.model.video(), r = (e.currentTarget as HTMLElement).getBoundingClientRect(), aspect = v?.w && v.h ? v.w / v.h : 16 / 9;
+    const w = Math.min(r.width, r.height * aspect), h = w / aspect, x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
+    const spot = x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { k: "spot" as const, x: Math.round(x * 1e4) / 1e4, y: Math.round(y * 1e4) / 1e4, w: 0, h: 0 } : undefined;
+    app.act.openMenu(e.clientX, e.clientY, app.picture.edit.windowItems(spot));
+  };
 }
 /** The Window ▾ button in the picture's title bar: the same menu. */
 function WindowMenuButton() {
@@ -190,7 +199,24 @@ function WindowMenuButton() {
   );
 }
 
-/** The picture over the timeline: drag its title bar to move it, its corner to size it. */
+/** Where a drag on the picture window's frame sizes it from: an edge or a corner (n = top, w = left). */
+type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+const EDGES: { e: Edge; cls: string }[] = [
+  { e: "n", cls: "inset-x-3 -top-1 h-2 cursor-ns-resize" }, { e: "s", cls: "inset-x-3 -bottom-1 h-2 cursor-ns-resize" },
+  { e: "w", cls: "inset-y-3 -left-1 w-2 cursor-ew-resize" }, { e: "e", cls: "inset-y-3 -right-1 w-2 cursor-ew-resize" },
+  { e: "nw", cls: "-left-1 -top-1 size-3 cursor-nwse-resize" }, { e: "se", cls: "-right-1 -bottom-1 size-3 cursor-nwse-resize" },
+  { e: "ne", cls: "-right-1 -top-1 size-3 cursor-nesw-resize" }, { e: "sw", cls: "-left-1 -bottom-1 size-3 cursor-nesw-resize" },
+];
+/** The window's title bar: one line, two when narrow (it wraps). */
+const barH = (w: number) => (w < 560 ? 52 : 26);
+
+/**
+ * The picture over the timeline: drag its title bar to move it, any edge or
+ * corner to size it (Leo 2026-11-29, "drag as enlarge this window with
+ * picture"; it was one hidden corner). The picture keeps its shape, the
+ * window stays on screen, and a double-click on the title bar fills the
+ * screen and goes back, as a Mac window zooms.
+ */
 export function PictureWindow() {
   const app = useApp();
   useSignal(app.ui);
@@ -203,37 +229,67 @@ export function PictureWindow() {
   // While dragging, the box here; otherwise the saved one, which the menu's sizes set.
   const [dragBox, setDrag] = useState<WindowBox | null>(null);
   const [, setSize] = useState(0);
+  // The box before a double-click filled the screen, to go back to.
+  const before = useRef<WindowBox | null>(null);
   useEffect(() => { if (!shown) return; const f = () => setSize((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, [shown]);
   const box = dragBox ?? pic.box;
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
-  const w = Math.max(200, Math.min(box.w, innerWidth - 32)), h = w / aspect + (w < 560 ? 52 : 26); // the title bar wraps to two lines when narrow
+  // As wide as fits: the screen's width, and its height with the title bar.
+  const tall = (innerHeight - 26) * aspect, maxW = Math.max(200, Math.min(innerWidth, tall >= 560 ? tall : (innerHeight - 52) * aspect));
+  const fit = (w: number) => Math.max(200, Math.min(w, maxW));
+  const w = fit(box.w), h = w / aspect + barH(w);
   // At first right of the timeline, clear of the comments or history panel (300 px) when it's open.
   const side = app.collab()?.panel ? 300 : 0;
   const x = box.x < 0 ? Math.max(0, innerWidth - side - w - 24) : Math.max(0, Math.min(box.x, innerWidth - w));
   const y = box.y < 0 ? 140 : Math.max(0, Math.min(box.y, innerHeight - h));
-  const drag = (e: React.PointerEvent, resize: boolean) => {
+  const drag = (e: React.PointerEvent, edge: Edge | null) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
     e.preventDefault();
-    const x0 = e.clientX, y0 = e.clientY, start = { x, y, w };
-    let last = { ...start };
+    e.stopPropagation();
+    const x0 = e.clientX, y0 = e.clientY, start = { x, y, w }, startH = h;
+    let last = { ...start }, moved = false;
     const move = (ev: PointerEvent) => {
-      last = resize ? { ...start, w: Math.max(200, start.w + ev.clientX - x0) } : { ...start, x: start.x + ev.clientX - x0, y: start.y + ev.clientY - y0 };
+      const dx = ev.clientX - x0, dy = ev.clientY - y0;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return; // a click (or a double-click's first) moves nothing
+      moved = true;
+      if (!edge) { last = { ...start, x: start.x + dx, y: start.y + dy }; setDrag(last); return; }
+      // How much wider: from the side dragged, and for a corner whichever pulls further.
+      const byX = edge.includes("e") ? dx : edge.includes("w") ? -dx : null;
+      const byY = edge.includes("s") ? dy * aspect : edge.includes("n") ? -dy * aspect : null;
+      const grow = byX === null ? byY! : byY === null ? byX : Math.abs(byX) > Math.abs(byY) ? byX : byY;
+      const nw = fit(start.w + grow), nh = nw / aspect + barH(nw);
+      // The opposite edge stays where it was.
+      last = { w: nw, x: edge.includes("w") ? start.x + start.w - nw : start.x, y: edge.includes("n") ? start.y + startH - nh : start.y };
       setDrag(last);
     };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); pic.setBox(last); setDrag(null); };
+    const up = () => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+      if (!moved) return;
+      before.current = null; // moved or sized by hand: a double-click fills the screen again
+      pic.setBox(last); setDrag(null);
+    };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+  };
+  const zoom = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    if (before.current) { pic.setBox(before.current, true); before.current = null; return; }
+    before.current = { x, y, w };
+    const fw = fit(1e9), fh = fw / aspect + barH(fw);
+    pic.setBox({ w: fw, x: Math.round((innerWidth - fw) / 2), y: Math.max(0, Math.round((innerHeight - fh) / 2)) }, true);
   };
   return (
     <div id="picture-window" className={cx("fixed z-30 flex flex-col", popPanel)}
       style={{ left: x, top: y, width: w }}>
-      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-xs cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, false)}>
+      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-xs cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, null)} onDoubleClick={zoom}
+        data-info="Picture window: drag here to move it, any edge or corner to size it; double-click to fill the screen and back">
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
         <span className="text-text2 whitespace-nowrap">Offset {pic.offset} frame{Math.abs(pic.offset) === 1 ? "" : "s"}</span>
         {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => void app.picture.edit.setOffset()}>Set Offset…</Button>}
+        <PinButton />
         {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("dock")}>Dock</Button>}
         <WindowMenuButton />
         <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
@@ -242,8 +298,11 @@ export function PictureWindow() {
       <div ref={host} data-picture-host onContextMenu={onMenu} className="relative bg-black [container-type:size]" style={{ height: w / aspect }}>
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
         <TcOverlay />
-        <span aria-hidden className="absolute right-0 bottom-0 size-4 cursor-nwse-resize" onPointerDown={(e) => drag(e, true)} />
+        <PicturePins />
+        {/* A 1 px mark in the corner says it sizes; every edge and corner does. */}
+        <span aria-hidden className="absolute right-[3px] bottom-[3px] size-2 border-r border-b border-white/50 pointer-events-none" />
       </div>
+      {EDGES.map(({ e, cls }) => <span key={e} aria-hidden data-picture-edge={e} className={cx("absolute z-10", cls)} onPointerDown={(ev) => drag(ev, e)} />)}
     </div>
   );
 }
@@ -263,12 +322,14 @@ export function PictureDock() {
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
+        <PinButton />
         <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("float")}>Float</Button>
         <WindowMenuButton />
       </div>
       <div ref={host} data-picture-host onContextMenu={onMenu} className="relative flex-1 min-h-0 [container-type:size]">
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
         <TcOverlay />
+        <PicturePins />
       </div>
     </div>
   );
