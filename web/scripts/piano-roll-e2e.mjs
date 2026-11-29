@@ -665,6 +665,8 @@ if (seen) {
   await page.mouse.move(bar0.x + bar0.width - 30, bar0.y - 40, { steps: 5 });
   await page.mouse.up();
   ok("dragging the bar up makes the lanes taller", (await page.evaluate(() => __arrange.st.rollLaneH)) > lh0);
+  // No toast left over from earlier steps in the shot.
+  if (SHOTS) await page.evaluate(() => { const t = document.getElementById("toast"); if (t) t.style.visibility = "hidden"; });
   if (SHOTS) await page.locator("#bottom").screenshot({ path: join(SHOTS, "roll-layout.png") }).catch(() => {});
   await page.click('#roll-lanes [data-lane="cc:1"]');
   await page.locator("#roll-lanes").dblclick({ position: { x: bar0.width - 30, y: 10 } });

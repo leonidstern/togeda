@@ -5991,7 +5991,12 @@ commands.push(
     // A track header clicked after the clips: Clip View follows that track (Bottom.tsx), so the strip shows it.
     const follow = st.trackClick === st.selection && !!st.selectedTrack && holdsClips(model.track(st.selectedTrack));
     const c = !follow && st.selection.length ? model.clipById(st.selection[0].split("@")[0]) : undefined, t = c?.span.t ?? st.selectedTrack;
-    if (st.rollExpanded && t) requestAnimationFrame(() => requestAnimationFrame(() => reveal(t, c ? c.span.s : null)));
+    if (st.rollExpanded && t) requestAnimationFrame(() => requestAnimationFrame(() => {
+      reveal(t, c ? c.span.s : null);
+      // The strip is short: the track's top (its name) goes to the strip's top, not its bottom edge.
+      const r = rows.find((x) => x.key === t);
+      if (r) { scrollYTo(r.y); invalidate(); }
+    }));
   }, viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+Shift+P"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
