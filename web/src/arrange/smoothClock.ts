@@ -36,12 +36,16 @@ export class SmoothClock {
     const dt = Math.min(now - this.at, 250) / 1000; // a frame after a hidden tab: catch up below, not by guessing
     if (raw !== this.raw) { this.raw = raw; this.rawAt = now; }
     const stalled = now - this.rawAt > SmoothClock.STALL * 1000;
-    const ahead = stalled ? this.pos : this.pos + dt * rate, gap = raw - ahead;
-    if (Math.abs(gap) > SmoothClock.JUMP * rate) return this.reset(raw, now);
+    // A jump is the engine away from where the playhead is now (not from where it would run to: after a wait
+    // and a slow frame that guess is a frame ahead, and the engine's next block isn't a jump).
+    if (Math.abs(raw - this.pos) > SmoothClock.JUMP * rate) return this.reset(raw, now);
     this.at = now;
     if (stalled) return this.pos; // waits where it is (at most STALL ahead of the engine) until the engine moves
-    // Closing the gap never moves it back: a little ahead, it slows down instead.
-    this.pos = Math.max(this.pos, ahead + gap * (1 - Math.exp(-dt / SmoothClock.FOLLOW)));
+    const ahead = this.pos + dt * rate, gap = raw - ahead;
+    // Closing the gap never moves it back, and it never runs more than STALL ahead of the engine: a little
+    // ahead, it slows down instead.
+    const to = Math.min(ahead + gap * (1 - Math.exp(-dt / SmoothClock.FOLLOW)), raw + SmoothClock.STALL * rate);
+    this.pos = Math.max(this.pos, to);
     return this.pos;
   }
   private reset(raw: number, now: number): number {

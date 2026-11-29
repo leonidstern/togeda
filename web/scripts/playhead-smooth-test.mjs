@@ -92,6 +92,12 @@ for (const [name, wait] of [["browser, 600 ms wait", 600], ["native, 1.2 s wait"
   check(back === 0, `${name}: never steps back (${back} times)`);
   check(lead < 80, `${name}: at most ${lead.toFixed(0)} ms ahead of the engine while it waits`);
 }
+// A slow display (a frame every 50 ms) across the end of a wait: the engine's next block is no jump back.
+{
+  const c = new SmoothClock(), r0 = 10 * RATE;
+  const a = c.read(r0, true, RATE, 1000), b = c.read(r0, true, RATE, 1050), d = c.read(r0 + 512, true, RATE, 1100);
+  check(a <= b && b <= d, `50 ms frames over a wait's end: ${((b - r0) / RATE * 1000).toFixed(1)} then ${((d - r0) / RATE * 1000).toFixed(1)} ms, never back`);
+}
 
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all ok");
