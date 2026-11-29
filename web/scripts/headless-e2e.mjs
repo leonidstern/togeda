@@ -131,6 +131,14 @@ try {
     const got = look("clean", "dark", "pad", "slow", "no", "mud");
     ok(got.top[0].name === "Dark Clean" && got.of === 5 && got.ms < 1000, `library sounds: the clean dark slow pad first, copies left out (${got.top.map((x) => x.name).join(", ")}, ${got.ms} ms)`);
     ok(look("bright", "pad").top[0].name === "Bright Clean" && look("fast", "pluck").top[0].name === "Fast Pluck", "library sounds: bright and fast pluck find their own");
+    // library fx-sounds: the FX map by words (what fx … mix --fx-like picks): a long clean tail, not the dirty or loud one.
+    const FD = join(LD, "fx-vibes");
+    mkdirSync(FD, { recursive: true });
+    const fx = (name, delta) => ({ product: "Omnisphere", kind: "rack", name, folder: "Racks/Test", source: "pad", delta: { wet: 0, decay: 0, wm: 0, cen: 0, grit: 0, harsh: 0, level: 0, motion: 0, ...delta } });
+    [fx("Long Clean", { decay: 900, wet: 0.05 }), fx("Long Dirty", { decay: 950, grit: 0.4 }), fx("Long Loud", { decay: 1000, level: 9 }), fx("Short", { decay: 50 }), { ...fx("Drum one", { decay: 2000 }), source: "drum" }]
+      .forEach((r, i) => writeFileSync(join(FD, `${i}.json`), JSON.stringify(r)));
+    const fxTop = JSON.parse(execFileSync(process.execPath, [CLI, "library", "fx-sounds", "Omnisphere", "longer", "tail", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
+    ok(fxTop[0]?.name === "Long Clean" && !fxTop.some((r) => r.name === "Drum one"), `library fx-sounds: a long clean tail first, read on the pad (${fxTop.map((r) => r.name).join(", ")})`);
   }
 
   // Batch: one save, one name; history, diff, backups.
