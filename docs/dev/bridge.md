@@ -407,6 +407,22 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   `setState {track, key, data, params}` gives new settings to the playing
   plug-in (Load Preset of the same plug-in, Compare, Undo); the hello's
   `can` lists it and `liveTrack` for the page to check.
+- Live edits 2 (Leo 2026-11-29, "do recs" 1-9 on the second page): the
+  page's focus adds every track a touched one plays or sends into
+  (`Engine.downstream`), and the Browser worker leads focused links by
+  latency + a block + max(1536, round trip p99 x 1.5 + 4 ms + 2 quanta) plus
+  the lanes below (`focus` to the worker, back to 300 ms on a dropout).
+  Main's and returns' input mixes in the send path ramp fader, pan, send and
+  mute moves and take live drags (`BridgeStreams::smooth`, `live`; exports
+  leave them off). A jump or a loop change while playing starts a lane
+  soft: block flag `kSoft` (4), the chain skips plug-in resets, the stream
+  keeps the held notes (a loop change keeps the ones still sounding), a
+  one-block pre-roll (gear keeps its own), and without a plug-in on Main a
+  jump doesn't hold the output (plug-in tracks play dry until back). New
+  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
+  Stopped in Native, the `midiThru` track's chain plays live through
+  `Chain::playLive` each output block (epoch `kLiveEpoch`); live MIDI older
+  than 250 ms without blocks is dropped.
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track

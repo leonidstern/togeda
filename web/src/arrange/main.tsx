@@ -575,9 +575,12 @@ function midiTarget(): string | null {
 }
 // Its instrument plays along (the app sends it the controllers directly): kept up to date as arming and selection change.
 setInterval(() => bridge.midiThru(midiTarget()), 200);
-// The tracks I'm touching play with a short lead in Native (Leo 2026-11-29, live edits): the selected track and
+// The tracks I'm touching play with a short lead (Leo 2026-11-29, live edits), with the plug-ins they play into: the selected track and
 // the one my controller plays (plus any with its plug-in window open, which the client adds).
-setInterval(() => bridge.focus([st.selectedTrack, midiTarget()].map((t) => t && autoNode(t))), 200);
+setInterval(() => {
+  const touched = [st.selectedTrack, midiTarget()].map((t) => t && autoNode(t)).filter((t): t is string => !!t);
+  bridge.focus(touched, (t) => engine.downstream([t]));
+}, 200);
 // The Fades dialog's state, here as the page's first render asks for it (applyFades and the rest are with the commands).
 let fadesOpen = false;
 let lastFades: FadeSettings | null = null;
@@ -2865,10 +2868,20 @@ function toggleLoop() {
 let TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
 function setTempo(v: number) {
   if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return; }
+  // A take is recorded on one timeline: its audio is a run of frames and its notes' ticks come from the tempo.
+  if (rec.on) { toast("Stop recording to change the tempo"); ui.bump(); return; }
   // The tempo where the playhead is: the first tempo, or the tempo point in force there.
   const at = playheadTick();
   if (v === model.tempoMap().bpmAt(model.tempoMap().points.filter((p) => p.tick <= at).at(-1)?.tick ?? 0)) return;
   undo.step("Change Tempo", () => model.setTempo(v, at));
+  // While playing, the playhead stays on its beat (Logic, Live): the same tick at the new tempo, crossfaded.
+  // Play Selection's start and end (ticks) stay.
+  if (engine.playing()) {
+    const end = stopAt, from = playStart;
+    locate(at);
+    playStart = from;
+    if (end !== null) { stopAt = end; applyLoop(); }
+  }
   let noted = false;
   try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);

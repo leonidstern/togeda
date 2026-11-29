@@ -1328,16 +1328,28 @@ export class BridgeClient {
   /** This page takes the MIDI controllers (a click in it). */
   /** The track whose instrument plays what the controllers play (pick 1), or none. */
   /** Tracks I'm touching (selected, played from my controller) and tracks with their plug-in window open run with a
-   *  short lead in Native, so a knob, preset or note there is heard almost at once (Leo 2026-11-29, live edits;
-   *  Logic's live track). Sent only when it changes, and only to an app that can. */
-  focus(tracks: (string | null)[]) {
-    if (this.state !== "ready" || !this.nativeOnNow || !this.can.has("liveTrack")) { this.focusSent = ""; return; }
-    const ids = new Set(tracks.filter((t): t is string => !!t));
-    for (const e of this.editors) ids.add(e.split("|")[0]);
-    const sig = [...ids].sort().join("|");
+   *  short lead, so a knob, preset or note there is heard almost at once (Leo 2026-11-29, live edits; Logic's live
+   *  track), and so do the plug-ins they play or send into (below: the tracks a track's sound goes through, itself
+   *  included), so a fader into Main's or a return's plug-in is heard at once too (live edits 2). In Native the app
+   *  leads them (an app that can); in Browser this page's worker does, from the round trips it measures (live edits 3).
+   *  Sent only when it changes. */
+  focus(tracks: (string | null)[], below: (track: string) => Set<string> = (t) => new Set([t])) {
+    if (this.state !== "ready") { this.focusSent = ""; return; }
+    const touched = new Set(tracks.filter((t): t is string => !!t));
+    for (const e of this.editors) touched.add(e.split("|")[0]);
+    const ids = new Map<string, string[]>();
+    for (const t of touched) for (const d of below(t)) if (!ids.has(d)) ids.set(d, [...below(d)].filter((x) => x !== d));
+    const native = this.nativeOnNow;
+    if (native && !this.can.has("liveTrack")) { this.focusSent = ""; return; }
+    // Browser: each track's tracks below count too (an Output changed between two touched tracks).
+    const sig = native ? "n:" + [...ids.keys()].sort().join("|")
+      : "b:" + [...ids].map(([t, b]) => `${t}>${[...b].sort().join(",")}`).sort().join("|");
     if (sig === this.focusSent) return;
+    if (native && this.focusSent.startsWith("b:")) this.post({ type: "focus", tracks: [] });
+    if (!native && this.focusSent.startsWith("n:")) this.send({ t: "nativeFocus", tracks: [] });
     this.focusSent = sig;
-    this.send({ t: "nativeFocus", tracks: [...ids] });
+    if (native) this.send({ t: "nativeFocus", tracks: [...ids.keys()] });
+    else this.post({ type: "focus", tracks: [...ids].map(([track, b]) => ({ track, below: b })) });
   }
   private focusSent = "";
   midiThru(track: string | null) { if (this.state === "ready" && track !== this.thru) { this.thru = track; this.send({ t: "midiThru", track }); } }

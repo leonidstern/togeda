@@ -88,6 +88,7 @@ const bool gPlayerSetUp = (gPlayer.declick = true, gPlayer.live = &gLive, true);
 // Plug-in tracks (daw/bridge.h): shared with the bridge worker.
 daw::BridgeLink gLinks[daw::kBridgeLinks];
 daw::BridgeStreams gStreams(gLinks);
+const bool gStreamsSetUp = (gStreams.smooth = true, gStreams.live = &gLive, true);
 // Main's live loudness (daw::LiveLoudness), measured on the mix while
 // playing, before Mono folds it: momentary, short-term, integrated, true peak.
 daw::LiveLoudness gLoudness(48000);
@@ -181,14 +182,16 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         return true;
     }
 
+    // The song it replaces stays until this quantum is made: an edit under the playhead crossfades from it.
+    // Its seq is published only after that (freeRetired frees sources older than the playing seq).
+    daw::Snapshot* replaced = nullptr;
+    uint64_t adopted = 0;
     if (daw::Snapshot* next = gPending.exchange(nullptr, std::memory_order_acq_rel)) {
-        const uint32_t w = gRetireW.load(std::memory_order_relaxed);
-        if (gCurrent && w - gRetireR.load(std::memory_order_acquire) < kRetired) {  // ring full: leak it rather than free here
-            gRetired[w % kRetired].store(gCurrent, std::memory_order_relaxed);
-            gRetireW.store(w + 1, std::memory_order_release);
-        }
+        replaced = gCurrent;
+        if (replaced) gPlayer.swapped(*replaced, *next);
         gCurrent = next;
-        gPlayingSeq.store(next->seq, std::memory_order_release);
+        adopted = next->seq;
+        if (!replaced) gPlayingSeq.store(adopted, std::memory_order_release);
     }
     bool restart = false;
     switch (gPlayCmd.exchange(0, std::memory_order_acq_rel)) {
@@ -260,6 +263,15 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         gPeaks[kMaxTracks].store(master, std::memory_order_relaxed);
     gPlaying.store(gTransport.playing ? 1 : 0, std::memory_order_relaxed);
     gPosition.store(gTransport.position, std::memory_order_relaxed);
+    if (replaced) {
+        gPlayer.swapped(nullptr);
+        const uint32_t w = gRetireW.load(std::memory_order_relaxed);
+        if (w - gRetireR.load(std::memory_order_acquire) < kRetired) {  // ring full: leak it rather than free here
+            gRetired[w % kRetired].store(replaced, std::memory_order_relaxed);
+            gRetireW.store(w + 1, std::memory_order_release);
+        }
+        gPlayingSeq.store(adopted, std::memory_order_release);  // the old song's last read was this quantum's
+    }
     gQuanta.fetch_add(1, std::memory_order_relaxed);
     return true;
 }

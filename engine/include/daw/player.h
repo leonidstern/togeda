@@ -307,14 +307,19 @@ public:
     // ext as in process (a bridged track's processed audio, offset 0); null
     // entries render dry.
     static void renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
-                            RouteBuffers& rb, const float* const* ext = nullptr);
+                            RouteBuffers& rb, const float* const* ext = nullptr, TrackSmooth* sm = nullptr,
+                            const LiveControls* lv = nullptr);
 
     // What the master's plug-ins get: the mix before the master volume, as
     // process would play it, for `frames` (<= kMaxBlock) from `pos` with no
     // loop. ext as in renderInput. trackPeaks (optional, size >= tracks)
     // receive the tracks' peaks, as process gives them.
     static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                          const float* const* ext = nullptr, float* trackPeaks = nullptr);
+                          const float* const* ext = nullptr, float* trackPeaks = nullptr, TrackSmooth* sm = nullptr,
+                          const LiveControls* lv = nullptr);
+    // sm (kMaxTracks, playback only): ramps fader, pan, sends and mutes from
+    // what this stream played, as process does; lv: live drags (Leo
+    // 2026-11-29, a fader into a plug-in on Main or a return moves smoothly).
 
     // Playback only (the shell's; export leaves these off so a bounce is the
     // song exactly): live drags, and short fades wherever the audio would
@@ -340,6 +345,16 @@ private:
     // The mix at pos with no plug-ins, after the master volume, for a fade
     // out of where playback was (into oldL/oldR, overwritten).
     void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);
+public:
+    // A new song arrives (an edit): when what plays under the playhead changed (a clip moved, trimmed, cut,
+    // deleted, its gain or fades), the next process() crossfades from `old` to it over kDeclick (Leo 2026-11-29,
+    // live edits 7), so an edit doesn't click. `old` must live until swapped(nullptr) after that process().
+    void swapped(const Snapshot& old, const Snapshot& now);
+    void swapped(std::nullptr_t) { xfSnap_ = nullptr; }
+private:
+    const Snapshot* xfSnap_ = nullptr;
+    int xfLeft_ = 0;
+    TrackSmooth xfSmooth_[kMaxTracks];  // the fader ramps the song before an edit fades out with
     // Crossfades `frames` of out (from playback) with where playback was, as
     // far as a running transport fade goes.
     void fade(const Snapshot& s, float* outL, float* outR, int frames);

@@ -1453,6 +1453,16 @@ void Bridge::wireNative(const Session& s) {
     }
     native_->setLinks(links);
     focusNative();
+    thruNative(s);
+}
+
+// The track the controllers play, for Native's live instrument while stopped (live edits 5).
+void Bridge::thruNative(const Session& s) {
+    if (!native_ || nativeConn_ != s.conn->id) return;
+    const auto k = nativeLinks_.find(s.thru);
+    const auto tr = s.tracks.find(s.thru);
+    if (s.thru.empty() || k == nativeLinks_.end() || tr == s.tracks.end() || !tr->second.chain) native_->setThru(-1, nullptr);
+    else native_->setThru(k->second, tr->second.chain);
 }
 
 void Bridge::focusNative() {
@@ -1506,9 +1516,13 @@ void Bridge::flushNative() {
     json missing = json::array();
     for (auto& h : st.missing)
         if (nativeMissing_.insert(h).second) missing.push_back(h);
-    // Quiet while stopped: one state when it stops, then only news.
-    if (!st.playing && !nativePlayed_ && missing.empty()) return;
+    // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays
+    // live (live edits 5) and once more when it went quiet.
+    bool sounding = false;
+    for (float p : st.peaks) sounding = sounding || p > 1e-5f;
+    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty()) return;
     nativePlayed_ = st.playing;
+    nativeSounded_ = sounding;
     json loud = json::array();  // null for -inf (none yet)
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
     json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
@@ -2275,6 +2289,7 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
     if (t == "midiThru") {  // {track} or {track: null}: where controllers play live (pick 1)
         auto tr = msg.find("track");
         s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
+        thruNative(s);
         return true;
     }
     if (t == "midiFocus") {
@@ -2692,6 +2707,7 @@ void Bridge::sendStats() {
         json tracks = json::array();
         for (auto& [track, ts] : sp->tracks) {
             if (!ts.chain) continue;
+            ts.chain->sweep();  // plug-ins taken out that have faded away
             const Chain::Stats cs = ts.chain->takeStats();
             json slots = json::array();
             for (const auto& sl : cs.slots) slots.push_back({{"key", sl.key}, {"load", sl.load}, {"asleep", sl.asleep}});

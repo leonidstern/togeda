@@ -25,7 +25,8 @@ export type ToWorker =
   | { type: "json"; msg: unknown }
   | { type: "links"; tracks: Record<string, number> }   // track id -> link index
   | { type: "render"; stream: number; on: boolean }     // a render chain's output goes to the page (client.render)
-  | { type: "block"; data: ArrayBuffer };               // a render chain's input block, sent as is
+  | { type: "block"; data: ArrayBuffer }                // a render chain's input block, sent as is
+  | { type: "focus"; tracks: { track: string; below: string[] }[] }; // tracks being touched, and the ones that take their audio
 
 export type LinkStats = { track: string; rtt50: number; rtt95: number; rttMax: number; minAheadMs: number;
   dropouts: number; warmup: number; latency: number; blocks: number };
@@ -45,6 +46,13 @@ const linkOfTrack = new Map<string, number>();
 const linkOfStream = new Map<number, number>();
 const streamOfLink = new Map<number, number>();
 const rtts = new Map<number, number[]>();
+// The Browser engine's live lead (Leo 2026-11-29, live edits 3): a lane being touched leads by what its round trips
+// need, not 300 ms; the lanes that take its audio (below) leave room for theirs. A dropout sends it back to the safe lead
+// until the focus moves away and comes back, as Native does (bridge/src/core/NativeEngine.cpp linkThread).
+const recent = new Map<number, number[]>();   // the last round trips per link, ms
+const focusBelow = new Map<number, number[]>(); // focused link -> the links that take its audio
+const liveDrops = new Map<number, number>(), liveOff = new Set<number>();
+const QUANTUM = 128, RATE = 48000;
 const renderStreams = new Set<number>();
 let sentBytes = 0, recvBytes = 0;
 
@@ -62,10 +70,45 @@ function setLatency(k: number, samples: number, realign = false, lead = 0) {
   Atomics.store(i32, word(k, W.cue), Math.max(0, lead | 0));
   const old = Atomics.load(i32, word(k, W.latency));
   Atomics.store(i32, word(k, W.latency), samples);
-  Atomics.store(i32, word(k, W.horizon), Math.min(MAX_HORIZON, BASE_HORIZON + samples));
+  Atomics.store(i32, word(k, W.horizon), horizonOf(k, samples));
   // The running epoch is aligned for the old latency. A bridge that realigns
   // fades it into the new one; with an older one, restart the stream.
   if (old !== samples && !realign) Atomics.store(i32, word(k, W.resetReq), 1);
+}
+
+function horizonOf(k: number, latency: number) {
+  const safe = Math.min(MAX_HORIZON, BASE_HORIZON + latency);
+  const below = focusBelow.get(k);
+  if (!below || liveOff.has(k)) return safe;
+  const list = [...(recent.get(k) ?? [])].sort((a, b) => a - b);
+  if (list.length < 8) return safe;  // no round trips measured yet
+  const p99 = list[Math.min(list.length - 1, Math.floor(0.99 * list.length))];
+  const net = Math.max(1536, Math.ceil(((p99 * 1.5 + 4) * RATE) / 1000) + 2 * QUANTUM);
+  let lead = latency + BLOCK + net;
+  for (const d of below) lead += Math.max(0, Atomics.load(i32, word(d, W.latency))) + 2 * BLOCK;
+  return Math.min(safe, lead);
+}
+
+// The tracks the page last said are touched, by track: resolved to links again whenever the links change.
+let focusAsked: { track: string; below: string[] }[] = [];
+function resolveFocus() {
+  focusBelow.clear();
+  for (const f of focusAsked) {
+    const k = linkOfTrack.get(f.track);
+    if (k !== undefined) focusBelow.set(k, f.below.map((t) => linkOfTrack.get(t)).filter((d): d is number => d !== undefined && d !== k));
+  }
+  leads();
+}
+
+function leads() {
+  if (!buf) return;
+  for (const k of trackOfLink.keys()) {
+    const drops = Atomics.load(i32, word(k, W.dropouts));
+    if (!focusBelow.has(k)) { liveDrops.delete(k); liveOff.delete(k); }
+    else if (!liveDrops.has(k) || drops < liveDrops.get(k)!) liveDrops.set(k, drops);  // from now (a new play counts from 0)
+    else if (drops > liveDrops.get(k)!) liveOff.add(k);
+    Atomics.store(i32, word(k, W.horizon), horizonOf(k, Atomics.load(i32, word(k, W.latency))));
+  }
 }
 
 // Engine -> bridge: send every block written since last time.
@@ -134,6 +177,9 @@ function receive(data: ArrayBuffer) {
     const list = rtts.get(k) ?? [];
     list.push(performance.now() - sent);
     rtts.set(k, list);
+    const last = recent.get(k) ?? recent.set(k, []).get(k)!;
+    last.push(performance.now() - sent);
+    if (last.length > 128) last.shift();
   }
 }
 
@@ -200,6 +246,10 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     case "block":
       if (ws?.readyState === WebSocket.OPEN) { ws.send(m.data); sentBytes += m.data.byteLength; }
       break;
+    case "focus":
+      focusAsked = m.tracks;
+      resolveFocus();
+      break;
     case "links":
       trackOfLink.clear(); linkOfTrack.clear();
       for (const [track, k] of Object.entries(m.tracks)) { trackOfLink.set(k, track); linkOfTrack.set(track, k); }
@@ -207,9 +257,11 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         linkOfStream.delete(streamOfLink.get(k)!); streamOfLink.delete(k);
         if (buf) Atomics.store(i32, word(k, W.cue), 0);
       }
+      resolveFocus();  // a track that just got a plug-in, still touched, leads short at once
       break;
   }
 };
 
 setInterval(pump, 2);
 setInterval(stats, 1000);
+setInterval(leads, 50);

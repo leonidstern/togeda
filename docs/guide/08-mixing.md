@@ -531,7 +531,15 @@ Togeda says so. It's there within a minute.
   as Logic's live track: a knob, a preset or a note there is heard about
   0.1 s later instead of 0.3 s. The other tracks keep a safe lead so heavy
   sessions don't drop out. A track that drops out goes back to the safe lead
-  until you select it again.
+  until you select it again. This works in both Playback Engines, and it
+  reaches the plug-ins your track plays into: move a fader into a return's
+  reverb or a limiter on Main and you hear it right away, smoothly.
+- **Tails ring on.** Jump or change the loop while the project plays and
+  reverbs, delays and held notes carry on instead of cutting off. With no
+  plug-in on Main, tracks without plug-ins play from the new place at once;
+  with one, the project waits a moment for Main's plug-ins, as before.
+- **No clicks.** Adding or removing a plug-in fades it in or out, and an
+  edit under the playhead (a deleted clip, a clip gain change) crossfades.
 - Main's loudness meter and Mono work too.
 - Warped clips and Session View clips play as well. The app makes each
   warped clip's audio itself. A clip you just changed plays at once,
