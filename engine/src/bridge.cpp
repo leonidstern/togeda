@@ -30,15 +30,6 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
     // (an off twice does nothing; their note ons stay counted as held, so they get an off too).
     const bool had = L.active || (mode == 1 && L.was);
     L.was = false;
-    if (mode && had)
-        for (int32_t r = B.sendR.load(std::memory_order_acquire), w = B.sendW.load(std::memory_order_relaxed); r < w; ++r) {
-            const BridgeSendSlot& sent = B.send[uint32_t(r) % kBridgeSlots];
-            if (sent.epoch != L.epoch) continue;
-            for (int e = 0; e < std::min(sent.events, kBridgeEvents); ++e) {
-                const int kind = sent.event[e].status & 0xF0, p = sent.event[e].data1 & 0x7F;
-                if (kind == 0x80 || (kind == 0x90 && sent.event[e].data2 == 0)) L.held[p >> 6] |= uint64_t(1) << (p & 63);
-            }
-        }
     if (mode && had && L.part > 0) {
         const BridgeSendSlot& open = B.send[uint32_t(B.sendW.load(std::memory_order_relaxed)) % kBridgeSlots];
         for (int e = std::min(open.events, kBridgeEvents) - 1; e >= 0; --e) {
@@ -48,6 +39,15 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
             else if (kind == 0x80 || kind == 0x90) L.held[p >> 6] |= bit;
         }
     }
+    if (mode && had)
+        for (int32_t r = B.sendR.load(std::memory_order_acquire), w = B.sendW.load(std::memory_order_relaxed); r < w; ++r) {
+            const BridgeSendSlot& sent = B.send[uint32_t(r) % kBridgeSlots];
+            if (sent.epoch != L.epoch) continue;
+            for (int e = 0; e < std::min(sent.events, kBridgeEvents); ++e) {
+                const int kind = sent.event[e].status & 0xF0, p = sent.event[e].data1 & 0x7F;
+                if (kind == 0x80 || (kind == 0x90 && sent.event[e].data2 == 0)) L.held[p >> 6] |= uint64_t(1) << (p & 63);
+            }
+        }
     L.active = true;
     ++starts_;
     L.epoch = B.epoch.load(std::memory_order_relaxed) + 1;
