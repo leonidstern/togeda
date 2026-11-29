@@ -35,6 +35,13 @@ headless on their Mac with one tool, this command line, and no web tools.
 - **References:** a link the person gave or asked about: `taste add "<name>"
   <link> --on-request` fetches and measures it (their ask counts). A file:
   `music <file>`, `compare . <file> --deep`.
+- **The piece:** a comment made from a right-click points at a piece: some
+  notes, a whole track, a plug-in, an automation lane, a slot or scene.
+  `comments` lists it as `piece` with `read`, the command that reads exactly
+  that (`notes . #<clip> --ids …`, `fx . <track> show <n>`, `auto . <track>
+  …`). Change that piece and leave the rest; `diff . --comment <id>` says
+  what changed since the person wrote it (`heard`). `comment … --notes
+  #<clip>[:id,id]` or `--fx <n> --track <t>` points your own note at one.
 - **Choices:** `reply . <id> "<question>" --choice "<what>" --hint "<why>"
   … --recommend A`, each choice one short line without a letter or number
   (the app letters them).

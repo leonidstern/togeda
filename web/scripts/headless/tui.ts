@@ -368,7 +368,7 @@ export async function tui(path: string, host: TuiHost): Promise<void> {
     try { brief = await host.run(["agent-brief"]); } catch { /* the prompt alone */ }
     agentRun = spawn("claude", ["-p", prompt, "--output-format", "json", "--allowedTools", "Bash(togeda:*)", "Bash(togeda *)", "--disallowedTools", "WebFetch", "WebSearch",
       ...(brief ? ["--append-system-prompt", brief] : [])],
-      { cwd: o.dir, env: { ...process.env, TOGEDA_AGENT: "claude", PATH: `${join(homedir(), ".togeda", "bin")}:${process.env.PATH}` }, stdio: "ignore" });
+      { cwd: o.dir, env: { ...process.env, TOGEDA_AGENT: "claude", TOGEDA_THREAD: thread, PATH: `${join(homedir(), ".togeda", "bin")}:${process.env.PATH}` }, stdio: "ignore" });
     agentRun.on("error", () => { msg = "Claude Code isn't installed (claude.com/claude-code)"; agentRun = null; draw(); });
     agentRun.on("exit", (code) => { agentRun = null; msg = code === 0 ? "Claude answered" : `Claude stopped (exit ${code})`; draw(); });
     msg = "asked Claude";

@@ -1030,6 +1030,10 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       { id: "notes-off", label: chosen.length && chosen.every((n) => n.off) ? "Activate Notes" : "Deactivate Notes", keys: "0", disabled: !chosen.length,
         run: () => { const on = chosen.every((n) => n.off); write(on ? "Activate Notes" : "Deactivate Notes", chosen.map((n) => ({ ...n, off: !on }))); } },
       { id: "notes-delete", label: chosen.length > 1 ? "Delete Notes" : "Delete Note", disabled: !chosen.length, run: () => { write(chosen.length > 1 ? "Delete Notes" : "Delete Note", [], ids); select([]); } },
+      "-",
+      // On exactly these notes (recs 1 and 2 of the comment menu page): the agent reads them by id; none picked, the clip.
+      ...app.act.pieceItems(chosen.length ? { k: "clip", clip: clip.id, dt: 0, dl: null, piece: { k: "notes", ids: chosen.map((n) => n.id) } }
+        : { k: "clip", clip: clip.id, dt: 0, dl: model.clipEnd(clip) - clip.span.s }, { comment: true }),
     ]);
   }
 

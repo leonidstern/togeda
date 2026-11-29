@@ -978,6 +978,13 @@ follow, add one line here in the same PR.
   the project's folder, only `togeda` commands allowed, one run per ask,
   a thread's next ask resumes its session (docs/dev/agents.md). Browsers
   can't (no programs from a page). Local projects take comments offline.
+  Comment menu (Leo 2026-11-29, "do recs" 1-4): Ask Agent… under Add
+  Comment… in every right-click menu (notes, track headers, plug-ins, lanes,
+  slots, scenes too), opening the box on that piece with Ask Agent its main
+  button (a browser starts the comment with @Claude); comments point at the
+  exact piece (anchor `piece`) and keep the version heard (`heard`, `togeda
+  diff --comment`); an asked agent's Revert/Keep shows in the asking thread
+  (TOGEDA_THREAD). Quick-word chips and several pieces in one ask: later.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

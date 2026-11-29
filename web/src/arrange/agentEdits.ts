@@ -22,10 +22,19 @@ export type AgentEdit = {
   order: number;
   /** A project the agent made: how many runs this one edit folds (foldBuild). */
   build?: number;
+  /** The comment thread it was asked in (Ask Agent: the app's TOGEDA_THREAD, " (re: comment <id>)" on each commit). */
+  thread?: string;
 };
 
 /** "<agent>: <what>" (the togeda command line names every commit so). Togeda's own commits ("restore …") have no colon. */
 const NAMED = /^([\w .'-]{1,40}): (.+)$/s;
+/** The thread an asked agent's commits answer (rec 4 of the comment menu page), at the end of the name. */
+const RE = /\s\(re: comment ([\w-]{1,64})\)$/;
+/** "<what>" and the thread it answers, from a commit's name after the agent's. */
+export function threadOf(what: string): { what: string; thread?: string } {
+  const r = RE.exec(what);
+  return r ? { what: what.slice(0, r.index), thread: r[1] } : { what };
+}
 
 /**
  * The agents' edits in the project, newest first (not this browser's own):
@@ -43,7 +52,10 @@ export function agentEdits(doc: LoroDoc, since = 0): AgentEdit[] {
       if (!m || (c.timestamp && c.timestamp * 1000 < since)) continue;
       const key = `${peer}|${c.message}`;
       let run = runs.get(key);
-      if (!run) runs.set(key, run = { id: `${peer}@${c.counter}`, changes: [], by: m[1], what: readable(m[2]), at: c.timestamp * 1000, order: c.lamport });
+      if (!run) {
+        const w = threadOf(m[2]);
+        runs.set(key, run = { id: `${peer}@${c.counter}`, changes: [], by: m[1], what: readable(w.what), at: c.timestamp * 1000, order: c.lamport, ...(w.thread ? { thread: w.thread } : {}) });
+      }
       run.changes.push({ peer: c.peer, counter: c.counter, length: c.length, deps: c.deps });
       run.at = Math.max(run.at, c.timestamp * 1000);
       run.order = Math.max(run.order, c.lamport);

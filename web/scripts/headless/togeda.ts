@@ -32,7 +32,7 @@ import type { Prints } from "../../src/arrange/video-worker";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { checkBrief, copyBars, matchReference, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
-import { addComment, exportComments, listComments, progressOn, replyTo } from "./comments";
+import { addComment, exportComments, heardAt, listComments, progressOn, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
@@ -2767,7 +2767,7 @@ function changes(a: Data, b: Data): Change[] {
       const old = ca.get(cid) ?? [...ta.values()].flatMap((x) => x.clips.map((y) => ({ ...y, track: x.name }))).find((y) => y.id === cid);
       if (!old) { out.push({ kind: "added", what: `${t.name}: clip ${c.name} at ${c.at} #${cid}` }); continue; }
       if ("track" in old && old.track !== t.name) out.push({ kind: "changed", what: `clip ${c.name} #${cid} track`, from: old.track, to: t.name });
-      for (const k of ["name", "at", "to", "gainDb", "fades", "warp", "muted"] as const) field(`${t.name}: clip ${c.name} #${cid} ${k}`, (old as Record<string, unknown>)[k], (c as Record<string, unknown>)[k]);
+      for (const k of ["name", "at", "to", "gainDb", "fades", "warp", "muted", "notes"] as const) field(`${t.name}: clip ${c.name} #${cid} ${k}`, (old as Record<string, unknown>)[k], (c as Record<string, unknown>)[k]);
     }
   }
   const fa = byKey(a.files, (f) => f.hash), fb = byKey(b.files, (f) => f.hash);
@@ -2800,6 +2800,16 @@ function before(o: Open, opts: { since?: string; runs?: number }): Open {
   const early = (c: { timestamp: number; lamport: number }) => (cutLamport < Infinity ? c.lamport < cutLamport : !c.timestamp || c.timestamp < cut);
   for (const { peer, c } of all) if (early(c)) vv.set(peer, Math.max(vv.get(peer) ?? 0, c.counter + c.length));
   const doc = o.doc.forkAt(o.doc.vvToFrontiers(VersionVector.parseJSON(vv)));
+  return { ...o, doc, model: new Model(doc as never, "agent") };
+}
+
+/** The project as the person heard it when they wrote a comment (rec 3 of the comment menu page: the comment's `heard`). */
+function heardOpen(o: Open, id: string): Open {
+  const at = heardAt(o, id);
+  const vv = o.doc.oplogVersion();
+  // Only what this copy has: edits not brought into the folder yet can't be gone back to.
+  if (at.some((f) => (vv.get(f.peer) ?? 0) <= f.counter)) throw new Error(`comment ${id} was written on a version this folder doesn't have yet: save in the window first`);
+  const doc = o.doc.forkAt(at);
   return { ...o, doc, model: new Model(doc as never, "agent") };
 }
 
@@ -2989,11 +2999,17 @@ export const OPS: Record<string, Op> = {
     },
   },
   notes: {
-    usage: "notes <project> <#clip> [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
-    help: "a MIDI clip's notes: read (no flags), add, remove or replace (--clear --add)",
+    usage: "notes <project> <#clip> [--ids id,id] [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
+    help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add)",
     run: (o, a) => {
       const c = clip(o, a.pos[0].replace(/^#/, ""));
-      if (!a.flags.add && !a.flags.file && !a.flags.remove && !a.flags.clear) { o.readOnly = true; return readNotes(o.model, c.id); }
+      if (!a.flags.add && !a.flags.file && !a.flags.remove && !a.flags.clear) {
+        o.readOnly = true;
+        const all = readNotes(o.model, c.id);
+        if (!a.flags.ids) return all;
+        const ids = new Set(String(a.flags.ids).split(","));
+        return (all as { id: string }[]).filter((n) => ids.has(n.id));
+      }
       const ids = setNotes(o.model, c.id, { add: notesArg(a, "add"), remove: a.flags.remove ? String(a.flags.remove).split(",") : [], clear: !!a.flags.clear }, { by: by(a) });
       return `${c.name}: ${o.model.clipById(c.id)!.notes!.length} notes (${ids.length} added)`;
     },
@@ -3303,10 +3319,25 @@ export const OPS: Record<string, Op> = {
     },
   },
   comment: {
-    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, or the whole project; --suggest: a change you propose there, which the person can tap Do It on",
+    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes) or a plug-in (--fx); --suggest: a change you propose there, which the person can tap Do It on",
     run: (o, a) => {
       const words = a.pos.join(" ");
-      const anchor = a.flags.at
+      let anchor: Parameters<typeof addComment>[2];
+      if (a.flags.notes) {
+        // On notes, as the piano roll's Add Comment… makes it (rec 2 of the comment menu page): all of them without ids.
+        const [ref, list] = String(a.flags.notes).split(":"), c = clip(o, ref.replace(/^#/, ""));
+        const ids = list ? list.split(",").filter(Boolean) : (c.notes ?? []).map((n) => n.id);
+        if (!c.notes) throw new Error(`comment --notes: #${c.id} isn't a MIDI clip`);
+        const gone = ids.filter((id) => !c.notes!.some((n) => n.id === id));
+        if (!ids.length || gone.length) throw new Error(`comment --notes: ${ids.length ? `no note ${gone.join(", ")} in #${c.id}` : `#${c.id} has no notes`} (togeda notes lists them)`);
+        anchor = { k: "clip", clip: c.id, dt: 0, dl: null, piece: { k: "notes", ids } };
+      } else if (a.flags.fx) {
+        if (!a.flags.track) throw new Error("comment --fx <n>: and --track, whose plug-in");
+        const t = String(a.flags.track).toLowerCase() === "main" ? o.model.masterTrack()! : track(o, String(a.flags.track));
+        const f = t.fx[num(a.flags.fx, "fx") - 1];
+        if (!f) throw new Error(`comment --fx: ${t.name} has no plug-in ${a.flags.fx} (togeda fx lists them)`);
+        anchor = { k: "time", s: a.flags.at ? tick(o, String(a.flags.at)) : 0, e: null, track: t.id, piece: { k: "fx", slot: f.key, name: f.name } };
+      } else anchor = a.flags.at
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
       return `comment ${addComment(o, words, anchor, by(a, o), !!a.flags.suggest)}`;
@@ -3532,10 +3563,11 @@ export const OPS: Record<string, Op> = {
     },
   },
   diff: {
-    usage: "diff <project> [--runs n | --since 10m|<time>]",
-    help: "what changed since before the last named run (or the last n runs, or a time): tracks, clips, mix, plug-ins, automation",
+    usage: "diff <project> [--runs n | --since 10m|<time> | --comment <id>]",
+    help: "what changed since before the last named run (or the last n runs, a time, or what the person heard when they wrote a comment): tracks, clips, mix, plug-ins, automation",
     run: (o, a) => {
-      const was = before(o, { since: a.flags.since ? String(a.flags.since) : undefined, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined });
+      const was = a.flags.comment ? heardOpen(o, String(a.flags.comment))
+        : before(o, { since: a.flags.since ? String(a.flags.since) : undefined, runs: a.flags.runs ? num(a.flags.runs, "runs") : undefined });
       const c = changes(data(was), data(o));
       return c.length ? c.map(changeLine).join("\n") : "no changes";
     },
@@ -4363,7 +4395,10 @@ function whatOf(cmd: string, args: string[]): string {
  * Returns the unsubscribe (a project kept open by `serve` runs many).
  */
 function nameCommits(o: Open, agent: string, what: string): () => void {
-  const msg = `${agent}: ${what}`.slice(0, 300);
+  // Asked from a comment (the app's Ask Agent sets TOGEDA_THREAD): the run's edit shows in that thread, with
+  // Revert and Keep, rather than as a thread of its own (rec 4 of the comment menu page; agentEdits.ts threadOf).
+  const t = process.env.TOGEDA_THREAD, re = t && /^[\w-]{1,64}$/.test(t) ? ` (re: comment ${t})` : "";
+  const msg = `${`${agent}: ${what}`.slice(0, 300 - re.length)}${re}`;
   o.doc.setRecordTimestamp(true); // when, for history and the window's versions
   return o.doc.subscribePreCommit((e) => { e.modifier.setMessage(msg); });
 }
@@ -5155,17 +5190,18 @@ async function serve(port: number) {
           const j = JSON.parse(body || "[]");
           const args: string[] = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
           // From the launcher (client.mjs): its folder, so relative paths mean what they did there, and its agent's name.
-          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON };
+          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON, thread: process.env.TOGEDA_THREAD };
           if (!Array.isArray(j) && typeof j.cwd === "string") process.chdir(j.cwd);
           const env = (!Array.isArray(j) && j.env) || {};
           const put = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
           put("TOGEDA_AGENT", typeof env.TOGEDA_AGENT === "string" ? env.TOGEDA_AGENT : undefined);
           put("TOGEDA_AGENT_ICON", typeof env.TOGEDA_AGENT_ICON === "string" ? env.TOGEDA_AGENT_ICON : undefined);
+          put("TOGEDA_THREAD", typeof env.TOGEDA_THREAD === "string" ? env.TOGEDA_THREAD : undefined);
           try {
             const out = await run(args, () => String(Array.isArray(j) ? "" : j.stdin ?? ""));
             res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(out + "\n");
           } finally {
-            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon);
+            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon); put("TOGEDA_THREAD", was.thread);
           }
         } catch (e) {
           res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end(`${e instanceof Error ? e.message : e}\n`);

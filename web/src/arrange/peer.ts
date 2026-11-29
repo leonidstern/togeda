@@ -149,10 +149,20 @@ export function valid<S extends z.ZodMiniType>(schema: S, value: unknown, where:
 
 // Comments live in their own doc (collab.ts), written by anyone who can comment.
 // A range is e (time) or dl, its length in ticks (clip); "song" has no time.
+// A piece (collab.ts Piece) says what in that place; one the page can't read is dropped, not the comment.
+const pieceName = z.string().check(z.maxLength(200));
+const piece = z.catch(z.optional(z.discriminatedUnion("k", [
+  z.object({ k: z.literal("notes"), ids: z.array(z.string().check(z.maxLength(40))).check(z.minLength(1), z.maxLength(2000)) }),
+  z.object({ k: z.literal("track") }),
+  z.object({ k: z.literal("fx"), slot: pieceName, name: pieceName }),
+  z.object({ k: z.literal("lane"), target: pieceName, name: pieceName }),
+  z.object({ k: z.literal("slot"), track: pieceName, scene: pieceName, name: pieceName }),
+  z.object({ k: z.literal("scene"), scene: pieceName, name: pieceName }),
+])), undefined);
 const anchor = z.discriminatedUnion("k", [
-  z.object({ k: z.literal("clip"), clip: z.string(), dt: finite, dl: z.optional(z.nullable(finite)) }),
-  z.object({ k: z.literal("time"), s: z.number().check(z.gte(0)), e: z.nullable(finite), track: z.nullable(z.string()) }),
-  z.object({ k: z.literal("song") }),
+  z.object({ k: z.literal("clip"), clip: z.string(), dt: finite, dl: z.optional(z.nullable(finite)), piece }),
+  z.object({ k: z.literal("time"), s: z.number().check(z.gte(0)), e: z.nullable(finite), track: z.nullable(z.string()), piece }),
+  z.object({ k: z.literal("song"), piece }),
 ]);
 /** User ids named with @ (CD-90: only the author changes them). */
 const mentions = z.pipe(z.optional(z.array(z.string())), z.transform((v) => v ?? []));
@@ -177,5 +187,7 @@ export const thread = z.object({
   progress: z.catch(z.nullable(z.optional(z.object({ by: z.string(), text: z.string().check(z.maxLength(300)), at: finite }))), null),
   /** An agent's suggestion on a spot: Do It asks it to make the change. */
   suggest: z.catch(z.optional(z.boolean()), undefined),
+  /** The project's frontiers when it was written (what the person heard). */
+  heard: z.catch(z.optional(z.array(z.object({ peer: z.string().check(z.maxLength(40)), counter: z.int() })).check(z.maxLength(64))), undefined),
 });
 export { reply };

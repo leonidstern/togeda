@@ -19,6 +19,8 @@ type Deps = {
   model: Model; data: Session; sync: SyncClient<Presence>; undo: Undo; media: Media; st: LocalState;
   canEdit: () => boolean; toast: (t: string) => void; invalidate: () => void;
   openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => void;
+  /** Add Comment… and Ask Agent… on a slot or a scene (rec 1 of the comment menu page). */
+  pieceItems?: (piece: { k: "slot"; track: string; scene: string; name: string } | { k: "scene"; scene: string; name: string }) => MenuEntry[];
   launcher: Launcher;
   /** The transport: playing, its position in frames (the playhead when stopped), start it, publish to the engine. */
   transport: { playing(): boolean; position(): number; start(): void; publish(): void };
@@ -229,7 +231,8 @@ export function sessionActions(d: Deps): Ctx["session"] {
     slotMenu(track, scene, x, y) {
       const clip = data.at(track, scene);
       if (!clip || !st.sessionSel.includes(clip.id)) select(clip ? [clip.id] : [], { track, scene });
-      openMenu(x, y, clipMenu(track, scene));
+      const name = data.scenes().find((x) => x.id === scene)?.name ?? "";
+      openMenu(x, y, [...clipMenu(track, scene), ...(d.pieceItems ? ["-" as const, ...d.pieceItems({ k: "slot", track, scene, name })] : [])]);
     },
     // A scene: launch it, name and add scenes, then Delete Scene last. Main's column head: adding scenes only.
     sceneMenu(scene, x, y) {
@@ -245,6 +248,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
         ] as MenuEntry[] : []),
         { id: "sc-add", label: "Add Scene", edit: true, run: () => data.addScene() },
         { id: "sc-sections", label: "Make Scenes from Sections", edit: true, run: fromSections },
+        ...(scene && d.pieceItems ? ["-", ...d.pieceItems({ k: "scene", scene, name: data.scenes().find((x) => x.id === scene)?.name ?? "" })] as MenuEntry[] : []),
         ...(scene ? [
           "-",
           { id: "sc-delete", label: "Delete Scene", danger: true, edit: true, run: () => { data.deleteScenes([scene]); select([], null); } },

@@ -235,6 +235,20 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+Comments on pieces (Leo 2026-11-29, recs 1-4 of the comment menu page): a comment
+made from a right-click (Add Comment… or Ask Agent… on notes, a track header, a
+plug-in, an automation lane, a launcher slot or scene; `askItems` in main.tsx) has
+an anchor `piece` (collab.ts `Piece`: `notes` {ids} on a clip anchor, `track`, `fx`
+{slot, name}, `lane` {target, name} on a time anchor, `slot`/`scene` on a song
+anchor; older pages drop it, peer.ts). `togeda comments` lists it as `piece` and
+`read` (the command that reads just that: `notes . #<clip> --ids …`, `fx . <t> show
+<n>`, `auto . <t> <lane>`); a notes comment's place is its notes' own and follows
+them. Every comment keeps `heard`, the project's frontiers when it was written:
+`togeda diff . --comment <id>` diffs from there. `togeda comment … --notes
+#<clip>[:ids]` or `--fx <n> --track <t>` points an agent's own comment. Ask Agent's
+run gets `TOGEDA_THREAD`: each commit's name ends " (re: comment <id>)"
+(agentEdits.ts `threadOf`), so the window shows that edit's Revert and Keep in the
+asking thread instead of a thread of its own. Test: scripts/comment-pieces-test.mjs.
 To offer versions, make variant scenes (`togeda scene`) the person launches
 and drags onto the timeline; A/B/C takes on replies, clip alternatives and
 Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.

@@ -3,6 +3,7 @@
 // should re-render.
 
 import type { OpenProgress } from "../openWait";
+import type { Anchor } from "../collab";
 import type { PickState, SaveState } from "../trackCopy";
 import type { FadesApi } from "../fadePresets";
 import type { StripSettings } from "../strip";
@@ -458,6 +459,8 @@ export type Ctx = {
     closeMenu(): void;
     /** Our right-click menu at x, y; keyboard: opened with Shift+F10 or the Menu key (its first item is lit). */
     openMenu(x: number, y: number, items: MenuEntry[], keyboard?: boolean): void;
+    /** Add Comment… (with `comment`) and Ask Agent… on a piece, for a menu (rec 1 of the comment menu page). */
+    pieceItems(anchor: Anchor, o?: { comment?: boolean }): MenuEntry[];
     setShortcuts(open: boolean): void;
     /** Switches the keys to Pro Tools' or Live's and saves the choice to the account. */
     setKeySet(set: KeySet): void;
