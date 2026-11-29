@@ -162,7 +162,8 @@ try {
 
   // 14, 16, 17: an animated SVG with its cuts; Ben sees it; an edit reloads it.
   const svg = (end) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" data-cuts="2 4"><rect width="1920" height="1080" fill="#16213a"/><circle cx="100" cy="540" r="80" fill="#f18701"><animate attributeName="cx" from="100" to="${end}" dur="6s" fill="freeze"/></circle></svg>`;
-  const p3 = await open("anna", randomUUID());
+  const p3id = randomUUID();
+  const p3 = await open("anna", p3id);
   writeFileSync(join(dir, "title.svg"), svg(1820));
   await choose(p3, () => p3.click("#add-video"), join(dir, "title.svg"));
   await p3.waitForFunction(() => __arrange.model.video()?.code === "svg", null, { timeout: 10000 });
@@ -183,6 +184,14 @@ try {
     ok("an HTML page is a new cut, its length and size from its meta tags", hv.n === before + 1 && hv.v.dur === 8 && hv.v.w === 1280, JSON.stringify({ n: hv.n, dur: hv.v.dur, w: hv.v.w }));
     await p3.waitForFunction(() => __arrange.model.videoCuts().includes(5), null, { timeout: 5000 }).catch(() => {});
     ok("cut marks the page's script sets come in", await p3.evaluate(() => __arrange.model.videoCuts().includes(5)), JSON.stringify(await p3.evaluate(() => __arrange.model.videoCuts())));
+    // A size change on one computer resizes the other's frame (the shared w and h).
+    const ben3 = await open("ben", p3id);
+    const frameW = (p) => p.evaluate(() => document.querySelector("#picture-window iframe[sandbox='allow-scripts']")?.style.width ?? "");
+    await ben3.waitForFunction(() => __arrange.model.video()?.code === "html" && !!document.querySelector("#picture-window iframe[sandbox='allow-scripts']"), null, { timeout: 10000 }).catch(() => {});
+    const was = await frameW(ben3);
+    await p3.evaluate(() => { const v = __arrange.model.video(); __arrange.model.updateVideo({ ...v, w: 720, h: 1280 }); });
+    const resized = await ben3.waitForFunction(() => document.querySelector("#picture-window iframe[sandbox='allow-scripts']")?.style.width === "720px", null, { timeout: 8000 }).then(() => true).catch(() => false);
+    ok("a size change on one computer resizes the other's frame", resized, `${was} → ${await frameW(ben3)}`);
   }
 } finally {
   await browser.close();
