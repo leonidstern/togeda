@@ -1,7 +1,7 @@
 // The sound map's kept chains (Leo 2026-11-29, "speed up"): 8 Omnisphere copies stay open on the one plug-in host and
 // only their patch changes. The same 16 patches mapped with kept chains and with a new copy each print (--fresh)
 // must read alike (tone within a quarter octave, level within 1 dB for 90% of them), and the kept run is faster.
-// Mac with Omnisphere only (local-tests); skipped elsewhere. About 2 minutes. Don't run it while a map runs (one host).
+// Mac with Omnisphere only (local-tests); skipped elsewhere. About 3 minutes. Don't run it while a map runs (one host).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -41,6 +41,13 @@ try {
   const same = both.filter((k) => lk[k].long.evolution === lf[k].long.evolution && Math.abs(lk[k].long.thirds.lv[2] - lf[k].long.thirds.lv[2]) <= 3).length;
   ok(same >= both.length - 1, `kept and fresh long takes agree (${same} of ${both.length}: the same word, the last third within 3 dB)`);
   ok(both.every((k) => Array.isArray(lk[k].long.thirds.cen) && lk[k].long.thirds.cen.length === 3 && typeof lk[k].long.tailMs === "number"), "each long take keeps its thirds and its tail");
+  ok(both.every((k) => lk[k].long.every2s?.cen?.length === 10 && lk[k].long.bands?.length === 3 && lk[k].long.tailShape?.shape && lk[k].long.rhythm?.kind), "and its curves every 2 s, bands by third, rhythm and tail shape");
+  // The extra pass (Leo 2026-11-29, "add there more data"): every patch's velocity tone, poly, pitch, release, mod wheel, tempo, mono, cost.
+  execFileSync(process.execPath, [CLI, "library", "sound-map", "Omnisphere", "--only", "bowed colors", "--extra", "--max", "16"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: join(tmp, "kept"), TOGEDA_AGENT: "test" } });
+  const ex = Object.values(read(join(tmp, "kept"))).filter((r) => r.extra && !r.extra.error);
+  ok(ex.length >= 14, `the extra pass measured them (${ex.length} of 16)`);
+  ok(ex.every((r) => ["poly", "mono"].includes(r.extra.poly.word) && typeof r.extra.releaseMs === "number" && typeof r.extra.monoLossDb === "number" && r.extra.modWheel.word && r.extra.tempo.word), "each has poly, release, mono loss, mod wheel and tempo");
+  ok(ex.filter((r) => r.extra.cost?.loadMs > 0 && r.extra.cost?.renderMs > 0).length >= ex.length / 2, "and its cost: load and render time");
 } finally { rmSync(tmp, { recursive: true, force: true }); }
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

@@ -1,5 +1,6 @@
 // One plug-in chain printed through the headless plug-in host (togeda.ts printPlugins): the chain sent,
 // its input (a planar f32 file) streamed through in blocks, every frame back, the print written.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { block, parseOut } from "../../../bridge/tests/ws.mjs";
 
@@ -10,18 +11,38 @@ export async function printChain(ws, j) {
   // Kept chains (the sound map, j.keep: a Map on the warm host): a chain already open for this id gets only its
   // plug-ins' new settings ("setState"), so Omnisphere isn't made again for every print; it stays open after.
   let chain = j.keep?.get(j.id);
+  const cost = { loadMs: null, memKb: null, renderMs: null };
   if (chain) {
-    for (const sl of j.slots) {
-      if (!sl.state) continue;
-      ws.send({ t: "setState", track: j.id, key: sl.key, data: sl.state });
-      const r = await ws.next((x) => (x.t === "stateSet" && x.track === j.id && x.key === sl.key) || (x.t === "error" && x.track === j.id), false, 60_000);
-      if (r.t === "error" || !r.ok) throw new Error(`${j.name}: ${sl.plugin} didn't take its settings${r.message ? ` (${r.message})` : ""}`);
-      chain = { ...chain, latency: r.latency ?? chain.latency };
-    }
-
-  } else chain = await openChain(ws, j);
+    // One chain's settings at a time (the sound map's cost per patch: how long it loads, how much the host grows).
+    // (Only when the cost is wanted, TOGEDA_MAP_COST: one after another is slower than side by side.)
+    const serial = !!process.env.TOGEDA_MAP_COST;
+    const turn = (serial ? j.keep.turn ?? Promise.resolve() : Promise.resolve()).then(async () => {
+      // (The plug-ins run in the host's helper process: its memory, not the host's.)
+      if (j.hostPid && !j.keep.helper) { try { j.keep.helper = Number(execFileSync("pgrep", ["-P", String(j.hostPid)], { encoding: "utf8" }).trim().split("\n")[0]) || null; } catch { j.keep.helper = null; } }
+      const rss = () => { try { return Number(execFileSync("ps", ["-o", "rss=", "-p", String(j.keep.helper ?? j.hostPid)], { encoding: "utf8" }).trim()) || null; } catch { return null; } };
+      const m0 = j.hostPid ? rss() : null, t0 = Date.now();
+      for (const sl of j.slots) {
+        if (!sl.state) continue;
+        ws.send({ t: "setState", track: j.id, key: sl.key, data: sl.state });
+        const r = await ws.next((x) => (x.t === "stateSet" && x.track === j.id && x.key === sl.key) || (x.t === "error" && x.track === j.id), false, 60_000);
+        if (r.t === "error" || !r.ok) throw new Error(`${j.name}: ${sl.plugin} didn't take its settings${r.message ? ` (${r.message})` : ""}`);
+        chain = { ...chain, latency: r.latency ?? chain.latency };
+      }
+      cost.loadMs = Date.now() - t0;
+      const m1 = j.hostPid ? rss() : null;
+      if (m0 !== null && m1 !== null) cost.memKb = m1 - m0;
+    });
+    if (serial) j.keep.turn = turn.catch(() => {});
+    await turn;
+  } else {
+    // (A first print: the plug-in made and loaded, both in its cost.)
+    const t0 = Date.now(); chain = await openChain(ws, j); cost.loadMs = Date.now() - t0;
+  }
   if (j.keep) j.keep.set(j.id, chain);
-  return streamThrough(ws, j, chain);
+  const t1 = Date.now();
+  await streamThrough(ws, j, chain);
+  cost.renderMs = Date.now() - t1;
+  if (j.keep) (j.keep.costs ??= new Map()).set(j.id, cost);
 }
 async function openChain(ws, j) {
   ws.send({ t: "chain", track: j.id, trackName: j.trackName, project: j.project, projectName: j.projectName, rate: RATE, slots: j.slots });
@@ -47,7 +68,15 @@ async function streamThrough(ws, j, chain) {
   // round again (Chain::processBlock), the later copy wins. The cap: 10 s past the end.
   // An instrument's notes (Leo 2026-11-28): 8-byte events (int32 frame from the print's start, status, data1,
   // data2, pad) from togeda-render, each sent with the block it falls in (bridge Protocol.h MidiEvent).
-  const evFile = j.events && existsSync(j.events) ? readFileSync(j.events) : null;
+  // Extra events (the sound map's mod wheel: CC1), merged into the notes' by frame.
+  let evFile = j.events && existsSync(j.events) ? readFileSync(j.events) : null;
+  if (j.extraEvents?.length) {
+    const all = [];
+    for (let i = 0; evFile && i < evFile.length / 8; i++) all.push(Buffer.from(evFile.subarray(i * 8, i * 8 + 8)));
+    for (const [f, st, d1, d2] of j.extraEvents) { const b = Buffer.alloc(8); b.writeInt32LE(f, 0); b[4] = st; b[5] = d1; b[6] = d2; all.push(b); }
+    all.sort((p, q) => p.readInt32LE(0) - q.readInt32LE(0));
+    evFile = Buffer.concat(all);
+  }
   const evAt = (i) => evFile.readInt32LE(i * 8), nEv = evFile ? evFile.length / 8 : 0;
   let ei = 0;
   const out = new Float32Array(frames * 2), latency = chain.latency ?? 0, end = frames + Math.max(latency, 10 * RATE);
