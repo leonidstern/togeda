@@ -35,6 +35,14 @@ import { parseScale, readGroove, roll, scaleName, type Tool } from "../../src/ar
 import { addComment, exportComments, heardAt, listComments, progressOn, replyTo } from "./comments";
 import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
 import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
+import { heardOf, roughOf, tiltOf, type Heard as HeardBalance, type Tilt } from "./hearing";
+/** A bump in dB, or that the range holds almost nothing heard (then its bump says nothing). */
+const bumpText = (share: number, db: number) => (share < 0.02 ? "next to nothing heard" : `${Math.round(share * 100)}% heard, ${db >= 0 ? "+" : ""}${db} dB over the mids' line`);
+/** A worst second as heard: mud and harshness (share of what's heard, dB over the mids' line), roughness in asper. */
+const heardWorst = (w: { heardMud: number; mudDb: number; heardHarsh: number; harshDb: number; asper: number | null }) =>
+  `mud ${bumpText(w.heardMud, w.mudDb)}, harsh ${bumpText(w.heardHarsh, w.harshDb)}${w.asper !== null ? `, rough ${w.asper} asper` : ""}`;
+/** A spectrum's tilt and balance as heard, in a line. */
+const tiltText = (t: Tilt, h: HeardBalance) => `tilt ${t.dbPerOct >= 0 ? "+" : ""}${t.dbPerOct} dB an octave over 500 Hz-10 kHz (pink 0, most mixes fall); of what's heard at 80 dB: low ${Math.round(h.low * 100)}%, mud (200-500 Hz) ${bumpText(h.mud, t.mudDb)}, harsh (2-5 kHz) ${bumpText(h.harsh, t.harshDb)}, air ${Math.round(h.air * 100)}%; played quietly (60 dB) the low end is ${Math.abs(h.quietLowDb)} dB weaker`;
 import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, spectrasonicsPatchAt, spectrasonicsPatchIndex, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
@@ -2641,7 +2649,7 @@ function measureTake(product: string, out: string, lufs: number | null, e: { nam
     width: wm === null ? null : wm >= 40 ? "wide" : wm >= 15 ? "some" : "mono",
     noisy: v(vb.character.noisy), harsh: v(vb.character.harsh), rich: v(vb.character.saturation), rough: ear.dirt?.rough?.join("/") ?? null, mud: ear.dirt?.mud ?? null,
     motion: v(vb.motion.moving), lfoHz: vb.motion.lfo?.v.hz ?? null, wobble: wob?.cents ?? null, layers: vb.layers.map((l) => l.kind).join(","),
-    words: vb.words && vibeLine(vb.words) !== "(nothing sure enough)" ? vibeLine(vb.words).slice(0, 200) : null, worstMud: vt.worst.mud, worstHarsh: vt.worst.harsh, worstRough: vt.worst.rough, problems: vt.why.join("; "),
+    words: vb.words && vibeLine(vb.words) !== "(nothing sure enough)" ? vibeLine(vb.words).slice(0, 200) : null, worstMud: vt.worst.mud, worstHarsh: vt.worst.harsh, worstRough: vt.worst.rough, worstAsper: vt.worst.asper, worstHeardMud: vt.worst.heardMud, worstHeardHarsh: vt.worst.heardHarsh, worstHarshDb: vt.worst.harshDb, problems: vt.why.join("; "),
     lowShare: Math.round(lowShare * 100) / 100, third: rel.join(","), source: (patch.engine.match(/Soundsource=([^;"]+)/) ?? [])[1] ?? null, ms, at: new Date().toISOString() };
   r.roles = rolesOf(r).join(",");
   return r;
@@ -3251,10 +3259,11 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         const v = (x: { v: number; sure: number } | null) => (x ? x.v : null);
         // Its own bars' worst second (spikes, harshness, roughness of a held part): the probe below can't say, its
         // soft and loud notes are a spike by design.
-        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate), { pure, held: roughOk, hit: drum, spike: gate !== "impact", cen: v(vb.character.centroid) });
+        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate, undefined, { rough: !!roughOk }), { pure, held: roughOk, hit: drum, spike: gate !== "impact", cen: v(vb.character.centroid) });
         read = { soloVetoes: solo.why.join("; "), soloLevel: solo.worst.level, patch: patch.name, folder: patch.folder, pitches: `${lo}-${hi}`, role, cen: v(vb.character.centroid), wet: v(vb.space.wet), wl: vb.space.width?.v[0] ?? null, wm: vb.space.width?.v[1] ?? null, wh: vb.space.width?.v[2] ?? null,
           noisy: v(vb.character.noisy), attack: v(vb.character.attackMs), sustain: v(vb.character.sustainMs), harsh: v(vb.character.harsh), rich: v(vb.character.saturation),
           rough: (mu.ear as unknown as { dirt?: { rough: number[] } }).dirt?.rough.join("/") ?? null, mud: (mu.ear as unknown as { dirt?: { mud: number } }).dirt?.mud ?? null,
+          asper: solo.worst.asper, heardMud: solo.worst.heardMud, heardHarsh: solo.worst.heardHarsh, harshDb: solo.worst.harshDb,
           motion: v(vb.motion.moving), lfoHz: vb.motion.lfo?.v.hz ?? null, source: (patch.engine.match(/Soundsource=([^;"]+)/) ?? [])[1] ?? null, dry, layers: vb.layers.map((l) => l.kind).join(","), at: new Date().toISOString() };
         writeFileSync(cf, JSON.stringify(read));
       }
@@ -3273,7 +3282,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: "1", to: String(holds ? 17 : 11), heard: true, dry: false, app: false });
         const w = readWav(out), x = monoOf(w.ch), seg = (b0: number, b1: number) => { const a = Math.floor(b0 * barS * w.rate), z = Math.min(x.length, Math.floor(b1 * barS * w.rate)); let e = 0; for (let i = a; i < z; i++) e += x[i] * x[i]; return 10 * Math.log10(e / Math.max(1, z - a) + 1e-14); };
         const lv = regs.map((_, i) => vels.map((_, k) => seg(i * 3 + k, i * 3 + k + 1)));
-        const secs = seconds(x, w.rate), th = average(thirdsPerSecond(x, w.rate)), rel = relative(th);
+        const secs = seconds(x, w.rate, undefined, { rough: false }), th = average(thirdsPerSecond(x, w.rate)), rel = relative(th);
         const peak = Math.max(...w.ch.map((ch) => ch.reduce((a, v) => Math.max(a, Math.abs(v)), 0)));
         const wob = holds ? pitchWobble(x, w.rate, Math.floor((9 * barS + 1) * w.rate), Math.floor(15 * barS * w.rate)) : null;
         // (Clipping in a probe is its level, which the fader sets: reported, not a veto.)
@@ -3290,7 +3299,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         // How a held note holds: its last second against its first (a drone or a pad stays; a pluck dies).
         const holdDb = holds ? Math.round((seg(14.6, 15) - seg(9.1, 9.5)) * 10) / 10 : null;
         probe = { holdDb, hitAttackMs: hitShape.attackMs, hitTailMs: hitShape.tailMs, velDb: Math.round((lv[1][2] - lv[1][0]) * 10) / 10, regSpreadDb: Math.round((Math.max(...lv.map((r) => r[1])) - Math.min(...lv.map((r) => r[1]))) * 10) / 10,
-          worstLevel: v.worst.level, worstMud: v.worst.mud, worstHarsh: v.worst.harsh, worstRough: v.worst.rough, wobble: wob?.cents ?? null, peak: Math.round(peak * 1000) / 1000, lowShare: Math.round(lowShare * 100) / 100,
+          worstLevel: v.worst.level, worstMud: v.worst.mud, worstHarsh: v.worst.harsh, worstRough: v.worst.rough, worstHeardHarsh: v.worst.heardHarsh, worstHarshDb: v.worst.harshDb, wobble: wob?.cents ?? null, peak: Math.round(peak * 1000) / 1000, lowShare: Math.round(lowShare * 100) / 100,
           vetoes: v.why.join("; "), third: rel.join(",") };
         writeFileSync(pf, JSON.stringify(probe));
       }
@@ -3304,9 +3313,12 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       // Dirt (Leo 2026-11-28, "chords are dirty with fx?"): for a pure profile, roughness over a clean bowed
       // section's (mids 1.0, top 1.2 dB of 20-90 Hz flutter) and mud over 45% of the energy at 200-500 Hz count against.
       // (Not for hits: a hit's attack is its flutter; nor a sub: its own period ripples the frames.)
-      if (pure && !drum && gate !== "sub" && typeof read.rough === "string") {
-        const [, rm, rt] = read.rough.split("/").map(Number), mud = typeof read.mud === "number" ? read.mud : 0;
-        parts.push(["dirt", Math.max(0, rm - 1.0) + Math.max(0, rt - 1.2) + Math.max(0, mud - 0.45) * 4]);
+      // Since 2026-11-29 roughness in asper (hearing.ts) where the read has it (a clean triad of saws is about 0.05):
+      // over 0.15 counts; reads kept from before keep the flutter.
+      if (pure && !drum && gate !== "sub" && (typeof read.asper === "number" || typeof read.rough === "string")) {
+        const mud = typeof read.mud === "number" ? read.mud : 0;
+        if (typeof read.asper === "number") parts.push(["dirt", Math.max(0, read.asper - 0.15) * 6 + Math.max(0, mud - 0.45) * 4]);
+        else { const [, rm, rt] = String(read.rough).split("/").map(Number); parts.push(["dirt", Math.max(0, rm - 1.0) + Math.max(0, rt - 1.2) + Math.max(0, mud - 0.45) * 4]); }
       }
       // Role gates: what each role must sound like, else it's out however near its other numbers are.
       const att = n(read.attack) ?? 99, sus = n(read.sustain) ?? 999, cen = n(read.cen) ?? 0, layers = String(read.layers);
@@ -3347,8 +3359,8 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         const mm = maskingMap(partsDb), me = mm.hidden.find((x) => x.name === t.name)!, hides = mm.hides.find((x) => x.name === t.name)!;
         const len = Math.max(...stems.map((x) => x.w.ch[0].length)), mix = new Float32Array(len), rest = new Float32Array(len);
         for (const x of stems) { const mo = monoOf(x.w.ch); for (let i = 0; i < mo.length; i++) { mix[i] += mo[i]; if (x.name !== t.name) rest[i] += mo[i]; } }
-        const rate = stems[0].w.rate, vm = vetoes(seconds(mix, rate), { pure, mix: true }), vr = vetoes(seconds(rest, rate), { pure, mix: true });
-        r.ctx = { buried: me.share, hides: hides.share, mixMud: vm.worst.mud, mixHarsh: vm.worst.harsh, restMud: vr.worst.mud, clash: mm.clashes.filter((c) => c.a === t.name || c.b === t.name).slice(0, 2).map((c) => `${c.hz} Hz with ${c.a === t.name ? c.b : c.a}`).join(", ") };
+        const rate = stems[0].w.rate, vm = vetoes(seconds(mix, rate, undefined, { rough: false }), { pure, mix: true }), vr = vetoes(seconds(rest, rate, undefined, { rough: false }), { pure, mix: true });
+        r.ctx = { buried: me.share, hides: hides.share, mixMud: vm.worst.heardMud, mixMudDb: vm.worst.mudDb, mixHarsh: vm.worst.heardHarsh, mixHarshDb: vm.worst.harshDb, restMud: vr.worst.heardMud, clash: mm.clashes.filter((c) => c.a === t.name || c.b === t.name).slice(0, 2).map((c) => `${c.hz} Hz with ${c.a === t.name ? c.b : c.a}`).join(", ") };
         // A candidate that takes the mix over a ceiling its other parts were under is out.
         if (vm.why.length && !vr.why.length) r.veto.push(`in context: ${vm.why.join("; ")}`);
         r.d += me.share * 2 + hides.share;
@@ -3860,9 +3872,13 @@ async function spectrumCmd(o: Open | null, file: string | null, a: Args): Promis
     if (p && !ref) throw new Error(`${p.name}'s kept numbers have no 1/3-octave spectrum yet: taste add ${p.name} <its link> --on-request --refresh (played once more, silently) or its files again`);
     const low = THIRD_HZ.reduce((s, hz, b) => s + (hz < 160 ? 10 ** (rel[b] / 10) : 0), 0);
     const rows = THIRD_HZ.map((hz, b) => `  ${hzText(hz).padStart(7)}  ${rel[b].toFixed(1).padStart(6)}${ref ? `  ${ref.db[b].toFixed(1).padStart(6)}  ${(rel[b] - ref.db[b] > 0 ? "+" : "") + (rel[b] - ref.db[b]).toFixed(1)}` : ""}`);
-    const json = { hz: THIRD_HZ, db: rel, ref: ref?.db ?? null, lowShare: Math.round(low * 100) / 100, off: ref ? bandText(rel, ref.db) : null };
+    // As heard (hearing.ts): the tilt and bumps, the balance in sones at 80 and 60 dB, and roughness in asper.
+    const tilt = tiltOf(rel), heard = heardOf(rel), rough = roughOf(monoOf(w.ch), w.rate), refTilt = ref ? tiltOf(ref.db) : null;
+    const json = { hz: THIRD_HZ, db: rel, ref: ref?.db ?? null, lowShare: Math.round(low * 100) / 100, off: ref ? bandText(rel, ref.db) : null, tilt, heard, rough, refTilt };
     if (a.flags.json) return JSON.stringify({ ok: true, command: "spectrum", result: json });
     return [`1/3-octave spectrum (dB under the whole)${ref ? ` against ${p!.name} (${ref.songs} song${ref.songs === 1 ? "" : "s"})` : ""}; under 160 Hz: ${Math.round(low * 100)}%`,
+      ...(tilt ? [`as heard: ${tiltText(tilt, heard)}; rough ${rough.median} asper (worst second ${rough.worst})`] : []),
+      ...(tilt && refTilt ? [`${p!.name}'s tilt ${refTilt.dbPerOct >= 0 ? "+" : ""}${refTilt.dbPerOct} dB an octave, 200-500 Hz ${refTilt.mudDb >= 0 ? "+" : ""}${refTilt.mudDb} dB, 2-5 kHz ${refTilt.harshDb >= 0 ? "+" : ""}${refTilt.harshDb} dB: yours is ${Math.abs(tilt.dbPerOct - refTilt.dbPerOct) < 0.5 ? "the same slope" : tilt.dbPerOct > refTilt.dbPerOct ? `${r1(tilt.dbPerOct - refTilt.dbPerOct)} dB an octave brighter` : `${r1(refTilt.dbPerOct - tilt.dbPerOct)} dB an octave darker`}`] : []),
       `     band    yours${ref ? `  theirs  gap` : ""}`, ...rows, ...(ref ? [`most off: ${bandText(rel, ref.db)}`] : [])].join("\n");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
@@ -3887,12 +3903,13 @@ async function maskingCmd(o: Open, a: Args): Promise<string> {
     const pure = (() => { const p = typeof a.flags.like === "string" ? loadProfile(a.flags.like) : null; return !!(p && profileWords(p)?.timbre.includes("Pure")); })();
     const gateFor = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); return t ? gateOf(t, t.role ?? guessRole(t.name) ?? "") : ""; };
     const per = live.map((x) => {
-      const g = gateFor(x.name), mo = monoOf(x.w.ch), secs = thirdsPerSecond(mo, rate), abs = average(secs);
-      const v = vetoes(seconds(mo, rate, secs), { pure, held: ["pad", "drone", "texture", "chords"].includes(g), hit: ["kick", "rim", "top", "drums", "impact"].includes(g), cen: centroidOf(abs) });
+      const g = gateFor(x.name), mo = monoOf(x.w.ch), secs = thirdsPerSecond(mo, rate), abs = average(secs), held = ["pad", "drone", "texture", "chords"].includes(g);
+      const v = vetoes(seconds(mo, rate, secs, { rough: held }), { pure, held, hit: ["kick", "rim", "top", "drums", "impact"].includes(g), cen: centroidOf(abs) });
       return { name: x.name, abs, rel: relative(abs), worst: v.worst, veto: v.why, mo };
     });
     const mm = maskingMap(per.map((x) => ({ name: x.name, db: x.abs })));
-    const mixMono = Float32Array.from(mixL, (v, i) => (v + mixR[i]) / 2), mixSecs = thirdsPerSecond(mixMono, rate), mixRel = relative(average(mixSecs)), mixV = vetoes(seconds(mixMono, rate, mixSecs), { pure, mix: true });
+    const mixMono = Float32Array.from(mixL, (v, i) => (v + mixR[i]) / 2), mixSecs = thirdsPerSecond(mixMono, rate), mixRel = relative(average(mixSecs)), mixV = vetoes(seconds(mixMono, rate, mixSecs, { rough: false }), { pure, mix: true });
+    const mixTilt = tiltOf(average(mixSecs)), mixHeard = heardOf(average(mixSecs));
     const p = typeof a.flags.like === "string" ? loadProfile(a.flags.like) : null, ref = p ? profileThird(p) : null;
     // Which part matters more in a clash: the order the roles enter (pad and bass before texture and impacts).
     const order = ["pad", "chords", "bass", "kick", "drums", "lead", "drone", "sub", "rim", "top", "texture", "impact"];
@@ -3916,13 +3933,14 @@ async function maskingCmd(o: Open, a: Args): Promise<string> {
       });
     }
     const result = { parts: per.map((x) => ({ name: x.name, third: x.rel, worst: x.worst, veto: x.veto, buried: mm.hidden.find((h) => h.name === x.name)!.share, hides: mm.hides.find((h) => h.name === x.name)!.share })),
-      bands: mm.bands, clashes, mix: { worst: mixV.worst, veto: mixV.why, third: mixRel, ref: ref?.db ?? null, off: ref ? bandText(mixRel, ref.db) : null, hits: hitsAll }, deltas };
+      bands: mm.bands, clashes, mix: { worst: mixV.worst, veto: mixV.why, tilt: mixTilt, heard: mixHeard, third: mixRel, ref: ref?.db ?? null, off: ref ? bandText(mixRel, ref.db) : null, hits: hitsAll }, deltas };
     if (a.flags.json) return JSON.stringify({ ok: true, command: "masking", result });
     const peakBand = (rel: number[]) => hzText(THIRD_HZ[rel.indexOf(Math.max(...rel))]);
     return [`${per.length} parts heard as stems${a.flags.from || a.flags.to ? ` (bars ${a.flags.from ?? 1}-${a.flags.to ?? "end"})` : ""}:`,
-      ...result.parts.map((x) => `  ${x.name}: strongest at ${peakBand(x.third)}; worst second ${x.worst.level} dB, mud ${x.worst.mud}, harsh ${x.worst.harsh}, rough ${x.worst.rough}; buried ${Math.round(x.buried * 100)}% of itself, hides ${Math.round(x.hides * 100)}% of the others${x.veto.length ? `; VETO: ${x.veto.join("; ")}` : ""}`),
+      ...result.parts.map((x) => `  ${x.name}: strongest at ${peakBand(x.third)}; worst second ${x.worst.level} dB, ${heardWorst(x.worst)}; buried ${Math.round(x.buried * 100)}% of itself, hides ${Math.round(x.hides * 100)}% of the others${x.veto.length ? `; VETO: ${x.veto.join("; ")}` : ""}`),
       `masking (a part buried 3 dB or more in a band holding 5% of it, by the loudest other there):`, ...(clashes.length ? clashes.flatMap((c, i) => [`  ${i + 1}. ${hzText(c.hz)}: ${c.a} hides ${c.b} (${c.buriedDb} dB under the rest there, ${Math.round(c.shareB * 100)}% of ${c.b}; ${c.gapDb} dB apart)`, ...c.fixes.map((f) => `       ${f}`)]) : ["  none"]),
-      `mix: worst second ${mixV.worst.level} dB, mud ${mixV.worst.mud}, harsh ${mixV.worst.harsh}${mixV.why.length ? `; VETO: ${mixV.why.join("; ")}` : ""}`,
+      `mix: worst second ${mixV.worst.level} dB, ${heardWorst(mixV.worst)}${mixV.why.length ? `; VETO: ${mixV.why.join("; ")}` : ""}`,
+      ...(mixTilt ? [`mix as heard: ${tiltText(mixTilt, mixHeard)}`] : []),
       ...(ref ? [`mix against ${p!.name}: most off ${result.mix.off}`] : []),
       ...(deltas ? [`without each (against the full mix, hits/s low/mid/top ${hitsAll!.join("/")}):`, ...deltas.map((d) => `  − ${d.name}: ${d.levelDb > 0 ? "+" : ""}${d.levelDb} dB, low share ${d.lowShare > 0 ? "+" : ""}${Math.round(d.lowShare * 100)}%, hits ${d.hits.map((v) => (v > 0 ? `+${v}` : `${v}`)).join("/")}, most at ${d.band}`)] : [])].join("\n");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -4717,7 +4735,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   check: {
-    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
+    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
     run: async (o, a) => {
       const r = checkBrief(o.model, a.flags.rules ? String(a.flags.rules) : o.model.notes());
       const plan = getPlan(o.model);
@@ -4739,10 +4757,13 @@ export const OPS: Record<string, Op> = {
         const pp = checkParts(o.model, plan, ref, { repeats: a.flags.repeats ? num(a.flags.repeats, "repeats") : undefined });
         pc.lines.push(...pp.lines); pc.broken.push(...pp.broken);
       }
-      if (jsonOut || a.flags.json) return { ...r, ...(pc ? { plan: pc } : {}) };
-      if (!r.rules.length && !pc) return "no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat) and no score plan (togeda score)";
+      // How the notes sound together (rec 5 on the music perception page): the roughest bars and close low voicings.
+      const hm = harmony(o.model), rough = [...hm.bars].filter((b) => b.rough > 0).sort((x, y) => y.rough - x.rough).slice(0, 3), lows = hm.bars.filter((b) => b.low.length);
+      const together = hm.bars.some((b) => b.rough > 0) ? [`notes together: roughest bars ${rough.map((b) => `${b.bar} (${b.rough})`).join(", ")}; median ${[...hm.bars.map((b) => b.rough)].sort((x, y) => x - y)[Math.floor(hm.bars.length / 2)]}${lows.length ? `; close low voicings in bars ${lows.slice(0, 10).map((b) => b.bar).join(", ")}${lows.length > 10 ? " …" : ""} (togeda harmony shows the notes)` : ""}`] : [];
+      if (jsonOut || a.flags.json) return { ...r, ...(pc ? { plan: pc } : {}), together: hm.bars.map((b) => ({ bar: b.bar, rough: b.rough, periodicity: b.periodicity, low: b.low })) };
+      if (!r.rules.length && !pc && !together.length) return "no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat) and no score plan (togeda score)";
       return [...(r.rules.length ? [`rules: ${r.rules.join(" · ")}`, r.broken.length ? `broken (${r.broken.length}):` : "all kept", ...r.broken.slice(0, 40).map((x) => `  ${x}`)] : []),
-        ...(pc ? ["score plan:", ...pc.lines.map((x) => `  ${x}`), pc.broken.length ? `  off the plan (${pc.broken.length}):` : "  all on the plan", ...pc.broken.slice(0, 40).map((x) => `    ${x}`)] : [])].join("\n");
+        ...(pc ? ["score plan:", ...pc.lines.map((x) => `  ${x}`), pc.broken.length ? `  off the plan (${pc.broken.length}):` : "  all on the plan", ...pc.broken.slice(0, 40).map((x) => `    ${x}`)] : []), ...together].join("\n");
     },
   },
   groove: {
@@ -4804,12 +4825,13 @@ export const OPS: Record<string, Op> = {
     },
   },
   harmony: {
-    usage: "harmony <project> [<5-8>]", help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track; a bass above C3",
+    usage: "harmony <project> [<5-8>]", help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track, and how the notes sound together (roughness: a minor second at middle C is 1; periodicity: a major triad 2, minor 3.3; close low voicings, the usual start of mud); a bass above C3",
     run: (o, a) => {
       const h = harmony(o.model, a.pos[0]);
       if (a.flags.json) return h;
-      return [`scale: ${h.scale ?? "none (togeda scale)"}`, ...h.bars.map((b) => `${String(b.bar).padStart(4)}  ${b.chord.padEnd(6)} ${Object.entries(b.notes).map(([k, v]) => `${k} ${v}`).join(", ")}${b.outOfScale.length ? `  · out of scale: ${b.outOfScale.join(", ")}` : ""}${b.clashes.length ? `  · clash: ${b.clashes.join("; ")}` : ""}`),
-        ...(h.bassHigh.length ? [`bass above C3: ${h.bassHigh.join(", ")}`] : [])].join("\n");
+      return [`scale: ${h.scale ?? "none (togeda scale)"}`, ...h.bars.map((b) => `${String(b.bar).padStart(4)}  ${b.chord.padEnd(6)} ${Object.entries(b.notes).map(([k, v]) => `${k} ${v}`).join(", ")}${b.outOfScale.length ? `  · out of scale: ${b.outOfScale.join(", ")}` : ""}${b.clashes.length ? `  · clash: ${b.clashes.join("; ")}` : ""}${b.rough || b.periodicity ? `  · rough ${b.rough}${b.worstRough > b.rough + 0.3 ? ` (at worst ${b.worstRough})` : ""}, period ${b.periodicity}` : ""}${b.low.length ? `  · close low: ${b.low.join("; ")}` : ""}`),
+        ...(h.bassHigh.length ? [`bass above C3: ${h.bassHigh.join(", ")}`] : []),
+        ...(() => { const lows = h.bars.filter((b) => b.low.length); return lows.length ? [`close low voicings in ${lows.length} bar${lows.length === 1 ? "" : "s"} (${lows.slice(0, 8).map((b) => b.bar).join(", ")}${lows.length > 8 ? " …" : ""}): spread them, an octave up for the upper note, or leave the low register to the bass`] : []; })()].join("\n");
     },
   },
   "midi-import": {
