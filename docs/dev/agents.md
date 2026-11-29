@@ -79,6 +79,13 @@ local-tests' performance stage records togeda's times in perf.json (a
 command, batch and one by one, serve, bounce dry and printed, stems, analyze,
 compare, music; 12 tracks of 60 s), so perf-compare flags a slowdown.
 
+**Code pictures** (Leo 2026-11-29, recs 14-17): `togeda picture <file.svg|.html>
+--to <p> --attach` puts an animation's text in the project (model.ts `videoCode`, a
+LoroText per cut in the root map `pictureCode`; meta `video.code`), reads its length,
+size, rate and cuts with `codePicture.ts readCode`, and a file of the same name
+updates that cut in place (the window reloads it on the same frame). The window
+plays it in a sandboxed iframe (`CodeFrame`, `public/picture-frame.js`, no network).
+
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
@@ -244,7 +251,13 @@ anchor; older pages drop it, peer.ts). `togeda comments` lists it as `piece` and
 `read` (the command that reads just that: `notes . #<clip> --ids …`, `fx . <t> show
 <n>`, `auto . <t> <lane>`); a notes comment's place is its notes' own and follows
 them. Every comment keeps `heard`, the project's frontiers when it was written:
-`togeda diff . --comment <id>` diffs from there. `togeda comment … --notes
+`togeda diff . --comment <id>` diffs from there. Pins on the picture (Leo 2026-11-29, recs 1-6 of the
+picture pins page): a time anchor's `piece` {k: "spot", x, y, w, h} in parts of the
+picture (w and h 0 for a point); `togeda comments` lists `spot` (frame, video
+seconds, timecode, box), `--frames <dir>` saves each pinned frame as a JPEG with the
+box drawn (`togeda-picture --pin`, the video in Picture/ or `TOGEDA_PICTURE_FILE`),
+and `togeda comment … --spot x,y[,w,h] --at <bar>` pins one. Reviewers' pins are
+`review_comments.spot` (migration 0028). `togeda comment … --notes
 #<clip>[:ids]` or `--fx <n> --track <t>` points an agent's own comment. Ask Agent's
 run gets `TOGEDA_THREAD`: each commit's name ends " (re: comment <id>)"
 (agentEdits.ts `threadOf`), so the window shows that edit's Revert and Keep in the

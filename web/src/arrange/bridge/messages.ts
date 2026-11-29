@@ -101,6 +101,11 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("songInboxWaiting"), project: id }),
   // The project's picture in its folder's Picture (an agent attached it): read it with openRead and the token; none when it isn't there.
   z.object({ t: z.literal("songPictured"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
+  // A video from a link (songDownload) and Make Playable Copy (songPlayableCopy), into the folder's Picture:
+  // read it with openRead and the token; an error says why not; neither (a copy) when the person canceled.
+  z.object({ t: z.literal("songDownloaded"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num), error: z.optional(z.string().check(z.maxLength(400))) }),
+  z.object({ t: z.literal("songCopied"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), name: z.optional(z.string().check(z.maxLength(500))), size: z.optional(num), error: z.optional(z.string().check(z.maxLength(400))) }),
+  z.object({ t: z.literal("songCopying"), p: num }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
   z.object({ t: z.literal("agentStarted"), req: z.int(), thread: str }),
   z.object({

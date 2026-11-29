@@ -328,6 +328,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e scenes-arrange-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-e2e "$R"
+  run_e2e picture-pins-e2e "$R"
   run_e2e picture-tools-e2e "$R"
   run_e2e share-picture-e2e "$R" "$M" "$D"
   run_e2e voice-e2e "$R" "$M"

@@ -564,6 +564,9 @@ export class BridgeClient {
       case "agentDone":
         this.onAgentDone(msg);
         return;
+      case "songCopying":
+        this.onCopying(msg.p);
+        return;
       case "uploads":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         this.onUploads(msg.items);
@@ -577,6 +580,8 @@ export class BridgeClient {
       case "songChecked":
       case "songInboxDone":
       case "songPictured":
+      case "songDownloaded":
+      case "songCopied":
       case "agentStarted":
       case "opens":
       case "openFile":
@@ -725,6 +730,28 @@ export class BridgeClient {
     const m = await this.request({ t: "songPicture", project, name }, 10_000).catch(() => null);
     return m?.t === "songPictured" && m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : null;
   }
+  /**
+   * A video from a link (rec 12 of the picture pins page): the app downloads `url` into the project folder's
+   * Picture as `name` and answers once it's there (no timeout: a big file takes long), with a token to read it.
+   */
+  async songDownload(project: string, url: string, name: string): Promise<{ token: string; size: number } | { error: string }> {
+    const m = await this.request({ t: "songDownload", project, url, name }).catch((e: unknown) => String((e as Error)?.message ?? e));
+    if (typeof m === "string") return { error: m };
+    if (m.t !== "songDownloaded") return { error: "the app didn't answer" };
+    return m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : { error: m.error || "the app didn't answer" };
+  }
+  /**
+   * Make Playable Copy… (rec 11): the app asks for the video and writes an H.264 copy into the project folder's
+   * Picture; null when the person canceled. onCopying(0..1) while it runs.
+   */
+  async songPlayableCopy(project: string): Promise<{ token: string; name: string; size: number } | { error: string } | null> {
+    const m = await this.request({ t: "songPlayableCopy", project }).catch((e: unknown) => String((e as Error)?.message ?? e));
+    if (typeof m === "string") return { error: m };
+    if (m.t !== "songCopied") return { error: "the app didn't answer" };
+    if (m.token && m.name && typeof m.size === "number") return { token: m.token, name: m.name, size: m.size };
+    return m.error ? { error: m.error } : null;
+  }
+  onCopying: (p: number) => void = () => {};
   /**
    * Ask Agent (../agentAsk.ts): the app starts Claude Code on the project's folder for this comment, `resume`
    * going on in the thread's earlier session. Answers once it started; onAgentDone says how it ended.

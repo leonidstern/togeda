@@ -113,6 +113,9 @@ export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: 
 
 /** A voice note on a review comment: the blob's hash, seconds, media type and wave digits (arrange/voice.ts). */
 const reviewVoice = z.optional(z.nullable(z.object({ h: z.string(), s: z.number(), t: z.string(), w: z.string() })));
+/** A reviewer's pin on the picture (picture pins rec 4): one the page can't read is dropped, not the comment. */
+const reviewUnit = z.number().check(z.gte(0), z.lte(1));
+const reviewSpot = z.catch(z.optional(z.nullable(z.object({ k: z.literal("spot"), x: reviewUnit, y: reviewUnit, w: reviewUnit, h: reviewUnit }))), null);
 /** A reviewer's voice note: the answer to POST /v1/review/<token>/voice, and its check's state. */
 export const reviewVoiceReply = blobAnswer;
 export const reviewVoiceState = z.object({ state: z.string(), error: z.nullable(z.string()) });
@@ -132,7 +135,7 @@ export const reviewsReply = z.object({
     })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
-      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(), voice: reviewVoice,
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(), voice: reviewVoice, spot: reviewSpot,
       done: z.boolean(), doneBy: z.nullable(z.string()), created: z.number(),
     })),
   })),
@@ -149,7 +152,7 @@ export const reviewViewReply = z.union([
     people: z.array(z.object({ id: z.string(), name: z.string() })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), name: text, team: z.boolean(),
-      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(), voice: reviewVoice,
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(), voice: reviewVoice, spot: reviewSpot,
       created: z.number(),
     })),
     newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string(), coded: z.optional(z.boolean()) })),

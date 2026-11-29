@@ -10,6 +10,7 @@ import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
 import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
+import { FrameStill } from "./PicturePins";
 import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
@@ -409,6 +410,8 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
         )}
         {!canResolve && t.resolved && <small>Resolved</small>}
       </div>
+      {/* A pin on the picture: its frame, small, with the pin on it (picture pins rec 3). */}
+      {t.anchor.piece?.k === "spot" && <FrameStill tick={c.tickOf(t.anchor)} spot={t.anchor.piece} />}
       {/* Tags on a line of their own under the place (Leo 2026-11-28, "cluttered ui"); an agent at work shows
           only in its line below, with Stop. */}
       {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-[22px] -mt-0.5">
@@ -723,7 +726,7 @@ export function Pins() {
               <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
                 className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                   c.openThread === t.id && "on outline-2 outline-solid outline-white")}
-                style={{ left: x, background: color }}>{n}</Button></Tip>,
+                style={{ left: x, background: color }}>{n}{t.anchor.piece?.k === "spot" && <span aria-hidden data-pin-spot className="inline-block ml-0.5 w-[7px] h-[5px] border border-current rounded-[1px] align-[0px]" />}</Button></Tip>,
             ];
           })}
           {v && draft && <>

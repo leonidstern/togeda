@@ -53,6 +53,15 @@ struct Platform {
     // Sends an HTTP request and waits (the app's uploader, Uploads.h): the Mac
     // app's NSURLSession; unset: plainHttp (http:// only, tests).
     HttpFn http;
+    // Downloads an https address to a file and waits, on a thread of its own: "" when it's there, else why not
+    // (a picture from a link, rec 12 of the picture pins page). The Mac app's NSURLSession; unset: not offered.
+    std::function<std::string(const std::string& url, const std::string& dest)> download;
+    // Make Playable Copy… (rec 11 of the picture pins page): asks for a video and writes an H.264 copy into
+    // `dir`; progress and done on the main thread (done: path, or "" and an error, or "" alone when canceled).
+    // The Mac app's AVFoundation (mac/PlayableCopy.h); unset: not offered.
+    std::function<void(const std::string& dir, std::function<void(double)> progress,
+                       std::function<void(std::string path, std::string error)> done)>
+        playableCopy;
 };
 
 struct BridgeOptions {

@@ -17,8 +17,10 @@ const isolation = {
 // Pages serves them that way (public/_redirects); the dev and preview
 // servers map the same paths to the files.
 const PAGES = ["check", "sync", "media", "arrange", "connect", "waitlist", "review"];
-const cleanUrls: Connect.NextHandleFunction = (req, _res, next) => {
+const cleanUrls: Connect.NextHandleFunction = (req, res, next) => {
   const [path, query] = (req.url ?? "").split("?", 2);
+  // The picture's code frame is sandboxed (another origin): its script may be read there, as public/_headers says.
+  if (path === "/picture-frame.js") res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   const page = path.startsWith("/p/") ? "arrange" : path.startsWith("/r/") || path.startsWith("/a/") ? "review" : PAGES.includes(path.slice(1)) ? path.slice(1) : null;
   if (page) req.url = `/${page}.html${query === undefined ? "" : `?${query}`}`;
   next();

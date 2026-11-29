@@ -36,6 +36,7 @@
 #import "TestControl.h"
 #import "WebUpdate.h"
 #import "Http.h"
+#include "PlayableCopy.h"
 #import "AppBasics.h"
 
 namespace bridge {
@@ -589,6 +590,11 @@ static CGFloat panelHeight(CGFloat top) {
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
     // The project's audio goes up from its folder through the Mac's own networking (core/Uploads.h).
     p.http = macHttp;
+    p.download = macDownload;
+    p.playableCopy = [](const std::string& dir, std::function<void(double)> progress,
+                        std::function<void(std::string, std::string)> done) {
+        macPlayableCopy(dir, std::move(progress), std::move(done));
+    };
     _bridge = std::make_unique<Bridge>(o, p);
     // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
     // in Togeda Plug-ins.app, so a crashing one never takes the window and the
