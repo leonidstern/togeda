@@ -105,7 +105,7 @@ headless on their Mac with one tool, this command line, and no web tools.
 | Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> ref.wav --deep` (section by section, where full energy arrives, the drum pattern and swing, bass mono-ness and sidechain pumping, chord rhythm and progression, with commands to try) · `match <p> ref.wav` (an EQ on Main from the band differences: half of each gap, ±6 dB; Mac) · `ab <p> ref.wav [--from 9 --to 17]` (A/B clips at equal loudness for the person to hear) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
 | Bounce | `bounce <p>` (mix to `Bounced Files/`) · `--from 9 --to 17` · `--track Bass` · `--stems` · `--dry` (without plug-ins) · `export <p> --m4a` (AAC 256 kbps, Mac) · `export <p> --dawproject` (for other DAWs) |
 | Many at once | `batch <p> -` with one command per line on stdin (no project in the lines): one save, one name, one Revert |
-| A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A, each section's drum groove on a 16th grid with accents 1-9, drum fills, snare rolls and breaks by bar, swing, the energy map: loudness, brightness, width and low end per section with its builds and drops, bass and top line as notes, the top line's motifs and where they come back) · `--sections-to <p>` (its tempo and sections into the project) · `--build <p>` (a skeleton: tempo, sections, MIDI tracks Chords, Bass, Drums, Melody, to edit from) |
+| A reference as music | `music ref.wav` (tempo, key, chords by bar, sections A/B/A, each section's drum groove on a 16th grid with accents 1-9, drum fills, snare rolls and breaks by bar, swing, the energy map: loudness, brightness, width and low end per section with its builds and drops, bass and top line as notes, the top line's motifs and where they come back) · `--bars` (only tempo, bars, chords, sections and key: quicker on a first read) · `--sections-to <p>` (its tempo and sections into the project) · `--build <p>` (a skeleton: tempo, sections, MIDI tracks Chords, Bass, Drums, Melody, to edit from) |
 | The plan | `brief <p> "Like ref.wav: 124 BPM, Am F C G, 3 min"` · `brief <p> --add "Mood: dark"` · `brief <p>` (read it): the project's Notes, shared with the person |
 | Picture (Mac) | `picture film.mov --frames <dir>` (rate, start timecode, cuts, a still per shot: look at them) · `--to <p>` (each cut's bar) · `--attach` (the project's picture with its cut marks) · `--markers` (a section per shot) · `conform <p> new-cut.mov` (compares the cuts frame by frame and moves clips, automation, sections and comments per shot; `--dry-run` only says what would move) |
 | Plug-in sounds | `library map Omnisphere` (only when the person asks: maps its sounds, presets and readable library files, kept on this computer) · `library search dark pad` (names, folders, tags, descriptions) · `library` (what's mapped). Sounds marked "loads by name" load with `fx … preset`; the rest the person picks in the plug-in's own browser: suggest them by name. Spectrasonics (Omnisphere, Keyscape, Trilian) load directly: `library filters Omnisphere` (library, category, type, genre, mood, timbre, soundsource, author…) · `library find Omnisphere dark --category Strings --mood Dark,Tense` · `fx <p> Chords patch 1 "Bow Flow Strings"` or `patch 1 --category Strings --mood Dark [--list 20]` (`--part 1-8`) · `fx … fxrack 1 "Majestic Hall" --to master` (part, layer:a-d, aux:1-4, master) · `fx … effect 1 PRO-Verb --preset Ambience --slot 2 --set P0=0.3` (settings by number) |
@@ -194,7 +194,11 @@ the Togeda app print them instead (slower).
   run of more than a few edits.
 - `togeda serve` keeps projects open; send each command as a JSON array:
   `curl -s 127.0.0.1:47870 -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
-  (about 2 ms an edit).
+  (about 2 ms an edit). Your first `togeda` command starts one by itself in the
+  background, so plain `togeda …` commands go through it after that, and it loads a
+  project's plug-ins as soon as it first opens the project (`togeda warm <p>` does it now).
+- With Omnisphere (or another Spectrasonics plug-in), only one plug-in host runs
+  on this computer at a time: a bounce may say "waiting for the plug-in host". Let it wait.
 
 ## Be careful
 
