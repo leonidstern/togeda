@@ -1505,9 +1505,11 @@ std::string musicOf(const Decoded& d) {
     std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
     // Each bar's first frame (loop finding: togeda loop snaps them to the hits, web/src/arrange/loops.ts).
-    std::string barStarts;
+    std::string barStarts, beatStarts;
     for (const auto& b : bars) barStarts += (barStarts.empty() ? "" : ",") + std::to_string(b.start);
-    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
+    // Every beat, and which one starts bar 1: other meters, and beat 1 chosen again by where the changes land.
+    if (beat) for (const auto f : grid.beats) beatStarts += (beatStarts.empty() ? "" : ",") + std::to_string(f);
+    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"beatStarts\":[" + beatStarts + "],\"downbeat\":" + std::to_string(grid.downbeat) + ",\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
 }
 

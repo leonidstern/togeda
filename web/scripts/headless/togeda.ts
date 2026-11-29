@@ -25,7 +25,7 @@ import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
-import { findLoops, type LoopFound } from "../../src/arrange/loops";
+import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
 import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
@@ -1984,22 +1984,40 @@ async function bounce(o: Open, b: BounceOpts) {
  * (togeda-render music, with its busy-track tempo check), snapped onto the hits (onsets), each 1, 2, 4 and 8 bar
  * run judged at its seam (web/src/arrange/loops.ts).
  */
-function loopsIn(path: string, o: { from?: number; to?: number; lengths?: number[]; xfMs?: number; pcm?: Float32Array[] }): { loops: LoopFound[]; bars: number[]; bpm: number } {
-  const mu = renderJson<{ barsAreBeats: boolean; barStarts?: number[]; bpm: number; sections: { fromBar: number }[] }>(["music", path], 64 << 20);
+type LoopsRead = { loops: LoopFound[]; bpm: number; keyAt: (frame: number) => string | null };
+/**
+ * The loops in a file, with music, onsets and the audio read side by side; what's found is kept by the file's path,
+ * size and time and the options (~/.togeda/cache/loops), so a list and the --pick after it read once.
+ */
+async function loopsIn(path: string, o: { from?: number; to?: number; lengths?: number[]; xfMs?: number; beatsPerBar?: number }): Promise<LoopsRead> {
+  type Mu = { barsAreBeats: boolean; barStarts?: number[]; beatStarts?: number[]; downbeat?: number; bpm: number; sections: { fromBar: number }[]; key?: { fromBar: number; key: string }[] };
+  const [mu, on] = await Promise.all([renderJsonAsync<Mu>(["music", path], 64 << 20), renderJsonAsync<{ onsets: number[] }>(["onsets", path], 64 << 20)]);
   if (!mu.barStarts) throw new Error("loop: this togeda-render is older than togeda: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)");
   if (!mu.barsAreBeats || mu.barStarts.length < 2) throw new Error(`${basename(path)}: no steady beat found in it, so no bars to loop`);
-  const on = renderJson<{ onsets: number[] }>(["onsets", path]);
-  const pcm = o.pcm ?? pcmOf(path); // a 48 kHz WAV read here, no decode to a temp file
-  const loops = findLoops({ ch: pcm, rate: RATE, bars: mu.barStarts, onsets: on.onsets, from: o.from, to: o.to, lengths: o.lengths,
-    sections: mu.sections.map((x) => x.fromBar - 1).filter((x) => x > 0), xfMs: o.xfMs });
-  return { loops, bars: mu.barStarts, bpm: mu.bpm };
+  const bars = mu.barStarts, keys = mu.key ?? [];
+  const keyAt = (f: number) => { let k: string | null = null; for (const x of keys) if ((bars[x.fromBar - 1] ?? Infinity) <= f) k = x.key; return k; };
+  let kept: string | null = null;
+  try {
+    const st = statSync(path);
+    if (!resolve(path).startsWith(resolve(tmpdir()))) kept = join(KEEP, "cache", "loops", `${createHash("sha1").update(JSON.stringify([LOOPS_VERSION, resolve(path), st.size, st.mtimeMs, o])).digest("hex")}.json`);
+  } catch { /* not kept */ }
+  if (kept) { try { return { loops: JSON.parse(readFileSync(kept, "utf8")), bpm: mu.bpm, keyAt }; } catch { /* not yet */ } }
+  const loops = findLoops({ ch: pcmOf(path), rate: RATE, bars, beats: mu.beatStarts, downbeat: mu.downbeat, beatsPerBar: o.beatsPerBar, onsets: on.onsets,
+    from: o.from, to: o.to, lengths: o.lengths, sections: mu.sections.map((x) => bars[x.fromBar - 1]).filter((f) => f !== undefined && f > 0), xfMs: o.xfMs });
+  if (kept) { try { mkdirSync(dirname(kept), { recursive: true }); writeFileSync(kept, JSON.stringify(loops)); } catch { /* a full disk */ } }
+  return { loops, bpm: mu.bpm, keyAt };
 }
+/** Beats to a bar: --beats, else the project's signature (6/8 is 3 beats of dotted quarters... as quarter beats: n * 4 / d), else 4. */
+const beatsOf = (a: Args, sig?: [number, number]) => {
+  if (a.flags.beats !== undefined) { const b = num(a.flags.beats, "beats"); if (!(b >= 2 && b <= 12 && Number.isInteger(b))) throw new Error("--beats: whole beats a bar, 2 to 12"); return b; }
+  return sig ? Math.max(2, Math.round((sig[0] * 4) / sig[1])) : 4;
+};
 const clock = (frames: number) => { const t = frames / RATE, m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; };
 /** One candidate as a line: its bars in the recording, its time, tempo, score and what's wrong at its seam. */
 function loopLine(x: LoopFound, n: number, where?: string): string {
   const s = x.seam;
   return `${n}  ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} (${x.bars} bar${x.bars === 1 ? "" : "s"})  ${clock(x.s)}-${clock(x.e)}  ${x.bpm} BPM  score ${x.score}  repeats ${x.repeats}${where ? `  ${where}` : ""}\n` +
-    `   seam: tail ${s.cutTailDb} dB, carry-in ${s.carryInDb} dB, level ${s.levelDb > 0 ? "+" : ""}${s.levelDb} dB, tone ${s.toneDb} dB, drift ${x.driftMs} ms  ${x.notes.length ? x.notes.join("; ") : "clean"}`;
+    `   seam${x.shift ? ` (end moved ${r1((x.shift / RATE) * 1000)} ms to line up, ${Math.round(x.match * 100)}% alike)` : ""}: tail ${s.cutTailDb} dB, carry-in ${s.carryInDb} dB, level ${s.levelDb > 0 ? "+" : ""}${s.levelDb} dB, tone ${s.toneDb} dB, drift ${x.driftMs} ms  ${x.notes.length ? x.notes.join("; ") : "clean"}`;
 }
 /** The list shown (and what --pick counts in): the best of each length first, so a 4 or 8 bar phrase isn't hidden under 1 bar loops, then the rest; by score. */
 const bestLoops = (loops: LoopFound[], max: number) => {
@@ -2009,8 +2027,8 @@ const bestLoops = (loops: LoopFound[], max: number) => {
 };
 /** A warning when most loops' bar lines miss the playing (the tempo found is wrong, or it changes). */
 const offGridWarning = (loops: LoopFound[]) => {
-  const off = loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks miss"))).length;
-  return off > loops.length / 3 ? [`WARNING: ${off} of ${loops.length} loops have kicks off their beats: the tempo found may be wrong for this take, or it changes. Look at a steady part (a clip of it, or --bars), or check the tempo.`] : [];
+  const off = loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks drift"))).length;
+  return off > loops.length / 3 ? [`WARNING: ${off} of ${loops.length} loops have kicks drifting across their beats: the tempo found may be wrong for this take, or it changes. Look at a steady part (a clip of it, or --bars), or check the tempo.`] : [];
 };
 /** A loop as JSON, its bars counted from 1 as the text says them. */
 const loopJson = (x: LoopFound, n: number, more: Record<string, unknown> = {}) => ({ n, ...x, bar: x.bar + 1, ...more });
@@ -2033,7 +2051,7 @@ function soundRoots(extra?: string): string[] {
 /** Tempo and key a sound's name says ("Kick_124bpm", "Pad Amin 90 BPM", "loop_C#m"). */
 function fromName(name: string): { bpm: number | null; key: string | null } {
   // "124bpm" first; else the first separate number of 50-220 ("TM_124_…", "…_Seq_B_134").
-  const said = /(?:^|[^\d])(\d{2,3})\s*-?\s*bpm/i.exec(name);
+  const said = /(?:^|[^\d.])(\d{2,3}(?:\.\d+)?)\s*-?\s*bpm/i.exec(name);
   const loose = [...` ${name} `.matchAll(/[_\s-](\d{2,3})(?=[_\s-])/g)].map((x) => Number(x[1])).find((n) => n >= 50 && n <= 220);
   const key = /(?:^|[\s_-])([A-G](?:#|b)?)\s*(maj|major|min|minor|m)?(?=[\s_.-]|$)/.exec(name);
   const b = said ? Number(said[1]) : loose ?? NaN;
@@ -2053,7 +2071,7 @@ function soundTempo(x: Sound): number | null {
   try { secs = probe(x.path).frames / RATE; } catch { /* the list's */ }
   const loop = !!secs && secs >= 1 && secs <= 40;
   // The whole-bar tempo (1-16 bars of 4) within 2% of a tempo, for a loop: a loop is whole bars.
-  const whole = (b: number) => loop ? [1, 2, 4, 8, 16].map((bars) => (bars * 4 * 60) / secs!).find((w) => Math.abs(w - b) <= b * 0.02) ?? null : null;
+  const whole = (b: number) => loop ? [1, 2, 3, 4, 6, 8, 12, 16].map((bars) => (bars * 4 * 60) / secs!).find((w) => Math.abs(w - b) <= b * 0.02) ?? null : null;
   // Two ears: music's (its kick-and-snare check catches the beat finder's 2/3 and 3/4 slips: weloop2 read 92 for 138)
   // and the beat finder's. A loop takes the first that makes whole bars of it (music heard 4/3 on a busy 8 bar loop).
   let mu: number | null = null;
@@ -4029,15 +4047,15 @@ export const OPS: Record<string, Op> = {
     },
   },
   loop: {
-    usage: "loop <project> <#clip> | loop <audio file> [--import <project>] [--bars 1,2,4,8] [--max 8] [--pick <n> [--track <name|new>] [--at <bar>] [--times 4 | --to <bar>] [--xf 15] [--mode complex|repitch|beats] [--no-warp]]", write: true,
-    help: "a clean loop from a long recording: the clip's bars (the beat finder's, each line moved onto its hit), its 1, 2, 4 and 8 bar loops ranked by how clean the seam is (no cut tail, no tail carried in, no level, tone or click jump, steady tempo, a phrase the player came back to); --pick makes one: the loop as a clip on a new track (or --track), warped to exactly its bars at the project's tempo with a warp marker on each bar line, repeated --times (or to --to) with a --xf ms crossfade into each repeat from the recording's own audio before the loop",
-    run: (o, a) => {
+    usage: "loop <project> <#clip> | loop <audio file> [--import <project>] | loop --in <folder> --save <folder> [--per 2] [--min 85] … [--bars 1,2,3,4,6,8,12,16] [--beats 4] [--max 8] [--pick <n> [--track <name|new>] [--at <bar>] [--times 4 | --to <bar>] [--xf 15 | --wrap [ms]] [--mode complex|repitch|beats] [--no-warp]]", write: true,
+    help: "a clean loop from a long recording: the take's bars (the beat finder's, beat 1 chosen by where chords, sound and kicks change, each line moved onto its hit), its 1-16 bar loops ranked by how clean the seam is (no cut tail, no tail carried in, no level, tone, chord or click jump, steady tempo, kicks on its beats, a phrase that comes round again), the seam's waveforms lined up; --pick makes one: the loop as a clip on a new track (or --track), warped to exactly its bars at the project's tempo with a warp marker on each bar line, repeated --times (or to --to) with a --xf ms crossfade into each repeat from the take's own audio before the loop, or --wrap: the take plays on past each seam and crossfades into the repeat over a beat (or ms), so a tail rings over instead of being cut; --in/--save: the best clean loops of every take in a folder saved as WAVs that loop seamlessly, named with their bars, tempo and key, for sounds to find",
+    run: async (o, a) => {
       const m = o.model, c = clip(o, String(a.pos[0] ?? "").replace(/^#/, ""));
       if (c.notes || !c.blob) throw new Error(`${c.name}: loop is for audio clips (a MIDI clip's loop: midi --loop)`);
       const path = audioFiles(o).get(c.blob);
       if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
       const xfMs = a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15;
-      const { loops } = loopsIn(path, { from: c.span.o, to: c.span.o + c.span.n, lengths: loopLengths(a), xfMs, pcm: clipPcm(o, c) });
+      const { loops } = await loopsIn(path, { from: c.span.o, to: c.span.o + c.span.n, lengths: loopLengths(a), xfMs, beatsPerBar: beatsOf(a, m.sig()) });
       if (!loops.length) throw new Error(`${c.name}: no loop found (too short for a whole bar, or quiet)`);
       // Where each candidate plays now on the timeline.
       const nowAt = (x: LoopFound) => bar(o, c.span.s + m.srcToTicks(c, x.s - c.span.o));
@@ -4077,11 +4095,27 @@ export const OPS: Record<string, Op> = {
         }
         lines.push(`  warped (${mode}) from its own ${pick.bpm} BPM to ${r1(proj)}${pick.driftMs > 1 ? `, its ${pick.bars + 1} bar lines on the grid` : ""}`);
       }
-      // Repeats end to end, each crossfaded in from the audio before the loop (what the player led into it with).
+      // Repeats end to end, each crossfaded in from the audio before the loop (what the player led into it with), or
+      // with --wrap (rec 2) the take playing on past each seam (its ringing tail with it) into the repeat over a beat.
       // --times counts the clip's own length (a warped length can be a part of a tick off whole bars).
       const end = a.flags.to !== undefined ? tick(o, String(a.flags.to)) : at + (a.flags.times !== undefined ? num(a.flags.times, "times") : 4) * m.lengthTicks(m.clipById(id)!);
       const reps = m.loopClip(id, end);
-      if (reps.length && xfMs > 0) {
+      const wrap = a.flags.wrap !== undefined;
+      if (reps.length && wrap) {
+        const src = m.clipById(id)!, beat = Math.round((pick.e - pick.s) / (pick.bars * beatsOf(a, m.sig())));
+        const post = Math.min(a.flags.wrap === true ? beat : Math.round((num(a.flags.wrap, "wrap") / 1000) * RATE * m.warpSpeed(src)), Math.floor((pick.e - pick.s) / 2));
+        // Equal gain when what plays on past the end is what the start plays (they add up to one), equal power when
+        // it's other playing (a chord change: equal gain would dip 3 dB in the middle).
+        let alike = 0;
+        try {
+          const ch = pcmOf(path), mid = (i: number) => ch.reduce((t, c) => t + (c[i] ?? 0), 0);
+          let xy = 0, xx = 0, yy = 0;
+          for (let i = 0; i < post; i++) { const x = mid(pick.e + i), y = mid(pick.s + i); xy += x * y; xx += x * x; yy += y * y; }
+          alike = xy / Math.sqrt(xx * yy + 1e-20);
+        } catch { /* equal power */ }
+        const shape = alike >= 0.9 ? "lin" as const : "eqp" as const;
+        if (post > 0) m.setFades(reps.map((r) => ({ id: r, fades: [post, 0, shape, "eqp"] as Fades, xf: 0, xs: shape })));
+      } else if (reps.length && xfMs > 0) {
         const src = m.clipById(id)!, pre = Math.min(Math.round((xfMs / 1000) * RATE * m.warpSpeed(src)), pick.s, Math.floor((pick.e - pick.s) / 4));
         if (pre > 0) m.setFades(reps.map((r) => ({ id: r, fades: [0, 0, "eqp", "eqp"] as Fades, xf: pre })));
       }
@@ -4089,7 +4123,9 @@ export const OPS: Record<string, Op> = {
       if (reps.length) { const fc = m.clipById(id)!; m.setFades([{ id, fades: [Math.min(Math.round(0.002 * RATE), Math.floor(fc.span.n / 4)), 0, "eqp", "eqp"], xf: null }]); }
       const last = reps.length ? reps[reps.length - 1] : id, lc = m.clipById(last)!;
       m.setFades([{ id: last, fades: [last === id ? Math.min(Math.round(0.002 * RATE), Math.floor(lc.span.n / 4)) : lc.fades?.[0] ?? 0, Math.min(Math.round(0.01 * RATE), Math.floor(lc.span.n / 4)), lc.fades?.[2] ?? "eqp", "eqp"], xf: lc.xf }]);
-      lines.push(`  ${reps.length + 1} time${reps.length ? "s" : ""} to ${bar(o, end)}${reps.length && xfMs > 0 ? `, ${xfMs} ms crossfade into each repeat` : ""}`);
+      const endAt = bar(o, Math.round(m.clipEnd(m.clipById(last)!)));
+      lines.push(`  ${reps.length + 1} time${reps.length ? "s" : ""} to ${endAt}${reps.length ? wrap ? ", the take playing on over each seam into the repeat" : xfMs > 0 ? `, ${xfMs} ms crossfade into each repeat` : "" : ""}`);
+      if (!wrap && pick.notes.some((x) => x.startsWith("cuts a tail"))) lines.push("  it cuts a tail: --wrap lets the take ring on over each seam");
       if (pick.notes.length) lines.push(`  seam: ${pick.notes.join("; ")}`);
       return lines.join("\n");
     },
@@ -4849,6 +4885,66 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       ...((v.frames as string[]).length ? [`stills: ${(v.frames as string[]).join("  ")}`] : []),
       ...(out.attached ? [`attached: ${out.attached}`] : [])].join("\n");
   }
+  if (cmd === "loop" && rest.includes("--in")) {
+    // togeda loop --in <folder> --save <folder> [--per 2] [--min 85] [--bars …] [--beats 4] (rec 8): the best clean
+    // loops of every take in a folder, each saved as a WAV exactly its bars long whose last --xf ms crossfades
+    // from the take's audio before the loop, so it loops seamlessly anywhere; named "<take> · bars a-b · N bars ·
+    // BPM · key" so sounds finds them by tempo and key. A file already saved is left alone, so a rerun adds only
+    // what's new (the analysis is kept too).
+    const a = parse(rest), from = home(String(a.flags.in));
+    if (!a.flags.save || a.flags.save === true) throw new Error("loop --in: say where the loops go with --save <folder>");
+    const to = home(String(a.flags.save));
+    if (!existsSync(from) || !statSync(from).isDirectory()) throw new Error(`no folder ${a.flags.in}`);
+    const per = a.flags.per !== undefined ? num(a.flags.per, "per") : 2, min = a.flags.min !== undefined ? num(a.flags.min, "min") : 85;
+    const xfMs = a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15, beats = beatsOf(a);
+    const takes: string[] = [];
+    const walk = (d: string) => {
+      if (resolve(d) === resolve(to)) return;
+      for (const e of readdirSync(d, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name))) {
+        if (e.name.startsWith(".")) continue;
+        const f = join(d, e.name);
+        if (e.isDirectory()) walk(f); else if (AUDIO_EXT.test(e.name)) takes.push(f);
+      }
+    };
+    walk(from);
+    if (!takes.length) throw new Error(`no audio files in ${a.flags.in}`);
+    if (!dry) mkdirSync(to, { recursive: true });
+    const lines: string[] = [];
+    let saved = 0, had = 0;
+    for (const f of takes) {
+      const take = basename(f).replace(/\.[^.]+$/, "");
+      try {
+        const { loops, keyAt } = await loopsIn(f, { lengths: loopLengths(a), xfMs, beatsPerBar: beats });
+        const good = bestLoops(loops, per).filter((x) => x.score >= min && !x.notes.some((n) => n.startsWith("its kicks drift")));
+        if (!good.length) { lines.push(`${take}: no loop scores ${min} or more${loops.length ? ` (best ${Math.round(Math.max(...loops.map((x) => x.score)))})` : ""}`); continue; }
+        const ch = pcmOf(f);
+        for (const x of good) {
+          const k = keyAt(x.s)?.replace(/\s*major$/i, "").replace(/\s*minor$/i, "m");
+          const bpmText = Number.isInteger(r1(x.bpm)) ? String(r1(x.bpm)) : r1(x.bpm).toFixed(1);
+          const name = `${take} · ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} · ${x.bars} bar${x.bars > 1 ? "s" : ""} · ${bpmText} BPM${k ? ` · ${k}` : ""}.wav`;
+          const out = join(to, name.replace(/[/\\:]/g, "-"));
+          if (existsSync(out)) { had++; continue; }
+          if (dry) { lines.push(`would save ${basename(out)}  (score ${Math.round(x.score)})`); continue; }
+          // The end's last xf frames fade into the audio before the start, which plays on into the start itself.
+          const len = x.e - x.s, xf = Math.min(Math.round((xfMs / 1000) * RATE), x.s, Math.floor(len / 4));
+          const chs = ch.map((c) => {
+            const o2 = c.slice(x.s, x.e);
+            for (let i = 0; i < xf; i++) {
+              const t = (i + 0.5) / xf, out2 = Math.cos((t * Math.PI) / 2), in2 = Math.sin((t * Math.PI) / 2);
+              o2[len - xf + i] = c[x.e - xf + i] * out2 + c[x.s - xf + i] * in2;
+            }
+            return o2;
+          });
+          writeFileSync(out, floatWav(chs, bextChunk({ at: 0, rate: RATE, description: `${take} bars ${x.bar + 1}-${x.bar + x.bars}`, channels: chs.length, bits: 32, float: true })));
+          lines.push(`saved ${basename(out)}  (score ${Math.round(x.score)})`); saved++;
+        }
+      } catch (e) {
+        lines.push(`${take}: ${e instanceof Error ? e.message.replace(/^[^:]*: /, "") : e}`);
+      } finally { pcmKept.delete(f); }
+    }
+    lines.push(`${takes.length} take${takes.length > 1 ? "s" : ""}: ${dry ? "nothing saved (--dry-run)" : `${saved} loop${saved === 1 ? "" : "s"} saved to ${a.flags.save}`}${had ? `, ${had} already there` : ""}; find them: togeda sounds --in ${JSON.stringify(String(a.flags.save))}`);
+    return lines.join("\n");
+  }
   if (cmd === "loop" && rest[0] && AUDIO_EXT.test(rest[0]) && !rest[0].endsWith(".togeda")) {
     // togeda loop <audio file> [--bars 1,2,4,8] [--max 8] [--import <project> --pick n …]: a recording's loops
     // before it is in a project; --import brings it in and makes the picked one (loop <project> #clip --pick n).
@@ -4865,7 +4961,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       return `${done}\n${made}`;
     }
     const max = a.flags.max !== undefined ? num(a.flags.max, "max") : 8;
-    const { loops, bpm } = loopsIn(file, { lengths: loopLengths(a), xfMs: a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15 });
+    const { loops, bpm } = await loopsIn(file, { lengths: loopLengths(a), xfMs: a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15, beatsPerBar: beatsOf(a) });
     const top = bestLoops(loops, max);
     if (asJson) return text({ bpm, loops: top.map((x, i) => loopJson(x, i + 1)) });
     return [`${basename(file)}: ${bpm} BPM, ${loops.length} loops found; best:`, ...offGridWarning(loops), ...top.map((x, i) => loopLine(x, i + 1)),

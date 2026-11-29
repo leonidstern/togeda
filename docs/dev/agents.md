@@ -473,7 +473,8 @@ cut copied into Picture/). `TOGEDA_PICTURE` points at another picture tool (the 
 Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
 
 **Loops from recordings** (Leo 2026-11-29, "yes"): `loop <audio file>` or
-`loop <p> <#clip>` lists a recording's 1, 2, 4 and 8 bar loops (`--bars`),
+`loop <p> <#clip>` lists a recording's 1, 2, 3, 4, 6, 8, 12 and 16 bar loops (`--bars`;
+`--beats n` beats a bar, else the project's signature, else 4),
 best first; `--pick n` makes one (`--import <p>` for a file). The bars are
 `togeda-render music`'s (`barStarts`, with its busy-track tempo check), shifted
 together onto the low end's hits when the beat finder locked onto a sixteenth
@@ -485,9 +486,18 @@ tone against the beat before the start, the hard cut's click; over the loop the
 bars' drift and how much the next loop's length sounds like it (repeats);
 starting on a section line counts as a phrase, running from inside a section
 into the next is marked, and so is a loop whose low-end hits (kicks, bass
-notes) don't sit on its own eighths (the tempo found is wrong there, or the
-take changes tempo: a 23-minute jam read 108.8 for 136); when a third of the
-loops are, the list starts with a warning. The list's order doesn't depend on
+notes) drift across its beats (their phase on the eighths spread out, under
+30% together: the tempo found is wrong there, or the take changes tempo; a
+23-minute jam read 108.8 for 136); when a third of the loops are, the list
+starts with a warning. Beat 1 is a vote over the take's beats (do recs, Leo
+2026-11-29): which beat of 4 the chord changes (chroma), sound changes and
+kicks land on most (`chooseDownbeat`). With pitched material "repeats" also
+compares each bar's chroma, and a seam whose next chord isn't its first is
+marked. The best seams' ends move up to ±2 ms to where the waveform before the
+end lines up with the one before the start (`alignSeam`, cross-correlation),
+so the crossfade has nothing to cancel. A take's loops are kept by its path,
+size, time and the options (~/.togeda/cache/loops, `LOOPS_VERSION`), and
+music, onsets and the audio are read side by side. The list's order doesn't depend on
 `--max` (each length's best first, then the rest), so `--pick n` is the n-th
 line of any list; JSON bars count from 1. The warp is set at the loop's exact
 tempo: a length a part of a tick off whole bars put the first repeat 12
@@ -496,7 +506,15 @@ frames before the loop's end, too far apart for the engine's crossfade. A made l
 it is exactly its bars at the project's tempo; none when it already fits to a
 millisecond, `--no-warp`), repeated with `loopClip` (`--times`, `--to`), each
 repeat crossfaded in (`--xf`, 15 ms) from the audio before the loop, the last
-with a 10 ms fade-out. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
+with a 10 ms fade-out. `--wrap [ms]` instead lets the take play on past each
+seam under the repeat, which fades in over a beat (equal gain when what follows
+the end is what the start plays, else equal power), so a ringing tail isn't
+cut; a pick that "cuts a tail" suggests it. `loop --in <folder> --save
+<folder>` saves each take's best clean loops (`--per 2`, `--min 85`, none with
+drifting kicks) as float WAVs exactly their bars long, the last 15 ms faded
+into the audio before the start so the file loops by itself, named "<take> ·
+bars a-b · N bars · 121.3 BPM · Am" for `sounds` (decimal BPM in names is
+read); a rerun skips files already there. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
 a clip's warp, markers, gain line, fades and Clip FX (`Model.copyClip`);
 `sounds` takes a loop's tempo and key as heard (`soundTempo`: music's or the
 beat finder's, whichever makes whole bars of the loop, the name's only on a

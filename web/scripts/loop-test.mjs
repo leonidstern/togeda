@@ -106,9 +106,9 @@ try {
     const tc = join(dir, "Tempo change.wav");
     wav(tc, both);
     const txt = t("loop", tc, "--max", "4");
-    const marked = tj("loop", tc, "--max", "200").loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks miss"))).length;
+    const marked = tj("loop", tc, "--max", "200").loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks drift"))).length;
     ok(/WARNING/.test(txt) || marked > 0, `a take that changes tempo gets its off-beat loops marked (${marked} marked${/WARNING/.test(txt) ? ", warned" : ""})`);
-    ok(tj("loop", rec, "--max", "200").loops.every((x) => !x.notes.some((n) => n.startsWith("its kicks miss"))), "the steady jam's loops aren't marked");
+    ok(tj("loop", rec, "--max", "200").loops.every((x) => !x.notes.some((n) => n.startsWith("its kicks drift"))), "the steady jam's loops aren't marked");
   }
 
   // 2. --import --pick: a project with the jam, the best 4 bar loop made at 120 BPM.
@@ -170,6 +170,38 @@ try {
   ok(Math.abs((qc?.warp?.bpm ?? 0) - 138) < 0.05, `warped from 138 (${qc?.warp?.bpm})`);
   const after = tj("sounds", "lc", "loop", "--in", lib);
   ok(after.length === before.length && after.every((x, i) => x.path === before[i].path), `the list keeps its numbers after an import (${before.length} then ${after.length})`);
+
+  // 6. Other lengths and meters (rec 6): 3 and 6 bar loops are found; --beats 3 makes bars of 3 beats.
+  ok([3, 6].every((b) => list.loops.some((x) => x.bars === b)), "3 and 6 bar loops are found");
+  const beat = (R * 60) / 121.3, three = tj("loop", rec, "--beats", "3", "--max", "20").loops;
+  ok(three.length && three.every((x) => Math.abs((x.e - x.s) / x.bars - 3 * beat) < beat * 0.05), `--beats 3: bars of 3 beats (${three.length} loops)`);
+  ok(list.loops.some((x) => typeof x.match === "number" && x.match > 0.5), "the seams are lined up (alignSeam's match)");
+
+  // 7. --wrap (rec 2): the take plays on over each seam into the repeat (a fade-in a beat long, no crossfade before).
+  const pw = join(dir, "W");
+  t("new", pw);
+  t("loop", rec, "--import", pw, "--pick", String(n4), "--times", "3", "--wrap");
+  const wt = tj("info", pw).tracks.find((x) => x.name.endsWith("Loop"));
+  const wc = (wt?.clips ?? []).sort((a, b) => a.at.localeCompare(b.at, undefined, { numeric: true }));
+  ok(wc.length === 3 && wc.slice(1).every((c) => c.fades?.[0] > 0.3), `--wrap: each repeat fades in over about a beat (${wc.map((c) => c.fades?.[0]).join(", ")} s)`);
+  const wout = join(dir, "wrap.wav");
+  t("bounce", pw, wout, "--track", wt.name, "--from", "17", "--to", "29");
+  const wh = readWav(wout), wlv = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((k) => { let e = 0, n = 0; for (const c of wh) for (let i = k * bar - R * 0.25; i < k * bar + R * 0.25; i++) { e += c[i] * c[i]; n++; } return 10 * Math.log10(e / n + 1e-12); });
+  ok(Math.max(...wlv) - Math.min(...wlv) < 1, `--wrap: no dip or bump at the seams (level ${wlv.map((x) => x.toFixed(1)).join(" ")})`);
+
+  // 8. --in/--save (rec 8): a folder's takes become loop files that loop seamlessly, named with bars, tempo and key.
+  const takes = join(dir, "takes"), saved = join(dir, "Loops");
+  (await import("node:fs")).mkdirSync(takes, { recursive: true });
+  wav(join(takes, "Jam take 3.wav"), j.ch);
+  const said = t("loop", "--in", takes, "--save", saved, "--per", "2", "--min", "0");
+  const files = (await import("node:fs")).readdirSync(saved).filter((f) => f.endsWith(".wav"));
+  ok(files.length === 2 && files.every((f) => /^Jam take 3 · bars? [\d-]+ · \d+ bars? · [\d.]+ BPM/.test(f)), `two loops saved, named by bars and tempo (${files.join(" | ")})`);
+  const lf = readWav(join(saved, files[0])), nb = Number(/· (\d+) bars? ·/.exec(files[0])[1]), fb = Number(/· ([\d.]+) BPM/.exec(files[0])[1]);
+  ok(Math.abs(lf[0].length - (nb * 4 * 60 * R) / fb) < R * 0.002, `exactly its bars long (${lf[0].length} frames, ${nb} bars at ${fb})`);
+  const wrapStep = Math.max(...lf.map((c) => Math.abs(c[0] - c[c.length - 1]))), innerStep = Math.max(...lf.map((c) => { let mx = 0; for (let i = 1; i < c.length; i++) mx = Math.max(mx, Math.abs(c[i] - c[i - 1])); return mx; }));
+  ok(wrapStep <= innerStep, `its end runs into its start (${wrapStep.toFixed(4)} against ${innerStep.toFixed(4)} inside)`);
+  ok(/already there/.test(t("loop", "--in", takes, "--save", saved, "--per", "2", "--min", "0")), "a rerun leaves the saved ones alone");
+  ok(t("sounds", "jam", "--in", saved, "--json").includes("BPM"), `sounds finds them (${said.split("\n").pop()})`);
 } finally {
   if (!process.env.KEEP) rmSync(dir, { recursive: true, force: true }); else console.log(dir);
 }

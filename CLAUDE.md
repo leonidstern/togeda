@@ -955,7 +955,12 @@ follow, add one line here in the same PR.
   bar lines and ranks its 1/2/4/8 bar loops by the seam (tails, level, tone,
   click, drift, repeats; web/src/arrange/loops.ts); a picked loop is warped to
   exactly its bars and its repeats crossfade from the audio before it.
-  `sounds` trusts the audio's tempo and key over a file's name.
+  `sounds` trusts the audio's tempo and key over a file's name. Loop recs
+  (Leo 2026-11-29, "do recs" 1, 2, 4, 5, 6, 8): seams lined up to ±2 ms,
+  `--wrap`, chords in repeats and at the seam, beat 1 by a vote, 3/6/12/16
+  bars and `--beats`, `loop --in … --save …` (a loop library of WAVs). Not
+  taken: overlap-add seams, a self-similarity map, a bars-only read, beat
+  warp markers, Find Loops in the app (mockups first), learning picks.
 - CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
