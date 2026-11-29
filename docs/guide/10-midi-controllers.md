@@ -89,6 +89,34 @@ A pad or key, a MIDI note, mapped to a volume, pan or knob switches it
 between Min and Max. 14-bit faders, which send two CCs (n and n+32), are
 detected while mapping.
 
+## Play and record MIDI
+
+**Play it in, keep the take.** Keys, pads, the mod wheel, pitch bend and
+sustain play the instrument of the MIDI track you've armed (its red dot), or
+the selected MIDI track when nothing is armed. Anything mapped to a control
+in Togeda stays a control.
+
+To record:
+
+1. Select a MIDI track, or click its red dot (**Record Enable**).
+2. Press **Record** (R or F9), play, then **Stop**.
+
+The take lands where you heard it, on whole bars: notes, plus pitch bend and
+every controller as [lanes under the piano roll](05-arrangement.md). Recorded
+inside a MIDI clip, it goes into that clip with its notes.
+
+**Never lose an idea.** Played something good without pressing Record? Choose
+**Capture MIDI** (Cmd+Shift+C). Played along with the song, it lands where
+you played it. Played while stopped, it starts on the playhead's bar at the
+project's tempo.
+
+**Play anytime.** In Playback Engine: Native the instrument also plays while
+the project is stopped, at your interface's buffer size. While the project
+plays, it sounds a moment behind your keys, because plug-ins work a little
+ahead of what you hear: about 0.1 s for the track you play. In Browser it
+plays only while the project plays. The take is still placed where you
+played it.
+
 ## Coming next
 
 **More controllers on the way.** Mackie Control and HUI controllers (Avid S1, Icon, X-Touch and others) with

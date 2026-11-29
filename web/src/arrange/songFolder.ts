@@ -30,6 +30,10 @@ const AUDIO_EVERY_MS = 30_000;
 const CHECK_MS = 500;        // a look for edits from outside (agents): its own timer, so they show in under a second
 
 let current: SongFolder | null = null;
+let opened: (project: string) => void = () => {};
+
+/** Called each time a project's folder opens (the window links a picture an agent put there). */
+export function onSongFolderOpen(f: (project: string) => void): void { opened = f; }
 
 /**
  * Edits from outside the window (headless agents, Leo 2026-11-28, "do 1"):
@@ -43,6 +47,18 @@ export type OutsideEdits = (project: string, token: string, changed: boolean, au
 export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outside?: OutsideEdits): void {
   if (!inApp || current) return;
   current = new SongFolder(bridge, now, outside);
+}
+
+/**
+ * An agent's question for the window (agent comms, Leo 2026-11-29, "do recs and 5"): the window's answer as
+ * text (JSON), or it throws. Set by main.tsx (selection, show).
+ */
+let asked: ((project: string, body: Record<string, unknown>) => Promise<string>) | null = null;
+export function onAgentAsk(f: (project: string, body: Record<string, unknown>) => Promise<string>): void { asked = f; }
+
+/** The open project's folder changed (songRelink): it is opened again on the next look. */
+export function refreshSongFolder(): void {
+  if (current) current.openFor = null;
 }
 
 /** Writes the open song to its folder now, if it changed (Ask Agent: the agent reads the file). */
@@ -115,6 +131,8 @@ class SongFolder {
     setInterval(() => this.tick(), POLL_MS);
     // The file another writer changed comes in before anything is written over it (the app also refuses that write).
     if (outside) setInterval(() => this.look(), CHECK_MS);
+    // An agent's ask: looked at the moment it lands (headless speed rec 1), the 0.5 s look stays as a fallback.
+    bridge.onInboxWaiting = (project) => { if (project === this.openFor) this.look(); };
     onAppClose(() => this.flush());
   }
 
@@ -186,8 +204,12 @@ class SongFolder {
         this.warned = false;
         // The app keeps Lock to This Mac too, and a lock on either side holds (storage cleared, the app unreachable when it was set).
         const p = localProjects().find((x) => x.id === s.project);
+        // Its folder's name, for Projects (copies with one name told apart, Leo 2026-11-28).
+        const folderName = r.folder.split(/[\\/]/).filter(Boolean).pop();
+        if (p && folderName && p.folder !== folderName) setLocalProject(s.project, { folder: folderName });
         if (p && r.locked === true && !p.locked) setLocalProject(s.project, { locked: true });
         if (p?.locked && r.locked === false) await this.bridge.songLock(s.project, true).catch(() => {});
+        opened(s.project);
       });
       return;
     }
@@ -207,7 +229,24 @@ class SongFolder {
     }
   }
 
+  /** What the app's heartbeat says about unsaved edits (rec 2): told when it changes. */
+  private saidDirty: boolean | null = null;
+  private dirtyDoc: unknown = null;
+  private sayDirty() {
+    const s = this.now();
+    if (!s || s.project !== this.openFor || this.bridge.state !== "ready") return;
+    // A local edit says so at once, not at the next look: an agent reading right after it still gets it.
+    if (this.dirtyDoc !== s.doc) {
+      this.dirtyDoc = s.doc;
+      (s.doc as unknown as { subscribeLocalUpdates?: (f: () => void) => unknown }).subscribeLocalUpdates?.(() => { if (this.saidDirty !== true && this.dirtyDoc === s.doc) { this.saidDirty = true; this.bridge.songDirty(s.project, true); } });
+    }
+    // An open plug-in window counts as unsaved: its settings are read only when an agent asks.
+    const dirty = this.key(s) !== this.written || this.bridge.editors.size > 0;
+    if (dirty !== this.saidDirty) { this.saidDirty = dirty; this.bridge.songDirty(s.project, dirty); }
+  }
+
   private look() {
+    this.sayDirty();
     if (this.working || this.stopped || this.checkOff || !this.openFor || this.bridge.state !== "ready") return;
     const now = this.now();
     if (now?.project !== this.openFor) return;
@@ -218,10 +257,40 @@ class SongFolder {
     const r = await this.bridge.songCheck(project).catch(() => null);
     if (!r) { if (++this.checkMisses >= 3) this.checkOff = true; return; } // an older app never answers; a busy or reconnecting one does the next time
     this.checkMisses = 0;
-    if (this.openFor !== project || (!r.changed && !r.audio.length)) return;
-    if (!r.token) return;
-    await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
-    if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
+    if (this.openFor !== project) return;
+    if ((r.changed || r.audio.length) && r.token) {
+      await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
+      if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
+    }
+    // Agents while the window has the project open (Leo 2026-11-28, "do recs" 2 and 3): "flush" asks for the song
+    // as it is now, unsaved edits and plug-in settings included; "edit" is an agent's edits, brought in here (the
+    // window stays the song file's one writer), then written. Each is answered so the agent goes on.
+    let write = false;
+    for (const it of r.inbox) {
+      let error: string | undefined;
+      try {
+        if (it.kind === "ask") {
+          if (!asked) throw new Error("this window can't answer that yet");
+          const answer = await asked(project, JSON.parse(it.body ?? "{}"));
+          await this.bridge.songInboxDone(project, it.id, undefined, answer).catch(() => {});
+          continue;
+        } else if (it.kind === "edit") {
+          // An agent's edits: answered once they're in (rec 3), the file is written right after, below.
+          if (!it.token) throw new Error("no token");
+          await this.outside!(project, it.token, true, []);
+          write = true;
+          this.sayDirty(); // not in the file yet: an agent's next read asks for the save
+        } else {
+          // A read: what's in a plug-in's open window counts too, and the file must be written before answering.
+          await this.bridge.readOpenEditors().catch(() => {});
+          const s = this.now();
+          if (s && s.project === project) await this.writeSong(s);
+        }
+      } catch (e) { error = (e as Error).message || "the window couldn't take it"; }
+      await this.bridge.songInboxDone(project, it.id, error).catch(() => {});
+    }
+    if (write) { const s = this.now(); if (s && s.project === project) await this.writeSong(s); }
+    this.sayDirty();
   }
 
   /** The song's frontiers and its comments': what the song file holds. */
@@ -256,6 +325,7 @@ class SongFolder {
     }
     this.written = key;
     this.unsavedSince = 0;
+    this.sayDirty();
   }
 
   /** Every sound the song uses that this Mac holds and the folder doesn't have yet. */

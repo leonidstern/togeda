@@ -322,6 +322,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e collections-e2e "$R"
   run_e2e automation-e2e "$R"
   run_e2e bitwig-recs-e2e "$R"
+  run_e2e scenes-arrange-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-e2e "$R"
   run_e2e picture-tools-e2e "$R"
@@ -362,6 +363,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     # Instruments on MIDI tracks (Leo 2026-11-28): picker, playing, printed export (Test Synth).
     run_e2e instruments-e2e "$R" "$B"
     run_e2e process-e2e "$R" "$B"
+    # An agent's attached picture plays in the window without Link Video (needs togeda-picture, Mac).
+    if [ "$(uname)" = Darwin ] && cmake --build build-bridge --target togeda-picture >>"$LOG" 2>&1; then run_e2e agent-picture-e2e "$B"; fi
     # The app uploads from a project's folder (its own media edge on $EDGE).
     run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"
     # The project keeps each plug-in's settings in storage: the api with the media edge for
@@ -383,6 +386,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     mkdir -p "$OUT/e2e/app-e2e"
     run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist" "APP_E2E_OUT=$OUT/e2e/app-e2e"
     run_e2e taste-app-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # Keep, Revert and Keep Take saved for taste learn (hidden, silent)
+    run_e2e app-e2e/plugins-first-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # a project opens once its plug-ins have, the window answering (hidden, silent)
   else
     E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
   fi
@@ -398,7 +402,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
     run_e2e vibe-bench    # the vibe read (space, character, tempo, layers, texture, harmony, words) on songs with a known answer
-    run_e2e roles-bench   # roles beyond four parts, audition vetoes and masking, motif development (pure, a few seconds)
     run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
     run_e2e section-bench # section cuts found from the sound alone, on songs with known sections
   else
@@ -407,6 +410,12 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz, 16 agents
   # writing one project at once; no browser or server (about 40 s).
   run_e2e midi-torture-test
+  # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
+  # togeda-render and the plug-in host are built (about 10 s).
+  run_e2e cli-gaps-test
+  # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
+  # an asked agent's thread on its commits (about 5 s).
+  run_e2e comment-pieces-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)

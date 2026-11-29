@@ -12,7 +12,11 @@
 // the others moved. Brightness is evened out first, so a regrade between cuts
 // still matches.
 
-import { PRINT, type Prints } from "./video-worker";
+import type { Model } from "./model";
+import type { Prints } from "./video-worker";
+
+/** A fingerprint's bytes (video-worker.ts PRINT: 16×9); not imported, so the command line can load this without the worker. */
+const PRINT = 16 * 9;
 
 /** A stretch of the new cut, frames [n0, n0 + len), showing old frames [o0, o0 + len). */
 export type Run = { n0: number; o0: number; len: number; moved: boolean };
@@ -271,4 +275,61 @@ export function findFlash(p: Prints, fps: number, near: number, range: number): 
     if (!best || a > best.score) best = { f, score: a };
   }
   return best?.f ?? null;
+}
+
+/**
+ * Conform (Add New Cut): every clip, automation point, section and comment
+ * moves with the picture it was on, from comparison `c` of the cut before
+ * with the one playing now. Taken-out picture takes its audio with it; new
+ * picture gets silence; moved shots take theirs along. No undo step of its
+ * own: the window wraps it in one, `togeda conform` in its run.
+ */
+export function applyConform(model: Model, c: Comparison) {
+  const fps = model.videoRate().fps, at = model.videoAt(), rate = model.rate();
+  const secOf = (tick: number) => model.ticksToFrames(tick) / rate;
+  const tickOf = (sec: number) => model.framesToTicks(sec * rate);
+  // The first whole tick at or after a second: where an edit put on a frame lands (pictureEdit.ts tickAt).
+  const tickAt = (sec: number) => Math.ceil(tickOf(sec) - 1e-6);
+  const F = (f: number) => tickAt(at + f / fps);
+  const spine = c.runs.filter((r) => !r.moved).sort((a, b) => a.n0 - b.n0);
+  const moved = c.runs.filter((r) => r.moved).sort((a, b) => a.n0 - b.n0);
+  // Comments and sections on a moved shot go where the shot goes.
+  const onMoved = <T,>(list: T[], tick: (x: T) => number) => moved.flatMap((r) => {
+    const s = F(r.o0), e = F(r.o0 + r.len), to = F(r.n0);
+    return list.flatMap((x) => { const t = tick(x); return t >= s && t < e ? [{ x, tick: to + (t - s) }] : []; });
+  });
+  const notes = onMoved(model.timeComments(), (x) => x.s + model.commentShift(x.id)).map((m) => ({ id: m.x.id, tick: m.tick }));
+  const marks = onMoved(model.markers(), (x) => x.tick);
+  const end = Math.max(model.songEndTick(), F(c.oldFrames), F(c.newFrames), ...model.markers().map((m) => m.tick)) + tickOf(60);
+  // 1. Moved shots' audio waits past the end of the song.
+  let hold = end;
+  const holds: { n0: number; len: number; at: number; ticks: number }[] = [];
+  for (const r of moved) {
+    const s = F(r.o0), e = F(r.o0 + r.len);
+    model.copySongRange(s, e, hold);
+    holds.push({ n0: r.n0, len: r.len, at: hold, ticks: e - s });
+    hold += e - s;
+  }
+  const holdStart = end;
+  // 2. From the end back: the old picture's frames between the shots that kept their order go, the new picture's come in.
+  let net = 0;
+  for (let i = spine.length; i >= 0; i--) {
+    const oldA = i === 0 ? 0 : spine[i - 1].o0 + spine[i - 1].len, oldB = i === spine.length ? c.oldFrames : spine[i].o0;
+    const newA = i === 0 ? 0 : spine[i - 1].n0 + spine[i - 1].len, newB = i === spine.length ? c.newFrames : spine[i].n0;
+    const pos = F(oldA);
+    if (oldB > oldA) { const e = F(oldB); model.deleteTime(pos, e); net -= e - pos; }
+    if (newB > newA) { const len = tickAt(secOf(pos) + (newB - newA) / fps) - pos; model.insertTime(pos, len); net += len; }
+  }
+  // 3. Moved shots into their places: in at the new picture's frames, and the room made for them in step 2 goes.
+  let drift = net;
+  for (const h of holds) {
+    const to = F(h.n0), room = F(h.n0 + h.len) - to;
+    model.copySongRange(h.at + drift, h.at + drift + h.ticks, to);
+    model.deleteTime(to + h.ticks, to + h.ticks + room);
+    drift += h.ticks - room;
+  }
+  // 4. The waiting area goes, and the comments on moved shots land with them.
+  if (holds.length) model.deleteTime(holdStart + drift, hold + drift);
+  if (notes.length) model.placeComments(notes);
+  for (const m of marks) model.setMarker(m.x.id, { tick: m.tick });
 }

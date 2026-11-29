@@ -60,6 +60,9 @@ frame-accurate. Your original stays on your computer.
 
 **Full quality, from your own drive.** Each person can also link the same file on their own computer:
 
+- A video an agent attached to a project on your Mac is linked already: the
+  agent puts it in the project's folder, in **Picture**, and Togeda plays it
+  from there.
 - The picture track says **Link Video…** until you do. Choose your copy of
   the file. If its name or size differs from the project's video, Togeda asks
   before using it, since frames may not line up.

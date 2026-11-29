@@ -214,6 +214,11 @@ try {
     let c3 = await t3("chain");
     while (c3.slots?.some((s) => s.status !== "ok")) c3 = await t3("chain");
     b.send({ t: "auto", track: "t3", key: "g", lanes: { gain: [[0, 0], [4096, 0.5]], nope: [[0, 1]] } });
+    // "auto" is taken on the bridge's main thread and the audio on its I/O thread, so a busy runner could play the
+    // first blocks before the lane is in (CI, twice: "gain 1.000" at frame 1). A request answered on the main thread
+    // after it (messages are taken in order) says it's in; the page sends lanes long before it plays.
+    b.send({ t: "params", track: "t3", key: "g" });
+    await t3("params");
     const flat = { l: new Float32Array(8192).fill(0.25), r: new Float32Array(8192).fill(0.25) };
     const ga = await stream(b, c3.stream, 1, 0, flat, 8192);
     const gainAt = (k) => ga.get(k)?.[0] / 0.25;

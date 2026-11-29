@@ -15,9 +15,8 @@ import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
-import { TakesRow } from "./Takes";
 import { notesBefore, revertAgentEdits } from "./agentRevert";
-import { editPlaces, keepEdits, noteDecision } from "../agentEdits";
+import { editPlaces, keepEdits, noteDecision, type AgentEdit } from "../agentEdits";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -111,11 +110,15 @@ function SignInSheet({ c }: { c: Collab }) {
 
 /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
 function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
-  const { keySet } = useApp();
-  const [body, setBody] = useState("");
+  const app = useApp(), { keySet } = app;
+  // Ask Agent… from a right-click (rec 1): in the Togeda app the agent starts on it; elsewhere it's a comment to
+  // @Claude, which an agent at work reads (`togeda comments --for Claude`).
+  const asksHere = canAskAgent() && !c.reviewer && app.canEdit();
+  const [body, setBody] = useState(c.asking && !asksHere ? "@Claude " : "");
   const rec = useRecorder("new", "for the new comment");
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
-  const post = () => { if (ready) void c.post(body, rec.take); };
+  const asking = c.asking && asksHere;
+  const post = () => { if (asking) void askWith(app, c, body, ready, rec.take); else if (ready) void c.post(body, rec.take); };
   const voice = rec.state !== "idle" || !!rec.error;
   return (
     <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
@@ -130,8 +133,8 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
       <div className="acts flex flex-wrap items-center justify-end gap-1.5">
         {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
-        <AskAgentButton c={c} body={body} ready={ready} take={rec.take} />
-        <Push small primary data-post-new isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
+        <AskAgentButton c={c} body={body} ready={ready} take={rec.take} primary={asking} />
+        <Push small primary={!asking} data-post-new isDisabled={!ready} onPress={() => { if (ready) void c.post(body, rec.take); }}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
       </div>
     </div>
   );
@@ -211,7 +214,7 @@ function Comments({ c }: { c: Collab }) {
         {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-3")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? (c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : "No open comments yet.") : "Nothing here."}</p>}
       </div>
       {/* At the foot, as Frame.io's comment box. */}
-      {c.canComment() && (c.newComment ? <NewComment key={c.newComment.map((s) => s.label).join()} c={c} spots={c.newComment} /> : (
+      {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} /> : (
         <div className="flex-none border-t border-line px-2.5 py-2">
           <Push data-new-comment className="w-full" onPress={() => c.openNewComment()}>New Comment…</Push>
         </div>
@@ -292,15 +295,17 @@ function MentionBox({ c, value, onChange, onSend, onCancel, className, above, ..
  * Ask Agent beside Comment (../agentAsk.ts): the comment goes in as usual, then the Togeda app starts an agent
  * on it. Only in the app, for people who can edit, with words to ask.
  */
-function AskAgentButton({ c, body, ready, take }: { c: Collab; body: string; ready: boolean; take: Take | null }) {
+/** Posts the new comment, then asks the agent in its thread (Ask Agent beside Comment, and Return when asking). */
+async function askWith(app: ReturnType<typeof useApp>, c: Collab, body: string, ready: boolean, take: Take | null) {
+  const text = body.trim();
+  if (!ready || !text || !(await c.post(body, take)) || !c.openThread) return;
+  await askAgent(app.projectId(), c.openThread, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
+}
+
+function AskAgentButton({ c, body, ready, take, primary }: { c: Collab; body: string; ready: boolean; take: Take | null; primary?: boolean }) {
   const app = useApp();
   if (!canAskAgent() || c.reviewer || !app.canEdit()) return null;
-  const ask = async () => {
-    const text = body.trim();
-    if (!ready || !text || !(await c.post(body, take)) || !c.openThread) return;
-    await askAgent(app.projectId(), c.openThread, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
-  };
-  return <Push small data-ask-agent isDisabled={!ready || !body.trim()} onPress={() => void ask()}
+  return <Push small primary={primary} data-ask-agent isDisabled={!ready || !body.trim()} onPress={() => void askWith(app, c, body, ready, take)}
     data-info="Ask Agent: posts the comment and starts Claude Code on this project to answer it (its edits come in as an agent's, to Revert or Keep)">Ask Agent</Push>;
 }
 
@@ -443,7 +448,9 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
         </div>
       )}
       {/* An agent's edit (Leo 2026-11-28): Revert or Keep instead of replies. */}
-      {t.agent ? <AgentActions t={t} /> :
+      {/* What the agent changed when asked here (rec 4 of the comment menu page): Revert and Keep in this thread. */}
+      {t.edits?.map((e) => <AskedEdit key={e.id} e={e} thread={t.id} />)}
+      {t.agent ? <AgentActions e={t.agent} /> :
       /* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */
       open ? (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
@@ -512,7 +519,6 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
           </div>
         </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
         {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
-        {kind === "r" && (m as Reply).takes && !isEditing && <TakesRow t={t} r={m as Reply} />}
       </div>
     </div>
   );
@@ -759,10 +765,25 @@ export function Pins() {
  * loops the bars it changed and plays; Before plays them as they were before it, in place and unsaved
  * (st.notesOver), After as they are. Revert or Keep takes it off the list.
  */
-function AgentActions({ t }: { t: Thread }) {
+/** An edit an agent made when asked in this thread: what and where, then Listen, Before/After, Revert, Keep. */
+function AskedEdit({ e, thread }: { e: AgentEdit; thread: string }) {
+  const { model } = useApp();
+  const map = model.tempoMap();
+  const where = editPlaces(model.doc, model, e).slice(0, 3).map((x) => {
+    const a = Math.round(map.barAt(x.s)) + 1, b = Math.round(map.barAt(x.e));
+    return `${model.track(x.track)?.name ?? "a track"}, ${b > a ? `bars ${a}–${b}` : `bar ${a}`}`;
+  }).join("; ");
+  return (
+    <div className="agent-edit flex flex-col gap-1" data-agent-edit={e.id}>
+      <div className={cx("pl-7 [overflow-wrap:anywhere]", small)}><b className="font-medium">{agentName(`agent:${e.by}`)}</b> changed: {e.what}{where ? ` · ${where}` : ""}</div>
+      <AgentActions e={e} comment={thread} />
+    </div>
+  );
+}
+
+function AgentActions({ e, comment }: { e: AgentEdit; comment?: string }) {
   const app = useApp();
   const { st, act, model, ui } = app;
-  const e = t.agent!;
   const places = editPlaces(model.doc, model, e);
   const before = st.notesOver?.key === e.id;
   const hear = (prior: boolean) => {
@@ -787,7 +808,7 @@ function AgentActions({ t }: { t: Thread }) {
       <span className="flex-1" />
       {app.canEdit() && <>
         <Push small data-agent-revert={e.id} onPress={() => { app.toast(revertAgentEdits(app, [e])); done(); }}>Revert</Push>
-        <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now() }); model.doc.commit(); done(); }}>Keep</Push>
+        <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now(), ...(comment ? { comment } : {}) }); model.doc.commit(); done(); }}>Keep</Push>
       </>}
     </div>
   );

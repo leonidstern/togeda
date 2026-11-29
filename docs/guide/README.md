@@ -112,8 +112,8 @@ DAWproject or an AAF. Every WAV carries a BWF time stamp.
 
 ## Fast, the way you already work
 
-- **Your keys.** Pro Tools, Live, Logic, Cubase, Studio One or REAPER
-  shortcuts. [Key sets](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)
+- **Your keys.** Pro Tools, Live or Logic shortcuts.
+  [Key sets](11-shortcuts.md#key-sets-pro-tools-live-or-logic)
 - **Edit like a pro.** Strip Silence, Quantize Audio (Beat Detective),
   Delete Time, Repeat and Consolidate.
 - **Render with Plug-in** onto a clip, with every earlier version kept.

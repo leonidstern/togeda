@@ -5,6 +5,8 @@
 //
 //   <Song name>.togeda   the song with its whole history (a Loro snapshot)
 //   Audio Files/         the song's audio as it came in, one file per sound
+//   Picture/             the song's video, as an agent's `togeda picture --attach`
+//                        puts it; the window links it from there (songPicture)
 //   Bounced Files/       where the window's exports offer to save
 //   Backups/             <Song name> <date time>.togeda, at most one per 5
 //                        minutes, the newest 10
@@ -59,6 +61,15 @@ public:
     // of a locked song (Bridge::handleUploads, handleQuick).
     void setLocked(const std::string& project, bool on);
     bool locked(const std::string& project) const;
+    // A .togeda opened from a folder under the root that no project here keeps: a project this app
+    // has no folder for yet takes that folder, instead of a new "<name> 2" beside it (Leo 2026-11-28: opening a
+    // folder an agent made gave "labit demo score 2" … "8", so edits went where the agent wasn't looking). Its
+    // song file is named after the folder, as every project's here. False when it can't.
+    bool adopt(const std::string& project, const fs::path& dir, const std::string& name);
+    // A project this app keeps, opened from another folder no project keeps (an agent's copy of its folder):
+    // that folder becomes the project's, so one project stays one folder (Leo 2026-11-28, "it should not open
+    // tons of scores projects"). Its sounds are copied in again as needed. False when it can't.
+    bool relink(const std::string& project, const fs::path& dir);
     // The song whose folder `dir` is (a .togeda opened from the Finder), "" for none.
     std::string projectAt(const fs::path& dir) const;
     const fs::path& root() const { return root_; }
@@ -86,6 +97,26 @@ public:
     // Sounds another writer put in Audio Files: hashed and listed as the song's
     // (as if the window had written them), by file name.
     std::vector<std::string> adoptAudio(const std::string& project);
+
+    // Agents and the open window (Leo 2026-11-28, "do recs" on syncing headless with the app): while the window
+    // has the project open, `togeda` sees a heartbeat file in its folder (.togeda-window: this app's process and
+    // the time, written at most once a second while the window looks), and asks through .togeda-inbox/ instead of
+    // writing the song file: "<id>.flush" (write the song now, so I read your latest) or "<id>.togeda" (my edits:
+    // bring them in and write). The window answers each with "<id>.done" ("ok" or why not).
+    // kind "flush", "edit" or "ask" (a question for the window as JSON, its body: selection, show; agent comms)
+    struct InboxItem { std::string id, kind; fs::path file; std::string body; };
+    // inbox: the page answers the inbox; dirty: the window has edits not in the song file yet (agents skip asking
+    // for a save when it hasn't, headless speed rec 2).
+    void heartbeat(const std::string& project, bool inbox = true, bool dirty = true);
+    // How many asks wait in the project's inbox now (the app tells the window at once, rec 1).
+    size_t inboxWaiting(const std::string& project) const;
+    void heartbeatEnd(const std::string& project);  // the window closed it
+    std::vector<InboxItem> inbox(const std::string& project) const;
+    // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.
+    void inboxDone(const std::string& project, const std::string& id, const std::string& answer);
+    // The window's live events for agents (`togeda watch --window`): one JSON line each in .togeda-events.jsonl,
+    // the newest 1 MB kept.
+    void event(const std::string& project, const std::string& line);
 
     // Seconds since 1970; tests set their own clock.
     std::function<double()> now;

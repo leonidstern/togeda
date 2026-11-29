@@ -168,6 +168,7 @@ private:
     void send(const Session& s, const nlohmann::json& msg) const;
     void applyChain(const SessionPtr& s, const std::string& track);
     void tick();
+    void pokeInbox();
     void sendStats();
     void flushParams();
     void flushLevels();
@@ -222,6 +223,13 @@ private:
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
     int songConn_ = 0;  // the connection whose song is the window's now
+    bool songInbox_ = false;
+    bool songDirty_ = true;     // the window's edits not in the song file yet (songDirty), in the heartbeat
+    size_t inboxSeen_ = 0;      // asks waiting at the last look (the window is told when there are new ones)  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
+    std::string songProject_;
+    fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
+    std::string openedName_;  // ... and its file's name (the project it opens has that name)
+    double openedAt_ = 0;  // ... and that song (agents see a heartbeat in its folder, SongFolders::heartbeat)
     bool handleSongs(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Files opened from the Finder (offerFile): waiting for the window, then
     // readable by token until the app quits.
@@ -256,12 +264,16 @@ private:
     std::string nativeProject_;    // whose song folder it plays from
     std::set<std::string> nativeMissing_;  // said once
     bool nativePlayed_ = false;            // the last state sent said it played
+    bool nativeSounded_ = false;  // a meter moved in the last state sent while stopped
     int nativeOutVersion_ = 0;             // the output's info last sent
     long nativeOver_ = 0;                  // the output's overloads, and the engine's late plug-in blocks, last seen
     int nativeLate_ = 0;
     bool handleNative(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     std::map<std::string, int> nativeLinks_;  // track id -> engine link, as the page last said
     void wireNative(const Session& s);
+    std::set<std::string> nativeFocus_;  // tracks the person is touching (nativeFocus)
+    void focusNative();
+    void thruNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;
     void flushNative();
@@ -274,6 +286,7 @@ private:
     int midiOwner_ = 0;                                   // connection id
     std::mutex midiMutex_;
     std::vector<std::pair<std::string, std::vector<uint8_t>>> midiQueue_;  // from MIDI threads, for flushMidi
+    std::vector<double> midiAt_;  // when each came in (nowMs), so the page can place what was played
     bool midiFlushing_ = false;                           // under midiMutex_
     bool refreshMidi();
     void flushMidi();

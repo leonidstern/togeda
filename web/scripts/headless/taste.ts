@@ -30,19 +30,6 @@ export type Music = {
 };
 /** A song's harmony as numerals (togeda.ts harmonyOf): its loop, chords a bar, chords outside the key. */
 export type Harmony = { key: string; barsPerChord: number; distinct: number; loopBars: number | null; loop: string[]; outsideKeyPercent: number } | null;
-/**
- * What `arrange --like` makes a draft from (Leo 2026-11-28, "why not drums/melody?"): the song's shape and style in
- * numbers and short patterns, never its notes: the form (sections, each one's bars and loudness against the
- * loudest), tempo, each drum's most common bar (16 steps) and its feel, the chords' loop as numerals and their
- * rhythm, the top line's statistics.
- */
-export type Shape = {
-  bpm: number; minor: boolean; sections: { bars: number; db: number }[];
-  /** Each drum's chance of a hit on each 16th of a bar (bars where the drums play). */
-  drums: { kick: number[]; snare: number[]; hats: number[] } | null; swing: number | null; feel: Record<string, number>;
-  chords: { loop: string[]; barsPerChord: number; outside: number } | null;
-  melody: { range: number; steps: number; leaps: number; notesPerBar: number; offbeat: number; comesBack: number; rising: number } | null;
-};
 /** A song as heard: its bars (the project's own, or the ones music found), sections, chords; for a project, what plays in each bar. */
 export type Heard = {
   name: string; kind: "file" | "project"; bpm: number; ear: Ear; sections: { name: string; fromBar: number; toBar: number }[]; chords: string[];
@@ -427,26 +414,10 @@ export function measure(h: Heard, barsPerChord: number | null): Measures {
   return out;
 }
 
-/** A song's shape for `arrange --like`, from what it was heard as. */
-export function shapeOf(h: Heard, m: Music, harm: Harmony): Shape {
-  const B = h.ear.bars, top = levelOf(B.filter((b) => b.level > -60));
-  const sections = h.sections.map((s) => ({ bars: s.toBar - s.fromBar + 1, db: r1(levelOf(sectionBars(h, s)) - top) }));
-  const played = (m.groove ?? []).filter((g) => /[KSH]/.test(g.kick + g.snare + g.hats));
-  const chance = (k: "kick" | "snare" | "hats") => Array.from({ length: 16 }, (_, i) => r1(played.filter((g) => g[k][i] && g[k][i] !== ".").length / Math.max(1, played.length)));
-  const hk = hook(h), tp = (h.top ?? []).filter((n) => n.pitch > 0);
-  const rising = tp.length > 1 ? r1(tp.slice(1).filter((n, i) => n.pitch > tp[i].pitch).length / (tp.length - 1)) : 0.5;
-  return {
-    bpm: r1(m.bpm), minor: /m$/.test(m.key?.[0]?.key ?? ""), sections,
-    drums: played.length >= 4 ? { kick: chance("kick"), snare: chance("snare"), hats: chance("hats") } : null,
-    swing: m.swingPercent, feel: Object.fromEntries(Object.entries(m.feel ?? {}).map(([k, v]) => [k, v.ms])),
-    chords: harm && harm.loop.length ? { loop: harm.loop, barsPerChord: harm.barsPerChord, outside: harm.outsideKeyPercent } : null,
-    melody: hk ? { range: hk.range, steps: hk.steps, leaps: hk.leaps, notesPerBar: hk.notesPerBar, offbeat: hk.offbeat, comesBack: hk.comesBack, rising } : null,
-  };
-}
 
 // ---------- Taste profiles (rec 1) ----------
 
-export type Song = { file: string; title: string; measures: Measures; added: string; via: "file" | "link"; shape?: Shape;
+export type Song = { file: string; title: string; measures: Measures; added: string; via: "file" | "link";
   /** The vibe read's words, layers and felt tempo (for `patch --like` and the profile's vibe line). */
   vibe?: Pick<Vibe, "words" | "layers" | "tempo" | "harmony"> & { motion?: Vibe["motion"]; story?: Vibe["story"] } };
 export type Profile = { name: string; made: string; songs: Song[] };
@@ -572,13 +543,13 @@ export function check(m: Measures, p: Profile, opts: { project?: string; transit
   if (P) {
     const drums = JSON.stringify(opts.drumTrack ?? "Drums");
     for (const c of (tr ?? []).filter((c) => changeText(c) === "nothing").slice(0, 3)) {
-      if ((R.fillShare?.median ?? 0) >= 0.3) suggested.push(`togeda pattern ${P} techno-fill --at ${c.bar - 1} --bars 1 --track ${drums} --dry-run   # a fill into ${c.name} at bar ${c.bar}`);
+      if ((R.fillShare?.median ?? 0) >= 0.3) suggested.push(`togeda patterns --fill   # then: togeda pattern ${P} <a drummer's fill> --at ${c.bar - 1} --bars 1 --track ${drums} --dry-run, or write a fill into bar ${c.bar - 1} in your score file (a fill into ${c.name})`);
       if ((R.riserShare?.median ?? 0) >= 0.3) suggested.push(`togeda auto ${P} <pad or noise track> vol --shape ramp --from ${Math.max(1, c.bar - 2)} --to ${c.bar} --start -24 --end 0 --dry-run   # a riser into bar ${c.bar}`);
       if ((R.gapShare?.median ?? 0) >= 0.3) suggested.push(`togeda auto ${P} main vol ${c.bar - 1}.4.1=0 ${c.bar - 1}.4.2=-60 ${c.bar - 1}.4.4=-60 ${c.bar}=0 --dry-run   # a gap on the last beat before bar ${c.bar}`);
     }
     const mono = opts.monotonyOf;
     if (mono && R.longestStill && typeof m.longestStill === "number" && m.longestStill > R.longestStill.p90)
-      for (const s of mono.stillRuns.slice(0, 2)) suggested.push(`togeda vary ${P} '#<clip in ${bars(s.fromBar, s.toBar)}>' --busier 0.4 --bar ${s.fromBar + 7} --dry-run   # something new in ${bars(s.fromBar, s.toBar)}; or a fill: togeda pattern ${P} techno-fill --at ${s.fromBar + 7} --bars 1`);
+      for (const s of mono.stillRuns.slice(0, 2)) suggested.push(`togeda vary ${P} '#<clip in ${bars(s.fromBar, s.toBar)}>' --busier 0.4 --bar ${s.fromBar + 7} --dry-run   # something new in ${bars(s.fromBar, s.toBar)}; or write a change there in your score file`);
     if (typeof m.introBars === "number" && R.introBars && m.introBars > R.introBars.p90)
       suggested.push(`togeda section ${P} list   # then shorten the intro to about ${R.introBars.median} bars (section … delete, or move clips with move)`);
   }

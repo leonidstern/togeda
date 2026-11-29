@@ -228,7 +228,7 @@ function ViewButton({ label, on, onPress, disabled, data }: { label: string; on:
 /**
  * A rack (model.ts FxRack), as Live's (Leo 2026-10-29, compact rack A): the
  * title bar with its preset, then the view column on the left edge (Macros,
- * Devices, and Map and Rand while the macros show), the macros in use and
+ * Devices, and Map while the macros show), the macros in use and
  * the devices. Folded, it is a strip beside the view column.
  */
 function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
@@ -260,7 +260,6 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
         <span className="h-1.5 flex-none" />
         <ViewButton label="Map" data={`map:${rack.id}`} on={mapping} disabled={!edit}
           onPress={() => act.macroMap(mapping ? null : { rack: rack.id, n: Math.max(0, rack.macros.findIndex((m) => m.maps.length)) })} />
-        <ViewButton label="Rand" on={false} disabled={!edit || !rack.macros.some((m) => m.maps.length)} onPress={() => randomize(app, t, rack)} />
       </>}
     </div>
   );
@@ -339,12 +338,6 @@ function turnMacro(app: App, t: Track, rack: FxRack, n: number, v: number) {
     if (p) app.fxPanel.setParam(t.id, m.slot, p.i, pv);
     else app.model.setFxParam(t.id, m.slot, m.param, pv, false); // not running here: collaborators who have it hear it
   }
-}
-
-/** Rand, as in Live: every macro that turns something jumps somewhere new. */
-function randomize(app: App, t: Track, rack: FxRack) {
-  rack.macros.forEach((m, n) => { if (m.maps.length) turnMacro(app, t, rack, n, Math.random()); });
-  app.model.doc.commit();
 }
 
 const macroName = (app: App, t: Track, rack: FxRack, n: number) => {

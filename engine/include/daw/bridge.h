@@ -129,10 +129,16 @@ public:
     // Lanes (re)started since the last play, for tests: a loop change that
     // keeps the stream doesn't count.
     int starts() const { return starts_; }
+    // Playback only (exports leave them off): the input mixes of Main's and
+    // returns' plug-ins ramp fader, pan, send and mute changes, and take live
+    // drags, as the output does (Leo 2026-11-29, "do recs" 2).
+    bool smooth = false;
+    const LiveControls* live = nullptr;
 
 private:
     struct Lane {
         bool active = false;
+        bool was = false;  // active before a locate cleared it: a soft start still undoes the old epoch's blocks
         int epoch = 0;
         Transport render;   // where the next send block starts on the timeline
         bool loop = false;
@@ -144,18 +150,29 @@ private:
         // all render 1,024 frames in the same quantum (Ardour comparison
         // 2026-10-29: that quantum took 9x the others with a Master plug-in).
         int part = 0;
+        int64_t evNext = -1;  // where the instrument's events left off: anywhere else, its controllers and notes are chased
+        // The pitches the instrument holds (note ons sent, offs not yet): one the song no longer sounds there (an
+        // edit took the note away, or the loop went back) gets its note off, so nothing hangs (Leo 2026-11-29).
+        uint64_t held[2] = {0, 0};
         // For a lane that takes other lanes' processed audio: where the open
         // block reads each of them, -1 for dry (see gather).
         int32_t srcAt[kBridgeLinks];
         float buf[2 * Player::kMaxBlock];
         float lastL = 0.0f, lastR = 0.0f;  // the last sample this lane played processed
+        // What this lane's input mix last played per track (fader, pan, sends, mutes): moves ramp from it.
+        TrackSmooth smooth[kMaxTracks];
         bool dry = false;       // the last quantum played dry: a gap already counted
+        // Started while playing (a jump, or a loop change the stream can't follow): its blocks say so (flag 4,
+        // kSoft), and the chain keeps its plug-ins' state, so reverbs and delays ring on (Leo 2026-11-29, live
+        // edits 6 and 9). follow: the notes the instrument holds that still sound here are kept, not played again.
+        bool soft = false, follow = false;
         int32_t base = 0;       // the stream position playback starts at (after the pre-roll)
     };
-    void start(int k, const Transport& t);
+    // mode 0: a play (plug-ins start fresh); 1: a jump while playing; 2: a loop change while playing (see Lane::soft).
+    void start(int k, const Transport& t, int mode = 0);
     // Starts lane k when it isn't running or must start again; else takes a
     // loop change in place when the audio already sent stays right.
-    void keep(int k, const Transport& t, bool restart);
+    void keep(int k, const Transport& t, bool restart, bool jump);
     bool loopRestarts(int k, const Transport& t) const;
     // urgent: only up to latency + 2 blocks ahead, all from the shared
     // budget; else up to the horizon, the steady share plus what is left.

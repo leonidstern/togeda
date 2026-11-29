@@ -5,11 +5,13 @@ import { block, parseOut } from "../../../bridge/tests/ws.mjs";
 
 const RATE = 48000, RENDER_BLOCK = 4096;
 
-/** job: { id, name, trackName, project, projectName, slots, input, output, frames, at, bpm, sigNum, sigDen } */
+/** job: { id, name, trackName, project, projectName, slots, input, output, frames, at, bpm, sigNum, sigDen, keep?, epoch? }
+ *  keep: the chain stays loaded for the next print (serve, headless speed rec 4); each print is a new epoch, so the
+ *  plug-ins start clean (Chain flushes them on a new epoch). */
 export async function printChain(ws, j) {
-  // Kept chains (the sound map, j.keep: a Map on the warm host): a chain already open for this id gets only its
+  // Swapped chains (the sound map, j.swap: a Map on the warm host): a chain already open for this id gets only its
   // plug-ins' new settings ("setState"), so Omnisphere isn't made again for every print; it stays open after.
-  let chain = j.keep?.get(j.id);
+  let chain = j.swap?.get(j.id);
   if (chain) {
     for (const sl of j.slots) {
       if (!sl.state) continue;
@@ -19,7 +21,7 @@ export async function printChain(ws, j) {
       chain = { ...chain, latency: r.latency ?? chain.latency };
     }
   } else chain = await openChain(ws, j);
-  if (j.keep) j.keep.set(j.id, chain);
+  if (j.swap) j.swap.set(j.id, chain);
   return streamThrough(ws, j, chain);
 }
 async function openChain(ws, j) {
@@ -39,7 +41,7 @@ async function openChain(ws, j) {
 async function streamThrough(ws, j, chain) {
   const { frames, at, bpm, sigNum, sigDen } = j;
   // A new epoch each print: the chain is flushed (a kept chain's last patch leaves no tail in this one).
-  const epoch = j.keep ? (j.keep.epoch = (j.keep.epoch ?? 1) + 1) : 1;
+  const epoch = j.swap ? (j.swap.epoch = (j.swap.epoch ?? 1) + 1) : j.epoch ?? 1;
   const buf = readFileSync(j.input), inL = new Float32Array(buf.buffer, buf.byteOffset, frames), inR = new Float32Array(buf.buffer, buf.byteOffset + frames * 4, frames);
   // Input goes on past the end (silence) until every frame came back: a plug-in whose latency grows while it
   // prints (AUPitch with some settings, plugin-torture-test) needs more, and its realigned positions come
@@ -78,14 +80,16 @@ async function streamThrough(ws, j, chain) {
       ws.send(b, true);
       sent += k;
     }
-    const r = parseOut(await ws.next((x) => x.readUInt16LE(2) === chain.stream && (!j.keep || x.readInt32LE(4) === epoch), true, 30_000));
+    const r = parseOut(await ws.next((x) => x.readUInt16LE(2) === chain.stream, true, 30_000));
+    // A kept chain: what was still on its way from the last print (an older epoch) is dropped.
+    if ((j.keep || j.swap) && r.epoch !== epoch) continue;
     if (r.pos > got) throw new Error(`${j.name}: the plug-in host skipped audio (${got} to ${r.pos})`);
     const keep = Math.max(0, Math.min(r.frames, frames - r.pos));
     if (keep > 0) { out.set(r.left.subarray(0, keep), r.pos); out.set(r.right.subarray(0, keep), frames + r.pos); }
     got = r.pos + r.frames;
   }
-  if (!j.keep) ws.send({ t: "unchain", track: j.id });
-  else {
+  if (!j.keep && !j.swap) ws.send({ t: "unchain", track: j.id });
+  if (j.swap) {
     // A kept chain: the blocks sent past what was needed come back first, so the next print starts clean.
     while (got < sent) { const r = parseOut(await ws.next((x) => x.readUInt16LE(2) === chain.stream && x.readInt32LE(4) === epoch, true, 30_000)); got = Math.max(got, r.pos + r.frames); }
   }

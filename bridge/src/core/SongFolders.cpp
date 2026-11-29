@@ -10,6 +10,11 @@
 #include <set>
 
 #include "Uploads.h"  // sha256File
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace bridge {
 
@@ -191,6 +196,47 @@ std::string SongFolders::projectAt(const fs::path& dir) const {
     return "";
 }
 
+bool SongFolders::relink(const std::string& project, const fs::path& dir) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end() || !projectAt(dir).empty()) return false;
+    const Song keep = it->second;
+    songs_.erase(it);
+    if (!adopt(project, dir, keep.name)) {
+        songs_.emplace(project, keep);
+        return false;
+    }
+    Song& s = songs_.at(project);
+    s.locked = keep.locked;
+    s.lastBackup = keep.lastBackup;
+    save();
+    return true;
+}
+
+bool SongFolders::adopt(const std::string& project, const fs::path& dir, const std::string& name) {
+    if (project.empty() || songs_.count(project) || !projectAt(dir).empty()) return false;
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) || !fs::equivalent(dir.parent_path(), root_, ec) || ec) return false;
+    const std::string folder = dir.filename().string();
+    if (folder.empty() || folder[0] == '.') return false;
+    // Its song file takes the folder's name (one .togeda in it; more than one: leave it alone).
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (e.is_regular_file(ec) && e.path().extension() == ".togeda" && e.path().filename().string()[0] != '.') files.push_back(e.path());
+    if (files.size() > 1) return false;
+    const fs::path want = dir / (folder + ".togeda");
+    if (files.size() == 1 && files[0] != want) {
+        fs::rename(files[0], want, ec);
+        if (ec) return false;
+    }
+    Song s;
+    s.folder = folder;
+    s.name = safeName(name, "Untitled");
+    auto it = songs_.emplace(project, std::move(s)).first;
+    markSeen(it->second);
+    save();
+    return true;
+}
+
 fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error) {
     if (project.empty() || project.size() > 100 || safeName(project, "") != project) {
         error = "That isn't a project Togeda knows.";
@@ -356,6 +402,110 @@ void SongFolders::seen(const std::string& project) {
     if (it == songs_.end()) return;
     markSeen(it->second);
     save();
+}
+
+namespace {
+// An inbox id: what `togeda` names its asks (hex, at most 32).
+bool inboxId(const std::string& id) {
+    if (id.empty() || id.size() > 32) return false;
+    for (char c : id) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    return true;
+}
+}  // namespace
+
+void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty) {
+    const fs::path dir = folder(project);
+    if (dir.empty()) return;
+    const double t = now();
+    static std::map<std::string, double> last;
+    std::error_code e0;
+    static std::map<std::string, int> said;
+    const int now = (inbox ? 1 : 0) | (dirty ? 2 : 0);
+    if (t - last[project] < 1.0 && said[project] == now && fs::exists(dir / ".togeda-window", e0)) return;
+    said[project] = now;
+    last[project] = t;
+#ifdef _WIN32
+    const long pid = long(_getpid());
+#else
+    const long pid = long(getpid());
+#endif
+    const fs::path f = dir / ".togeda-window", tmp = dir / ".togeda-window.part";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) return;
+        o << nlohmann::json{{"pid", pid}, {"at", t}, {"inbox", inbox}, {"dirty", dirty}}.dump();
+    }
+    std::error_code ec;
+    fs::rename(tmp, f, ec);
+}
+
+void SongFolders::event(const std::string& project, const std::string& line) {
+    const fs::path dir = folder(project);
+    if (dir.empty() || line.empty() || line.size() > 16384 || line.find('\n') != std::string::npos) return;
+    const fs::path f = dir / ".togeda-events.jsonl";
+    std::error_code ec;
+    if (fs::file_size(f, ec) > 2 * 1024 * 1024 && !ec) {  // keep the newest 1 MB, from a whole line
+        std::ifstream in(f, std::ios::binary);
+        std::string all((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        auto from = all.size() - 1024 * 1024;
+        from = all.find('\n', from);
+        std::ofstream out(f, std::ios::binary | std::ios::trunc);
+        if (from != std::string::npos) out << all.substr(from + 1);
+    }
+    std::ofstream o(f, std::ios::binary | std::ios::app);
+    o << line << '\n';
+}
+
+size_t SongFolders::inboxWaiting(const std::string& project) const { return inbox(project).size(); }
+
+void SongFolders::heartbeatEnd(const std::string& project) {
+    const fs::path dir = folder(project);
+    std::error_code ec;
+    if (!dir.empty()) fs::remove(dir / ".togeda-window", ec);
+}
+
+std::vector<SongFolders::InboxItem> SongFolders::inbox(const std::string& project) const {
+    std::vector<InboxItem> out;
+    const fs::path dir = folder(project);
+    if (dir.empty()) return out;
+    std::error_code ec;
+    const fs::path in = dir / ".togeda-inbox";
+    if (!fs::is_directory(in, ec)) return out;
+    for (const auto& e : fs::directory_iterator(in, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        const std::string name = e.path().filename().string();
+        const auto dot = name.rfind('.');
+        if (dot == std::string::npos) continue;
+        const std::string id = name.substr(0, dot), ext = name.substr(dot + 1);
+        if (!inboxId(id) || (ext != "flush" && ext != "togeda" && ext != "ask")) continue;
+        std::string body;
+        if (ext == "ask") {
+            std::ifstream f(e.path(), std::ios::binary);
+            body.assign(std::istreambuf_iterator<char>(f), {});
+            if (body.size() > 8192) continue;  // an ask is a small JSON object
+        }
+        out.push_back({id, ext == "flush" ? "flush" : ext == "ask" ? "ask" : "edit", e.path(), body});
+        if (out.size() >= 16) break;
+    }
+    return out;
+}
+
+void SongFolders::inboxDone(const std::string& project, const std::string& id, const std::string& answer) {
+    const fs::path dir = folder(project);
+    if (dir.empty() || !inboxId(id)) return;
+    const fs::path in = dir / ".togeda-inbox";
+    std::error_code ec;
+    fs::remove(in / (id + ".flush"), ec);
+    fs::remove(in / (id + ".togeda"), ec);
+    fs::remove(in / (id + ".ask"), ec);
+    const fs::path tmp = in / (id + ".done.part");
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) return;
+        o << answer.substr(0, 256 * 1024);  // an ask's answer (a selection with its notes) can be long
+    }
+    fs::rename(tmp, in / (id + ".done"), ec);
 }
 
 fs::path SongFolders::songPath(const std::string& project) const {

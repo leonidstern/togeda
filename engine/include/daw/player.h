@@ -115,6 +115,14 @@ struct NotePlay {
     bool out = false;
 };
 
+// A control change, channel pressure or pitch bend for a track's instrument (Leo 2026-11-28, the roll's
+// controller lanes): the page samples each lane into these where its 7- or 14-bit value changes.
+struct CtrlPlay {
+    int track = 0;
+    int64_t frame = 0;  // timeline frame
+    uint8_t status = 0xB0, data1 = 0, data2 = 0;
+};
+
 // A note on or off for an instrument, at a frame of the block it comes with (bridge Protocol.h MidiEvent).
 struct NoteEvent {
     int32_t frame;
@@ -171,6 +179,7 @@ struct Snapshot {
     std::vector<ClipPlay> clips;
     std::vector<NotePlay> notes;  // sorted by track, then start (prepare)
     std::vector<int64_t> noteEndMax;  // per note, the latest end among its track's notes up to it (prepare): renderNotes skips the ones over
+    std::vector<CtrlPlay> ctrls;  // sorted by track, then frame (prepare)
     std::vector<Source> sources;
     std::vector<GainEnv> envs;  // clip gain lines (ClipPlay::env)
     std::vector<AutoLane> lanes;  // volume and pan automation (TrackPlay::volLane, panLane, masterLane)
@@ -249,7 +258,14 @@ struct Transport {
 
 // Track t's instrument notes that start or end in [pos, pos + frames), in time order, into out (at most max):
 // note on at a note's start, off at its end. Returns how many.
-int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max);
+// Controller changes come with them, after a frame's note offs and before its note ons. With chase (playback
+// jumped to pos), first each controller's value at pos: its last change before pos, else its first.
+// and a note on for each note sounding at pos (started before, ends after): long notes play from the middle.
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase = false);
+// The pitches of track t's instrument notes that started before pos and end at pos or later (their note off
+// not sent yet), a bit each in bits[2]: what an instrument should still hold there (BridgeStreams lets go of
+// the rest after an edit).
+void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]);
 
 class Player {
 public:
@@ -291,14 +307,19 @@ public:
     // ext as in process (a bridged track's processed audio, offset 0); null
     // entries render dry.
     static void renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
-                            RouteBuffers& rb, const float* const* ext = nullptr);
+                            RouteBuffers& rb, const float* const* ext = nullptr, TrackSmooth* sm = nullptr,
+                            const LiveControls* lv = nullptr);
 
     // What the master's plug-ins get: the mix before the master volume, as
     // process would play it, for `frames` (<= kMaxBlock) from `pos` with no
     // loop. ext as in renderInput. trackPeaks (optional, size >= tracks)
     // receive the tracks' peaks, as process gives them.
     static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                          const float* const* ext = nullptr, float* trackPeaks = nullptr);
+                          const float* const* ext = nullptr, float* trackPeaks = nullptr, TrackSmooth* sm = nullptr,
+                          const LiveControls* lv = nullptr);
+    // sm (kMaxTracks, playback only): ramps fader, pan, sends and mutes from
+    // what this stream played, as process does; lv: live drags (Leo
+    // 2026-11-29, a fader into a plug-in on Main or a return moves smoothly).
 
     // Playback only (the shell's; export leaves these off so a bounce is the
     // song exactly): live drags, and short fades wherever the audio would
@@ -324,6 +345,16 @@ private:
     // The mix at pos with no plug-ins, after the master volume, for a fade
     // out of where playback was (into oldL/oldR, overwritten).
     void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);
+public:
+    // A new song arrives (an edit): when what plays under the playhead changed (a clip moved, trimmed, cut,
+    // deleted, its gain or fades), the next process() crossfades from `old` to it over kDeclick (Leo 2026-11-29,
+    // live edits 7), so an edit doesn't click. `old` must live until swapped(nullptr) after that process().
+    void swapped(const Snapshot& old, const Snapshot& now);
+    void swapped(std::nullptr_t) { xfSnap_ = nullptr; }
+private:
+    const Snapshot* xfSnap_ = nullptr;
+    int xfLeft_ = 0;
+    TrackSmooth xfSmooth_[kMaxTracks];  // the fader ramps the song before an edit fades out with
     // Crossfades `frames` of out (from playback) with where playback was, as
     // far as a running transport fade goes.
     void fade(const Snapshot& s, float* outL, float* outR, int frames);

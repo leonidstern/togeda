@@ -76,6 +76,24 @@ void Chain::setSlots(SlotList slots) {
         // The list and its delays and total latency appear together: a block must never meet a new
         // slot whose delay line is still the wrong size, or the old total.
         std::lock_guard<std::mutex> lock(slotsMutex_);
+        // Added or taken out while playing, a plug-in fades in or out over the bypass fade (Leo 2026-11-29, live
+        // edits 8) instead of switching. One that delays the sound (latency) or runs in the interface's cycle goes
+        // at once: fading it would move the sound by its latency.
+        const auto has = [](const SlotList& l, const Slot* s) {
+            for (const auto& x : l)
+                if (x.get() == s) return true;
+            return false;
+        };
+        for (auto& s : slots)
+            if (!has(slots_, s.get()) && s->mix < 0) s->mix = 0;
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            const auto& s = slots_[i];
+            if (has(slots, s.get()) || s->mix <= 0 || s->latency > 0 || s->plugin->cycler() ||
+                s->stopped.load(std::memory_order_relaxed))
+                continue;
+            s->leaving = true;
+            slots.insert(slots.begin() + std::ptrdiff_t(std::min(i, slots.size())), s);
+        }
         old.swap(slots_);
         slots_ = std::move(slots);
         updateCycledLocked();
@@ -85,9 +103,29 @@ void Chain::setSlots(SlotList slots) {
     // the chain no longer uses is never destroyed mid-block.
 }
 
+int Chain::lateForRender() const {
+    int n = missed_.load(std::memory_order_relaxed);
+    for (const auto& s : slots()) n += s->plugin->lateBlocks();
+    return n;
+}
+
 Chain::SlotList Chain::slots() const {
     std::lock_guard<std::mutex> lock(slotsMutex_);
-    return slots_;
+    SlotList here;
+    for (const auto& s : slots_)
+        if (!s->leaving) here.push_back(s);
+    return here;
+}
+
+void Chain::sweep() {
+    SlotList gone;
+    {
+        std::lock_guard<std::mutex> lock(slotsMutex_);
+        for (auto it = slots_.begin(); it != slots_.end();)
+            if ((*it)->leaving && (*it)->mix <= 0) gone.push_back(*it), it = slots_.erase(it);
+            else ++it;
+    }
+    // released here, outside the lock and off the chain thread
 }
 
 int Chain::refreshLatency() {
@@ -276,7 +314,66 @@ void Chain::setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes) {
     for (auto& a : slot.automation) a.last = NAN;
 }
 
+void Chain::liveMidi(const uint8_t* d, size_t n) {
+    if (n < 2) return;
+    // Nothing runs the chain (stopped, and not played live): what's played now must not all go off at the next
+    // Play, some notes without their note-offs.
+    // Expired: everything but note offs (a note an instrument already sounds must still be let go; an off for a
+    // note it never got does nothing).
+    std::lock_guard<std::mutex> lock(liveMutex_);
+    const auto off = [](uint8_t st, uint8_t vel) { return (st & 0xF0) == 0x80 || ((st & 0xF0) == 0x90 && vel == 0); };
+    if (nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) {
+        int w = 0;
+        for (int i = 0; i < nLive_; ++i)
+            if (off(liveQ_[i].status, liveQ_[i].data2)) liveQ_[w++] = liveQ_[i];
+        nLive_ = w;
+        if (!off(d[0], uint8_t(n > 2 ? d[2] : 0))) return;
+    }
+    if (nLive_ >= int(std::size(liveQ_))) return;
+    liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
+}
+
+bool Chain::playLive(float* left, float* right, int frames) {
+    if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
+    std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);  // never waits in the audio thread
+    if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
+    BlockHeader h{};
+    h.type = kAudioIn;
+    h.channels = 2;
+    h.epoch = kLiveEpoch;
+    h.pos = livePos_;
+    h.frames = frames;
+    std::fill(left, left + frames, 0.0f);
+    std::fill(right, right + frames, 0.0f);
+    monitorBlock_ = true;
+    processBlock(h, left, right, true);
+    monitorBlock_ = false;
+    livePos_ += frames;
+    return true;
+}
+
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
+    // Played live (pick 1): at the block's start, ahead of the block's own events.
+    MidiEvent merged[kMaxEvents];
+    {
+        std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
+        // Queued before a long gap with no blocks (stopped): expired, not played at once.
+        if (live.owns_lock() && nLive_ > 0 && nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) {
+            int w = 0;  // note offs stay
+            for (int i = 0; i < nLive_; ++i) {
+                const int st = liveQ_[i].status & 0xF0;
+                if (st == 0x80 || (st == 0x90 && liveQ_[i].data2 == 0)) liveQ_[w++] = liveQ_[i];
+            }
+            nLive_ = w;
+        }
+        if (live.owns_lock() && nLive_ > 0) {
+            int k = 0;
+            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
+            for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
+            nLive_ = 0;
+            events = merged, nEvents = k;
+        }
+    }
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
     // being preempted by other apps isn't the plug-ins' load.
     const double t0 = threadCpuMs();
@@ -300,6 +397,8 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
             // and line output up with this position again.
+            // Only a new epoch the stream asked for is soft: a gap inside one (blocks dropped) still resets.
+            const bool soft = (h.flags & kSoft) != 0 && h.epoch != epoch_;
             epoch_ = h.epoch;
             base_ = h.pos;
             nextIn_ = h.pos;
@@ -307,19 +406,51 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             nextOut_ = xfFrom_ = xfTo_ = h.pos;
             kept_ = 0;
             fadeFrom_ = INT32_MIN;
+            // A jump or a loop change while playing (kSoft): the plug-ins keep their state and the notes they hold
+            // (the stream lets go of what no longer sounds), so a reverb or delay rings on (Leo 2026-11-29, live
+            // edits 6 and 9), as in Pro Tools and Live.
             ++resets_;
+            if (!soft) std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
-                s->plugin->reset();
-                for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
-                s->delayPos = 0;
-                s->mix = -1;
+                if (!soft) {
+                    s->plugin->reset();
+                    for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
+                    s->delayPos = 0;
+                    s->mix = -1;
+                }
                 s->quiet = 0;
                 for (auto& a : s->automation) a.last = NAN;  // a play or a locate sets every lane again
-                if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
+                if (!soft)
+                    if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
         } else if (latency_ != epochLatency_) {
             realign = true;
             epochLatency_ = latency_.load();
+        }
+        // A new instrument in the first slot (a preset of another plug-in, Reload) hears the notes held now
+        // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit.
+        MidiEvent chased[kMaxEvents];
+        const Slot* inst = nullptr;  // the first plug-in still in the chain plays the notes
+        for (const auto& s : slots_)
+            if (!s->leaving) { inst = s.get(); break; }
+        if (inst && inst != noteSlot_ && noteSlot_) {
+            // Incoming events always go through whole; chased notes take only the room left.
+            int k = 0;
+            const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+            for (int c = 0; c < 16 && k < room; ++c)
+                for (int p = 0; p < 128 && k < room; ++p)
+                    if (held_[c][p]) chased[k++] = {0, uint8_t(0x90 | c), uint8_t(p), held_[c][p], 0};
+            if (k > 0) {
+                for (int i = 0; i < nEvents && k < kMaxEvents; ++i) chased[k++] = events[i];
+                events = chased, nEvents = k;
+            }
+        }
+        noteSlot_ = inst;
+        for (int i = 0; i < nEvents; ++i) {
+            const int kind = events[i].status & 0xF0, c = events[i].status & 0x0F, p = events[i].data1 & 0x7F;
+            if (kind == 0x90 && events[i].data2 > 0) held_[c][p] = events[i].data2;
+            else if (kind == 0x80 || kind == 0x90) held_[c][p] = 0;
+            else if (kind == 0xB0 && (p == 120 || p == 123)) std::fill(held_[c], held_[c] + 128, uint8_t(0));  // All Sound / Notes Off
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
@@ -327,12 +458,13 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         int upTo = 0;  // latency of the slots so far, this one included
         bool first = true;  // an instrument's notes go to the first plug-in
         for (auto& s : slots_) {
-            const MidiEvent* ev = first ? events : nullptr;
-            const int nev = first ? nEvents : 0;
-            first = false;
+            const bool notes = first && !s->leaving;
+            const MidiEvent* ev = notes ? events : nullptr;
+            const int nev = notes ? nEvents : 0;
+            if (!s->leaving) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
-            const float target = s->bypass ? 0.0f : 1.0f;
+            const float target = s->bypass || s->leaving ? 0.0f : 1.0f;
             if (s->mix < 0) s->mix = target;
             // The dry signal, delayed by the slot's latency so it lines up with the
             // processed one. Kept running so either side of a fade is ready.
@@ -422,8 +554,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             }
         }
         latency = epochLatency_;
+        nextIn_ += h.frames;  // under the lock, as playLive's blocks
+        if (monitorBlock_) return;  // playLive mixes it in itself
+        outTail_.store(true, std::memory_order_release);  // set under the lock, so playLive sees it
     }
-    nextIn_ += h.frames;
+    struct TailDone {
+        std::atomic<bool>& f;
+        ~TailDone() { f.store(false, std::memory_order_release); }
+    } tailDone{outTail_};
     // A render chain (an export, Commit) with a plug-in that stopped working
     // sends nothing more: the page fails it, naming the plug-in, rather than
     // finish a file without it.

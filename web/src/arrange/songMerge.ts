@@ -123,8 +123,8 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
   });
   if (!ok) return "kept";
   await h.saveVersion(`Before bringing in ${name}`);
-  h.song.doc.import(parts.song);
-  if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
+  h.song.take(parts.song); // kept on this computer too: doc.import alone was gone after a reload
+  if (h.comments && parts.comments) h.comments.take(parts.comments);
   // Their authors' edits go up with this browser's, never taken as this tab's own peer.
   await h.song.adoptPeers([...add.song.byPeer.keys()]);
   if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);
@@ -138,9 +138,9 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
  * Edits made to the open song's file outside the window (headless agents,
  * web/scripts/headless/togeda.ts; Leo 2026-11-28, "do 1", then "versioning"):
  * the app saw the file change (./songFolder.ts). A song only on this computer
- * takes them at once, without asking: they're this Mac's own. Togeda saves a
- * version before each run it brings in, named after it ("Before agent: tempo
- * 100"), so History › Versions goes back to just before any agent's edit. An
+ * takes them at once, without asking: they're this Mac's own. No version is
+ * saved for an agent's run (Leo 2026-11-28, "drop"): each run is one named
+ * step in History (Undo), and Revert Last Agent Edit takes it back. An
  * online song asks as Open does (bringIn): edits by another writer can't go up
  * as this account's (CD-55).
  */
@@ -148,9 +148,8 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
   if (!h.local) return bringIn(h, parts, name);
   const add = bothNew(h.song, h.comments, parts);
   if (add.total) {
-    await h.saveVersion(versionName(add.song.messages));
-    h.song.doc.import(parts.song);
-    if (h.comments && parts.comments) h.comments.doc.import(parts.comments);
+    h.song.take(parts.song); // kept on this computer too: doc.import alone was gone after a reload
+    if (h.comments && parts.comments) h.comments.take(parts.comments);
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
     if (h.comments) await h.comments.adoptPeers([...add.comments.byPeer.keys()]);
     for (const b64 of parts.plugins.values()) await h.storeSetting(b64).catch(() => {});
@@ -163,13 +162,6 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
   return "merged";
 }
 
-/** "Before agent: tempo 100", "Before agent: tempo 100 and 2 more", or the plain name when the edits have none. */
-export function versionName(messages: string[]): string {
-  if (!messages.length) return "Before edits to the project file";
-  const first = messages[0].length > 80 ? `${messages[0].slice(0, 79)}…` : messages[0];
-  return `Before ${first}${messages.length > 1 ? ` and ${messages.length - 1} more` : ""}`;
-}
-
 // ---------- Agents at work (Leo 2026-11-28, idea 9: presence) ----------
 // Who edited the open project from outside the window lately, by the name
 // their runs carry ("Claude: tempo 98"): the toolbar shows each like a
@@ -177,7 +169,9 @@ export function versionName(messages: string[]): string {
 // the icon the agent gave (Leo 2026-11-28, "2": `togeda --icon`, the
 // project's meta `agentIcon:<name>`), else its initial.
 
-export type AgentAtWork = { name: string; what: string; at: number; icon: string | null };
+export type AgentAtWork = { name: string; what: string; at: number; icon: string | null;
+  /** Where its last run changed things (agent cursor, Leo 2026-11-29 "5"): a tick and a track, drawn in its color. */
+  place?: { tick: number; track: string } };
 const QUIET_MS = 2 * 60_000;
 const working = new Map<string, AgentAtWork>();
 const listeners = new Set<() => void>();
@@ -201,5 +195,14 @@ export function noteAgents(messages: string[], iconOf?: (name: string) => string
   }
   if (messages.length) publish();
 }
+/** Where an agent's last run landed (the window works it out from the run's places): its cursor. */
+export function placeAgent(name: string, place: { tick: number; track: string }) {
+  const a = working.get(name);
+  if (!a) return;
+  working.set(name, { ...a, place });
+  publish();
+}
+/** The agents at work now, for drawing their cursors. */
+export const agentsNow = () => shown;
 /** For useSyncExternalStore: the agents at work, newest first. */
 export const agentsAtWork = { subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; }, get: () => shown };

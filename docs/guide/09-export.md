@@ -98,7 +98,10 @@ and the format. Type your own name to use that instead.
   a Mix export have Main's. Plug-in latency is compensated, so every file
   still lines up from the same start. Printed needs the Togeda app connected
   with the same plug-ins installed; without it the choice is grayed out and
-  the window says so.
+  the window says so. Togeda keeps each print, so the next export, Commit
+  Track or Render with Plug-in reprints only the tracks you changed. A
+  track whose audio, plug-ins and settings are the same comes back at
+  once, the same to the bit.
 - **Left Out**: the files are dry, as if every plug-in were off.
 
 `Session info.txt` says which one you chose, the tail, and lists the

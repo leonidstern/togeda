@@ -21,20 +21,19 @@
 #
 # The Mac app carries the Togeda window (src/mac/Studio.h): the web job builds
 # Togeda's web app (engine from ci.yml's cache, the public staging addresses of
-# web/.env.staging) on Linux and the macOS job puts it in Resources/web. Web
-# changes reach the app the next time this workflow runs on main (a Bridge
-# change or a manual run), not on every web merge: macOS minutes count 10x.
+# web/.env.staging) on Linux and the macOS job puts it in Resources/web. Later
+# web builds reach the window without a release (it downloads each one).
 #
-# To save Actions minutes (macOS counts 10x, Windows 2x): a branch runs once,
-# as its pull request, not also as a push; and the macOS and Windows jobs run
-# on main and manual runs only, so pull requests get the Linux job.
+# Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible"; macOS
+# minutes count 10x, Windows 2x): a pull request that is ready (not a draft)
+# gets the Linux job, and nothing runs on a push to main. The macOS and
+# Windows apps are built and published only when started by hand (Actions ›
+# Bridge › Run workflow, on main): that is the app release.
 name: Bridge
 
 on:
-  push:
-    branches: [main]
-    paths: ["bridge/**", ".github/workflows/bridge.yml"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["bridge/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
     inputs:
@@ -49,6 +48,7 @@ concurrency:
 
 jobs:
   linux:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -159,14 +159,14 @@ jobs:
         with:
           name: Togeda-windows-screens
           path: shots
-          retention-days: 7
+          retention-days: 1
       - name: Zip
         run: mkdir -p dist && 7z a dist/Togeda-windows.zip "./build/Release/Togeda.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-windows
           path: dist/Togeda-windows.zip
-          retention-days: 7
+          retention-days: 1
 
   web:
     if: github.event_name != 'pull_request'
@@ -212,7 +212,7 @@ jobs:
         with:
           name: togeda-web
           path: web/dist
-          retention-days: 7
+          retention-days: 1
 
   macos:
     if: github.event_name != 'pull_request' && !inputs.windows_only
@@ -259,7 +259,7 @@ jobs:
         with:
           name: DAW-Bridge-screens
           path: shots
-          retention-days: 7
+          retention-days: 1
 
       - name: Sign (ad hoc)
         run: |
@@ -363,7 +363,7 @@ jobs:
         with:
           name: Togeda-macos
           path: dist/Togeda-macos.zip
-          retention-days: 7
+          retention-days: 1
 
   # main only: sign both builds and publish them with their feeds.
   publish:

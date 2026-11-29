@@ -9,6 +9,7 @@
 //   togeda-render probe <file>
 //   togeda-render au
 //   togeda-render beats <file>
+//   togeda-render onsets <file>      transients in 48 kHz frames (Quantize Audio)
 //   togeda-render music <file>       chords by bar, sections, tempo and key over time
 //   togeda-render analyze-wav <file> [--section <start>:<end>:<name>]...
 //   togeda-render <snapshot.esn1> <sources.tsv> <frames> - --analyze [--section <start>:<end>:<name>]...
@@ -2056,6 +2057,20 @@ int main(int argc, char** argv) {
         std::printf("%s\n", earOf(mono, d.planar.data(), d.channels > 1 ? d.planar.data() + frames : d.planar.data(), frames, spans, cs).c_str());
         return 0;
     }
+    if (argc == 3 && std::string(argv[1]) == "onsets") {
+        // A file's transients in 48 kHz frames (daw::media::findOnsets, as the page's warp worker finds them for
+        // Quantize Audio and warp markers): {"frames","onsets":[…]}.
+        Decoded d;
+        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        std::vector<float> inter(size_t(d.frames) * size_t(d.channels));
+        for (int64_t i = 0; i < d.frames; ++i)
+            for (int c = 0; c < d.channels; ++c) inter[size_t(i) * size_t(d.channels) + size_t(c)] = d.planar[size_t(c) * size_t(d.frames) + size_t(i)];
+        const auto on = daw::media::findOnsets(inter.data(), size_t(d.frames), uint32_t(d.channels), uint32_t(kRate));
+        std::string out = "{\"frames\":" + std::to_string(d.frames) + ",\"onsets\":[";
+        for (size_t i = 0; i < on.size(); ++i) out += (i ? "," : "") + std::to_string(on[i]);
+        std::printf("%s]}\n", out.c_str());
+        return 0;
+    }
     if (argc == 3 && std::string(argv[1]) == "beats") {
         // A file's tempo and beats (Auto-Warp's daw::media::findBeats): {"bpm","confidence","beats","downbeat"}.
         Decoded d;
@@ -2384,7 +2399,7 @@ int main(int argc, char** argv) {
                     std::vector<daw::NoteEvent> evs, part(4096);
                     for (long long at = 0; at < frames; at += 4096) {
                         const int m = int(std::min<long long>(4096, frames - at));
-                        const int k = daw::noteEvents(view, track, from + at, m, part.data(), int(part.size()));
+                        const int k = daw::noteEvents(view, track, from + at, m, part.data(), int(part.size()), at == 0);
                         for (int e = 0; e < k; ++e) { part[size_t(e)].frame += int32_t(at); evs.push_back(part[size_t(e)]); }
                     }
                     if (!evs.empty()) {

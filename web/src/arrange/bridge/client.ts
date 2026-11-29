@@ -20,6 +20,7 @@ import { catalogSeen } from "./catalog";
 import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
+import { keepPrint, printKey, readPrint } from "./printCache";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
@@ -29,6 +30,8 @@ const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 const RENDER = "render:";      // track id prefix of render chains (render())
 const PROCESS = "process:";    // track id prefix of Process Clip's plug-in (openProcess())
 const RENDER_BLOCK = 4096;     // frames per block (bridge kMaxFrames)
+/** The longest print the cache takes (stereo floats): about 11 minutes, held twice while it prints. */
+const CACHE_MOST = 256 * 2 ** 20;
 const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever it is sent
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
@@ -83,6 +86,8 @@ export type RenderOptions = {
   chain?: { name: string; slots: RenderSlot[] };
   signal?: AbortSignal;
   onProgress?(done: number): void;
+  /** The render's plug-ins are loaded (or it failed before): prints.ts lets the next chain load then. */
+  onLoaded?(): void;
 };
 export type RenderSlot = { key: string; plugin: string; state: string | null; params: Record<string, number>; by: string };
 export type BridgePlace = { id: string; name: string };
@@ -125,6 +130,13 @@ export class BridgeClient {
   access: LocalAccess = null;
   url = "";
   version = "";
+  /** What this app does that older ones don't ("setState", "liveTrack"), from its hello. */
+  can = new Set<string>();
+  /** Each playing slot's settings as the plug-in has them (base64), by "track|key": sent with the chain, given
+   *  with setState, or read back from it. New settings in the project that differ go to the plug-in that plays. */
+  private inPlugin = new Map<string, string>();
+  /** Slots sent new settings the app hasn't taken yet: settings they report till then are the old ones. */
+  private pushing = new Set<string>();
   plugins: PluginInfo[] = [];              // what the picker offers: the formats shown in Settings › Plug-ins
   private hiddenIds = new Set<string>();   // installed, in a hidden format: not offered, still loads and plays
   scanning = false;                        // the bridge is still reading installed plug-ins; the list grows
@@ -164,7 +176,8 @@ export class BridgeClient {
   midiOuts: MidiPort[] = [];
   midiMine = false;
   /** A controller's message (one complete message), for ../midi/. */
-  onMidi: (port: string, data: number[]) => void = () => {};
+  /** ageMs: how long ago the app got it (older apps: 0). */
+  onMidi: (port: string, data: number[], ageMs: number) => void = () => {};
   /** The ports or the owner changed. */
   onMidiChange: () => void = () => {};
   /** Tests: feedback that went out to a test port. */
@@ -184,6 +197,7 @@ export class BridgeClient {
   private sent = new Map<string, string>();  // track -> chain signature last sent
   private on = new Set<number>();            // links switched on in the engine
   private stateTimers = new Map<string, number>();
+  private editorPoll = 0;
   private lastSync: [Model, string, string] | null = null;
   private noState = new Set<string>();        // settings hashes that couldn't be fetched: load with defaults
   private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
@@ -214,7 +228,8 @@ export class BridgeClient {
   private adding: ((id: string | null) => void) | null = null;
   private model: Model | null = null;        // the project as last synced, for render()
   private nextRender = 1;
-  private renders = new Map<string, { chain(m: Extract<BridgeMessage, { t: "chain" }>): void; block(d: ArrayBuffer): void; fail(e: Error): void }>();
+  private renders = new Map<string, { chain(m: Extract<BridgeMessage, { t: "chain" }>): void; block(d: ArrayBuffer): void; fail(e: Error): void;
+    late?(count: number): void }>();
 
   /** Call once the engine has loaded. */
   attach(mod: DawArrange) {
@@ -356,12 +371,16 @@ export class BridgeClient {
     // Render chains (render()) are the page's own business: only their chain status matters.
     if ("track" in msg && typeof msg.track === "string" && msg.track.startsWith(RENDER)) {
       if (msg.t === "chain") this.renders.get(msg.track)?.chain(msg);
+      if (msg.t === "renderLate") this.renders.get(msg.track)?.late?.(msg.count);
       return;
     }
     switch (msg.t) {
       case "hello": {
         this.nonce = msg.nonce;
         this.version = msg.version ?? "";
+        this.can = new Set(msg.can ?? []);
+        this.inPlugin.clear(); // a new connection: its chains start from the project's settings
+        this.pushing.clear();
         this.formats = msg.formats ?? [];
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
@@ -381,6 +400,7 @@ export class BridgeClient {
           return this.change("unreachable", `Another app is using the port ${BRIDGE} needs. Quit that app, then open ${BRIDGE} again.`);
         }
         this.pending = null;
+        this.thru = null; // a new connection: the page says it again
         this.change("ready", "");
         this.send({ t: "plugins" });
         this.send({ t: "midiOn" });
@@ -440,10 +460,21 @@ export class BridgeClient {
           this.stateWaiting.delete(msg.track);
           return;
         }
+        // Read before it took new settings (a reply that crossed a Load Preset): not the project's any more.
+        if (this.pushing.has(`${msg.track}|${msg.key}`)) return;
+        this.inPlugin.set(`${msg.track}|${msg.key}`, msg.data); // what it holds: never sent back to it
         return this.onState(msg.track, msg.key, msg.plugin, msg.data, msg.params ?? []);
       case "editor": {
         const k = `${msg.track}|${msg.key}`;
         msg.open ? this.editors.add(k) : this.editors.delete(k);
+        // Changes made inside a plug-in's own window count (Leo 2026-11-28, "i made different presets from omni,
+        // its not count as changes?"): a patch or preset loaded there moves no parameter, so its settings are read
+        // when the window closes and every 3 s while one is open; the project only changes when they did.
+        if (!msg.open) this.send({ t: "state", track: msg.track, key: msg.key });
+        if (this.editors.size && !this.editorPoll) this.editorPoll = window.setInterval(() => {
+          if (!this.editors.size) { clearInterval(this.editorPoll); this.editorPoll = 0; return; }
+          for (const e of this.editors) { const [track, key] = e.split("|"); if (!this.stateTimers.has(e)) this.send({ t: "state", track, key }); }
+        }, 3000);
         return this.onChange();
       }
       case "stats":
@@ -485,7 +516,7 @@ export class BridgeClient {
         this.onMidiChange();
         return this.onChange();
       case "midi":
-        for (const [port, d] of msg.ev) this.onMidi(port, d);
+        msg.ev.forEach(([port, d], i) => this.onMidi(port, d, msg.age?.[i] ?? 0));
         return;
       case "midiSent":
         return this.onMidiSent(msg.d);
@@ -527,6 +558,9 @@ export class BridgeClient {
       case "opensWaiting":
         this.onOpensWaiting();
         return;
+      case "songInboxWaiting":
+        this.onInboxWaiting(msg.project);
+        return;
       case "agentDone":
         this.onAgentDone(msg);
         return;
@@ -541,6 +575,8 @@ export class BridgeClient {
       case "songLocked":
       case "songWritten":
       case "songChecked":
+      case "songInboxDone":
+      case "songPictured":
       case "agentStarted":
       case "opens":
       case "openFile":
@@ -555,7 +591,11 @@ export class BridgeClient {
       case "nativeTakeData":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         return;
+      case "stateSet":
+        this.pushing.delete(`${msg.track}|${msg.key}`);
+        return;
       case "error":
+        if (msg.for === "setState" && msg.track && msg.key) this.pushing.delete(`${msg.track}|${msg.key}`);
         // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
         if (msg.for?.startsWith("native")) {
           this.nativeWait?.(false);
@@ -638,6 +678,23 @@ export class BridgeClient {
     const m = await this.request({ t: "songMove", project, to }, 10_000);
     if (m.t !== "songMoved") throw new Error(`${BRIDGE_START} sent something else.`);
   }
+  /**
+   * A project opened from a copy of its folder (an agent's): that folder becomes the project's, so one project
+   * stays one folder (Leo 2026-11-28, "it should not open tons of scores projects"). False when it couldn't.
+   */
+  async songRelink(project: string, token: string, name: string): Promise<boolean> {
+    const m = await this.request({ t: "songRelink", project, token, name }, 10_000).catch(() => null);
+    return m?.t === "song";
+  }
+  /**
+   * Settings of every plug-in whose own window is open, read now and saved (an agent asked for the project as it
+   * is: songFolder.ts flush). Resolves once they're in, at most 3 s.
+   */
+  async readOpenEditors(): Promise<void> {
+    const asks = [...this.editors].map((e) => { const [track, key] = e.split("|"); return this.request({ t: "state", track, key }, 3000).catch(() => null); });
+    await Promise.all(asks);
+    await new Promise((r) => setTimeout(r, 150)); // saveState's store, then the project
+  }
   /** Lock to This Mac (cloud upload pick 8): the app then never uploads the project's audio. */
   async songLock(project: string, on: boolean): Promise<boolean> {
     const m = await this.request({ t: "songLock", project, on }, 10_000);
@@ -649,10 +706,24 @@ export class BridgeClient {
    * this app wrote or saw it: then a token to read it (openRead), and the
    * sounds another writer put in Audio Files. An older app never says so.
    */
-  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[] }> {
-    const m = await this.request({ t: "songCheck", project }, 10_000);
-    if (m.t !== "songChecked") return { changed: false, audio: [] };
-    return { changed: m.changed, token: m.token, audio: m.audio };
+  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[]; inbox: { id: string; kind: "flush" | "edit" | "ask"; token?: string; body?: string }[] }> {
+    const m = await this.request({ t: "songCheck", project, inbox: true }, 10_000); // inbox: this page answers agents' asks
+    if (m.t !== "songChecked") return { changed: false, audio: [], inbox: [] };
+    return { changed: m.changed, token: m.token, audio: m.audio, inbox: m.inbox ?? [] };
+  }
+  /** An agent's ask is answered: it goes from the inbox, and "<id>.done" tells the agent (`error`: why not). */
+  async songInboxDone(project: string, id: string, error?: string, answer?: string): Promise<void> {
+    await this.request({ t: "songInboxDone", project, id, ...(error ? { error } : {}), ...(answer ? { answer } : {}) }, 10_000);
+  }
+  /** One live event for agents watching the window (`togeda watch --window`), a JSON object. */
+  songEvent(project: string, event: Record<string, unknown>) { this.send({ t: "songEvent", project, line: JSON.stringify({ at: Date.now(), ...event }) }); }
+  /**
+   * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):
+   * a token to read it (openRead) and its size, or null when it isn't there (or the app is older).
+   */
+  async songPicture(project: string, name: string): Promise<{ token: string; size: number } | null> {
+    const m = await this.request({ t: "songPicture", project, name }, 10_000).catch(() => null);
+    return m?.t === "songPictured" && m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : null;
   }
   /**
    * Ask Agent (../agentAsk.ts): the app starts Claude Code on the project's folder for this comment, `resume`
@@ -741,6 +812,10 @@ export class BridgeClient {
   onAgentDone: (m: { project: string; thread: string; ok: boolean; session?: string; message?: string }) => void = () => {};
   /** Song files were opened from the Finder: the page asks for them (opens). */
   onOpensWaiting: () => void = () => {};
+  /** An agent asked something of the open project (../songFolder.ts looks at once). */
+  onInboxWaiting: (project: string) => void = () => {};
+  /** Whether the window has edits its song file doesn't: agents skip asking for a save when it hasn't. */
+  songDirty(project: string, dirty: boolean) { this.send({ t: "songDirty", project, dirty }); }
   songReveal(project: string) { this.send({ t: "songReveal", project }); }
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
@@ -848,7 +923,7 @@ export class BridgeClient {
       if (!this.links.has(t.id)) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
-      if (this.sent.get(t.id) === sig) continue;
+      if (this.sent.get(t.id) === sig) { this.pushStates(project, t); continue; }
       // Settings stored by hash come from the bucket first; the chain waits for them.
       const waiting = t.fx.filter((s) => s.stateHash && fxState(s.stateHash) === undefined && !this.noState.has(s.stateHash));
       if (waiting.length) {
@@ -869,6 +944,12 @@ export class BridgeClient {
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
         slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: state(s), by: s.by, params: s.params, auto: auto[s.key] ?? {} })) });
       for (const s of t.fx) this.autoSent.set(`${t.id}|${s.key}`, JSON.stringify(auto[s.key] ?? {}));
+      // A chain sent again keeps the plug-ins it has (with their settings): new settings for those go with setState.
+      this.pushStates(project, t);
+      for (const s of t.fx) {
+        this.inPlugin.set(`${t.id}|${s.key}`, state(s) ?? ""); // "" = its own defaults
+        this.pushing.delete(`${t.id}|${s.key}`);
+      }
     }
     this.syncAuto(model, want);
     this.syncValues(model);
@@ -879,6 +960,35 @@ export class BridgeClient {
     }
     this.sent = want;
     this.syncLinks();
+  }
+
+  /** Settings the project has now for a slot of a chain already playing (Load Preset of the same plug-in, Compare,
+   *  Undo, a collaborator's change): the plug-in that plays takes them (Leo 2026-11-29, live edits), no new copy.
+   *  An app from before setState makes a new one from them instead (Reload: the old one plays until it's ready). */
+  private pushStates(project: string, t: Track) {
+    for (const s of t.fx) {
+      const k = `${t.id}|${s.key}`;
+      const had = this.inPlugin.get(k);
+      if (had === undefined) continue; // not in a chain the app has yet: it gets the project's settings with it
+      let now: string | null | undefined = s.state;
+      if (s.stateHash) {
+        now = fxState(s.stateHash);
+        if (now === undefined) {
+          if (!this.noState.has(s.stateHash)) void loadFxState(project, s.stateHash).then((b64) => {
+            if (b64 === null) this.noState.add(s.stateHash!);
+            else if (this.lastSync) this.sync(...this.lastSync);
+          });
+          continue;
+        }
+      }
+      if (now === had || (!now && !had)) continue;
+      this.inPlugin.set(k, now ?? "");
+      // Back to no settings (Undo of the first preset): only a new copy has the plug-in's own defaults.
+      if (now && this.can.has("setState")) {
+        this.pushing.add(k);
+        this.send({ t: "setState", track: t.id, key: s.key, data: now, params: s.params });
+      } else this.reload(t.id, s.key);
+    }
   }
 
   /** A track with plug-ins that plays without them: every engine link is taken (LINKS). */
@@ -895,6 +1005,17 @@ export class BridgeClient {
    *  input comes back as it went in, Bridge or not. Rejects with a message that
    *  names the plug-in when one isn't installed or doesn't load. */
   async render(trackId: string, frames: number, o: RenderOptions): Promise<{ latency: number }> {
+    // Outboard gear prints in real time (Leo 2026-11-28, pick 13): a CPU hiccup that makes a block miss its moment
+    // leaves a gap in the print. Togeda Bridge counts them; the render then runs again once, and fails saying so
+    // if the second one misses too, rather than finish a file with a gap.
+    const first = await this.renderOnce(trackId, frames, o);
+    if (!first.late) return { latency: first.latency };
+    const again = await this.renderOnce(trackId, frames, o);
+    if (again.late) throw new Error("The outboard gear print missed its timing twice (the computer was too busy). Close other apps or raise Buffer Size in the Audio menu, then try again.");
+    return { latency: again.latency };
+  }
+
+  private async renderOnce(trackId: string, frames: number, o: RenderOptions): Promise<{ latency: number; late: number }> {
     const t = o.chain ? null : this.model?.fxTracks().find((x) => x.id === trackId);
     const tail = Math.max(0, Math.round(o.tail ?? 2 * 48000)), total = frames + tail;
     const input = async (pos: number, n: number): Promise<[Float32Array, Float32Array]> => {
@@ -913,7 +1034,7 @@ export class BridgeClient {
         await o.write(pos, l, r);
         o.onProgress?.(pos + n);
       }
-      return { latency: 0 };
+      return { latency: 0, late: 0 };
     }
     if (this.state !== "ready") throw new Error(`${BRIDGE_START} isn't connected, so these plug-ins can't render.`);
     if (o.signal?.aborted) throw new Error("Render canceled."); // an abort that came before the listener below is never replayed
@@ -939,12 +1060,52 @@ export class BridgeClient {
       // Settings stored by hash come from the bucket first (fxstates.ts).
       // Plug-in automation (the lanes in Read), at the render's timeline frames.
       const renderAuto = t && this.model ? fxAutomation(this.model, t.id) : {};
-      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => ({
-        key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params, auto: renderAuto[s.key] ?? {},
-        // Outboard gear: its settings as they are now (a MIDI port, a Ping's Delay are saved a moment later).
-        state: (s.plugin.startsWith("Hardware:") && this.chains.get(trackId)?.slots.some((x) => x.key === s.key && x.status === "ok")
-          ? (await this.slotState(trackId, s.key).catch(() => null))?.data : undefined)
-          ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) })));
+      // Each plug-in as it plays now (Leo 2026-11-28, "its not what in togeda"): the live chain's settings, read
+      // from the plug-in itself, so a patch loaded in its own window a moment ago prints too. Its kept parameter
+      // values stay out then (the settings hold them). Saved settings only for a plug-in not playing here.
+      const live = (key: string) => this.chains.get(trackId)?.slots.some((x) => x.key === key && x.status === "ok")
+        ? this.slotState(trackId, key).then((r) => r.data || null, () => null) : Promise.resolve(null); // an empty blob: none
+      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => {
+        const now = await live(s.key);
+        return { key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},
+          state: now ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) };
+      }));
+      // The print cache (Leo 2026-11-29, speed recs 1 and 2): the dry input and the notes are read first, and a print
+      // of this same chain with this same input comes from the browser's files without loading a plug-in. Outboard
+      // gear plays in real time and is never kept; neither is a print too long to hold twice (about 11 minutes).
+      const gearHere = slots.some((x) => x.plugin.startsWith("Hardware:"));
+      let read = input, events = o.events, kept: Float32Array | null = null, key: string | null = null;
+      if (!gearHere && total * 8 <= CACHE_MOST) {
+        const inL = new Float32Array(frames), inR = new Float32Array(frames), evs: Uint8Array[] = [];
+        const evAt = new Map<number, Uint8Array | null>();
+        for (let pos = 0; pos < frames; pos += RENDER_BLOCK) {
+          if (o.signal?.aborted) throw new Error("Render canceled.");
+          const n = Math.min(RENDER_BLOCK, frames - pos), [a, b] = await o.read(pos, n);
+          inL.set(a.subarray(0, n), pos); inR.set(b.subarray(0, n), pos);
+          const ev = o.events?.(pos, n) ?? null;
+          evAt.set(pos, ev ? ev.slice() : null);
+          if (ev?.length) evs.push(new Uint8Array(new Int32Array([pos, ev.length]).buffer), ev);
+        }
+        read = async (pos, n) => {
+          const l = new Float32Array(n), r = new Float32Array(n), k = Math.min(n, frames - pos);
+          if (k > 0) { l.set(inL.subarray(pos, pos + k)); r.set(inR.subarray(pos, pos + k)); }
+          return [l, r];
+        };
+        events = o.events ? (pos) => evAt.get(pos) ?? null : undefined;
+        const versions = slots.map((x) => this.plugins.find((p) => p.id === x.plugin)?.version ?? "");
+        key = await printKey({ v: 1, slots, versions, frames, total, timeline: o.timeline ?? 0, bpm: o.bpm ?? 120, sig: [o.sigNum ?? 4, o.sigDen ?? 4] }, [inL, inR, ...evs]);
+        const hit = key ? await readPrint(key, total) : null;
+        if (hit) {
+          o.onLoaded?.();
+          for (let pos = 0; pos < total; pos += RENDER_BLOCK) {
+            const n = Math.min(RENDER_BLOCK, total - pos);
+            await o.write(pos, hit.audio.slice(pos, pos + n), hit.audio.slice(total + pos, total + pos + n));
+            o.onProgress?.(pos + n);
+          }
+          return { latency: hit.latency, late: 0 };
+        }
+        if (key) kept = new Float32Array(total * 2);
+      }
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
@@ -952,6 +1113,7 @@ export class BridgeClient {
         this.send({ t: "chain", track: id, trackName: `${o.chain?.name ?? t!.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
       });
       loaded = null;
+      o.onLoaded?.();
       stream = ready.stream;
       this.post({ type: "render", stream, on: true });
       // The last `latency` frames come out after that much more input. Input goes on (the caller's silence past the
@@ -972,8 +1134,8 @@ export class BridgeClient {
       while (got < total) {
         while (sent < end && sent - got < RENDER_AHEAD * RENDER_BLOCK) {
           if (failed) throw failed;
-          const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await input(sent, n);
-          const ev = sent < frames ? o.events?.(sent, Math.min(n, frames - sent)) ?? null : null, ne = ev ? ev.length >> 3 : 0;
+          const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await read(sent, n);
+          const ev = sent < frames ? events?.(sent, Math.min(n, frames - sent)) ?? null : null, ne = ev ? ev.length >> 3 : 0;
           const data = new ArrayBuffer(64 + n * 8 + ne * 8), dv = new DataView(data);
           dv.setUint8(0, 1); dv.setUint8(1, 2); dv.setUint16(2, stream, true);
           dv.setInt32(4, 1, true); dv.setInt32(8, sent, true); dv.setInt32(12, n, true);
@@ -990,11 +1152,27 @@ export class BridgeClient {
         const pos = dv.getInt32(8, true), n = dv.getInt32(12, true);
         if (pos > got) throw new Error(`${BRIDGE_START} skipped some audio.`);
         const audio = new Float32Array(d, 64, n * 2), keep = Math.min(n, total - pos);
-        if (keep > 0) await o.write(pos, audio.slice(0, keep), audio.slice(n, n + keep));
+        if (keep > 0) {
+          const l = audio.slice(0, keep), r = audio.slice(n, n + keep);
+          if (kept) { kept.set(l, pos); kept.set(r, total + pos); }
+          await o.write(pos, l, r);
+        }
         got = pos + n;
         o.onProgress?.(Math.min(got, total));
       }
-      return { latency: ready.latency };
+      // With outboard gear in the chain: did any block miss its moment?
+      const gear = (o.chain?.slots ?? t?.fx ?? []).some((x) => x.plugin.startsWith("Hardware:"));
+      let late = 0;
+      if (gear) {
+        late = await new Promise<number>((ok) => {
+          const r = this.renders.get(id);
+          const timer = setTimeout(() => ok(0), 2000);
+          if (r) r.late = (n) => { clearTimeout(timer); ok(n); };
+          this.send({ t: "renderLate", track: id });
+        });
+      }
+      if (kept && key && !late) void keepPrint(key, ready.latency, kept);
+      return { latency: ready.latency, late };
     } finally {
       o.signal?.removeEventListener("abort", abort);
       this.renders.delete(id);
@@ -1148,6 +1326,34 @@ export class BridgeClient {
     this.send({ t: "set", track, key, id, v });
   }
   /** This page takes the MIDI controllers (a click in it). */
+  /** The track whose instrument plays what the controllers play (pick 1), or none. */
+  /** Tracks I'm touching (selected, played from my controller) and tracks with their plug-in window open run with a
+   *  short lead, so a knob, preset or note there is heard almost at once (Leo 2026-11-29, live edits; Logic's live
+   *  track), and so do the plug-ins they play or send into (below: the tracks a track's sound goes through, itself
+   *  included), so a fader into Main's or a return's plug-in is heard at once too (live edits 2). In Native the app
+   *  leads them (an app that can); in Browser this page's worker does, from the round trips it measures (live edits 3).
+   *  Sent only when it changes. */
+  focus(tracks: (string | null)[], below: (track: string) => Set<string> = (t) => new Set([t])) {
+    if (this.state !== "ready") { this.focusSent = ""; return; }
+    const touched = new Set(tracks.filter((t): t is string => !!t));
+    for (const e of this.editors) touched.add(e.split("|")[0]);
+    const ids = new Map<string, string[]>();
+    for (const t of touched) for (const d of below(t)) if (!ids.has(d)) ids.set(d, [...below(d)].filter((x) => x !== d));
+    const native = this.nativeOnNow;
+    if (native && !this.can.has("liveTrack")) { this.focusSent = ""; return; }
+    // Browser: each track's tracks below count too (an Output changed between two touched tracks).
+    const sig = native ? "n:" + [...ids.keys()].sort().join("|")
+      : "b:" + [...ids].map(([t, b]) => `${t}>${[...b].sort().join(",")}`).sort().join("|");
+    if (sig === this.focusSent) return;
+    if (native && this.focusSent.startsWith("b:")) this.post({ type: "focus", tracks: [] });
+    if (!native && this.focusSent.startsWith("n:")) this.send({ t: "nativeFocus", tracks: [] });
+    this.focusSent = sig;
+    if (native) this.send({ t: "nativeFocus", tracks: [...ids.keys()] });
+    else this.post({ type: "focus", tracks: [...ids].map(([track, b]) => ({ track, below: b })) });
+  }
+  private focusSent = "";
+  midiThru(track: string | null) { if (this.state === "ready" && track !== this.thru) { this.thru = track; this.send({ t: "midiThru", track }); } }
+  private thru: string | null = null;
   midiFocus() { if (this.state === "ready" && !this.midiMine) this.send({ t: "midiFocus" }); }
   /** Switches a port on or off for Togeda; Bridge remembers it on this computer. */
   midiSet(port: string, dir: "in" | "out", on: boolean) { this.send({ t: "midiSet", port, dir, on }); }

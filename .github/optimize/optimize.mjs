@@ -303,7 +303,7 @@ function cpp(out) {
 
 // ---------- baseline: main's last run of a part ----------
 
-// The newest successful run on main that kept optimize-<part> (artifacts stay 90 days). A job runs on
+// The newest successful run on main that kept optimize-<part> (artifacts stay 30 days). A job runs on
 // main only when its part changed, so that is main's latest build of the part.
 function baseline(part, out) {
   const repo = process.env.GITHUB_REPOSITORY;

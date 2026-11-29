@@ -57,6 +57,10 @@ Everything works as on studio.togeda.app, and more:
 - **Plug-ins, ready at once.** No pairing and no code. The info bar says
   **Plug-ins · 214**. The Audio menu shows how many were found, the CPU
   they take, any that stopped working, and **Rescan**.
+- **Projects open ready to play.** A project's plug-ins load before you see
+  it, so the window never stutters while instruments load their sounds.
+  The loader counts them (**Loading plug-ins: 7 of 17**), then the whole
+  project shows at once.
 - **Keep working offline.** Your edits are saved on this Mac first, and go
   out to everyone when you're back online.
 - **Versions, Trash and presets work offline too.** A version saved offline
@@ -70,6 +74,13 @@ Everything works as on studio.togeda.app, and more:
   **Share › Put Online and Share**. Until then, its folder in
   ~/Music/Togeda is its copy on disk. Voice notes on its comments stay on
   this Mac too, and go up with the project.
+- **Open a folder, edit that folder.** Double-click a project's .togeda in
+  any folder in ~/Music/Togeda, and your edits go into that folder. When
+  it's a copy of a project you already have (an agent's take, say), the
+  project moves to the folder you opened instead of becoming another
+  project. Projects names the folder under a project when it isn't named
+  like the project (**in “Night Drive (take 2)”**), so copies are easy to
+  tell apart.
 - **Sharing sends a clean copy.** **Put Online and Share** sends the project
   as it is now: tracks, clips, plug-in settings, notes and comments, and
   only the audio it plays. The window says how much goes. Audio nothing
@@ -211,9 +222,16 @@ your Mac with Togeda's command line, `togeda`, with no window of their own.
 Keep the project open: their edits come into your window within about a
 second, and yours stay. Each agent shows in the toolbar like a collaborator,
 with its own picture (or its first letter), while its edits keep arriving, and the info bar says
-what it did last. Before each of an agent's runs Togeda saves a version
-named after it ("Before Claude: tempo 98"), so **History › Versions** goes
-back to just before any of them.
+what it did last. Each of an agent's runs is one named step in **History ›
+Undo** ("Claude: tempo 98"), and **Edit › Revert Last Agent Edit** takes a
+whole run back. A small marker in the agent's color sits where it last
+changed something, like a collaborator's playhead.
+
+**Point at things, together.** Select some bars and ask an agent to work on
+"this": it reads what you have selected. An agent can show you a spot too: it
+selects those bars in your window, scrolls there and plays them. While you
+work, agents can follow along: your edits, comments, playing and stopping, as
+they happen.
 
 **Send a project to any agent.** Choose **Copy Link for Agent** (File menu,
 the Share window's **For agents** line, or a project's menu in **Projects**)
@@ -230,6 +248,10 @@ Agent** instead of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
 says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
 reply and choose **Ask Agent**: it remembers what it did in that thread.
+To ask about one piece, right-click it (some notes, a track, a plug-in, an
+automation lane) and choose **Ask Agent…**: the agent works on just that.
+What it changes shows in your thread, with **Listen**, **Before** and
+**After**, **Revert** and **Keep**.
 While it works, a line by its name says what it's on ("Bouncing the verse").
 When it needs you to decide, it offers two to six choices with its
 recommendation: tap one and it goes on. A finished ask closes the comment.
@@ -369,7 +391,10 @@ the same plug-in formats, plug-in windows, paired browsers, Places, MIDI, and
 **Open at sign-in**.
 
 Plug-in windows open where you last left them, or on the screen with your
-pointer.
+pointer. On a Mac they stay with Togeda: switch to another app and they
+hide, come back and they're where you left them. With Togeda in a browser,
+they show over that browser too. **Cmd+W** closes the plug-in window you're
+in.
 
 ## Updates
 

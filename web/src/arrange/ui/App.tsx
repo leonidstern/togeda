@@ -16,6 +16,7 @@ import { ImportReportSheet } from "./ImportReport";
 import { SaveAsProjectSheet, TrackPickSheet } from "./TrackCopy";
 import { Browser } from "./Browser";
 import { Headers } from "./Headers";
+import { Launcher, LauncherSpacer } from "./Launcher";
 import { InfoBar } from "./InfoBar";
 import { MidiOverlay, MidiPanel } from "./MidiMap";
 import { SessionView } from "./Session";
@@ -55,10 +56,12 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
           {/* The song overview (arrange/overview.ts), over the timeline only; View > Overview hides it. */}
           <div id="overview-row" className="h-[38px] flex-none flex border-b border-line">
             <div className="w-[260px] max-[699px]:w-[132px] flex-none bg-panel border-r border-line" />
+            <LauncherSpacer key={k("LauncherSpacer")} />
             <canvas id="overview" aria-label="Project overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
           </div>
           <div className="flex-1 min-h-0 flex relative">
             <Headers key={k("Headers")} />
+            {!REVIEW && <Launcher key={k("Launcher")} />}
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
               <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
@@ -107,7 +110,7 @@ function Loading() {
   const { ui, st } = useApp();
   useSignal(ui);
   // On a page load the page's own loader (#boot, arrange.html) covers the window: one at a time.
-  return st.loading && !document.getElementById("boot") ? <ProjectLoader /> : null;
+  return st.loading && !document.getElementById("boot") ? <ProjectLoader opening={st.opening} /> : null;
 }
 
 /** A section or clip name typed in place on the timeline: Enter or clicking away saves, Esc cancels. */

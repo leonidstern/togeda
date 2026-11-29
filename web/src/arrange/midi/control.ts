@@ -62,7 +62,7 @@ export class MidiControl {
     this.readProject();
     this.unsub = h.model.doc.subscribe(() => this.readProject());
     void this.loadGlobals();
-    h.bridge.onMidi = (port, d) => this.message(port, d);
+    h.bridge.onMidi = (port, d, age) => this.message(port, d, age);
     h.bridge.onMidiChange = () => { this.resend(); this.onChange(); };
     // A click in this tab takes the controllers from another tab (Bridge sends input to one page).
     addEventListener("pointerdown", () => h.bridge.midiFocus(), { capture: true });
@@ -134,7 +134,7 @@ export class MidiControl {
 
   // ---------- Input ----------
 
-  private message(port: string, d: number[]) {
+  private message(port: string, d: number[], age = 0) {
     const msg = decode(d);
     if (!msg) return;
     // A 14-bit fader's bottom half: CC 32..63 after its top half.
@@ -171,12 +171,18 @@ export class MidiControl {
       this.add(this.learning, src);
       return;
     }
+    let mapped = false;
     for (const m of this.all()) {
       if (!sameSrc(m.src, { port, kind: msg.kind, ch: msg.ch, n: msg.n })) continue;
+      mapped = true;
       if (m.src.hi && msg.kind === "cc") { this.run(m.id).msb = msg.v; this.apply(m, (msg.v << 7) / 16383, msg.on, msg.v); continue; }
       this.apply(m, msg.kind === "pb" ? msg.v / 16383 : msg.v / 127, msg.on, msg.v);
     }
+    // Played, not mapped: notes, controllers and pitch bend for recording and Capture (pick 1).
+    if (!mapped && !this.mapping) this.onPlay(d, age);
   }
+  /** A controller's note, control change, pressure or pitch bend that moves nothing mapped; ageMs since it came in. */
+  onPlay: (data: number[], ageMs: number) => void = () => {};
 
   private add(key: string, src: Src) {
     const t = this.target(key);

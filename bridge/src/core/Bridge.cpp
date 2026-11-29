@@ -6,6 +6,11 @@
 #endif
 
 #include <algorithm>
+#include <deque>
+#include <map>
+#include <set>
+#include <mutex>
+#include <thread>
 #include <fstream>
 #include <future>
 #include <stdexcept>
@@ -78,6 +83,103 @@ int paramIndex(const Slot& slot, const std::string& id) {
         if (slot.paramIds[i] == id) return int(i);
     return -1;
 }
+
+// What a new plug-in needs before it goes in a slot: its saved settings, the
+// values the project keeps per parameter id on top (the state blob can be older),
+// and its parameter list. For an instrument that loads its samples in setState
+// (Omnisphere: about a second each) this is the slow part of opening a song.
+struct SetUp {
+    bool stateFailed = false;
+    std::vector<ParamInfo> params;
+};
+void setUpPlugin(Plugin& p, const std::vector<uint8_t>& state, const json& values, SetUp& out) {
+    if (!state.empty() && !p.setState(state)) out.stateFailed = true;  // default settings; the page is told
+    out.params = p.params();
+    std::map<std::string, int> byId;
+    for (const auto& pi : out.params)
+        if (!pi.id.empty()) byId.emplace(pi.id, pi.index);
+    for (auto& [id, v] : values.items()) {
+        auto i = byId.find(id);
+        if (v.is_number() && i != byId.end()) p.setParam(i->second, std::clamp(v.get<float>(), 0.0f, 1.0f));
+    }
+}
+
+// Sets up new plug-ins that allow it (Plugin::setUpAnyThread: each in its own
+// process) off the main thread, so a song with many heavy instruments opens
+// with the window still answering (Leo 2026-11-28: 11 Omnisphere held it for
+// 3 s). kSetUps at a time: each helper loads its own samples, and more at once
+// only fight over the disk. Threads end when the queue is empty.
+class SetUps {
+public:
+    static constexpr int kSetUps = 4;
+    static SetUps& shared() {
+        static auto* s = new SetUps;  // never destroyed: a set-up may still finish while the app quits
+        return *s;
+    }
+    void post(std::function<void()> job) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(job));
+        if (threads_ >= kSetUps) return;
+        ++threads_;
+        std::thread([this] { run(); }).detach();
+    }
+
+private:
+    void run() {
+        audio_priority::userInitiated();  // the person waits for it, but it never takes time from sound
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (queue_.empty()) {
+                    --threads_;
+                    return;
+                }
+                job = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            job();
+        }
+    }
+    std::mutex mutex_;
+    std::deque<std::function<void()>> queue_;
+    int threads_ = 0;
+};
+
+// The page's asks of one plug-in in its own process, one after another on a thread of their own (it ends when
+// there's nothing to do): a helper still making other plug-ins (the demo score's 11 Omnisphere, 0.5 s each)
+// answers a parameter list or the settings only after them, and on the main thread the window waited.
+class AskQueue : public std::enable_shared_from_this<AskQueue> {
+public:
+    void post(std::function<void()> job) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        queue_.push_back(std::move(job));
+        if (running_) return;
+        running_ = true;
+        std::thread([self = shared_from_this()] { self->run(); }).detach();
+    }
+
+private:
+    void run() {
+        audio_priority::userInitiated();
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (queue_.empty()) {
+                    running_ = false;
+                    return;
+                }
+                job = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            job();
+        }
+    }
+    std::mutex mutex_;
+    std::deque<std::function<void()>> queue_;
+    bool running_ = false;
+};
 
 // A slot's automation from the page (Leo 2026-11-28): {"<param id>": [[timeline frame, 0..1], ...]},
 // points in time order. Parameters it doesn't have are left out.
@@ -181,6 +283,7 @@ struct Bridge::TrackState {
     std::map<std::string, std::string> errorPlugin;      // slot key -> the plug-in that failed
     std::set<std::string> stateFailed;                   // slot keys
     std::set<std::string> reload;                        // slot keys: Reload asked, a new one replaces it
+    std::map<std::string, json> pendingState;            // slot key -> a setState that came while it loaded
 };
 
 struct Bridge::Session {
@@ -194,6 +297,7 @@ struct Bridge::Session {
     // (track, slot key, slot serial) -> parameter indices: a change belongs to the plug-in that made it
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
+    std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
 };
 
@@ -268,6 +372,7 @@ bool Bridge::start() {
             std::lock_guard<std::mutex> lock(midiMutex_);
             if (midiQueue_.size() >= 4096) return;  // the page is far behind: drop, don't grow
             midiQueue_.emplace_back(port, std::vector<uint8_t>(d, d + n));
+            midiAt_.push_back(nowMs());
             if (midiFlushing_) return;
             midiFlushing_ = true;
             onMain([this] { flushMidi(); });
@@ -293,6 +398,8 @@ bool Bridge::start() {
                 flushStops();
                 flushNative();
             });
+            // An agent's ask in the open project's inbox: the window hears of it at once (headless speed rec 1).
+            if (n % 2 == 0) onMain([this] { pokeInbox(); });
             if (++n % 20 == 0) onMain([this] { tick(); });
         }
     });
@@ -557,7 +664,9 @@ void Bridge::onOpen(Connection::Ptr c) {
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
     send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda"}, {"version", kVersion}, {"nonce", s->nonce},
-              {"formats", formats}, {"tls", c->tls}});
+              {"formats", formats}, {"tls", c->tls},
+              // What this app does that older ones don't, for the page to check.
+              {"can", json::array({"setState", "liveTrack"})}});
     if (platform_.changed) platform_.changed();
 }
 
@@ -569,6 +678,9 @@ void Bridge::onClose(Connection::Ptr c) {
     sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
     if (songConn_ == c->id) {
         songConn_ = 0;
+        songInbox_ = false;
+        if (songs_ && !songProject_.empty()) songs_->heartbeatEnd(songProject_);
+        songProject_.clear();
         if (platform_.songFolder) platform_.songFolder("");
     }
     if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
@@ -610,6 +722,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     const auto fail = [&](const std::string& code, const std::string& text = {}) {
         json e = {{"t", "error"}, {"code", code}, {"for", t}};
         if (!text.empty()) e["message"] = text;
+        if (t == "setState") e["track"] = str(msg, "track", 100), e["key"] = str(msg, "key", 100);
         if (msg.contains("req") && msg["req"].is_number_integer()) e["req"] = msg["req"];
         send(s, e);
     };
@@ -706,6 +819,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         s.tracks[track].spec = msg;
         return applyChain(sp, track);
     }
+    if (t == "renderLate") {
+        // After a render: how many of its blocks missed their moment (outboard gear, Leo 2026-11-28 pick 13).
+        auto it = s.tracks.find(track);
+        const int n = it != s.tracks.end() && it->second.chain ? it->second.chain->lateForRender() : 0;
+        send(s, {{"t", "renderLate"}, {"track", track}, {"count", n}});
+        return;
+    }
     if (t == "unchain") {
         auto it = s.tracks.find(track);
         if (it == s.tracks.end()) return;
@@ -774,25 +894,54 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     std::shared_ptr<Slot> slot;
     for (auto& x : ts->second.chain->slots())
         if (x->key == key) slot = x;
+    // New settings for a plug-in still loading: it takes them as soon as it's in the chain.
+    if (!slot && t == "setState" && ts->second.creating.count(key)) {
+        ts->second.pendingState[key] = msg;
+        return;
+    }
     if (!slot) return fail("no-slot");
     Plugin& p = *slot->plugin;
+    // An ask that waits for the plug-in's answer: for one in its own process, on the slot's AskQueue, its
+    // message sent from the main thread once it's there (in order with its other asks); for others, here.
+    std::weak_ptr<Session> weakSession = sp;
+    const auto answer = [&, weakSession](std::function<json()> ask, std::function<void(json&)> onMainFirst = {}) {
+        if (!p.setUpAnyThread()) {
+            json m = ask();
+            if (onMainFirst) onMainFirst(m);
+            if (!m.is_null()) send(s, m);
+            return;
+        }
+        if (!slot->asks) slot->asks = std::make_shared<AskQueue>();
+        std::static_pointer_cast<AskQueue>(slot->asks)->post([this, weakSession, onMain = onMain_, ask, onMainFirst, keep = slot] {
+            auto m = std::make_shared<json>(ask());
+            onMain([this, weakSession, onMainFirst, m, keep] {
+                auto s2 = weakSession.lock();
+                if (!s2) return;
+                if (onMainFirst) onMainFirst(*m);
+                if (!m->is_null()) send(*s2, *m);
+            });
+        });
+    };
 
     if (t == "params") {
-        json list = json::array();
-        const auto all = p.params();
-        slot->paramIds.assign(all.size(), "");
-        for (const auto& pi : all) {
-            if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
-            slot->paramIds[size_t(pi.index)] = pi.id;
-        }
-        for (const auto& pi : all) {
-            if (list.size() >= 2000) break;
-            json item = {{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
-                         {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}};
-            if (pi.def >= 0) item["def"] = pi.def;
-            list.push_back(item);
-        }
-        return send(s, {{"t", "params"}, {"track", track}, {"key", key}, {"list", list}});
+        auto ids = std::make_shared<std::vector<std::string>>();
+        return answer([&p, track, key, ids] {
+            json list = json::array();
+            const auto all = p.params();
+            ids->assign(all.size(), "");
+            for (const auto& pi : all) {
+                if (pi.index >= int(ids->size())) ids->resize(size_t(pi.index) + 1);
+                (*ids)[size_t(pi.index)] = pi.id;
+            }
+            for (const auto& pi : all) {
+                if (list.size() >= 2000) break;
+                json item = {{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
+                             {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}};
+                if (pi.def >= 0) item["def"] = pi.def;
+                list.push_back(item);
+            }
+            return json{{"t", "params"}, {"track", track}, {"key", key}, {"list", list}};
+        }, [slot, ids](json&) { slot->paramIds = *ids; });
     }
     if (t == "set") {
         // By index (this page's parameter list) or by id (values from the project).
@@ -803,40 +952,43 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         // The plug-in's own text for the new value, so a knob reads right while
         // it moves (VST3 and CLAP don't report changes the host makes).
         // "echo" keeps the page from writing it into the project a second time.
-        float now;
-        std::string text;
-        if (p.paramValue(i, now, text)) {
-            const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
-            send(s, {{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"id", pid}, {"v", now}, {"text", text}, {"echo", true}});
-        }
-        return;
+        const std::string pid = slot->paramIds[size_t(i)];
+        return answer([&p, track, key, i, pid] {
+            float now;
+            std::string text;
+            if (!p.paramValue(i, now, text)) return json();
+            return json{{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"id", pid}, {"v", now}, {"text", text}, {"echo", true}};
+        });
     }
     // The plug-in's settings now, with its parameters' names and shown
     // values, so the page can show them to people without the plug-in. A
     // request's number ("req") comes back with them.
-    const auto stateMessage = [&](const std::string& type) {
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json();
+    const auto stateMessage = [&p, track, key, req, pluginId = slot->pluginId](const std::string& type) {
         const auto st = p.state();
         json info = json::array();
         for (const auto& pi : p.params()) {
             if (info.size() >= kMaxSavedParams) break;
             info.push_back({{"id", pi.id}, {"name", pi.name}, {"unit", pi.unit}, {"v", pi.value}, {"text", pi.text}});
         }
-        json m = {{"t", type}, {"track", track}, {"key", key}, {"plugin", slot->pluginId}, {"data", base64Encode(st)}, {"params", info}};
-        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
+        json m = {{"t", type}, {"track", track}, {"key", key}, {"plugin", pluginId}, {"data", base64Encode(st)}, {"params", info}};
+        if (!req.is_null()) m["req"] = req;
         return m;
     };
-    if (t == "state") return send(s, stateMessage("state"));
+    if (t == "state") return answer([stateMessage] { return stateMessage("state"); });
     // Presets the plug-in offers (its own and preset files), and loading one:
     // its settings come back as with "state", for the project.
     if (t == "presets") {
-        json list = json::array();
-        for (const auto& pr : p.presets()) {
-            if (list.size() >= 2000) break;
-            list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
-        }
-        json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
-        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
-        return send(s, m);
+        return answer([&p, track, key, req] {
+            json list = json::array();
+            for (const auto& pr : p.presets()) {
+                if (list.size() >= 2000) break;
+                list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
+            }
+            json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
+            if (!req.is_null()) m["req"] = req;
+            return m;
+        });
     }
     // Settings put into a plug-in already loaded (the sound map, Leo 2026-11-29 "speed up"): a new Omnisphere
     // patch into a chain kept open between prints, so the plug-in isn't made again for each one. Between prints
@@ -853,8 +1005,36 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return send(s, m);
     }
     if (t == "loadPreset") {
-        if (!p.loadPreset(indexField(msg, "i"))) return fail("preset", slot->name + " didn't load that preset.");
-        return send(s, stateMessage("presetLoaded"));
+        const int i = indexField(msg, "i");
+        return answer([&p, stateMessage, i, req, name = slot->name] {
+            if (p.loadPreset(i)) return stateMessage("presetLoaded");
+            json e = {{"t", "error"}, {"code", "preset"}, {"for", "loadPreset"}, {"message", name + " didn't load that preset."}};
+            if (!req.is_null()) e["req"] = req;
+            return e;
+        });
+    }
+    // New settings for the plug-in that plays (Load Preset, Compare, Undo; Leo 2026-11-29, live edits): the same
+    // plug-in takes them, no new copy and no gap. The project keeps them already; only a failure answers.
+    if (t == "setState") {
+        std::vector<uint8_t> data;
+        if (msg.contains("data") && msg["data"].is_string()) {
+            const auto& b64 = msg["data"].get_ref<const std::string&>();
+            if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, data);
+        }
+        if (data.empty()) return fail("bad-state", "Those settings are empty.");
+        std::vector<std::pair<int, float>> values;
+        if (msg.contains("params") && msg["params"].is_object())
+            for (auto& [id, v] : msg["params"].items())
+                if (v.is_number())
+                    for (size_t i = 0; i < slot->paramIds.size(); ++i)
+                        if (slot->paramIds[i] == id) values.emplace_back(int(i), std::clamp(v.get<float>(), 0.0f, 1.0f));
+        return answer([&p, data = std::move(data), values = std::move(values), track, key, name = slot->name] {
+            if (!p.setState(data))
+                return json{{"t", "error"}, {"code", "preset"}, {"for", "setState"}, {"track", track}, {"key", key},
+                            {"message", name + " didn't take those settings."}};
+            for (const auto& [i, v] : values) p.setParam(i, v);
+            return json{{"t", "stateSet"}, {"track", track}, {"key", key}};
+        });
     }
     if (t == "editor") {
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
@@ -1230,6 +1410,14 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                       float(std::clamp(num(msg, "v", 0), -1e9, 1e9)));
         return true;
     }
+    if (t == "nativeFocus") {  // the tracks the person is touching: a short lead (Leo 2026-11-29, live edits)
+        nativeFocus_.clear();
+        if (msg.contains("tracks") && msg["tracks"].is_array())
+            for (const auto& id : msg["tracks"])
+                if (id.is_string() && nativeFocus_.size() < 64) nativeFocus_.insert(id.get<std::string>().substr(0, 100));
+        focusNative();
+        return true;
+    }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
     // Recording (recs 1 and 2): from a track's output (its engine index) or an interface input pair.
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1278,6 +1466,25 @@ void Bridge::wireNative(const Session& s) {
         if (it != s.tracks.end() && it->second.chain) links.emplace_back(k, it->second.chain);
     }
     native_->setLinks(links);
+    focusNative();
+    thruNative(s);
+}
+
+// The track the controllers play, for Native's live instrument while stopped (live edits 5).
+void Bridge::thruNative(const Session& s) {
+    if (!native_ || nativeConn_ != s.conn->id) return;
+    const auto k = nativeLinks_.find(s.thru);
+    const auto tr = s.tracks.find(s.thru);
+    if (s.thru.empty() || k == nativeLinks_.end() || tr == s.tracks.end() || !tr->second.chain) native_->setThru(-1, nullptr);
+    else native_->setThru(k->second, tr->second.chain);
+}
+
+void Bridge::focusNative() {
+    if (!native_) return;
+    uint64_t mask = 0;
+    for (const auto& [track, k] : nativeLinks_)
+        if (k >= 0 && k < daw::kBridgeLinks && nativeFocus_.count(track)) mask |= uint64_t(1) << k;
+    native_->setFocus(mask);
 }
 
 // What the output does now, for the Audio menu: frames per cycle, the range the device allows, its rate, its own
@@ -1323,9 +1530,13 @@ void Bridge::flushNative() {
     json missing = json::array();
     for (auto& h : st.missing)
         if (nativeMissing_.insert(h).second) missing.push_back(h);
-    // Quiet while stopped: one state when it stops, then only news.
-    if (!st.playing && !nativePlayed_ && missing.empty()) return;
+    // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays
+    // live (live edits 5) and once more when it went quiet.
+    bool sounding = false;
+    for (float p : st.peaks) sounding = sounding || p > 1e-5f;
+    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty()) return;
     nativePlayed_ = st.playing;
+    nativeSounded_ = sounding;
     json loud = json::array();  // null for -inf (none yet)
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
     json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
@@ -1335,9 +1546,28 @@ void Bridge::flushNative() {
 }
 #endif
 
+namespace {
+// A file directly in `dir`, neither of them a symbolic link: a .togeda from
+// someone else (a zip, a shared drive) could carry "Audio Files/take.wav" ->
+// ~/.ssh/id_ed25519, and the page reads what it names, and may upload it
+// (security review 2026-11-09).
+bool directlyIn(const fs::path& dir, const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
+    const fs::path real = fs::canonical(file, ec);
+    if (ec) return false;
+    const fs::path home = fs::canonical(dir, ec);
+    return !ec && real.parent_path() == home;
+}
+// A file's own name: no folders, nothing hidden.
+bool plainName(const std::string& n) {
+    return !n.empty() && n.find('/') == std::string::npos && n.find('\\') == std::string::npos && n[0] != '.';
+}
+}  // namespace
+
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck")
+        t != "songCheck" && t != "songPicture" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1352,6 +1582,9 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (t == "songClose") {
         if (songConn_ == s.conn->id) {
             songConn_ = 0;
+            songInbox_ = false;
+            if (!songProject_.empty()) songs_->heartbeatEnd(songProject_);
+            songProject_.clear();
             if (platform_.songFolder) platform_.songFolder("");
         }
         return true;
@@ -1378,6 +1611,25 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const auto audio = songs_->adoptAudio(project);
         const bool changed = songs_->changedOutside(project);
         json r = {{"t", "songChecked"}, {"req", req}, {"changed", changed}, {"audio", audio}};
+        // The window has it open (agents ask through the inbox, SongFolders.h): the heartbeat, and what they asked.
+        // Only a page that answers the inbox says so; an older page (the app updated, the window not restarted)
+        // gets no heartbeat, so agents write the file as before and the window brings it in.
+        if (songConn_ == s.conn->id && songProject_ == project && msg.contains("inbox") && msg["inbox"].is_boolean() && msg["inbox"].get<bool>()) {
+            songInbox_ = true;
+            songs_->heartbeat(project, true, songDirty_);
+        }
+        json inbox = json::array();
+        for (const auto& it : songs_->inbox(project)) {
+            json x = {{"id", it.id}, {"kind", it.kind}};
+            if (it.kind == "ask") x["body"] = it.body;
+            if (it.kind == "edit") {
+                Offer o{randomHex(12), "togeda", it.file.stem().string(), it.file};
+                offers_[o.token] = o;
+                x["token"] = o.token;
+            }
+            inbox.push_back(x);
+        }
+        if (!inbox.empty()) r["inbox"] = inbox;
         if (changed || !audio.empty()) {
             // A token reads the song file and its Audio Files, as a file opened from the Finder does.
             const fs::path file = songs_->songPath(project);
@@ -1389,6 +1641,58 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         }
         return send(s, r), true;
     }
+    //   songEvent {project, line}: one of the window's live events for agents (togeda watch --window).
+    if (t == "songEvent") {
+        if (songConn_ == s.conn->id && songProject_ == project) songs_->event(project, str(msg, "line", 16384));
+        return true;
+    }
+    //   songDirty {project, dirty}: whether the window has edits the song file doesn't (agents skip a save request
+    //   when it hasn't); the heartbeat says so at once.
+    if (t == "songDirty") {
+        if (songConn_ == s.conn->id && songProject_ == project) {
+            songDirty_ = msg.contains("dirty") && msg["dirty"].is_boolean() && msg["dirty"].get<bool>();
+            songs_->heartbeat(project, songInbox_, songDirty_);
+        }
+        return true;
+    }
+    //   songRelink {project, token}  ->  song {folder, have, locked}: the project opened from the file the token names
+    //   lives in that file's folder from now on (one project, one folder), when no project keeps that folder.
+    if (t == "songRelink") {
+        const auto o = offers_.find(str(msg, "token", 64));
+        if (o == offers_.end() || o->second.kind != "togeda") return fail("unknown", "That file isn't open any more.");
+        const fs::path dir = o->second.file.parent_path();
+        if (!songs_->folder(project).empty() && songs_->projectAt(dir).empty()) songs_->heartbeatEnd(project);  // the old folder's
+        if (songs_->folder(project).empty() ? !songs_->adopt(project, dir, str(msg, "name", 500)) : !songs_->relink(project, dir))
+            return fail("song-folder", "The project can't move to that folder.");
+        if (songConn_ == s.conn->id && songProject_ == project && platform_.songFolder) platform_.songFolder(songs_->folder(project).string());
+        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", songs_->folder(project).string()},
+                        {"have", songs_->have(project)}, {"locked", songs_->locked(project)}}),
+               true;
+    }
+    //   songInboxDone {project, id, error?}  ->  songInboxDone {}: the inbox item goes, "<id>.done" answers the agent.
+    if (t == "songInboxDone") {
+        const std::string err = str(msg, "error", 400), answer = str(msg, "answer", 256 * 1024);
+        songs_->inboxDone(project, str(msg, "id", 40), !err.empty() ? err : !answer.empty() ? answer : "ok");
+        return send(s, {{"t", "songInboxDone"}, {"req", req}}), true;
+    }
+    // The project's picture from its folder's Picture (Leo 2026-11-28, "build it"): an agent's
+    // `togeda picture <video> --to <song> --attach` puts the video there, and the window links it
+    // without asking (a Link Video click). The window reads it as an opened file (openRead with the token).
+    //   songPicture {project, name}  ->  songPictured {token?, size?}  (none when it isn't there)
+    if (t == "songPicture") {
+        const std::string name = str(msg, "name", 500);
+        const fs::path folder = songs_->folder(project);
+        json r = {{"t", "songPictured"}, {"req", req}};
+        if (folder.empty() || !plainName(name)) return send(s, r), true;
+        const fs::path dir = folder / "Picture", file = dir / name;
+        if (!directlyIn(dir, file)) return send(s, r), true;
+        std::error_code ec;
+        Offer o{randomHex(12), "picture", file.stem().string(), file};
+        offers_[o.token] = o;
+        r["token"] = o.token;
+        r["size"] = uint64_t(fs::file_size(file, ec));
+        return send(s, r), true;
+    }
     if (t == "songReveal") {
         const fs::path dir = songs_->folder(project);
         if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
@@ -1396,9 +1700,18 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     }
     if (t == "songOpen") {
         std::string error;
+        // A project opened from a folder no project here keeps (an agent's copy): it stays in that folder.
+        const std::string named = str(msg, "name", 500), dirName = openedDir_.filename().string();
+        if (!openedDir_.empty() && double(nowMs()) / 1000 - openedAt_ < 600 && songs_->folder(project).empty() &&
+            (named == openedName_ || dirName.rfind(named, 0) == 0) && songs_->adopt(project, openedDir_, named))
+            openedDir_.clear();
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error);
         if (dir.empty()) return fail("song-folder", error);
         songConn_ = s.conn->id;
+        if (!songProject_.empty() && songProject_ != project) songs_->heartbeatEnd(songProject_);
+        songProject_ = project;
+        songInbox_ = false;  // said again by its next songCheck
+        songDirty_ = true;   // until the window says it wrote
         if (platform_.songFolder) platform_.songFolder(dir.string());
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
                         {"locked", songs_->locked(project)}}),
@@ -1454,18 +1767,8 @@ bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>
     f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
     return f.gcount() == std::streamsize(out.size());
 }
-// A file the song's own Audio Files folder holds, neither of them a symbolic
-// link: a .togeda from someone else (a zip, a shared drive) could carry
-// "Audio Files/take.wav" -> ~/.ssh/id_ed25519, and the page reads what it
-// names, and may upload it (security review 2026-11-09).
-bool inAudioFiles(const fs::path& dir, const fs::path& file) {
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(dir, ec)) || !fs::is_regular_file(fs::symlink_status(file, ec))) return false;
-    const fs::path real = fs::canonical(file, ec);
-    if (ec) return false;
-    const fs::path home = fs::canonical(dir, ec);
-    return !ec && real.parent_path() == home;
-}
+// A file the song's own Audio Files folder holds (directlyIn, above).
+bool inAudioFiles(const fs::path& dir, const fs::path& file) { return directlyIn(dir, file); }
 }  // namespace
 
 void Bridge::offerFile(const fs::path& given) {
@@ -1478,6 +1781,7 @@ void Bridge::offerFile(const fs::path& given) {
     Offer o{randomHex(12), ext.substr(1), file.stem().string(), file};
     offers_[o.token] = o;
     offersWaiting_.push_back(o.token);
+    if (ext == ".togeda") { openedDir_ = file.parent_path(); openedName_ = file.stem().string(); openedAt_ = double(nowMs()) / 1000; }
     bool told = false;
     for (auto& [id, sp] : sessions_)
         if (sp->authed && !options_.appOrigin.empty() && sp->conn->origin == options_.appOrigin) {
@@ -1720,10 +2024,14 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     const std::string R = "togeda reply . " + thread;
     const std::string prompt =
         "You were asked from the Togeda app (a DAW) in a comment thread of the project in this folder. "
-        "Work only through the `togeda` command line on the project `.`: your system prompt has its guide and every command (`togeda agent-brief`); "
-        "use them before answering, and never say togeda can't do something before trying `togeda help`. "
+        "Work only through the `togeda` command line on the project `.`: your system prompt has every command's usage (`togeda agent-brief`; `togeda help <command>` says what one does, `togeda guide <section>` reads the guide); "
+        "use them before answering, and never say togeda can't do something before trying `togeda help <command>`. "
         "First read the whole thread: `togeda comments . --all` lists every comment with its place (track, bars) and every reply; "
         "this thread is " + thread + ". Its newest words are below, but the earlier ones are part of the ask. "
+        // Rec 2 and 3 of the comment menu page (Leo 2026-11-29): a comment can point at notes, a track, a plug-in, a
+        // lane or a slot, with the command that reads it; and `diff --comment` is what changed since it was written.
+        "When the comment points at a piece (`piece` and `read` in its listing), work on that piece and leave the rest as it is; "
+        "`togeda diff . --comment " + thread + "` says what changed since the person wrote it. "
         "Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). "
         "If it will take more than about a minute, say what you're on with `" + R + " --progress \"<what you're on now>\"` and a new line when the step changes. "
         "When it's done: `" + R + " --done \"<what you heard and what changed>\"`. "
@@ -1736,7 +2044,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
         "The newest words in the thread: " + text;
     // The person's own shell (a login zsh) finds claude and node where their Terminal does.
     const std::string script =
-        "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude; "
+        "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude TOGEDA_THREAD=\"$6\"; "
         "command -v claude >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1 || exit 126; "
         "a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); "
         // The guide and every command, from the togeda this run uses, as the agent's system prompt (Leo 2026-11-28,
@@ -1755,7 +2063,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
         ProcessOptions po;
         po.cancel = cancel.get();
         po.background = true;
-        const int rc = runProcess({"/bin/zsh", "-lc", script, "zsh", dir.string(), prompt, resume, out.string(), err.string()},
+        const int rc = runProcess({"/bin/zsh", "-lc", script, "zsh", dir.string(), prompt, resume, out.string(), err.string(), thread},
                                   15 * 60 * 1000, po);
         json done = {{"t", "agentDone"}, {"project", project}, {"thread", thread}, {"ok", false}};
         if (rc == 127) done["message"] = "Claude Code isn't installed on this Mac (claude.com/claude-code).";
@@ -1957,16 +2265,31 @@ void Bridge::sendMidiOwner() {
 // Input since the last flush, to the page that owns the controllers.
 void Bridge::flushMidi() {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> q;
+    std::vector<double> at;
     {
         std::lock_guard<std::mutex> lock(midiMutex_);
         q.swap(midiQueue_);
+        at.swap(midiAt_);
         midiFlushing_ = false;
     }
     auto it = sessions_.find(midiOwner_);
     if (q.empty() || it == sessions_.end() || !it->second->authed) return;
+    // Played on the armed MIDI track (Leo 2026-11-28, pick 1): its instrument gets notes, controllers and pitch
+    // bend straight away, with the next block it plays, while the page records them.
+    Session& s = *it->second;
+    if (!s.thru.empty()) {
+        auto tr = s.tracks.find(s.thru);
+        if (tr != s.tracks.end() && tr->second.chain)
+            for (auto& [port, d] : q)
+                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0) tr->second.chain->liveMidi(d.data(), d.size());
+    }
     json ev = json::array();
     for (auto& [port, d] : q) ev.push_back({port, d});
-    send(*it->second, {{"t", "midi"}, {"ev", ev}});
+    // How long ago each came in, ms: the page records it where it was played, not where this message lands.
+    const double now = nowMs();
+    json age = json::array();
+    for (double a : at) age.push_back(std::round((now - a) * 10.0) / 10.0);
+    send(s, {{"t", "midi"}, {"ev", ev}, {"age", age}});
 }
 
 // "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
@@ -1981,6 +2304,12 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         return true;
     }
     if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
+    if (t == "midiThru") {  // {track} or {track: null}: where controllers play live (pick 1)
+        auto tr = msg.find("track");
+        s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
+        thruNative(s);
+        return true;
+    }
     if (t == "midiFocus") {
         if (midiOwner_ != s.conn->id) {
             midiOwner_ = s.conn->id;
@@ -2055,6 +2384,12 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
 
     std::map<std::string, std::shared_ptr<Slot>> current;
     for (auto& x : ts.chain->slots()) current[x->key] = x;
+    // A plug-in the page replaced by another one (a preset of another plug-in, a rack) plays on in its place
+    // while the new one loads, so the track doesn't go quiet (Leo 2026-11-29, live edits).
+    const Chain::SlotList before = ts.chain->slots();
+    std::set<std::string> wanted;
+    for (const auto& sl : spec["slots"])
+        if (sl.is_object()) wanted.insert(str(sl, "key", 100));
 
     Chain::SlotList next;
     json statuses = json::array();
@@ -2083,7 +2418,10 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             ts.errorPlugin.erase(e);
         }
         if (auto q = ts.creating.find(key); q != ts.creating.end() && (q->second.plugin != plugin || q->second.rate != rate))
+        {
+            if (q->second.plugin != plugin) ts.pendingState.erase(key);
             ts.creating.erase(q);  // another plug-in or rate is wanted now: its answer will be dropped
+        }
         const PluginDesc* desc = findPlugin(plugin);
         if (desc) st["name"] = desc->name;
         if (slot) {
@@ -2129,12 +2467,26 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             // state blob, which can be older (saved after a quiet moment).
             json values = sl.contains("params") && sl["params"].is_object() ? sl["params"] : json::object();
             const std::string name = desc->name;
-            host->create(plugin, rate, kMaxFrames,
+            Host::Start start{state, {}, {}};
+            if (track.rfind("render:", 0) == 0) start.group = "print";  // an export's copies: a helper apart from the playing ones
+            for (auto& [id, v] : values.items())
+                if (v.is_number()) start.values.emplace_back(id, std::clamp(v.get<float>(), 0.0f, 1.0f));
+            host->createStarted(plugin, rate, kMaxFrames, std::move(start),
                          [this, weak, onMain, track, key, plugin, name, state, values, request](std::unique_ptr<Plugin> p,
-                                                                                                  std::string err) {
-                // Always continue on a fresh main-thread turn: some hosts call back inline.
+                                                                                                  std::string err,
+                                                                                                  std::shared_ptr<const Host::Started> started) {
                 std::shared_ptr<Plugin> holder(std::move(p));
-                onMain([this, weak, onMain, track, key, plugin, name, state, values, request, holder, err] {
+                auto setUp = std::make_shared<SetUp>();
+                // Set up where it was made (a plug-in's helper: Host::createStarted), it goes straight in. Else a
+                // plug-in in its own process is set up on a set-up thread first (setUpPlugin), then goes in on the
+                // main thread; others are set up there, once they're still wanted.
+                if (started) {
+                    setUp->stateFailed = !started->stateOk;
+                    setUp->params = started->params;
+                }
+                const bool apart = started || (holder && holder->setUpAnyThread());
+                // Always continue on a fresh main-thread turn: some hosts call back inline.
+                auto install = [this, weak, onMain, track, key, plugin, name, state, values, request, holder, err, setUp, apart] {
                     auto sess = weak.lock();
                     if (!sess) return;
                     auto it = sess->tracks.find(track);
@@ -2149,22 +2501,17 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         t.errors[key] = err.empty() ? "could not load" : err;
                         t.errorPlugin[key] = plugin;
                     } else {
-                        // Default settings when the saved ones don't load; the page is told.
-                        if (!state.empty() && !holder->setState(state)) t.stateFailed.insert(key);
+                        if (!apart) setUpPlugin(*holder, state, values, *setUp);
+                        if (setUp->stateFailed) t.stateFailed.insert(key);
                         auto slot = std::make_shared<Slot>();
                         slot->key = key;
                         slot->pluginId = plugin;
                         slot->name = name;
                         slot->plugin = holder;
                         slot->serial = ++nextSlotSerial_;
-                        for (const auto& pi : holder->params()) {
+                        for (const auto& pi : setUp->params) {
                             if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
                             slot->paramIds[size_t(pi.index)] = pi.id;
-                        }
-                        for (auto& [id, v] : values.items()) {
-                            if (!v.is_number()) continue;
-                            int i = paramIndex(*slot, id);
-                            if (i >= 0) holder->setParam(i, std::clamp(v.get<float>(), 0.0f, 1.0f));
                         }
                         // Any thread: hold the session (not just look at it) while its list is changed.
                         slot->plugin->onParamChanged = [weak, track, key, serial = slot->serial](int index) {
@@ -2195,6 +2542,16 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         t.ready[key] = slot;
                     }
                     applyChain(sess, track);
+                    if (auto ps = t.pendingState.find(key); ps != t.pendingState.end()) {
+                        const json m = std::move(ps->second);
+                        t.pendingState.erase(ps);
+                        if (holder) handle(sess, m);
+                    }
+                };
+                if (!apart || started) return onMain(install);
+                SetUps::shared().post([holder, state, values, setUp, onMain, install] {
+                    setUpPlugin(*holder, state, values, *setUp);
+                    onMain(install);
                 });
             });
         } else {
@@ -2203,6 +2560,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         // While a new one loads (or if it doesn't), the stopped one stays in
         // the chain: still the delayed dry signal, so the latency holds.
         if (!slot && stopped) next.push_back(stopped);
+        else if (!slot && st["status"] == "loading" && i < before.size() && !wanted.count(before[i]->key))
+            next.push_back(before[i]);
         statuses.push_back(st);
     }
     // Plug-ins created for slots the page has since removed.
@@ -2233,16 +2592,43 @@ void Bridge::flushParams() {
             for (auto& slot : ts->second.chain->slots()) {
                 // A change of a plug-in that has been replaced under the same key is not the new one's.
                 if (slot->key != std::get<1>(tk) || slot->serial != std::get<2>(tk)) continue;
-                int n = 0;
-                for (int i : indices) {
-                    float v;
-                    std::string text;
-                    if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
-                    const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
-                    send(*sp, {{"t", "param"}, {"track", std::get<0>(tk)}, {"key", std::get<1>(tk)}, {"i", i}, {"id", pid},
-                               {"v", v}, {"text", text}});
+                // Each changed value with the plug-in's text, then "dirty". For a plug-in in its own process the
+                // values are asked on its AskQueue (Leo 2026-11-28: restoring 11 Omnisphere changed their
+                // parameters, and these asks waited 5 s on the main thread for a helper still making the rest).
+                const std::string track = std::get<0>(tk), key = std::get<1>(tk);
+                auto ask = [slot, track, key, indices = std::vector<int>(indices.begin(), indices.end())] {
+                    json out = json::array();
+                    int n = 0;
+                    for (int i : indices) {
+                        float v;
+                        std::string text;
+                        if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
+                        out.push_back({{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"v", v}, {"text", text}});
+                    }
+                    out.push_back({{"t", "dirty"}, {"track", track}, {"key", key}});
+                    return out;
+                };
+                std::weak_ptr<Session> weak = sp;
+                auto deliver = [this, weak, slot](json out) {
+                    auto s2 = weak.lock();
+                    if (!s2) return;
+                    for (auto& m : out) {
+                        if (m.value("t", "") == "param") {
+                            const int i = m["i"].get<int>();
+                            m["id"] = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
+                        }
+                        send(*s2, m);
+                    }
+                };
+                if (!slot->plugin->setUpAnyThread()) {
+                    deliver(ask());
+                    continue;
                 }
-                send(*sp, {{"t", "dirty"}, {"track", std::get<0>(tk)}, {"key", std::get<1>(tk)}});
+                if (!slot->asks) slot->asks = std::make_shared<AskQueue>();
+                std::static_pointer_cast<AskQueue>(slot->asks)->post([ask, deliver, onMain = onMain_] {
+                    auto out = std::make_shared<json>(ask());
+                    onMain([deliver, out] { deliver(std::move(*out)); });
+                });
             }
         }
     }
@@ -2299,7 +2685,20 @@ void Bridge::flushLevels() {
     }
 }
 
+void Bridge::pokeInbox() {
+    if (!songs_ || !songConn_ || !songInbox_ || songProject_.empty()) return;
+    const size_t waiting = songs_->inboxWaiting(songProject_);
+    if (waiting && waiting != inboxSeen_)
+        if (const auto it = sessions_.find(songConn_); it != sessions_.end()) send(*it->second, {{"t", "songInboxWaiting"}, {"project", songProject_}});
+    inboxSeen_ = waiting;
+}
+
 void Bridge::tick() {
+    // The window's project: its heartbeat once a second, kept by the app itself so a busy or hidden page
+    // (its timers slowed) never looks closed to an agent.
+    // An older page (the app updated, the window not restarted) says so ("inbox": false): agents write the file
+    // as before and warn that the window's unsaved edits aren't in it.
+    if (songs_ && songConn_ && !songProject_.empty()) songs_->heartbeat(songProject_, songInbox_, songDirty_);
     // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
     if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
         lastCode_ = code_;
@@ -2326,6 +2725,7 @@ void Bridge::sendStats() {
         json tracks = json::array();
         for (auto& [track, ts] : sp->tracks) {
             if (!ts.chain) continue;
+            ts.chain->sweep();  // plug-ins taken out that have faded away
             const Chain::Stats cs = ts.chain->takeStats();
             json slots = json::array();
             for (const auto& sl : cs.slots) slots.push_back({{"key", sl.key}, {"load", sl.load}, {"asleep", sl.asleep}});

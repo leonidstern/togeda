@@ -7,7 +7,7 @@
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { transformWithEsbuild } from "vite";
 
-const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "model"];
+const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "ccLanes", "model"];
 const tmps = [];
 const strip = async (name, edit = (c) => c) => {
   const src = readFileSync(new URL(`../src/arrange/${name}.ts`, import.meta.url), "utf8");
@@ -211,16 +211,6 @@ const bar = 4 * PPQ;
   ok("50% strength moves half way", q2.put[0].t === 20);
   const sw = tools.transform("quantize", [N(60, PPQ / 2 + 5)], { grid: PPQ / 2, strength: 1, swing: 1 }, null);
   ok("full swing puts the off-beat 8th on the triplet", Math.abs(sw.put[0].t - (PPQ / 2 + PPQ / 6)) <= 1, String(sw.put[0].t));
-  const chord = [N(57, 0, PPQ * 2), N(60, 0, PPQ * 2), N(64, 0, PPQ * 2)];
-  const st = tools.transform("strum", chord, { amount: 60 }, null);
-  ok("Strum up spreads a chord from the bottom, ends kept", st.put.map((n) => [n.p, n.t]).join() === "57,0,60,60,64,120" && st.put.every((n) => n.t + n.d === PPQ * 2));
-  ok("Strum down starts from the top", tools.transform("strum", chord, { amount: -60 }, null).put.find((n) => n.p === 64).t === 0);
-  const ar = tools.transform("arpeggiate", chord, { grid: PPQ / 2, style: "up" }, null);
-  ok("Arpeggiate turns a 2-beat chord into four 8ths, up, the chord gone", ar.put.map((n) => n.p).join() === "57,60,64,57" && ar.remove.length === 3);
-  const gr = tools.transform("ornament", [N(64, PPQ)], { kind: "grace", amount: 60 }, am);
-  ok("a grace note is a scale step above, just before", gr.put[0].p === 65 && gr.put[0].t === PPQ - 60 && gr.put[0].v < 100);
-  const cn = tools.transform("connect", [N(60, 0, 100), N(62, PPQ, 100), N(64, PPQ * 3, 100)], {}, null);
-  ok("Connect makes each note last to the next start", cn.put.map((n) => n.d).join() === `${PPQ},${PPQ * 2}`);
   const vs = tools.transform("velocity", [N(60, 0), N(60, PPQ), N(60, 2 * PPQ)], { from: 40, to: 120 }, null);
   ok("Velocity Shaper ramps from 40 to 120", vs.put.map((n) => n.v).join() === "40,80,120");
   ok("a roll is the same for the same seed and note", tools.roll(7, "a", 0) === tools.roll(7, "a", 0) && tools.roll(7, "a", 0) !== tools.roll(8, "a", 0));
@@ -310,7 +300,7 @@ const bar = 4 * PPQ;
   ok("the grid shows starts by loudness, holds and rests, high to low", g.includes("E2    |........x---....|") && g.includes("A1    |X-..o...........|"), g);
 }
 
-{ // Roles (60), drum names (57), alternatives (58), check (59), match (61).
+{ // Roles (60), drum names (57), check (59), match (61).
   const m = song();
   const d = ops.midiTrack(m, "Drums"), b = ops.midiTrack(m, "Bass Line"), k = ops.midiTrack(m, "Keys", { role: null });
   ok("roles from names: Drums, Bass Line; none asked for Keys", m.track(d).role === "drums" && m.track(b).role === "bass" && !m.track(k).role);
@@ -325,11 +315,6 @@ const bar = 4 * PPQ;
   ok("…bass above C3 and the hat in bar 1 break them", r.broken.some((x) => x.includes("D4 on Bass Line")) && r.broken.some((x) => x.includes("hat on Drums in bar 1")), JSON.stringify(r.broken));
   const g = ops.matchReference(m, { groove: [{ bar: 1, kick: "K...............", snare: "....S...........", hats: "..H.H...........", }], bass: [{ pitch: 45, at: 0, length: 4 }] });
   ok("match: kick and snare all alike, hats half, bass the same note", g.drums.kick === 100 && g.drums.snare === 100 && g.drums.hats === 50 && g.bass === 100, JSON.stringify(g));
-  const kc = m.clips().find((c) => c.span.t === b).id;
-  ops.addAlt(m, kc, "2", "Higher", [{ pitch: "A2", at: 0, length: 4 }]);
-  ok("an alternative is kept and doesn't play", ops.readAlts(m, kc).length === 1 && ops.readBars(m, b, "2")[0].pitch === "D4");
-  ops.useAltByLabel(m, kc, "higher");
-  ok("using it plays it; what played is kept as Before Higher", ops.readBars(m, b, "2")[0].pitch === "A2" && ops.readAlts(m, kc).some((x) => x.label === "Before Higher"));
 }
 
 { // Bitwig: Repeats (63), Occurrence and Recurrence (64), Clip Aliases (69), Spread (70).
@@ -393,9 +378,6 @@ const bar = 4 * PPQ;
   // A MIDI clip left on an audio track from before: no note edits there, from the person or an agent.
   m.clip(id).set("span", { ...m.clipById(id).span, t: audio }); m.doc.commit();
   ok("a copy of it there makes nothing either", m.placeClips([{ id, span: { ...m.clipById(id).span, s: 4 * bar } }], true).length === 0);
-  m.addAlts(id, [{ label: "B", by: "x", s: 0, e: bar, notes: [[67, 0, PPQ, 90]] }]); m.doc.commit();
-  const alt = m.clipById(id).alts?.[0];
-  ok("Use on it keeps the alternative", !!alt && m.useAlt(id, alt.id) === null && m.clipById(id).alts.some((x) => x.id === alt.id));
   ok("notes on an audio track can't change", m.editNotes(id, { put: [{ p: 62, t: 0, d: PPQ, v: 90 }] }) === null && m.clipById(id).notes.length === 1);
   let said = "";
   try { ops.setNotes(m, id, { add: [{ pitch: "D3", at: 0, length: 1 }] }); } catch (e) { said = e.message; }

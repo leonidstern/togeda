@@ -631,6 +631,11 @@ static CGFloat panelHeight(CGFloat top) {
     [self buildWindow];
     if (!tbHeadless()) [self buildStatusItem];
     _bridge->start();
+    // Plug-in windows hide while another app is in front (Front.h showPluginWindows).
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
+                                                       selector:@selector(frontAppChanged:)
+                                                           name:NSWorkspaceDidActivateApplicationNotification
+                                                         object:nil];
     // Main thread or audio output silent for 4 s: a line in hangs.log (AppBasics.h).
     [TBAppBasics startWatchdogIn:ns(o.dataDir.string()) seconds:4];
     [self checkTrust];
@@ -1365,8 +1370,38 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     return v;
 }
 
+- (void)frontAppChanged:(NSNotification*)n { [self showPluginWindowsForFront]; }
+
+// Plug-in windows show while the app in front is Togeda, one of its helpers
+// (a plug-in window with the keyboard), or a browser with a Togeda page that
+// uses this Mac's plug-ins; with any other app in front they hide, as Logic's
+// and Live's do. Headless runs keep them as they are.
+- (void)showPluginWindowsForFront {
+    if (!_bridge || tbHeadless()) return;
+    NSRunningApplication* front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    NSString* bundle = front.bundleIdentifier ?: @"";
+    bool shown = !front || front.processIdentifier == getpid() || [bundle hasPrefix:@"com.leonidstern.dawbridge"];
+    if (!shown) {
+        // The browsers' names as Panel.cpp's browserOf gives them.
+        NSDictionary<NSString*, NSArray<NSString*>*>* browsers = @{
+            @"Safari" : @[ @"com.apple.Safari", @"com.apple.SafariTechnologyPreview" ],
+            @"Firefox" : @[ @"org.mozilla.firefox", @"org.mozilla.firefoxdeveloperedition", @"org.mozilla.nightly" ],
+            @"Edge" : @[ @"com.microsoft.edgemac", @"com.microsoft.edgemac.Beta", @"com.microsoft.edgemac.Dev" ],
+            @"Chrome" : @[ @"com.google.Chrome", @"com.google.Chrome.beta", @"com.google.Chrome.dev", @"com.google.Chrome.canary",
+                           @"org.chromium.Chromium", @"com.brave.Browser", @"company.thebrowser.Browser", @"com.vivaldi.Vivaldi",
+                           @"com.operasoftware.Opera" ],
+        };
+        for (const auto& c : _bridge->status().clients)
+            if (!c.app && c.authed && [browsers[ns(c.browser)] containsObject:bundle]) shown = true;
+    }
+    if (shown == gPluginWindowsShown) return;
+    showPluginWindows(shown);              // the app's own (in-process plug-ins)
+    setPluginHelperSetting("shown", shown);  // and every plug-in helper's
+}
+
 - (void)refresh {
     if (!_bridge) return;
+    [self showPluginWindowsForFront];  // a browser connected or went
     [self installWhenIdle];
     const PanelInput in = [self input:NO];
     const BridgeStatus& st = in.st;

@@ -8,8 +8,8 @@ and watch LUFS and true peak.
 ## Mixer
 
 **A full mixer, under your clips.** The mixer is in **Session View**, under
-the clip columns, as in Ableton Live. Press **Cmd+=**, the Mix window key in
-Pro Tools, or **Tab** with Live keys, or **X** with Logic keys.
+the clip columns, as in Ableton Live. Press **Tab**, as in Live, or **Cmd+=**,
+the Mix window key in Pro Tools.
 
 Each strip has the Out pop-up, a knob for each send, the peak level, volume,
 pan, fader and meter, the track number (turns the track on and off) and
@@ -289,7 +289,7 @@ to right. The track's header lists the same plug-ins by name. See
 - **Map** (while the macros show) links controls to a macro: pick the macro,
   then click any plug-in knob in the rack or move a control in its Plug-in
   Window. One macro can turn several controls at once. Click a mapped knob
-  again to unmap it. **Rand** sets the mapped macros at random.
+  again to unmap it.
 - **Devices** shows or hides the rack's plug-ins.
 - Hide both, click the arrow by the rack's name, or double-click its title
   bar, and the rack folds to a strip with its name and preset. Click
@@ -340,6 +340,11 @@ settings the same way.
   delete it. Keys **1** to **5** and **0** work as for plug-ins.
 - An insert's right-click menu has **Load Preset** and **Save Preset…** too,
   as the card's **···** does.
+- **No gap, no lost notes.** A preset of the same plug-in goes into the
+  plug-in that's playing, as in Pro Tools and Logic, so the sound changes
+  while the project plays and held notes keep sounding. A preset of another
+  plug-in, or a rack, loads beside it, and the old one plays on until the new
+  one is ready; a new instrument picks up the notes already held.
 - Loading a preset copies it into the project, so everyone in the project
   hears it, with or without your presets. Deleting a preset leaves tracks
   that use it as they are.
@@ -521,6 +526,20 @@ Togeda says so. It's there within a minute.
 
 - Plug-ins run in the Togeda app too, lined up exactly as in Browser, and
   their windows and knobs work as always.
+- **Hear your tweaks right away.** The track you've selected, the one your
+  MIDI controller plays and any track with a plug-in window open play live,
+  as Logic's live track: a knob, a preset or a note there is heard about
+  0.1 s later instead of 0.3 s. The other tracks keep a safe lead so heavy
+  sessions don't drop out. A track that drops out goes back to the safe lead
+  until you select it again. This works in both Playback Engines, and it
+  reaches the plug-ins your track plays into: move a fader into a return's
+  reverb or a limiter on Main and you hear it right away, smoothly.
+- **Tails ring on.** Jump or change the loop while the project plays and
+  reverbs, delays and held notes carry on instead of cutting off. With no
+  plug-in on Main, tracks without plug-ins play from the new place at once;
+  with one, the project waits a moment for Main's plug-ins, as before.
+- **No clicks.** Adding or removing a plug-in fades it in or out, and an
+  edit under the playhead (a deleted clip, a clip gain change) crossfades.
 - Main's loudness meter and Mono work too.
 - Warped clips and Session View clips play as well. The app makes each
   warped clip's audio itself. A clip you just changed plays at once,

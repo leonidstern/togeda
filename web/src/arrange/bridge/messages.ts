@@ -26,7 +26,8 @@ const hwDevice = z.object({ id: str, name: str, ins: z.int(), outs: z.int() });
 const midiBytes = z.array(z.int().check(z.gte(0), z.lte(255))).check(z.maxLength(1024));
 
 const message = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))) }),
+  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))),
+    can: z.optional(z.array(id).check(z.maxLength(32))) }),
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
   // hidden: ids of installed plug-ins in a format hidden in Settings › Plug-ins (not offered, still installed).
@@ -36,10 +37,14 @@ const message = z.discriminatedUnion("t", [
   // lead: frames play waits for outboard gear in the chain (bridge core/Hardware.h), 0 without.
   z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, realign: z.optional(z.boolean()), lead: z.optional(z.int()), slots: z.array(slot).check(z.maxLength(256)) }),
   z.object({ t: z.literal("latency"), track: id, samples: num, realign: z.optional(z.boolean()), lead: z.optional(z.int()) }),
+  // After a render: its blocks that missed their moment through outboard gear (a gap in the print).
+  z.object({ t: z.literal("renderLate"), track: id, count: z.int() }),
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
   z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)), req: z.optional(z.int()) }),
+  // A setState the plug-in took: settings it reports after this are the new ones.
+  z.object({ t: z.literal("stateSet"), track: id, key: id }),
   z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),
   z.object({
     t: z.literal("stats"), cpu: num, net: z.optional(num),
@@ -88,7 +93,14 @@ const message = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("songChecked"), req: z.int(), changed: z.boolean(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))),
     audio: z.array(str).check(z.maxLength(5000)),
+    // Agents asking while the window has the project open: write now ("flush"), or bring in their edits ("edit", read with the token).
+    inbox: z.optional(z.array(z.object({ id: z.string().check(z.regex(/^[0-9a-f]{1,32}$/)), kind: z.enum(["flush", "edit", "ask"]), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), body: z.optional(z.string().check(z.maxLength(8192))) })).check(z.maxLength(16))),
   }),
+  z.object({ t: z.literal("songInboxDone"), req: z.int() }),
+  // An agent's ask just landed in the open project's inbox: look now (headless speed rec 1).
+  z.object({ t: z.literal("songInboxWaiting"), project: id }),
+  // The project's picture in its folder's Picture (an agent attached it): read it with openRead and the token; none when it isn't there.
+  z.object({ t: z.literal("songPictured"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
   z.object({ t: z.literal("agentStarted"), req: z.int(), thread: str }),
   z.object({
@@ -138,7 +150,7 @@ const message = z.discriminatedUnion("t", [
     // Dropouts since the last state, while playing: the Mac's overloads, plug-in blocks back late, frames not read from disk in time.
     drops: z.optional(z.object({ over: num, plugins: num, disk: num })),
   }),
-  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
+  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()), track: z.optional(id), key: z.optional(id) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
   // MIDI controllers (bridge core/Midi.h): the ports on this computer, whether
   // this page owns them, and their messages, each [port, bytes].
@@ -147,7 +159,7 @@ const message = z.discriminatedUnion("t", [
     ins: z.array(midiPort).check(z.maxLength(256)), outs: z.array(midiPort).check(z.maxLength(256)),
   }),
   z.object({ t: z.literal("midiOwner"), mine: z.boolean() }),
-  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)) }),
+  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)), age: z.optional(z.array(z.number()).check(z.maxLength(4096))) }),
   // Outboard gear (bridge core/Hardware.h): the Audio menu's Hardware
   // Interface (the interfaces with inputs and outputs, the one picked, "" for
   // automatic, the one open now), a hardware plug-in's own state (on this Mac

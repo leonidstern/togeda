@@ -12,6 +12,7 @@
 
 import { notesIn, PPQ, type Clip, type Model, type Note, type TrackRole } from "./model";
 import { readSmf, writeSmf, type SmfTrack } from "./smf";
+import { CC_NAMED, ccName, isCcLane, type CcPt } from "./ccLanes";
 import { DRUMS, drumName, inScale, parseScale, PLAYS, playsOf, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
 
 /** chance: 0-1 that it plays (1); range: how much softer it may play, at random (0). */
@@ -136,6 +137,47 @@ export function setNotes(model: Model, clipId: string, edit: { add?: NoteIn[]; r
   return ids;
 }
 
+// ---------- Controller lanes (pick 2) ----------
+
+/** A lane by id or name: "pb", "pitch bend", "mod", "mod wheel", "cc1", "1", "sustain", "pressure"… */
+export function ccLaneOf(v: string): string {
+  const w = v.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+  const named = CC_NAMED.find((x) => x.id === w || x.name.toLowerCase() === w);
+  if (named) return named.id;
+  const alias: Record<string, string> = { bend: "pb", "pitch bend": "pb", pitchbend: "pb", mod: "1", modwheel: "1", expr: "11", sus: "64", pedal: "64", vol: "7", brightness: "74", cutoff: "74", aftertouch: "at", pressure: "at" };
+  if (alias[w]) return alias[w];
+  const n = w.replace(/^cc ?/, "");
+  if (isCcLane(n)) return String(+n);
+  throw new Error(`lane ${v}: pitch bend, pressure, a CC number 0-119, or one of ${CC_NAMED.map((x) => x.name).join(", ")}`);
+}
+/** A clip's controller lanes as beats from its start and values (pitch bend −1..1, the rest 0..127). */
+export function readCc(model: Model, clipId: string): Record<string, [beat: number, value: number][]> {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  const o = c.span.o / model.midiFramesPerTick(), out: Record<string, [number, number][]> = {};
+  for (const [id, pts] of Object.entries(c.cc ?? {}))
+    out[ccName(id)] = pts.map(([t, v]) => [Math.round(((t - o) / PPQ) * 1000) / 1000, id === "pb" ? Math.round((v * 2 - 1) * 1000) / 1000 : Math.round(v * 127)]);
+  return out;
+}
+/**
+ * A clip's controller lane, in one commit: points as [beat from the clip's start, value] (pitch bend −1..1 with 0 the
+ * middle, the rest 0..127), straight lines between; null clears the lane. Only a track's instrument hears it.
+ */
+export function setCc(model: Model, clipId: string, lane: string, points: [number, number][] | null, opts: { by?: string } = {}): number {
+  const c = model.clipById(clipId);
+  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
+  onMidiTrack(model, c);
+  if (c.nl) throw new Error(`${c.name} is locked for agents: its lanes stay as they are`);
+  const id = ccLaneOf(lane), o = c.span.o / model.midiFramesPerTick();
+  const pts: CcPt[] | null = points && points.length ? points.map(([b, v]) => {
+    if (!Number.isFinite(b) || !Number.isFinite(v)) throw new Error(`point [${b}, ${v}]: two numbers, a beat and a value`);
+    return [Math.max(0, o + b * PPQ), id === "pb" ? Math.min(1, Math.max(0, (v + 1) / 2)) : Math.min(1, Math.max(0, v / 127))];
+  }) : null;
+  named(model, opts.by ?? "Agent", `${pts ? "Draw" : "Clear"} ${ccName(id)} on ${model.track(c.span.t)?.name ?? "a track"}`);
+  model.setClipCC(clipId, id, pts);
+  return model.clipById(clipId)?.cc?.[id]?.length ?? 0;
+}
+
 // ---------- Scale and note tools (picks 26, 28, Quantize) ----------
 
 /** "1/16", "1/8t", "1/4" → ticks; a number is beats. */
@@ -159,12 +201,17 @@ export function setProjectScale(model: Model, scale: string, opts: { by?: string
 }
 
 /** Runs a note tool (midiTools.ts) on a MIDI clip's notes (these ids, or all), as one commit. Returns how many notes it wrote. */
+/** The note tools agents can run (the piano roll's, and Pitch and Time's). */
+function knownTool(tool: Tool) {
+  const known = [...TOOLS.map((t) => t.id), "fit", "humanize", "reverse", "invert", "stretch", "length"];
+  if (!known.includes(tool)) throw new Error(`no tool "${tool}": ${known.join(", ")}`);
+}
+
 export function transformNotes(model: Model, clipId: string, tool: Tool, settings: ToolSettings, ids: string[] | null = null, opts: { by?: string } = {}): number {
   const c = model.clipById(clipId);
   if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
   onMidiTrack(model, c);
-  const known = [...TOOLS.map((t) => t.id), "fit", "humanize", "reverse", "invert", "stretch", "length"];
-  if (!known.includes(tool)) throw new Error(`no tool "${tool}": ${known.join(", ")}`);
+  knownTool(tool);
   const picked = ids ? c.notes.filter((n) => ids.includes(n.id)) : c.notes;
   const origin = model.midiSourceTick(c, model.tempoMap().tickOfBar(Math.floor(model.tempoMap().barAt(c.span.s) + 1e-9)));
   const ch = transform(tool, picked, settings, model.scale(), origin);
@@ -244,6 +291,7 @@ export function copyBars(model: Model, track: string, bars: string, toBar: numbe
   const lastBar = Math.floor(map.barAt(t0 + len - 1) + 1e-9) + 1;
   let notes = src.map((n) => ({ id: n.id, p: n.note, t: Math.round(n.at * BEAT), d: Math.round(n.length * BEAT), v: n.velocity }));
   if (opts.tool) {
+    knownTool(opts.tool);
     const ch = transform(opts.tool, notes, opts.settings ?? {}, model.scale(), 0);
     const keep = notes.filter((n) => !ch.remove.includes(n.id) && !ch.put.some((x) => x.id === n.id));
     notes = [...keep, ...ch.put.map((x, i) => ({ id: x.id ?? `new${i}`, p: x.p, t: x.t, d: x.d, v: x.v }))];
@@ -394,42 +442,6 @@ export function gridText(model: Model, bars: string, opts: { tracks?: string[]; 
     for (const [p, r] of [...rows].sort((x, y) => y[0] - x[0])) out.push(`${nameOn(model, t.id, p).padEnd(t.role === "drums" ? 10 : 5)} ${line(r)}`);
   }
   return out.join("\n");
-}
-
-// ---------- Alternatives (pick 58) ----------
-
-/** A MIDI clip's alternatives as an agent reads them: label, who, bars, notes count. */
-export function readAlts(model: Model, clipId: string) {
-  const c = model.clipById(clipId);
-  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
-  const map = model.tempoMap();
-  return (c.alts ?? []).map((a) => ({ label: a.label, by: a.by, bars: `${Math.round(map.barAt(model.midiTickOnTimeline(c, a.s))) + 1}-${Math.round(map.barAt(model.midiTickOnTimeline(c, a.e)))}`, notes: a.notes.length }));
-}
-/** An alternative for some bars of a MIDI clip, kept beside what plays (at: beats from the first bar). */
-export function addAlt(model: Model, clipId: string, bars: string, label: string, notes: NoteIn[], opts: { by?: string } = {}): string {
-  const c = model.clipById(clipId);
-  if (!c?.notes) throw new Error(`clip ${clipId} isn't a MIDI clip`);
-  onMidiTrack(model, c);
-  if (c.nl) throw new Error(`${c.name} is locked for agents`);
-  const [a, b] = barsRange(model, bars), s = model.midiSourceTick(c, a), e = model.midiSourceTick(c, b);
-  const list = notes.map((n, i) => {
-    const p = pitchOf(n.pitch);
-    if (p === null || !(n.at >= 0) || !(n.length > 0)) throw new Error(`note ${i + 1}: pitch, at (beats from bar ${bars.split("-")[0]}) and length please`);
-    return [p, Math.round(s + n.at * BEAT), Math.max(1, Math.round(n.length * BEAT)), Math.round(n.velocity ?? 100)] as [number, number, number, number];
-  });
-  named(model, opts.by ?? "Agent", `Alternative ${label} on ${model.track(c.span.t)?.name ?? "a track"}`);
-  model.addAlts(clipId, [{ label, by: opts.by ?? "Agent", s, e, notes: list }]);
-  model.doc.commit();
-  return `alternative ${label} for bars ${bars} kept on ${c.name} (it doesn't play until used)`;
-}
-/** Plays an alternative by its label; what played there becomes "Before <label>". */
-export function useAltByLabel(model: Model, clipId: string, label: string, opts: { by?: string } = {}): string {
-  const c = model.clipById(clipId), a = c?.alts?.find((x) => x.label.toLowerCase() === label.toLowerCase());
-  if (!c || !a) throw new Error(`no alternative "${label}": ${(c?.alts ?? []).map((x) => x.label).join(", ") || "none"}`);
-  named(model, opts.by ?? "Agent", `Use ${a.label} on ${model.track(c.span.t)?.name ?? "a track"}`);
-  if (!model.useAlt(clipId, a.id, opts.by ?? "Agent")) throw new Error(`${c.name} is locked for agents`);
-  model.doc.commit();
-  return `${a.label} plays now; what played is kept as "Before ${a.label}"`;
 }
 
 // ---------- Check the brief's rules (pick 59) ----------

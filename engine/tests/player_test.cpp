@@ -115,6 +115,39 @@ int main() {
     std::vector<float> sine(48000);
     for (std::size_t i = 0; i < sine.size(); ++i) sine[i] = std::sin(0.0571f * float(i));
 
+    {  // Controller lanes (pick 2): a track's controller changes come with its notes, offs, then controllers, then
+       // ons at one frame; a jump chases each controller's value (its last change before, else its first).
+        auto s = oneTrack(sine);
+        s.notes.push_back({.track = 0, .start = 100, .length = 50, .inc = 0.01, .gain = 0.1f, .pitch = 60, .velocity = 90, .out = true});
+        s.ctrls.push_back({0, 100, 0xE0, 0, 64});  // pitch bend to the middle, at the note's start
+        s.ctrls.push_back({0, 120, 0xB0, 1, 30});  // mod wheel
+        s.ctrls.push_back({0, 400, 0xB0, 1, 90});
+        s.ctrls.push_back({0, 500, 0xB0, 7, 100});
+        s.prepare();
+        daw::NoteEvent ev[16];
+        int n = daw::noteEvents(s, 0, 0, 200, ev, 16);
+        check(n == 4 && ev[0].frame == 100 && ev[0].status == 0xE0 && ev[1].status == 0x90 && ev[2].frame == 120 && ev[2].data2 == 30 &&
+                  ev[3].status == 0x80 && ev[3].frame == 150, "controllers come with the notes, a bend ahead of its note on");
+        n = daw::noteEvents(s, 0, 450, 10, ev, 16, true);
+        bool bend = false, mod = false, vol = false;
+        for (int i = 0; i < n; ++i) {
+            bend |= ev[i].status == 0xE0 && ev[i].data2 == 64 && ev[i].frame == 0;
+            mod |= ev[i].status == 0xB0 && ev[i].data1 == 1 && ev[i].data2 == 90;
+            vol |= ev[i].status == 0xB0 && ev[i].data1 == 7 && ev[i].data2 == 100;
+        }
+        check(n == 3 && bend && mod && vol, "a jump chases every controller (the last before, else the first)");
+        check(daw::noteEvents(s, 0, 450, 10, ev, 16) == 0, "without a jump, nothing between changes");
+        check(daw::noteEvents(s, 1, 0, 1000, ev, 16, true) == 0, "another track gets none");
+        n = daw::noteEvents(s, 0, 130, 10, ev, 16, true);
+        bool on = false;
+        for (int i = 0; i < n; ++i) on |= ev[i].status == 0x90 && ev[i].data1 == 60 && ev[i].frame == 0;
+        check(on, "a jump into a sounding note chases it too (an export starting mid-note plays it)");
+        n = daw::noteEvents(s, 0, 150, 10, ev, 16, true);
+        on = false;
+        for (int i = 0; i < n; ++i) on |= ev[i].status == 0x90;
+        check(!on, "but not a note that ends right there (its note off only)");
+    }
+
     {  // A clip plays its source from its offset, at its start, with its gain.
         auto s = oneTrack(sine);
         s.clips.push_back({.track = 0, .start = 1000, .length = 2000, .source = 0, .offset = 300, .gain = 0.5f});
@@ -393,6 +426,26 @@ int main() {
         RT(p.process(s, t, l, r, 128, peaks, master, ext));
         check(near(l[5], sine[5] + 0.125f) && near(peaks[1], 0.125f), "a bridged return plays its processed audio");
     }
+    {  // Main's plug-ins' input mix ramps a fader move from what it played, as the output does (live edits 2).
+        std::vector<float> ones(48000, 1.0f);
+        auto s = oneTrack(ones);
+        s.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        s.prepare();
+        float l[128], r[128];
+        daw::RouteBuffers rb;
+        std::vector<daw::TrackSmooth> sm(daw::kMaxTracks);
+        daw::Player::renderMix(s, 0, l, r, 128, rb, nullptr, nullptr, sm.data());
+        auto s2 = oneTrack(ones);
+        s2.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        s2.tracks[0].gain = 0.0f;
+        s2.prepare();
+        daw::Player::renderMix(s2, 128, l, r, 128, rb, nullptr, nullptr, sm.data());
+        float step = 0.0f;
+        for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l[i] - l[i - 1]));
+        check(l[0] > 0.9f && l[127] < l[0] && step < 0.05f, "renderMix with smoothing: a fader move ramps");
+        daw::Player::renderMix(s2, 128, l, r, 128, rb);
+        check(near(l[0], 0.0f) && near(l[127], 0.0f), "and without it (exports) the move is exact");
+    }
 
     // Audio To. Tracks 0 and 1 play the sine at 1.0 and 0.25; track 2 is a
     // bus with a clip of its own at 0.5.
@@ -599,6 +652,50 @@ int main() {
         float step = 0.0f;
         for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l2[i] - l2[i - 1]));
         check(l2[0] > 0.98f && l2[127] < 0.02f && step < 0.02f, "a locate crossfades");
+
+        // An edit under the playhead (live edits 7): the clip that sounds is deleted, or its gain drops 6 dB:
+        // the song before it fades into the new one over a block instead of stepping.
+        {
+            auto e0 = oneTrack(dc);
+            e0.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0});
+            e0.prepare();
+            auto e1 = oneTrack(dc);
+            e1.prepare();
+            auto e2 = oneTrack(dc);
+            e2.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0, .gain = 0.5f});
+            e2.prepare();
+            for (auto* after : {&e1, &e2}) {
+                daw::Player x;
+                x.declick = true;
+                daw::Transport v;
+                v.playing = true;
+                float a[128], b[128];
+                for (int k = 0; k < 4; ++k) RT(x.process(e0, v, a, b, 128, peaks, master));
+                x.swapped(e0, *after);
+                RT(x.process(*after, v, a, b, 128, peaks, master));
+                x.swapped(nullptr);
+                float st = 0.0f;
+                for (int i = 1; i < 128; ++i) st = std::max(st, std::fabs(a[i] - a[i - 1]));
+                const float end = after == &e1 ? 0.0f : 0.5f;
+                check(a[0] > 0.98f && near(a[127], end, 0.01f) && st < 0.02f,
+                      after == &e1 ? "deleting the clip under the playhead fades it out" : "clip gain under the playhead ramps");
+            }
+            // Nothing changed under the playhead: no second mix.
+            daw::Player y;
+            y.declick = true;
+            daw::Transport v;
+            v.playing = true;
+            float a[128], b[128];
+            for (int k = 0; k < 2; ++k) RT(y.process(e0, v, a, b, 128, peaks, master));
+            auto e3 = oneTrack(dc);
+            e3.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0});
+            e3.clips.push_back({.track = 0, .start = 90000, .length = 1000, .source = 0});
+            e3.prepare();
+            y.swapped(e0, e3);
+            RT(y.process(e3, v, a, b, 128, peaks, master));
+            y.swapped(nullptr);
+            check(near(a[0], 1.0f, 1e-6f) && near(a[127], 1.0f, 1e-6f), "an edit elsewhere plays on untouched");
+        }
 
         // A loop wrap from a clip into silence fades out what follows the loop end.
         auto w = oneTrack(dc);

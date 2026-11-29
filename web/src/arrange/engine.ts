@@ -3,8 +3,9 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
+import { ccEvents } from "./ccLanes";
 import { roll } from "./midiTools";
-import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
 import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
@@ -36,6 +37,8 @@ export type DawArrange = {
   _daw_export_print(track: number, data: number): void;
   _daw_export_print_window(at: number, frames: number): void;
   _daw_export_order(out: number): number;
+  /** Each track's routing level (engine/src/arrange_main.cpp); missing in a Wasm build from before it. */
+  _daw_export_levels?(out: number): number;
   _daw_export_input(track: number, pos: number, frames: number, out: number): void;
   _daw_export_events(track: number, pos: number, frames: number, out: number, max: number): number;
   _daw_wav_header(channels: number, rate: number, format: number, frames: number, out: number): number;
@@ -95,8 +98,6 @@ export type LocalPlayState = {
   launch?: { pieces: Piece[]; cuts: Map<string, { from: number; to: number }> };
   /** Exports with a tail (./export.ts): clips stop at this timeline frame, so only plug-ins ring on past it. */
   until?: number;
-  /** A take tried in place (ui/Takes.tsx): heard instead of the clip's notes in its bars, not saved. */
-  tryTake?: { clip: string; s: number; e: number; notes: Note[] } | null;
   /** Before / After on an agent's edit (ui/Collab.tsx): these clips play these notes instead, not saved. */
   notesOver?: Map<string, Note[]> | null;
 };
@@ -598,6 +599,19 @@ export class Engine {
   // Audio tracks, then the return tracks (ENG-24: A to D), each with the
   // tracks' sends to them and Audio To. Gains here leave out the master volume.
   // live: playback (not export), which may play live warp streams.
+  /** Where each track's sound goes (its Output, its sends' returns, Main), from the last pass. */
+  private into = new Map<string, string[]>();
+  /** The tracks a change on these tracks is heard through: themselves and every one they play or send into, down to
+   *  Main (a fader into a plug-in on a return or Main is heard through that plug-in; live edits 2). */
+  downstream(tracks: Iterable<string>): Set<string> {
+    const out = new Set<string>(), todo = [...tracks];
+    for (let t = todo.pop(); t !== undefined; t = todo.pop()) {
+      if (out.has(t)) continue;
+      out.add(t);
+      todo.push(...(this.into.get(t) ?? []));
+    }
+    return out;
+  }
   /** The media store the last pass read, for render recipes (sendSong). */
   private lastMedia: Media | null = null;
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
@@ -644,10 +658,14 @@ export class Engine {
     });
     const mainId = model.masterId();
     if (mainId) auto(-1, 0, mainId, "vol", liveVol.has("master"));
+    const into = new Map<string, string[]>();
+    returns.forEach((r) => tracks.forEach((t) => { if (t.sends[r.id]) (into.get(t.id) ?? into.set(t.id, []).get(t.id)!).push(r.id); }));
     for (const [id, r] of model.routes(tracks, returns)) {
       const i = this.trackIndex.get(id), to = r.to === null ? undefined : this.trackIndex.get(r.to);
       if (i !== undefined && to !== undefined) sw.out(i, to);
+      if (mainId || r.to !== null) (into.get(id) ?? into.set(id, []).get(id)!).push(r.to ?? mainId!);
     }
+    this.into = into;
 
     // Spans, fades and offsets are in the clip's source frames. A warped clip
     // plays its render at the project tempo (./warp.ts), which says where in
@@ -683,10 +701,20 @@ export class Engine {
         // With an instrument first on the track, its chain plays the note (note on/off); else the test tone.
         if (f1 > f0) sw.note(ti, f0, f1 - f0, 440 * Math.pow(2, (n.p - 69) / 12) / rate, 0.3 * (v / 127), n.p, v, inst);
       }
+      // Controller lanes (pick 2, ccLanes.ts): only an instrument hears them, at most one change a lane every 2 ms.
+      if (inst && c.cc) for (const x of ccEvents(c, a, b, (0.002 * rate) / fpt)) sw.ctrl(ti, model.ticksToFrames(c.span.s + x.t - o), x.st, x.d1, x.d2);
     };
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
-      if (c.notes) { midiNotes(ti, local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : withTake(c, local.tryTake), s, e); return; } // a MIDI clip: its notes, as the test tone
+      if (c.notes) { // a MIDI clip: its notes (an instrument's, else the test tone)
+        const played = local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : c;
+        const cut = cuts?.get(c.span.t);
+        if (!cut) { midiNotes(ti, played, s, e); return; }
+        // Bars a launched Session clip takes over are left out, as on audio.
+        const f0 = model.ticksToFrames(s), f1 = model.ticksToFrames(e);
+        for (const [a, b] of uncut(f0, f1 - f0, cut)) midiNotes(ti, played, a === f0 ? s : model.framesToTicks(a), b === f1 ? e : model.framesToTicks(b));
+        return;
+      }
       // A Time clip's start to the frame (model.ts Clip.tf).
       const start = s === c.span.s ? model.clipFrame(c) : model.ticksToFrames(s);
       const bpm = isWarped(c) ? model.warpTempo(c, media.get(c.blob!)?.frames ?? c.span.o + c.span.n) : 0;
@@ -786,6 +814,13 @@ export class Engine {
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
       if (ti === undefined || off.has(p.track)) continue;
+      if (p.notes) {
+        // A launched MIDI clip: this pass's notes, as if a MIDI clip sat on the timeline from the piece's start.
+        const s = model.framesToTicks(p.start), e = model.framesToTicks(p.start + p.length);
+        const at = { id: p.id, notes: p.notes, ...(p.ml ? { ml: p.ml } : {}), span: { t: p.track, s, o: p.offset, n: (e - s) * fpt } } as unknown as Clip;
+        if (e > s) midiNotes(ti, at, s, e);
+        continue;
+      }
       const w = isWarped(p) ? this.warps.play(media, p, model.bpmAt(model.framesToTicks(p.start))) : null;
       const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
       const d = declick(key, ro, p.length);

@@ -21,7 +21,7 @@ export async function viaServe(argv, bundle) {
     process.kill(s.pid, 0);
   } catch { return null; }
   const stdin = argv.includes("-") && !process.stdin.isTTY ? readFileSync(0, "utf8") : undefined;
-  const env = Object.fromEntries(["TOGEDA_AGENT", "TOGEDA_AGENT_ICON"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+  const env = Object.fromEntries(["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   const body = JSON.stringify({ args: argv, cwd: process.cwd(), env, ...(stdin !== undefined ? { stdin } : {}) });
   return new Promise((ok) => {
     const sock = connect(s.port, "127.0.0.1");

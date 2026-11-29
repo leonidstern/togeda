@@ -20,6 +20,7 @@ on:
       - ".github/workflows/optimize.yml"
       - "!**/*.md"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "engine/**"
       - "bridge/**"
@@ -36,6 +37,8 @@ concurrency:
 
 jobs:
   native:
+    # Drafts run nothing (Leo 2026-11-29): mark the pull request ready.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,11 +92,11 @@ jobs:
         with:
           name: optimize-native
           path: optimize/native.json
-          retention-days: 90
+          retention-days: 30
       - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: optimize-cpp
           path: optimize/cpp.json
-          retention-days: 90
+          retention-days: 30

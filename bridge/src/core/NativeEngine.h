@@ -22,6 +22,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <climits>
@@ -84,6 +85,12 @@ public:
     void setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links);
     // A fader (what 0), pan (1) or send to return r (2 + r) dragged on track i (-1 Main).
     void live(int i, int what, float v);
+    // Engine links the person is touching (Leo 2026-11-29, live edits): each plays with a short lead (its
+    // latency, two blocks and what the lanes taking its audio need) instead of 300 ms, until it drops out.
+    void setFocus(uint64_t links) { focus_.store(links, std::memory_order_relaxed); }
+    // The track the controllers play (link k, its chain; -1 none): while stopped its instrument plays what they
+    // play at the output's own pace (Leo 2026-11-29, live edits 5), at the track's fader and pan. Main thread.
+    void setThru(int link, std::shared_ptr<Chain> chain);
     // Main folded to mono for this person (a mono check), after the loudness meter as in Browser.
     void setMono(bool on) { mono_.store(on ? 1 : 0, std::memory_order_relaxed); }
     // Integrated loudness and true peak start again.
@@ -262,7 +269,18 @@ private:
     void joinWorkers();  // stops and joins every thread started (the destructor, or a failed construction)
     void reapMon(bool wait);
     void reclaimSlots(bool ready);  // pager thread: pool slots of files nothing plays
-    std::atomic<uint64_t> songGen_{0};  // bumped by setSong: a loader result made for an older song is checked again
+    std::atomic<uint64_t> focus_{0};
+    std::atomic<Chain*> thru_{nullptr};
+    std::atomic<int> thruLink_{-1};
+    // main thread: the chain thru_ points at, and ones it pointed at (with thruBlocks_ then), let go two blocks after
+    std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> thruKept_;
+    std::atomic<uint64_t> thruBlocks_{0};  // audio thread: blocks finished (after their last read of thru_)
+    // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
+    // the song (publish); a short lead must leave them room.
+    std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};
+    int liveDrops_[daw::kBridgeLinks] = {};  // link thread: dropouts counted while its short lead runs, -1 off
+    bool liveOff_[daw::kBridgeLinks] = {};   // it dropped out with the short lead: the safe one until refocused
+        std::atomic<uint64_t> songGen_{0};  // bumped by setSong: a loader result made for an older song is checked again
 
     Locate locate_;
     std::mutex mutex_;
@@ -288,6 +306,7 @@ private:
     };
     std::atomic<Song*> pending_{nullptr};
     Song* current_ = nullptr;  // audio thread
+    Song* replaced_ = nullptr;  // audio thread: the song before the last edit, retired after one more block
     static constexpr int kRetired = 16;
     std::atomic<Song*> retired_[kRetired] = {};
     std::atomic<uint32_t> retireW_{0};  // audio thread writes

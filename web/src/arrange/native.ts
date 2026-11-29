@@ -80,10 +80,20 @@ export class BridgePlayback implements NativeOut {
     this.bridge.send({ t: "nativeLive", i, what, v });
   }
   /** Until the app has answered a command, what was asked, so the transport doesn't flicker back. */
+  // Only a state that says what was asked settles it: a Play that waits for its first pages and plug-in blocks
+  // sends nothing (or its stopped state) for a while, and taking that read as stopped and back at the old
+  // place, then playing again (Leo 2026-11-28, "playhead on start glitching").
   private settled(): boolean {
-    if (this.cmd && this.bridge.nativeState.at > this.cmd.at + 30) this.cmd = null;
-    if (this.cmd && performance.now() - this.cmd.at > 1000) this.cmd = null;
+    const st = this.bridge.nativeState;
+    if (this.cmd && st.at > this.cmd.at + 30 && st.playing === this.cmd.playing && (!st.playing || this.fromHere(st.pos))) this.cmd = null;
+    if (this.cmd && performance.now() - this.cmd.at > 4000) this.cmd = null; // the app never did it: what it says wins
     return !this.cmd;
+  }
+  /** A playing state from this Play, not from before it (a locate while playing): just past its place, or inside the loop. */
+  private fromHere(pos: number): boolean {
+    const from = this.cmd!.from;
+    if (pos >= from - RATE * 0.05 && pos < from + RATE * 3) return true;
+    return this.loopOn && this.loopEnd > this.loopStart && pos >= this.loopStart && pos < this.loopEnd && from >= this.loopStart - RATE * 0.05;
   }
   playing(): boolean { return this.settled() ? this.bridge.nativeState.playing : this.cmd!.playing; }
   position(): number {

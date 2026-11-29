@@ -21,7 +21,7 @@ const SEED = opt("--seed", 20261128);
 const ROUNDS = opt("--rounds", QUICK ? 500 : 2500);
 
 // ---------- the page's modules, loaded in Node (as midi-notes-test.mjs) ----------
-const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "model"];
+const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "ccLanes", "model"];
 const tmps = [];
 const strip = async (name, edit = (c) => c) => {
   const src = readFileSync(new URL(`../src/arrange/${name}.ts`, import.meta.url), "utf8");
@@ -101,7 +101,7 @@ function aliasDrift(m) {
 const TOOL_IDS = [...tools.TOOLS.map((t) => t.id), "fit", "humanize", "reverse", "invert", "stretch", "length"];
 const randomSet = (r) => ({
   grid: r.pick([PPQ / 8, PPQ / 4, PPQ / 3, PPQ / 2, PPQ, 1, 7]), strength: r(), swing: r.pick([0, 0.5, 1, -1, 2]), ends: r() < 0.5,
-  amount: r.pick([0, 1, -PPQ / 8, PPQ / 16, PPQ * 4]), style: r.pick(["up", "down", "updown", "random"]), kind: r.pick(["flam", "grace"]),
+  amount: r.pick([0, 1, -PPQ / 8, PPQ / 16, PPQ * 4]),
   from: r.int(-50, 200), to: r.int(-50, 200), factor: r.pick([0, 1 / 1000, 0.5, 2, 1000, -1]), length: r.pick([0, 1, PPQ, -5]),
   of: r.pick(["velocity", "chance"]), width: r.pick([0, 50, 100, 400, -100]), shift: r.int(-300, 300), scatter: r.pick([0, 10, 127, 1000]),
 });
@@ -137,8 +137,7 @@ const randomSet = (r) => ({
         }
         case 4: { // a note tool with odd settings
           const ns = c.notes.filter(() => r() < 0.6);
-          // Long notes through Arpeggiate on a fine grid make thousands of notes a go: kept to a few here (the size checks below
-          // do the big ones), since every write stays in the project's history and Loro runs out of memory at about 4 GB.
+          // Kept to a coarse grid and short notes: every write stays in the project's history and Loro runs out of memory at about 4 GB.
           const set = randomSet(r);
           set.grid = Math.max(PPQ / 8, set.grid);
           const ch = tools.transform(r.pick(TOOL_IDS), ns.filter((n) => n.d <= 4 * bar), set, r() < 0.5 ? m.scale() : null, 0);

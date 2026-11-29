@@ -3,7 +3,7 @@
 **Edit the way you already know.** Arrangement View is the project's
 timeline: tracks top to bottom, time left to right. Editing works as in Pro
 Tools: the Selector, Separate, Heal, Batch Fades, Strip Silence, Tab to
-Transients, Beat Detective (Quantize Audio) and clip gain. Zoom all the way
+Transients (on Option+→ here), Beat Detective (Quantize Audio) and clip gain. Zoom all the way
 down to single samples.
 
 ![Arrangement View](images/arrangement.png)
@@ -336,14 +336,12 @@ someone moves meanwhile keeps its move.
 
 ### Going to the next hit
 
-**Jump from hit to hit.** **Tab** moves the playhead to the next hit in the
-selected track's audio, such as a drum hit or the start of a note or word,
-or to the next clip edge. **Option+Tab** goes to the one before, as Tab to
-Transients does in Pro Tools. **Option+→** and **Option+←** do the same. On
-Windows, **Alt+←** is the one before.
+**Jump from hit to hit.** **Option+→** moves the playhead to the next hit in
+the selected track's audio, such as a drum hit or the start of a note or word,
+or to the next clip edge, as Tab to Transients does in Pro Tools. **Option+←**
+or **Option+Tab** goes to the one before. Tab itself switches Arrangement and
+Session View. On Windows, **Alt+→** and **Alt+←**.
 
-- With [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper),
-  Tab switches views, and the Option+arrow keys go to the hits.
 - With Logic keys, **Control+.** and **Control+,** go to the next and
   previous hit, as in Logic.
 - Add **Shift** to select from the playhead up to the hit, or to extend a
@@ -732,6 +730,13 @@ notes, live and in every export; effects after it process its sound. A MIDI
 track without an instrument, or with its instrument switched off, plays a
 plain test tone so you can still hear the pitches and timing.
 
+**Start anywhere.** Start the project in the middle of a long note, jump, or
+loop back, and the instrument plays the notes already sounding there, as
+Pro Tools, Logic and Live chase notes. Delete or move a note while it
+sounds, or let one run past the loop's end, and it stops: nothing hangs.
+Change the tempo while playing and the playhead stays on its beat (while
+recording, stop first: a take keeps one tempo).
+
 ![A bass line in the piano roll, with the Bass and Keys MIDI tracks above](images/piano-roll.png)
 
 To start:
@@ -744,7 +749,9 @@ To start:
 
 In the piano roll:
 
-- **Click a key** to hear it.
+- **Click a key** to hear it and select every note of that pitch. **Shift**
+  adds them to the selection, and a drag down or up the keys selects a range
+  of pitches.
 - **Double-click** the grid to add a note one grid step long, and
   **double-click a note** to delete it.
 - **Drag a note** to move it in time and pitch. Drag its **right edge** to
@@ -759,7 +766,24 @@ In the piano roll:
 - Notes snap to the toolbar's grid, or to sixteenths when the grid is Bar,
   Frame or Off. Hold **Cmd** to place them freely.
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
-  **Shift+scroll** to move along the clip.
+  **Shift+scroll** to move along the clip. Drag **down or up on the ruler**
+  to zoom in or out around that spot, and sideways to scroll, as in Live. A
+  click on the ruler still moves the playhead.
+
+**Room for every note.** Make the rows taller or shorter: drag **sideways on
+the keys**, or **Option+scroll** over the roll. Rows go from 6 to 24 pixels,
+and from 14 pixels up every white key shows its name. Click **Expand** in
+the Clip View's title bar (**Option+Shift+E**, or **View › Expand Clip
+View**) and the Clip View takes the tracks' room, leaving a strip of them on
+top; the piano roll then shows three times the rows. Click **Collapse** to
+go back. The row height and Expand stay as you left them, for you only.
+
+**Type exact values.** Select notes and the **Notes** tab shows their
+**Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's
+Inspector does. Type a value and every selected note takes it, or drag a
+field up or down (or press **↑ ↓** in it) to move them all by the same
+amount. **Start** moves the selection so its first note starts there. A field
+says **Mixed** when the notes differ.
 
 **Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
 three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
@@ -773,18 +797,16 @@ three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
 - **Draw (B)**: drag across the grid to draw a note in every grid step, click
   a note to delete it, and drag across the velocity lane to paint velocities.
   **B** in the piano roll turns it on and off.
-- **Tool**: **Quantize** (grid, strength, swing), **Strum** (spread a
-  chord up or down), **Arpeggiate** (a chord's notes one after another),
-  **Ornament** (a flam or a grace note before each note), **Connect** (each
-  note lasts until the next) and **Velocity Shaper** (a ramp from one
-  velocity to another). **Apply** works on the selected notes, or on every
-  note in the clip when none are selected. Each is one Undo step.
+- **Tools**: **Quantize** (grid, strength, swing). **Apply** works on the
+  selected notes, or on every note in the clip when none are selected, as one
+  Undo step. To ramp, squeeze or scatter velocities, paint them in the
+  velocity lane or ask an agent (`togeda transform … velocity|spread`).
 
 **Play with someone else's feel.** Quantize can follow a groove heard in a
 reference track instead of the straight grid: where each 16th really lands
 and how hard it hits. Agents keep a reference's groove in the project
 (`togeda music <file> --groove-to <project>`), then pick it in **Tools ›
-Quantize › Groove**. **Feel** sets how far the velocities follow the
+Groove**. **Feel** sets how far the velocities follow the
 groove's accents.
 
 **Pitch and Time** buttons under the tools work on the same notes in one
@@ -816,10 +838,27 @@ over the ruler, to edit that one instead.
 In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **X** zooms back.
 
-**Chance and velocity range.** Click **Vel** under the keys to switch the lane
-to **Chance**, then drag a note's stem down so it plays only some of the
-time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
+**Show the lanes you need.** The bar under the grid names the lanes:
+**Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
+other controllers. Click a name to show that lane, or to hide it; two show at
+once, one above the other, such as Velocity over Mod Wheel. Drag the bar's
+empty part up or down to make the lanes taller or shorter (double-click it
+for the standard height), and hide them all to give the rows the room. A
+lane's name at the left also picks what that lane shows.
+
+**Chance and velocity range.** Show the **Chance** lane, then drag a note's
+stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
 plays up to that much softer, at random. Each play rolls again.
+
+**Bend it, sweep it, hold it.** The lanes also draw pitch bend, the mod
+wheel and any controller. Click **Pitch Bend** or **Mod Wheel** on the lanes'
+bar, or **More** for **Expression**, **Sustain**, **Volume**, **Pan**,
+**Brightness**, **Breath** or **Pressure**. Drag across the lane to draw a
+line; drag a point to move it, double-click a point to delete it, and
+right-click the lane to clear it. The clip's instrument plays the lanes
+live and in every export; start anywhere and it gets each lane's value
+there first, as Pro Tools and Logic chase controllers. A track without an
+instrument ignores them.
 
 **Notes that change as the loop plays.** Select notes and open **Notes** in
 the clip's panel. **Repeats** plays each note 2 to 16 times inside its own
@@ -837,11 +876,6 @@ Alias** in its menu, or select several and choose **Link as Aliases**: the
 clips now play the same notes, and a note edit in any of them changes all of
 them (Bitwig's Clip Aliases). Their name bars say **Alias**. **Unlink Alias**
 makes a clip its own again, with its notes as they are.
-
-**Spread.** **Tools › Spread** squeezes or widens the notes' velocities, or
-their chances, round their middle (**Width**: 100% as they are, 0% all the
-same, 200% twice as far apart), moves them all (**Shift**) and scatters each
-a little at random (**Scatter**), like Bitwig's value histogram.
 
 **Loop** in the clip's settings repeats part of the clip to its end, like a
 clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
@@ -881,20 +915,10 @@ On a Drums track the piano roll names its rows (kick, snare, hat, open hat,
 crash…), and agents write drums by those names. Agents read roles too, and the
 harmony check leaves drums out.
 
-**Agents propose, you decide.** Turn on **Agents propose changes** in Project
-Settings, and an agent's note edits don't change the project: each arrives
-as a comment on the bars it would change, with its version as take **A**.
-Tap **A** to hear it in place, **Original** for what plays now, and **Keep A**
-if you like it.
-
-**Pick the best take.** An agent can answer with a few versions of those
-bars instead of one: **A**, **B**, **C** under its reply. Tap one to hear it
-in place, looped over those bars. The clip and the piano roll show it while it
-plays, and nothing is saved. **Original** goes back to what's in the project.
-**Keep B** writes that version into the clip (Cmd+Z takes it back) and says
-so in the thread. The other takes, and what played before, stay on the clip as
-**Alternatives** (in the clip's Settings tab): **Use** swaps one back in at
-any time, and what it replaces is kept too.
+**Pick from versions.** An agent can offer a few versions as scenes in the
+clip launcher beside the timeline. Launch each one to hear it, and drag the
+one you like onto the timeline. When it asks a question, it gives you choices
+to tap under its reply.
 
 **Keep what you love.** Lock notes so agents leave them alone: right-click
 them in the piano roll and choose **Lock Notes for Agents**, or click **Lock

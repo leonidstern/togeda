@@ -20,16 +20,35 @@ export function vary(notes: NoteIn[], v: Vary, bars: number): NoteIn[] {
     out = [...out, ...add];
   }
   // Ghost notes: soft copies of the snare (or clap, rim) a 16th before some of its hits.
+  // (A one-sound track, a kit's own Snare or Clap playing C3, counts as a snare: its notes take ghosts too.)
   if (v.ghosts) {
-    const add: NoteIn[] = [];
-    for (const n of out) if (inBar(n) && [37, 38, 39, 40].includes(Number(n.pitch)) && rand() < v.ghosts && n.at >= 0.25) add.push({ ...n, at: n.at - 0.25, velocity: 35, length: 0.1 });
+    const add: NoteIn[] = [], pitches = new Set(out.map((n) => Number(n.pitch)));
+    const snare = (p: number) => [37, 38, 39, 40].includes(p) || (pitches.size === 1 && ![36, 35, 42, 44, 46, 49, 51].includes(p));
+    const taken = new Set(out.map((n) => Math.round(n.at * 4)));
+    for (const n of out) {
+      if (!inBar(n) || !snare(Number(n.pitch)) || (n.velocity ?? 100) < 50 || rand() >= v.ghosts) continue;
+      // A 16th before the hit, else after it, wherever the step is free.
+      const s = Math.round(n.at * 4), to = [s - 1, s + 1].find((x) => x >= 0 && x < bars * 16 && !taken.has(x));
+      if (to === undefined) continue;
+      taken.add(to);
+      add.push({ ...n, at: to / 4, velocity: 35, length: 0.1 });
+    }
     out = [...out, ...add];
   }
   // Accents: louder on the beats, or the offbeats, or moved along by a 16th.
+  // "shift" moves the accent from the loudest place in the beat to the next place that plays (8th hats: onto the
+  // offbeats), and the old one gets softer.
+  let accentAt = v.accents === "beats" ? 0 : v.accents === "offbeats" ? 2 : 1, softAt = -1;
+  if (v.accents === "shift") {
+    const sum = [0, 0, 0, 0], cnt = [0, 0, 0, 0];
+    for (const n of out) if (inBar(n)) { const s = ((Math.round(n.at * 4) % 4) + 4) % 4; sum[s] += n.velocity ?? 100; cnt[s]++; }
+    const used = [0, 1, 2, 3].filter((k) => cnt[k]);
+    if (used.length > 1) { softAt = used.reduce((a, k) => (sum[k] / cnt[k] > sum[a] / cnt[a] ? k : a), used[0]); accentAt = used[(used.indexOf(softAt) + 1) % used.length]; }
+  }
   if (v.accents) out = out.map((n) => {
     if (!inBar(n)) return n;
-    const s = ((Math.round(n.at * 4) % 4) + 4) % 4, on = v.accents === "beats" ? s === 0 : v.accents === "offbeats" ? s === 2 : s === 1;
-    return { ...n, velocity: clampV((n.velocity ?? 100) * (on ? 1.2 : 0.85)) };
+    const s = ((Math.round(n.at * 4) % 4) + 4) % 4;
+    return { ...n, velocity: clampV((n.velocity ?? 100) * (s === accentAt ? 1.25 : s === softAt ? 0.75 : 0.85)) };
   });
   // Swing: every second 8th (and 16th) pushed late, 0.5 straight to 0.67 triplet.
   if (v.swing && v.swing !== 0.5) out = out.map((n) => {

@@ -29,6 +29,9 @@ struct Slot {
     std::string name;
     std::shared_ptr<Plugin> plugin;
     std::vector<std::string> paramIds;  // index -> stable id (main thread)
+    // Bridge.cpp: the page's asks of a plug-in in its own process (parameters, settings), answered in order off
+    // the main thread (an AskQueue).
+    std::shared_ptr<void> asks;
     std::atomic<bool> bypass{false};
     // Chain thread state. A bypassed slot still delays by its latency, so
     // the chain's latency (and the alignment) doesn't change on bypass.
@@ -38,6 +41,9 @@ struct Slot {
     // 1 = processing, 0 = bypassed; ramps between them so on/off doesn't click.
     // Negative until the slot's first block.
     float mix = -1;
+    // Taken out of the chain while playing: it stays a moment, fading to its dry signal (Chain::setSlots), so a
+    // removed plug-in or its tail doesn't cut off. Never listed by slots().
+    bool leaving = false;
     // Sleeping when silent (Pro Tools' Dynamic Plug-in Processing): frames in
     // a row with silence in and out. Past a second (plus the plug-in's
     // latency) a silent block skips the plug-in; any sound wakes it.
@@ -107,6 +113,8 @@ public:
     // Main thread.
     void setSlots(SlotList slots);
     SlotList slots() const;
+    /** Lets go of slots that have faded out after being taken out (main thread). */
+    void sweep();
     // Main thread: a slot's automation lanes (this chain's, or one about to
     // join it), swapped in under the slot lock.
     void setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes);
@@ -137,6 +145,10 @@ public:
     void cycle(int64_t io, int frames) override;
     // Cycles that couldn't take the slot lock in time, for tests.
     int missedCycles() const { return missed_.load(std::memory_order_relaxed); }
+    // A render that missed its moment somewhere (gear blocks late, cycles missed): its print has a gap.
+    int lateForRender() const;
+    int reportedLate = 0;  // main thread: what Bridge already told the page (Bridge::checkLate)
+    bool live() const { return live_; }
 
     // I/O thread (or the native engine's link thread).
     void push(std::vector<uint8_t> block);
@@ -166,6 +178,14 @@ public:
     bool takeStops() { return stops_.exchange(0) > 0; }
     // Main thread: each metered slot's levels since the last call, oldest first.
     std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> takeLevels();
+
+    // A controller played live on this track (pick 1): played by the first plug-in with the next block, at its
+    // start. Any thread; the audio side never waits for it.
+    void liveMidi(const uint8_t* d, size_t n);
+    /** Stopped in Native (Leo 2026-11-29, live edits 5): one block of the chain played now, from silence, with
+     *  what the controllers played, into left/right, from the audio thread. False (and nothing written) when the
+     *  chain is busy, empty or runs in the interface's cycle. Never sent on: the caller mixes it in. */
+    bool playLive(float* left, float* right, int frames);
 
 private:
     void run();
@@ -233,6 +253,10 @@ private:
     int epoch_ = -1;
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
+    // The notes the first plug-in holds (velocity, 0 when off) and which slot got them: a new instrument there
+    // gets note ons for them with its first block.
+    uint8_t held_[16][128] = {};  // velocity of each note held now, by channel and pitch
+    const Slot* noteSlot_ = nullptr;
     std::atomic<int> epochLatency_{0};  // written under slotsMutex_, read by the worker under queueMutex_
     // Output of this epoch: where the next frame goes, and the last kept_
     // frames sent before it (at the end of last_) to fade from when the
@@ -258,6 +282,16 @@ private:
     std::atomic<int> late_{0};
     std::atomic<int> stops_{0};
     std::atomic<double> lastBlock_{0};
+    std::mutex liveMutex_;
+    MidiEvent liveQ_[64] = {};
+    int nLive_ = 0;
+    // playLive's own stream: an epoch no stream uses, so going between it and playback resets the plug-ins.
+    static constexpr int32_t kLiveEpoch = INT32_MIN + 1;
+    int32_t livePos_ = 0;
+    bool monitorBlock_ = false;  // the block being processed is playLive's: nothing is sent
+    // A block's output (nextOut_, kept_, xf*, fadeFrom_, last_) is written after the slot lock is let go:
+    // playLive skips its block meanwhile rather than reset that state under it.
+    std::atomic<bool> outTail_{false};
 };
 
 }  // namespace bridge

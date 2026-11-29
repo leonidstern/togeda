@@ -10,6 +10,13 @@
 // song's length change; a redraw copies it and draws the loop, the comment
 // pins, my box and the playhead on top. With more tracks than pixel rows,
 // tracks share a row (device pixels), so every track shows.
+// The strip's length is the song's or my view's end, whichever is later. It
+// keeps its scale while the pointer is on it or drags it (Leo 2026-11-28,
+// "acts weird"): with my view past the song, dragging the box left shrank
+// the strip under it, so the box moved half as far as the pointer and the
+// clips slid; an end dragged past the song grew the strip, so the box grew
+// away from the pointer. It settles to the song's length once the pointer
+// leaves, as Live's overview.
 
 import { C } from "../palette";
 
@@ -26,7 +33,8 @@ export type OverviewData = {
 };
 
 export type OverviewHost = {
-  setView(s: number, e: number): void;
+  /** Shows ticks s to e; `keep` is the end that stays put if the zoom can't go that far. */
+  setView(s: number, e: number, keep?: "s" | "e"): void;
   fit(): void;
 };
 
@@ -38,6 +46,8 @@ export class Overview {
   private d: OverviewData | null = null;
   private sig = "";
   private drag: { kind: "move" | "l" | "r"; x: number; view: [number, number]; total: number } | null = null;
+  // The strip's length held while the pointer is on it (it only grows then), null when it's elsewhere.
+  private held: number | null = null;
   // The width from a ResizeObserver: reading clientWidth each frame forced a layout after the frame's DOM writes.
   private w = 0;
   // The tracks, clips and sections at this size, and what they were drawn from.
@@ -51,8 +61,10 @@ export class Overview {
     this.c = el.getContext("2d")!;
     el.addEventListener("pointerdown", (e) => this.down(e));
     el.addEventListener("pointermove", (e) => this.move(e));
-    el.addEventListener("pointerup", () => { this.drag = null; });
-    el.addEventListener("pointercancel", () => { this.drag = null; });
+    el.addEventListener("pointerenter", () => { this.held ??= this.d?.total ?? null; });
+    el.addEventListener("pointerleave", () => { if (!this.drag) this.held = null; });
+    el.addEventListener("pointerup", (e) => this.up(e));
+    el.addEventListener("pointercancel", (e) => this.up(e));
     el.addEventListener("dblclick", () => this.h.fit());
     this.w = el.clientWidth;
     new ResizeObserver(() => { this.w = el.clientWidth; }).observe(el);
@@ -64,6 +76,7 @@ export class Overview {
 
   /** Redraws when the data or the size changed. */
   draw(d: OverviewData) {
+    if (this.held !== null) { this.held = Math.max(this.held, d.total); d = { ...d, total: this.held }; }
     const w = this.width(), dpr = window.devicePixelRatio || 1;
     if (!w) return;
     const px = (t: number) => Math.round((t / d.total) * w);
@@ -154,8 +167,16 @@ export class Overview {
       this.d = { ...this.d, view: [at - span / 2, at + span / 2] };
       kind = "move";
     }
+    this.held = this.d.total;
     this.drag = { kind, x, view: [...this.d.view], total: this.d.total };
     this.el.setPointerCapture(e.pointerId);
+  }
+
+  private up(e: PointerEvent) {
+    this.drag = null;
+    // Released outside the strip (captured): it settles now, as on leaving.
+    const r = this.el.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) this.held = null;
   }
 
   private move(e: PointerEvent) {
@@ -169,9 +190,10 @@ export class Overview {
     // In the strip's scale as the drag began: the strip grows as the box goes past the song's end,
     // and reading the new scale made the box change size while it moved (Leo 2026-10-28).
     const dt = ((e.offsetX - g.x) / this.width()) * g.total;
+    // Its ends stay inside the strip too: past its end the box can't follow the pointer.
     const [s0, e0] = g.view, min = g.total / 2000;
-    if (g.kind === "l") this.h.setView(Math.min(s0 + dt, e0 - min), e0);
-    else if (g.kind === "r") this.h.setView(s0, Math.max(e0 + dt, s0 + min));
+    if (g.kind === "l") this.h.setView(Math.max(0, Math.min(s0 + dt, e0 - min)), e0, "e");
+    else if (g.kind === "r") this.h.setView(s0, Math.min(g.total, Math.max(e0 + dt, s0 + min)), "s");
     else {
       // Moving keeps the box's size (Leo 2026-10-28: up and down zooming as in Live read as a bug); its edges resize it.
       // ...and stays inside the strip, which would otherwise grow and redraw the box smaller.
