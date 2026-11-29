@@ -20,6 +20,7 @@ import { catalogSeen } from "./catalog";
 import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
+import { keepPrint, printKey, readPrint } from "./printCache";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
@@ -29,6 +30,8 @@ const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 const RENDER = "render:";      // track id prefix of render chains (render())
 const PROCESS = "process:";    // track id prefix of Process Clip's plug-in (openProcess())
 const RENDER_BLOCK = 4096;     // frames per block (bridge kMaxFrames)
+/** The longest print the cache takes (stereo floats): about 11 minutes, held twice while it prints. */
+const CACHE_MOST = 256 * 2 ** 20;
 const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever it is sent
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
@@ -1067,6 +1070,42 @@ export class BridgeClient {
         return { key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},
           state: now ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) };
       }));
+      // The print cache (Leo 2026-11-29, speed recs 1 and 2): the dry input and the notes are read first, and a print
+      // of this same chain with this same input comes from the browser's files without loading a plug-in. Outboard
+      // gear plays in real time and is never kept; neither is a print too long to hold twice (about 11 minutes).
+      const gearHere = slots.some((x) => x.plugin.startsWith("Hardware:"));
+      let read = input, events = o.events, kept: Float32Array | null = null, key: string | null = null;
+      if (!gearHere && total * 8 <= CACHE_MOST) {
+        const inL = new Float32Array(frames), inR = new Float32Array(frames), evs: Uint8Array[] = [];
+        const evAt = new Map<number, Uint8Array | null>();
+        for (let pos = 0; pos < frames; pos += RENDER_BLOCK) {
+          if (o.signal?.aborted) throw new Error("Render canceled.");
+          const n = Math.min(RENDER_BLOCK, frames - pos), [a, b] = await o.read(pos, n);
+          inL.set(a.subarray(0, n), pos); inR.set(b.subarray(0, n), pos);
+          const ev = o.events?.(pos, n) ?? null;
+          evAt.set(pos, ev ? ev.slice() : null);
+          if (ev?.length) evs.push(new Uint8Array(new Int32Array([pos, ev.length]).buffer), ev);
+        }
+        read = async (pos, n) => {
+          const l = new Float32Array(n), r = new Float32Array(n), k = Math.min(n, frames - pos);
+          if (k > 0) { l.set(inL.subarray(pos, pos + k)); r.set(inR.subarray(pos, pos + k)); }
+          return [l, r];
+        };
+        events = o.events ? (pos) => evAt.get(pos) ?? null : undefined;
+        const versions = slots.map((x) => this.plugins.find((p) => p.id === x.plugin)?.version ?? "");
+        key = await printKey({ v: 1, slots, versions, frames, total, timeline: o.timeline ?? 0, bpm: o.bpm ?? 120, sig: [o.sigNum ?? 4, o.sigDen ?? 4] }, [inL, inR, ...evs]);
+        const hit = key ? await readPrint(key, total) : null;
+        if (hit) {
+          o.onLoaded?.();
+          for (let pos = 0; pos < total; pos += RENDER_BLOCK) {
+            const n = Math.min(RENDER_BLOCK, total - pos);
+            await o.write(pos, hit.audio.slice(pos, pos + n), hit.audio.slice(total + pos, total + pos + n));
+            o.onProgress?.(pos + n);
+          }
+          return { latency: hit.latency, late: 0 };
+        }
+        if (key) kept = new Float32Array(total * 2);
+      }
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
@@ -1095,8 +1134,8 @@ export class BridgeClient {
       while (got < total) {
         while (sent < end && sent - got < RENDER_AHEAD * RENDER_BLOCK) {
           if (failed) throw failed;
-          const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await input(sent, n);
-          const ev = sent < frames ? o.events?.(sent, Math.min(n, frames - sent)) ?? null : null, ne = ev ? ev.length >> 3 : 0;
+          const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await read(sent, n);
+          const ev = sent < frames ? events?.(sent, Math.min(n, frames - sent)) ?? null : null, ne = ev ? ev.length >> 3 : 0;
           const data = new ArrayBuffer(64 + n * 8 + ne * 8), dv = new DataView(data);
           dv.setUint8(0, 1); dv.setUint8(1, 2); dv.setUint16(2, stream, true);
           dv.setInt32(4, 1, true); dv.setInt32(8, sent, true); dv.setInt32(12, n, true);
@@ -1113,7 +1152,11 @@ export class BridgeClient {
         const pos = dv.getInt32(8, true), n = dv.getInt32(12, true);
         if (pos > got) throw new Error(`${BRIDGE_START} skipped some audio.`);
         const audio = new Float32Array(d, 64, n * 2), keep = Math.min(n, total - pos);
-        if (keep > 0) await o.write(pos, audio.slice(0, keep), audio.slice(n, n + keep));
+        if (keep > 0) {
+          const l = audio.slice(0, keep), r = audio.slice(n, n + keep);
+          if (kept) { kept.set(l, pos); kept.set(r, total + pos); }
+          await o.write(pos, l, r);
+        }
         got = pos + n;
         o.onProgress?.(Math.min(got, total));
       }
@@ -1128,6 +1171,7 @@ export class BridgeClient {
           this.send({ t: "renderLate", track: id });
         });
       }
+      if (kept && key && !late) void keepPrint(key, ready.latency, kept);
       return { latency: ready.latency, late };
     } finally {
       o.signal?.removeEventListener("abort", abort);

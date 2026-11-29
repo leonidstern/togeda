@@ -43,8 +43,10 @@ headless on their Mac with one tool, this command line, and no web tools.
   `taste add … --on-request`, never downloaded.
 - **A command failed:** read its error, check the usage in `togeda help`, try
   again; tell the person only what still doesn't work.
-- `togeda agent-brief` prints these rules, this guide and every command: the
-  system prompt such an agent gets.
+- `togeda agent-brief` prints the system prompt such an agent gets: these
+  rules, how things are written and every command's usage. `togeda help
+  <command>` says what one does and its flags; `togeda guide <section>` reads
+  one part of this guide (`--sections` lists them).
 
 ## Before you start
 
@@ -131,6 +133,15 @@ of the mix. With plug-ins on, the mix's numbers are from the printed bounce.
 Read it before and after a change. `analyze` also gives ten octave bands
 (dB against the whole), dynamics (peak-to-loudness, crest, punch, transients
 a second), and the tempo and key it hears.
+
+**One plug-in's effect:** `togeda analyze <p> --at Vocals/2` (a track and a
+plug-in by number or name, `main/1` for Main's) prints the track's audio
+through its chain up to that plug-in, then with it (the ones after it left
+out), and says in words what it did here: loudness, peak, crest, low/mid/
+high, the bands it lifts or cuts against the rest, width.
+**What your run changed:** `togeda analyze <p> --vs` compares the mix now
+with the mix before your last run (`--vs 3` runs, `--vs 10m`, or a backup
+`.togeda`), in the same words, per section and track, with the edits.
 
 `togeda compare` puts all of that next to references (or the project before
 your last run, `--before`), says what differs in words, how Spotify, Apple

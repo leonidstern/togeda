@@ -650,6 +650,128 @@ async function analyze(o: Open, b: { from?: string; to?: string }) {
   });
 }
 
+/**
+ * What changed between two analyses, in words an agent can act on (Leo 2026-11-29, speed recs 6 and 7): loudness,
+ * peaks, dynamics, low/mid/high, the tone (each band against the overall change), width, each section and each
+ * track; only changes past a small threshold, biggest first within a kind.
+ */
+function heardDiff(a: Look, b: Look): string[] {
+  const out: string[] = [];
+  const d = (x: number | null | undefined, y: number | null | undefined) => (x == null || y == null ? null : r1(y - x));
+  const sign = (v: number) => `${v > 0 ? "+" : ""}${v}`;
+  const lu = d(a.lufs, b.lufs);
+  if (lu !== null && Math.abs(lu) >= 0.3) out.push(`loudness ${sign(lu)} LU (${a.lufs} → ${b.lufs} LUFS)`);
+  const tp = d(a.truePeak, b.truePeak);
+  if (tp !== null && Math.abs(tp) >= 0.3) out.push(`true peak ${sign(tp)} dB (${a.truePeak} → ${b.truePeak} dBTP)`);
+  const lra = d(a.loudnessRange, b.loudnessRange);
+  if (lra !== null && Math.abs(lra) >= 0.5) out.push(`loudness range ${sign(lra)} LU`);
+  const crest = d(a.dynamics.crestDb, b.dynamics.crestDb);
+  if (crest !== null && Math.abs(crest) >= 0.5) out.push(`crest ${sign(crest)} dB (${crest < 0 ? "more compressed, less peaky" : "more open, peakier"})`);
+  const punch = d(a.dynamics.punchDb, b.dynamics.punchDb);
+  if (punch !== null && Math.abs(punch) >= 0.5) out.push(`punch ${sign(punch)} dB`);
+  for (const k of ["lowPercent", "midPercent", "highPercent"] as const) {
+    const v = d(a.balance[k], b.balance[k]);
+    if (v !== null && Math.abs(v) >= 2) out.push(`${k.replace("Percent", "")} share ${sign(v)} points (${a.balance[k]} → ${b.balance[k]} %)`);
+  }
+  // Tone: a band's change beyond the overall level change, so a louder mix doesn't read as "more of everything".
+  const tone = b.bands.map((x, i) => ({ hz: x.hz, v: d(a.bands[i]?.db, x.db) })).filter((x): x is { hz: number; v: number } => x.v !== null)
+    .map((x) => ({ hz: x.hz, v: r1(x.v - (lu ?? 0)) })).filter((x) => Math.abs(x.v) >= 1.5).sort((x, y) => Math.abs(y.v) - Math.abs(x.v)).slice(0, 6);
+  for (const x of tone) out.push(`${x.v > 0 ? "more" : "less"} around ${x.hz >= 1000 ? `${r1(x.hz / 1000)} kHz` : `${Math.round(x.hz)} Hz`}: ${sign(x.v)} dB against the rest`);
+  const corr = a.mono.correlation != null && b.mono.correlation != null ? Math.round((b.mono.correlation - a.mono.correlation) * 100) / 100 : null;
+  if (corr !== null && Math.abs(corr) >= 0.05) out.push(`${corr < 0 ? "wider" : "narrower"}: L/R correlation ${a.mono.correlation} → ${b.mono.correlation}`);
+  const drop = d(a.mono.dropLu, b.mono.dropLu);
+  if (drop !== null && Math.abs(drop) >= 0.5) out.push(`in mono it loses ${b.mono.dropLu} LU (was ${a.mono.dropLu})`);
+  for (const x of b.sections) {
+    const w = a.sections.find((y) => y.name === x.name), v = d(w?.lufs, x.lufs);
+    if (v !== null && Math.abs(v) >= 0.5) out.push(`section ${x.name} ${sign(v)} LU`);
+  }
+  for (const x of b.tracks) {
+    const w = a.tracks.find((y) => y.name === x.name);
+    if (!w) { out.push(`track ${x.name} is new (${x.sharePercent} % of the mix)`); continue; }
+    const v = d(w.lufs, x.lufs), sh = r1(x.sharePercent - w.sharePercent);
+    if ((v !== null && Math.abs(v) >= 0.5) || Math.abs(sh) >= 2) out.push(`track ${x.name}${v !== null ? ` ${sign(v)} LU` : ""}, ${sign(sh)} points of the mix (${w.sharePercent} → ${x.sharePercent} %)`);
+  }
+  for (const w of a.tracks) if (!b.tracks.some((x) => x.name === w.name)) out.push(`track ${w.name} is gone (was ${w.sharePercent} %)`);
+  return out;
+}
+
+/** analyze --vs: the project now against an earlier state (the last run, n runs, an age, or a backup file). */
+async function analyzeVs(o: Open, vs: string | true, b: { from?: string; to?: string }) {
+  const v = vs === true ? "last" : vs;
+  const was = v === "last" ? before(o, { runs: 1 }) : /^\d+$/.test(v) ? before(o, { runs: Number(v) })
+    : /^\d+(?:\.\d+)?\s*(s|m|h)$/.test(v) || /^\d{4}-\d\d-\d\d/.test(v) ? before(o, { since: v })
+    : existsSync(home(v)) ? await open(home(v)) : null;
+  if (!was) throw new Error(`--vs ${v}: last, a number of runs (2), an age (10m, 2h), a time (2026-11-29T09:00) or a backup .togeda`);
+  const then = await analyze(was, b), now = await analyze(o, b);
+  const edits = changes(data(was), data(o)).map(changeLine);
+  const heard = heardDiff(then, now);
+  return { vs: v, range: now.range, heard: heard.length ? heard : ["no audible change past the thresholds (0.3 LU, 0.5 dB crest, 2 points of balance, 1.5 dB of tone)"],
+    edits: edits.length > 12 ? [...edits.slice(0, 12), `… and ${edits.length - 12} more (togeda diff)`] : edits, then: { lufs: then.lufs, truePeak: then.truePeak }, now: { lufs: now.lufs, truePeak: now.truePeak } };
+}
+
+/**
+ * analyze --at <track>/<plug-in> (speed rec 6): what one plug-in does to this song. The track's input as it plays
+ * here (with the prints that feed a bus or Main), through the chain up to the plug-in and up to and with it (the
+ * ones after it left out), both read as analyze reads the mix, and the difference said in words.
+ */
+async function analyzeAt(o: Open, spec: string, b: { from?: string; to?: string }) {
+  const cut = spec.lastIndexOf("/");
+  if (cut <= 0) throw new Error(`--at ${spec}: <track>/<plug-in>, like Vocals/2 or "Vocals/Pro-Q 3"`);
+  const m = o.model, bin = renderBin();
+  if (!hostBin()) throw new Error(NO_HOST);
+  const mainT = m.masterTrack();
+  const name = spec.slice(0, cut), t = /^main$/i.test(name) && mainT ? mainT : track(o, name), s = slot(t, spec.slice(cut + 1)), k = t.fx.indexOf(s);
+  const all = [...m.tracks(), ...m.returns()], idx = t.id === mainT?.id ? -1 : all.indexOf(t);
+  const end = songEnd(o);
+  const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0, to = b.to ? m.ticksToFrames(tick(o, b.to)) : end;
+  if (to <= from) throw new Error("nothing to analyze: the range is empty");
+  const at = Math.max(0, from - PREROLL), frames = Math.round(to - at), skip = Math.round(from - at);
+  const tmp = prepRender(o);
+  let pr: Awaited<ReturnType<typeof printPlugins>> | null = null;
+  const ws: { h: Awaited<ReturnType<typeof openHost>> | null } = { h: null };
+  try {
+    const { levels } = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()) as { levels?: number[] };
+    // A bus or Main hears the prints of what plays into it (print cache); a track on the first level hears only its clips.
+    const needs = idx < 0 || (levels?.[idx] ?? 0) > 0;
+    if (needs) pr = await printPlugins(o, from, to, false);
+    const dir = pr?.dir ?? join(tmp, "prints"), base = pr?.scratch ?? tmp;
+    mkdirSync(dir, { recursive: true });
+    const input = join(dir, idx < 0 ? "tap-main.f32" : `in${idx}.f32`);
+    const args = [join(base, "song.esn1"), join(base, "sources.tsv"), String(frames), "-", "--from", String(at), "--prints", dir, "--prints-at", String(at)];
+    if (idx < 0) execFileSync(bin, [...args, "--print-input", "-1", input]);
+    else execFileSync(bin, [...args, "--print-inputs", String(idx), dir]);
+    const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
+    const auto = fxAutomation(m, t.id);
+    const through = async (upto: number, out: string) => {
+      ws.h ??= await openHost();
+      const slots = t.fx.map((sl, i) => ({ key: sl.key, plugin: sl.plugin, bypass: i > upto || (i < upto ? fxOff(t, sl) : false), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
+      const ev = join(dir, `ev${idx}.bin`);
+      await printChain(ws.h.ws, { id: `render:tap:${randomUUID().slice(0, 8)}`, name: t.name, trackName: `${t.name} (analyze)`, project: o.project, projectName: o.name, slots,
+        input, output: out, ...(idx >= 0 && existsSync(ev) ? { events: ev } : {}), frames, at, bpm, sigNum, sigDen });
+      return out;
+    };
+    const look = (f32: string, wav: string) => {
+      const buf = readFileSync(f32), x = new Float32Array(buf.buffer, buf.byteOffset, frames * 2);
+      wav24(wav, x.subarray(skip, frames), x.subarray(frames + skip, frames * 2));
+      return lookOf(renderJson<Analysis>(["analyze-wav", wav]), { range: "", project: { bpm: 0 }, plugins: "", silent: [], sections: [], tracks: [] });
+    };
+    // Before: the chain up to the plug-in (the input itself for the first one); after: with it.
+    const pre = k > 0 ? await through(k - 1, join(dir, "tap-before.f32")) : input;
+    const post = await through(k, join(dir, "tap-after.f32"));
+    const a1 = look(pre, join(dir, "tap-before.wav")), a2 = look(post, join(dir, "tap-after.wav"));
+    const barAt = (f: number) => bar(o, m.framesToTicks(f));
+    const brief = (l: Look) => ({ lufs: l.lufs, truePeak: l.truePeak, loudnessRange: l.loudnessRange, crestDb: l.dynamics.crestDb, punchDb: l.dynamics.punchDb, balance: l.balance, correlation: l.mono.correlation });
+    const heard = heardDiff(a1, a2);
+    return { at: `${t.name} / ${k + 1} ${s.name}${fxOff(t, s) ? " (off in the project: heard as if on)" : ""}`, range: `${barAt(from)}-${barAt(to)}`,
+      heard: heard.length ? heard : ["no audible change past the thresholds (0.3 LU, 0.5 dB crest, 2 points of balance, 1.5 dB of tone)"],
+      before: brief(a1), after: brief(a2), later: t.fx.slice(k + 1).map((x) => x.name) };
+  } finally {
+    await ws.h?.close().catch(() => {});
+    rmSync(tmp, { recursive: true, force: true });
+    if (pr) rmSync(pr.scratch, { recursive: true, force: true });
+  }
+}
+
 /** analyze's answer from togeda-render's numbers, with the parts that need the project (bars, names) given. */
 function lookOf(a: Analysis, p: { range: string; project: { bpm: number }; plugins: string; silent: string[];
   sections: { name: string; range: string; lufs: number | null; peak: number | null }[]; tracks: { name: string; lufs: number | null; peak: number | null; sharePercent: number }[] }) {
@@ -3385,9 +3507,14 @@ export const OPS: Record<string, Op> = {
     },
   },
   analyze: {
-    usage: "analyze <project> [--from <bar>] [--to <bar>]",
-    help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share",
-    run: (o, a) => analyze(o, rangeOf(a)),
+    usage: "analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]]",
+    help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share; --at: what one plug-in does here (its chain before and with it, in words); --vs: what changed audibly since the last run (or n runs, an age, a backup), with the edits",
+    run: (o, a) => {
+      if (a.flags.at && a.flags.vs) throw new Error("analyze: --at or --vs, not both");
+      if (typeof a.flags.at === "string") { o.readOnly = true; return analyzeAt(o, a.flags.at, rangeOf(a)); }
+      if (a.flags.vs) { o.readOnly = true; return analyzeVs(o, a.flags.vs as string | true, rangeOf(a)); }
+      return analyze(o, rangeOf(a));
+    },
   },
   diff: {
     usage: "diff <project> [--runs n | --since 10m|<time>]",
@@ -3781,7 +3908,9 @@ export const OPS: Record<string, Op> = {
       }
       const HANDLE = 2 * RATE, TAIL = 10 * RATE, END_FADE = 96, SILENT = 1e-5;
       const done = new Set<string>(), said: string[] = [];
-      const ws = (await openHost()), host = ws.ws;
+      // The host only when a print isn't kept (speed rec 2, 2026-11-29): Bounced Files/.render/print-cache, as bounces.
+      let ws: Awaited<ReturnType<typeof openHost>> | null = null;
+      const cache = join(o.dir, "Bounced Files", ".render", "print-cache");
       try {
         for (const ref of refs) {
           const c = clip(o, ref.slice(1));
@@ -3820,8 +3949,15 @@ export const OPS: Record<string, Op> = {
             inBuf.set(input[0], 0); inBuf.set(input[1] ?? input[0], frames);
             writeFileSync(join(dir, "in.f32"), Buffer.from(inBuf.buffer));
             const bpm = m.bpmAt(c.span.s), [sigNum, sigDen] = m.sigAt(c.span.s);
-            await printChain(host, { id: `render:process:${randomUUID().slice(0, 8)}`, name: c.name, trackName: `${c.name} (Render with Plug-in)`, project: o.project, projectName: o.name,
+            const key = createHash("sha256").update(JSON.stringify(["process", plugin.id, params, state, frames, bpm, sigNum, sigDen])).update(Buffer.from(inBuf.buffer)).digest("hex");
+            const kept = join(cache, `${key}.f32`);
+            if (!process.env.TOGEDA_FRESH_PRINTS && existsSync(kept)) copyFileSync(kept, join(dir, "out.f32"));
+            else {
+            ws ??= await openHost();
+            await printChain(ws.ws, { id: `render:process:${randomUUID().slice(0, 8)}`, name: c.name, trackName: `${c.name} (Render with Plug-in)`, project: o.project, projectName: o.name,
               slots: [{ key: "p", plugin: plugin.id, bypass: false, by: "", params, auto: {}, state }], input: join(dir, "in.f32"), output: join(dir, "out.f32"), frames, at: 0, bpm, sigNum, sigDen });
+            try { mkdirSync(cache, { recursive: true }); copyFileSync(join(dir, "out.f32"), kept); } catch { /* not kept */ }
+            }
             const b = readFileSync(join(dir, "out.f32")), all = new Float32Array(b.buffer, b.byteOffset, frames * 2);
             l = all.slice(0, frames); r = all.slice(frames);
           } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -3848,7 +3984,7 @@ export const OPS: Record<string, Op> = {
           m.setClipAudio(clips.map((x) => x.id), added.hash, procAt(pv) - procAt(next), next, null);
           said.push(`${clips.length === 1 ? c.name : `${c.name} and ${clips.length - 1} more from the same recording`} through ${plugin.name} (step ${steps.length})`);
         }
-      } finally { await ws.close().catch(() => {}); }
+      } finally { await ws?.close().catch(() => {}); }
       return `rendered ${said.join("; ")}`;
     },
   },
@@ -4347,11 +4483,19 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : "would change nothing";
     return plain(v);
   };
+  if (cmd === "help" && rest[0]) {
+    // One command's usage and help (speed rec 10: the slim brief lists usages, an agent reads the rest here).
+    const want = rest[0].toLowerCase(), op = (OPS as Record<string, { usage: string; help: string }>)[want];
+    if (op) return `togeda ${op.usage}\n  ${op.help}`;
+    const hits = (await run(["help"])).split("\n").filter((l) => l.toLowerCase().startsWith(`togeda ${want} `) || l.toLowerCase() === `togeda ${want}`);
+    return hits.length ? hits.map((l) => l.replace(/ {2,}/, "\n  ")).join("\n") : `no command "${rest[0]}": togeda help lists them all`;
+  }
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
-      "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
-      "togeda agent-brief   the system prompt of an agent asked from the app or togeda tui: the rules, the guide and every command",
+      "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
+      "togeda help [<command>]   every command, or one command's usage and what it does",
+      "togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change",
@@ -4371,14 +4515,48 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
   }
   if (cmd === "guide") {
-    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
-    return readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header; `guide <word>`
+    // gives only the sections whose heading has that word (speed rec 10), `guide --sections` their headings.
+    const all = readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    const parts = all.split(/\n(?=## )/);
+    if (rest[0] === "--sections") return parts.slice(1).map((x) => x.split("\n")[0].replace(/^## /, "")).join("\n");
+    if (rest[0]) {
+      const w = rest.join(" ").toLowerCase(), hit = parts.slice(1).filter((x) => x.split("\n")[0].toLowerCase().includes(w));
+      return hit.length ? hit.join("\n\n") : `no section with "${rest.join(" ")}"; togeda guide --sections lists them`;
+    }
+    return all;
   }
   if (cmd === "agent-brief") {
     // What an agent started from the app (Ask Agent) or togeda tui gets as its system prompt (Leo 2026-11-28, "claude
     // dont understand tooling from togeda calls"): the guide and every command, from this very CLI, so it is never
     // behind what togeda can do.
+    const full = rest.includes("--full") || process.env.TOGEDA_BRIEF === "full";
     const guide = await run(["guide"]), all = await run(["help"]);
+    // The slim brief (speed rec 10, Leo 2026-11-29): the rules, how things are written and the guide's section
+    // names, and every command's usage without its help (`togeda help <command>`, `togeda guide <section>` read the
+    // rest when needed). About a third of the full one; --full (TOGEDA_BRIEF=full) is the whole guide and help.
+    if (!full) {
+      const sections = guide.split(/\n(?=## )/);
+      const keep = sections.filter((x) => /^## (Asked from a comment|How things are written)/.test(x));
+      const opsLines = new Set(Object.values(OPS).map((o) => `togeda ${o.usage}`.split(" ")[1]));
+      const index = [...all.split("\n").filter((l) => l.startsWith("togeda ") && !opsLines.has(l.split(" ")[1])).map((l) => l.replace(/ {2,}.*$/, "")),
+        ...Object.values(OPS).map((o) => `togeda ${o.usage}`)];
+      return [
+        "# You are Togeda's agent, asked from a comment",
+        "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
+        "- Every command is listed below by its usage. `togeda help <command>` says what one does and its flags; `togeda guide <section>` reads a part of the guide. Read them before a command you haven't used yet; never say togeda can't do something before checking.",
+        "- Answer from measurements, not guesses: listen, analyze (--at <track>/<plug-in> for what one plug-in does, --vs for what your run changed), music, compare --deep, taste check, fx … show, library search; quote their numbers.",
+        "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
+        "- If a command fails, read its error and `togeda help <command>`, then try again before telling the person.",
+        "",
+        ...keep,
+        "",
+        `## The guide's sections (togeda guide <section>)\n${sections.slice(1).map((x) => `- ${x.split("\n")[0].replace(/^## /, "")}`).join("\n")}`,
+        "",
+        "## Every command (togeda help <command> for its help)",
+        ...index,
+      ].join("\n");
+    }
     return [
       "# You are Togeda's agent, asked from a comment",
       "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",

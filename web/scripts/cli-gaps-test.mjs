@@ -16,7 +16,7 @@
 //
 //   node web/scripts/cli-gaps-test.mjs
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,6 +251,33 @@ console.log(JSON.stringify({ name: basename(file), size: statSync(file).size, w:
       const pr = togeda("process", R, `#${c0.id}`, "Test:Bridge:Gain:1", "--param", "gain=0.25");
       ok(/through Test Gain \(step 1\)/.test(pr), `process renders the clip through the plug-in (${pr})`);
     } else console.log("skip: process (daw-bridge-headless isn't built)");
+
+    // ---------- Speed recs (Leo 2026-11-29, "do recs except 8"): analyze --vs and --at, the process print cache ----------
+    if (built("togeda-render")) {
+      togeda("mix", R, "kick", "--volume", "-6");
+      const vs = JSON.parse(togeda("analyze", R, "--vs"));
+      ok(vs.heard.some((h) => /^track kick -[5-7](\.\d)? LU/.test(h)) && vs.edits.some((e) => /kick/.test(e)), `analyze --vs hears the last run's -6 dB on kick (${vs.heard.join("; ")})`);
+      ok(JSON.parse(togeda("analyze", R, "--vs", "1")).heard.length >= 1, "analyze --vs 1 takes a number of runs");
+    } else console.log("skip: analyze --vs (togeda-render isn't built)");
+    if (built("togeda-render") && built("daw-bridge-headless")) {
+      togeda("mix", R, "kick", "--volume", "0");
+      togeda("fx", R, "kick", "add", "Test:Bridge:Gain:1", "--param", "gain=0.25");
+      const tap = JSON.parse(togeda("analyze", R, "--at", "kick/1"));
+      ok(tap.heard.some((h) => /^loudness -[5-7](\.\d)? LU/.test(h)) && !tap.heard.some((h) => /^more|^less|crest/.test(h)), `analyze --at hears Test Gain take about 6 dB off and nothing else (${tap.heard.join("; ")})`);
+      // The process print cache: the same clips through the same plug-in again (the project put back as it was)
+      // come from Bounced Files/.render/print-cache without the plug-in host.
+      const file = join(R, readdirSync(R).find((f) => f.endsWith(".togeda"))), was = readFileSync(file);
+      const c1 = named(R, "kick").clips[0];
+      let t0 = Date.now();
+      togeda("process", R, `#${c1.id}`, "Test:Bridge:Gain:1", "--param", "gain=0.5");
+      const cold = Date.now() - t0;
+      writeFileSync(file, was);
+      t0 = Date.now();
+      const again = togeda("process", R, `#${c1.id}`, "Test:Bridge:Gain:1", "--param", "gain=0.5");
+      const warm = Date.now() - t0;
+      console.log(`     process: ${cold} ms, again from the print cache ${warm} ms`);
+      ok(/through Test Gain/.test(again) && warm < cold, `process takes a kept print the second time (${cold} → ${warm} ms)`);
+    } else console.log("skip: analyze --at and the process cache (needs togeda-render and daw-bridge-headless)");
   }
 } catch (e) { ok(false, `threw: ${e.stderr?.toString() || e.message}`); } finally {
   rmSync(tmp, { recursive: true, force: true });

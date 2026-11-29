@@ -479,6 +479,33 @@ headless host, 2 s handles, a ring-out at the file's end, a float WAV with its
 bext stamp in Audio Files, a Clip FX step on top, as process.ts writes it).
 Checked by `web/scripts/cli-gaps-test.mjs` (process only with the host built).
 
+**Speed and hearing recs** (Leo 2026-11-29, "do recs except 8" on the speed page,
+then "test it after if we should keep it all"):
+1. The window's prints are kept (`web/src/arrange/bridge/printCache.ts`):
+   BridgeClient.render reads a chain's dry input and notes first, keys them
+   with the chain as it plays now (settings read from the plug-in, kept
+   values, automation, bypass, plug-in versions), the start, tempo,
+   signature and length, and takes a kept print from OPFS `print-cache/`
+   without loading a plug-in. Newest 2 GB; outboard gear and prints over
+   about 11 minutes aren't kept; `localStorage togeda.freshPrints = "1"`
+   prints afresh (as `TOGEDA_FRESH_PRINTS`).
+2. Export, Commit Track and Render with Plug-in all render through it, and
+   `togeda process` keeps its prints in Bounced Files/.render/print-cache as
+   bounces do (the host starts only on a miss). An Export and a Commit of
+   the same track share a print only when their ranges and tails match.
+6. `analyze --at <track>/<plug-in>`: the track's input (with the prints
+   that feed a bus or Main), through the chain up to the plug-in and with
+   it (later ones bypassed), both read by `analyze-wav`; `heard` says the
+   difference in words (`heardDiff`: loudness, peak, loudness range, crest,
+   punch, low/mid/high, bands against the overall change, width, mono).
+7. `analyze --vs [last|<runs>|<age>|<backup.togeda>]`: the analysis before
+   (Loro `forkAt`, as diff) and now, `heard` per section and track, and the
+   edits.
+10. `agent-brief` is slim by default (43.6 → 11.5 KB: the rules, notation,
+    the guide's section names, every usage); `help <command>` and `guide
+    <section>` give the rest, `agent-brief --full` (`TOGEDA_BRIEF=full`) the
+    old one.
+
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends

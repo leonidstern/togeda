@@ -947,6 +947,12 @@ follow, add one line here in the same PR.
   --xf, auto holds (`9=-6!`), fx rack/macro, and process (Render with
   Plug-in). Fade presets, the ±dB buttons, Close Gaps and the trace's canvas
   senses stay (the critics split).
+- Speed and hearing recs (Leo 2026-11-29, "do recs except 8" on the speed
+  page, "test it after if we should keep it all"): the window keeps plug-in
+  prints (OPFS, `bridge/printCache.ts`) for Export, Commit Track and Render
+  with Plug-in; `togeda process` uses the print cache; `analyze --at
+  <track>/<plug-in>` and `analyze --vs`; a slim `agent-brief` (`--full`
+  keeps the old). Live meters in `watch --window` (8) not taken.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
