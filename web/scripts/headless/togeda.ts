@@ -3371,7 +3371,16 @@ export const OPS: Record<string, Op> = {
         // The plug-in's own text for each value (Leo 2026-11-28): read again from the plug-in when a value was set
         // without it (auto, the TUI, an older run), so "Threshold" says -16.0 dB, not 0.6.
         const cur = s, now = new Map<string, { id: string; text: string; v: number }[]>();
-        if (!learned) await learnParams(o, m.track(t.id) ?? m.masterTrack() ?? t, [s.key], now).catch(() => 0);
+        // Kept by what decides them (headless speed rec 5): the plug-in, its settings and its parameter values. A
+        // second show of the same settings reads no plug-in (Omnisphere 1.9 s → instant).
+        const st = slotState(o, s);
+        const textKey = createHash("sha256").update(JSON.stringify([s.plugin, s.stateHash ?? (st ? createHash("sha256").update(st).digest("hex") : null), s.params])).digest("hex");
+        const textFile = join(KEEP, "cache", "fx-texts", `${textKey}.json`);
+        try { now.set(s.key, JSON.parse(readFileSync(textFile, "utf8"))); } catch { /* not yet */ }
+        if (!learned && !now.has(s.key)) {
+          await learnParams(o, m.track(t.id) ?? m.masterTrack() ?? t, [s.key], now).catch(() => 0);
+          if (now.has(s.key)) { mkdirSync(dirname(textFile), { recursive: true }); writeFileSync(textFile, JSON.stringify(now.get(s.key))); }
+        }
         const live = new Map((now.get(s.key) ?? []).map((x) => [x.id, x]));
         o.readOnly = !learned;
         const p = cur.params, info = (cur.info ?? []).map((x) => ({ ...x, text: live.get(x.id)?.text ?? x.text, v: live.get(x.id)?.v ?? p[x.id] }));
