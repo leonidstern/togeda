@@ -89,6 +89,17 @@ function horizonOf(k: number, latency: number) {
   return Math.min(safe, lead);
 }
 
+// The tracks the page last said are touched, by track: resolved to links again whenever the links change.
+let focusAsked: { track: string; below: string[] }[] = [];
+function resolveFocus() {
+  focusBelow.clear();
+  for (const f of focusAsked) {
+    const k = linkOfTrack.get(f.track);
+    if (k !== undefined) focusBelow.set(k, f.below.map((t) => linkOfTrack.get(t)).filter((d): d is number => d !== undefined && d !== k));
+  }
+  leads();
+}
+
 function leads() {
   if (!buf) return;
   for (const k of trackOfLink.keys()) {
@@ -236,12 +247,8 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       if (ws?.readyState === WebSocket.OPEN) { ws.send(m.data); sentBytes += m.data.byteLength; }
       break;
     case "focus":
-      focusBelow.clear();
-      for (const f of m.tracks) {
-        const k = linkOfTrack.get(f.track);
-        if (k !== undefined) focusBelow.set(k, f.below.map((t) => linkOfTrack.get(t)).filter((d): d is number => d !== undefined && d !== k));
-      }
-      leads();
+      focusAsked = m.tracks;
+      resolveFocus();
       break;
     case "links":
       trackOfLink.clear(); linkOfTrack.clear();
@@ -250,6 +257,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         linkOfStream.delete(streamOfLink.get(k)!); streamOfLink.delete(k);
         if (buf) Atomics.store(i32, word(k, W.cue), 0);
       }
+      resolveFocus();  // a track that just got a plug-in, still touched, leads short at once
       break;
   }
 };

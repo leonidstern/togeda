@@ -22,6 +22,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <climits>
@@ -271,7 +272,8 @@ private:
     std::atomic<uint64_t> focus_{0};
     std::atomic<Chain*> thru_{nullptr};
     std::atomic<int> thruLink_{-1};
-    std::vector<std::shared_ptr<Chain>> thruKept_;  // main thread: every chain thru_ pointed at, kept for the audio thread
+    // main thread: the chain thru_ points at, and ones it pointed at (with when), let go a second after
+    std::vector<std::pair<std::shared_ptr<Chain>, std::chrono::steady_clock::time_point>> thruKept_;
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};

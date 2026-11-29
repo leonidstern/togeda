@@ -1297,7 +1297,9 @@ export class BridgeClient {
     for (const t of touched) for (const d of below(t)) if (!ids.has(d)) ids.set(d, [...below(d)].filter((x) => x !== d));
     const native = this.nativeOnNow;
     if (native && !this.can.has("liveTrack")) { this.focusSent = ""; return; }
-    const sig = `${native ? "n" : "b"}:` + [...ids.keys()].sort().join("|");
+    // Browser: each track's tracks below count too (an Output changed between two touched tracks).
+    const sig = native ? "n:" + [...ids.keys()].sort().join("|")
+      : "b:" + [...ids].map(([t, b]) => `${t}>${[...b].sort().join(",")}`).sort().join("|");
     if (sig === this.focusSent) return;
     if (native && this.focusSent.startsWith("b:")) this.post({ type: "focus", tracks: [] });
     if (!native && this.focusSent.startsWith("n:")) this.send({ t: "nativeFocus", tracks: [] });

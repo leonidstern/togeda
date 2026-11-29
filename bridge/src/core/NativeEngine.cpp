@@ -1177,8 +1177,19 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
                 if (x.link == k && k >= 0) tp = &x;
             float il[B], ir[B];
             if (c && tp && c->playLive(il, ir, B)) {
-                const float g = tp->mute ? 0.0f : tp->gain * tp->vca * s.master;
-                const float gl = g * (tp->pan > 0 ? 1.0f - tp->pan : 1.0f), gr = g * (tp->pan < 0 ? 1.0f + tp->pan : 1.0f);
+                // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
+                const int ti0 = int(tp - s.tracks.data());
+                auto live = [&](const std::atomic<float>& x, int t, float v) {
+                    if (t < 0 || liveControls_.seq[t].load(std::memory_order_acquire) != s.seq) return v;
+                    const float o = x.load(std::memory_order_relaxed);
+                    return std::isnan(o) ? v : o;
+                };
+                const bool own = ti0 < daw::kMaxTracks;
+                const float gain = own ? live(liveControls_.gain[ti0], ti0, tp->gain) : tp->gain;
+                const float pan = own ? live(liveControls_.pan[ti0], ti0, tp->pan) : tp->pan;
+                const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
+                const float g = tp->mute ? 0.0f : gain * tp->vca * main;
+                const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f), gr = g * (pan < 0 ? 1.0f + pan : 1.0f);
                 float pk = 0.0f;
                 for (int i = 0; i < B; ++i) {
                     outL[i] += il[i] * gl;
@@ -1354,10 +1365,20 @@ void NativeEngine::reapMon(bool wait) {
 }
 
 void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
-    if (chain && std::find(thruKept_.begin(), thruKept_.end(), chain) == thruKept_.end()) thruKept_.push_back(chain);
     thru_.store(nullptr, std::memory_order_release);
     thruLink_.store(link, std::memory_order_relaxed);
     thru_.store(chain.get(), std::memory_order_release);
+    // The audio thread reads thru_ once a block: a chain it no longer points at is let go a second later.
+    const auto now = std::chrono::steady_clock::now();
+    for (auto& [c, since] : thruKept_)
+        if (c != chain && since == std::chrono::steady_clock::time_point{}) since = now;
+    std::erase_if(thruKept_, [&](const auto& e) {
+        return e.first != chain && e.second != std::chrono::steady_clock::time_point{} && now - e.second > std::chrono::seconds(1);
+    });
+    bool kept = false;
+    for (auto& [c, since] : thruKept_)
+        if (c == chain) kept = true, since = {};
+    if (chain && !kept) thruKept_.emplace_back(chain, std::chrono::steady_clock::time_point{});
 }
 
 void NativeEngine::monitor(int track, int pair, std::shared_ptr<HardwareHub> hub) {

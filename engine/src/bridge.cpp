@@ -24,6 +24,17 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
     // Starting after the loop's end: the pre-roll must not cross back into it.
     if (t.loop && t.loopEnd > t.loopStart && t.position >= t.loopEnd)
         pre = std::min<int64_t>(pre, t.position - t.loopEnd);
+    // A soft start keeps the notes the instrument holds: the open block is never sent, so what its notes did to
+    // `held` is undone (a note off in it must still go out after the restart).
+    if (mode && L.active && L.part > 0) {
+        const BridgeSendSlot& open = B.send[uint32_t(B.sendW.load(std::memory_order_relaxed)) % kBridgeSlots];
+        for (int e = std::min(open.events, kBridgeEvents) - 1; e >= 0; --e) {
+            const int kind = open.event[e].status & 0xF0, p = open.event[e].data1 & 0x7F;
+            const uint64_t bit = uint64_t(1) << (p & 63);
+            if (kind == 0x90 && open.event[e].data2 > 0) L.held[p >> 6] &= ~bit;
+            else if (kind == 0x80 || kind == 0x90) L.held[p >> 6] |= bit;
+        }
+    }
     L.active = true;
     ++starts_;
     L.epoch = B.epoch.load(std::memory_order_relaxed) + 1;
@@ -68,7 +79,9 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
     Lane& L = lanes_[k];
     BridgeLink& B = links_[k];
     const bool master = track < 0;
-    const bool input = master || (std::size_t(track) < s.receives.size() && s.receives[std::size_t(track)]);
+    // A return a live send can reach takes its input too (a send dragged up from zero is heard in it).
+    const bool input = master || (std::size_t(track) < s.receives.size() && s.receives[std::size_t(track)]) ||
+                       (smooth && std::size_t(track) < s.liveRecv.size() && s.liveRecv[std::size_t(track)]);
     const int latency = std::max(0, B.latency.load(std::memory_order_relaxed));
     const int horizon = std::clamp(std::max(B.horizon.load(std::memory_order_relaxed), latency + 2 * kBridgeBlock),
                                    2 * kBridgeBlock, kBridgeRet - 4 * kBridgeBlock);
@@ -144,11 +157,18 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 const uint64_t still[2] = {follow ? L.held[0] : 0, follow ? L.held[1] : 0};
                 const int offs = k;
                 k += noteEvents(s, track, r.position, n, ev + k, room - k, chase);
-                if (still[0] | still[1]) {  // the chase's note ons for notes held on: dropped
+                if (still[0] | still[1]) {  // the chase's note ons for notes held on: dropped (a note starting here stays)
+                    uint64_t starts[2] = {0, 0};
+                    NoteEvent here[kBridgeEvents];
+                    const int nh = noteEvents(s, track, r.position, 1, here, kBridgeEvents, false);
+                    for (int e = 0; e < nh; ++e)
+                        if ((here[e].status & 0xF0) == 0x90 && here[e].data2 > 0)
+                            starts[(here[e].data1 & 0x7F) >> 6] |= uint64_t(1) << (here[e].data1 & 63);
                     int w = offs;
                     for (int e = offs; e < k; ++e) {
                         const int p = ev[e].data1 & 0x7F;
-                        const bool again = ev[e].frame == 0 && (ev[e].status & 0xF0) == 0x90 && (still[p >> 6] >> (p & 63) & 1);
+                        const bool again = ev[e].frame == 0 && (ev[e].status & 0xF0) == 0x90 &&
+                                           (still[p >> 6] >> (p & 63) & 1) && !(starts[p >> 6] >> (p & 63) & 1);
                         if (!again) ev[w++] = ev[e];
                     }
                     k = w;

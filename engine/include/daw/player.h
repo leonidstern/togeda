@@ -354,6 +354,7 @@ public:
 private:
     const Snapshot* xfSnap_ = nullptr;
     int xfLeft_ = 0;
+    TrackSmooth xfSmooth_[kMaxTracks];  // the fader ramps the song before an edit fades out with
     // Crossfades `frames` of out (from playback) with where playback was, as
     // far as a running transport fade goes.
     void fade(const Snapshot& s, float* outL, float* outR, int frames);

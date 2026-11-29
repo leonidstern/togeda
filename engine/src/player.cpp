@@ -782,7 +782,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
     } else {
         renderClips(s, target, firstClip(s, target), pos, frames, outL, outR);
     }
-    if (s.receives[std::size_t(target)])
+    if (buffered(target))  // a return a send dragged up from zero reaches it too (live)
         for (int i = 0; i < frames; ++i) {
             outL[i] += rb.left(target)[i];
             outR[i] += rb.right(target)[i];
@@ -867,6 +867,11 @@ bool sameUnder(const Snapshot& a, const Snapshot& b, int64_t lo, int64_t hi) {
             if (s.clips[k].start < hi && s.clips[k].start + s.clips[k].length > lo) return &s.clips[k++];
         return nullptr;
     };
+    const auto sameEnv = [&](int x, int y) {  // a clip gain line's points, not only whether there is one
+        const bool hx = x >= 0 && std::size_t(x) < a.envs.size(), hy = y >= 0 && std::size_t(y) < b.envs.size();
+        if (!hx || !hy) return hx == hy;
+        return a.envs[std::size_t(x)].at == b.envs[std::size_t(y)].at && a.envs[std::size_t(x)].db == b.envs[std::size_t(y)].db;
+    };
     for (int seen = 0; seen < 256; ++seen) {
         const ClipPlay* x = next(a, i);
         const ClipPlay* y = next(b, j);
@@ -876,7 +881,7 @@ bool sameUnder(const Snapshot& a, const Snapshot& b, int64_t lo, int64_t hi) {
             x->fadeOut != y->fadeOut || x->inShape != y->inShape || x->outShape != y->outShape ||
             x->inCurve != y->inCurve || x->outCurve != y->outCurve || x->order != y->order ||
             x->xfadeIn != y->xfadeIn || x->xfadeOut != y->xfadeOut || x->stream != y->stream ||
-            x->streamAt != y->streamAt || (x->env < 0) != (y->env < 0))
+            x->streamAt != y->streamAt || !sameEnv(x->env, y->env))
             return false;
     }
     return false;  // too many to tell: crossfade
@@ -970,6 +975,9 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         const bool inside = looping && t.position < t.loopEnd;
         int n = frames - done;
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
+        // The song before an edit fades out from the same fader ramps (a copy: the ramps advance once).
+        const bool xf = xfSnap_ && xfLeft_ > 0 && !mixed;
+        if (xf && sm) std::copy(smooth_, smooth_ + kMaxTracks, xfSmooth_);
         if (!mixed)
             route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
                   tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live);
@@ -984,12 +992,12 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
                 outL[done + i] *= m0 + dm * float(i);
                 outR[done + i] *= m0 + dm * float(i);
             }
-        if (xfSnap_ && xfLeft_ > 0 && !mixed) {
+        if (xf) {
             // An edit under the playhead: the song before it fades into this one (plug-in tracks' audio is the
             // same in both).
             const int m = std::min(n, xfLeft_);
             float oL[kMaxBlock] = {}, oR[kMaxBlock] = {}, pk[kMaxTracks] = {};
-            route(*xfSnap_, t.position, m, ext, done, -1, rb_, oL, oR, pk, -1, nullptr, nullptr);
+            route(*xfSnap_, t.position, m, ext, done, -1, rb_, oL, oR, pk, -1, nullptr, nullptr, sm ? xfSmooth_ : nullptr);
             for (int i = 0; i < m; ++i) {
                 const float g = m0 + dm * float(i);
                 const float x = float(kDeclick - xfLeft_ + i + 1) / float(kDeclick);

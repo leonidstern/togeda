@@ -535,8 +535,9 @@ Togeda says so. It's there within a minute.
   reaches the plug-ins your track plays into: move a fader into a return's
   reverb or a limiter on Main and you hear it right away, smoothly.
 - **Tails ring on.** Jump or change the loop while the project plays and
-  reverbs, delays and held notes carry on instead of cutting off. Tracks
-  without plug-ins play from the new place at once.
+  reverbs, delays and held notes carry on instead of cutting off. With no
+  plug-in on Main, tracks without plug-ins play from the new place at once;
+  with one, the project waits a moment for Main's plug-ins, as before.
 - **No clicks.** Adding or removing a plug-in fades it in or out, and an
   edit under the playhead (a deleted clip, a clip gain change) crossfades.
 - Main's loudness meter and Mono work too.

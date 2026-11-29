@@ -318,8 +318,9 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     if (n < 2) return;
     // Nothing runs the chain (stopped, and not played live): what's played now must not all go off at the next
     // Play, some notes without their note-offs.
-    if (nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) return;
+    // Expired together, so a queued note on never waits without its note off.
     std::lock_guard<std::mutex> lock(liveMutex_);
+    if (nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) { nLive_ = 0; return; }
     if (nLive_ >= int(std::size(liveQ_))) return;
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
@@ -348,6 +349,8 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     MidiEvent merged[kMaxEvents];
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
+        // Queued before a long gap with no blocks (stopped): expired, not played at once.
+        if (live.owns_lock() && nLive_ > 0 && nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) nLive_ = 0;
         if (live.owns_lock() && nLive_ > 0) {
             int k = 0;
             for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
@@ -379,6 +382,8 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
             // and line output up with this position again.
+            // Only a new epoch the stream asked for is soft: a gap inside one (blocks dropped) still resets.
+            const bool soft = (h.flags & kSoft) != 0 && h.epoch != epoch_;
             epoch_ = h.epoch;
             base_ = h.pos;
             nextIn_ = h.pos;
@@ -389,7 +394,6 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // A jump or a loop change while playing (kSoft): the plug-ins keep their state and the notes they hold
             // (the stream lets go of what no longer sounds), so a reverb or delay rings on (Leo 2026-11-29, live
             // edits 6 and 9), as in Pro Tools and Live.
-            const bool soft = (h.flags & kSoft) != 0;
             ++resets_;
             if (!soft) std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
@@ -535,9 +539,9 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             }
         }
         latency = epochLatency_;
+        nextIn_ += h.frames;  // under the lock, as playLive's blocks
+        if (monitorBlock_) return;  // playLive mixes it in itself
     }
-    nextIn_ += h.frames;
-    if (monitorBlock_) return;  // playLive mixes it in itself
     // A render chain (an export, Commit) with a plug-in that stopped working
     // sends nothing more: the page fails it, naming the plug-in, rather than
     // finish a file without it.
