@@ -261,7 +261,8 @@ console.log(JSON.stringify({ name: basename(file), size: statSync(file).size, w:
     } else console.log("skip: analyze --vs (togeda-render isn't built)");
     if (built("togeda-render") && built("daw-bridge-headless")) {
       togeda("mix", R, "kick", "--volume", "0");
-      togeda("fx", R, "kick", "add", "Test:Bridge:Gain:1", "--param", "gain=0.25");
+      togeda("fx", R, "kick", "add", "Test:Bridge:Gain:1");
+      togeda("fx", R, "kick", "param", "1", "gain", "0.25"); // 0.5x: -6 dB
       const tap = JSON.parse(togeda("analyze", R, "--at", "kick/1"));
       ok(tap.heard.some((h) => /^loudness -[5-7](\.\d)? LU/.test(h)) && !tap.heard.some((h) => /^more|^less|crest/.test(h)), `analyze --at hears Test Gain take about 6 dB off and nothing else (${tap.heard.join("; ")})`);
       // The process print cache: the same clips through the same plug-in again (the project put back as it was)

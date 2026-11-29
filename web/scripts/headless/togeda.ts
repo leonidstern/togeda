@@ -673,9 +673,10 @@ function heardDiff(a: Look, b: Look): string[] {
     const v = d(a.balance[k], b.balance[k]);
     if (v !== null && Math.abs(v) >= 2) out.push(`${k.replace("Percent", "")} share ${sign(v)} points (${a.balance[k]} → ${b.balance[k]} %)`);
   }
-  // Tone: a band's change beyond the overall level change, so a louder mix doesn't read as "more of everything".
-  const tone = b.bands.map((x, i) => ({ hz: x.hz, v: d(a.bands[i]?.db, x.db) })).filter((x): x is { hz: number; v: number } => x.v !== null)
-    .map((x) => ({ hz: x.hz, v: r1(x.v - (lu ?? 0)) })).filter((x) => Math.abs(x.v) >= 1.5).sort((x, y) => Math.abs(y.v) - Math.abs(x.v)).slice(0, 6);
+  // Tone: togeda-render gives each band in dB against the whole, so a louder mix doesn't read as "more of
+  // everything" (subtracting the loudness change again made a plain gain read as +6 dB in every band).
+  const tone = b.bands.map((x, i) => ({ hz: x.hz, v: d(a.bands[i]?.db, x.db) })).filter((x): x is { hz: number; v: number } => x.v !== null && Number.isFinite(x.v))
+    .filter((x) => Math.abs(x.v) >= 1.5).sort((x, y) => Math.abs(y.v) - Math.abs(x.v)).slice(0, 6);
   for (const x of tone) out.push(`${x.v > 0 ? "more" : "less"} around ${x.hz >= 1000 ? `${r1(x.hz / 1000)} kHz` : `${Math.round(x.hz)} Hz`}: ${sign(x.v)} dB against the rest`);
   const corr = a.mono.correlation != null && b.mono.correlation != null ? Math.round((b.mono.correlation - a.mono.correlation) * 100) / 100 : null;
   if (corr !== null && Math.abs(corr) >= 0.05) out.push(`${corr < 0 ? "wider" : "narrower"}: L/R correlation ${a.mono.correlation} → ${b.mono.correlation}`);
@@ -745,9 +746,14 @@ async function analyzeAt(o: Open, spec: string, b: { from?: string; to?: string 
     const through = async (upto: number, out: string) => {
       ws.h ??= await openHost();
       const slots = t.fx.map((sl, i) => ({ key: sl.key, plugin: sl.plugin, bypass: i > upto || (i < upto ? fxOff(t, sl) : false), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
-      const ev = join(dir, `ev${idx}.bin`);
+      // printChain deletes its input and events when done: each pass gets its own copies (the input is read again
+      // as "before" for the first plug-in, and twice for a later one).
+      const ev = join(dir, `ev${idx}.bin`), inCopy = join(dir, `tap-in-${upto}.f32`), evCopy = join(dir, `tap-ev-${upto}.bin`);
+      copyFileSync(input, inCopy);
+      const hasEv = idx >= 0 && existsSync(ev);
+      if (hasEv) copyFileSync(ev, evCopy);
       await printChain(ws.h.ws, { id: `render:tap:${randomUUID().slice(0, 8)}`, name: t.name, trackName: `${t.name} (analyze)`, project: o.project, projectName: o.name, slots,
-        input, output: out, ...(idx >= 0 && existsSync(ev) ? { events: ev } : {}), frames, at, bpm, sigNum, sigDen });
+        input: inCopy, output: out, ...(hasEv ? { events: evCopy } : {}), frames, at, bpm, sigNum, sigDen });
       return out;
     };
     const look = (f32: string, wav: string) => {
@@ -2773,7 +2779,7 @@ const changeLine = (c: Change) => (c.kind === "changed" ? `~ ${c.what}: ${JSON.s
 /** The project as it was just before `since` (an ISO time or "10m" ago) or before the last `runs` named runs. */
 function before(o: Open, opts: { since?: string; runs?: number }): Open {
   const all = [...o.doc.getAllChanges()].flatMap(([peer, list]) => list.map((c) => ({ peer, c })));
-  let cut: number;
+  let cut: number, cutLamport = Infinity;
   if (opts.since) {
     const m = /^(\d+(?:\.\d+)?)\s*(s|m|h)$/.exec(opts.since);
     cut = m ? Date.now() / 1000 - Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2] as "s"] : Date.parse(opts.since) / 1000;
@@ -2783,11 +2789,15 @@ function before(o: Open, opts: { since?: string; runs?: number }): Open {
     const n = Math.max(1, opts.runs ?? 1);
     if (!runs.length) throw new Error("no named runs in this project yet: use --since");
     const msgs = new Set(runs.slice(0, n));
-    cut = Math.min(...all.filter((x) => x.c.message && msgs.has(x.c.message)).map((x) => x.c.timestamp));
+    // By Lamport time, not seconds: runs a second apart (or less) share a timestamp, and cutting by time took
+    // the run before too (analyze --vs heard two runs' edits as one).
+    cut = Infinity;
+    cutLamport = Math.min(...all.filter((x) => x.c.message && msgs.has(x.c.message)).map((x) => x.c.lamport));
   }
-  // Every change before the cut (by time; a change with no time counts as before), as a version to fork at.
+  // Every change before the cut (by time, or by Lamport time for runs; a change with no time counts as before), as a version to fork at.
   const vv = new Map<`${number}`, number>();
-  for (const { peer, c } of all) if (!c.timestamp || c.timestamp < cut) vv.set(peer, Math.max(vv.get(peer) ?? 0, c.counter + c.length));
+  const early = (c: { timestamp: number; lamport: number }) => (cutLamport < Infinity ? c.lamport < cutLamport : !c.timestamp || c.timestamp < cut);
+  for (const { peer, c } of all) if (early(c)) vv.set(peer, Math.max(vv.get(peer) ?? 0, c.counter + c.length));
   const doc = o.doc.forkAt(o.doc.vvToFrontiers(VersionVector.parseJSON(vv)));
   return { ...o, doc, model: new Model(doc as never, "agent") };
 }
