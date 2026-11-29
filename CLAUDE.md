@@ -975,6 +975,13 @@ follow, add one line here in the same PR.
   bars and `--beats`, `loop --in … --save …` (a loop library of WAVs). Not
   taken: overlap-add seams, a self-similarity map, a bars-only read, beat
   warp markers, Find Loops in the app (mockups first), learning picks.
+- Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
+  reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
+  curve; `music` `tempoAt`), the low end's hits vote only between the pick,
+  its double and its slips, and `web/scripts/tempo-bench.mjs` keeps it honest
+  (local-tests; real takes from ~/.togeda/tempo-takes.json, never in the
+  repo). Not taken: a tempogram (2), name hints (3), Identify Beat (5), a
+  neural tracker (7), the paired FFT (8).
 - CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new

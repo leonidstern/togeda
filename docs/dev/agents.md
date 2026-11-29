@@ -468,6 +468,30 @@ tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
 and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
 
+**Tempo per stretch** (Leo 2026-11-29, tempo recs 1, 4 and 6): the engine's
+`findBeats` (engine/src/media/beats.cpp; music, sounds, loop and the app's
+Auto-Warp) reads the tempo in windows of 12 s every 4 s: autocorrelation of a
+slightly smoothed onset envelope (each peak's top by a parabola) times a
+log-normal around 120 BPM. The low end's hits (a 6 dB rise under 150 Hz) then
+vote between that pick, its double and its slips (2/3, 3/4, 4/5 and back): a
+slip wins when the hits gather on its sixteenths 2.5 times better (phases'
+circular mean at the best period within half a lag); the double only with
+about a kick a beat whose phases cancel at the slow beat; the 2/3 slip not
+when the slow beat's triplets hold the hits as well (swing). Octaves stay the
+autocorrelation's and the prior's, since a finer grid always gathers at least
+as well. A Viterbi path through the windows (jump cost 40 times the squared
+log2 change) gives a tempo curve, the beats are laid along it, and `music
+--json` has `tempoAt` (every 8 bars). The busy-track check in togeda-render's
+music (above) is gone: it turned a right 136 into 108.8. Bench:
+`web/scripts/tempo-bench.mjs` (local-tests): made-up takes with the 2/3, 3/4
+and 4/5 traps, off-sixteenth bass, swing, a change 136 to 110, a drift 120 to
+126.4 and no drums, within 2% (3% drift); `--takes <json>` (default
+~/.togeda/tempo-takes.json, `[{file, bpm}]`) adds real takes, reported only.
+Before: 6 of 9 failed; now all pass. Groove bench 0.88 / 0.96 / 0.78 clean
+(was 0.81 / 0.83 / 0.79), 0.83 / 0.86 / 0.87 busy, 0.78 / 0.74 / 0.86
+electronic; hip-hop at 96 and swung 124 now read right. Left: DnB at 174
+read half time on two of four takes.
+
 **CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route
 <t> --output <track|group|return|main>` (Output, Model.setAudioTo), `group
 <name> <tracks>` and `--ungroup` (summing groups), `vca <name> <tracks>`,
@@ -489,7 +513,7 @@ Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
 `loop <p> <#clip>` lists a recording's 1, 2, 3, 4, 6, 8, 12 and 16 bar loops (`--bars`;
 `--beats n` beats a bar, else the project's signature, else 4),
 best first; `--pick n` makes one (`--import <p>` for a file). The bars are
-`togeda-render music`'s (`barStarts`, with its busy-track tempo check), shifted
+`togeda-render music`'s (`barStarts`, along the tempo curve), shifted
 together onto the low end's hits when the beat finder locked onto a sixteenth
 (`phaseFix`), then each line onto its hit (onsets, 1 ms ahead, the quietest
 sample within 0.5 ms). Each seam is judged against the recording's own audio

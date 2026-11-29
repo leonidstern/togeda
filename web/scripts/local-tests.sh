@@ -404,6 +404,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     # With the app: the open window's pickup and the agent in its toolbar too.
     run_e2e headless-e2e ${APP_BUNDLE:+"TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"}
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
+    run_e2e tempo-bench   # the tempo finder on made-up takes (slips, swing, a change, drift) and ~/.togeda/tempo-takes.json
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
     run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
     run_e2e section-bench # section cuts found from the sound alone, on songs with known sections

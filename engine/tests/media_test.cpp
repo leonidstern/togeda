@@ -595,6 +595,43 @@ void testBeats() {
             for (size_t j = 0; j < 2; ++j) onBar = onBar || std::abs(double(g.beats[g.downbeat]) / rate - bars[j]) < 0.010;
         check(onBar, lead ? "beats: drums alone, bars from where they start" : "beats: drums alone from the first sample, bars from there");
     }
+    // Tempo recs 1 and 4 (2026-11-29): a loud part every 5 sixteenths over a quieter kick on every beat reads as a
+    // beat at 4/5 of the tempo by the autocorrelation alone (a jam read 108.8 for 136); the kicks vote it back. And a
+    // take that changes from 136 to 110 gets beats at each tempo, not one tempo for both.
+    {
+        const auto made = [&](double secs, auto bpmAt, auto part) {
+            std::vector<float> o(size_t(2 * rate * secs), 0.0f);
+            const auto add = [&](double at, double amp, double hz, double decay, double len) {
+                const size_t f0 = size_t(at * rate);
+                for (size_t i = 0; i < size_t(len * rate) && 2 * (f0 + i) + 1 < o.size(); ++i) {
+                    const double v = amp * std::sin(2 * kPi * hz * double(i) / rate) * std::exp(-double(i) / (decay * rate));
+                    o[2 * (f0 + i)] += float(v), o[2 * (f0 + i) + 1] += float(v);
+                }
+            };
+            size_t k = 0;
+            for (double t = 0.25; t < secs - 0.5; t += 60 / bpmAt(t) / 4, ++k) part(k, t, add);
+            return o;
+        };
+        const auto kickAndStab = [](size_t k, double t, auto& add) {
+            if (k % 4 == 0) { add(t, 0.35, 50, 0.08, 0.25); add(t, 0.05, 3000, 0.01, 0.03); }
+            if (k % 5 == 0) { add(t, 0.2, 440, 0.06, 0.2); add(t, 0.2, 554, 0.06, 0.2); add(t, 0.2, 659, 0.06, 0.2); }
+        };
+        const auto trap = made(40, [](double) { return 136.0; }, kickAndStab);
+        const BeatGrid g = findBeats(trap.data(), trap.size() / 2, 2, rate);
+        check(std::abs(g.bpm - 136) < 2, "beats: a part every 5 sixteenths doesn't pull the tempo to 4/5");
+        const auto kicks = [](size_t k, double t, auto& add) {
+            if (k % 4 == 0) { add(t, 0.6, 50, 0.08, 0.25); add(t, 0.05, 3000, 0.01, 0.03); }
+            if (k % 2 == 1) add(t, 0.05, 7000, 0.005, 0.02);
+        };
+        const auto change = made(90, [](double t) { return t < 45 ? 136.0 : 110.0; }, kicks);
+        const BeatGrid c = findBeats(change.data(), change.size() / 2, 2, rate);
+        const auto bpmNear = [&](double sec) {
+            for (size_t i = 0; i + 4 < c.beats.size(); ++i)
+                if (double(c.beats[i]) / rate >= sec) return 60.0 * 4 * rate / double(c.beats[i + 4] - c.beats[i]);
+            return 0.0;
+        };
+        check(std::abs(bpmNear(20) - 136) < 2 && std::abs(bpmNear(70) - 110) < 2, "beats: a tempo change is followed, 136 then 110");
+    }
     std::vector<float> hum(size_t(2 * 48000 * 20));
     for (size_t i = 0; i < hum.size() / 2; ++i) hum[2 * i] = hum[2 * i + 1] = 0.3f * float(std::sin(2 * kPi * 220 * double(i) / 48000));
     const BeatGrid h = findBeats(hum.data(), hum.size() / 2, 2, 48000);

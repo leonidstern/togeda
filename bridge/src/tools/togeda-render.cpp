@@ -734,100 +734,10 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
         grid.beats.insert(grid.beats.begin(), front.begin(), front.end());
         grid.downbeat += uint32_t(front.size());
     }
-    // Tempo check for busy tracks (Leo 2026-11-28, "test on busy tracks"): an arpeggio or shaker on every 16th
-    // makes 2/3, 3/4 or 4/3 of the tempo look as good to the beat finder. The kick and snare decide: their
-    // onsets (flux under 150 Hz, and 1.5-5 kHz at half weight) should repeat at the beat, two beats and the
-    // bar. Each related tempo is scored so, a little toward 120 BPM, and the beats are laid again, evenly,
-    // when another wins clearly.
-    if (grid.beats.size() >= 8 && grid.confidence > 2) {
-        constexpr size_t TN = 2048, TH = 512;
-        std::vector<double> tw(TN), prevL(TN / 2, 0.0), env, envLow, envMid;
-        for (size_t i = 0; i < TN; ++i) tw[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(TN - 1));
-        // The spectra in blocks of frames on all cores (log power of the bins up to 5 kHz), the flux in order.
-        const size_t nTF = frames >= (long long)TN ? size_t((frames - (long long)TN) / (long long)TH + 1) : 0, KT = size_t(5000.0 * TN / kRate) + 1, BLK = 2048;
-        std::vector<double> lgs(BLK * KT);
-        for (size_t b0 = 0; b0 < nTF; b0 += BLK) {
-            const size_t nb = std::min(BLK, nTF - b0);
-            parallelFor(nb, [&](size_t j) {
-                std::vector<double> xr(TN), xi(TN);
-                const size_t at = (b0 + j) * TH;
-                for (size_t i = 0; i < TN; ++i) xr[i] = mono[at + i] * tw[i], xi[i] = 0;
-                fft(xr, xi);
-                for (size_t k = 1; k < KT; ++k) lgs[j * KT + k] = std::log10(xr[k] * xr[k] + xi[k] * xi[k] + 1e-9);
-            });
-            for (size_t j = 0; j < nb; ++j) {
-                double fl = 0, fLow = 0, fMid = 0;
-                for (size_t k = 1; k < TN / 2; ++k) {
-                    const double f = double(k) * kRate / double(TN);
-                    const bool low = f >= 30 && f < 150, mid = f >= 1500 && f < 5000;
-                    if (!low && !mid) continue;
-                    const double lg = lgs[j * KT + k], d = lg - prevL[k];
-                    if (d > 0) fl += (low ? 1.0 : 0.5) * d, (low ? fLow : fMid) += d;
-                    prevL[k] = lg;
-                }
-                env.push_back(fl), envLow.push_back(fLow), envMid.push_back(fMid);
-            }
-        }
-        double mean = 0;
-        for (double v : env) mean += v / double(std::max<size_t>(1, env.size()));
-        for (double& v : env) v = std::max(0.0, v - mean);
-        const auto ac = [&](double lag) {
-            const size_t l = size_t(std::lround(lag));
-            if (l == 0 || l >= env.size()) return 0.0;
-            double sum = 0;
-            for (size_t i = 0; i + l < env.size(); ++i) sum += env[i] * env[i + l];
-            return sum / double(env.size() - l);
-        };
-        const double period = (double(grid.beats.back()) - double(grid.beats.front())) / double(grid.beats.size() - 1);
-        const double bpm0 = 60.0 * kRate / period;
-        // How much a bar's worth of kick and snare onsets falls in the same places bar after bar (folded over
-        // 4 beats into 48 slots; the share of the 8 fullest): a drum pattern repeats exactly at the right
-        // tempo (or twice it), and smears at 4/3, 2/3 or 4/5 of it (syncopated beats fool the plain score).
-        const auto repeats = [&](const std::vector<double>& e, double barFrames) {
-            std::array<double, 48> h{};
-            double tot = 0, mn = 0;
-            for (double v : e) mn += v / double(std::max<size_t>(1, e.size()));
-            for (size_t i = 0; i < e.size(); ++i) { const double v = std::max(0.0, e[i] - mn); h[size_t(std::fmod(double(i), barFrames) / barFrames * 48) % 48] += v; tot += v; }
-            std::sort(h.begin(), h.end(), std::greater<>());
-            double top = 0;
-            for (int k = 0; k < 8; ++k) top += h[size_t(k)];
-            return tot > 0 ? top / tot : 0.0;
-        };
-        const auto score = [&](double bpm) {
-            const double T = 60.0 * kRate / bpm / double(TH), prior = std::exp(-0.5 * std::pow(std::log2(bpm / 120.0) / 1.0, 2));
-            const double rep = repeats(envLow, 4 * T) + repeats(envMid, 4 * T);
-            return (ac(T) + ac(2 * T) + ac(4 * T)) * (0.5 + prior) * rep * rep;
-        };
-        double best = bpm0, bestS = score(bpm0);
-        const double base = bestS;
-        for (double r : {2.0 / 3, 3.0 / 4, 4.0 / 5, 4.0 / 3, 3.0 / 2, 5.0 / 4, 0.5, 2.0}) {
-            const double b = bpm0 * r;
-            if (b < 60 || b > 200) continue;
-            const double sc = score(b);
-            if (std::getenv("TOGEDA_TEMPO_DEBUG")) std::fprintf(stderr, "tempo %.1f: %.3g (found %.1f: %.3g)\n", b, sc, bpm0, base);
-            if (sc > bestS) bestS = sc, best = b;
-        }
-        if (best != bpm0 && bestS > 1.15 * base) {
-            // Even beats at the new tempo, fine-tuned (±3%) with their phase to where the kicks and snares land most.
-            double bestPh = 0, bestSum = -1, T = 60.0 * kRate / best;
-            for (double b = best * 0.97; b <= best * 1.03; b += 0.05) {
-                const double Tb = 60.0 * kRate / b;
-                for (int k = 0; k < 64; ++k) {
-                    const double ph = Tb * k / 64;
-                    double sum = 0;
-                    for (double t = ph; t < double(frames); t += Tb) { const size_t f = size_t(t / double(TH)); if (f < env.size()) sum += env[f] + (f + 1 < env.size() ? env[f + 1] : 0); }
-                    if (sum > bestSum) bestSum = sum, bestPh = ph, T = Tb, best = b;
-                }
-            }
-            grid.beats.clear();
-            // A rise shows once the onset is well into its window (as the hits below count it): 0.85 of it.
-            double t0 = bestPh + 0.85 * double(TN);
-            while (t0 - T >= 0) t0 -= T;
-            for (double t = t0; t < double(frames); t += T) grid.beats.push_back(uint32_t(t));
-            grid.bpm = best;
-            grid.downbeat = 0;
-        }
-    }
+    // The busy-track tempo check that was here (Leo 2026-11-28) re-laid the whole take at one related tempo when
+    // its kick-and-snare repetition scored better; it turned a right 136 into 108.8 (a steady kick repeats every
+    // 5 beats as well as every 4). The beat finder now weighs the low end's hits itself, per stretch (tempo recs 1
+    // and 4, 2026-11-29), and its beats stand.
     // Chroma frames (16384, hop 4096): harmony 110 Hz to 2 kHz, bass 40 to 220 Hz.
     constexpr size_t N = 16384, H = 4096;  // 2.9 Hz a bin: bass notes a semitone apart stay apart
     const size_t nCF = frames >= (long long)N ? size_t((frames - (long long)N) / (long long)H + 1) : 0;
