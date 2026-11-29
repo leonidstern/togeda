@@ -700,10 +700,12 @@ paths.
 
 ## CI and releases
 
-The `Bridge` workflow runs only when `bridge/` changes. Pull requests get the
-Linux job (end-to-end test with the VST3 SDK's sample delay and our test
-CLAP). On `main` the macOS and Windows jobs also run, and the publish job.
-A manual run with **windows_only** builds and checks just the Windows app
+The `Bridge` workflow runs on pull requests that change `bridge/` and are
+ready (not drafts): the Linux job (end-to-end test with the VST3 SDK's sample
+delay and our test CLAP). Nothing runs on a push to `main`. A release is a
+manual run on `main` (Actions › Bridge › Run workflow): the macOS and Windows
+jobs, then the publish job (Leo 2026-11-29: macOS minutes count 10x, and a
+build on every merge was most of the repo's Actions use). A manual run with **windows_only** builds and checks just the Windows app
 (its window's screenshot is in the `Togeda-windows-screens` artifact):
 
 - **Mac:** signed with Developer ID, notarized and stapled when the secrets

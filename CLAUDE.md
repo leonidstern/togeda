@@ -85,6 +85,15 @@ follow, add one line here in the same PR.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and
   similar). Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
+- Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
+  clean actions storage"): open pull requests as **drafts** (they run
+  nothing), push freely, mark ready once when done; nothing of Bridge runs
+  on main: the Mac and Windows app release is a manual Bridge run on main
+  (start it when Leo wants a Bridge change out); Deploy staging redeploys
+  only the Railway services whose code changed (a manual run deploys all);
+  the engine jobs run only when engine/ changed (smoke reads the cache);
+  artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
+  deletes old artifacts and caches.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
