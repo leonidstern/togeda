@@ -52,8 +52,8 @@ export function createPluginPanel(h: PanelHost) {
     const name = presetName(b64), was = presetName(s.state ?? (s.stateHash ? fxState(s.stateHash) : null));
     return name && name !== was ? `${t.name}: ${s.name} preset → ${name}` : undefined;
   };
-  function saveInline(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
-    if (h.model.setFxState(track, key, plugin, data, params, settingsMessage(track, key, data)) || warned.has(`${track}|${key}`)) return;
+  function saveInline(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[], kept?: Record<string, number>) {
+    if (h.model.setFxState(track, key, plugin, data, params, settingsMessage(track, key, data), kept) || warned.has(`${track}|${key}`)) return;
     warned.add(`${track}|${key}`);
     const name = h.model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.name ?? "This plug-in";
     h.toast(`${name}'s settings are too big to share (${Math.round((data.length * 3) / 4 / 1024)} KB). Others get its knob values only.`);
@@ -144,9 +144,11 @@ export function createPluginPanel(h: PanelHost) {
       const k = `${track}|${key}`, n = (saves.get(k) ?? 0) + 1;
       saves.set(k, n);
       const latest = () => saves.get(k) === n && h.canEdit();
+      // The kept values as the reply came: one changed while the settings are stored is newer and stays.
+      const kept = { ...(h.model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.params ?? {}) };
       storeFxState(h.project(), data).then(
-        (hash) => { if (latest()) h.model.setFxStateHash(track, key, plugin, hash, withSteps, settingsMessage(track, key, data)); },
-        () => { if (latest()) saveInline(track, key, plugin, data, withSteps); });
+        (hash) => { if (latest()) h.model.setFxStateHash(track, key, plugin, hash, withSteps, settingsMessage(track, key, data), kept); },
+        () => { if (latest()) saveInline(track, key, plugin, data, withSteps, kept); });
     },
     /**
      * A parameter the plug-in changed itself (its own window): into the

@@ -983,7 +983,7 @@ export class BridgeClient {
       // from the plug-in itself, so a patch loaded in its own window a moment ago prints too. Its kept parameter
       // values stay out then (the settings hold them). Saved settings only for a plug-in not playing here.
       const live = (key: string) => this.chains.get(trackId)?.slots.some((x) => x.key === key && x.status === "ok")
-        ? this.slotState(trackId, key).then((r) => r.data, () => null) : Promise.resolve(null);
+        ? this.slotState(trackId, key).then((r) => r.data || null, () => null) : Promise.resolve(null); // an empty blob: none
       const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => {
         const now = await live(s.key);
         return { key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},

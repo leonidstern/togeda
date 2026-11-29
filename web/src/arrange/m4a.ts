@@ -131,43 +131,53 @@ const child = (v: DataView, b: Box | undefined, type: string, skip = 0) => b && 
 /**
  * Starts the file's one audio track `priming` samples into its media and
  * plays `frames` of it (an elst), with the movie's timescale at the sample
- * rate so the length is exact. The muxer writes moov before mdat (fastStart),
- * so the chunk offsets move by the box added.
+ * rate so the length is exact, and marks every packet as needing the one
+ * before it (a "roll" sample group, distance -1), as Apple's AAC files do for
+ * this edit. The muxer writes moov before mdat (fastStart), so the chunk
+ * offsets move by the boxes added.
  */
 export function withEditList(file: ArrayBuffer, rate: number, frames: number, primingFrames: number): Uint8Array {
-  const edtsSize = 8 + 28;
-  let v = new DataView(file);
-  const top = boxes(v, 0, file.byteLength);
+  const v0 = new DataView(file);
+  const top = boxes(v0, 0, file.byteLength);
   const moov = top.find((b) => b.type === "moov"), mdat = top.find((b) => b.type === "mdat");
-  const trak = child(v, moov, "trak"), tkhd = child(v, trak, "tkhd");
-  if (!moov || !mdat || !trak || !tkhd || moov.at > mdat.at || child(v, trak, "edts")) return new Uint8Array(file);
-  const cut = tkhd.at + tkhd.size;
-  const out = new Uint8Array(file.byteLength + edtsSize);
-  out.set(new Uint8Array(file, 0, cut));
-  out.set(new Uint8Array(file, cut), cut + edtsSize);
-  v = new DataView(out.buffer);
+  const trak = child(v0, moov, "trak"), tkhd = child(v0, trak, "tkhd");
+  const mdia = child(v0, trak, "mdia"), minf = child(v0, mdia, "minf"), stbl = child(v0, minf, "stbl");
+  const stsz = child(v0, stbl, "stsz", 0);
+  if (!moov || !mdat || !trak || !tkhd || !stbl || !stsz || moov.at > mdat.at || child(v0, trak, "edts") || child(v0, stbl, "sgpd")) return new Uint8Array(file);
+  const packets = v0.getUint32(stsz.at + 16);
+  const tag = (o: Uint8Array, at: number, t: string) => { for (let i = 0; i < 4; i++) o[at + i] = t.charCodeAt(i); };
   // edts > elst (version 0): one edit, from the first heard sample, at normal speed.
-  let p = cut;
-  v.setUint32(p, edtsSize); out.set([0x65, 0x64, 0x74, 0x73], p + 4);
-  v.setUint32(p + 8, 28); out.set([0x65, 0x6c, 0x73, 0x74], p + 12);
-  v.setUint32(p + 16, 0); v.setUint32(p + 20, 1);
-  v.setUint32(p + 24, frames); v.setInt32(p + 28, primingFrames); v.setUint32(p + 32, 1 << 16);
-  v.setUint32(moov.at, moov.size + edtsSize);
-  v.setUint32(trak.at, trak.size + edtsSize);
+  const edts = new Uint8Array(36), e = new DataView(edts.buffer);
+  e.setUint32(0, 36); tag(edts, 4, "edts"); e.setUint32(8, 28); tag(edts, 12, "elst");
+  e.setUint32(20, 1); e.setUint32(24, frames); e.setInt32(28, primingFrames); e.setUint32(32, 1 << 16);
+  // sgpd (version 1, roll, 2 bytes an entry: -1) and sbgp (every packet in it).
+  const roll = new Uint8Array(26 + 28), r = new DataView(roll.buffer);
+  r.setUint32(0, 26); tag(roll, 4, "sgpd"); r.setUint8(8, 1); tag(roll, 12, "roll"); r.setUint32(16, 2); r.setUint32(20, 1); r.setInt16(24, -1);
+  r.setUint32(26, 28); tag(roll, 30, "sbgp"); tag(roll, 38, "roll"); r.setUint32(42, 1); r.setUint32(46, packets); r.setUint32(50, 1);
+  const cut = tkhd.at + tkhd.size, stblEnd = stbl.at + stbl.size, added = edts.length + roll.length;
+  const out = new Uint8Array(file.byteLength + added), src = new Uint8Array(file);
+  out.set(src.subarray(0, cut));
+  out.set(edts, cut);
+  out.set(src.subarray(cut, stblEnd), cut + edts.length);
+  out.set(roll, stblEnd + edts.length);
+  out.set(src.subarray(stblEnd), stblEnd + added);
+  const v = new DataView(out.buffer);
+  v.setUint32(moov.at, moov.size + added);
+  v.setUint32(trak.at, trak.size + added);
+  for (const b of [mdia!, minf!, stbl]) v.setUint32(b.at + edts.length, b.size + roll.length);
   // The movie's clock at the sample rate; its length and the track's are the edit's.
-  const mvhd = child(v, { ...moov, size: moov.size + edtsSize }, "mvhd")!;
-  p = mvhd.at + 8;
+  const mvhd = child(v, { ...moov, size: moov.size + added }, "mvhd")!;
+  let p = mvhd.at + 8;
   if (v.getUint8(p) === 1) { v.setUint32(p + 20, rate); v.setBigUint64(p + 24, BigInt(frames)); }
   else { v.setUint32(p + 12, rate); v.setUint32(p + 16, frames); }
   p = tkhd.at + 8;
   if (v.getUint8(p) === 1) v.setBigUint64(p + 28, BigInt(frames));
   else v.setUint32(p + 20, frames);
-  // Chunk offsets point into mdat, now edtsSize further on.
-  const trak2 = { ...trak, size: trak.size + edtsSize };
-  const stbl = child(v, child(v, child(v, trak2, "mdia"), "minf"), "stbl");
-  const stco = child(v, stbl, "stco"), co64 = child(v, stbl, "co64");
-  if (stco) for (let i = 0, n = v.getUint32(stco.at + 12); i < n; i++) { const o = stco.at + 16 + i * 4; v.setUint32(o, v.getUint32(o) + edtsSize); }
-  if (co64) for (let i = 0, n = v.getUint32(co64.at + 12); i < n; i++) { const o = co64.at + 16 + i * 8; v.setBigUint64(o, v.getBigUint64(o) + BigInt(edtsSize)); }
+  // Chunk offsets point into mdat, now `added` further on.
+  const stbl2 = { ...stbl, at: stbl.at + edts.length, size: stbl.size + roll.length };
+  const stco = child(v, stbl2, "stco"), co64 = child(v, stbl2, "co64");
+  if (stco) for (let i = 0, n = v.getUint32(stco.at + 12); i < n; i++) { const o = stco.at + 16 + i * 4; v.setUint32(o, v.getUint32(o) + added); }
+  if (co64) for (let i = 0, n = v.getUint32(co64.at + 12); i < n; i++) { const o = co64.at + 16 + i * 8; v.setBigUint64(o, v.getBigUint64(o) + BigInt(added)); }
   return out;
 }
 

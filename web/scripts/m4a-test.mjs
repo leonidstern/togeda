@@ -72,6 +72,7 @@ else {
     ok("no esds nested in the decoder description", !Buffer.from(file).includes(Buffer.from([0x05, 0x80, 0x80, 0x80, 0x00 + 0x22])), "");
     const esds = Buffer.from(file).indexOf("esds");
     const dsi = Buffer.from(file).indexOf(Buffer.from([0x11, 0x90]), esds);
+    ok("a roll sample group (sgpd and sbgp)", Buffer.from(file).includes("sgpd") && Buffer.from(file).includes("sbgp"));
     ok("the esds carries 11 90", esds > 0 && dsi > esds && dsi - esds < 48, `esds at ${esds}, 11 90 at ${dsi}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

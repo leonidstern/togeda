@@ -191,15 +191,18 @@ export const MAX_FX_INFO = 512;        // parameters kept with names
  * A patch or preset loaded in the plug-in's own window moves no parameter, so
  * values kept from before it would undo part of it in every print, bounce and
  * reopen (Leo 2026-11-28, "its not what in togeda"). A parameter its lane plays
- * keeps its value (the reply has the lane's). Returns whether any changed.
+ * keeps its value (the reply has the lane's), and so does one changed after the
+ * settings were read (`kept`: the values when the reply came). Returns whether any changed.
  */
-function syncParams(m: LoroMap, params: (FxParamInfo & { v: number })[], laned: Set<string>): boolean {
+function syncParams(m: LoroMap, params: (FxParamInfo & { v: number })[], laned: Set<string>, kept?: Record<string, number>): boolean {
   if (!params.length) return false;
   const now = new Map(params.filter((p) => !laned.has(p.id)).map((p) => [p.id, p.v]));
   let changed = false;
   for (const k of m.keys()) {
     if (!k.startsWith("p:")) continue;
     const v = now.get(k.slice(2));
+    // Changed since the settings were read (`kept`: the values then): the newer value stays.
+    if (kept && Math.abs((kept[k.slice(2)] ?? -1) - ((m.get(k) as number) ?? -1)) > 1e-6) continue;
     if (v === undefined || !Number.isFinite(v) || Math.abs(((m.get(k) as number) ?? -1) - v) < 1e-6) continue;
     m.set(k, Math.min(1, Math.max(0, v)));
     changed = true;
@@ -2198,14 +2201,14 @@ export class Model {
         out.add(l.target.slice(pre.length).replace(/%2F/g, "/").replace(/%25/g, "%"));
     return out;
   }
-  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], message?: string): boolean {
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>): boolean {
     if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
     const fits = state.length <= MAX_FX_STATE;
     const blob = fits ? state : ((m.get("state") as string) ?? null);
     const info = fxInfo(params);
-    const synced = fits && syncParams(m, params, this.lanedParams(trackId, key));
+    const synced = fits && syncParams(m, params, this.lanedParams(trackId, key), kept);
     if (!synced && m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
     const was = m.get("state");
     m.set("state", blob);
@@ -2220,12 +2223,12 @@ export class Model {
    * The same, for settings already stored in the bucket under `hash`: only
    * the hash goes into the project, and an older inline blob is dropped.
    */
-  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], message?: string) {
+  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>) {
     if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return;
     const info = fxInfo(params);
-    const synced = syncParams(m, params, this.lanedParams(trackId, key));
+    const synced = syncParams(m, params, this.lanedParams(trackId, key), kept);
     if (!synced && m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
     const changed = m.get("sh") !== hash;
     if (changed) m.set("sh", hash);
