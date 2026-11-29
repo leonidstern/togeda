@@ -39,6 +39,9 @@ if ! command -v node >/dev/null && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then 
 export PATH
 
 set -eo pipefail
+# The tests' togeda commands don't start a serve of their own settings that would outlive them (and take the
+# person's commands for 30 minutes): headless-speed-test checks that in a HOME of its own.
+export TOGEDA_AUTOSERVE=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WEB="$ROOT/web"
 MODE=all
@@ -412,6 +415,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
   # togeda-render and the plug-in host are built (about 10 s).
   run_e2e cli-gaps-test
+  # Headless speed recs 1-4 (Leo 2026-11-29): serve starting by itself, the warm-up, the Omnisphere host queue,
+  # music --bars, in a HOME of its own (about 20 s).
+  run_e2e headless-speed-test
   # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
   # an asked agent's thread on its commits (about 5 s).
   run_e2e comment-pieces-test

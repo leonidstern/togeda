@@ -940,6 +940,37 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
 - daw-bridge-headless is dead-stripped and symbol-stripped like
   togeda-render: 3.8 → 2.7 MB.
 
+**Round 3** (Leo 2026-11-29, "recs" then "add" on the headless speed outline, options 1-4; `web/scripts/headless-speed-test.mjs` in local-tests):
+1. Serve starts by itself (`client.mjs` `startServe`): a command that finds no serve of its bundle starts one
+   in the background (`serve --auto --idle 30`, its log in `~/.togeda/serve-<bundle hash>.log`, one launcher at a
+   time through `.starting`) and runs here meanwhile; the next ones go through it (`info` 116 → 43 ms in a cloud
+   container). An auto serve ends after 30 idle minutes (`TOGEDA_SERVE_IDLE`) or once its bundle is rebuilt, and on
+   47870 being taken it takes any free port (`serve.json` says which). A launcher hands over only to a serve with
+   its own `TOGEDA_*`/`DAW_*` settings (`envKey`; the agent's name, debug and log settings don't count), so a test's
+   TOGEDA_FRESH_PRINTS or folders never go to the person's serve; with another serve's settings it runs here and
+   starts none. `TOGEDA_AUTOSERVE=0` starts none (local-tests sets it); `TOGEDA_NO_SERVE=1` as before.
+2. Warm-up: a project serve opens for the first time has its plug-in chains printed in the background once serve
+   is idle (300 ms), over the same range as a plain `bounce` (Tail Until Silent), so the chains stay loaded and
+   their prints are in the print cache: the first bounce costs what one after an edit does, or nothing. One print at
+   a time in serve (`printPlugins` queues), so a bounce that comes meanwhile waits for it; edits and reads don't.
+   It warms again only when the plug-ins that play change (an `fx add` through serve), not for a setting.
+   `togeda warm <p>` does it now (outside serve it fills only the print cache); `TOGEDA_NO_WARM=1` leaves it out.
+   Memory (measured on Leo's Mac Studio): an idle serve is about 100 MB and 0% CPU; a print's audio is garbage
+   once done but an idle Node never collects it (8 tracks of 4 minutes held 2.8 GB), so serve runs a full
+   collection 2 s after its last command or warm-up.
+   The window opening a project doesn't start it: the agent's first command does.
+3. One Omnisphere host (`hostQueue.ts`): a host that loads a Spectrasonics plug-in takes the turn first
+   (`~/.togeda/host.busy`, its pid), saying it wants the host in the sound map's `host-wanted/<pid>` (PR 341: the
+   map closes its host after its current patch) and waiting while `host-map.busy` or another togeda has it ("waiting
+   for the plug-in host: the sound map (pid …) has Omnisphere", up to 15 minutes). Other makers' plug-ins don't take
+   turns. Under serve the warm host gives the turn back when another togeda wants it, or after 5 idle minutes (the
+   map waits for it); a short host (fx show, presets) that needs it closes the warm one first; a warm-up never
+   waits for the turn. When PR 341 lands, its `askForHost`/`hostDone` go and its `mapTurn` should wait on
+   `host.busy` too (`hostQueue.ts` holds the files).
+4. `music <file> --bars`: tempo, bars, chords, sections, tempo and key over time only (togeda-render `music <f>
+   --bars` skips the groove, bass and top lines, feel, energy and ear; `barsOnly` in the JSON); a full read already
+   kept answers it. `--build` and `--groove-to` need the full read.
+
 **togeda tui** (Leo 2026-11-28, "build it" on the TUI mockup): `togeda tui
 <project>` (`web/scripts/headless/tui.ts`), the project in a terminal over the
 same kept projects as `serve`. Views: arrangement (tracks × bars, sections,
