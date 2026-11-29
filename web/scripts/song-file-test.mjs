@@ -96,17 +96,13 @@ await test("a file's new edits are counted by author; the same song has none", a
   assert.equal(newEdits(here.oplogVersion(), there.export({ mode: "snapshot" })).total, 0);
 });
 
-const { versionName } = await vite.ssrLoadModule("/src/arrange/songMerge.ts");
-test("an agent's run comes with its name, for the version saved before it", () => {
+test("an agent's run comes with its name (its step in History)", () => {
   const here = new LoroDoc(); here.import(doc.export({ mode: "snapshot" }));
   const there = new LoroDoc(); there.import(doc.export({ mode: "snapshot" })); there.setPeerId(88n);
   there.setNextCommitMessage("Claude: tempo 90"); there.getMap("meta").set("bpm", 90); there.commit();
   there.setNextCommitMessage("Claude: section 9 Bridge"); there.getMap("meta").set("notes", "x"); there.commit();
   const n = newEdits(here.oplogVersion(), there.export({ mode: "snapshot" }));
   assert.deepEqual(n.messages, ["Claude: tempo 90", "Claude: section 9 Bridge"]);
-  assert.equal(versionName(n.messages), "Before Claude: tempo 90 and 1 more");
-  assert.equal(versionName(["Claude: tempo 90"]), "Before Claude: tempo 90");
-  assert.equal(versionName([]), "Before edits to the project file");
 });
 
 await vite.close();

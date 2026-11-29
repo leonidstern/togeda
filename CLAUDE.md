@@ -836,10 +836,10 @@ follow, add one line here in the same PR.
   checks (Leo "keep 2"). The open window brings in agents' edits to its
   project folder live, without asking for a project only on this Mac
   (Leo "do 1"). Every CLI commit is named "<agent>: <what>", a backup goes to
-  Backups/Agents before each run and the window saves a version before an
-  agent's run it brings in, at most one per agent every 10 minutes (Leo
-  "backups with agent edits too, versioning, smart undo"; "30 versions too
-  much"); Revert of an agent's run is built in the MIDI thread on those names.
+  Backups/Agents before each run; the window saves no version for agents'
+  runs (Leo 2026-11-28, "drop": each run is a named step in History, which
+  Revert Last Agent Edit undoes; was one per run, then one per 10 minutes)
+  (Leo "backups with agent edits too, versioning, smart undo"); Revert of an agent's run is built in the MIDI thread on those names.
   Sync with the open window (Leo 2026-11-28, "do recs" 1-3): while the window
   has a project open, the app keeps a heartbeat in its folder
   (`.togeda-window`) and `togeda` asks the window through `.togeda-inbox/`:

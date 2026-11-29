@@ -222,9 +222,9 @@ your Mac with Togeda's command line, `togeda`, with no window of their own.
 Keep the project open: their edits come into your window within about a
 second, and yours stay. Each agent shows in the toolbar like a collaborator,
 with its own picture (or its first letter), while its edits keep arriving, and the info bar says
-what it did last. Before each of an agent's runs Togeda saves a version
-named after it ("Before Claude: tempo 98"), so **History › Versions** goes
-back to just before any of them.
+what it did last. Each of an agent's runs is one named step in **History ›
+Undo** ("Claude: tempo 98"), and **Edit › Revert Last Agent Edit** takes a
+whole run back.
 
 **Send a project to any agent.** Choose **Copy Link for Agent** (File menu,
 the Share window's **For agents** line, or a project's menu in **Projects**)

@@ -6,7 +6,7 @@
 //   a mute is silence; a range is its length; stems; a warped clip's length;
 // - analyze, compare, level, serve, watch;
 // - with TOGEDA_APP (the Mac app, a local build): the open window brings an
-//   agent's edit in, with a version named after it, and shows the agent.
+//   agent's edit in and shows the agent.
 //
 //   node web/scripts/headless-e2e.mjs        (togeda-render built in build-bridge/ or build/)
 import { execFileSync, spawn, spawnSync } from "node:child_process";

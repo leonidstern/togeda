@@ -153,10 +153,9 @@ edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;
 `togeda history` lists them. Before each run the file is copied to
 `Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
-minutes, the newest 10, the CLI keeps to it). The open window saves a version
-before an agent's run it brings in, named after it ("Before Claude: tempo
-98"), at most one per agent every 10 minutes (Leo 2026-11-28, "30 versions too
-much"), so History › Versions goes back to just before a burst of its edits.
+minutes, the newest 10, the CLI keeps to it). The open window saves no version
+for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
+History › Undo, and Edit's Revert Last Agent Edit takes it back.
 
 **The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
 app): while the Togeda window has a project open, the app writes a heartbeat in
@@ -311,7 +310,7 @@ in Finder). The app remembers the song file as it last wrote it
 (`SongFolders::seenTime`/`seenSize`); every 0.5 s the page asks `songCheck`
 and, when the file changed outside, reads it with the token and brings the
 edits in, in about a second (`songMerge.ts takeOutside`: no question for a
-project only on this Mac, a version before each run; an online project asks
+project only on this Mac, no version (each run is a step in History); an online project asks
 as Open does, CD-55). Sounds an agent put
 in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)

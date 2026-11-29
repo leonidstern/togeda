@@ -138,29 +138,16 @@ export async function bringIn(h: MergeHost, parts: SongParts, name: string): Pro
  * Edits made to the open song's file outside the window (headless agents,
  * web/scripts/headless/togeda.ts; Leo 2026-11-28, "do 1", then "versioning"):
  * the app saw the file change (./songFolder.ts). A song only on this computer
- * takes them at once, without asking: they're this Mac's own. Togeda saves a
- * version before an agent's run, named after it ("Before agent: tempo 100"),
- * at most one per agent every 10 minutes, so History › Versions goes back to
- * just before a burst of an agent's edits. An
+ * takes them at once, without asking: they're this Mac's own. No version is
+ * saved for an agent's run (Leo 2026-11-28, "drop"): each run is one named
+ * step in History (Undo), and Revert Last Agent Edit takes it back. An
  * online song asks as Open does (bringIn): edits by another writer can't go up
  * as this account's (CD-55).
  */
-const VERSION_EVERY_MS = 10 * 60_000;
-const versionedAt = new Map<string, number>();
-/** The agents a run's commits name ("Claude: tempo 98" → Claude); "" for edits with no name. */
-const agentsOf = (messages: string[]) => [...new Set(messages.length ? messages.map((m) => (m.includes(": ") ? m.slice(0, m.indexOf(": ")) : "")) : [""])];
-
 export async function takeOutside(h: MergeHost, parts: SongParts, name: string): Promise<"merged" | "same" | "copy" | "kept"> {
   if (!h.local) return bringIn(h, parts, name);
   const add = bothNew(h.song, h.comments, parts);
   if (add.total) {
-    // One version per agent every 10 minutes (Leo 2026-11-28, "30 versions too much"): the first run of a burst
-    // saves "Before Claude: …", the runs after it go back to that one.
-    const now = Date.now(), who = agentsOf(add.song.messages);
-    if (who.some((a) => now - (versionedAt.get(`${h.project}|${a}`) ?? 0) >= VERSION_EVERY_MS)) {
-      await h.saveVersion(versionName(add.song.messages));
-      for (const a of who) versionedAt.set(`${h.project}|${a}`, now);
-    }
     h.song.take(parts.song); // kept on this computer too: doc.import alone was gone after a reload
     if (h.comments && parts.comments) h.comments.take(parts.comments);
     await h.song.adoptPeers([...add.song.byPeer.keys()]);
@@ -173,13 +160,6 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
   const what = add.song.messages.length === 1 ? add.song.messages[0] : add.total ? changes(add.total) : "";
   h.say(`Brought in ${what}${add.total && sounds ? " and " : ""}${sounds ? `${sounds} sound${sounds === 1 ? "" : "s"}` : ""} from the project's folder.`);
   return "merged";
-}
-
-/** "Before agent: tempo 100", "Before agent: tempo 100 and 2 more", or the plain name when the edits have none. */
-export function versionName(messages: string[]): string {
-  if (!messages.length) return "Before edits to the project file";
-  const first = messages[0].length > 80 ? `${messages[0].slice(0, 79)}…` : messages[0];
-  return `Before ${first}${messages.length > 1 ? ` and ${messages.length - 1} more` : ""}`;
 }
 
 // ---------- Agents at work (Leo 2026-11-28, idea 9: presence) ----------
