@@ -66,6 +66,14 @@ export function flushSongFolder(): Promise<void> {
   return current?.flush() ?? Promise.resolve();
 }
 
+/**
+ * Opens the open project's folder now, instead of on the next 2 s look (Make Playable Copy… and Video from Link
+ * write into its Picture/ as a new project's first step). True once the app has the folder.
+ */
+export function openSongFolderNow(): Promise<boolean> {
+  return current?.openNow() ?? Promise.resolve(false);
+}
+
 /** The project menu's Show in Finder: only in the Togeda window, once its folder is open. */
 export function songFolderShown(project: string): boolean {
   return !!current && current.openFor === project;
@@ -144,6 +152,14 @@ class SongFolder {
       await this.bridge.songOpen(project, name);
       if (this.openFor === project) this.openName = name;
     });
+  }
+
+  async openNow(): Promise<boolean> {
+    // A new project's window may still be connecting to the app.
+    for (let i = 0; i < 50 && this.bridge.state !== "ready"; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 2; i++) { this.tick(); await this.busy; }
+    const now = this.now();
+    return !!now && this.openFor === now.project;
   }
 
   reveal(project: string) {

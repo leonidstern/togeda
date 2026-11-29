@@ -13,6 +13,8 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { presetName } from "../../src/arrange/presetName";
 import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
@@ -26,6 +28,7 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
+import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
 import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
@@ -36,6 +39,8 @@ import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/
 import { addComment, exportComments, heardAt, listComments, progressOn, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { tui } from "./tui";
+import { othersWant, releaseTurn, takesTurns, takeTurn } from "./hostQueue";
+import { envKey as serveEnvKey, servePaths } from "./client.mjs";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
@@ -585,6 +590,8 @@ function bounceInApp(o: Open, b: BounceOpts) {
  * 4 GB, checked now and then.
  */
 const DECODED = join(KEEP, "cache", "decoded");
+// The settings as given, before this file adds its own: a serve's key for launchers (client.mjs envKey).
+const givenEnv = { ...process.env };
 process.env.TOGEDA_DECODED_DIR ??= DECODED;
 function pruneDecoded() {
   if (Math.random() > 0.05) return;
@@ -756,7 +763,7 @@ async function analyzeAt(o: Open, spec: string, b: { from?: string; to?: string 
     const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
     const auto = fxAutomation(m, t.id);
     const through = async (upto: number, out: string) => {
-      ws.h ??= await openHost();
+      ws.h ??= await openHost(undefined, { turn: t.fx.some(takesTurns) });
       const slots = t.fx.map((sl, i) => ({ key: sl.key, plugin: sl.plugin, bypass: i > upto || (i < upto ? fxOff(t, sl) : false), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
       // printChain deletes its input and events when done: each pass gets its own copies (the input is read again
       // as "before" for the first plug-in, and twice for a later one).
@@ -1591,9 +1598,27 @@ const slotState = (o: Open, s: FxSlot) => s.state ?? (s.stateHash ? o.parts.plug
  * Mac's plug-in scan (the app's caches copied in, so it doesn't scan again).
  * `close` ends it.
  */
-async function openHost(dbg: (w: string) => void = () => {}) {
+/** Hosts of this process that have the Spectrasonics turn (hostQueue.ts): the turn goes back when the last closes. */
+let turnHosts = 0;
+/**
+ * `turn`: the host will load a Spectrasonics plug-in, so it waits for its turn first (one Omnisphere host on this
+ * computer at a time, hostQueue.ts). A host opened without it takes the turn later with `claim()` (a warm host whose
+ * next print has Omnisphere).
+ */
+async function openHost(dbg: (w: string) => void = () => {}, opts: { turn?: boolean } = {}) {
   const bin = hostBin();
   if (!bin) throw new Error(NO_HOST);
+  let turned = false;
+  const claim = async (wait = true) => {
+    if (turned) return true;
+    if (!(await takeTurn({ wait }))) return false;
+    turned = true; turnHosts++;
+    return true;
+  };
+  const unclaim = () => { if (turned) { turned = false; if (--turnHosts <= 0) { turnHosts = 0; releaseTurn(); } } };
+  // Under serve the warm host may have Omnisphere loaded: a second host with it would clash, so the warm one goes.
+  if (opts.turn && serving && warmHost?.turned()) { const h = warmHost; warmHost = null; keptChains.clear(); await h.close(true); }
+  if (opts.turn) await claim();
   const data = join(KEEP, "plugin-host");
   mkdirSync(data, { recursive: true });
   // The app's scan only when it is newer than the host's own: copying an older one over it every run made the
@@ -1639,17 +1664,21 @@ async function openHost(dbg: (w: string) => void = () => {}) {
     // needs that: the next host gets a port of its own and the host ends its plug-in helpers itself (#312). So a
     // command doesn't wait (Fable's audit: 130-180 ms a printed bounce), and the process keeps running only until
     // the host has gone (its exit is still heard). `wait` waits, for `serve` ending.
+    // The turn goes back once the host has gone (its plug-ins with it), or at once when not waiting for it.
     const close = (wait = false) => new Promise<void>((done) => {
       try { ws.close(); } catch { /* gone */ }
-      if (host.exitCode !== null) return done();
+      if (host.exitCode !== null) { unclaim(); return done(); }
+      host.once("exit", unclaim);
       host.kill();
-      if (!wait) return done();
+      // A host with Omnisphere is waited for (the next one mustn't meet it); others aren't.
+      if (!wait && !turned) return done();
       host.once("exit", () => done());
       setTimeout(done, 3000);
     });
-    return { ws, close, pid: host.pid ?? 0 };
+    return { ws, close, claim, turned: () => turned, pid: host.pid ?? 0 };
   } catch (e) {
     host.kill();
+    unclaim();
     throw e;
   }
 }
@@ -1663,7 +1692,7 @@ async function openHost(dbg: (w: string) => void = () => {}) {
 async function learnParams(o: Open, t: Track, keys?: string[], read?: Map<string, { id: string; text: string; v: number }[]>): Promise<number> {
   const want = t.fx.filter((s) => (keys ? keys.includes(s.key) : !s.info?.length) && !s.plugin.startsWith("Hardware:"));
   if (!want.length || !hostBin()) return 0;
-  const { ws, close } = await openHost();
+  const { ws, close } = await openHost(undefined, { turn: want.some(takesTurns) });
   let n = 0;
   try {
     const id = `learn:${t.id}`;
@@ -1714,7 +1743,7 @@ const inUnits = (v: string) => !/^-?\d*\.?\d+$/.test(v.trim());
  */
 async function setParamShown(o: Open, t: Track, s: FxSlot, want: string, value: string): Promise<{ id: string; name: string; v: number; text: string; asked?: string } | null> {
   if (!hostBin() || s.plugin.startsWith("Hardware:")) return null;
-  const { ws, close } = await openHost();
+  const { ws, close } = await openHost(undefined, { turn: takesTurns(s) });
   try {
     const id = `param:${t.id}`;
     ws.send({ t: "chain", track: id, trackName: `${t.name} (parameters)`, project: o.project, projectName: o.name, rate: 48000,
@@ -1792,7 +1821,17 @@ async function setParamShown(o: Open, t: Track, s: FxSlot, want: string, value: 
  * through the plug-ins, kept as a print. Returns the folder of prints and
  * the frame they start at, for togeda-render's export.
  */
-async function printPlugins(o: Open, from: number, to: number, main: boolean): Promise<{ dir: string; at: number; host: number; scratch: string }> {
+/** A warm-up (serve) that found the Omnisphere host taken by someone else: it stops, nothing printed. */
+class HostTaken extends Error {}
+// One print at a time in this process: under serve a warm-up prints beside the commands, and a bounce that comes
+// meanwhile waits for it (then finds its chains loaded and printed).
+let printing: Promise<unknown> = Promise.resolve();
+function printPlugins(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean } = {}): Promise<{ dir: string; at: number; host: number; scratch: string }> {
+  const go = printing.then(() => printPluginsNow(o, from, to, main, opts));
+  printing = go.catch(() => {});
+  return go;
+}
+async function printPluginsNow(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean }): Promise<{ dir: string; at: number; host: number; scratch: string }> {
   if (!hostBin()) throw new Error(NO_HOST);
   const t0 = Date.now();
   const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
@@ -1810,8 +1849,11 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   // The plug-in host only when a chain isn't in the print cache; under `serve` it stays up between bounces
   // (headless speed rec 2), its plug-in list and pairing kept.
   let opened: Awaited<ReturnType<typeof openHost>> | null = null;
-  const hostWs = async () => {
+  // `turn`: these chains have a Spectrasonics plug-in, so the host takes its turn first (hostQueue.ts); a warm-up
+  // doesn't wait for it.
+  const hostWs = async (turn: boolean) => {
     if (!opened) { dbg(serving ? (warmHost ? "warm host" : "starting the warm host") : "starting the host"); opened = serving ? (warmHost ??= await openHost(dbg)) : await openHost(dbg); }
+    if (turn && !(await opened.claim(!opts.warmUp))) throw new HostTaken("the Omnisphere host is taken");
     return opened.ws;
   };
   // The print cache (rec 3): a chain's print kept by its input's samples and everything about the chain (plug-ins,
@@ -1864,6 +1906,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       // many plug-ins (the host takes 256 a connection). Workers with a connection each were tried (option 6):
       // slower here, 7.2 → 9.7 s on 32 chains, so not used.
       const list = group.map(([index, t]) => jobOf(n++, index, t));
+      const turnOf = new Map(list.map((j, k) => [j, group[k][1].fx.some((sl) => !fxOff(group[k][1], sl) && takesTurns(sl))] as const));
       const keys = new Map(list.map((j) => [j, fresh ? null : keyOf(j)] as const));
       const queue = list.filter((j) => {
         const k = keys.get(j), hit = k && join(cache, `${k}.f32`);
@@ -1872,7 +1915,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
         hits++;
         return false;
       });
-      const ws = queue.length ? await hostWs() : null;
+      const ws = queue.length ? await hostWs(queue.some((j) => turnOf.get(j))) : null;
       const MAX_CHAINS = 8, MAX_PLUGINS = 192;
       await new Promise<void>((done, fail) => {
         let running = 0, busy = 0, failed = false;
@@ -1905,7 +1948,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   } catch (e) {
     // A warm host that went away (a crash, a quit): the next bounce starts a new one.
     dbg(`print failed: ${(e as Error)?.message}`);
-    if (serving && opened) { const h = warmHost; warmHost = null; keptChains.clear(); await h?.close().catch(() => {}); }
+    if (serving && opened && !(e instanceof HostTaken)) { const h = warmHost; warmHost = null; keptChains.clear(); await h?.close().catch(() => {}); }
     throw e;
   } finally {
     if (opened && !serving) await opened.close();
@@ -2272,7 +2315,7 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     const entries: LibEntry[] = [];
     if (info && hostBin()) {
       // What it lists to the host: loaded once, its presets asked for.
-      const { ws, close } = await openHost();
+      const { ws, close } = await openHost(undefined, { turn: takesTurns({ plugin: info.id, name, vendor }) });
       try {
         ws.send({ t: "chain", track: "map", trackName: "map", project: "library", projectName: "library", rate: 48000, slots: [{ key: "m", plugin: info.id, bypass: true }] });
         let ok = false;
@@ -2428,7 +2471,7 @@ async function freesound(words: string[], a: Args, asJson: boolean, agent: strin
  */
 async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, words: string): Promise<string> {
   if (!hostBin()) throw new Error("no plug-in host: cmake --build build-bridge --target daw-bridge-headless");
-  const { ws, close } = await openHost();
+  const { ws, close } = await openHost(undefined, { turn: takesTurns(s) });
   try {
     const id = `presets:${t.id}`;
     ws.send({ t: "chain", track: id, trackName: `${t.name} (presets)`, project: o.project, projectName: o.name, rate: 48000,
@@ -2475,7 +2518,7 @@ async function currentState(o: Open, t: Track, s: FxSlot): Promise<{ data: strin
   const have = slotState(o, s);
   if (have) return { data: have, params: (s.info ?? []).map((p) => ({ ...p, v: s.params[p.id] ?? 0 })) };
   if (!hostBin()) throw new Error(NO_HOST);
-  const { ws, close } = await openHost();
+  const { ws, close } = await openHost(undefined, { turn: takesTurns(s) });
   try {
     const id = `state:${t.id}`;
     ws.send({ t: "chain", track: id, trackName: `${t.name} (settings)`, project: o.project, projectName: o.name, rate: 48000, slots: [{ key: s.key, plugin: s.plugin, bypass: true, by: s.by, params: s.params, state: null }] });
@@ -3430,8 +3473,9 @@ export const OPS: Record<string, Op> = {
     },
   },
   comments: {
-    usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file>]", help: "open comments (--all: resolved too) with their place: track and bars; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase)",
+    usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file> | --frames <dir>]", help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means",
     run: async (o, a) => {
+      if (a.flags.frames) return pinnedFrames(o, resolve(String(a.flags.frames)), !!a.flags.all);
       const to = a.flags.csv ?? a.flags.mid;
       if (!to) return listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
       const kind = a.flags.mid ? "mid" : "csv", file = resolve(String(to));
@@ -3441,7 +3485,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   comment: {
-    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes) or a plug-in (--fx); --suggest: a change you propose there, which the person can tap Do It on",
+    usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on",
     run: (o, a) => {
       const words = a.pos.join(" ");
       let anchor: Parameters<typeof addComment>[2];
@@ -3459,6 +3503,14 @@ export const OPS: Record<string, Op> = {
         const f = t.fx[num(a.flags.fx, "fx") - 1];
         if (!f) throw new Error(`comment --fx: ${t.name} has no plug-in ${a.flags.fx} (togeda fx lists them)`);
         anchor = { k: "time", s: a.flags.at ? tick(o, String(a.flags.at)) : 0, e: null, track: t.id, piece: { k: "fx", slot: f.key, name: f.name } };
+      } else if (a.flags.spot) {
+        // A pin on the picture (picture pins): --spot x,y for a point or x,y,w,h for a box, parts of the frame (0 to 1).
+        const n = String(a.flags.spot).split(",").map(Number);
+        if (!o.model.video()) throw new Error("comment --spot: the project has no picture");
+        if (!(n.length === 2 || n.length === 4) || n.some((x) => !(x >= 0 && x <= 1)) || (n.length === 4 && (n[0] + n[2] > 1 || n[1] + n[3] > 1)))
+          throw new Error("comment --spot x,y or x,y,w,h: parts of the picture from its top left, 0 to 1");
+        if (!a.flags.at) throw new Error("comment --spot: and --at <bar>, the frame it's on");
+        anchor = { k: "time", s: tick(o, String(a.flags.at)), e: null, track: null, piece: { k: "spot", x: n[0], y: n[1], w: n[2] ?? 0, h: n[3] ?? 0 } };
       } else anchor = a.flags.at
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
@@ -3738,6 +3790,11 @@ export const OPS: Record<string, Op> = {
       ...rangeOf(a),
       track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry, app: !!a.flags.app,
     }),
+  },
+  warm: {
+    usage: "warm <project>",
+    help: "the project's plug-ins printed now, silently, into the print cache (and kept loaded under serve), so the next bounce is quick; serve does it by itself for a project it opens",
+    run: (o) => warmUp(o),
   },
   fx: {
     usage: "fx <project> <track|main> [add <plug-in> [--at n] | rack <n…> [--name …] | macro <rack> [<1-8> [value] [--map <plug-in>/<param> [--min --max]] [--unmap …] [--name …]] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <0-1 | value in its units: -16dB, 4:1, 30ms, a word> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
@@ -4202,7 +4259,7 @@ export const OPS: Record<string, Op> = {
             const kept = join(cache, `${key}.f32`);
             if (!process.env.TOGEDA_FRESH_PRINTS && existsSync(kept)) copyFileSync(kept, join(dir, "out.f32"));
             else {
-            ws ??= await openHost();
+            ws ??= await openHost(undefined, { turn: takesTurns(plugin) });
             await printChain(ws.ws, { id: `render:process:${randomUUID().slice(0, 8)}`, name: c.name, trackName: `${c.name} (Render with Plug-in)`, project: o.project, projectName: o.name,
               slots: [{ key: "p", plugin: plugin.id, bypass: false, by: "", params, auto: {}, state }], input: join(dir, "in.f32"), output: join(dir, "out.f32"), frames, at: 0, bpm, sigNum, sigDen });
             try { mkdirSync(cache, { recursive: true }); copyFileSync(join(dir, "out.f32"), kept); } catch { /* not kept */ }
@@ -4478,6 +4535,34 @@ async function commitTrack(o: Open, t: Track): Promise<string> {
   }
 }
 
+/**
+ * togeda comments --frames <dir> (picture pins rec 5): every comment with a pin on the picture, as a JPEG of its frame
+ * with the pin drawn on it (togeda-picture --pin), named comment-<id>-<timecode>.jpg. The picture is the project
+ * folder's Picture/<name> (where --attach and the window keep it), or TOGEDA_PICTURE_FILE.
+ */
+function pinnedFrames(o: Open, dir: string, all: boolean) {
+  const v = o.model.video();
+  if (!v) throw new Error("comments --frames: the project has no picture");
+  const pins = listComments(o, all).filter((c) => c.spot);
+  if (!pins.length) return "no comments with a pin on the picture";
+  const file = process.env.TOGEDA_PICTURE_FILE ?? join(dirname(o.file), "Picture", v.name);
+  if (!existsSync(file)) throw new Error(`comments --frames: ${v.name} isn't in the project's folder (Picture/); togeda picture <video> --to <project> --attach puts it there`);
+  const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
+  if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
+  mkdirSync(dir, { recursive: true });
+  const args = [file];
+  const paths: { id: string; path: string; body: string; timecode: string }[] = [];
+  for (const c of pins) {
+    const sp = c.spot!, path = join(dir, `comment-${String(c.id).replace(/[^A-Za-z0-9_-]/g, "_")}-${sp.timecode.replace(/[:;]/g, "-")}.jpg`);
+    args.push("--pin", String(sp.videoSeconds), String(sp.x), String(sp.y), String(sp.w), String(sp.h), path);
+    paths.push({ id: c.id, path, body: c.body, timecode: sp.timecode });
+  }
+  const r = JSON.parse(execFileSync(exe, args, { encoding: "utf8" }).trim() || "{}") as { pins?: string[]; error?: string };
+  if (r.error) throw new Error(`comments --frames: ${r.error}`);
+  const made = new Set(r.pins ?? []);
+  return paths.map((p) => `${made.has(p.path) ? p.path : `(couldn't make) ${p.path}`}  ${p.timecode}  ${p.body.slice(0, 60)}`).join("\n");
+}
+
 /** A video through togeda-picture (Mac): its size, rate, timecode, cuts and, with a file, every frame's fingerprint. */
 function pictureInfo(file: string, printsTo?: string) {
   const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
@@ -4659,7 +4744,37 @@ async function openKept(path: string): Promise<Open> {
   if (k && k.mtime === now.mtime && k.size === now.size) return k.o;
   const o = await open(file, true);
   kept.set(file, { o, ...now });
+  // Seen by this serve: its plug-ins load in the background when they changed since its last warm-up (option 2).
+  warmSoon.add(file);
   return o;
+}
+
+// ---------- Warm-up (Leo 2026-11-29, "recs" on the headless speed outline, option 2) ----------
+// A project serve opens for the first time has its plug-in chains printed in the background, once serve is idle:
+// the plug-ins stay loaded in the warm host and the prints go into the print cache, so the first bounce costs what
+// a bounce after an edit does (or nothing, when nothing changed). Silent, as every bounce. It never waits for the
+// Omnisphere host (hostQueue.ts): taken by someone else, the warm-up just stops. TOGEDA_NO_WARM=1 leaves it out;
+// `togeda warm <project>` does it now.
+const warmSoon = new Set<string>();
+/** Per project, the plug-ins (by track) its last warm-up printed: it warms again only when they change. */
+const warmed = new Map<string, string>();
+const warmKey = (o: Open) => playingPlugins(o).join("\n");
+/** The project's chains printed into the print cache and, under serve, kept loaded. A line saying what it did. */
+async function warmUp(o: Open): Promise<string> {
+  if (!hostBin()) return "nothing to warm: no plug-in host built";
+  if (!playingPlugins(o).length) return "nothing to warm: no plug-ins play";
+  const t0 = Date.now();
+  let pr: Awaited<ReturnType<typeof printPlugins>> | null = null;
+  try {
+    // The same range as a plain `togeda bounce` (Tail Until Silent: 10 s past the end), so its prints are the ones kept.
+    pr = await printPlugins(o, 0, songEnd(o) + 10 * RATE, true, { warmUp: true });
+    return `warm: ${playingPlugins(o).length} plug-ins printed and ${serving ? "kept loaded" : "kept in the print cache"} (${((Date.now() - t0) / 1000).toFixed(1)} s)`;
+  } catch (e) {
+    if (e instanceof HostTaken) return "not warmed: the Omnisphere host is taken (the first bounce waits for it)";
+    throw e;
+  } finally {
+    if (pr) rmSync(pr.scratch, { recursive: true, force: true });
+  }
 }
 // A write's whole run (open, edit, save) holds the project's lock: one at a time in this process (serve) and, through
 // a lock file beside the project, across togeda processes. A save that finds the file changed anyway (the window
@@ -4753,14 +4868,14 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change",
       "togeda taste add <name> <files|folders|links… --on-request> [--players 5] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links (only when the person asked: --on-request): played, never downloaded, by up to 5 hidden muted players through the sites' own pages, whole tracks at 1x; each track once ever, 50 a day per site",
       "togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize",
-      "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
+      "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections; an .svg or .html animation goes into the project (same name again: updated in place)",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection",
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
-      "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
+      "togeda serve [--port <n>] [--idle <minutes>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command; the first togeda command starts one by itself (TOGEDA_AUTOSERVE=0 doesn't), which ends after 30 idle minutes",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); edits save at once. --agent <name> names the edits; --dry-run says what a",
       "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error});",
@@ -4835,6 +4950,53 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
+    if (isCodeName(file)) {
+      // togeda picture <file.svg|file.html> [--to <project> --attach] (Leo 2026-11-29, recs 14-17 of the picture pins
+      // page): an animation in code as the picture. Its text goes into the project (everyone has it, the open window
+      // plays the new text on the same frame), and a copy into the folder's Picture/. Attaching the same name again
+      // updates that cut in place, so an agent can work on the animation and its score together; another name is a
+      // new cut.
+      const r = readCode(basename(file), readFileSync(file, "utf8"));
+      if ("error" in r) throw new Error(`${basename(file)}: ${r.error}`);
+      const rate = nearestRate(r.fps);
+      const out: Record<string, unknown> = { file: basename(file), kind: r.kind, size: `${r.w}x${r.h}`, fps: rate.fps, seconds: r.dur,
+        cuts: r.cuts.map((t, i) => ({ shot: i + 2, at: t })) };
+      if (a.flags.to) {
+        const o = await openKept(String(a.flags.to));
+        const m = o.model;
+        for (const c of out.cuts as { at: number; bar?: string }[]) c.bar = bar(o, m.framesToTicks(c.at * RATE));
+        if (a.flags.attach) {
+          o.agent = agent; o.what = `picture ${basename(file)}`;
+          const off = nameCommits(o, agent, o.what);
+          try {
+            const now = m.video(), name = basename(file).slice(0, 255);
+            if (now?.code && now.name === name) {
+              m.setVideoCode(now.id, r.text);
+              m.updateVideo({ ...now, code: r.kind, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+              m.setVideoRate(rate);
+              m.setVideoCuts(now.id, r.cuts);
+              out.attached = "updated: the open window plays the new version on the same frame";
+            } else {
+              const id = newKey(), v = { id, name, size: r.text.length, dur: r.dur, w: r.w, h: r.h, tc: 0, by: agent, code: r.kind };
+              m.setVideoCode(id, r.text);
+              if (now) m.addVideoVersion(v, rate); else m.setVideo(v, rate);
+              if (r.cuts.length) m.setVideoCuts(id, r.cuts);
+              out.attached = `the project's picture now${now ? " (a new cut; the one before stays in Picture Cut)" : ""}`;
+            }
+            o.doc.commit();
+          } finally { off(); }
+          if (!dry) {
+            const dest = join(dirname(o.file), "Picture", basename(file));
+            if (resolve(file) !== resolve(dest)) { mkdirSync(dirname(dest), { recursive: true }); copyFileSync(file, `${dest}.part`); renameSync(`${dest}.part`, dest); }
+            await saveKept(o);
+          } else kept.delete(o.file);
+        }
+      }
+      if (asJson) return text(out);
+      return [`${out.file}  ${r.kind === "svg" ? "SVG animation" : "HTML page"}  ${out.size}  ${rate.fps} fps  ${r.dur} s`,
+        ...((out.cuts as { shot: number; at: number; bar?: string }[]).map((c) => `cut to shot ${c.shot} at ${c.at} s${c.bar ? `  bar ${c.bar}` : ""}`)),
+        ...(out.attached ? [`attached: ${out.attached}`] : [])].join("\n");
+    }
     const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
     if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
     let raw = "";
@@ -4968,11 +5130,15 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       `make one: togeda loop ${a.pos[0]} --import <project> --pick <n>`].join("\n") || "no loops";
   }
   if (cmd === "music") {
-    // togeda music <file> [--sections-to <project>]: a reference as music: tempo, key, chords by bar, sections (Leo 2026-11-28).
+    // togeda music <file> [--bars] [--sections-to <project>]: a reference as music: tempo, key, chords by bar, sections (Leo 2026-11-28).
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
-    if (!file || !existsSync(file)) throw new Error("usage: togeda music <audio file> [--sections-to <project>]");
-    const r = renderJson(["music", file], 64 << 20);
+    if (!file || !existsSync(file)) throw new Error("usage: togeda music <audio file> [--bars] [--sections-to <project>]");
+    // --bars (speed outline option 4): tempo, bars, chords, sections, key only, a fraction of the full read; a full
+    // read already kept answers it too.
+    const barsOnly = !!a.flags.bars;
+    const fullKept = barsOnly ? keptRead(["music", file], renderBin()) : null;
+    const r = fullKept && existsSync(fullKept) ? renderJson(["music", file], 64 << 20) : renderJson(barsOnly ? ["music", file, "--bars"] : ["music", file], 64 << 20);
     // Chords as rows of 4 bars, a section's letter where it starts.
     const starts = new Map<number, string>(r.sections.map((x: { fromBar: number; label: string }) => [x.fromBar, x.label]));
     const rows: string[] = [];
@@ -4988,6 +5154,25 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       sections: r.sections.map((x: { label: string; fromBar: number; toBar: number; start: number; end: number; levelDb: number }) => `${x.label}  bars ${x.fromBar}-${x.toBar}  ${x.start.toFixed(1)}-${x.end.toFixed(1)} s  ${x.levelDb} dB`),
       chords: r.chords,
     };
+    // --sections-to: the reference's tempo and its sections as the project's sections, at the same bars.
+    const sectionsTo = async () => {
+      if (!a.flags["sections-to"]) return;
+      const o = await openKept(String(a.flags["sections-to"]));
+      o.agent = agent; o.what = `sections from ${basename(file)}`;
+      const off = nameCommits(o, agent, o.what);
+      try {
+        if (out.bpm) o.model.setTempo(Math.round(out.bpm));
+        for (const x of r.sections as { label: string; fromBar: number }[]) o.model.addMarker(o.model.parseBarsText(String(x.fromBar)) ?? 0, x.label);
+      } finally { off(); }
+      if (!dry) await saveKept(o); else kept.delete(o.file);
+    };
+    if (barsOnly) {
+      if (a.flags.build || a.flags["groove-to"]) throw new Error("--bars leaves out the groove and the lines: --build and --groove-to need the full read (no --bars)");
+      await sectionsTo();
+      if (asJson) return text({ ...out, barsOnly: true });
+      return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
+        `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows, "(bars only: no --bars for the groove, energy, motifs, bass and top line)"].join("\n");
+    }
     // The rest of the answer, added below in this order (the JSON keeps it).
     const more: Record<string, unknown> = out;
     // The groove each section keeps: a 16th counts where most of its bars hit (one bar's bleed and ghost notes drop out).
@@ -5170,17 +5355,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const placed = await run([...args, "--agent", agent, ...(dry ? ["--dry-run"] : [])]);
       more.drums = { heard: main, matched: near && near.distance <= 12 ? { pattern: near.pattern.name, differentSteps: near.distance } : "its own rows (no close drummer loop)", placed };
     }
-    // --sections-to: the reference's tempo and its sections as the project's sections, at the same bars.
-    if (a.flags["sections-to"]) {
-      const o = await openKept(String(a.flags["sections-to"]));
-      o.agent = agent; o.what = `sections from ${basename(file)}`;
-      const off = nameCommits(o, agent, o.what);
-      try {
-        if (out.bpm) o.model.setTempo(Math.round(out.bpm));
-        for (const x of r.sections as { label: string; fromBar: number }[]) o.model.addMarker(o.model.parseBarsText(String(x.fromBar)) ?? 0, x.label);
-      } finally { off(); }
-      if (!dry) await saveKept(o); else kept.delete(o.file);
-    }
+    await sectionsTo();
     if (asJson) return text(out);
     return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
       `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows,
@@ -5459,20 +5634,72 @@ async function watch(path: string, o: { json: boolean; once: boolean; timeout: n
   }
 }
 
+/** A full garbage collection (V8's gc, reached without starting Node with --expose-gc). */
+const collect = (() => {
+  let gc: (() => void) | null = null;
+  return () => {
+    try {
+      if (!gc) { setFlagsFromString("--expose-gc"); gc = runInNewContext("gc") as () => void; }
+      gc();
+    } catch { /* not available: left to V8 */ }
+  };
+})();
+
 /** togeda serve: projects kept open; each request a command line as a JSON array, the answer its output (400: the error). */
-async function serve(port: number) {
+async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = {}) {
   serving = true;
-  // The warm plug-in host ends with the server, never left behind.
-  const stop = () => { const h = warmHost; warmHost = null; void h?.close(true).finally(() => process.exit(0)); if (!h) process.exit(0); };
+  const bundle = fileURLToPath(import.meta.url);
+  const { note: mine, starting } = servePaths(bundle);
+  // The warm plug-in host ends with the server, never left behind; so does this serve's note for launchers.
+  const stop = () => {
+    try { if (JSON.parse(readFileSync(mine, "utf8")).pid === process.pid) rmSync(mine, { force: true }); } catch { /* gone */ }
+    const h = warmHost; warmHost = null; void h?.close(true).finally(() => process.exit(0)); if (!h) process.exit(0);
+  };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   const { createServer } = await import("node:http");
   let queue: Promise<unknown> = Promise.resolve(); // one command at a time, as from a shell
+  let busy = 0, last = Date.now(), warming = false, dirty = false;
+  // Every second: the warm host gives the Omnisphere turn back when another togeda wants it, or after 5 idle
+  // minutes (the sound map waits for it); idle projects seen for the first time warm up; an idle serve that was
+  // started by itself ends after its idle minutes, or once its bundle was rebuilt (launchers no longer use it).
+  const idleMs = (opts.idleMin ?? 0) * 60_000;
+  let bundleTime = statSync(bundle).mtimeMs;
+  setInterval(() => {
+    const idle = !busy && !warming;
+    if (idle && warmHost?.turned() && (othersWant().length || Date.now() - last > 5 * 60_000)) {
+      const h = warmHost; warmHost = null; keptChains.clear(); void h.close();
+    }
+    if (idle && warmSoon.size && Date.now() - last > 300 && !process.env.TOGEDA_NO_WARM) {
+      const [file] = warmSoon; warmSoon.delete(file);
+      const k = kept.get(file), key = k ? warmKey(k.o) : "";
+      if (k && key && warmed.get(file) !== key && hostBin()) {
+        warmed.set(file, key); warming = true;
+        warmUp(k.o).then((w) => process.stdout.write(`${k.o.name}: ${w}\n`), (e) => process.stderr.write(`${k.o.name}: warm-up failed: ${e?.message ?? e}\n`)).finally(() => { warming = false; dirty = true; last = Date.now(); });
+      }
+    }
+    // A print's audio (a few hundred MB a long track) is garbage once it's done, but an idle process never collects
+    // it: 2 s after the last command or warm-up, a full collection gives it back (8 tracks of 4 minutes held 2.8 GB).
+    if (idle && dirty && Date.now() - last > 2000) { dirty = false; collect(); }
+    let rebuilt = false;
+    try { rebuilt = statSync(bundle).mtimeMs !== bundleTime; } catch { rebuilt = true; }
+    if (idle && opts.auto && (rebuilt || (idleMs > 0 && Date.now() - last > idleMs))) stop();
+    if (!opts.auto) bundleTime = statSync(bundle).mtimeMs;
+  }, 1000).unref();
   const server = createServer((req, res) => {
     let body = "";
+    busy++; last = Date.now();
     req.on("data", (d) => { body += d; });
     req.on("end", () => {
       queue = queue.then(async () => {
+        try { return await answer(); } finally {
+          busy--; last = Date.now(); dirty = true;
+          // An edit through serve (fx add) may change what plays: those projects are looked at for a warm-up again.
+          for (const f of kept.keys()) warmSoon.add(f);
+        }
+      });
+    });
+    const answer = async () => {
         try {
           const j = JSON.parse(body || "[]");
           const args: string[] = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
@@ -5493,18 +5720,20 @@ async function serve(port: number) {
         } catch (e) {
           res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end(`${e instanceof Error ? e.message : e}\n`);
         }
-      });
-    });
+    };
   });
-  await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
+  // 47870 unless taken (a serve of another checkout): then any free port; serve.json says which.
+  const listen = (p: number) => new Promise<void>((ok, no) => { server.once("error", no); server.listen(p, "127.0.0.1", () => { server.off("error", no); ok(); }); });
+  try { await listen(port); } catch (e) { if (!opts.auto || (e as { code?: string }).code !== "EADDRINUSE") throw e; await listen(0); }
   const at = (server.address() as { port: number }).port;
   mkdirSync(KEEP, { recursive: true });
-  // The bundle it runs (path and time): launchers on the same bundle hand their commands over (client.mjs).
-  const bundle = fileURLToPath(import.meta.url);
-  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs });
+  // The bundle it runs (path and time) and the settings it runs with: launchers on the same bundle and settings hand
+  // their commands over (client.mjs).
+  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs, env: serveEnvKey(givenEnv), auto: !!opts.auto });
   writeFileSync(join(KEEP, "serve.json"), me);
   // One per bundle as well, so a serve from another checkout or the npm package doesn't take this one's launchers.
-  writeFileSync(join(KEEP, `serve-${createHash("sha1").update(bundle).digest("hex").slice(0, 12)}.json`), me);
+  writeFileSync(mine, me);
+  rmSync(starting, { force: true });
   process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -d '["info","<project>"]')\n`);
   await new Promise(() => {});
 }
@@ -5562,7 +5791,7 @@ export async function main(argv: string[]) {
   }
   if (argv[0] === "serve") {
     const a = parse(argv.slice(1));
-    return serve(a.flags.port ? Number(a.flags.port) : 47870);
+    return serve(a.flags.port !== undefined ? Number(a.flags.port) : 47870, { idleMin: a.flags.idle !== undefined ? Number(a.flags.idle) : 0, auto: !!a.flags.auto });
   }
   try {
     process.stdout.write((await run(argv)) + "\n");

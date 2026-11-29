@@ -10,6 +10,7 @@ import type { Model } from "../../src/arrange/model";
 import type { Thread } from "../../src/arrange/collab";
 import { commentsCsv, commentsMidi, songStartTc } from "../../src/arrange/comment-export";
 import { parseFxTarget } from "../../src/arrange/automation";
+import { framesToTc } from "../../src/arrange/timecode";
 
 type Piece = NonNullable<import("../../src/arrange/collab").Anchor["piece"]>;
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null; piece?: Piece } | { k: "time"; s: number; e: number | null; track: string | null; piece?: Piece } | { k: "song"; piece?: Piece };
@@ -49,6 +50,20 @@ function where(m: Model, a: Anchor): { track: string | null; from: string | null
     text: `${t ? `${t}, ` : ""}${a.e !== null ? `${m.barsText(a.s)} to ${m.barsText(a.e)}` : m.barsText(a.s)}` };
 }
 
+/**
+ * A pin on the picture (Leo 2026-11-29, pins on the picture): its frame (from the picture's first, and in seconds
+ * of the video file), the picture's timecode there, and the spot as parts of the frame from the top left.
+ */
+export function spotOf(m: Model, a: Anchor): { frame: number; videoSeconds: number; timecode: string; x: number; y: number; w: number; h: number; box: boolean } | null {
+  if (a.k !== "time" || a.piece?.k !== "spot") return null;
+  const v = m.video();
+  if (!v) return null;
+  const r = m.videoRate(), sec = m.ticksToFrames(a.s) / m.rate() - m.videoAt();
+  const frame = Math.max(0, Math.floor(sec * r.fps + 1e-6));
+  const p = a.piece;
+  return { frame, videoSeconds: Math.round(((frame + 0.5) / r.fps) * 1e4) / 1e4, timecode: framesToTc(v.tc + frame, r), x: p.x, y: p.y, w: p.w, h: p.h, box: p.w > 0 || p.h > 0 };
+}
+
 /** A name for the command line: quoted when it has a space. */
 const q = (s: string) => (/^[\w.#:/-]+$/.test(s) ? s : `"${s.replace(/"/g, '\\"')}"`);
 
@@ -65,6 +80,13 @@ export function pieceOf(m: Model, a: Anchor): { piece: string; read: string } | 
     if (!have.length) return { piece: `notes in #${a.clip} (deleted since)`, read: `togeda notes . #${a.clip}` };
     return { piece: `${have.length} note${have.length === 1 ? "" : "s"} in #${a.clip}${t ? ` (${t}${c ? `, ${c.name}` : ""})` : ""}`,
       read: `togeda notes . #${a.clip} --ids ${have.map((n) => n.id).join(",")}` };
+  }
+  if (p.k === "spot") {
+    const sp = spotOf(m, a), pct = (v: number) => `${Math.round(v * 100)}%`;
+    const what = !sp ? "a spot on the picture (no picture now)" : sp.box
+      ? `a box on the picture at ${sp.timecode}: ${pct(sp.x)} to ${pct(sp.x + sp.w)} across, ${pct(sp.y)} to ${pct(sp.y + sp.h)} down`
+      : `a spot on the picture at ${sp.timecode}: ${pct(sp.x)} across, ${pct(sp.y)} down`;
+    return { piece: what, read: "togeda comments . --frames <dir> (that frame with the pin drawn on it)" };
   }
   const track = a.k === "time" ? a.track : p.k === "slot" ? p.track : null;
   const t = track ? m.track(track) ?? (track === "master" ? m.masterTrack() : undefined) : undefined;
@@ -106,7 +128,8 @@ export function listComments(o: CommentHost, all = false, forName?: string) {
     const d = r.anchor.k === "time" ? o.model.commentShift(id) : 0;
     const anchor: Anchor = d && r.anchor.k === "time" ? { ...r.anchor, s: r.anchor.s + d, e: r.anchor.e === null ? null : r.anchor.e + d } : r.anchor;
     const pc = pieceOf(o.model, anchor);
-    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, anchor), ...(pc ?? {}), ...(r.heard?.length ? { heard: `togeda diff . --comment ${id}` } : {}), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
+    const sp = spotOf(o.model, anchor);
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, anchor), ...(pc ?? {}), ...(sp ? { spot: sp } : {}), ...(r.heard?.length ? { heard: `togeda diff . --comment ${id}` } : {}), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
       ...(r.progress ? { progress: { by: r.progress.by, text: r.progress.text } } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);

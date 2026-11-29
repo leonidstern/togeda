@@ -5,6 +5,10 @@
 
 #include "Uploads.h"
 
+#include <string>
+
 namespace bridge {
 HttpResult macHttp(const HttpRequest& r);
+// A video from a link (https) to `dest` (core/Bridge.h Platform::download).
+std::string macDownload(const std::string& url, const std::string& dest);
 }
