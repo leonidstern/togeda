@@ -10,15 +10,14 @@ Togeda's keys follow **Pro Tools** first: **Option+→** to the next hit,
 keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
 browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
-## Key sets: Pro Tools, Live, Logic, Cubase, Studio One or REAPER
+## Key sets: Pro Tools, Live or Logic
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
 list (**Cmd+/**) and pick your DAW next to **Keys**. Togeda remembers the
 choice in your account, so it follows you to any browser.
 
 The tables further down are the Pro Tools keys. With Live or Logic keys,
-these change and everything else stays the same. Cubase, Studio One and
-REAPER are listed after this table:
+these change and everything else stays the same:
 
 | Action | Pro Tools keys | Live keys | Logic keys |
 |---|---|---|---|
@@ -63,35 +62,9 @@ REAPER are listed after this table:
 | Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
 
-With **Cubase** keys: Space, Keypad Enter or Keypad 0 plays; Keypad − / +
-go back or forward a bar; P or Keypad / loops the selection; **Insert** (or
-Shift+M) adds a section; 1 to 9 or Shift+1 to 9 go to sections; Option+X
-splits; Cmd+K also duplicates; X crossfades; Shift+Delete deletes time;
-Option+N / Option+B go to the next and previous hit; F3 switches Arrangement
-and Session; Cmd+Option+E shows the Detail View; H / G zoom in and out;
-Option+S zooms to the selection; Shift+F fits the project; Cmd+Option+↓ fits the
-tracks (so Move Selected Tracks has no key); J turns Snap on or off;
-S and M solo and mute.
-
-With **Studio One** keys: Keypad − / + go back or forward a bar; P or Keypad /
-loops the selection; Option+X splits; D duplicates; G heals; X crossfades;
-T adds a track; F3 switches Arrangement and Session; F2 shows the Detail View;
-E / W zoom in and out; Shift+S zooms to the selection, Z toggles zoom and
-Option+Z fits the project; N turns Snap on or off; Cmd+E exports; Cmd+Y also
-redoes; S and M solo and mute.
-
-With **REAPER** keys: Space or Return plays; Home or W goes to the start; R
-loops; M or Keypad Enter adds a section; S splits; X crossfades; Option+→
-and Shift+Tab go to the next and previous hit; Page Up / Page Down make tracks
-taller or shorter; Cmd+Page Up zooms to the selection and Shift+Page Down fits
-the project; Cmd+Option+R exports; ? shows this list; Shift+S and Shift+M solo and
-mute. On Windows, Ctrl+M switches Arrangement and Session.
-
-Some keys from other DAWs can't work in a browser: Cmd+T (Split in Logic,
-Insert Track in REAPER) opens a new tab, Cmd+R (Repeat in Logic, Record in
-REAPER), Cmd+Shift+R (Export in Live) and F5 (Browser in Studio One) reload the
-page, Cmd+M (Mixer in REAPER on a Mac) minimizes the window, and on Windows
-Ctrl+Page Up / Page Down switch tabs. Togeda keeps Cmd+E for Split and Cmd+D for
+Some keys from other DAWs can't work in a browser: Cmd+T (Split in Logic)
+opens a new tab, Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live)
+reload the page, and on Windows Ctrl+Page Up / Page Down switch tabs. Togeda keeps Cmd+E for Split and Cmd+D for
 Duplicate in every set where the DAW's own key can't be used.
 
 ## Transport
@@ -171,13 +144,13 @@ Duplicate in every set where the DAW's own key can't be used.
 | Action | Keys |
 |---|---|
 | New Audio Track | Cmd+Option+T |
-| New MIDI Track | Cmd+Option+Shift+T (REAPER set: none) |
+| New MIDI Track | Cmd+Option+Shift+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |
 | Delete Selected Tracks | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |
-| Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ (Cubase keys: none, Cmd+Option+↓ fits the tracks) |
+| Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ |
 | Solo Safe (soloing others never mutes it) | Cmd-click **S** |
 | Select Track Above or Below | ↑ ↓ |
 | Solo Selected Tracks | Shift+S or S |
@@ -190,8 +163,8 @@ Duplicate in every set where the DAW's own key can't be used.
 
 | Action | Keys |
 |---|---|
-| Arrangement or Session View (the mixer) | Tab, or Cmd+= (in every key set; Logic keys also Option+V or X, Cubase and Studio One F3) |
-| Clip View or Track View | click **Clip** or **Track** at the Detail View's top left (Live keys: Shift+Tab; Logic, Cubase, Studio One and REAPER keys: Option+Shift+D) |
+| Arrangement or Session View (the mixer) | Tab, or Cmd+= (in every key set; Logic keys also Option+V or X) |
+| Clip View or Track View | click **Clip** or **Track** at the Detail View's top left (Live keys: Shift+Tab; Logic keys: Option+Shift+D) |
 | Show or Hide Detail View | Option+D |
 | Show or Hide Overview | Cmd+Option+O |
 | MIDI Map Mode | Option+M |

@@ -289,7 +289,7 @@ to right. The track's header lists the same plug-ins by name. See
 - **Map** (while the macros show) links controls to a macro: pick the macro,
   then click any plug-in knob in the rack or move a control in its Plug-in
   Window. One macro can turn several controls at once. Click a mapped knob
-  again to unmap it. **Rand** sets the mapped macros at random.
+  again to unmap it.
 - **Devices** shows or hides the rack's plug-ins.
 - Hide both, click the arrow by the rack's name, or double-click its title
   bar, and the rack folds to a strip with its name and preset. Click

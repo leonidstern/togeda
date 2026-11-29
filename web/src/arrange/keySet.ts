@@ -1,11 +1,11 @@
-// Which key set the keyboard follows: Pro Tools (the default), Live, Logic,
-// Cubase, Studio One or REAPER.
+// Which key set the keyboard follows: Pro Tools (the default), Live or Logic
+// (Cubase, Studio One and REAPER were removed 2026-11-29; a saved one reads as Pro Tools).
 // Saved to the account (user_metadata.togedaKeys) so it follows the user to
 // another browser, and in this browser for the first paint and when signed out.
 
 import { devUser, supabase } from "../account";
 
-export const KEY_SETS = ["pt", "live", "logic", "cubase", "s1", "reaper"] as const;
+export const KEY_SETS = ["pt", "live", "logic"] as const;
 export type KeySet = (typeof KEY_SETS)[number];
 const STORE = "togeda.keys";
 const valid = (v: unknown): v is KeySet => (KEY_SETS as readonly unknown[]).includes(v);

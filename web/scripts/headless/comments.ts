@@ -7,10 +7,12 @@
 
 import { LoroDoc, LoroMap } from "loro-crdt";
 import type { Model } from "../../src/arrange/model";
+import type { Thread } from "../../src/arrange/collab";
+import { commentsCsv, commentsMidi, songStartTc } from "../../src/arrange/comment-export";
 
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
 type Choice = { label: string; hint?: string };
-type Raw = { author: string; at: number; body: string; anchor: Anchor; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean; progress?: { by: string; text: string; at: number } | null;
+type Raw = { author: string; at: number; body: string; anchor: Anchor; voice?: Thread["voice"]; resolved?: { by: string; at: number } | null; deleted?: unknown; suggest?: boolean; progress?: { by: string; text: string; at: number } | null;
   replies?: Record<string, { author: string; at: number; body: string; deleted?: unknown; choices?: Choice[]; recommend?: number }> };
 
 export type CommentHost = { model: Model; parts: { comments: Uint8Array | null }; commentsChanged?: boolean };
@@ -120,4 +122,38 @@ export function addComment(o: CommentHost, body: string, anchor: Anchor, by: str
   doc.commit();
   done(o, doc);
   return id;
+}
+
+/**
+ * Export Comments as the Comments panel does (Leo 2026-11-29, "do recs" on the UI trim page): the open comments
+ * (or `all`) as markers in a .mid for Pro Tools' memory locations, Logic and Cubase, or a .csv; from bar 1 with the
+ * project's tempo map, the picture's timecode when there is one. People show by name where the file knows it
+ * (agents), else "Someone".
+ */
+export async function exportComments(o: CommentHost, kind: "csv" | "mid", all = false): Promise<{ bytes: Uint8Array; count: number; startTc: string | null }> {
+  const doc = open(o), map = doc.getMap("comments"), m = o.model;
+  const list: Thread[] = [];
+  for (const id of map.keys()) {
+    const v = map.get(id);
+    if (!(v instanceof LoroMap)) continue;
+    const r = v.toJSON() as Raw;
+    if (r.deleted || (!all && r.resolved)) continue;
+    const d = r.anchor.k === "time" ? m.commentShift(id) : 0;
+    const anchor: Anchor = d && r.anchor.k === "time" ? { ...r.anchor, s: r.anchor.s + d, e: r.anchor.e === null ? null : r.anchor.e + d } : r.anchor;
+    const replies = Object.entries(r.replies ?? {}).filter(([, x]) => x && !x.deleted).sort(([, a], [, b]) => a.at - b.at)
+      .map(([rid, x]) => ({ id: rid, author: x.author, at: x.at, body: x.body, voice: null }));
+    list.push({ id, author: r.author, at: r.at, body: r.body, anchor: anchor as Thread["anchor"], resolved: r.resolved ?? null, editedAt: null, deleted: null,
+      replies: replies as unknown as Thread["replies"], mentions: [], voice: r.voice ?? null });
+  }
+  const tickOf = (a: Anchor) => a.k === "song" ? 0 : a.k === "time" ? a.s : (m.clipById(a.clip)?.span.s ?? 0) + a.dt;
+  // In timeline order, as the panel lists them.
+  list.sort((a, b) => tickOf(a.anchor as Anchor) - tickOf(b.anchor as Anchor) || a.at - b.at);
+  const w = {
+    nameOf: (id: string) => id.startsWith("agent:") ? id.slice(6) || "Agent" : "Someone",
+    tickOf: (a: Thread["anchor"]) => tickOf(a as Anchor),
+    endOf: (a: Thread["anchor"]) => { const x = a as Anchor; return x.k === "time" ? x.e : x.k === "clip" && x.dl ? tickOf(x) + x.dl : null; },
+    trackOf: (a: Thread["anchor"]) => { const x = a as Anchor; return x.k === "song" ? null : x.k === "time" ? x.track : m.clipById(x.clip)?.span.t ?? null; },
+  };
+  const blob = kind === "mid" ? commentsMidi(m, list, w) : commentsCsv(m, list, w);
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), count: list.length, startTc: kind === "mid" ? songStartTc(m)?.text ?? null : null };
 }

@@ -776,16 +776,16 @@ three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
 - **Draw (B)**: drag across the grid to draw a note in every grid step, click
   a note to delete it, and drag across the velocity lane to paint velocities.
   **B** in the piano roll turns it on and off.
-- **Tool**: **Quantize** (grid, strength, swing), **Velocity Shaper** (a
-  ramp from one velocity to another) and **Spread** (squeeze, widen, shift
-  or scatter velocities or chances). **Apply** works on the selected notes, or on every
-  note in the clip when none are selected. Each is one Undo step.
+- **Tools**: **Quantize** (grid, strength, swing). **Apply** works on the
+  selected notes, or on every note in the clip when none are selected, as one
+  Undo step. To ramp, squeeze or scatter velocities, paint them in the
+  velocity lane or ask an agent (`togeda transform … velocity|spread`).
 
 **Play with someone else's feel.** Quantize can follow a groove heard in a
 reference track instead of the straight grid: where each 16th really lands
 and how hard it hits. Agents keep a reference's groove in the project
 (`togeda music <file> --groove-to <project>`), then pick it in **Tools ›
-Quantize › Groove**. **Feel** sets how far the velocities follow the
+Groove**. **Feel** sets how far the velocities follow the
 groove's accents.
 
 **Pitch and Time** buttons under the tools work on the same notes in one
@@ -848,11 +848,6 @@ Alias** in its menu, or select several and choose **Link as Aliases**: the
 clips now play the same notes, and a note edit in any of them changes all of
 them (Bitwig's Clip Aliases). Their name bars say **Alias**. **Unlink Alias**
 makes a clip its own again, with its notes as they are.
-
-**Spread.** **Tools › Spread** squeezes or widens the notes' velocities, or
-their chances, round their middle (**Width**: 100% as they are, 0% all the
-same, 200% twice as far apart), moves them all (**Shift**) and scatters each
-a little at random (**Scatter**), like Bitwig's value histogram.
 
 **Loop** in the clip's settings repeats part of the clip to its end, like a
 clip loop in Live. Drag the brace on the piano roll's ruler to move the loop

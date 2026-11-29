@@ -135,7 +135,7 @@ follow, add one line here in the same PR.
   PR, or by hand from Actions), never on every push.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
-  keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
+  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
@@ -281,7 +281,8 @@ follow, add one line here in the same PR.
   6 and 7, rolled per play by `Engine.noteSeed`), note tools in
   `arrange/midiTools.ts` (Quantize, Velocity Shaper, Spread; Strum,
   Arpeggiate, Ornament and Connect removed 2026-11-29: agents write those
-  notes; ui/NoteTools.tsx, `togeda transform`), Fold
+  notes; `togeda transform`; the roll's Tools tab keeps only Quantize since
+  2026-11-29, ui/NoteTools.tsx), Fold
   (off/notes/scale) and Draw mode (B in the roll, keysTaken keeps it from
   Split).
   Groove quantize (pick 55): togeda-render's `music` gives `grooveTemplate`
@@ -393,8 +394,7 @@ follow, add one line here in the same PR.
   left on an audio track, audio dropped on a MIDI track gets its own track);
   MIDI tracks have no Input (their Session View slots hold MIDI clips since 2026-11-28; Record Enable came
   back for MIDI recording, pick 1); + Audio,
-  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
-  REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
+  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T), a MIDI chip on MIDI headers; `togeda` refuses the same.
   The drum step sequencer was removed (Leo 2026-11-28, "remove drum midi
   for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
@@ -447,7 +447,7 @@ follow, add one line here in the same PR.
   Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
   rack's name doesn't open presets (double-click still renames).
 - Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
-  column (Macros, Devices, Map, Rand) down the left edge, plug-ins and racks
+  column (Macros, Devices, Map; Rand removed 2026-11-29) down the left edge, plug-ins and racks
   fold to 22 px strips with the name written bottom to top (a folded rack is
   46 px with its view column), the rack's preset line sits in its title bar,
   and only the macros in use show, in one column, plus "+ Macro".
@@ -938,7 +938,15 @@ follow, add one line here in the same PR.
 - CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
-  cut (`togeda-picture --prints`); Render with Plug-in stays UI only for now.
+  cut (`togeda-picture --prints`).
+- UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
+  page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
+  and the roll's Velocity Shaper and Spread are gone (a saved set reads as
+  Pro Tools; both tools stay in `togeda transform`); `togeda` gained comments
+  --csv/--mid, strip, quantize-audio (`togeda-render onsets`), fade shapes and
+  --xf, auto holds (`9=-6!`), fx rack/macro, and process (Render with
+  Plug-in). Fade presets, the ±dB buttons, Close Gaps and the trace's canvas
+  senses stay (the critics split).
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);

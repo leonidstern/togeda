@@ -45,9 +45,6 @@ const SETS = [
   { id: "pt", name: "Pro Tools", note: `Tab or ${mod}= switches Arrangement and Session, ${alt}→ goes to the next hit.` },
   { id: "live", name: "Live", note: `Tab switches Arrangement and Session, ${shift}Tab Clip and Track View.` },
   { id: "logic", name: "Logic", note: `C is Cycle, ${alt}V or X switches Arrangement and Session, ← → select clips.` },
-  { id: "cubase", name: "Cubase", note: `${alt}X splits, F3 switches Arrangement and Session, H and G zoom, P loops the selection.` },
-  { id: "s1", name: "Studio One", note: `${alt}X splits, F3 switches Arrangement and Session, E and W zoom, D duplicates.` },
-  { id: "reaper", name: "REAPER", note: `S splits, R loops, Tab switches Arrangement and Session, M adds a section.` },
 ] as const;
 
 // Columns by length so none runs far past the others: Transport with Tracks

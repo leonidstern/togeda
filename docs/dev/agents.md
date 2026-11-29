@@ -455,9 +455,29 @@ the original muted, its plug-ins off; audio tracks only); `conform <project>
 <new cut> [--from <old cut>] [--dry-run]` (Add New Cut and Conform:
 `togeda-picture --prints` gives each frame's 16×9 brightness, compared as the
 window does (conform.ts `compareCuts`, `applyConform`, one named step), the new
-cut copied into Picture/). Render with Plug-in (Clip FX) is not headless yet.
-`TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
+cut copied into Picture/). `TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
 Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
+
+**UI trim round 2** (Leo 2026-11-29, "do recs" 8-12 on the UI trim page): the
+window's editing tools agents now run too. `comments <p> --csv <file> | --mid
+<file>` (Export Comments, comment-export.ts: a spreadsheet, or markers for Pro
+Tools' memory locations, Logic and Cubase, with the picture's start timecode);
+`strip <p> <#clip|track…> [--db --silence --min --pre --post] [--separate]`
+(Strip Silence, strip.ts on the clip's audio: a 48 kHz WAV read in Node, else
+decoded by togeda-render); `quantize-audio <p> <track…> [--from --to] [--lead]
+[--grid 1/16] [--strength --swing --sensitivity] [--warp] [--no-fill]`
+(Beat Detective, quantize.ts and Model.sliceAudio; the hits from `togeda-render
+onsets`, the warp worker's findOnsets); `fade … --shape lin|eqp|fast|slow`,
+`--in-shape`/`--out-shape` and `--xf ms --place before|center|after --link
+auto|eqp|lin` (the Fades dialog's crossfades); `auto … 9=-6!` (a Hold: the
+value stays until the next point, automation.ts toggleHold); `fx <t> rack
+<n…> [--name]` and `fx <t> macro <rack> <1-8> [value] [--map <plug-in>/<param>
+[--min --max]] [--unmap …] [--name …]` (Live's Map mode); `process <p>
+<#clip…> <plug-in> [--param id=v] | --like <track>/<n>` (Render with Plug-in:
+the clips and others from the same recording through one plug-in in the
+headless host, 2 s handles, a ring-out at the file's end, a float WAV with its
+bext stamp in Audio Files, a Clip FX step on top, as process.ts writes it).
+Checked by `web/scripts/cli-gaps-test.mjs` (process only with the host built).
 
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`

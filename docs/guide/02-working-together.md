@@ -103,7 +103,7 @@ The pop-up offers:
 
 To put a comment straight on the timeline, press **C**, or choose **Pick a
 Spot on the Timeline…** in the pop-up. With
-[Logic keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)
+[Logic keys](11-shortcuts.md#key-sets-pro-tools-live-or-logic)
 press **Shift+C**, because C is Cycle there. Then click a moment, or drag
 across a range such as bars 12 to 15. A range shows as a band on the ruler.
 **Comment on Whole Project** is there too.

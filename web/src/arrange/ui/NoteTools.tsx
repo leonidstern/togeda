@@ -1,7 +1,6 @@
 // The piano roll's third column (Leo 2026-11-28, "do recs and quantize" on the
-// Live ideas): the project's Scale (26), Fold (31), Draw mode (32) and the note
-// tools (28 + Quantize) on the selected notes, or on all of the clip's notes
-// when none are selected. Each tool is one Undo step. Agents run the same
+// Live ideas): the project's Scale (26), Fold (31), Draw mode (32) and Quantize
+// on the selected notes, or on all of the clip's notes when none are selected. Each tool is one Undo step. Agents run the same
 // tools (midiOps.ts transformNotes, `togeda transform`).
 
 import { useState } from "react";
@@ -35,7 +34,7 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
   useSignal(ui);
   const edit = canEdit();
   const scale = model.scale();
-  const [tool, setTool] = useState<Tool>("quantize");
+  const tool: Tool = "quantize";
   const [sets, setSets] = useState<Record<string, ToolSettings>>({});
   const set = { ...toolDefaults(tool), ...sets[tool] };
   const put = (k: keyof ToolSettings, v: unknown) => setSets({ ...sets, [tool]: { ...set, [k]: v } });
@@ -93,10 +92,10 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       </ToggleButton>
       </>}
       {part === "tools" && <>
-      {/* 28 + Quantize: one tool at a time, on the selected notes or the whole clip. */}
+      {/* Quantize on the selected notes or the whole clip. Velocity Shaper and Spread are agents' tools
+          now (Leo 2026-11-29, "do recs" on the UI trim page: `togeda transform`); velocities are painted in
+          the roll's velocity lane. */}
       <div className={grid}>
-        <span className={rowLabel}>Tool</span>
-        <Select id="note-tool" label="Note tool" small className="w-fit" value={tool} options={TOOLS} onChange={(v) => setTool(v as Tool)} />
         {tool === "quantize" && !set.groove && <>
           <span className={rowLabel}>Grid</span>
           <Select id="tool-grid" label="Grid" small className="w-fit" value={String(set.grid)} options={GRIDS} onChange={(v) => put("grid", Number(v))} />
@@ -117,23 +116,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
             <span className={rowLabel}>Swing</span>
             <span className="flex items-center gap-1"><Num id="tool-swing" label="Swing, percent" value={Math.round(set.swing! * 100)} min={0} max={100} onSet={(v) => put("swing", v / 100)} /> %</span>
           </>}
-        </>}
-        {tool === "spread" && <>
-          <span className={rowLabel}>Of</span>
-          <Select id="tool-of" label="Which value to spread" small className="w-fit" value={set.of!} onChange={(v) => put("of", v)}
-            options={[{ id: "velocity", label: "Velocity" }, { id: "chance", label: "Chance" }]} />
-          <span className={rowLabel}>Width</span>
-          <span className="flex items-center gap-1.5"><Num id="tool-width" label="Width: 100 as they are, below squeezes them together, above spreads them out" value={set.width!} min={0} max={400} onSet={(v) => put("width", v)} /> %</span>
-          <span className={rowLabel}>Shift</span>
-          <Num id="tool-shift" label={set.of === "chance" ? "Shift every chance, %" : "Shift every velocity"} value={set.shift!} min={-127} max={127} onSet={(v) => put("shift", v)} />
-          <span className={rowLabel}>Scatter</span>
-          <Num id="tool-scatter" label="Scatter: each note moves up to this far at random" value={set.scatter!} min={0} max={100} onSet={(v) => put("scatter", v)} />
-        </>}
-        {tool === "velocity" && <>
-          <span className={rowLabel}>From</span>
-          <Num id="tool-from" label="Velocity at the first note" value={set.from!} min={1} max={127} onSet={(v) => put("from", v)} />
-          <span className={rowLabel}>To</span>
-          <Num id="tool-to" label="Velocity at the last note" value={set.to!} min={1} max={127} onSet={(v) => put("to", v)} />
         </>}
       </div>
       <Push small primary data-tool-apply isDisabled={!edit || !target.length} onPress={() => apply()} className="w-fit">

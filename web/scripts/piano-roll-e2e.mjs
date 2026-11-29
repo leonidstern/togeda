@@ -426,8 +426,6 @@ ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDrag
   }, { id: cid });
   await sleep(300);
   await page.click('[data-midi-tab="tools"]');
-  await page.click("#note-tool");
-  await page.getByRole("option", { name: "Quantize", exact: true }).click();
   await page.click("#tool-groove");
   await page.getByRole("option", { name: "Late 2", exact: true }).click();
   await sleep(200);
@@ -515,18 +513,9 @@ ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDrag
   ok("…a note added to the copy is in the original", (await nn()).some((n) => n.p === 69));
   await page.click('[data-midi-tab="clip"]');
   ok("the Clip tab says it's an alias", await page.locator("[data-alias]").count() === 1);
-  // Spread: Tools › Spread, Width 0: every velocity the same.
-  await page.evaluate((id) => { const m = __arrange.model, c = m.clipById(id); m.editNotes(id, { put: c.notes.map((n, i) => ({ ...n, v: 30 + i * 20 })) }); __arrange.st.selection = [id]; __arrange.act.invalidate(); }, nc);
-  await sleep(200);
+  // Spread is an agent's tool now (Leo 2026-11-29): no Tool picker in the roll, only Quantize.
   await page.click('[data-midi-tab="tools"]');
-  await page.click("#note-tool");
-  await page.getByRole("option", { name: "Spread", exact: true }).click();
-  await page.fill("#tool-width", "0");
-  await page.keyboard.press("Enter");
-  await page.click("[data-tool-apply]");
-  await sleep(300);
-  const vs = new Set((await nn()).map((n) => n.v));
-  ok("Spread at 0% gives every note the same velocity", vs.size === 1, JSON.stringify([...vs]));
+  ok("the roll's Tools tab has no tool picker (Quantize only)", await page.locator("#note-tool").count() === 0 && await page.locator("#tool-strength").count() === 1);
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "bitwig-ideas.png") });
 }
 
