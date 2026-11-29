@@ -640,7 +640,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     }
     // A lane's name picks what the lane shows: Velocity, Chance (pick 27) or a controller lane (pick 2).
     const nameOf = px < KEYS ? laneAt(py) : null;
-    if (nameOf) { laneMenu(r.left + 2, r.top + nameOf.y + 2, geom().lanes.indexOf(nameOf)); return; }
+    if (nameOf) { laneMenu(r.left + 2, r.top + nameOf.y + 2, shownLanes.indexOf(nameOf.id)); return; }
     if (py >= gridBottom && py < gridBottom + BAR) return; // the bar: its own element takes the pointer
     const inLane = py >= gridBottom + BAR ? laneAt(py) : null;
     if (py >= gridBottom && !inLane) return;
@@ -998,7 +998,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
     if (py >= geom().gridBottom) {
       const L = laneAt(py), cc = L && ccOf(L.id);
       if (!L) return;
-      if (px < KEYS) { laneMenu(ev.clientX, ev.clientY, geom().lanes.indexOf(L)); return; }
+      if (px < KEYS) { laneMenu(ev.clientX, ev.clientY, shownLanes.indexOf(L.id)); return; }
       if (cc) {
         const has = !!clip.cc?.[cc]?.length;
         app.act.openMenu(ev.clientX, ev.clientY, [
