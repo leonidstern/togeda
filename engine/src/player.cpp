@@ -859,6 +859,41 @@ void Player::renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, 
     }
 }
 
+namespace {
+// The clips that play in [lo, hi) are the same in both songs (in the same order: prepare sorts them).
+bool sameUnder(const Snapshot& a, const Snapshot& b, int64_t lo, int64_t hi) {
+    std::size_t i = 0, j = 0;
+    const auto next = [&](const Snapshot& s, std::size_t& k) -> const ClipPlay* {
+        for (; k < s.clips.size(); ++k)
+            if (s.clips[k].start < hi && s.clips[k].start + s.clips[k].length > lo) return &s.clips[k++];
+        return nullptr;
+    };
+    for (int seen = 0; seen < 256; ++seen) {
+        const ClipPlay* x = next(a, i);
+        const ClipPlay* y = next(b, j);
+        if (!x || !y) return !x && !y;
+        if (x->track != y->track || x->start != y->start || x->length != y->length || x->source != y->source ||
+            x->offset != y->offset || x->channel != y->channel || x->gain != y->gain || x->fadeIn != y->fadeIn ||
+            x->fadeOut != y->fadeOut || x->inShape != y->inShape || x->outShape != y->outShape ||
+            x->inCurve != y->inCurve || x->outCurve != y->outCurve || x->order != y->order ||
+            x->xfadeIn != y->xfadeIn || x->xfadeOut != y->xfadeOut || x->stream != y->stream ||
+            x->streamAt != y->streamAt || (x->env < 0) != (y->env < 0))
+            return false;
+    }
+    return false;  // too many to tell: crossfade
+}
+}  // namespace
+
+void Player::swapped(const Snapshot& old, const Snapshot& now) {
+    xfSnap_ = nullptr;
+    if (!declick || !was_ || old.tracks.size() != now.tracks.size()) return;  // other tracks: other plug-in audio
+    for (std::size_t i = 0; i < now.tracks.size(); ++i)
+        if (old.tracks[i].link != now.tracks[i].link || old.tracks[i].ret != now.tracks[i].ret) return;
+    if (sameUnder(old, now, next_, next_ + kMaxBlock + kDeclick)) return;
+    xfSnap_ = &old;
+    xfLeft_ = kDeclick;
+}
+
 void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) {
     const int n = std::min(frames, fadeLeft_);
     if (n <= 0) return;
@@ -950,6 +985,20 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
                 outL[done + i] *= m0 + dm * float(i);
                 outR[done + i] *= m0 + dm * float(i);
             }
+        if (xfSnap_ && xfLeft_ > 0 && !mixed) {
+            // An edit under the playhead: the song before it fades into this one (plug-in tracks' audio is the
+            // same in both).
+            const int m = std::min(n, xfLeft_);
+            float oL[kMaxBlock] = {}, oR[kMaxBlock] = {}, pk[kMaxTracks] = {};
+            route(*xfSnap_, t.position, m, ext, done, -1, rb_, oL, oR, pk, -1, nullptr, nullptr);
+            for (int i = 0; i < m; ++i) {
+                const float g = m0 + dm * float(i);
+                const float x = float(kDeclick - xfLeft_ + i + 1) / float(kDeclick);
+                outL[done + i] = outL[done + i] * x + oL[i] * g * (1.0f - x);
+                outR[done + i] = outR[done + i] * x + oR[i] * g * (1.0f - x);
+            }
+            xfLeft_ -= m;
+        }
         if (declick) fade(s, outL + done, outR + done, n);
         t.position += n;
         done += n;

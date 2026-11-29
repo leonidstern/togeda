@@ -2869,6 +2869,8 @@ function setTempo(v: number) {
   const at = playheadTick();
   if (v === model.tempoMap().bpmAt(model.tempoMap().points.filter((p) => p.tick <= at).at(-1)?.tick ?? 0)) return;
   undo.step("Change Tempo", () => model.setTempo(v, at));
+  // While playing, the playhead stays on its beat (Logic, Live): the same tick at the new tempo, crossfaded.
+  if (engine.playing()) locate(at);
   let noted = false;
   try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);

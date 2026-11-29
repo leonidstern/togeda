@@ -103,6 +103,7 @@ NativeEngine::~NativeEngine() {
     // The output is stopped before this (NativeOut), so nothing renders any more.
     delete pending_.exchange(nullptr);
     delete current_;
+    delete replaced_;
     for (auto& r : retired_) delete r.exchange(nullptr);
 }
 
@@ -1048,12 +1049,20 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         // The next song is taken only when there's a retirement slot for the one it replaces; with the ring full it
         // stays pending (a newer one may replace it) and the current one plays on.
         {
+            // The song an edit replaced played one more block (the player crossfades from it): retired now.
+            if (replaced_) {
+                const uint32_t w = retireW_.load(std::memory_order_relaxed);
+                retired_[w % kRetired].store(replaced_, std::memory_order_relaxed);
+                retireW_.store(w + 1, std::memory_order_release);
+                replaced_ = nullptr;
+                player_.swapped(nullptr);
+            }
             const uint32_t w = retireW_.load(std::memory_order_relaxed);
             if (!current_ || w - retireR_.load(std::memory_order_acquire) < kRetired) {
                 if (Song* next = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
                     if (current_) {
-                        retired_[w % kRetired].store(current_, std::memory_order_relaxed);
-                        retireW_.store(w + 1, std::memory_order_release);
+                        replaced_ = current_;  // its retirement slot is free: nothing else retires before it
+                        player_.swapped(current_->snapshot, next->snapshot);
                     }
                     current_ = next;
                     // The meters' layout is this song's, from this block on; peaks of another song's tracks aren't carried over.
@@ -1155,6 +1164,29 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         } else {
             player_.hold(s, outL, outR, B);  // fades out what played before the locate
             std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
+        }
+        // Stopped, the track the controllers play runs its instrument live, block by block (Logic's live track,
+        // Live's armed track): heard at the output's buffer, at the track's fader and pan, past Main's plug-ins.
+        if (!transport_.playing) {
+            Chain* c = thru_.load(std::memory_order_acquire);
+            const int k = thruLink_.load(std::memory_order_relaxed);
+            const daw::TrackPlay* tp = nullptr;
+            for (const auto& x : s.tracks)
+                if (x.link == k && k >= 0) tp = &x;
+            float il[B], ir[B];
+            if (c && tp && c->playLive(il, ir, B)) {
+                const float g = tp->mute ? 0.0f : tp->gain * tp->vca * s.master;
+                const float gl = g * (tp->pan > 0 ? 1.0f - tp->pan : 1.0f), gr = g * (tp->pan < 0 ? 1.0f + tp->pan : 1.0f);
+                float pk = 0.0f;
+                for (int i = 0; i < B; ++i) {
+                    outL[i] += il[i] * gl;
+                    outR[i] += ir[i] * gr;
+                    pk = std::max(pk, std::max(std::fabs(il[i] * gl), std::fabs(ir[i] * gr)));
+                    master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+                }
+                const std::size_t ti = std::size_t(tp - s.tracks.data());
+                if (ti < std::size_t(daw::kMaxTracks)) peaks[ti] = std::max(peaks[ti], pk);
+            }
         }
         // Input monitoring: the newest frames from the interface, at the track's fader and pan.
         if (mon && mon->hub) {
@@ -1317,6 +1349,13 @@ void NativeEngine::reapMon(bool wait) {
     for (int i = 0; wait && i < 100 && monAck_.load(std::memory_order_acquire) < monNow_->gen; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (monAck_.load(std::memory_order_acquire) >= monNow_->gen) monOld_.clear();  // each releases its hub
+}
+
+void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
+    if (chain && std::find(thruKept_.begin(), thruKept_.end(), chain) == thruKept_.end()) thruKept_.push_back(chain);
+    thru_.store(nullptr, std::memory_order_release);
+    thruLink_.store(link, std::memory_order_relaxed);
+    thru_.store(chain.get(), std::memory_order_release);
 }
 
 void NativeEngine::monitor(int track, int pair, std::shared_ptr<HardwareHub> hub) {

@@ -34,7 +34,7 @@ const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
 fs.mkdirSync(data, { recursive: true });
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test" },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_MIDI: "test" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -240,6 +240,25 @@ try {
   ok(Math.abs(after - 0.25) < 0.01, "a new instrument in the slot plays the note already held", after.toFixed(4));
   app.send({ t: "nativeStop" });
   await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
+
+  // Stopped, the track the controllers play runs its instrument live (live edits 5): a note from the
+  // controller sounds at once, at the output's own pace, and stops with its note-off.
+  app.send({ t: "midiOn" });
+  await app.next((m) => m.t === "midiPorts", false, 3000);
+  app.send({ t: "midiThru", track: "t1" });
+  await new Promise((r) => setTimeout(r, 300));
+  const sentAt = Date.now();
+  app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x90, 64, 100] });
+  let heardIn = -1, stoppedPeak = 0;
+  for (const until = Date.now() + 1000; Date.now() < until;) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    if (!s.playing && (s.peaks[0] ?? 0) > 0.2) { stoppedPeak = s.peaks[0]; if (heardIn < 0) heardIn = Date.now() - sentAt; }
+  }
+  ok(Math.abs(stoppedPeak - 0.25) < 0.01, "stopped, a controller's note plays the track's instrument", `${stoppedPeak.toFixed(4)}, meter first moved after ${heardIn} ms`);
+  app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x80, 64, 0] });
+  const quietNow = await app.next((m) => m.t === "nativeState" && (m.peaks[0] ?? 0) < 0.01, false, 2000).catch(() => null);
+  ok(!!quietNow, "and its note-off stops it");
+  app.send({ t: "midiThru", track: null });
 
   app.send({ t: "nativeOff" });
   const off = await app.msg("native");

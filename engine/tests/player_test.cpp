@@ -633,6 +633,50 @@ int main() {
         for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l2[i] - l2[i - 1]));
         check(l2[0] > 0.98f && l2[127] < 0.02f && step < 0.02f, "a locate crossfades");
 
+        // An edit under the playhead (live edits 7): the clip that sounds is deleted, or its gain drops 6 dB:
+        // the song before it fades into the new one over a block instead of stepping.
+        {
+            auto e0 = oneTrack(dc);
+            e0.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0});
+            e0.prepare();
+            auto e1 = oneTrack(dc);
+            e1.prepare();
+            auto e2 = oneTrack(dc);
+            e2.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0, .gain = 0.5f});
+            e2.prepare();
+            for (auto* after : {&e1, &e2}) {
+                daw::Player x;
+                x.declick = true;
+                daw::Transport v;
+                v.playing = true;
+                float a[128], b[128];
+                for (int k = 0; k < 4; ++k) RT(x.process(e0, v, a, b, 128, peaks, master));
+                x.swapped(e0, *after);
+                RT(x.process(*after, v, a, b, 128, peaks, master));
+                x.swapped(nullptr);
+                float st = 0.0f;
+                for (int i = 1; i < 128; ++i) st = std::max(st, std::fabs(a[i] - a[i - 1]));
+                const float end = after == &e1 ? 0.0f : 0.5f;
+                check(a[0] > 0.98f && near(a[127], end, 0.01f) && st < 0.02f,
+                      after == &e1 ? "deleting the clip under the playhead fades it out" : "clip gain under the playhead ramps");
+            }
+            // Nothing changed under the playhead: no second mix.
+            daw::Player y;
+            y.declick = true;
+            daw::Transport v;
+            v.playing = true;
+            float a[128], b[128];
+            for (int k = 0; k < 2; ++k) RT(y.process(e0, v, a, b, 128, peaks, master));
+            auto e3 = oneTrack(dc);
+            e3.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0});
+            e3.clips.push_back({.track = 0, .start = 90000, .length = 1000, .source = 0});
+            e3.prepare();
+            y.swapped(e0, e3);
+            RT(y.process(e3, v, a, b, 128, peaks, master));
+            y.swapped(nullptr);
+            check(near(a[0], 1.0f, 1e-6f) && near(a[127], 1.0f, 1e-6f), "an edit elsewhere plays on untouched");
+        }
+
         // A loop wrap from a clip into silence fades out what follows the loop end.
         auto w = oneTrack(dc);
         w.clips.push_back({.track = 0, .start = 0, .length = 1000, .source = 0});

@@ -340,6 +340,15 @@ private:
     // The mix at pos with no plug-ins, after the master volume, for a fade
     // out of where playback was (into oldL/oldR, overwritten).
     void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);
+public:
+    // A new song arrives (an edit): when what plays under the playhead changed (a clip moved, trimmed, cut,
+    // deleted, its gain or fades), the next process() crossfades from `old` to it over kDeclick (Leo 2026-11-29,
+    // live edits 7), so an edit doesn't click. `old` must live until swapped(nullptr) after that process().
+    void swapped(const Snapshot& old, const Snapshot& now);
+    void swapped(std::nullptr_t) { xfSnap_ = nullptr; }
+private:
+    const Snapshot* xfSnap_ = nullptr;
+    int xfLeft_ = 0;
     // Crossfades `frames` of out (from playback) with where playback was, as
     // far as a running transport fade goes.
     void fade(const Snapshot& s, float* outL, float* outR, int frames);

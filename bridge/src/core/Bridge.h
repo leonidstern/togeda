@@ -264,6 +264,7 @@ private:
     std::string nativeProject_;    // whose song folder it plays from
     std::set<std::string> nativeMissing_;  // said once
     bool nativePlayed_ = false;            // the last state sent said it played
+    bool nativeSounded_ = false;  // a meter moved in the last state sent while stopped
     int nativeOutVersion_ = 0;             // the output's info last sent
     long nativeOver_ = 0;                  // the output's overloads, and the engine's late plug-in blocks, last seen
     int nativeLate_ = 0;
@@ -272,6 +273,7 @@ private:
     void wireNative(const Session& s);
     std::set<std::string> nativeFocus_;  // tracks the person is touching (nativeFocus)
     void focusNative();
+    void thruNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;
     void flushNative();

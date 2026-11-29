@@ -87,6 +87,9 @@ public:
     // Engine links the person is touching (Leo 2026-11-29, live edits): each plays with a short lead (its
     // latency, two blocks and what the lanes taking its audio need) instead of 300 ms, until it drops out.
     void setFocus(uint64_t links) { focus_.store(links, std::memory_order_relaxed); }
+    // The track the controllers play (link k, its chain; -1 none): while stopped its instrument plays what they
+    // play at the output's own pace (Leo 2026-11-29, live edits 5), at the track's fader and pan. Main thread.
+    void setThru(int link, std::shared_ptr<Chain> chain);
     // Main folded to mono for this person (a mono check), after the loudness meter as in Browser.
     void setMono(bool on) { mono_.store(on ? 1 : 0, std::memory_order_relaxed); }
     // Integrated loudness and true peak start again.
@@ -266,6 +269,9 @@ private:
     void reapMon(bool wait);
     void reclaimSlots(bool ready);  // pager thread: pool slots of files nothing plays
     std::atomic<uint64_t> focus_{0};
+    std::atomic<Chain*> thru_{nullptr};
+    std::atomic<int> thruLink_{-1};
+    std::vector<std::shared_ptr<Chain>> thruKept_;  // main thread: every chain thru_ pointed at, kept for the audio thread
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};
@@ -297,6 +303,7 @@ private:
     };
     std::atomic<Song*> pending_{nullptr};
     Song* current_ = nullptr;  // audio thread
+    Song* replaced_ = nullptr;  // audio thread: the song before the last edit, retired after one more block
     static constexpr int kRetired = 16;
     std::atomic<Song*> retired_[kRetired] = {};
     std::atomic<uint32_t> retireW_{0};  // audio thread writes
