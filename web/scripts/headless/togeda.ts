@@ -383,6 +383,10 @@ const pcmKept = new Map<string, Float32Array[]>();
 function clipPcm(o: Open, c: Clip): Float32Array[] {
   const path = c.blob ? audioFiles(o).get(c.blob) : undefined;
   if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+  return pcmOf(path);
+}
+/** A file's audio as 48 kHz float channels (see clipPcm), kept per file for the run. */
+function pcmOf(path: string): Float32Array[] {
   const had = pcmKept.get(path);
   if (had) return had;
   const b = readFileSync(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
@@ -395,6 +399,13 @@ function clipPcm(o: Open, c: Clip): Float32Array[] {
       if (id === "data" && rate === RATE && ch && ((fmt === 1 && [16, 24, 32].includes(bits)) || (fmt === 3 && bits === 32))) {
         const bytes = bits / 8, frames = Math.floor(Math.min(size, b.length - at - 8) / (bytes * ch));
         out = Array.from({ length: ch }, () => new Float32Array(frames));
+        // 16-bit and float as typed arrays (a DataView read a sample was most of a long take's read).
+        const start = b.byteOffset + at + 8;
+        if ((fmt === 1 && bits === 16 && start % 2 === 0) || (fmt === 3 && start % 4 === 0)) {
+          const src = fmt === 3 ? new Float32Array(b.buffer, start, frames * ch) : new Int16Array(b.buffer, start, frames * ch), k = fmt === 3 ? 1 : 1 / 32768;
+          for (let c = 0; c < ch; c++) { const d = out[c]; for (let f = 0, q = c; f < frames; f++, q += ch) d[f] = src[q] * k; }
+          break;
+        }
         for (let f = 0, q = at + 8; f < frames; f++) for (let k = 0; k < ch; k++, q += bytes)
           out[k][f] = fmt === 3 ? v.getFloat32(q, true) : bits === 16 ? v.getInt16(q, true) / 32768 : bits === 24 ? ((b[q] | (b[q + 1] << 8) | (b[q + 2] << 16)) << 8 >> 8) / 8388608 : v.getInt32(q, true) / 2147483648;
         break;
@@ -1978,11 +1989,7 @@ function loopsIn(path: string, o: { from?: number; to?: number; lengths?: number
   if (!mu.barStarts) throw new Error("loop: this togeda-render is older than togeda: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)");
   if (!mu.barsAreBeats || mu.barStarts.length < 2) throw new Error(`${basename(path)}: no steady beat found in it, so no bars to loop`);
   const on = renderJson<{ onsets: number[] }>(["onsets", path]);
-  let pcm = o.pcm;
-  if (!pcm) {
-    const tmp = mkdtempSync(join(tmpdir(), "togeda-loop-"));
-    try { pcm = decodeF32(path, join(tmp, "a.f32")).channels.map((x) => new Float32Array(x)); } finally { rmSync(tmp, { recursive: true, force: true }); }
-  }
+  const pcm = o.pcm ?? pcmOf(path); // a 48 kHz WAV read here, no decode to a temp file
   const loops = findLoops({ ch: pcm, rate: RATE, bars: mu.barStarts, onsets: on.onsets, from: o.from, to: o.to, lengths: o.lengths,
     sections: mu.sections.map((x) => x.fromBar - 1).filter((x) => x > 0), xfMs: o.xfMs });
   return { loops, bars: mu.barStarts, bpm: mu.bpm };

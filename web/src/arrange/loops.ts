@@ -60,51 +60,65 @@ export type LoopFound = {
   notes: string[];
 };
 
-/** In-place radix-2 FFT. */
+// The FFT's tables for N (bit reversal, twiddles), made once.
+const REV = (() => { const r = new Uint32Array(N); for (let i = 0, j = 0; i < N; i++) { r[i] = j; let bit = N >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; } return r; })();
+const COS = new Float64Array(N / 2), SIN = new Float64Array(N / 2);
+for (let k = 0; k < N / 2; k++) { COS[k] = Math.cos((-2 * Math.PI * k) / N); SIN[k] = Math.sin((-2 * Math.PI * k) / N); }
+
+/** In-place radix-2 FFT of N points. */
 function fft(re: Float64Array, im: Float64Array) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = (-2 * Math.PI) / len, wr = Math.cos(a), wi = Math.sin(a);
-    for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const p = i + k, q = p + len / 2, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
+  for (let i = 0; i < N; i++) { const j = REV[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+  for (let len = 2; len <= N; len <<= 1) {
+    const half = len >> 1, step = N / len;
+    for (let i = 0; i < N; i += len) {
+      for (let k = 0; k < half; k++) {
+        const p = i + k, q = p + half, cr = COS[k * step], ci = SIN[k * step];
+        const xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
         re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi;
-        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
       }
     }
   }
 }
 
 const hann = (() => { const w = new Float64Array(N); for (let i = 0; i < N; i++) w[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)); return w; })();
-
-/** Mean power in each band over [a, b) of the mid channel (FFT frames of 2048, hop 1024; one frame when shorter). */
-function bandPower(mid: Float32Array, a: number, b: number, rate: number): Float64Array {
-  const out = new Float64Array(BANDS.length - 1);
-  a = Math.max(0, Math.floor(a)); b = Math.min(mid.length, Math.floor(b));
-  if (b - a < 64) return out;
-  const re = new Float64Array(N), im = new Float64Array(N);
-  let frames = 0;
-  for (let at = a; ; at += N / 2) {
-    const len = Math.min(N, b - at);
-    if (len < 64 || (frames && len < N / 2)) break;
-    re.fill(0); im.fill(0);
-    // A short window is centered and windowed by its own length's Hann.
-    for (let i = 0; i < len; i++) re[i] = mid[at + i] * (len === N ? hann[i] : 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (len - 1)));
-    fft(re, im);
+/** Each FFT bin's band (-1 outside them), per rate. */
+const bandsAt = new Map<number, Int8Array>();
+function binBands(rate: number): Int8Array {
+  let t = bandsAt.get(rate);
+  if (!t) {
+    t = new Int8Array(N / 2).fill(-1);
     for (let k = 1; k < N / 2; k++) {
       const f = (k * rate) / N;
       if (f < BANDS[0] || f >= BANDS[BANDS.length - 1]) continue;
       let band = 0;
       while (f >= BANDS[band + 1]) band++;
-      out[band] += re[k] * re[k] + im[k] * im[k];
+      t[k] = band;
     }
+    bandsAt.set(rate, t);
+  }
+  return t;
+}
+const fre = new Float64Array(N), fim = new Float64Array(N);
+
+/**
+ * Mean power in each band over [a, b) of the mid channel: FFT frames of 2048 every `hop` (1024: half overlapped;
+ * a whole bar's summary samples it sparser), one frame when shorter.
+ */
+function bandPower(mid: Float32Array, a: number, b: number, rate: number, hop = N / 2): Float64Array {
+  const out = new Float64Array(BANDS.length - 1), bins = binBands(rate);
+  a = Math.max(0, Math.floor(a)); b = Math.min(mid.length, Math.floor(b));
+  if (b - a < 64) return out;
+  hop = Math.max(1, Math.round(hop));
+  let frames = 0;
+  for (let at = a; ; at += hop) {
+    const len = Math.min(N, b - at);
+    if (len < 64 || (frames && len < N / 2)) break;
+    fre.fill(0); fim.fill(0);
+    // A short window is windowed by its own length's Hann.
+    if (len === N) for (let i = 0; i < N; i++) fre[i] = mid[at + i] * hann[i];
+    else for (let i = 0; i < len; i++) fre[i] = mid[at + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (len - 1)));
+    fft(fre, fim);
+    for (let k = 1; k < N / 2; k++) { const band = bins[k]; if (band >= 0) out[band] += fre[k] * fre[k] + fim[k] * fim[k]; }
     frames++;
     if (len < N) break;
   }
@@ -113,12 +127,15 @@ function bandPower(mid: Float32Array, a: number, b: number, rate: number): Float
 }
 
 const db = (x: number) => 10 * Math.log10(x + 1e-12);
-const rmsDb = (mid: Float32Array, a: number, b: number) => {
-  a = Math.max(0, Math.floor(a)); b = Math.min(mid.length, Math.floor(b));
-  let e = 0;
-  for (let i = a; i < b; i++) e += mid[i] * mid[i];
-  return db(e / Math.max(1, b - a));
-};
+/** A level reader: the mean square over any span in O(1), from running sums of the mid channel's squares. */
+function levels(mid: Float32Array) {
+  const sum = new Float64Array(mid.length + 1);
+  for (let i = 0; i < mid.length; i++) sum[i + 1] = sum[i] + mid[i] * mid[i];
+  return (a: number, b: number) => {
+    a = Math.max(0, Math.floor(a)); b = Math.min(mid.length, Math.floor(b));
+    return b > a ? db((sum[b] - sum[a]) / (b - a)) : db(0);
+  };
+}
 /**
  * How much louder `want` is than `have` where it is louder, in dB: the mean over the bands one can hear in either
  * (within 50 dB of the loudest), each band on its own, so a crash's hiss over a kick counts as much as the kick.
@@ -182,8 +199,7 @@ export function phaseFix(mid: Float32Array, rate: number, bars: number[], beatsP
  * so the attack is whole, then to the quietest sample within 0.5 ms (a cut there is softest). A bar with no hit
  * near keeps the beat finder's line.
  */
-export function snapBars(ch: Float32Array[], rate: number, bars: number[], onsets: number[] = [], beatsPerBar = 4): number[] {
-  const mid = midOf(ch);
+export function snapBars(ch: Float32Array[], rate: number, bars: number[], onsets: number[] = [], beatsPerBar = 4, mid = midOf(ch)): number[] {
   const out: number[] = [];
   let k = 0;
   for (let i = 0; i < bars.length; i++) {
@@ -204,6 +220,7 @@ export function snapBars(ch: Float32Array[], rate: number, bars: number[], onset
 
 function midOf(ch: Float32Array[]): Float32Array {
   if (ch.length === 1) return ch[0];
+  if (ch.length === 2) { const [l, r] = ch, m = new Float32Array(l.length); for (let i = 0; i < m.length; i++) m[i] = 0.5 * (l[i] + r[i]); return m; }
   const m = new Float32Array(ch[0].length);
   for (const c of ch) for (let i = 0; i < m.length; i++) m[i] += c[i] / ch.length;
   return m;
@@ -212,12 +229,12 @@ function midOf(ch: Float32Array[]): Float32Array {
 /** The loop candidates, best first: the best few of each length, then the rest by score. */
 export function findLoops(inp: LoopInput): LoopFound[] {
   const { ch, rate } = inp, bpb = inp.beatsPerBar ?? 4, lengths = inp.lengths ?? [1, 2, 4, 8];
-  const frames = ch[0]?.length ?? 0, mid = midOf(ch);
+  const frames = ch[0]?.length ?? 0, mid = midOf(ch), rmsDb = levels(mid);
   const from = inp.from ?? 0, to = Math.min(inp.to ?? frames, frames);
   const raw = inp.bars.filter((b) => b < frames);
   if (raw.length < 2) return [];
   // The bar after the last one found ends the audio's last whole bar: its own length past it.
-  const lines = snapBars(ch, rate, phaseFix(mid, rate, raw, bpb), inp.onsets, bpb);
+  const lines = snapBars(ch, rate, phaseFix(mid, rate, raw, bpb), inp.onsets, bpb, mid);
   const last = lines[lines.length - 1] + (lines[lines.length - 1] - lines[lines.length - 2]);
   if (last <= frames) lines.push(last);
   const beat = (lines[lines.length - 1] - lines[0]) / (lines.length - 1) / bpb;
@@ -226,8 +243,9 @@ export function findLoops(inp: LoopInput): LoopFound[] {
   const at = <T>(m: Map<number, T>, i: number, f: () => T) => { let v = m.get(i); if (!v) { v = f(); m.set(i, v); } return v; };
   const head = (i: number) => at(heads, i, () => bandPower(mid, lines[i], lines[i] + W, rate));
   const lastBeat = (i: number) => at(beatTail, i, () => bandPower(mid, lines[i] - beat, lines[i], rate));
-  const barBands = lines.slice(0, -1).map((b, i) => bandPower(mid, b, lines[i + 1], rate).map((x) => db(x)));
-  const barDb = lines.slice(0, -1).map((b, i) => rmsDb(mid, b, lines[i + 1]));
+  // A bar's sound for repeats: 16 frames across it are plenty (every 1024 was 10x the FFTs on a long take).
+  const barBands = lines.slice(0, -1).map((b, i) => bandPower(mid, b, lines[i + 1], rate, Math.max(N / 2, (lines[i + 1] - b - N) / 15)).map((x) => db(x)));
+  const barDb = lines.slice(0, -1).map((b, i) => rmsDb(b, lines[i + 1]));
   const loud = Math.max(...barDb);
   const sections = new Set(inp.sections ?? []);
   const xf = (inp.xfMs ?? 0) > 0;
@@ -245,7 +263,7 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       const body = barDb.slice(i, i + L);
       if (Math.max(...body) < Math.max(-50, loud - 30)) continue; // silence, or far quieter than the playing
       const cutTailDb = missingDb(head(i + L), head(i)), carryInDb = missingDb(head(i), head(i + L));
-      const levelDb = rmsDb(mid, e - beat, e) - rmsDb(mid, s - beat, s);
+      const levelDb = rmsDb(e - beat, e) - rmsDb(s - beat, s);
       const tone = s >= beat ? toneDb(lastBeat(i + L), lastBeat(i)) : toneDb(lastBeat(i + L), bandPower(mid, s, s + beat, rate));
       // The click: the hard cut's jump against the audio's own sample steps around both edges.
       let jump = 0, step = 1e-9, steps = 0;
