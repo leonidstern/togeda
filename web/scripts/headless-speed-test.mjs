@@ -25,7 +25,8 @@ mkdirSync(HOME, { recursive: true });
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? "ok  " : "FAIL"} ${what}`); if (!cond) failures++; };
 const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TOGEDA|DAW)_/.test(k)));
-const env = { ...clean, HOME, TOGEDA_AGENT: "test" };
+// Only the test plug-ins: in a HOME of its own the host has no scan of the Mac's plug-ins to copy and would scan them all.
+const env = { ...clean, HOME, TOGEDA_AGENT: "test", TOGEDA_PLUGIN_FORMATS: "test" };
 const togeda = (args, more = {}, timeout = 120_000) => spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...env, ...more }, timeout });
 const built = (name) => ["build-bridge", "build"].map((d) => join(ROOT, d, name)).find((p) => existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -118,14 +119,17 @@ try {
     wav(song, 64);
     const t0 = Date.now(), bars = togeda(["music", song, "--bars", "--json"], { TOGEDA_AUTOSERVE: "0" }), tb = Date.now() - t0;
     const t1 = Date.now(), full = togeda(["music", song, "--json"], { TOGEDA_AUTOSERVE: "0" }), tf = Date.now() - t1;
-    const B = JSON.parse(bars.stdout), F = JSON.parse(full.stdout);
+    // --json answers {ok, command, result}.
+    const answer = (t) => { const j = JSON.parse(t); return j.result ?? j; };
+    const B = answer(bars.stdout), F = answer(full.stdout);
+    ok(typeof B.bpm === "number" && B.bars > 0, `--bars read a tempo and bars (${B.bpm} BPM, ${B.bars} bars)`);
     ok(B.barsOnly && !F.barsOnly, "music --bars says it's bars only");
     ok(B.bpm === F.bpm && B.bars === F.bars && JSON.stringify(B.sections) === JSON.stringify(F.sections) && JSON.stringify(B.chords) === JSON.stringify(F.chords),
       `the same tempo, bars, sections and chords as the full read (${B.bpm} BPM, ${B.bars} bars)`);
     ok(!B.groove && F.groove, "the groove and the rest left out");
     console.log(`     music --bars ${tb} ms, full ${tf} ms (64 s of audio, both first reads)`);
     const again = togeda(["music", song, "--bars", "--json"], { TOGEDA_AUTOSERVE: "0" });
-    ok(JSON.parse(again.stdout).bpm === B.bpm, "--bars again (the full read kept answers it)");
+    ok(answer(again.stdout).bpm === B.bpm, "--bars again (the full read kept answers it)");
   } else console.log("skip music --bars (togeda-render not built)");
 
   // 2. Warm-up.
@@ -135,7 +139,7 @@ try {
     const loop = join(tmp, "loop.wav");
     wav(loop, 8);
     togeda(["import", W, loop], { TOGEDA_AUTOSERVE: "0" });
-    togeda(["fx", W, "loop", "add", "Test Gain"], { TOGEDA_AUTOSERVE: "0" });
+    ok(togeda(["fx", W, "loop", "add", "Test:Bridge:Gain:1"], { TOGEDA_AUTOSERVE: "0" }).status === 0, "a test plug-in on the loop's track");
     togeda(["info", W]);
     ok(await until(() => note()?.auto && alive(note().pid), 15_000), "a serve for the warm-up");
     togeda(["info", W]); // serve sees the project for the first time
