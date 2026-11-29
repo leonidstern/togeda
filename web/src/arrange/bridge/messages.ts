@@ -94,6 +94,8 @@ const message = z.discriminatedUnion("t", [
     inbox: z.optional(z.array(z.object({ id: z.string().check(z.regex(/^[0-9a-f]{1,32}$/)), kind: z.enum(["flush", "edit"]), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))) })).check(z.maxLength(16))),
   }),
   z.object({ t: z.literal("songInboxDone"), req: z.int() }),
+  // An agent's ask just landed in the open project's inbox: look now (headless speed rec 1).
+  z.object({ t: z.literal("songInboxWaiting"), project: id }),
   // The project's picture in its folder's Picture (an agent attached it): read it with openRead and the token; none when it isn't there.
   z.object({ t: z.literal("songPictured"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.

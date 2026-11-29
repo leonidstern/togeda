@@ -134,13 +134,15 @@ async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array 
 /** The window writes the song now when it has it open, so this run reads the person's latest. */
 async function freshen(file: string): Promise<void> {
   const dir = dirname(file);
-  if (windowHas(dir)) {
+  // Nothing unsaved in the window (its heartbeat says so, rec 2): the file is what it has, no need to ask.
+  if (windowHas(dir) && heartbeatDirty(dir) !== false) {
     const answer = await askWindow(dir, { flush: true }, 3000).catch(() => null);
     // No answer from a heartbeat without "inbox" (Togeda 0.1.313 with the window's older page): write as before.
     if (answer === null && !heartbeatSays(dir)) probed.set(dir, "old");
   }
   warnOldWindow(dir);
 }
+const heartbeatDirty = (dir: string): boolean | undefined => { try { return JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")).dirty; } catch { return undefined; } };
 const heartbeatSays = (dir: string) => { try { return "inbox" in JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")); } catch { return false; } };
 
 async function open(path: string, fresh = false): Promise<Open> {

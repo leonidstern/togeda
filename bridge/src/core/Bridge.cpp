@@ -396,6 +396,8 @@ bool Bridge::start() {
                 flushStops();
                 flushNative();
             });
+            // An agent's ask in the open project's inbox: the window hears of it at once (headless speed rec 1).
+            if (n % 2 == 0) onMain([this] { pokeInbox(); });
             if (++n % 20 == 0) onMain([this] { tick(); });
         }
     });
@@ -1487,7 +1489,7 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture" && t != "songInboxDone" && t != "songRelink")
+        t != "songCheck" && t != "songPicture" && t != "songInboxDone" && t != "songRelink" && t != "songDirty")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1536,7 +1538,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         // gets no heartbeat, so agents write the file as before and the window brings it in.
         if (songConn_ == s.conn->id && songProject_ == project && msg.contains("inbox") && msg["inbox"].is_boolean() && msg["inbox"].get<bool>()) {
             songInbox_ = true;
-            songs_->heartbeat(project);
+            songs_->heartbeat(project, true, songDirty_);
         }
         json inbox = json::array();
         for (const auto& it : songs_->inbox(project)) {
@@ -1559,6 +1561,15 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             if (changed) songs_->seen(project);
         }
         return send(s, r), true;
+    }
+    //   songDirty {project, dirty}: whether the window has edits the song file doesn't (agents skip a save request
+    //   when it hasn't); the heartbeat says so at once.
+    if (t == "songDirty") {
+        if (songConn_ == s.conn->id && songProject_ == project) {
+            songDirty_ = msg.contains("dirty") && msg["dirty"].is_boolean() && msg["dirty"].get<bool>();
+            songs_->heartbeat(project, songInbox_, songDirty_);
+        }
+        return true;
     }
     //   songRelink {project, token}  ->  song {folder, have, locked}: the project opened from the file the token names
     //   lives in that file's folder from now on (one project, one folder), when no project keeps that folder.
@@ -1616,6 +1627,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (!songProject_.empty() && songProject_ != project) songs_->heartbeatEnd(songProject_);
         songProject_ = project;
         songInbox_ = false;  // said again by its next songCheck
+        songDirty_ = true;   // until the window says it wrote
         if (platform_.songFolder) platform_.songFolder(dir.string());
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
                         {"locked", songs_->locked(project)}}),
@@ -2568,12 +2580,20 @@ void Bridge::flushLevels() {
     }
 }
 
+void Bridge::pokeInbox() {
+    if (!songs_ || !songConn_ || !songInbox_ || songProject_.empty()) return;
+    const size_t waiting = songs_->inboxWaiting(songProject_);
+    if (waiting && waiting != inboxSeen_)
+        if (const auto it = sessions_.find(songConn_); it != sessions_.end()) send(*it->second, {{"t", "songInboxWaiting"}, {"project", songProject_}});
+    inboxSeen_ = waiting;
+}
+
 void Bridge::tick() {
     // The window's project: its heartbeat once a second, kept by the app itself so a busy or hidden page
     // (its timers slowed) never looks closed to an agent.
     // An older page (the app updated, the window not restarted) says so ("inbox": false): agents write the file
     // as before and warn that the window's unsaved edits aren't in it.
-    if (songs_ && songConn_ && !songProject_.empty()) songs_->heartbeat(songProject_, songInbox_);
+    if (songs_ && songConn_ && !songProject_.empty()) songs_->heartbeat(songProject_, songInbox_, songDirty_);
     // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
     if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
         lastCode_ = code_;

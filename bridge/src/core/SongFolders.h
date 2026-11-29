@@ -104,7 +104,11 @@ public:
     // writing the song file: "<id>.flush" (write the song now, so I read your latest) or "<id>.togeda" (my edits:
     // bring them in and write). The window answers each with "<id>.done" ("ok" or why not).
     struct InboxItem { std::string id, kind; fs::path file; };  // kind "flush" or "edit"
-    void heartbeat(const std::string& project, bool inbox = true);  // inbox: the page answers the inbox
+    // inbox: the page answers the inbox; dirty: the window has edits not in the song file yet (agents skip asking
+    // for a save when it hasn't, headless speed rec 2).
+    void heartbeat(const std::string& project, bool inbox = true, bool dirty = true);
+    // How many asks wait in the project's inbox now (the app tells the window at once, rec 1).
+    size_t inboxWaiting(const std::string& project) const;
     void heartbeatEnd(const std::string& project);  // the window closed it
     std::vector<InboxItem> inbox(const std::string& project) const;
     // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.

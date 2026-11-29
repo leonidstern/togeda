@@ -413,15 +413,16 @@ bool inboxId(const std::string& id) {
 }
 }  // namespace
 
-void SongFolders::heartbeat(const std::string& project, bool inbox) {
+void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty) {
     const fs::path dir = folder(project);
     if (dir.empty()) return;
     const double t = now();
     static std::map<std::string, double> last;
     std::error_code e0;
-    static std::map<std::string, bool> said;
-    if (t - last[project] < 1.0 && said[project] == inbox && fs::exists(dir / ".togeda-window", e0)) return;
-    said[project] = inbox;
+    static std::map<std::string, int> said;
+    const int now = (inbox ? 1 : 0) | (dirty ? 2 : 0);
+    if (t - last[project] < 1.0 && said[project] == now && fs::exists(dir / ".togeda-window", e0)) return;
+    said[project] = now;
     last[project] = t;
 #ifdef _WIN32
     const long pid = long(_getpid());
@@ -432,11 +433,13 @@ void SongFolders::heartbeat(const std::string& project, bool inbox) {
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         if (!o) return;
-        o << nlohmann::json{{"pid", pid}, {"at", t}, {"inbox", inbox}}.dump();
+        o << nlohmann::json{{"pid", pid}, {"at", t}, {"inbox", inbox}, {"dirty", dirty}}.dump();
     }
     std::error_code ec;
     fs::rename(tmp, f, ec);
 }
+
+size_t SongFolders::inboxWaiting(const std::string& project) const { return inbox(project).size(); }
 
 void SongFolders::heartbeatEnd(const std::string& project) {
     const fs::path dir = folder(project);

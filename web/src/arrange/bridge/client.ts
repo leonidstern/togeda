@@ -542,6 +542,9 @@ export class BridgeClient {
       case "opensWaiting":
         this.onOpensWaiting();
         return;
+      case "songInboxWaiting":
+        this.onInboxWaiting(msg.project);
+        return;
       case "agentDone":
         this.onAgentDone(msg);
         return;
@@ -787,6 +790,10 @@ export class BridgeClient {
   onAgentDone: (m: { project: string; thread: string; ok: boolean; session?: string; message?: string }) => void = () => {};
   /** Song files were opened from the Finder: the page asks for them (opens). */
   onOpensWaiting: () => void = () => {};
+  /** An agent asked something of the open project (../songFolder.ts looks at once). */
+  onInboxWaiting: (project: string) => void = () => {};
+  /** Whether the window has edits its song file doesn't: agents skip asking for a save when it hasn't. */
+  songDirty(project: string, dirty: boolean) { this.send({ t: "songDirty", project, dirty }); }
   songReveal(project: string) { this.send({ t: "songReveal", project }); }
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
