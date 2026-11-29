@@ -2527,9 +2527,10 @@ async function mapAll(product: string, a: Args): Promise<string> {
  * first (Omnisphere names its hits: "Distant Kick", "Kicks"), else from its numbers (a short hit: low → kick, very
  * bright → hat, a noisy middle → snare or clap). null for what isn't a hit.
  */
-const DRUM_WORDS: [string, RegExp][] = [["kick", /\bkicks?\b|\bbd\b|bass ?drum|\b808\b/i], ["hat", /\bhats?\b|hi-?hats?\b|\bhh\b|\bhihat/i], ["snare", /\bsnares?\b|\brim ?shots?\b|\brims?\b/i],
+const DRUM_WORDS: [string, RegExp][] = [["kick", /\bkicks?\b|\bbd\b|bass ?drum/i], ["hat", /\bhats?\b|hi-?hats?\b|\bhh\b|\bhihat/i], ["snare", /\bsnares?\b|\brim ?shots?\b|\brims?\b/i],
   ["clap", /\bclaps?\b|hand ?clap|\bsnaps?\b/i], ["cymbal", /cymbal|\bcrash|\bride\b|\bsplash\b/i], ["tom", /\btoms?\b/i], ["shaker", /shaker|tambourine|\btamb\b|maraca/i], ["perc", /\bpercs?\b|percussion|\bhits?\b|\bdrums?\b/i]];
 function drumKind(r: Record<string, unknown>): string | null {
+  // (A kind in the name rules out the rest: "TR-808 Snare" is a snare; 808 alone says nothing about which hit.)
   const t = `${r.name} ${r.folder}`;
   for (const [k, re] of DRUM_WORDS) if (k !== "perc" && re.test(String(r.name))) return k;
   for (const [k, re] of DRUM_WORDS) if (k !== "perc" && re.test(t)) return k;
