@@ -2058,6 +2058,8 @@ async function fxVibes(product: string, a: Args): Promise<string> {
         writeFileSync(join(dir, `${keyOf(it)}.json`), JSON.stringify({ product, kind: it.kind, name: it.name, folder: it.folder, source: src, take: `${FX_BARS} bars`, dry, wet, delta }));
         done++;
       };
+      // A host that went away (after hours, "unreachable"): a new one, once, before counting it a failure.
+      const again = async <T,>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (!/unreachable|timeout waiting|closed/i.test(String((e as Error).message))) throw e; const h = warmHost; warmHost = null; await h?.close().catch(() => {}); await new Promise((r) => setTimeout(r, 5000)); return f(); } };
       const fail = (it: LibEntry, e: unknown) => {
         writeFileSync(join(dir, `${keyOf(it)}.json`), JSON.stringify({ product, kind: it.kind, name: it.name, folder: it.folder, source: src, error: String((e as Error).message).slice(0, 300) })); fails++;
         if (++inRow >= 5) stopped = `stopped after 5 failures in a row (${String((e as Error).message).slice(0, 120)}): a licence or plug-in window may be waiting`;
@@ -2066,9 +2068,9 @@ async function fxVibes(product: string, a: Args): Promise<string> {
         const batch = left.slice(i, i + K);
         await mapTurn();
         try {
-          try { (await play(batch)).forEach((w, k) => save(batch[k], w)); inRow = 0; }
+          try { (await again(() => play(batch))).forEach((w, k) => save(batch[k], w)); inRow = 0; }
           catch (be) { appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} FX batch failed (${String((be as Error).message).slice(0, 160)}${process.env.TOGEDA_DEBUG ? ` ${(be as Error).stack}` : ""}): one at a time\n`);
-            for (const it of batch) { if (stopped) break; try { save(it, (await play([it]))[0]); inRow = 0; } catch (e) { fail(it, e); } } }
+            for (const it of batch) { if (stopped) break; try { save(it, (await again(() => play([it])))[0]); inRow = 0; } catch (e) { fail(it, e); } } }
         } finally {
           if (wanted().length) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); }
           rmSync(MAP_BUSY, { force: true });
@@ -2229,10 +2231,11 @@ async function soundMap(product: string, a: Args): Promise<string> {
       await mapTurn();
       try {
         let got: Record<string, number | string | null>[] | null = null;
-        try { got = await play(batch); } catch (err) { if (batch.length === 1) throw err; log(`batch failed (${(err as Error).message.slice(0, 120)}): one at a time`); }
+        const again = async <T,>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (!/unreachable|timeout waiting|closed/i.test(String((e as Error).message))) throw e; const h = warmHost; warmHost = null; await h?.close().catch(() => {}); await new Promise((r) => setTimeout(r, 5000)); return f(); } };
+        try { got = await again(() => play(batch)); } catch (err) { if (batch.length === 1) throw err; log(`batch failed (${(err as Error).message.slice(0, 120)}): one at a time`); }
         const one = got ? null : [] as Record<string, number | string | null>[];
         if (!got) for (const j of batch) {
-          try { one!.push((await play([j]))[0]); inRow = 0; }
+          try { one!.push((await again(() => play([j])))[0]); inRow = 0; }
           catch (err) { failed++; inRow++; one!.push({ product, name: j.e.name, folder: j.e.folder, error: String((err as Error).message).slice(0, 300) }); log(`failed ${j.e.folder}/${j.e.name}: ${(err as Error).message}`); if (inRow >= 5) { stopped = `stopped after 5 failures in a row (last: ${(err as Error).message.slice(0, 120)}): a licence or plug-in window may be waiting`; break; } }
         }
         (got ?? one!).forEach((r, i) => { const j = batch[i]; keep(j.f, (r)); if (!r.error) { engines.set(j.eh, j.key); done++; } });
