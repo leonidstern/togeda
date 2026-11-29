@@ -32,7 +32,7 @@ const head = "text-xs font-medium text-text2";
 // picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
 const DETAIL_H = 304;
 // Expanded (Leo 2026-11-29, pick 72, Bitwig's Edit view): the Clip View takes the tracks' room, a strip of them stays.
-const EXPANDED_H = `max(${DETAIL_H}px, calc(100vh - 230px))`;
+const EXPANDED_H = `max(${DETAIL_H}px, calc(100vh - 280px))`;
 
 export function Bottom() {
   const { ui, st } = useApp();

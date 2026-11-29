@@ -5982,7 +5982,14 @@ commands.push(
   // Pro Tools keys: Option+Shift+D is Duplicate Track there, so this one is clicked (Clip | Track) or Shift+Tab in Live keys.
   { id: "detail", label: "Clip View or Track View", group: "View", keys: [], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
   // Expand (Leo 2026-11-29, pick 72, Bitwig's Edit view): the Clip View takes the tracks' room, its piano roll most of the window.
-  { id: "detail-expand", label: "Expand Clip View", group: "View", keys: ["Alt+Shift+E"], run: () => { st.rollExpanded = !st.rollExpanded; if (st.rollExpanded) { showDetail(true); ctx.act.setDetail("clip"); } keepRollPrefs(st); ui.bump(); invalidate(); }, viewer: true },
+  { id: "detail-expand", label: "Expand Clip View", group: "View", keys: ["Alt+Shift+E"], run: () => {
+    st.rollExpanded = !st.rollExpanded;
+    if (st.rollExpanded) { showDetail(true); ctx.act.setDetail("clip"); }
+    keepRollPrefs(st); ui.bump(); invalidate();
+    // The strip left above shows the open clip's track (it was often scrolled out of the short strip).
+    const c = st.selection.length ? model.clipById(st.selection[0]) : undefined, t = c?.span.t ?? st.selectedTrack;
+    if (st.rollExpanded && t) requestAnimationFrame(() => requestAnimationFrame(() => reveal(t, c ? c.span.s : null)));
+  }, viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+Shift+P"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 

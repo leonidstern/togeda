@@ -1044,7 +1044,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
         onSize={(lh) => {
           // Each lane 30 px or more; the grid keeps three rows.
           const n = Math.max(1, app.st.rollLanes.length), h = box.current?.clientHeight ?? 300;
-          app.st.rollLaneH = clamp(Math.round(lh), 30, Math.max(30, Math.floor((h - RULER - BAR - 3 * ROW - (n - 1)) / n)));
+          app.st.rollLaneH = clamp(Math.round(lh), 30, Math.max(30, Math.floor((h - RULER - BAR - 8 * ROW - (n - 1)) / n)));
           app.ui.bump(); redraw((k) => k + 1);
         }} laneH={LH} onSized={() => keepRollPrefs(app.st)} />
       <canvas ref={cv} tabIndex={0} className="absolute inset-0 touch-none outline-none" aria-label={`Piano roll of ${clip.name}: ${notes.length} notes`} role="img"
