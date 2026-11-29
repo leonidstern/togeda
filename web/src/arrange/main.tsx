@@ -5988,7 +5988,9 @@ commands.push(
     if (st.rollExpanded) { showDetail(true); ctx.act.setDetail("clip"); }
     keepRollPrefs(st); ui.bump(); invalidate();
     // The strip left above shows the open clip's track (it was often scrolled out of the short strip).
-    const c = st.selection.length ? model.clipById(st.selection[0].split("@")[0]) : undefined, t = c?.span.t ?? st.selectedTrack;
+    // A track header clicked after the clips: Clip View follows that track (Bottom.tsx), so the strip shows it.
+    const follow = st.trackClick === st.selection && !!st.selectedTrack;
+    const c = !follow && st.selection.length ? model.clipById(st.selection[0].split("@")[0]) : undefined, t = c?.span.t ?? st.selectedTrack;
     if (st.rollExpanded && t) requestAnimationFrame(() => requestAnimationFrame(() => reveal(t, c ? c.span.s : null)));
   }, viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).

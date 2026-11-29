@@ -533,10 +533,12 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   }
   useEffect(() => { draw(); });
   useEffect(() => {
-    let raf = 0, last = "";
+    let raf = 0, last = "", lastH = box.current?.clientHeight;
     const loopFn = () => {
       const key = `${app.playhead()}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
-      if (key !== last) { last = key; draw(); }
+      // A new height renders again, so the lanes fit what's left (laneMax) before drawing.
+      if (box.current?.clientHeight !== lastH) { lastH = box.current?.clientHeight; redraw((k) => k + 1); }
+      else if (key !== last) { last = key; draw(); }
       raf = requestAnimationFrame(loopFn);
     };
     raf = requestAnimationFrame(loopFn);
