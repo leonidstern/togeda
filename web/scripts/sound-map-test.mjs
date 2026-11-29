@@ -1,7 +1,7 @@
 // The sound map's kept chains (Leo 2026-11-29, "speed up"): 8 Omnisphere copies stay open on the one plug-in host and
 // only their patch changes. The same 16 patches mapped with kept chains and with a new copy each print (--fresh)
 // must read alike (tone within a quarter octave, level within 1 dB for 90% of them), and the kept run is faster.
-// Mac with Omnisphere only (local-tests); skipped elsewhere. About 1 minute.
+// Mac with Omnisphere only (local-tests); skipped elsewhere. About 2 minutes. Don't run it while a map runs (one host).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -33,6 +33,14 @@ try {
   ok(tone >= 0.9, `kept chains read the tone as a new copy does (${Math.round(tone * 100)}% within a quarter octave)`);
   ok(level >= 0.9, `and the level (${Math.round(level * 100)}% within 1 dB)`);
   ok(kept.s < fresh.s, `kept chains are faster (${kept.s.toFixed(1)} s vs ${fresh.s.toFixed(1)} s for 16)`);
+  // The long take (Leo 2026-11-29, "long/atmo presets"): 8 of them again with --long, kept and fresh, read alike.
+  const longRun = (name, extra) => { execFileSync(process.execPath, [CLI, "library", "sound-map", "Omnisphere", "--only", "bowed colors", "--long", "--max", "8", ...extra], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: join(tmp, name), TOGEDA_AGENT: "test" } }); return read(join(tmp, name)); };
+  const lk = longRun("kept", []), lf = longRun("fresh", ["--fresh"]);
+  const both = Object.keys(lk).filter((k) => lk[k].long && lf[k]?.long && !lk[k].long.error);
+  ok(both.length >= 6, `the long take measured the slow sounds (${both.length} of 8)`);
+  const same = both.filter((k) => lk[k].long.evolution === lf[k].long.evolution && Math.abs(lk[k].long.thirds.lv[2] - lf[k].long.thirds.lv[2]) <= 3).length;
+  ok(same >= both.length - 1, `kept and fresh long takes agree (${same} of ${both.length}: the same word, the last third within 3 dB)`);
+  ok(both.every((k) => Array.isArray(lk[k].long.thirds.cen) && lk[k].long.thirds.cen.length === 3 && typeof lk[k].long.tailMs === "number"), "each long take keeps its thirds and its tail");
 } finally { rmSync(tmp, { recursive: true, force: true }); }
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

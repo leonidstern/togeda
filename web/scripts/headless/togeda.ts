@@ -2144,6 +2144,39 @@ function rolesOf(r: Record<string, number | string | null>): string[] {
   if (att < 60 && hold !== null && hold > -6 && rh >= rm - 6) out.push("lead");
   return out.length ? out : ["texture"];
 }
+/** The long take (Leo 2026-11-29, "more time for long/atmo presets"): C4-E4-G4 held 20 s at 120 BPM, then up to 10 s of release. */
+// (2 s of silence first: a patch swapped into a kept copy has time to finish loading its samples.)
+const LONG_TAKE: NoteIn[] = [60, 64, 67].map((p) => ({ pitch: p, at: 4, length: 40, velocity: 100 }));
+/** Which mapped patches get the long take: pads and textures, atmospheres by name or tag, and any whose first take ended before its tail did. */
+const wantsLong = (r: Record<string, unknown>) => !r.long && !r.error && !r.copyOf && (/\b(pad|texture)\b/.test(String(r.roles ?? "")) || /atmo|ambien|textur|soundscape|drone|\bpads?\b|evolv|swell|noisescape/i.test(`${r.folder} ${r.name}`) || (Number(r.attackMs) || 0) + (Number(r.tailMs) || 0) >= 990);
+/** The long take read over time: brightness, width, movement and level in each third of the hold, the true attack, the tail after the key is let go (to 10 s) and a word for how it changes. */
+function measureLong(out: string): Record<string, unknown> {
+  const w0 = readWav(out), rate = w0.rate, skip = 2 * rate, w = { rate, ch: w0.ch.map((c) => c.subarray(skip)) }, x = monoOf(w.ch), L = w.ch[0], R = w.ch[w.ch.length - 1], holdEnd = 20 * rate;
+  const lvOf = (a: number, z: number) => { let e = 0; for (let i = a; i < Math.min(z, x.length); i++) e += x[i] * x[i]; return 10 * Math.log10(e / Math.max(1, Math.min(z, x.length) - a) + 1e-14); };
+  const fr = Math.round(rate * 0.01), frames: number[] = [];
+  for (let i = 0; i + fr <= x.length; i += fr) frames.push(lvOf(i, i + fr));
+  const holdF = frames.slice(0, Math.floor(holdEnd / fr)), top = Math.max(...holdF);
+  if (top < -70) return { error: "silent" };
+  const attackMs = holdF.findIndex((v) => v >= top - 3) * 10;
+  const endLv = lvOf(holdEnd - rate, holdEnd), after = frames.slice(Math.floor(holdEnd / fr)), quiet = after.findIndex((v) => v < Math.max(endLv - 40, -80));
+  const r1 = (v: number, k = 10) => Math.round(v * k) / k;
+  const thirds = [0, 1, 2].map((k) => {
+    const a = Math.floor((k * holdEnd) / 3), z = Math.floor(((k + 1) * holdEnd) / 3), seg = x.subarray(a, z);
+    let m = 0, s = 0; for (let i = a; i < z; i++) { const mid = (L[i] + R[i]) / 2, side = (L[i] - R[i]) / 2; m += mid * mid; s += side * side; }
+    const fl = frames.slice(Math.floor(a / fr), Math.floor(z / fr)), mean = fl.reduce((p, q) => p + q, 0) / fl.length, sd = Math.sqrt(fl.reduce((p, q) => p + (q - mean) ** 2, 0) / fl.length);
+    return { cen: Math.round(centroidOf(average(thirdsPerSecond(seg, rate)))), lv: r1(lvOf(a, z)), width: Math.round((100 * s) / (m + s + 1e-14)), move: r1(sd) };
+  });
+  // A pulse: the level's own repeat in the last two thirds (10 ms frames, 0.1-5 s apart), as rate and depth.
+  // (Against its own 1 s average, so a swell or a fade isn't a pulse; only while it sounds, within 40 dB of its top.)
+  const fl = frames.slice(Math.floor(holdEnd / fr / 3), Math.floor(holdEnd / fr)), avg = fl.map((_, i) => { const a0 = Math.max(0, i - 50), z0 = Math.min(fl.length, i + 50); let t = 0; for (let k = a0; k < z0; k++) t += fl[k]; return t / (z0 - a0); });
+  const sounding = Math.min(...fl) > top - 40, d = fl.map((v, i) => v - avg[i]), e0 = d.reduce((p, q) => p + q * q, 0) || 1;
+  let best = 0, lag = 0;
+  for (let k = 20; k <= 500 && k < d.length / 2; k++) { let c = 0; for (let i = 0; i + k < d.length; i++) c += d[i] * d[i + k]; c /= e0; if (c > best) { best = c; lag = k; } }
+  const depth = r1(Math.sqrt(e0 / d.length) * 2 * Math.SQRT2), lfoHz = sounding && best >= 0.4 && depth >= 1.5 ? r1(100 / lag, 100) : null;
+  const dCen = Math.abs(Math.log2(Math.max(1, thirds[2].cen) / Math.max(1, thirds[0].cen))), dLv = thirds[2].lv - thirds[0].lv, dW = Math.abs(thirds[2].width - thirds[0].width), move = Math.max(...thirds.map((t) => t.move));
+  const evolution = dLv <= -12 ? "fades" : lfoHz ? "pulsing" : attackMs >= 2000 && dLv >= 3 ? "slow swell" : dCen >= 0.25 || dW >= 15 || move >= 2 ? "evolving" : dLv <= -6 ? "fades" : "static";
+  return { attackMs, tailMs: quiet < 0 ? after.length * 10 : quiet * 10, tailCapped: quiet < 0, lfoHz, depthDb: depth, evolution, thirds: { cen: thirds.map((t) => t.cen), lv: thirds.map((t) => t.lv), width: thirds.map((t) => t.width), move: thirds.map((t) => t.move) } };
+}
 /** One standard take (SOUND_TAKE) read: the sound map's numbers for a patch. */
 const musicOf2 = (wav: string) => new Promise<string>((ok, no) => execFile(renderBin(), ["music", wav], { encoding: "utf8", maxBuffer: 256 << 20 }, (e, out) => (e ? no(e) : ok(out))));
 function measureTake(product: string, out: string, lufs: number | null, e: { name: string; folder: string }, patch: { engine: string }, eh: string, ms: number, musicJson?: string): Record<string, number | string | null> {
@@ -2192,7 +2225,10 @@ async function soundMap(product: string, a: Args): Promise<string> {
   const rank = (e: LibEntry) => { const t = text(e), i = PRIORITY_ORDER.findIndex((r) => r.test(t)); return i < 0 ? PRIORITY_ORDER.length : i; };
   items = items.map((e) => ({ e, r: rank(e) })).filter((x) => !a.flags.first || x.r < PRIORITY_ORDER.length).sort((x, y) => x.r - y.r).map((x) => x.e);
   mkdirSync(MAP_DIR, { recursive: true });
-  items = items.filter((e) => !existsSync(join(MAP_DIR, `${mapKey(product, e)}.json`)));
+  // --long: a second take for the slow sounds already mapped (their rows get `long`), else the patches not yet mapped.
+  const LONG = !!a.flags.long, rowsNow = new Map<string, Record<string, unknown>>();
+  if (LONG && existsSync(MAP_ALL)) for (const l of readFileSync(MAP_ALL, "utf8").split("\n")) { try { const r = JSON.parse(l); rowsNow.set(`${r.folder}|${r.name}`, r); } catch { /* skip */ } }
+  items = LONG ? items.filter((e) => { const r = rowsNow.get(`${e.folder}|${e.name}`); return !!r && wantsLong(r); }) : items.filter((e) => !existsSync(join(MAP_DIR, `${mapKey(product, e)}.json`)));
   if (a.flags.max) items = items.slice(0, num(a.flags.max, "max"));
   if (!items.length) return `${product}: nothing left to map (${readdirSync(MAP_DIR).length} kept)`;
   process.env.TOGEDA_MAPPER = "1"; serving = true; closeHostOnStop();
@@ -2216,7 +2252,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
     await run(["new", proj, "--name", "take", ...A]);
     for (const n of names) {
       await run(["midi-track", proj, n, ...A]);
-      await run(["midi", proj, n, "--at", "1", "--bars", "6", "--notes", JSON.stringify(SOUND_TAKE), ...A]);
+      await run(["midi", proj, n, "--at", "1", "--bars", LONG ? "17" : "6", "--notes", JSON.stringify(LONG ? LONG_TAKE : SOUND_TAKE), ...A]);
       await run(["fx", proj, n, "add", "AU:aumu:Ambr:GOSW", ...A]);
     }
     const o = await open(proj), tracks = names.map((n) => o.model.tracks().find((x) => x.name === n)!);
@@ -2234,9 +2270,10 @@ async function soundMap(product: string, a: Args): Promise<string> {
       const outDir = join(work, "stems"), ti = Date.now();
       rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
       const picked = jobs.length === 1 ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir };
-      const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: "5", heard: true, dry: false, app: false })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
+      const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: LONG ? "17" : "5", heard: true, dry: false, app: false })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
       rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
       const ms = Math.round((Date.now() - ti) / jobs.length), tPrint = Date.now() - ti, tm = Date.now();
+      if (LONG) return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), long: measureLong(jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`)) as unknown as string }));
       const files = jobs.map((_, i) => (jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`)));
       // The ear's reads side by side (one togeda-render each), then the rest of the numbers.
       const mjs = await Promise.all(files.map((f) => musicOf2(f).catch(() => undefined)));
@@ -2289,9 +2326,9 @@ async function soundMap(product: string, a: Args): Promise<string> {
       if (!engine) { keep(f, ({ product, name: e.name, folder: e.folder, error: "no patch file" })); continue; }
       const patch = { engine, folder: e.folder };
       const eh = createHash("sha1").update(patch.engine).digest("hex").slice(0, 16);
-      if (engines.has(eh)) { keep(f, ({ product, name: e.name, folder: e.folder, copyOf: engines.get(eh), engine: eh })); copies++; continue; }
+      if (!LONG && engines.has(eh)) { keep(f, ({ product, name: e.name, folder: e.folder, copyOf: engines.get(eh), engine: eh })); copies++; continue; }
       // A copy inside this batch: measured after it.
-      if (inBatch.has(eh)) { await flush(); inBatch.clear(); if (engines.has(eh)) { keep(f, ({ product, name: e.name, folder: e.folder, copyOf: engines.get(eh), engine: eh })); copies++; continue; } }
+      if (!LONG && inBatch.has(eh)) { await flush(); inBatch.clear(); if (engines.has(eh)) { keep(f, ({ product, name: e.name, folder: e.folder, copyOf: engines.get(eh), engine: eh })); copies++; continue; } }
       batch.push({ e, f, key, patch, eh }); inBatch.add(eh);
       if (batch.length >= K) { await flush(); inBatch.clear(); }
     }
@@ -2337,15 +2374,15 @@ function closeHostOnStop() {
 async function mapAll(product: string, a: Args): Promise<string> {
   closeHostOnStop();
   // The patches in rounds of 1,500, a new process each (one long run's memory grew to 3.4 GB and it slowed 2×).
-  const rounds = (first: boolean) => async () => {
+  const rounds = (first: boolean, long = false) => async () => {
     let l = "";
     for (;;) {
-      l = await new Promise<string>((ok) => execFile(process.execPath, [process.argv[1], "library", "sound-map", product, "--max", "1500", ...(first ? ["--first"] : [])], { encoding: "utf8", maxBuffer: 16 << 20 }, (_e, out, err) => ok(String(out || err).trim().split("\n").pop() ?? "")));
+      l = await new Promise<string>((ok) => execFile(process.execPath, [process.argv[1], "library", "sound-map", product, "--max", "1500", ...(first ? ["--first"] : []), ...(long ? ["--long"] : [])], { encoding: "utf8", maxBuffer: 16 << 20 }, (_e, out, err) => ok(String(out || err).trim().split("\n").pop() ?? "")));
       appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} round: ${l}\n`);
       if (/nothing left|stopped after|^$/.test(l)) return l;
     }
   };
-  const steps = [() => fxVibes(product, a), rounds(true), rounds(false)];
+  const steps = [() => fxVibes(product, a), rounds(true), rounds(false), rounds(false, true)];
   const lines: string[] = [];
   for (const st of steps) { const l = await st(); lines.push(l); appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} ${l}\n`); if (/stopped after/.test(l)) break; }
   return lines.join("\n");
@@ -2373,6 +2410,14 @@ function soundLookup(product: string, words: string[], a: Args): string {
     if (/mono|narrow/.test(w)) s += r.width === "mono" ? 0 : 1;
     if (/still|steady/.test(w)) s += (n(r, "motion") ?? 0) * 2;
     if (/moving|evolving/.test(w)) s += 1 - (n(r, "motion") ?? 0);
+    // The long take (rows with `long`): how it changes over 20 s and how long it rings; a row without one counts as unsure.
+    const lg = r.long as { evolution?: string; tailMs?: number; tailCapped?: boolean; attackMs?: number } | undefined;
+    if (/evolv/.test(w)) s += !lg ? 1.5 : ["evolving", "slow swell"].includes(String(lg.evolution)) ? 0 : 1;
+    if (/swell/.test(w)) s += !lg ? 1.5 : lg.evolution === "slow swell" ? 0 : 1;
+    if (/puls|throb/.test(w)) s += !lg ? 1.5 : lg.evolution === "pulsing" ? 0 : 1;
+    if (/static|steady/.test(w) && lg) s += lg.evolution === "static" ? 0 : 0.7;
+    if (/long (tail|release)|rings? (on|long)/.test(w)) s += !lg ? 1.5 : Math.max(0, (6000 - (lg.tailCapped ? 10000 : lg.tailMs ?? 0)) / 3000);
+    if (/atmo|ambien|soundscape/.test(w)) s += /textur|atmo|ambien|soundscape|pad/i.test(`${r.folder} ${r.roles}`) ? 0 : 1;
     if (/dry/.test(w)) s += (n(r, "wet") ?? 0) * 2;
     if (/wet|spacious|big/.test(w)) s += 1 - (n(r, "wet") ?? 0);
     return s;
@@ -2381,7 +2426,7 @@ function soundLookup(product: string, words: string[], a: Args): string {
   const ms = Date.now() - t0;
   if (a.flags.json) return JSON.stringify({ ms, of: rows.length, top: top.map((x) => x.r) }, null, 2);
   return [`${top.length} of ${rows.length} mapped ${product} sounds for "${w}"${role ? ` (${role})` : ""}, in ${ms} ms:`,
-    ...top.map(({ r }, i) => `${i + 1}. ${r.name}  [${r.folder}]  ${r.roles} · attack ${r.attackMs} ms · tone ${Math.round(Number(r.cen))} Hz · ${r.width} · mud ${r.mud} · range ${r.range ?? "—"}${r.problems ? ` · ${r.problems}` : ""}`)].join("\n");
+    ...top.map(({ r }, i) => `${i + 1}. ${r.name}  [${r.folder}]  ${r.roles} · attack ${r.attackMs} ms · tone ${Math.round(Number(r.cen))} Hz · ${r.width} · mud ${r.mud} · range ${r.range ?? "—"}${r.problems ? ` · ${r.problems}` : ""}${r.long && !(r.long as { error?: string }).error ? ` · over 20 s: ${(r.long as { evolution: string }).evolution}, tail ${(r.long as { tailCapped: boolean }).tailCapped ? "10 s+" : `${Math.round(Number((r.long as { tailMs: number }).tailMs) / 100) / 10} s`}` : ""}`)].join("\n");
 }
 
 // ---------- Omnisphere's FX units by name (Leo 2026-11-28, "1-2") ----------
