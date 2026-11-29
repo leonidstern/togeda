@@ -15,8 +15,9 @@
 // and, over the loop, how steady the tempo is (drift) and how much the next loop's length sounds like it (repeats,
 // a phrase the player came back to).
 
-/** Bumped when what findLoops finds changes (togeda keeps each file's loops by it). */
-export const LOOPS_VERSION = 6;
+/** Bumped when what findLoops finds changes, or what togeda-render music gives it (togeda keeps each file's loops by it;
+ * 7: the tempo per stretch). */
+export const LOOPS_VERSION = 7;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
