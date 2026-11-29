@@ -1526,7 +1526,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   await askForHost();
   const t0 = Date.now();
   const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
-  const m = o.model, render = renderBin(), tmp = prepRender(o);
+  const m = o.model, render = renderBin(), tmp = prepRender(o), keepChains = serving && !!process.env.TOGEDA_KEEP_CHAINS;
   const all = [...m.tracks(), ...m.returns()];
   const mainT = m.masterTrack();
   const plays = (t: Track) => t.fx.some((s) => !fxOff(t, s));
@@ -1564,7 +1564,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
       // Each bounce's own ids: on a warm host's connection a reply for an earlier bounce's chain never matches.
-      return { id: `render:${run}:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+      return { id: keepChains ? `keep:${t.id}` : `render:${run}:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
         input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
         ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
     };
@@ -1591,7 +1591,10 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
         return false;
       });
       const ws = queue.length ? await hostWs() : null;
-      const MAX_CHAINS = 8, MAX_PLUGINS = 192;
+      // The sound map keeps its chains open on the warm host and swaps only their settings (TOGEDA_KEEP_CHAINS).
+      const kept = keepChains && opened ? ((opened as { keep?: Map<string, unknown> }).keep ??= new Map()) : undefined;
+      if (kept) for (const j of queue) (j as { keep?: unknown }).keep = kept;
+      const MAX_CHAINS = Math.max(1, Number(process.env.TOGEDA_MAX_CHAINS) || 8), MAX_PLUGINS = 192;
       await new Promise<void>((done, fail) => {
         let running = 0, busy = 0, failed = false;
         const pump = () => {
@@ -2142,13 +2145,14 @@ function rolesOf(r: Record<string, number | string | null>): string[] {
   return out.length ? out : ["texture"];
 }
 /** One standard take (SOUND_TAKE) read: the sound map's numbers for a patch. */
-function measureTake(product: string, out: string, lufs: number | null, e: { name: string; folder: string }, patch: { engine: string }, eh: string, ms: number): Record<string, number | string | null> {
+const musicOf2 = (wav: string) => new Promise<string>((ok, no) => execFile(renderBin(), ["music", wav], { encoding: "utf8", maxBuffer: 256 << 20 }, (e, out) => (e ? no(e) : ok(out))));
+function measureTake(product: string, out: string, lufs: number | null, e: { name: string; folder: string }, patch: { engine: string }, eh: string, ms: number, musicJson?: string): Record<string, number | string | null> {
   const barS = 2, w = readWav(out), x = monoOf(w.ch), rate = w.rate;
   const seg = (b0: number, b1: number) => { const a0 = Math.floor(b0 * rate), z = Math.min(x.length, Math.floor(b1 * rate)); let en = 0; for (let i = a0; i < z; i++) en += x[i] * x[i]; return 10 * Math.log10(en / Math.max(1, z - a0) + 1e-14); };
   const beat = barS / 4, at = (q: number) => q * beat;
   const lvLow = seg(at(0), at(1.5)), lvSoft = seg(at(2), at(3.5)), lvLoud = seg(at(4), at(5.5)), lvHigh = seg(at(6), at(7.5));
   if (Math.max(lvLow, lvLoud, lvHigh, seg(at(8), at(12))) < -70) throw new Error("silent: the patch made no sound");
-  const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
+  const mu = JSON.parse(musicJson ?? execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
   const v = (q: { v: number } | null) => (q ? Math.round(q.v * 1000) / 1000 : null);
   const rel = relative(average(thirdsPerSecond(x, rate))), vt = vetoes(seconds(x, rate), { pure: true, held: true });
   const band = (r2: number[], lo: number, hi: number) => THIRD_HZ.reduce((s2, hz, k) => s2 + (hz >= lo && hz < hi ? 10 ** (r2[k] / 10) : 0), 0);
@@ -2191,7 +2195,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
   items = items.filter((e) => !existsSync(join(MAP_DIR, `${mapKey(product, e)}.json`)));
   if (a.flags.max) items = items.slice(0, num(a.flags.max, "max"));
   if (!items.length) return `${product}: nothing left to map (${readdirSync(MAP_DIR).length} kept)`;
-  process.env.TOGEDA_MAPPER = "1"; serving = true;
+  process.env.TOGEDA_MAPPER = "1"; serving = true; closeHostOnStop();
   const work = mkdtempSync(join(tmpdir(), "togeda-soundmap-")), proj = join(work, "take"), A = ["--agent", "sound-map"], t0 = Date.now();
   const log = (w: string) => { appendFileSync(join(MAP_DIR, "..", "sound-map.log"), `${new Date().toISOString()} ${w}\n`); };
   const engines = new Map<string, string>(), lines: string[] = [];
@@ -2202,8 +2206,12 @@ async function soundMap(product: string, a: Args): Promise<string> {
   let done = 0, copies = 0, failed = 0, inRow = 0, stopped = "";
   // Several patches a print: one track each (the host prints up to 8 chains at once), so Omnisphere's loading of one
   // patch overlaps another's. --batch n (6 by default); a failed batch is played again one patch at a time.
-  const K = Math.max(1, Math.min(8, Math.round(num(a.flags.batch ?? 6, "batch")))), names = Array.from({ length: K }, (_, i) => `Keys ${i + 1}`);
-  const measure = (out: string, lufs: number | null, e: LibEntry, patch: { engine: string }, eh: string, ms: number) => measureTake(product, out, lufs, e, patch, eh, ms);
+  // Kept chains (Leo 2026-11-29, "speed up"): 8 Omnisphere copies stay open on the one host and only their patch
+  // changes (`setState`), 0.83 → about 0.5 s a patch; --fresh makes them again for every print.
+  const keepNow = !a.flags.fresh;
+  if (keepNow) process.env.TOGEDA_KEEP_CHAINS = "1";
+  const K = Math.max(1, Math.min(8, Math.round(num(a.flags.batch ?? 8, "batch")))), names = Array.from({ length: K }, (_, i) => `Keys ${i + 1}`);
+  const measure = (out: string, lufs: number | null, e: LibEntry, patch: { engine: string }, eh: string, ms: number, mj?: string) => measureTake(product, out, lufs, e, patch, eh, ms, mj);
   try {
     await run(["new", proj, "--name", "take", ...A]);
     for (const n of names) {
@@ -2218,8 +2226,9 @@ async function soundMap(product: string, a: Args): Promise<string> {
     o.doc.commit();
     type Job = { e: LibEntry; f: string; key: string; patch: { engine: string; folder: string }; eh: string };
     const play = async (jobs: Job[]) => {
-      const fk = forkOpen(o, o.doc.fork()), fo: Open = { ...fk, parts: { ...o.parts, plugins: new Map(o.parts.plugins) } };
+      const tq = Date.now(), fk = forkOpen(o, o.doc.fork()), fo: Open = { ...fk, parts: { ...o.parts, plugins: new Map(o.parts.plugins) } };
       jobs.forEach((j, i) => { const ft = fo.model.track(tracks[i].id)!; editSpectrasonicsState(fo, ft, ft.fx[0], state, (xml) => withPatch(xml, 1, j.patch.engine)); });
+      const tEdit = Date.now() - tq;
       // The unused tracks of a short batch muted: only the batch's patches print.
       for (let i = jobs.length; i < K; i++) { fo.model.setTrack(tracks[i].id, { mute: true }); fo.model.setFxBypass(tracks[i].id, tracks[i].fx[0].key, true); }
       const outDir = join(work, "stems"), ti = Date.now();
@@ -2227,13 +2236,18 @@ async function soundMap(product: string, a: Args): Promise<string> {
       const picked = jobs.length === 1 ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir };
       const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: "5", heard: true, dry: false, app: false })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
       rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
-      const ms = Math.round((Date.now() - ti) / jobs.length);
-      return jobs.map((j, i) => {
-        const file = jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`);
+      const ms = Math.round((Date.now() - ti) / jobs.length), tPrint = Date.now() - ti, tm = Date.now();
+      const files = jobs.map((_, i) => (jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`)));
+      // The ear's reads side by side (one togeda-render each), then the rest of the numbers.
+      const mjs = await Promise.all(files.map((f) => musicOf2(f).catch(() => undefined)));
+      const res = jobs.map((j, i) => {
+        const file = files[i];
         const lufs = jobs.length === 1 ? b.lufs ?? null : b.files?.find((x) => x.track === names[i])?.lufs ?? null;
         // (A silent patch, an arpeggio waiting for a clock or an empty one, is its own result, not the batch's failure.)
-        try { return measure(file, lufs, j.e, j.patch, j.eh, ms); } catch (err) { if (!/^silent/.test((err as Error).message)) throw err; return { product, name: j.e.name, folder: j.e.folder, error: (err as Error).message }; }
+        try { return { ...measure(file, lufs, j.e, j.patch, j.eh, ms, mjs[i]), ...(keepNow ? { take: "kept" } : {}) }; } catch (err) { if (!/^silent/.test((err as Error).message)) throw err; return { product, name: j.e.name, folder: j.e.folder, error: (err as Error).message }; }
       });
+      if (process.env.TOGEDA_DEBUG) process.stderr.write(`[map ${jobs.length}] edit ${tEdit} ms, print ${tPrint} ms, measure ${Date.now() - tm} ms\n`);
+      return res;
     };
     let batch: Job[] = [];
     const flush = async () => {
@@ -2312,7 +2326,12 @@ function fxByWords(words: string, max = 5) {
 }
 /** The whole map in order (Leo 2026-11-28, "do 1-3"): every FX item on its fitting probes, then the priority patches
  * (pads, strings, keys, bass, percussion), then the rest. Meant to run on its own (nohup): see docs/dev/agents.md. */
+/** A map stopped (kill, Ctrl-C) closes its plug-in host first: a host left behind would be a second Omnisphere. */
+function closeHostOnStop() {
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(sig, () => { rmSync(MAP_BUSY, { force: true }); const h = warmHost; warmHost = null; void Promise.resolve(h?.close(true)).finally(() => process.exit(0)); setTimeout(() => process.exit(0), 3000); });
+}
 async function mapAll(product: string, a: Args): Promise<string> {
+  closeHostOnStop();
   const steps = [() => fxVibes(product, a), () => soundMap(product, { ...a, flags: { ...a.flags, first: true } }), () => soundMap(product, a)];
   const lines: string[] = [];
   for (const st of steps) { const l = await st(); lines.push(l); appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} ${l}\n`); if (/stopped after/.test(l)) break; }

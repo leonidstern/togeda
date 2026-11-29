@@ -838,6 +838,20 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
         return send(s, m);
     }
+    // Settings put into a plug-in already loaded (the sound map, Leo 2026-11-29 "speed up"): a new Omnisphere
+    // patch into a chain kept open between prints, so the plug-in isn't made again for each one. Between prints
+    // only: nothing plays through the chain while it loads.
+    if (t == "setState") {
+        std::vector<uint8_t> st;
+        if (msg.contains("data") && msg["data"].is_string()) {
+            const auto& b64 = msg["data"].get_ref<const std::string&>();
+            if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, st);
+        }
+        const bool ok = !st.empty() && p.setState(st);
+        json m = {{"t", "stateSet"}, {"track", track}, {"key", key}, {"ok", ok}, {"latency", p.latency()}};
+        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
+        return send(s, m);
+    }
     if (t == "loadPreset") {
         if (!p.loadPreset(indexField(msg, "i"))) return fail("preset", slot->name + " didn't load that preset.");
         return send(s, stateMessage("presetLoaded"));
