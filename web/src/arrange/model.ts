@@ -2208,7 +2208,7 @@ export class Model {
     const fits = state.length <= MAX_FX_STATE;
     const blob = fits ? state : ((m.get("state") as string) ?? null);
     const info = fxInfo(params);
-    const synced = fits && syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
+    const synced = syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
     if (!synced && m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
     const was = m.get("state");
     m.set("state", blob);
