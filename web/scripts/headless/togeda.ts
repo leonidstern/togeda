@@ -3326,7 +3326,11 @@ export const OPS: Record<string, Op> = {
       const rec = typeof a.flags.recommend === "string" ? a.flags.recommend.trim() : "";
       const recommend = !rec ? undefined : /^[A-Fa-f]$/.test(rec) ? rec.toUpperCase().charCodeAt(0) - 65 : choices.findIndex((c) => c.label === rec);
       if (recommend !== undefined && (recommend < 0 || recommend >= choices.length)) throw new Error(`reply: --recommend ${rec} isn't one of the choices`);
-      return replyTo(o, id, words.join(" "), by(a, o), !!(a.flags.done || a.flags.resolve), choices, recommend);
+      // `reply . <id> --done "<words>"` (as the Ask Agent prompt writes it): the words came in as --done's value.
+      // 4 of 6 agent runs sent it that way first, failed, read help and sent it again.
+      const tail = [a.flags.done, a.flags.resolve].find((x): x is string => typeof x === "string") ?? "";
+      const said = [...words, tail].filter(Boolean).join(" ");
+      return replyTo(o, id, said, by(a, o), !!(a.flags.done || a.flags.resolve), choices, recommend);
     },
   },
   return: { usage: "return <project>", write: true, help: "a new return track (up to 4)", run: (o) => { o.model.addReturn(); return "return added"; } },
