@@ -91,7 +91,7 @@ const message = z.discriminatedUnion("t", [
     t: z.literal("songChecked"), req: z.int(), changed: z.boolean(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))),
     audio: z.array(str).check(z.maxLength(5000)),
     // Agents asking while the window has the project open: write now ("flush"), or bring in their edits ("edit", read with the token).
-    inbox: z.optional(z.array(z.object({ id: z.string().check(z.regex(/^[0-9a-f]{1,32}$/)), kind: z.enum(["flush", "edit"]), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))) })).check(z.maxLength(16))),
+    inbox: z.optional(z.array(z.object({ id: z.string().check(z.regex(/^[0-9a-f]{1,32}$/)), kind: z.enum(["flush", "edit", "ask"]), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), body: z.optional(z.string().check(z.maxLength(8192))) })).check(z.maxLength(16))),
   }),
   z.object({ t: z.literal("songInboxDone"), req: z.int() }),
   // An agent's ask just landed in the open project's inbox: look now (headless speed rec 1).

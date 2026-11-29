@@ -224,7 +224,14 @@ second, and yours stay. Each agent shows in the toolbar like a collaborator,
 with its own picture (or its first letter), while its edits keep arriving, and the info bar says
 what it did last. Each of an agent's runs is one named step in **History ›
 Undo** ("Claude: tempo 98"), and **Edit › Revert Last Agent Edit** takes a
-whole run back.
+whole run back. A small marker in the agent's color sits where it last
+changed something, like a collaborator's playhead.
+
+**Point at things, together.** Select some bars and ask an agent to work on
+"this": it reads what you have selected. An agent can show you a spot too: it
+selects those bars in your window, scrolls there and plays them. While you
+work, agents can follow along: your edits, comments, playing and stopping, as
+they happen.
 
 **Send a project to any agent.** Choose **Copy Link for Agent** (File menu,
 the Share window's **For agents** line, or a project's menu in **Projects**)

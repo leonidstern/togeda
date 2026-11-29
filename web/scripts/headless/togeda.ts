@@ -114,13 +114,13 @@ function warnOldWindow(dir: string) {
   warnedOld = true;
   process.stderr.write("WARNING: Togeda has this project open but its window runs an older page, so its unsaved edits and plug-in changes aren't in the file this reads. In Togeda, click Restart on the \"New version is ready\" bar (or quit and reopen it), then run this again.\n");
 }
-async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array }, waitMs: number): Promise<string | null> {
+async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array } | { ask: Record<string, unknown> }, waitMs: number): Promise<string | null> {
   const box = join(dir, ".togeda-inbox");
   mkdirSync(box, { recursive: true });
   const id = randomUUID().replace(/-/g, "");
-  const file = join(box, `${id}.${"flush" in ask ? "flush" : "togeda"}`), done = join(box, `${id}.done`);
+  const file = join(box, `${id}.${"flush" in ask ? "flush" : "ask" in ask ? "ask" : "togeda"}`), done = join(box, `${id}.done`);
   const tmp = join(box, `${id}.part`);
-  writeFileSync(tmp, "flush" in ask ? "" : ask.song);
+  writeFileSync(tmp, "flush" in ask ? "" : "ask" in ask ? JSON.stringify(ask.ask) : ask.song);
   renameSync(tmp, file);
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
@@ -131,6 +131,17 @@ async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array 
   rmSync(file, { force: true });
   return null;
 }
+/** A question for the open window (selection, show): its JSON answer, or why not. */
+async function windowAsk(o: Open, body: Record<string, unknown>): Promise<any> {
+  const st = windowState(o.dir);
+  if (st === "old") throw new Error("Togeda's window runs an older page: click Restart on its \"New version is ready\" bar, then try again");
+  if (!windowHas(o.dir)) throw new Error("the project isn't open in the Togeda app here: open it there first");
+  const answer = await askWindow(o.dir, { ask: body }, 10_000);
+  if (answer === null) throw new Error("the Togeda window didn't answer (10 s)");
+  if (!answer.startsWith("{")) throw new Error(`the Togeda window: ${answer}`);
+  return JSON.parse(answer);
+}
+
 /** The window writes the song now when it has it open, so this run reads the person's latest. */
 async function freshen(file: string): Promise<void> {
   const dir = dirname(file);
@@ -3318,6 +3329,34 @@ export const OPS: Record<string, Op> = {
       return c.length ? c.map(changeLine).join("\n") : "no changes";
     },
   },
+  // Agents and the window (Leo 2026-11-29, "do recs and 5" on agent ↔ app comms): the window answers through the
+  // project folder's inbox while it has the project open.
+  selection: {
+    usage: "selection <project> [--json]",
+    help: "what you have selected in the Togeda window now: tracks, a time range, clips, notes, the playhead (the project must be open there)",
+    run: async (o) => {
+      o.readOnly = true;
+      const r = await windowAsk(o, { op: "selection" });
+      if (jsonOut) return r;
+      const lines = [`playhead ${r.playhead}${r.playing ? " (playing)" : ""}`];
+      if (r.tracks?.length) lines.push(`tracks: ${r.tracks.join(", ")}`);
+      if (r.range) lines.push(`range: ${r.range.from} to ${r.range.to} on ${r.range.tracks.join(", ")}`);
+      for (const c of r.clips ?? []) lines.push(`clip ${c.name} on ${c.track}, ${c.from}-${c.to}  #${c.id}`);
+      if (r.notes) lines.push(`${r.notes.count} notes selected in #${r.notes.clip}${r.notes.notes?.length ? `: ${r.notes.notes.map((n: { pitch: string; at: number }) => `${n.pitch}@${n.at}`).join(" ")}` : ""}`);
+      return lines.length > 1 ? lines.join("\n") : `${lines[0]}\nnothing selected`;
+    },
+  },
+  show: {
+    usage: "show <project> <bar>[-<bar>] [--track <track>] [--play]",
+    help: "points the person at bars in the Togeda window: selects them (on one track with --track), scrolls there and moves the playhead; --play plays from there",
+    run: async (o, a) => {
+      o.readOnly = true;
+      const [from, to] = String(a.pos[0] ?? "").split("-");
+      if (!from) throw new Error("show <project> <bar>[-<bar>]: which bars, like 17-25");
+      const r = await windowAsk(o, { op: "show", from, to: to ?? null, track: typeof a.flags.track === "string" ? a.flags.track : null, play: !!a.flags.play });
+      return `shown ${r.shown.from} to ${r.shown.to}${r.shown.track ? ` on ${r.shown.track}` : ""}${r.playing ? ", playing" : ""}`;
+    },
+  },
   history: {
     usage: "history <project> [--all]", help: "the named edits, newest first (agents' runs: \"<agent>: <what>\"); --all adds the window's own",
     run: (o, a) => {
@@ -3744,6 +3783,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
       "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
+      "togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection",
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
       "togeda serve [--port <n>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
@@ -4380,10 +4420,49 @@ async function serve(port: number) {
   await new Promise(() => {});
 }
 
+/**
+ * The Togeda window's live events (Leo 2026-11-29, "do recs and 5"): the person's edits (with Undo's name), comments,
+ * play, stop and the bar playing, selection; one line each as they happen (the folder's .togeda-events.jsonl).
+ */
+async function watchWindow(path: string, opts: { once: boolean; timeout: number; json: boolean }) {
+  const dir = dirname(songFileOf(path)), file = join(dir, ".togeda-events.jsonl");
+  if (!windowHas(dir)) process.stderr.write("the project isn't open in the Togeda app here yet: events start when it is\n");
+  let pos = existsSync(file) ? statSync(file).size : 0;
+  const until = opts.timeout ? Date.now() + opts.timeout * 1000 : Infinity;
+  const line = (e: Record<string, any>) => {
+    if (opts.json) return JSON.stringify(e);
+    const t = new Date(e.at ?? Date.now()).toTimeString().slice(0, 8);
+    const what = e.t === "edit" ? `edit: ${e.what}` : e.t === "select" ? `selected: ${[e.tracks?.length ? e.tracks.join(", ") : "", e.range ? `${e.range.from}-${e.range.to}` : "", e.clips ? `${e.clips} clips` : "", e.notes ? `${e.notes} notes` : ""].filter(Boolean).join(" · ") || "nothing"}`
+      : e.t === "play" ? `play from bar ${e.bar}` : e.t === "stop" ? `stop at bar ${e.bar}` : e.t === "position" ? `playing bar ${e.bar}` : e.t === "comment" ? "comments changed (togeda comments)" : JSON.stringify(e);
+    return `${t}  ${what}`;
+  };
+  while (Date.now() < until) {
+    try {
+      const size = statSync(file).size;
+      if (size < pos) pos = 0; // trimmed: from its start
+      if (size > pos) {
+        const fd = openSync(file, "r"), buf = Buffer.alloc(size - pos);
+        readSync(fd, buf, 0, buf.length, pos); closeSync(fd);
+        const text = buf.toString("utf8"), end = text.lastIndexOf("\n");
+        if (end >= 0) {
+          pos += Buffer.byteLength(text.slice(0, end + 1));
+          for (const l of text.slice(0, end).split("\n")) {
+            if (!l.trim()) continue;
+            try { process.stdout.write(line(JSON.parse(l)) + "\n"); } catch { continue; }
+            if (opts.once) return;
+          }
+        }
+      }
+    } catch { /* no events yet */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 export async function main(argv: string[]) {
   if (argv[0] === "watch") {
     const a = parse(argv.slice(1));
-    if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json]");
+    if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json] [--window]");
+    if (a.flags.window) return watchWindow(a.pos[0], { once: !!a.flags.once, timeout: a.flags.timeout ? Number(a.flags.timeout) : 0, json: !!a.flags.json });
     return watch(a.pos[0], { json: !!a.flags.json, once: !!a.flags.once, timeout: a.flags.timeout ? Number(a.flags.timeout) : 0 });
   }
   if (argv[0] === "tui") {

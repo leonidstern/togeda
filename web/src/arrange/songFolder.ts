@@ -49,6 +49,13 @@ export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outsi
   current = new SongFolder(bridge, now, outside);
 }
 
+/**
+ * An agent's question for the window (agent comms, Leo 2026-11-29, "do recs and 5"): the window's answer as
+ * text (JSON), or it throws. Set by main.tsx (selection, show).
+ */
+let asked: ((project: string, body: Record<string, unknown>) => Promise<string>) | null = null;
+export function onAgentAsk(f: (project: string, body: Record<string, unknown>) => Promise<string>): void { asked = f; }
+
 /** The open project's folder changed (songRelink): it is opened again on the next look. */
 export function refreshSongFolder(): void {
   if (current) current.openFor = null;
@@ -262,7 +269,12 @@ class SongFolder {
     for (const it of r.inbox) {
       let error: string | undefined;
       try {
-        if (it.kind === "edit") {
+        if (it.kind === "ask") {
+          if (!asked) throw new Error("this window can't answer that yet");
+          const answer = await asked(project, JSON.parse(it.body ?? "{}"));
+          await this.bridge.songInboxDone(project, it.id, undefined, answer).catch(() => {});
+          continue;
+        } else if (it.kind === "edit") {
           // An agent's edits: answered once they're in (rec 3), the file is written right after, below.
           if (!it.token) throw new Error("no token");
           await this.outside!(project, it.token, true, []);

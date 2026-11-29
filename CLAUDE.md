@@ -864,6 +864,10 @@ follow, add one line here in the same PR.
   from a copy of its folder moves to that folder (Leo 2026-11-28, "it should
   not open tons of scores projects": one project, one folder), and Projects
   names a project's folder when it isn't named like the project.
+  Agent comms (Leo 2026-11-29, "do recs and 5"): `togeda selection` (what the
+  person selected), `togeda show <bars> [--track] [--play]`, `togeda watch
+  --window` (their edits, comments, play, selection live) and an agent cursor
+  in its color where it last changed something.
   docs/dev/agents.md.
   An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
   picture --attach` copies the video into the project folder's Picture/ and

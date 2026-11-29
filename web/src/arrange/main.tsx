@@ -40,7 +40,7 @@ import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
-import { exportMid, importMid } from "./midiOps";
+import { exportMid, importMid, readNotes } from "./midiOps";
 import { revertAgentEdits } from "./ui/agentRevert";
 import { playedIn, withTake, TRACK_ROLES, type TrackRole } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, fitsTrack, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
@@ -77,13 +77,13 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
-import { moveSongFolder, onSongFolderOpen, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { moveSongFolder, onAgentAsk, onSongFolderOpen, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from "./openWait";
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
-import { bringIn, takeOutside, type PeerOwners } from "./songMerge";
+import { agentsNow, bringIn, placeAgent, takeOutside, type PeerOwners } from "./songMerge";
 import { readSongFile, type SongParts } from "./songFile";
 import { BridgePlayback, BUFFER_SIZES } from "./native";
 import { inApp } from "../app";
@@ -1427,6 +1427,9 @@ function scenePeople(clips = model.clips(), rowOf = new Map(rows.map((r, i) => [
   const ghosts: Scene["ghosts"] = [];
   const cursors: Scene["cursors"] = [];
   const playheads: Scene["others"] = [];
+  // Agent cursors (Leo 2026-11-29, "5"): where each agent at work last changed something, in its color, like a
+  // collaborator's playhead; gone after 2 quiet minutes (songMerge.ts).
+  for (const a of agentsNow()) if (a.place) playheads.push({ tick: a.place.tick, color: personColor(a.name), initial: (a.name[0] ?? "A").toUpperCase() });
   for (const [, p] of others()) {
     const color = PEOPLE[p.colorIdx % 12];
     if (p.drag) {
@@ -8631,7 +8634,85 @@ startSongFolder(bridge, () => {
     say: toast,
     agentIcon: (name) => { const v = model.meta.get(`agentIcon:${name}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
   }, parts, `${collab?.info?.name ?? "the project"}.togeda`);
+  // The agent's cursor: where its newest run changed things (Leo 2026-11-29, "5").
+  for (const e of recentAgentEdits().slice().sort((a, b) => b.order - a.order)) {
+    const places = editPlaces(model.doc, model, e);
+    if (!places.length) continue;
+    const first = places.reduce((a, b) => (b.s < a.s ? b : a));
+    placeAgent(e.by, { tick: first.s, track: first.track });
+    break;
+  }
 });
+
+// ---------- Agents and the window talk (Leo 2026-11-29, "do recs and 5" on agent ↔ app comms) ----------
+// `togeda selection` asks what's selected here, `togeda show` selects, scrolls to and plays bars here (asks through
+// the project folder's inbox, ./songFolder.ts), and `togeda watch --window` reads this window's live events: edits,
+// comments, play and stop, selection (bridge songEvent, the folder's .togeda-events.jsonl).
+const barText = (t: number) => { const p = model.tempoMap().pos(Math.max(0, t)); return `${p.bar + 1}.${p.beat + 1}.${Math.floor(p.ticks / (PPQ / 4)) + 1}`; };
+const trackName = (id: string) => model.track(id)?.name ?? (model.masterTrack()?.id === id ? "Main" : id);
+function selectionNow() {
+  const byId = new Map(model.clips().map((c) => [c.id, c]));
+  const clips = st.selection.map((id) => byId.get(id)).filter((c): c is Clip => !!c);
+  let picked: unknown[] = [];
+  if (st.noteSel.ids.length) { try { picked = readNotes(model, st.noteSel.clip).filter((n) => st.noteSel.ids.includes(n.id)).slice(0, 512); } catch { /* not a MIDI clip now */ } }
+  const notes = st.noteSel.ids.length ? { clip: st.noteSel.clip, count: st.noteSel.ids.length, notes: picked } : null;
+  return {
+    tracks: selectedTracks().map(trackName),
+    range: st.range ? { from: barText(st.range.s), to: barText(st.range.e), tracks: st.range.tracks.map(trackName) } : null,
+    clips: clips.slice(0, 256).map((c) => ({ id: c.id, name: c.name, track: trackName(c.span.t), from: barText(c.span.s), to: barText(model.clipEnd(c)) })),
+    notes,
+    playhead: barText(engine.playing() ? playheadTick() : st.stopTick),
+    playing: engine.playing(),
+  };
+}
+onAgentAsk(async (p, body) => {
+  if (p !== project) throw new Error("another project is open");
+  if (body.op === "selection") return JSON.stringify(selectionNow());
+  if (body.op === "show") {
+    const map = model.tempoMap(), bar = (x: unknown) => Math.max(0, Number(String(x ?? "1").split(".")[0]) - 1);
+    const s = map.tickOfBar(bar(body.from)), e = body.to ? map.tickOfBar(bar(body.to)) : s + map.ticksPerBarAt(s);
+    const want = typeof body.track === "string" ? model.tracks().find((t) => t.name.toLowerCase() === String(body.track).toLowerCase()) : null;
+    if (body.track && !want) throw new Error(`no track ${body.track}`);
+    const tracks = want ? [want.id] : model.tracks().map((t) => t.id);
+    ctx.act.selectRange({ s, e: Math.max(e, s + 1), tracks });
+    if (want) selectTrack(want.id);
+    reveal(want?.id ?? tracks[0] ?? "", s);
+    locate(s);
+    if (body.play) { if (engine.playing()) ctx.act.stop(); locate(s); ctx.act.play(); }
+    invalidate();
+    return JSON.stringify({ shown: { from: barText(s), to: barText(e), track: want?.name ?? null }, playing: !!body.play });
+  }
+  throw new Error(`no ask "${String(body.op)}"`);
+});
+{
+  let lastSel = "", lastPlay = false, lastBar = "", editTimer = 0, docSeen: unknown = null, commentsSeen: unknown = null, commentTimer = 0;
+  const say = (e: Record<string, unknown>) => { if (inApp && bridge.state === "ready" && songFolderShown(project)) bridge.songEvent(project, e); };
+  setInterval(() => {
+    if (!inApp || bridge.state !== "ready" || !sync || !songFolderShown(project)) return;
+    // Your edits: one event a burst, with Undo's name for it.
+    if (docSeen !== sync.doc) {
+      docSeen = sync.doc;
+      (sync.doc as unknown as { subscribeLocalUpdates?: (f: () => void) => unknown }).subscribeLocalUpdates?.(() => {
+        clearTimeout(editTimer);
+        editTimer = window.setTimeout(() => say({ t: "edit", what: undo.next() ?? "edit" }), 400);
+      });
+    }
+    // Your comments and replies: an event, the agent reads them with `togeda comments`.
+    const cdoc = collab?.commentsDoc() ?? null;
+    if (cdoc && cdoc !== commentsSeen) {
+      commentsSeen = cdoc;
+      (cdoc as unknown as { subscribeLocalUpdates?: (f: () => void) => unknown }).subscribeLocalUpdates?.(() => {
+        clearTimeout(commentTimer);
+        commentTimer = window.setTimeout(() => say({ t: "comment" }), 400);
+      });
+    }
+    const playing = engine.playing(), at = barText(playing ? playheadTick() : st.stopTick).split(".")[0];
+    if (playing !== lastPlay) { say({ t: playing ? "play" : "stop", bar: at }); lastPlay = playing; lastBar = at; }
+    else if (playing && at !== lastBar) { say({ t: "position", bar: at }); lastBar = at; }
+    const sel = JSON.stringify([st.selection, st.range, st.noteSel.ids.length, selectedTracks()]);
+    if (sel !== lastSel) { lastSel = sel; const n = selectionNow(); say({ t: "select", tracks: n.tracks, range: n.range, clips: n.clips.length, notes: n.notes?.count ?? 0 }); }
+  }, 250);
+}
 
 // ---------- Another project in this page ----------
 // Opening a project from the browser panel's Projects swaps the project
