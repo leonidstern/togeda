@@ -953,7 +953,11 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
    is idle (300 ms), over the same range as a plain `bounce` (Tail Until Silent), so the chains stay loaded and
    their prints are in the print cache: the first bounce costs what one after an edit does, or nothing. One print at
    a time in serve (`printPlugins` queues), so a bounce that comes meanwhile waits for it; edits and reads don't.
+   It warms again only when the plug-ins that play change (an `fx add` through serve), not for a setting.
    `togeda warm <p>` does it now (outside serve it fills only the print cache); `TOGEDA_NO_WARM=1` leaves it out.
+   Memory (measured on Leo's Mac Studio): an idle serve is about 100 MB and 0% CPU; a print's audio is garbage
+   once done but an idle Node never collects it (8 tracks of 4 minutes held 2.8 GB), so serve runs a full
+   collection 2 s after its last command or warm-up.
    The window opening a project doesn't start it: the agent's first command does.
 3. One Omnisphere host (`hostQueue.ts`): a host that loads a Spectrasonics plug-in takes the turn first
    (`~/.togeda/host.busy`, its pid), saying it wants the host in the sound map's `host-wanted/<pid>` (PR 341: the

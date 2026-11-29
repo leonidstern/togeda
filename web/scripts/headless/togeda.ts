@@ -13,6 +13,8 @@ import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { presetName } from "../../src/arrange/presetName";
 import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
@@ -4502,8 +4504,8 @@ async function openKept(path: string): Promise<Open> {
   if (k && k.mtime === now.mtime && k.size === now.size) return k.o;
   const o = await open(file, true);
   kept.set(file, { o, ...now });
-  // Seen for the first time by this serve: its plug-ins load in the background (speed outline option 2).
-  if (!k) warmSoon.add(file);
+  // Seen by this serve: its plug-ins load in the background when they changed since its last warm-up (option 2).
+  warmSoon.add(file);
   return o;
 }
 
@@ -4514,7 +4516,9 @@ async function openKept(path: string): Promise<Open> {
 // Omnisphere host (hostQueue.ts): taken by someone else, the warm-up just stops. TOGEDA_NO_WARM=1 leaves it out;
 // `togeda warm <project>` does it now.
 const warmSoon = new Set<string>();
-const warmed = new Set<string>();
+/** Per project, the plug-ins (by track) its last warm-up printed: it warms again only when they change. */
+const warmed = new Map<string, string>();
+const warmKey = (o: Open) => playingPlugins(o).join("\n");
 /** The project's chains printed into the print cache and, under serve, kept loaded. A line saying what it did. */
 async function warmUp(o: Open): Promise<string> {
   if (!hostBin()) return "nothing to warm: no plug-in host built";
@@ -5258,6 +5262,17 @@ async function watch(path: string, o: { json: boolean; once: boolean; timeout: n
   }
 }
 
+/** A full garbage collection (V8's gc, reached without starting Node with --expose-gc). */
+const collect = (() => {
+  let gc: (() => void) | null = null;
+  return () => {
+    try {
+      if (!gc) { setFlagsFromString("--expose-gc"); gc = runInNewContext("gc") as () => void; }
+      gc();
+    } catch { /* not available: left to V8 */ }
+  };
+})();
+
 /** togeda serve: projects kept open; each request a command line as a JSON array, the answer its output (400: the error). */
 async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = {}) {
   serving = true;
@@ -5272,7 +5287,7 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
   process.on("SIGINT", stop);
   const { createServer } = await import("node:http");
   let queue: Promise<unknown> = Promise.resolve(); // one command at a time, as from a shell
-  let busy = 0, last = Date.now(), warming = false;
+  let busy = 0, last = Date.now(), warming = false, dirty = false;
   // Every second: the warm host gives the Omnisphere turn back when another togeda wants it, or after 5 idle
   // minutes (the sound map waits for it); idle projects seen for the first time warm up; an idle serve that was
   // started by itself ends after its idle minutes, or once its bundle was rebuilt (launchers no longer use it).
@@ -5285,12 +5300,15 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     }
     if (idle && warmSoon.size && Date.now() - last > 300 && !process.env.TOGEDA_NO_WARM) {
       const [file] = warmSoon; warmSoon.delete(file);
-      const k = kept.get(file);
-      if (k && !warmed.has(file) && hostBin() && playingPlugins(k.o).length) {
-        warmed.add(file); warming = true;
-        warmUp(k.o).then((w) => process.stdout.write(`${k.o.name}: ${w}\n`), (e) => process.stderr.write(`${k.o.name}: warm-up failed: ${e?.message ?? e}\n`)).finally(() => { warming = false; });
+      const k = kept.get(file), key = k ? warmKey(k.o) : "";
+      if (k && key && warmed.get(file) !== key && hostBin()) {
+        warmed.set(file, key); warming = true;
+        warmUp(k.o).then((w) => process.stdout.write(`${k.o.name}: ${w}\n`), (e) => process.stderr.write(`${k.o.name}: warm-up failed: ${e?.message ?? e}\n`)).finally(() => { warming = false; dirty = true; last = Date.now(); });
       }
     }
+    // A print's audio (a few hundred MB a long track) is garbage once it's done, but an idle process never collects
+    // it: 2 s after the last command or warm-up, a full collection gives it back (8 tracks of 4 minutes held 2.8 GB).
+    if (idle && dirty && Date.now() - last > 2000) { dirty = false; collect(); }
     let rebuilt = false;
     try { rebuilt = statSync(bundle).mtimeMs !== bundleTime; } catch { rebuilt = true; }
     if (idle && opts.auto && (rebuilt || (idleMs > 0 && Date.now() - last > idleMs))) stop();
@@ -5302,7 +5320,11 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     req.on("data", (d) => { body += d; });
     req.on("end", () => {
       queue = queue.then(async () => {
-        try { return await answer(); } finally { busy--; last = Date.now(); }
+        try { return await answer(); } finally {
+          busy--; last = Date.now(); dirty = true;
+          // An edit through serve (fx add) may change what plays: those projects are looked at for a warm-up again.
+          for (const f of kept.keys()) warmSoon.add(f);
+        }
       });
     });
     const answer = async () => {
