@@ -224,10 +224,9 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
-`togeda takes <project> <comment id> '#<clip>' --a '<notes>' --b '<notes>'
-[--c …] [--words …]` answers with A/B/C versions of the comment's bars on that
-MIDI clip (notes as in `notes`, beats from the clip's start); they ride on
-the reply (`takes`) and change nothing until the person keeps one.
+To offer versions, make variant scenes (`togeda scene`) the person launches
+and drags onto the timeline; A/B/C takes on replies, clip alternatives and
+Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.
 Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an
 edit leaves them as they are (said on stderr), a clip with Lock for Agents
 refuses `notes` and `takes`, and `delete` keeps clips and tracks with locked
@@ -235,9 +234,11 @@ notes.
 `togeda scale <project> "A minor"` sets the project's scale (`none` clears
 it; `info` and `json` show it). `togeda transform <project> '#<clip>' <tool>`
 runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
---swing 0.3 --ends`), strum (`--amount` beats, below 0 down), arpeggiate
-(`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
---amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
+--swing 0.3 --ends`), velocity (`--from --to`), spread (`--of velocity|chance
+--width --shift --scatter`), feel, and Pitch and Time's fit, humanize, reverse,
+invert, stretch (`--factor`) and length (`--length` beats); `--ids a,b` for
+some notes. Arpeggios, strums, grace notes and legato are written as notes
+(Leo 2026-11-29: the agent writes them, no tool makes them).
 Notes take `chance` (0-1) and `range` (0-126) too, and Bitwig's operators:
 `repeats` (2-16 hits inside the note), `curve` (-1 slowing down to 1 speeding
 up) and `plays` (which loop passes: `all`, `first`, `later`, `1of2`, `2of2`,
@@ -273,15 +274,10 @@ More for agents (picks 56-62): `togeda comments --for Claude` lists the
 comments that @mention the agent; `togeda role <project> <track> drums|bass|
 chords|lead|pad|none` (and `midi-track --role`, else from the name) sets a
 part's role; on drum tracks pitches are drum names (`kick`, `snare`, `hat`,
-`open hat`, `crash`…, General MIDI) in and out; `togeda alternatives
-<project> '#<clip>' [--bars 5-8 --label L --add json | --use L]` keeps other
-versions of some bars on the clip; `togeda check <project>` checks the
+`open hat`, `crash`…, General MIDI) in and out; `togeda check <project>` checks the
 brief's rules (in scale · <part> below/above <note> · no <part> in bars a-b ·
 max n notes a beat); `togeda match-groove <project> <reference> [--at bar]` scores
-drums and bass against the groove and bassline `music` hears; `togeda propose
-<project> on|off` (Project Settings › Agents propose changes): with it on,
-notes/bars/transform/copy-bars leave the song as it was and add a comment
-with their change as take A.
+drums and bass against the groove and bassline `music` hears.
 `togeda music <file> --groove-to <project> [--groove-name n]` keeps the
 reference's groove (per 16th: timing against the grid and accent, from
 togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>
@@ -751,22 +747,22 @@ download path in Togeda.
   The tap comes in about 17 dB under the file (measures are relative).
 
 Learning from Keep and Revert: the window keeps each Keep, Revert (Comments
-panel, Edit › Revert Last Agent Edit) and Keep Take in the song
+panel, Edit › Revert Last Agent Edit) in the song
 (`agentDecisions`, agentEdits.ts `noteDecision`; a revert's record is in its
 Undo step); `taste decide <p> keep|revert` does the same from a terminal. `taste
 learn [<project>…]` (default: every folder in ~/Music/Togeda) measures each new
 one: the edit's bars (one either side) before and after (Loro forks at the
-edit's first and last change), or the kept take against each other take,
-bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
+edit's first and last change), bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
 width, novelty, copies, transition events, the mix's LUFS, notes changed), into
 ~/.togeda/taste/decisions.jsonl. A logistic fit in plain TypeScript (features
 scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
 round, no bias) says the weights in words; `taste rank` scores candidates by
-it. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
+it (versions of some bars, `#clip --a … --b …`, or other .togeda files); Keep
+Take rows learned before 2026-11-29 still count as Bradley-Terry pairs. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
 app (2026-11-28, `web/scripts/taste-app-e2e.mjs`, local-tests, the hidden app with no
 sound): Keep on an agent's run, Revert on another (taken back with Edit › Undo: its
-record goes too), Revert again and Keep Take B are all saved in the song, and `taste
-learn` reads 3 decisions (1 kept, 1 reverted, 1 take pair). Checked: 13
+record goes too) and Revert again are saved in the song, and `taste
+learn` reads them. Checked: 13
 decisions on an arranged house project (busier kept, sparser reverted) learned
 "clearly keeps edits that make it busier".
 

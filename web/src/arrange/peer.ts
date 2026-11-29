@@ -162,12 +162,9 @@ const voice = z.catch(z.nullable(z.optional(z.object({
 }))), null);
 /** Who wrote it, on a clean copy's comment made by someone else (cleanCopy.ts); shown as "Originally by …". */
 const orig = z.catch(z.optional(z.object({ id: z.string(), name: z.nullable(z.string()) })), undefined);
-/** A/B/C takes on an agent's reply (model.ts Takes). */
-const takes = z.object({ clip: z.string(), s: finite, e: finite,
-  list: z.array(z.object({ label: z.string(), notes: z.array(z.tuple([finite, finite, finite, finite])) })) });
 /** An agent's question as choices to tap (Ask Agent, labit's --choice): one short line each, its recommendation. */
 const choices = z.catch(z.optional(z.array(z.object({ label: z.string().check(z.maxLength(200)), hint: z.optional(z.string().check(z.maxLength(200))) })).check(z.maxLength(6))), undefined);
-const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()), takes: z.optional(takes),
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, orig, deleted: z.optional(z.unknown()),
   choices, recommend: z.catch(z.optional(z.int()), undefined) });
 export const thread = z.object({
   author: z.string(), at: finite, body: z.string(), anchor, mentions, voice, orig,

@@ -771,11 +771,9 @@ three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
 - **Draw (B)**: drag across the grid to draw a note in every grid step, click
   a note to delete it, and drag across the velocity lane to paint velocities.
   **B** in the piano roll turns it on and off.
-- **Tool**: **Quantize** (grid, strength, swing), **Strum** (spread a
-  chord up or down), **Arpeggiate** (a chord's notes one after another),
-  **Ornament** (a flam or a grace note before each note), **Connect** (each
-  note lasts until the next) and **Velocity Shaper** (a ramp from one
-  velocity to another). **Apply** works on the selected notes, or on every
+- **Tool**: **Quantize** (grid, strength, swing), **Velocity Shaper** (a
+  ramp from one velocity to another) and **Spread** (squeeze, widen, shift
+  or scatter velocities or chances). **Apply** works on the selected notes, or on every
   note in the clip when none are selected. Each is one Undo step.
 
 **Play with someone else's feel.** Quantize can follow a groove heard in a
@@ -889,20 +887,10 @@ On a Drums track the piano roll names its rows (kick, snare, hat, open hat,
 crash…), and agents write drums by those names. Agents read roles too, and the
 harmony check leaves drums out.
 
-**Agents propose, you decide.** Turn on **Agents propose changes** in Project
-Settings, and an agent's note edits don't change the project: each arrives
-as a comment on the bars it would change, with its version as take **A**.
-Tap **A** to hear it in place, **Original** for what plays now, and **Keep A**
-if you like it.
-
-**Pick the best take.** An agent can answer with a few versions of those
-bars instead of one: **A**, **B**, **C** under its reply. Tap one to hear it
-in place, looped over those bars. The clip and the piano roll show it while it
-plays, and nothing is saved. **Original** goes back to what's in the project.
-**Keep B** writes that version into the clip (Cmd+Z takes it back) and says
-so in the thread. The other takes, and what played before, stay on the clip as
-**Alternatives** (in the clip's Settings tab): **Use** swaps one back in at
-any time, and what it replaces is kept too.
+**Pick from versions.** An agent can offer a few versions as scenes in the
+clip launcher beside the timeline. Launch each one to hear it, and drag the
+one you like onto the timeline. When it asks a question, it gives you choices
+to tap under its reply.
 
 **Keep what you love.** Lock notes so agents leave them alone: right-click
 them in the piano roll and choose **Lock Notes for Agents**, or click **Lock

@@ -233,56 +233,7 @@ await page.mouse.up();
 await sleep(400);
 ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDragging && (await page.evaluate(() => window.__free)), `${heldWhileDragging} ${await page.evaluate(() => [window.__free, document.activeElement?.tagName])}`);
 
-// 13. A/B/C takes on an agent's reply: tapping B plays it in place (the clip shows its notes, nothing saved); Keep writes it.
-const tk = await page.evaluate(({ id, bar }) => {
-  const m = __arrange.model, c = m.clipById(id), col = __arrange.collab(), doc = col.commentsDoc();
-  const o = c.span.o / m.midiFramesPerTick(), cid = "t" + Date.now();
-  const LoroMap = doc.getMap("comments").constructor;
-  const th = doc.getMap("comments").setContainer(cid, new LoroMap());
-  th.set("author", "agent:Leo"); th.set("at", Date.now()); th.set("body", "Busier here"); th.set("mentions", []);
-  th.set("anchor", { k: "time", s: c.span.s, e: c.span.s + bar, track: c.span.t }); th.set("resolved", null); th.set("editedAt", null); th.set("deleted", null);
-  const reps = th.setContainer("replies", new LoroMap());
-  const take = (p) => [[p, o, 240, 100], [p + 7, o + 480, 240, 100], [p + 12, o + 960, 240, 100]];
-  reps.set("r" + Date.now(), { author: "agent:Claude", at: Date.now(), body: "2 takes", mentions: [], deleted: null,
-    takes: { clip: id, s: o, e: o + bar, list: [{ label: "A", notes: take(45) }, { label: "B", notes: take(50) }] } });
-  doc.commit();
-  if (col.panel !== "comments") col.togglePanel("comments");
-  col.openThread = cid;
-  __arrange.act.invalidate();
-  return cid;
-}, { id: clip, bar });
-await sleep(500);
-const takeB = page.locator('[data-take="B"]').first();
-const seen = await takeB.isVisible().catch(() => false);
-ok("the agent's reply shows its takes A and B", seen);
-if (seen) {
-  const saved = (await notes()).length;
-  await takeB.click();
-  await sleep(400);
-  const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.clipId === id)?.notes?.map((n) => n.p) ?? [], clip);
-  ok("tapping B plays it in place: the clip shows B's notes", drawn.includes(50) && drawn.includes(57) && drawn.includes(62), JSON.stringify(drawn));
-  ok("…and nothing is saved yet", (await notes()).length === saved);
-  if (SHOTS) await page.screenshot({ path: join(SHOTS, "takes.png") });
-  await page.locator("[data-take-keep]").click();
-  await sleep(500);
-  const kept = await notes();
-  ok("Keep B writes B's notes into those bars", [50, 57, 62].every((p) => kept.some((n) => n.p === p)) && !kept.some((n) => n.t < bar && ![50, 57, 62].includes(n.p)), JSON.stringify(kept.map((n) => [n.p, n.t])));
-  const said = await page.evaluate((cid) => __arrange.collab().threads().find((t) => t.id === cid)?.replies.some((r) => r.body === "Kept B."), tk);
-  ok("…and says so in the thread", !!said);
-  // Alternatives (pick 58): the original and take A stay on the clip; Use brings the original back.
-  await page.evaluate((id) => { __arrange.st.selection = [id]; __arrange.act.invalidate(); }, clip);
-  await sleep(300);
-  await page.click('[data-midi-tab="clip"]');
-  await sleep(200);
-  const alts = await page.locator("[data-alt-use]").evaluateAll((els) => els.map((e) => e.getAttribute("data-alt-use")));
-  ok("keeping B leaves the original and take A as alternatives", alts.includes("Original") && alts.includes("Take A"), JSON.stringify(alts));
-  await page.click('[data-alt-use="Original"]');
-  await sleep(300);
-  const back = await notes();
-  ok("Use on the original puts it back; B is kept as an alternative", !back.some((n) => n.t < bar && [50, 57, 62].includes(n.p)) && (await page.locator('[data-alt-use="Before Original"]').count()) === 1, JSON.stringify(back.map((n) => [n.p, n.t])));
-}
-
-// 14. Lock for agents (pick 15): right-click a note › Lock Note for Agents; an agent's edit then leaves it; the clip's button locks them all.
+// 13. Lock for agents (pick 15): right-click a note › Lock Note for Agents; an agent's edit then leaves it; the clip's button locks them all.
 {
   r = await roll();
   const ln = (await notes()).filter((x) => x.p <= r.top && x.p > r.top - 12 && x.t < bar).sort((a, b) => a.t - b.t)[0];
@@ -300,7 +251,7 @@ if (seen) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "locked.png") });
 }
 
-// 15. Live ideas: Scale, Fold, Draw mode, Chance lane, the note tools.
+// 14. Live ideas: Scale, Fold, Draw mode, Chance lane, the note tools.
 {
   // A fresh clip on bar 6, out of the way of what came before.
   const nc = await page.evaluate(({ track, bar }) => { const id = __arrange.model.addMidiClip({ track, tick: 5 * bar, ticks: bar }); __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.act.invalidate(); return id; }, { track, bar });
@@ -394,7 +345,7 @@ if (seen) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "live-ideas.png") });
 }
 
-// 16. QoL from Live's manual: Shift+→ length, Cmd+D duplicate, 0 deactivate, Cmd-drag velocity, Invert, Note Stretch.
+// 15. QoL from Live's manual: Shift+→ length, Cmd+D duplicate, 0 deactivate, Cmd-drag velocity, Invert, Note Stretch.
 {
   const cid = await page.evaluate((track) => __arrange.model.clips().filter((c) => c.span.t === track).sort((a, b) => b.span.s - a.span.s)[0].id, track);
   const ns = () => page.evaluate((id) => __arrange.model.clipById(id).notes, cid);
@@ -461,7 +412,7 @@ if (seen) {
   ok("dragging the Note Stretch marker stretches the selection", Math.max(...st2.map((n) => n.t + n.d)) - Math.min(...st2.map((n) => n.t)) > (se - ss) * 1.5, JSON.stringify(st2.map((n) => [n.t, n.d])));
 }
 
-// 17. Quantize to a groove (pick 55): a groove kept in the project, picked in Tools › Quantize.
+// 16. Quantize to a groove (pick 55): a groove kept in the project, picked in Tools › Quantize.
 {
   const cid = await page.evaluate((track) => __arrange.model.clips().filter((c) => c.span.t === track).sort((a, b) => b.span.s - a.span.s)[0].id, track);
   const nid = await page.evaluate(({ id }) => {
@@ -486,7 +437,7 @@ if (seen) {
   ok("Quantize › Groove puts the note where the groove plays that 16th (half a 16th late) and leans its velocity to the accent", gq.n.t - gq.o === 240 + 120 && gq.n.v > 60, JSON.stringify(gq));
 }
 
-// 18. A .mid through Import (pick 52), and Z / X in the roll (pick 39).
+// 17. A .mid through Import (pick 52), and Z / X in the roll (pick 39).
 {
   // A tiny .mid by hand: format 0, 96 ticks a beat, C3 then E3, a beat each.
   const trk = [0x00, 0xff, 0x03, 4, ...Buffer.from("Riff"), 0x00, 0x90, 60, 100, 96, 0x80, 60, 0, 0x00, 0x90, 64, 90, 96, 0x80, 64, 0, 0x00, 0xff, 0x2f, 0x00];
@@ -511,7 +462,7 @@ if (seen) {
   void rid;
 }
 
-// 19. Multi-clip editing (pick 14, Live's): two MIDI clips on two tracks selected → one roll, the focused one edits.
+// 18. Multi-clip editing (pick 14, Live's): two MIDI clips on two tracks selected → one roll, the focused one edits.
 {
   const pair = await page.evaluate(() => {
     const m = __arrange.model, riff = m.tracks().find((t) => t.name === "Riff"), mid = m.tracks().find((t) => t.name !== "Riff" && t.midi);

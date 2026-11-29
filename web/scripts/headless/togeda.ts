@@ -25,9 +25,9 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { checkBrief, copyBars, matchReference, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
-import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
+import { addComment, listComments, progressOn, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
@@ -1263,7 +1263,7 @@ function notesChanged(x: Model, y: Model): number {
 
 /**
  * taste learn: every decision kept in the projects (the window's folder, or those named) not measured yet is
- * measured: the edit's bars before and after (for a take: the kept take and each other one), bounced dry and
+ * measured: the edit's bars before and after, bounced dry and
  * heard, and logged in ~/.togeda/taste/decisions.jsonl with the feature change. Returns how many were new.
  */
 async function learnDecisions(paths: string[], say: (w: string) => void): Promise<number> {
@@ -1280,53 +1280,31 @@ async function learnDecisions(paths: string[], say: (w: string) => void): Promis
       const key = `${o.project}|${k.kind}|${k.edit ?? k.reply}`;
       if (seen.has(key)) continue;
       try {
-        if (k.kind !== "take") {
-          const e = agentEdits(o.doc).find((x) => x.id === k.edit);
-          if (!e) continue;
-          const first = [...e.changes].sort((x, y) => x.counter - y.counter)[0], last = [...e.changes].sort((x, y) => y.counter - x.counter)[0];
-          const before = forkOpen(o, o.doc.forkAt(first.deps)), after = forkOpen(o, o.doc.forkAt([{ peer: last.peer, counter: last.counter + last.length - 1 }]));
-          const places = editPlaces(o.doc, o.model, e);
-          const za = places.length ? barOf(Math.min(...places.map((x) => x.s))) : 1, zz = places.length ? barOf(Math.max(...places.map((x) => x.e)) - 1) : 8;
-          say(`taste learn: ${basename(d)}: ${k.kind} ${e.by}: ${e.what} (bars ${za}-${zz})`);
-          const x = sub(await featuresAt(after, Math.max(1, za - 1), zz + 1, notesChanged(before.model, after.model)), await featuresAt(before, Math.max(1, za - 1), zz + 1, 0));
-          logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0 }), n++;
-        } else {
-          const tk = takesOf(o, k.comment!, k.reply!);
-          if (!tk || !k.before) continue;
-          const kept = tk.list.findIndex((t) => t.label === k.kept);
-          if (kept < 0) continue;
-          const base = o.doc.forkAt(k.before);
-          const at = (i: number) => { const f = base.fork(); const mm = new Model(f as never, "agent"); mm.keepTake(tk, i); f.commit(); return forkOpen(o, f); };
-          const c = o.model.clipById(tk.clip);
-          const za = c ? barOf(o.model.midiTickOnTimeline(c, tk.s)) : 1, zz = c ? barOf(o.model.midiTickOnTimeline(c, tk.e) - 1) : 4;
-          const baseModel = new Model(base as never, "agent");
-          const feats = [];
-          for (let i = 0; i < tk.list.length; i++) { const s = at(i); feats.push(await featuresAt(s, Math.max(1, za - 1), zz + 1, notesChanged(baseModel, s.model))); }
-          for (let i = 0; i < tk.list.length; i++) if (i !== kept) logDecision({ key: `${key}|${i}`, project: o.project, kind: "take", at: k.at, by: k.by, what: `${k.kept} over ${tk.list[i].label}: ${k.what}`, x: sub(feats[kept], feats[i]), y: 1 }), n++;
-          logDecision({ key, project: o.project, kind: "take", at: k.at, by: k.by, what: `marker`, x: sub(feats[kept], feats[kept]), y: 1 });
-        }
+        // Keep Take (A/B/C takes on replies, removed 2026-11-29): older ones are skipped.
+        if (k.kind === "take") continue;
+        const e = agentEdits(o.doc).find((x) => x.id === k.edit);
+        if (!e) continue;
+        const first = [...e.changes].sort((x, y) => x.counter - y.counter)[0], last = [...e.changes].sort((x, y) => y.counter - x.counter)[0];
+        const before = forkOpen(o, o.doc.forkAt(first.deps)), after = forkOpen(o, o.doc.forkAt([{ peer: last.peer, counter: last.counter + last.length - 1 }]));
+        const places = editPlaces(o.doc, o.model, e);
+        const za = places.length ? barOf(Math.min(...places.map((x) => x.s))) : 1, zz = places.length ? barOf(Math.max(...places.map((x) => x.e)) - 1) : 8;
+        say(`taste learn: ${basename(d)}: ${k.kind} ${e.by}: ${e.what} (bars ${za}-${zz})`);
+        const x = sub(await featuresAt(after, Math.max(1, za - 1), zz + 1, notesChanged(before.model, after.model)), await featuresAt(before, Math.max(1, za - 1), zz + 1, 0));
+        logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0 }), n++;
       } catch (e) { say(`taste learn: ${basename(d)}: ${(e as Error).message}`); }
       seen.add(key);
     }
   }
   return n;
 }
-/** A reply's takes, from the project's comments. */
-function takesOf(o: Open, comment: string, reply: string): Takes | null {
-  const doc = new LoroDoc();
-  if (o.parts.comments) doc.import(o.parts.comments);
-  const t = doc.getMap("comments").get(comment) as { toJSON?: () => { replies?: Record<string, { takes?: Takes }> } } | undefined;
-  return t?.toJSON?.().replies?.[reply]?.takes ?? null;
-}
-
 /**
  * taste rank: agent ideas ranked by what the person kept and reverted before (taste learn's fit), before they
- * hear them: a comment's takes (the newest reply with takes), takes not sent yet (#clip --a … --b …), or other
- * versions of the project (.togeda files). Below 10 decisions they stay in the order given, with what each changes.
+ * hear them: versions of some bars not written yet (#clip --a … --b …), or other versions of the project
+ * (.togeda files). Below 10 decisions they stay in the order given, with what each changes.
  */
 async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<string> {
   const [path, ...refs] = pos;
-  if (!path || (!refs.length && a.flags.a === undefined)) throw new Error("taste rank <project> <comment id> | <#clip> --a <notes> --b <notes> … | <other .togeda…>");
+  if (!path || (!refs.length && a.flags.a === undefined)) throw new Error("taste rank <project> <#clip> --a <notes> --b <notes> … | <other .togeda…>");
   const o = await openKept(path);
   const map = o.model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
   const rows = decisions();
@@ -1344,13 +1322,6 @@ async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<strin
     for (const k of "abcdef") { if (a.flags[k] === undefined) break; list.push(notesArg(a, k)); }
     const tk = takesFromNotes(o, c.id, list);
     fromTakes(tk, o.doc);
-  } else if (refs[0] && !refs[0].endsWith(".togeda") && !existsSync(refs[0])) {
-    const doc = new LoroDoc();
-    if (o.parts.comments) doc.import(o.parts.comments);
-    const t = doc.getMap("comments").get(refs[0]) as { toJSON?: () => { replies?: Record<string, { at: number; takes?: Takes }> } } | undefined;
-    const reply = Object.values(t?.toJSON?.().replies ?? {}).filter((r) => r.takes).sort((x, y) => y.at - x.at)[0];
-    if (!reply?.takes) throw new Error(`no takes on comment ${refs[0]} (togeda comments)`);
-    fromTakes(reply.takes, o.doc);
   } else {
     const end = songEnd(o);
     region = [1, barLines(o, end).length - 1];
@@ -1367,7 +1338,7 @@ async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<strin
   return asJson ? JSON.stringify({ ok: true, command: "taste rank", result: { decisions: rows.length, ranked: rows.length >= ENOUGH, list: ranked } })
     : [head, ...ranked.map((c, i) => `${i + 1}. ${c.label}${c.score !== null ? `  ${c.score > 0 ? "+" : ""}${c.score}` : ""}  ${c.change}`)].join("\n");
 }
-/** Takes as `togeda takes` makes them (comments.ts replyTakes), without replying: taste rank before sending. */
+/** Versions of some bars of a MIDI clip (model.ts Takes), for taste rank before an agent writes one. */
 function takesFromNotes(o: Open, clipId: string, list: NoteIn[][]): Takes {
   const m = o.model, c = m.clipById(clipId);
   if (!c?.notes) throw new Error("rank: takes go on a MIDI clip");
@@ -2848,7 +2819,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|feel> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    usage: "transform <project> <#clip> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's; feel: a real drummer's (or a saved part's) timing and accents per 16th on what you wrote, re-centred on the grid (--take, --amount, --as for a one-sound track)",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -2868,8 +2839,8 @@ export const OPS: Record<string, Op> = {
       const set = {
         ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}),
         ...(f.swing !== undefined ? { swing: num(f.swing, "swing") } : {}), ...(f.ends ? { ends: true } : {}),
-        ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}), ...(f.style ? { style: String(f.style) as never } : {}),
-        ...(f.kind ? { kind: String(f.kind) as never } : {}),
+        ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}),
+        ...(f.factor !== undefined ? { factor: num(f.factor, "factor") } : {}), ...(f.length !== undefined ? { length: Math.round(num(f.length, "length") * 960) } : {}),
         ...(f.groove ? { groove: (() => { const g = o.model.grooves().find((x) => x.name === String(f.groove)); if (!g) throw new Error(`no groove "${f.groove}": ${o.model.grooves().map((x) => x.name).join(", ") || "none yet (togeda music <file> --groove-to <project>)"}`); return g; })() } : {}),
         ...(f.feel !== undefined ? { feel: num(f.feel, "feel") } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
         ...(f.of ? { of: (String(f.of) === "chance" ? "chance" : "velocity") as "chance" | "velocity" } : {}), ...(f.width !== undefined ? { width: num(f.width, "width") } : {}),
@@ -3064,21 +3035,6 @@ export const OPS: Record<string, Op> = {
       return `${saved.name}: ${notes.length} notes over ${bars} bars from ${names.join(", ")} kept (togeda pattern <project> "${saved.name}", or --feel "${saved.name}")`;
     },
   },
-  alternatives: {
-    usage: "alternatives <project> <#clip> [--bars 5-8 --label L --add json | --use <label>]", write: true,
-    help: "other versions of some bars kept on a MIDI clip: list (no flags), add one (doesn't play until used), or use one",
-    run: (o, a) => {
-      const c = clip(o, (a.pos[0] ?? "").replace(/^#/, ""));
-      if (a.flags.use) return useAltByLabel(o.model, c.id, String(a.flags.use), { by: by(a, o) });
-      if (a.flags.add || a.flags.file) return addAlt(o.model, c.id, String(a.flags.bars ?? "1"), String(a.flags.label ?? "Alternative"), notesArg(a, "add"), { by: by(a, o) });
-      o.readOnly = true;
-      return readAlts(o.model, c.id);
-    },
-  },
-  propose: {
-    usage: "propose <project> <on|off>", write: true, help: "on: agents' note changes arrive as takes on a comment for you to keep, instead of changing the song",
-    run: (o, a) => { const on = a.pos[0] === "on"; o.model.meta.set("agentsPropose", on); o.doc.commit(); return `agents ${on ? "propose (their note changes come as takes to keep)" : "edit directly"}`; },
-  },
   role: {
     usage: "role <project> <track> <drums|bass|chords|lead|pad|none>", write: true, help: "what a track's part does: drum names, the harmony check and agents read it",
     run: (o, a) => {
@@ -3100,7 +3056,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   "copy-bars": {
-    usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|strum|… with its flags]", write: true,
+    usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|velocity|humanize|… with its flags]", write: true,
     help: "copies a MIDI track's bars to start at another bar (onto another track with --track-to), optionally through a note tool",
     run: (o, a) => {
       const [ref, range] = a.pos, t = track(o, ref ?? ""), f = a.flags;
@@ -3148,16 +3104,6 @@ export const OPS: Record<string, Op> = {
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
       return `comment ${addComment(o, words, anchor, by(a, o), !!a.flags.suggest)}`;
-    },
-  },
-  takes: {
-    usage: "takes <project> <comment id> <#clip> --a json --b json [--c json …] [--words text]", write: true,
-    help: "answers a comment with A/B/C versions of its bars (notes as in `notes`): heard in place, kept with one tap",
-    run: (o, a) => {
-      const [id, ref] = a.pos;
-      const list: NoteIn[][] = [];
-      for (const k of "abcdef") { if (a.flags[k] === undefined) break; list.push(notesArg(a, k)); }
-      return replyTakes(o, id, clip(o, (ref ?? "").replace(/^#/, "")).id, list, by(a, o), a.flags.words ? String(a.flags.words) : undefined);
     },
   },
   reply: {
@@ -4276,13 +4222,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
   o.readOnly = false; o.commentsChanged = false; // a kept project (serve) carries them from the last run
-  // Agents propose (pick 62): note commands leave the song as it was and hand their change over as a take.
-  const proposing = op.write && !dry && o.model.meta.get("agentsPropose") === true && PROPOSE.has(cmd);
-  const snap = proposing ? notesNow(o.model) : null;
   try {
     if (op.write) setIcon(o, agent, icon);
     r = await op.run(o, a);
-    if (snap) { const p = proposeInstead(o as never, snap, agent, o.what); if (p.length) r = `${typeof r === "string" ? `${r}\n` : ""}proposed instead (agents propose is on):\n${p.map((x) => `  ${x}`).join("\n")}`; }
   } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
@@ -4295,8 +4237,6 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   return op.write ? locked(songFileOf(path), runOp) : runOp();
 }
 
-/** The commands whose note changes become proposals when the project says agents propose (pick 62). */
-const PROPOSE = new Set(["notes", "bars", "transform", "copy-bars"]);
 
 /**
  * togeda watch (idea 8): what changes in a project as it happens, as lines (or

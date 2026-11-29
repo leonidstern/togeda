@@ -272,14 +272,16 @@ follow, add one line here in the same PR.
   Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
   (`editPlaces`), agents read and answer comments (`togeda comments`,
   `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
-  or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
-  (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
-  through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
+  or type (`untilFree`). Stage 3 (A/B/C takes on replies), clip `alts` and
+  `agentsPropose` were removed (Leo 2026-11-29, "1,2" on the trim page): agents
+  offer versions as variant scenes and ask with reply choices; model.ts Takes
+  stays only for `taste rank #clip --a … --b …`.
   Live ideas (Leo 2026-11-28, "do recs and quantize"): project scale (meta
   `scale` {root, mode}), note chance `c` and velocity range `r` (note values
   6 and 7, rolled per play by `Engine.noteSeed`), note tools in
-  `arrange/midiTools.ts` (Quantize, Strum, Arpeggiate, Ornament, Connect,
-  Velocity Shaper; ui/NoteTools.tsx, `togeda transform`), Fold
+  `arrange/midiTools.ts` (Quantize, Velocity Shaper, Spread; Strum,
+  Arpeggiate, Ornament and Connect removed 2026-11-29: agents write those
+  notes; ui/NoteTools.tsx, `togeda transform`), Fold
   (off/notes/scale) and Draw mode (B in the roll, keysTaken keeps it from
   Split).
   Groove quantize (pick 55): togeda-render's `music` gives `grooveTemplate`
@@ -287,10 +289,8 @@ follow, add one line here in the same PR.
   `groove` + `feel` follow it.
   Agents, picks 56-62 (Leo 2026-11-28): track `role` (drums/bass/chords/
   lead/pad, from the name when not given), GM drum names on drum tracks,
-  clip `alts` (kept takes and what Use replaced), `togeda check` on the
-  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`,
-  meta `agentsPropose` (Project Settings; note commands become take A on a
-  comment instead).
+  `togeda check` on the
+  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`.
   Bitwig recs (Leo 2026-11-28, "do recs" 63, 64, 66, 69, 70): note ops
   (value 8 `op`: repeats `rp`/`rc`, occurrence `oc`, recurrence `rec`,
   model.ts `playedIn` for the engine and drawing), Snap to Key in the roll
@@ -893,7 +893,7 @@ follow, add one line here in the same PR.
   Genre targets (compare 8) not built: no measured references.
 - Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
   (listening notes, monotony, transitions), taste profiles in
-  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
+  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert (and Keep Take rows from before 2026-11-29) that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
@@ -957,7 +957,7 @@ follow, add one line here in the same PR.
 ### Parked or dropped (don't raise again)
 
 Capture/BPM-detect-when-stopped (dropped), Togeda's own pattern generators, rhythm algorithms, `arrange`
-and `arrange --like` (removed 2026-11-28: the agent writes the parts), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
+and `arrange --like` (removed 2026-11-28: the agent writes the parts), the Strum, Arpeggiate, Ornament and Connect note tools, A/B/C takes on replies, clip Alternatives and Agents Propose (removed 2026-11-29, same reason), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
 tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),

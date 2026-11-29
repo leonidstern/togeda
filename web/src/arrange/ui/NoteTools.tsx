@@ -16,7 +16,6 @@ const GRIDS = [
   { id: String(PPQ), label: "1/4" }, { id: String(PPQ / 2), label: "1/8" }, { id: String(PPQ / 4), label: "1/16" }, { id: String(PPQ / 8), label: "1/32" },
   { id: String(Math.round(PPQ / 3)), label: "1/8T" }, { id: String(Math.round(PPQ / 6)), label: "1/16T" },
 ];
-const SHORT = [{ id: String(PPQ / 16), label: "1/64" }, { id: String(PPQ / 8), label: "1/32" }, { id: String(PPQ / 4), label: "1/16" }];
 /** Occurrence and recurrence as one pick (pick 64): which passes of the clip's loop a note plays on. */
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
@@ -51,7 +50,7 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
     const label = label0 ?? TOOLS.find((x) => x.id === tool0)!.label;
     let ids: string[] = [];
     undo.step(label, () => { ids = model.editNotes(c.id, { put: ch.put, remove: ch.remove }) ?? []; });
-    // Notes a tool made (Arpeggiate, Ornament) stay selected with the rest.
+    // The notes stay selected.
     if (picked.length) st.noteSel = { clip: c.id, ids: [...new Set([...picked.map((n) => n.id).filter((id) => !ch.remove.includes(id)), ...ids])] };
     toast(`${label}: ${target.length} note${target.length === 1 ? "" : "s"}${picked.length ? "" : " (the whole clip)"}.`);
     bump();
@@ -98,8 +97,8 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       <div className={grid}>
         <span className={rowLabel}>Tool</span>
         <Select id="note-tool" label="Note tool" small className="w-fit" value={tool} options={TOOLS} onChange={(v) => setTool(v as Tool)} />
-        {(tool === "arpeggiate" || (tool === "quantize" && !set.groove)) && <>
-          <span className={rowLabel}>{tool === "quantize" ? "Grid" : "Rate"}</span>
+        {tool === "quantize" && !set.groove && <>
+          <span className={rowLabel}>Grid</span>
           <Select id="tool-grid" label="Grid" small className="w-fit" value={String(set.grid)} options={GRIDS} onChange={(v) => put("grid", Number(v))} />
         </>}
         {tool === "quantize" && <>
@@ -118,27 +117,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
             <span className={rowLabel}>Swing</span>
             <span className="flex items-center gap-1"><Num id="tool-swing" label="Swing, percent" value={Math.round(set.swing! * 100)} min={0} max={100} onSet={(v) => put("swing", v / 100)} /> %</span>
           </>}
-        </>}
-        {tool === "strum" && <>
-          <span className={rowLabel}>Spread</span>
-          <Select id="tool-amount" label="Time between a chord's notes" small className="w-fit" value={String(Math.abs(set.amount!))} options={SHORT} onChange={(v) => put("amount", Math.sign(set.amount! || 1) * Number(v))} />
-          <span className={rowLabel}>Way</span>
-          <Seg role="radiogroup" aria-label="Strum direction" className="w-fit">
-            {[1, -1].map((d) => <button key={d} type="button" role="radio" aria-checked={Math.sign(set.amount!) === d} className={cx(segItemSm, Math.sign(set.amount!) === d && segOn)}
-              onClick={() => put("amount", d * Math.abs(set.amount!))}>{d > 0 ? "Up" : "Down"}</button>)}
-          </Seg>
-        </>}
-        {tool === "arpeggiate" && <>
-          <span className={rowLabel}>Order</span>
-          <Select id="tool-style" label="Arpeggio order" small className="w-fit" value={set.style!} onChange={(v) => put("style", v)}
-            options={[{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "updown", label: "Up and Down" }, { id: "random", label: "Random" }]} />
-        </>}
-        {tool === "ornament" && <>
-          <span className={rowLabel}>Kind</span>
-          <Select id="tool-kind" label="Ornament" small className="w-fit" value={set.kind!} onChange={(v) => put("kind", v)}
-            options={[{ id: "flam", label: "Flam" }, { id: "grace", label: "Grace Note" }]} />
-          <span className={rowLabel}>Before</span>
-          <Select id="tool-before" label="How far before" small className="w-fit" value={String(set.amount)} options={SHORT} onChange={(v) => put("amount", Number(v))} />
         </>}
         {tool === "spread" && <>
           <span className={rowLabel}>Of</span>
@@ -161,7 +139,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       <Push small primary data-tool-apply isDisabled={!edit || !target.length} onPress={() => apply()} className="w-fit">
         {picked.length ? `Apply to ${picked.length} Note${picked.length === 1 ? "" : "s"}` : "Apply to All Notes"}
       </Push>
-      {tool === "connect" && <span className="text-text2 text-xs leading-[1.35]">Each note lasts until the next one starts.</span>}
       </>}
       {part === "notes" && <>
       {/* 63, 64: Bitwig's Operators on the selected notes: repeats, and which loop passes they play on. */}

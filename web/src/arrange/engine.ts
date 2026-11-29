@@ -5,7 +5,7 @@
 
 import { ccEvents } from "./ccLanes";
 import { roll } from "./midiTools";
-import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, withTake, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, type Note, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
 import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
@@ -98,8 +98,6 @@ export type LocalPlayState = {
   launch?: { pieces: Piece[]; cuts: Map<string, { from: number; to: number }> };
   /** Exports with a tail (./export.ts): clips stop at this timeline frame, so only plug-ins ring on past it. */
   until?: number;
-  /** A take tried in place (ui/Takes.tsx): heard instead of the clip's notes in its bars, not saved. */
-  tryTake?: { clip: string; s: number; e: number; notes: Note[] } | null;
   /** Before / After on an agent's edit (ui/Collab.tsx): these clips play these notes instead, not saved. */
   notesOver?: Map<string, Note[]> | null;
 };
@@ -692,7 +690,7 @@ export class Engine {
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
       if (c.notes) { // a MIDI clip: its notes (an instrument's, else the test tone)
-        const played = local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : withTake(c, local.tryTake);
+        const played = local.notesOver?.has(c.id) ? { ...c, notes: local.notesOver.get(c.id)! } : c;
         const cut = cuts?.get(c.span.t);
         if (!cut) { midiNotes(ti, played, s, e); return; }
         // Bars a launched Session clip takes over are left out, as on audio.
