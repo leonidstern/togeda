@@ -69,7 +69,7 @@ export const tasteDir = () => TASTE().replace(homedir(), "~");
 // ---------- Reading files ----------
 
 /** A new measure (another field, another threshold) is a new folder: everything is read again. */
-const MUSIC_V = 4;
+const MUSIC_V = 5;
 /** togeda-render music for a file, cached by path, size and time (~/.togeda/taste/music-<v>/). About 8 s for a song the first time. */
 export async function musicOf(file: string, bin: string): Promise<Music> {
   const st = statSync(file);
@@ -372,18 +372,19 @@ export function breakRoutine(h: Heard) {
 }
 
 /**
- * (12) Kick and bass timing: the low end's onsets against the bars' quarters, how far each lands from the one before
- * (jitter, ms: a low end that sits later in one part than another, another kick or a sidechained bass, isn't loose)
- * next to the top's; flagged when the low end wanders 4 ms or more and more than the top (1 ms). On the grid both read
- * under about 2 ms; a kick and bass 12 ms loose read about 6.
+ * (12) Kick and bass timing: the low end's onsets against the bars' quarters, how far each lands from the one on the
+ * same beat a bar before (jitter, ms: a sequenced part repeats its offsets, so a slow attack on one beat or a low end
+ * that sits later in one part than another isn't loose)
+ * next to the top's; flagged when the low end wanders 3 ms or more and 1 ms more than the top. On the grid both read
+ * under about 2.6 ms (Leo's two Hypnotic techno mixes 1.4 and 2.6); a kick and bass 12 ms loose read about 4.
  */
 export function lowTiming(h: Heard) {
   const f = h.ear.feel;
   if (f?.length !== 3 || f[0].jitter === undefined || f[0].hits < 16) return null;
-  const low = f[0].jitter!, top = f[2].hits >= 16 ? f[2].jitter ?? null : null, loose = low >= 4 && (top === null || low >= top + 1);
+  const low = f[0].jitter!, top = f[2].hits >= 16 ? f[2].jitter ?? null : null, loose = low >= 3 && (top === null || low >= top + 1);
   const ahead = top === null ? null : r1(f[0].ms - f[2].ms);
   return { lowJitter: low, topJitter: top, lowVsTop: ahead, loose,
-    line: `low end timing: wanders ${low} ms from hit to hit${top !== null ? ` (the top ${top} ms)` : ""}${ahead !== null && Math.abs(ahead) >= 4 ? `, ${Math.abs(ahead)} ms ${ahead > 0 ? "behind" : "ahead of"} the top` : ""}${loose ? ": loose, quantize the kick and bass (togeda quantize, or quantize-audio)" : ""}` };
+    line: `low end timing: wanders ${low} ms from bar to bar${top !== null ? ` (the top ${top} ms)` : ""}${ahead !== null && Math.abs(ahead) >= 4 ? `, ${Math.abs(ahead)} ms ${ahead > 0 ? "behind" : "ahead of"} the top` : ""}${loose ? ": loose, quantize the kick and bass (togeda quantize, or quantize-audio)" : ""}` };
 }
 
 // ---------- More of the ear (Leo 2026-11-28, second round rec 6) ----------
