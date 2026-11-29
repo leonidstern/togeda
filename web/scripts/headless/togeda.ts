@@ -2293,7 +2293,8 @@ function measureExtra(out120: string, out90: string | null, cost: { loadMs: numb
     modWheel: { ...mw, word: mwWords.length ? mwWords.join(", ") : "nothing heard" },
     tempo: { pulse120Hz: p120, pulse90Hz: p90, synced, word: synced ? "tempo-synced" : p120 !== null ? "free pulse" : "no pulse" },
     monoLossDb, mono: monoLossDb >= -1.5 ? "mono-safe" : monoLossDb >= -4 ? "some loss" : "cancels in mono",
-    cost: cost ?? null };
+    // (Load time only: CPU and memory were dropped, Leo 2026-11-29 "no need cpu and memory".)
+    loadMs: cost?.loadMs ?? null };
 }
 /** One standard take (SOUND_TAKE) read: the sound map's numbers for a patch. */
 const musicOf2 = (wav: string) => new Promise<string>((ok, no) => execFile(renderBin(), ["music", wav], { encoding: "utf8", maxBuffer: 256 << 20 }, (e, out) => (e ? no(e) : ok(out))));
@@ -2345,7 +2346,6 @@ async function soundMap(product: string, a: Args): Promise<string> {
   mkdirSync(MAP_DIR, { recursive: true });
   // --long: a second take for the slow sounds already mapped (their rows get `long`), else the patches not yet mapped.
   const LONG = !!a.flags.long, EXTRA = !LONG && !!a.flags.extra, rowsNow = new Map<string, Record<string, unknown>>();
-  if (EXTRA) process.env.TOGEDA_MAP_COST = "1";
   if ((LONG || EXTRA) && existsSync(MAP_ALL)) for (const l of readFileSync(MAP_ALL, "utf8").split("\n")) { try { const r = JSON.parse(l); rowsNow.set(`${r.folder}|${r.name}`, r); } catch { /* skip */ } }
   items = LONG ? items.filter((e) => { const r = rowsNow.get(`${e.folder}|${e.name}`); return !!r && wantsLong(r); })
     : EXTRA ? items.filter((e) => { const r = rowsNow.get(`${e.folder}|${e.name}`); return !!r && !r.extra && !r.error && !r.copyOf; })

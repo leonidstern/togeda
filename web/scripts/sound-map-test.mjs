@@ -47,7 +47,7 @@ try {
   const ex = Object.values(read(join(tmp, "kept"))).filter((r) => r.extra && !r.extra.error);
   ok(ex.length >= 14, `the extra pass measured them (${ex.length} of 16)`);
   ok(ex.every((r) => ["poly", "mono"].includes(r.extra.poly.word) && typeof r.extra.releaseMs === "number" && typeof r.extra.monoLossDb === "number" && r.extra.modWheel.word && r.extra.tempo.word), "each has poly, release, mono loss, mod wheel and tempo");
-  ok(ex.filter((r) => r.extra.cost?.loadMs > 0 && r.extra.cost?.renderMs > 0).length >= ex.length / 2, "and its cost: load and render time");
+  ok(ex.filter((r) => r.extra.loadMs > 0).length >= ex.length / 2, "and its load time");
 } finally { rmSync(tmp, { recursive: true, force: true }); }
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
