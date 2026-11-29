@@ -283,6 +283,7 @@ struct Bridge::TrackState {
     std::map<std::string, std::string> errorPlugin;      // slot key -> the plug-in that failed
     std::set<std::string> stateFailed;                   // slot keys
     std::set<std::string> reload;                        // slot keys: Reload asked, a new one replaces it
+    std::map<std::string, json> pendingState;            // slot key -> a setState that came while it loaded
 };
 
 struct Bridge::Session {
@@ -719,6 +720,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     const auto fail = [&](const std::string& code, const std::string& text = {}) {
         json e = {{"t", "error"}, {"code", code}, {"for", t}};
         if (!text.empty()) e["message"] = text;
+        if (t == "setState") e["track"] = str(msg, "track", 100), e["key"] = str(msg, "key", 100);
         if (msg.contains("req") && msg["req"].is_number_integer()) e["req"] = msg["req"];
         send(s, e);
     };
@@ -890,6 +892,11 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     std::shared_ptr<Slot> slot;
     for (auto& x : ts->second.chain->slots())
         if (x->key == key) slot = x;
+    // New settings for a plug-in still loading: it takes them as soon as it's in the chain.
+    if (!slot && t == "setState" && ts->second.creating.count(key)) {
+        ts->second.pendingState[key] = msg;
+        return;
+    }
     if (!slot) return fail("no-slot");
     Plugin& p = *slot->plugin;
     // An ask that waits for the plug-in's answer: for one in its own process, on the slot's AskQueue, its
@@ -1010,7 +1017,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
                 return json{{"t", "error"}, {"code", "preset"}, {"for", "setState"}, {"track", track}, {"key", key},
                             {"message", name + " didn't take those settings."}};
             for (const auto& [i, v] : values) p.setParam(i, v);
-            return json();
+            return json{{"t", "stateSet"}, {"track", track}, {"key", key}};
         });
     }
     if (t == "editor") {
@@ -2360,7 +2367,10 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             ts.errorPlugin.erase(e);
         }
         if (auto q = ts.creating.find(key); q != ts.creating.end() && (q->second.plugin != plugin || q->second.rate != rate))
+        {
+            if (q->second.plugin != plugin) ts.pendingState.erase(key);
             ts.creating.erase(q);  // another plug-in or rate is wanted now: its answer will be dropped
+        }
         const PluginDesc* desc = findPlugin(plugin);
         if (desc) st["name"] = desc->name;
         if (slot) {
@@ -2481,6 +2491,11 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         t.ready[key] = slot;
                     }
                     applyChain(sess, track);
+                    if (auto ps = t.pendingState.find(key); ps != t.pendingState.end()) {
+                        const json m = std::move(ps->second);
+                        t.pendingState.erase(ps);
+                        if (holder) handle(sess, m);
+                    }
                 };
                 if (!apart || started) return onMain(install);
                 SetUps::shared().post([holder, state, values, setUp, onMain, install] {

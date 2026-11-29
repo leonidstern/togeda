@@ -2118,8 +2118,10 @@ export class Model {
     // no gap and no lost notes. Its place, rack, macros and lanes stay.
     const same = replace && !replace.startsWith("rack:") && !body.rack && body.slots.length === 1 ? fx.find((s) => s.key === replace) : null;
     const m0 = same && data.get(`fx:${same.key}`);
-    if (same && m0 instanceof LoroMap && same.plugin === body.slots[0].plugin) {
+    // A preset with no settings of its own needs the plug-in's defaults: a new copy (below).
+    if (same && m0 instanceof LoroMap && same.plugin === body.slots[0].plugin && (body.slots[0].sh || inline[0])) {
       const p = body.slots[0];
+      m0.set("bypass", p.bypass);
       if (p.sh) { m0.set("sh", p.sh); m0.delete("state"); }
       else if (inline[0]) { m0.set("state", inline[0]); m0.delete("sh"); }
       if (p.info) m0.set("info", p.info.slice(0, MAX_FX_INFO));

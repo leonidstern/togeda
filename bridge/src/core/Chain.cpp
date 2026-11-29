@@ -333,7 +333,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             kept_ = 0;
             fadeFrom_ = INT32_MIN;
             ++resets_;
-            std::fill(std::begin(held_), std::end(held_), uint8_t(0));  // reset lets go of every note
+            std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
                 s->plugin->reset();
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
@@ -352,17 +352,23 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         MidiEvent chased[kMaxEvents];
         const Slot* inst = slots_.empty() ? nullptr : slots_.front().get();
         if (inst && inst != noteSlot_ && noteSlot_) {
+            // Incoming events always go through whole; chased notes take only the room left.
             int k = 0;
-            for (int p = 0; p < 128 && k < kMaxEvents; ++p)
-                if (held_[p]) chased[k++] = {0, uint8_t(0x90), uint8_t(p), held_[p], 0};
-            for (int i = 0; i < nEvents && k < kMaxEvents; ++i) chased[k++] = events[i];
-            if (k > nEvents) events = chased, nEvents = k;
+            const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+            for (int c = 0; c < 16 && k < room; ++c)
+                for (int p = 0; p < 128 && k < room; ++p)
+                    if (held_[c][p]) chased[k++] = {0, uint8_t(0x90 | c), uint8_t(p), held_[c][p], 0};
+            if (k > 0) {
+                for (int i = 0; i < nEvents && k < kMaxEvents; ++i) chased[k++] = events[i];
+                events = chased, nEvents = k;
+            }
         }
         noteSlot_ = inst;
         for (int i = 0; i < nEvents; ++i) {
-            const int kind = events[i].status & 0xF0, p = events[i].data1 & 0x7F;
-            if (kind == 0x90 && events[i].data2 > 0) held_[p] = events[i].data2;
-            else if (kind == 0x80 || kind == 0x90) held_[p] = 0;
+            const int kind = events[i].status & 0xF0, c = events[i].status & 0x0F, p = events[i].data1 & 0x7F;
+            if (kind == 0x90 && events[i].data2 > 0) held_[c][p] = events[i].data2;
+            else if (kind == 0x80 || kind == 0x90) held_[c][p] = 0;
+            else if (kind == 0xB0 && (p == 120 || p == 123)) std::fill(held_[c], held_[c] + 128, uint8_t(0));  // All Sound / Notes Off
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));

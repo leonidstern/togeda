@@ -132,6 +132,8 @@ export class BridgeClient {
   /** Each playing slot's settings as the plug-in has them (base64), by "track|key": sent with the chain, given
    *  with setState, or read back from it. New settings in the project that differ go to the plug-in that plays. */
   private inPlugin = new Map<string, string>();
+  /** Slots sent new settings the app hasn't taken yet: settings they report till then are the old ones. */
+  private pushing = new Set<string>();
   plugins: PluginInfo[] = [];              // what the picker offers: the formats shown in Settings › Plug-ins
   private hiddenIds = new Set<string>();   // installed, in a hidden format: not offered, still loads and plays
   scanning = false;                        // the bridge is still reading installed plug-ins; the list grows
@@ -375,6 +377,7 @@ export class BridgeClient {
         this.version = msg.version ?? "";
         this.can = new Set(msg.can ?? []);
         this.inPlugin.clear(); // a new connection: its chains start from the project's settings
+        this.pushing.clear();
         this.formats = msg.formats ?? [];
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
@@ -454,6 +457,8 @@ export class BridgeClient {
           this.stateWaiting.delete(msg.track);
           return;
         }
+        // Read before it took new settings (a reply that crossed a Load Preset): not the project's any more.
+        if (this.pushing.has(`${msg.track}|${msg.key}`)) return;
         this.inPlugin.set(`${msg.track}|${msg.key}`, msg.data); // what it holds: never sent back to it
         return this.onState(msg.track, msg.key, msg.plugin, msg.data, msg.params ?? []);
       case "editor": {
@@ -580,7 +585,11 @@ export class BridgeClient {
       case "nativeTakeData":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         return;
+      case "stateSet":
+        this.pushing.delete(`${msg.track}|${msg.key}`);
+        return;
       case "error":
+        if (msg.for === "setState" && msg.track && msg.key) this.pushing.delete(`${msg.track}|${msg.key}`);
         // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
         if (msg.for?.startsWith("native")) {
           this.nativeWait?.(false);
@@ -925,7 +934,10 @@ export class BridgeClient {
       for (const s of t.fx) this.autoSent.set(`${t.id}|${s.key}`, JSON.stringify(auto[s.key] ?? {}));
       // A chain sent again keeps the plug-ins it has (with their settings): new settings for those go with setState.
       this.pushStates(project, t);
-      for (const s of t.fx) this.inPlugin.set(`${t.id}|${s.key}`, state(s) ?? ""); // "" = its own defaults
+      for (const s of t.fx) {
+        this.inPlugin.set(`${t.id}|${s.key}`, state(s) ?? ""); // "" = its own defaults
+        this.pushing.delete(`${t.id}|${s.key}`);
+      }
     }
     this.syncAuto(model, want);
     this.syncValues(model);
@@ -957,10 +969,13 @@ export class BridgeClient {
           continue;
         }
       }
-      if (!now || now === had) continue;
-      this.inPlugin.set(k, now);
-      if (this.can.has("setState")) this.send({ t: "setState", track: t.id, key: s.key, data: now, params: s.params });
-      else this.reload(t.id, s.key);
+      if (now === had || (!now && !had)) continue;
+      this.inPlugin.set(k, now ?? "");
+      // Back to no settings (Undo of the first preset): only a new copy has the plug-in's own defaults.
+      if (now && this.can.has("setState")) {
+        this.pushing.add(k);
+        this.send({ t: "setState", track: t.id, key: s.key, data: now, params: s.params });
+      } else this.reload(t.id, s.key);
     }
   }
 

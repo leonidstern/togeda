@@ -35,6 +35,7 @@ void BridgeStreams::start(int k, const Transport& t) {
     L.part = 0;
     L.base = int32_t(pre);
     L.held[0] = L.held[1] = 0;  // the chain resets its plug-ins at a new epoch
+    L.evNext = -1;  // so the first piece chases what sounds there
     // The counts are for this play (Leo 2026-10-28): a long session's old gaps don't stay on.
     if (L.play != plays_) {
         L.play = plays_;
