@@ -1,11 +1,16 @@
 // Frequencies (Leo 2026-11-28, "for frequencies no?", with item 3 of "2,3,5"): plain DSP on bounced WAVs, no
 // learned models. A part's 1/3-octave spectrum (the ISO bands 25 Hz to 16 kHz, as togeda-render's ear `third`),
-// second by second too, for the audition's vetoes: the worst second's level, mud (200-500 Hz share), harshness
-// (2-5 kHz share) and roughness (the level's 20-90 Hz flutter), and a held note's pitch wobble. Then the overlap and
+// second by second too, for the audition's vetoes: the worst second's level, mud (200-500 Hz), harshness (2-5 kHz)
+// and roughness, and a held note's pitch wobble. Then the overlap and
 // masking map between parts heard as stems: per band, who shares energy there and how many dB each is buried.
+// Since 2026-11-29 (the music perception recs 1-3, hearing.ts) the vetoes judge mud and harshness as the ear hears
+// them (their share of the loudness in sones and their bump over the mids' line) and roughness in asper; the old
+// shares and the flutter stay in each second's row for comparing.
 import { readFileSync } from "node:fs";
+import { heardOf, roughSeconds, tiltOf } from "./hearing";
 
-export const THIRD_HZ = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000];
+import { THIRD_HZ } from "./hearing";
+export { THIRD_HZ };
 
 /** A spectrum's centroid (Hz) from absolute 1/3-octave levels. */
 export const centroidOf = (abs: number[]) => { let w = 0, a = 0; abs.forEach((d, b) => { const p = 10 ** (d / 10); w += p * THIRD_HZ[b]; a += p; }); return a ? w / a : 0; };
@@ -83,15 +88,26 @@ function flutter(x: Float32Array, rate: number, from: number, to: number): numbe
   return n ? Math.sqrt(sq / n) : 0;
 }
 
-export type Seconds = { level: number; mud: number; harsh: number; rough: number }[];
-/** Each second's level (dB RMS), mud and harsh shares, and roughness; quiet seconds (40 dB under the loudest) left out. */
-export function seconds(x: Float32Array, rate: number, secs = thirdsPerSecond(x, rate)): Seconds {
+export type Second = {
+  level: number; mud: number; harsh: number; rough: number;
+  /** As heard (hearing.ts): 200-500 Hz's and 2-5 kHz's share of the loudness, their bumps over the mids' line (dB), roughness in asper (null when not read). */
+  heardMud: number; heardHarsh: number; mudDb: number; harshDb: number; asper: number | null;
+};
+export type Seconds = Second[];
+/**
+ * Each second's level (dB RMS), mud and harshness (old shares, and as heard), roughness (the old flutter, and in
+ * asper unless `rough: false`: a mix's or a hit's roughness isn't judged, and it costs about 25 ms a second);
+ * quiet seconds (40 dB under the loudest) left out.
+ */
+export function seconds(x: Float32Array, rate: number, secs = thirdsPerSecond(x, rate), o: { rough?: boolean } = {}): Seconds {
   const band = (s: number[], lo: number, hi: number) => s.reduce((a, p, b) => a + (THIRD_HZ[b] >= lo && THIRD_HZ[b] < hi ? p : 0), 0);
+  const asper = o.rough === false ? [] : roughSeconds(x, rate);
   const rows = secs.map((s, i) => {
     let e = 0; const a = i * rate, z = Math.min(x.length, a + rate);
     for (let k = a; k < z; k++) e += x[k] * x[k];
-    const all = s.reduce((p, q) => p + q, 0) || 1e-14;
-    return { level: db(e / Math.max(1, z - a)), mud: band(s, 200, 500) / all, harsh: band(s, 2000, 5000) / all, rough: flutter(x, rate, a, z) };
+    const all = s.reduce((p, q) => p + q, 0) || 1e-14, abs = s.map((p) => db(p)), h = heardOf(abs), t = tiltOf(abs);
+    return { level: db(e / Math.max(1, z - a)), mud: band(s, 200, 500) / all, harsh: band(s, 2000, 5000) / all, rough: flutter(x, rate, a, z),
+      heardMud: h.mud, heardHarsh: h.harsh, mudDb: t?.mudDb ?? 0, harshDb: t?.harshDb ?? 0, asper: asper[i] ?? null };
   });
   const top = Math.max(...rows.map((r) => r.level));
   return rows.filter((r) => r.level > top - 40);
@@ -116,22 +132,40 @@ export function pitchWobble(x: Float32Array, rate: number, from = 0, to = x.leng
   return { cents: Math.round(Math.sqrt(cents.reduce((a, c) => a + c * c, 0) / Math.max(1, cents.length))), hz: Math.round(med) };
 }
 
-/** Ceilings a candidate may not pass (vetoes, before any ranking). */
-export const CEIL = { mud: 0.6, harsh: 0.3, rough: [2.2, 2.6], spikeDb: 12, wobbleCents: 40, clip: 0.999 };
-/** The worst second and why a candidate is out (none: it's in). `pure`: a profile heard as Pure gets the lower dirt ceilings. */
 /**
- * What is judged where: mud (the 200-500 Hz share) only for a whole mix (`mix`), since a bass or a pad alone
- * lives there; roughness only for held parts (`held`), since a hit's own attack is a flutter; harshness not for hits (`hit`: a rim or a shaker lives at 2-5 kHz).
+ * Ceilings a candidate may not pass (vetoes, before any ranking). Mud and harshness as heard: a share of the
+ * loudness heard and a bump over the mids' line, both past their ceilings (pink noise holds 0.29 of its loudness at
+ * 2-5 kHz with no bump; vibe-bench's bright saw chords 0.34 with 9 dB). Roughness in asper: a clean triad of saws
+ * 0.05, two sines a semitone apart 0.13, a fifth of saws at C2 0.2-0.3, a major third at C0 0.7.
  */
-export function vetoes(secs: Seconds, o: { pure?: boolean; peak?: number; wobble?: { cents: number } | null; pitched?: boolean; mix?: boolean; held?: boolean; hit?: boolean; spike?: boolean; cen?: number | null } = {}): { worst: { level: number; mud: number; harsh: number; rough: number }; why: string[] } {
-  const why: string[] = [], mx = (k: keyof Seconds[number]) => (secs.length ? Math.max(...secs.map((s) => s[k])) : 0);
+export const CEIL = { heardMud: 0.3, mudDb: 8, heardHarsh: 0.4, harshDb: 6, asper: [0.3, 0.5], spikeDb: 12, wobbleCents: 40, clip: 0.999 };
+type Worst = { level: number; mud: number; harsh: number; rough: number; heardMud: number; heardHarsh: number; mudDb: number; harshDb: number; asper: number | null };
+/**
+ * The worst second and why a candidate is out (none: it's in). `pure`: a profile heard as Pure gets lower ceilings.
+ * What is judged where: mud only for a whole mix (`mix`), since a bass or a pad alone lives there; roughness only for
+ * held parts (`held`), since a hit's own attack is a flutter; harshness not for hits (`hit`: a rim or a shaker lives
+ * at 2-5 kHz). A second is harsh (or muddy) only when both its share heard and its bump are over their ceilings.
+ */
+export function vetoes(secs: Seconds, o: { pure?: boolean; peak?: number; wobble?: { cents: number } | null; pitched?: boolean; mix?: boolean; held?: boolean; hit?: boolean; spike?: boolean; cen?: number | null } = {}): { worst: Worst; why: string[] } {
+  const why: string[] = [], mx = (k: "level" | "mud" | "harsh" | "rough" | "heardMud" | "heardHarsh" | "mudDb" | "harshDb") => (secs.length ? Math.max(...secs.map((s) => s[k])) : 0);
   const levels = secs.map((s) => s.level).sort((a, b) => a - b), p75 = levels[Math.floor(levels.length * 0.75)] ?? -120;
-  const worst = { level: Math.round(mx("level") * 10) / 10, mud: Math.round(mx("mud") * 100) / 100, harsh: Math.round(mx("harsh") * 1000) / 1000, rough: Math.round(mx("rough") * 100) / 100 };
-  const k = o.pure ? 0.8 : 1;
-  if (o.mix && worst.mud > CEIL.mud * k) why.push(`mud ${worst.mud} in its worst second (ceiling ${Math.round(CEIL.mud * k * 100) / 100})`);
+  const k = o.pure ? 0.85 : 1, r2 = (x: number) => Math.round(x * 100) / 100, r1 = (x: number) => Math.round(x * 10) / 10;
+  const asp = secs.map((s) => s.asper).filter((x): x is number => x !== null);
+  const worst: Worst = { level: r1(mx("level")), mud: r2(mx("mud")), harsh: Math.round(mx("harsh") * 1000) / 1000, rough: r2(mx("rough")),
+    heardMud: r2(mx("heardMud")), heardHarsh: r2(mx("heardHarsh")), mudDb: r1(mx("mudDb")), harshDb: r1(mx("harshDb")), asper: asp.length ? r2(Math.max(...asp)) : null };
+  // The worst second that passes both of a pair's ceilings.
+  const both = (a: "heardMud" | "heardHarsh", b: "mudDb" | "harshDb", ca: number, cb: number) => secs.filter((s) => s[a] > ca && s[b] > cb).sort((x, y) => y[a] - x[a])[0];
+  if (o.mix) {
+    const m = both("heardMud", "mudDb", CEIL.heardMud * k, CEIL.mudDb * k);
+    if (m) why.push(`mud: 200-500 Hz holds ${Math.round(m.heardMud * 100)}% of what's heard, ${r1(m.mudDb)} dB over the mids' line, in its worst second (ceilings ${Math.round(CEIL.heardMud * k * 100)}%, ${r1(CEIL.mudDb * k)} dB)`);
+  }
   // (A part whose tone sits at 1.5 kHz or over has its own notes at 2-5 kHz: that's its register, not harshness.)
-  if (!o.hit && (o.cen ?? 0) < 1500 && worst.harsh > CEIL.harsh * k) why.push(`harsh ${worst.harsh} in its worst second (ceiling ${Math.round(CEIL.harsh * k * 100) / 100})`);
-  if (o.held && worst.rough > CEIL.rough[o.pure ? 0 : 1]) why.push(`rough ${worst.rough} dB in its worst second (ceiling ${CEIL.rough[o.pure ? 0 : 1]})`);
+  if (!o.hit && (o.cen ?? 0) < 1500) {
+    const h = both("heardHarsh", "harshDb", CEIL.heardHarsh * k, CEIL.harshDb * k);
+    if (h) why.push(`harsh: 2-5 kHz holds ${Math.round(h.heardHarsh * 100)}% of what's heard, ${r1(h.harshDb)} dB over the mids' line, in its worst second (ceilings ${Math.round(CEIL.heardHarsh * k * 100)}%, ${r1(CEIL.harshDb * k)} dB)`);
+  }
+  const ca = CEIL.asper[o.pure ? 0 : 1];
+  if (o.held && worst.asper !== null && worst.asper > ca) why.push(`rough ${worst.asper} asper in its worst second (ceiling ${ca})`);
   // A spike: one second far over the loud three quarters (a probe of soft and loud notes, or an impact, passes `spike: false`).
   if (o.spike !== false && worst.level - p75 > CEIL.spikeDb) why.push(`a second ${Math.round(worst.level - p75)} dB over its loudest quarter (a spike)`);
   if ((o.peak ?? 0) >= CEIL.clip) why.push("clips");

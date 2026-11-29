@@ -14,6 +14,7 @@ import { notesIn, PPQ, type Clip, type Model, type Note, type TrackRole } from "
 import { readSmf, writeSmf, type SmfTrack } from "./smf";
 import { CC_NAMED, ccName, isCcLane, type CcPt } from "./ccLanes";
 import { DRUMS, drumName, inScale, parseScale, PLAYS, playsOf, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
+import { consonanceOf } from "./consonance";
 
 /** chance: 0-1 that it plays (1); range: how much softer it may play, at random (0). */
 /** repeats: 2-16 hits inside the note, curve: -1 slowing down to 1 speeding up; plays: which loop passes (midiTools PLAYS ids). */
@@ -360,24 +361,28 @@ export function chordOf(w: number[]): string {
   return best;
 }
 
-export type HarmonyBar = { bar: number; chord: string; outOfScale: string[]; clashes: string[]; notes: Record<string, number> };
+export type HarmonyBar = { bar: number; chord: string; outOfScale: string[]; clashes: string[]; notes: Record<string, number>;
+  /** How the notes sound together (consonance.ts): roughness (a minor second at middle C is 1), its worst moment, periodicity (log2: a major triad 2, minor 3.3), close low pairs. */
+  rough: number; worstRough: number; periodicity: number; low: string[] };
 
 /**
  * The MIDI tracks' harmony bar by bar (pick 50): the chord the notes make (weighted by length), notes
  * outside the project's scale, clashes (two tracks a semitone or a minor 9th apart at once), and notes per
- * track. `bass`: notes on a track named Bass (or the lowest one) above C3.
+ * track. `bass`: notes on a track named Bass (or the lowest one) above C3. Each bar's consonance as the ear hears
+ * the notes together (Leo 2026-11-29, rec 5 on the music perception page; consonance.ts): roughness, periodicity
+ * and close low voicings, every track's notes at once (clashes between tracks and inside one).
  */
 export function harmony(model: Model, bars?: string): { scale: string | null; bars: HarmonyBar[]; bassHigh: string[] } {
   // Drum tracks (pick 60) make no chords and have no key.
   const tracks = model.tracks().filter((t) => t.midi && t.role !== "drums");
   const scale = model.scale();
   const map = model.tempoMap();
-  type P = { track: string; p: number; s: number; e: number };
+  type P = { track: string; p: number; s: number; e: number; v: number };
   const all: P[] = [];
   for (const c of model.clips()) {
     if (!c.notes || c.lane || c.mute || !tracks.some((t) => t.id === c.span.t)) continue;
     const fpt = model.midiFramesPerTick(), o = c.span.o / fpt;
-    for (const n of notesIn(c, o, o + c.span.n / fpt)) if (!n.off) all.push({ track: model.track(c.span.t)!.name, p: n.p, s: model.midiTickOnTimeline(c, Math.max(n.t, o)), e: model.midiTickOnTimeline(c, Math.min(n.t + n.d, o + c.span.n / fpt)) });
+    for (const n of notesIn(c, o, o + c.span.n / fpt)) if (!n.off) all.push({ track: model.track(c.span.t)!.name, p: n.p, v: n.v, s: model.midiTickOnTimeline(c, Math.max(n.t, o)), e: model.midiTickOnTimeline(c, Math.min(n.t + n.d, o + c.span.n / fpt)) });
   }
   const last = all.length ? Math.ceil(map.barAt(Math.max(...all.map((x) => x.e))) - 1e-9) : 0;
   const [b0, b1] = bars ? barsRange(model, bars).map((t) => Math.round(map.barAt(t))) : [0, last];
@@ -394,7 +399,8 @@ export function harmony(model: Model, bars?: string): { scale: string | null; ba
     }
     const notes: Record<string, number> = {};
     for (const x of here) if (x.s >= s) notes[x.track] = (notes[x.track] ?? 0) + 1;
-    out.push({ bar: b + 1, chord: chordOf(w), outOfScale: outOf, clashes: [...new Set(clashes)].slice(0, 8), notes });
+    const cons = consonanceOf(here.map((x) => ({ p: x.p, s: x.s, e: x.e, v: x.v })), s, e);
+    out.push({ bar: b + 1, chord: chordOf(w), outOfScale: outOf, clashes: [...new Set(clashes)].slice(0, 8), notes, rough: cons.rough, worstRough: Math.round(cons.worstRough * 100) / 100, periodicity: cons.periodicity, low: cons.low.slice(0, 6) });
   }
   const avg = (name: string) => { const ps = all.filter((x) => x.track === name).map((x) => x.p); return ps.length ? ps.reduce((a, c) => a + c, 0) / ps.length : 999; };
   const bass = tracks.find((t) => t.role === "bass")?.name ?? tracks.find((t) => /bass/i.test(t.name))?.name ?? [...tracks].sort((a, c) => avg(a.name) - avg(c.name))[0]?.name;
@@ -484,7 +490,11 @@ export function checkBrief(model: Model, brief: string): { rules: string[]; brok
     const line = raw.replace(/^[\s\-*•]+/, "").trim(), l = line.toLowerCase();
     if (!l) continue;
     let m: RegExpExecArray | null;
-    if (/\b(in (the )?(scale|key))\b/.test(l)) {
+    if (/\bno (close |muddy )?low voicings?\b|^no mud\b|^clear low end\b/.test(l)) {
+      // Close low voicings (consonance.ts): two notes under middle C nearer than 3/4 of an ERB, any tracks.
+      rules.push(line);
+      for (const b of harmony(model).bars) for (const x of b.low) broken.push(`"${line}": ${x} in bar ${b.bar}`);
+    } else if (/\b(in (the )?(scale|key))\b/.test(l)) {
       rules.push(line);
       if (!scale) broken.push(`"${line}": no scale set (togeda scale)`);
       else for (const x of list(notes.filter((h) => h.role !== "drums" && !inScale(scale, h.p)))) broken.push(`"${line}": ${x} is outside ${scaleName(scale)}`);

@@ -9,12 +9,16 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
 const BIN = ["build-bridge", "build", "build/Release"].map((d) => join(ROOT, d, "togeda-render")).find((p) => existsSync(p));
 if (!BIN) { console.log("skip: no togeda-render (cmake --build build-bridge --target togeda-render)"); process.exit(0); }
-const V = await import(pathToFileURL(join(ROOT, "web/scripts/headless/vibe.ts")).href);
 const DIR = mkdtempSync(join(tmpdir(), "vibe-bench-"));
+// vibe.ts imports hearing.ts: bundled once with the esbuild vite brings, as togeda.mjs does.
+const { build } = createRequire(createRequire(join(ROOT, "web/package.json")).resolve("vite"))("esbuild");
+await build({ entryPoints: [join(ROOT, "web/scripts/headless/vibe.ts")], bundle: true, format: "esm", platform: "node", outfile: join(DIR, "vibe.mjs"), logLevel: "error" });
+const V = await import(pathToFileURL(join(DIR, "vibe.mjs")).href);
 const R = 48000;
 let seed = 11; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32) * 2 - 1;
 
@@ -87,10 +91,13 @@ add("plucks dry", () => mono(pl()), { wet: "low", layers: ["pluck"], no: ["pad"]
 add("plucks wet", () => reverb(pl(), 0.6), { wet: "high", wider: "plucks dry", longer: "plucks dry", layers: ["pluck"] });
 add("plucks wet, 60 ms pre-delay", () => reverb(pl(), 0.6, 2.2, 60), { predelay: [30, 120] });
 // Layers and character.
-add("pads alone", () => reverb(song({ bpm: 70, drums: "none", parts: ["chords"], pad: true }), 0.4), { layers: ["pad"], no: ["kick", "percussion"], softer: "plucks dry", words: ["Dark"] });
+add("pads alone", () => reverb(song({ bpm: 70, drums: "none", parts: ["chords"], pad: true }), 0.4), { layers: ["pad"], no: ["kick", "percussion"], softer: "plucks dry", words: ["Dark"], notWords: ["Aggresive"] });
 add("percussion alone", () => mono(song({ bpm: 110, drums: "none", parts: [], perc: true })), { layers: ["percussion"], no: ["pad", "bass"], noisier: "pads alone" });
 add("kick and bass", () => mono(song({ bpm: 120, drums: "full", parts: ["bass"] })), { layers: ["kick", "bass"], no: ["pad"] });
-add("bright saw chords", () => mono(song({ bpm: 120, drums: "full", bright: 3 })), { harsher: "tempo 128", words: [], notWords: ["Dark"] });
+add("bright saw chords", () => mono(song({ bpm: 120, drums: "full", bright: 3 })), { harsher: "tempo 128", words: ["Aggresive"], notWords: ["Dark"] });
+// Harshness as the ear hears it (hearing.ts): the same bright chords with soft drums read as harsh, not harsher
+// because the kick got quieter (the old 2-5 kHz share did).
+add("bright saw chords, soft drums", () => mono(song({ bpm: 120, drums: "soft", bright: 3 })), { sameHarsh: "bright saw chords", harsher: "tempo 128" });
 // Texture.
 add("pads with hiss", () => hiss(reverb(song({ bpm: 70, drums: "none", parts: ["chords"], pad: true }), 0.4), -42), { hissier: "pads alone" });
 // Harmony.
@@ -212,6 +219,7 @@ for (const c of omni) {
   if (process.env.SHOW) show(c.name, vb);
 }
 function show(name, vb) {
+  if (process.env.SHOW === "hear") { console.log(name.padEnd(30), "| harsh", vb.character.harsh?.v, "harshDb", vb.character.harshDb?.v, "heard", vb.character.heardHarsh?.v, "tilt", vb.character.tilt?.v, "mudDb", vb.character.mudDb?.v); return; }
   console.log(name.padEnd(30), "|", V.vibeLine(vb.words), "| tempo", vb.tempo.felt, `(${vb.tempo.candidates.map((x) => x.bpm).join("/")})`, "| wet", vb.space.wet?.v, "decay", vb.space.decayMs?.v, "pre", vb.space.predelayMs?.v, "| attack", vb.character.attackMs?.v, "noisy", vb.character.noisy?.v, "harsh", vb.character.harsh?.v, "| hiss", vb.texture.hiss?.v, "floor", vb.texture.floorDb?.v, "| layers", vb.layers.map((x) => x.kind).join(","), "| mode", vb.harmony.mode?.v, "drone", vb.harmony.drone?.v ?? "-", "| width", vb.space.width?.v?.join("/"));
 }
 const val = (x) => (x ? x.v : null);
@@ -230,6 +238,8 @@ for (const c of cases) {
   for (const l of e.no ?? []) hit("layers", !vb.layers.some((x) => x.kind === l), `${c.name}: ${l} heard`);
   if (e.softer) hit("attack", (val(vb.character.attackMs) ?? 0) > (val(read.get(e.softer).character.attackMs) ?? 1e9), `${c.name}: ${val(vb.character.attackMs)} vs ${val(read.get(e.softer).character.attackMs)}`);
   if (e.noisier) hit("noisy", (val(vb.character.noisy) ?? 0) > (val(read.get(e.noisier).character.noisy) ?? 1e9), `${c.name}: ${val(vb.character.noisy)}`);
+  if (e.harsher) hit("harsh heard", (val(vb.character.heardHarsh) ?? -1) > (val(read.get(e.harsher).character.heardHarsh) ?? 9) + 0.05 && (val(vb.character.harshDb) ?? -99) >= V.HARSH.db, `${c.name}: ${val(vb.character.heardHarsh)} vs ${val(read.get(e.harsher).character.heardHarsh)} (${val(vb.character.harshDb)} dB)`);
+  if (e.sameHarsh) hit("harsh, any kick", Math.abs((val(vb.character.heardHarsh) ?? 9) - (val(read.get(e.sameHarsh).character.heardHarsh) ?? -9)) < 0.05, `${c.name}: ${val(vb.character.heardHarsh)} vs ${val(read.get(e.sameHarsh).character.heardHarsh)}`);
   if (e.harsher) hit("harsh", (val(vb.character.harsh) ?? 0) > (val(read.get(e.harsher).character.harsh) ?? 1e9), `${c.name}: ${val(vb.character.harsh)} vs ${val(read.get(e.harsher).character.harsh)}`);
   if (e.hissier) hit("hiss", (val(vb.texture.hiss) ?? 0) > (val(read.get(e.hissier).texture.hiss) ?? 1e9) || (val(vb.texture.floorDb) ?? -1e9) > (val(read.get(e.hissier).texture.floorDb) ?? 1e9) + 3, `${c.name}: hiss ${val(vb.texture.hiss)} floor ${val(vb.texture.floorDb)}`);
   if (e.mode) hit("mode", val(vb.harmony.mode) === e.mode, `${c.name}: ${val(vb.harmony.mode)}`);
@@ -254,7 +264,7 @@ for (const c of cases) {
 }
 if (!process.env.KEEP) rmSync(DIR, { recursive: true, force: true }); else console.log("kept", DIR);
 // Floors (2026-11-28, first run): what each measure reached; a change that drops one fails.
-const FLOOR = { "story repeat": 1, story: 0.5, motion: 0.5, "felt tempo": 0.6, wet: 0.5, decay: 0.5, width: 0.5, "pre-delay": 0, layers: 0.6, attack: 0.5, noisy: 0.5, harsh: 0.5, hiss: 0.5, mode: 0.5, drone: 0.5, "vibe words": 0.5 };
+const FLOOR = { "story repeat": 1, story: 0.5, motion: 0.5, "felt tempo": 0.6, wet: 0.5, decay: 0.5, width: 0.5, "pre-delay": 0, layers: 0.6, attack: 0.5, noisy: 0.5, harsh: 0.5, "harsh heard": 0.5, "harsh, any kick": 1, hiss: 0.5, mode: 0.5, drone: 0.5, "vibe words": 0.5 };
 let bad = 0;
 for (const [k, s] of score) {
   const rate = s.ok / s.n, low = rate < (FLOOR[k] ?? 0);

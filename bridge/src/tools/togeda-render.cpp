@@ -714,6 +714,7 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
     std::string feel;
     for (int b = 0; b < 3; ++b) {
         std::vector<double> ms;
+        std::map<std::pair<size_t, int>, double> at;  // (bar, quarter) → ms off the grid, for the jitter below
         size_t i = 0;
         for (size_t f : onsets[size_t(b)]) {
             const double t = double(f) * HM + double(M) / 2;
@@ -721,12 +722,21 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
             if (i >= N || t < double(spans[i][0]) || t >= double(spans[i][1])) continue;
             const double q = double(spans[i][1] - spans[i][0]) / 4, k = std::round((t - double(spans[i][0])) / q);
             const double off = t - (double(spans[i][0]) + k * q);
-            if (std::fabs(off) < q / 8) ms.push_back(off / kRate * 1000);
+            if (std::fabs(off) < q / 8) { ms.push_back(off / kRate * 1000); at.emplace(std::make_pair(i, int(k)), off / kRate * 1000); }
         }
-        double med = 0;
+        // Jitter (techno rec 12): how far each hit lands from the hit on the same beat a bar before, against the grid
+        // (the median of those steps over √2, ms). A sequenced part repeats its own offsets bar after bar (a bass note
+        // with a slower attack on beat 2, a low end that sits 25 ms later after the drop) and reads tight; a played or
+        // loose one doesn't. Onsets are found on 256-sample hops (5.3 ms): a band on the grid reads under about 2.
+        double med = 0, jit = 0;
+        {
+            std::vector<double> d;
+            for (const auto& [key, v] : at) if (key.first > 0) { const auto p = at.find({key.first - 1, key.second}); if (p != at.end()) d.push_back(std::fabs(v - p->second)); }
+            if (!d.empty()) { std::nth_element(d.begin(), d.begin() + long(d.size() / 2), d.end()); jit = d[d.size() / 2] / std::sqrt(2.0); }
+        }
         if (!ms.empty()) { std::nth_element(ms.begin(), ms.begin() + long(ms.size() / 2), ms.end()); med = ms[ms.size() / 2]; }
-        char row[80];
-        std::snprintf(row, sizeof row, "%s{\"ms\":%.1f,\"hits\":%zu}", b ? "," : "", med, ms.size());
+        char row[96];
+        std::snprintf(row, sizeof row, "%s{\"ms\":%.1f,\"jitter\":%.1f,\"hits\":%zu}", b ? "," : "", med, jit, ms.size());
         feel += row;
     }
     // The vibe read (Leo 2026-11-28, "do recs" on the vibe measures 1, 3, 5, 10; plain DSP): space, sound character,
