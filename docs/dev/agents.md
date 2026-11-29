@@ -484,16 +484,23 @@ that the start lacks, a tail carried in at the start, the last beat's level and
 tone against the beat before the start, the hard cut's click; over the loop the
 bars' drift and how much the next loop's length sounds like it (repeats);
 starting on a section line counts as a phrase, running from inside a section
-into the next is marked. A made loop is a copy of the clip on its own track
+into the next is marked, and so is a loop whose low-end hits (kicks, bass
+notes) don't sit on its own eighths (the tempo found is wrong there, or the
+take changes tempo: a 23-minute jam read 108.8 for 136); when a third of the
+loops are, the list starts with a warning. The list's order doesn't depend on
+`--max` (each length's best first, then the rest), so `--pick n` is the n-th
+line of any list; JSON bars count from 1. The warp is set at the loop's exact
+tempo: a length a part of a tick off whole bars put the first repeat 12
+frames before the loop's end, too far apart for the engine's crossfade. A made loop is a copy of the clip on its own track
 (`--track`), warped at its own tempo with a warp marker on each bar line (so
 it is exactly its bars at the project's tempo; none when it already fits to a
 millisecond, `--no-warp`), repeated with `loopClip` (`--times`, `--to`), each
 repeat crossfaded in (`--xf`, 15 ms) from the audio before the loop, the last
 with a 10 ms fade-out. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
 a clip's warp, markers, gain line, fades and Clip FX (`Model.copyClip`);
-`sounds` takes a loop's tempo and key as heard (`soundTempo`: the beat
-finder's, the name's only on a half or double slip, then the whole-bar tempo
-its length makes; `soundKey`: analyze-wav when sure) and leaves projects'
+`sounds` takes a loop's tempo and key as heard (`soundTempo`: music's or the
+beat finder's, whichever makes whole bars of the loop, the name's only on a
+half or double slip, then the whole-bar tempo its length makes; `soundKey`: analyze-wav when sure) and leaves projects'
 Audio Files out of its list, so `--pick` numbers stay put after an import.
 
 **UI trim round 2** (Leo 2026-11-29, "do recs" 8-12 on the UI trim page): the

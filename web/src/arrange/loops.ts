@@ -56,6 +56,8 @@ export type LoopFound = {
   repeats: number;
   /** The largest bar length off the loop's mean, in ms. */
   driftMs: number;
+  /** Its bar lines that landed on a hit. */
+  onHits: number;
   /** Plain words for what's wrong ("cuts a tail 4.1 dB", "crosses a section"). */
   notes: string[];
 };
@@ -168,14 +170,39 @@ const toneDb = (x: Float64Array, y: Float64Array) => {
  * finder can lock onto a sixteenth that isn't the beat; the kick or bass decides: the shift, within half a beat,
  * where the low band (under 150 Hz) rises most at the beats. Kept as found unless another shift is clearly better.
  */
-export function phaseFix(mid: Float32Array, rate: number, bars: number[], beatsPerBar = 4): number[] {
-  if (bars.length < 3) return bars;
+/** The low band's (under 150 Hz) rise in dB over 10 ms, every 2.5 ms: where kicks and bass notes start. */
+function lowRise(mid: Float32Array, rate: number): { hop: number; rise: Float32Array; env: Float32Array } {
   const hop = Math.round(rate * 0.0025), a = 1 - Math.exp((-2 * Math.PI * 150) / rate);
-  const env: number[] = [];
-  let lp = 0, e = 0, k = 0;
-  for (let i = 0; i < mid.length; i++) { lp += a * (mid[i] - lp); e += lp * lp; if (++k === hop) { env.push(10 * Math.log10(e / hop + 1e-10)); e = 0; k = 0; } }
-  // The rise over 10 ms at each hop.
-  const rise = env.map((v, i) => Math.max(0, v - (env[i - 4] ?? v)));
+  const env = new Float32Array(Math.floor(mid.length / hop));
+  // Four one-pole stages (24 dB an octave): hats' and snares' low spill stays well under a kick.
+  let l1 = 0, l2 = 0, l3 = 0, lp = 0, e = 0, k = 0, n = 0;
+  for (let i = 0; i < mid.length && n < env.length; i++) { l1 += a * (mid[i] - l1); l2 += a * (l1 - l2); l3 += a * (l2 - l3); lp += a * (l3 - lp); e += lp * lp; if (++k === hop) { env[n++] = 10 * Math.log10(e / hop + 1e-10); e = 0; k = 0; } }
+  const rise = new Float32Array(env.length);
+  for (let i = 4; i < env.length; i++) rise[i] = Math.max(0, env[i] - env[i - 4]);
+  return { hop, rise, env };
+}
+
+/** The low band's clear hits (frames): the strongest rise within 40 ms, 6 dB or more and at least half the take's strong ones. */
+function lowHits(low: { hop: number; rise: Float32Array; env: Float32Array }, rate: number): number[] {
+  const { hop, rise, env } = low, w = Math.round((0.04 * rate) / hop), peaks: number[] = [];
+  // Loud in the low end too: a hat's spill rises many dB out of near silence, but stays far under the kicks.
+  const levels = Array.from(env).filter((x) => x > -90).sort((x, y) => x - y), loud = (levels[Math.floor(levels.length * 0.95)] ?? 0) - 15;
+  for (let i = 0; i < rise.length; i++) {
+    if (rise[i] < 6) continue;
+    const peak = Math.max(env[i], env[i + 1] ?? -Infinity, env[i + 2] ?? -Infinity, env[i + 3] ?? -Infinity, env[i + 4] ?? -Infinity);
+    if (peak < loud) continue;
+    let top = true;
+    for (let j = Math.max(0, i - w); j <= Math.min(rise.length - 1, i + w) && top; j++) if (rise[j] > rise[i] || (rise[j] === rise[i] && j < i)) top = false;
+    if (top) peaks.push(i);
+  }
+  const sorted = peaks.map((i) => rise[i]).sort((x, y) => x - y), strong = sorted[Math.floor(sorted.length * 0.9)] ?? 0;
+  return peaks.filter((i) => rise[i] >= strong / 2).map((i) => i * hop);
+}
+
+
+export function phaseFix(mid: Float32Array, rate: number, bars: number[], beatsPerBar = 4, low = lowRise(mid, rate)): number[] {
+  if (bars.length < 3) return bars;
+  const { hop, rise } = low;
   const beat = (bars[bars.length - 1] - bars[0]) / (bars.length - 1) / beatsPerBar;
   const strength = (d: number) => {
     let sum = 0;
@@ -199,7 +226,7 @@ export function phaseFix(mid: Float32Array, rate: number, bars: number[], beatsP
  * so the attack is whole, then to the quietest sample within 0.5 ms (a cut there is softest). A bar with no hit
  * near keeps the beat finder's line.
  */
-export function snapBars(ch: Float32Array[], rate: number, bars: number[], onsets: number[] = [], beatsPerBar = 4, mid = midOf(ch)): number[] {
+export function snapBars(ch: Float32Array[], rate: number, bars: number[], onsets: number[] = [], beatsPerBar = 4, mid = midOf(ch), hit: boolean[] = []): number[] {
   const out: number[] = [];
   let k = 0;
   for (let i = 0; i < bars.length; i++) {
@@ -213,7 +240,9 @@ export function snapBars(ch: Float32Array[], rate: number, bars: number[], onset
     let q = at, low = Infinity;
     for (let f = Math.max(0, at - r); f <= Math.min(mid.length - 1, at + r); f++) { const v = Math.abs(mid[f]); if (v < low) { low = v; q = f; } }
     at = Math.max(0, q);
-    out.push(i && at <= out[i - 1] ? b : at);
+    const kept = !(i && at <= out[i - 1]);
+    out.push(kept ? at : b);
+    hit.push(kept && best >= 0);
   }
   return out;
 }
@@ -234,7 +263,9 @@ export function findLoops(inp: LoopInput): LoopFound[] {
   const raw = inp.bars.filter((b) => b < frames);
   if (raw.length < 2) return [];
   // The bar after the last one found ends the audio's last whole bar: its own length past it.
-  const lines = snapBars(ch, rate, phaseFix(mid, rate, raw, bpb), inp.onsets, bpb, mid);
+  const onHit: boolean[] = [], onsets = inp.onsets ?? [];
+  const low = lowRise(mid, rate), kicks = lowHits(low, rate);
+  const lines = snapBars(ch, rate, phaseFix(mid, rate, raw, bpb, low), onsets, bpb, mid, onHit);
   const last = lines[lines.length - 1] + (lines[lines.length - 1] - lines[lines.length - 2]);
   if (last <= frames) lines.push(last);
   const beat = (lines[lines.length - 1] - lines[0]) / (lines.length - 1) / bpb;
@@ -279,7 +310,23 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       const crosses = !sections.has(i) && [...sections].some((b) => b > i && b < i + L);
       const phrase = sections.has(i) || [...sections].some((b) => b <= i && (i - b) % L === 0);
       const click = !xf && clickDb > 12 && Math.abs(jump) > 0.003;
-      const penalty = 2.5 * Math.max(0, cutTailDb - 0.5) + 2 * Math.max(0, carryInDb - 0.5) + 1.5 * Math.abs(levelDb) + 1.2 * tone
+      // Bar lines that miss the playing: hits all through the loop (one a beat or more) but few on its lines means the
+      // bars don't follow it (a tempo change or a free part: a 23-minute jam read 108.8 for 136, Mac test 2026-11-29).
+      // On busy material every bar line finds some hit, so the low end decides: its hits inside the loop should sit
+      // on the loop's own eighth notes (within 20 ms). At 4/5 of the tempo a kick on every beat lands 0.4 of an eighth off.
+      let hitLines = 0, lowIn = 0, lowOn = 0;
+      for (let j = 0; j <= L; j++) if (onHit[i + j]) hitLines++;
+      for (let q = 0, j = 0; q < kicks.length; q++) {
+        const f = kicks[q];
+        if (f < s) continue;
+        if (f >= e) break;
+        while (j + 1 < L && lines[i + j + 1] <= f) j++;
+        const b0 = lines[i + j], len = lines[i + j + 1] - b0, eighth = len / (bpb * 2), pos = (f - b0) / eighth;
+        lowIn++;
+        if (Math.abs(pos - Math.round(pos)) * eighth < rate * 0.02) lowOn++;
+      }
+      const offGrid = lowIn >= L * 2 && lowOn / lowIn < 0.6;
+      const penalty = (offGrid ? 8 : 0) + 2.5 * Math.max(0, cutTailDb - 0.5) + 2 * Math.max(0, carryInDb - 0.5) + 1.5 * Math.abs(levelDb) + 1.2 * tone
         + (click ? 4 : 0) + Math.max(0, driftMs - 5) / 4 + (crosses ? 4 : 0) + (s - W < 0 ? 1 : 0);
       const score = Math.round(100 * Math.exp(-penalty / 12) * (0.55 + 0.35 * repeats + (phrase ? 0.1 : 0)));
       const notes: string[] = [];
@@ -290,9 +337,10 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       if (click) notes.push("clicks without a crossfade");
       if (driftMs > 15) notes.push(`tempo drifts ${Math.round(driftMs)} ms a bar`);
       if (crosses) notes.push("crosses a section change");
+      if (offGrid) notes.push(`its kicks miss its beats (${Math.round((100 * lowOn) / lowIn)}% on the eighths): the tempo found is wrong here, or it changes`);
       out.push({ bar: i, bars: L, s, e, lines: lines.slice(i, i + L + 1), bpm: Math.round(((L * bpb * 60 * rate) / (e - s)) * 100) / 100, score,
         seam: { cutTailDb: r1(cutTailDb), carryInDb: r1(carryInDb), levelDb: r1(levelDb), toneDb: r1(tone), clickDb: r1(clickDb) },
-        repeats: Math.round(repeats * 100) / 100, driftMs: r1(driftMs), notes });
+        repeats: Math.round(repeats * 100) / 100, driftMs: r1(driftMs), onHits: hitLines, notes });
     }
   }
   out.sort((x, y) => y.score - x.score || y.bars - x.bars || x.bar - y.bar);

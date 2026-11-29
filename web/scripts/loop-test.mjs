@@ -85,7 +85,7 @@ try {
   // Bar lines on the jam's own (within 3 ms of a made bar line).
   const near = (f) => Math.min(...j.lines.map((x) => Math.abs(x - f))) < R * 0.003;
   const off = (f) => Math.round(Math.min(...j.lines.map((x) => Math.abs(x - f))) / R * 10000) / 10;
-  if (process.env.DEBUG) for (const x of list.loops) console.log(x.bar + 1, x.bars, off(x.s), off(x.e), x.score, x.notes.join("; "));
+  if (process.env.DEBUG) for (const x of list.loops) console.log(x.bar, x.bars, off(x.s), off(x.e), x.score, x.notes.join("; "));
   // (the bar after the jam's last is silence: no hit to snap to, so it's left out here)
   const inside = list.loops.filter((x) => x.e < j.lines[24] - R * 0.1);
   ok(inside.every((x) => near(x.s) && near(x.e)), `every loop starts and ends on a bar line of the jam (3 ms; worst ${Math.max(...inside.flatMap((x) => [off(x.s), off(x.e)]))} ms)`);
@@ -93,17 +93,31 @@ try {
   const crash = list.loops.find((x) => near(x.e) && Math.abs(x.e - j.lines[8]) < R * 0.003);
   ok(!!crash && crash.seam.cutTailDb > 1.5 || crash.notes.some((n) => n.includes("tail")), `a loop ending on bar 9 is marked for the crash's tail (${crash ? crash.seam.cutTailDb + " dB" : "not listed"})`);
   const best4 = list.loops.find((x) => x.bars === 4);
-  ok(!!best4 && !best4.notes.includes("crosses a section change"), `the best 4 bar loop doesn't cross a chord change (${best4 ? `bars ${best4.bar + 1}-${best4.bar + 4}` : "none"})`);
+  ok(!!best4 && !best4.notes.includes("crosses a section change"), `the best 4 bar loop doesn't cross a chord change (${best4 ? `bars ${best4.bar}-${best4.bar + 3}` : "none"})`);
   // The 4-bar phrases line up with the chords (they start on a multiple of 4 from the first bar the beat finder found).
   const four = list.loops.filter((x) => x.bars === 4);
   const phase = (x) => Math.round((x.s - j.lines[0]) / ((j.lines[4] - j.lines[0]) / 4)) % 4;
   ok(four.length && phase(four[0]) === 0, `the best 4 bar loop starts on a chord change (phase ${four.length ? phase(four[0]) : "?"})`);
 
+  // 1b. A take whose tempo changes (136, then 110) read as one tempo: its loops are marked, the list warns.
+  {
+    const parts = [jam(136, 32, { lead: 0, wobble: 0, tail: 0, seed: 11 }).ch, jam(110, 24, { lead: 0, wobble: 0, tail: 0.5, seed: 12 }).ch];
+    const both = [0, 1].map((c) => { const out = new Float32Array(parts[0][c].length + parts[1][c].length); out.set(parts[0][c]); out.set(parts[1][c], parts[0][c].length); return out; });
+    const tc = join(dir, "Tempo change.wav");
+    wav(tc, both);
+    const txt = t("loop", tc, "--max", "4");
+    const marked = tj("loop", tc, "--max", "200").loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks miss"))).length;
+    ok(/WARNING/.test(txt) || marked > 0, `a take that changes tempo gets its off-beat loops marked (${marked} marked${/WARNING/.test(txt) ? ", warned" : ""})`);
+    ok(tj("loop", rec, "--max", "200").loops.every((x) => !x.notes.some((n) => n.startsWith("its kicks miss"))), "the steady jam's loops aren't marked");
+  }
+
   // 2. --import --pick: a project with the jam, the best 4 bar loop made at 120 BPM.
   const p = join(dir, "P");
   t("new", p);
   const n4 = list.loops.findIndex((x) => x.bars === 4) + 1;
-  const made = t("loop", rec, "--import", p, "--max", "200", "--pick", String(n4), "--times", "4");
+  // --pick counts in the same list whatever --max is.
+  ok(tj("loop", rec, "--max", "6").loops.findIndex((x) => x.bars === 4) + 1 === n4, "--pick numbers don't depend on --max");
+  const made = t("loop", rec, "--import", p, "--pick", String(n4), "--times", "4");
   console.log(made.split("\n").map((l) => "     " + l).join("\n"));
   const info = tj("info", p);
   const tracks = info.tracks ?? [];
@@ -125,7 +139,11 @@ try {
   // The largest sample step in the loop away from its seams, and right at them.
   const inner = steps(at17 + bar + R * 0.05, at17 + 4 * bar - R * 0.05);
   const seams = [4, 8, 12].map((k) => steps(at17 + k * bar - R * 0.005, at17 + k * bar + R * 0.005));
+  if (process.env.DEBUG) for (const k of [4, 8, 12]) { const f = at17 + k * bar; console.log("seam", k, [...heard[0].slice(f - 8, f + 8)].map((x) => x.toFixed(3)).join(" ")); }
   ok(seams.every((x) => x <= inner * 1.05), `no click at the seams (largest step ${seams.map((x) => x.toFixed(3)).join(", ")} against ${inner.toFixed(3)} inside)`);
+  // Right at each seam, sample to sample: the crossfade joins the two (a repeat that faded in from silence jumped 0.14 here).
+  const at = [4, 8, 12].map((k) => Math.max(...heard.map((c) => Math.abs(c[at17 + k * bar] - c[at17 + k * bar - 1]))));
+  ok(at.every((x) => x < 0.02), `each seam's samples join (${at.map((x) => x.toFixed(4)).join(", ")})`);
   const lv = [3, 7, 11].map((k) => rms(at17 + k * bar + bar * 0.75, at17 + k * bar + bar)), lv0 = [4, 8, 12].map((k) => rms(at17 + k * bar, at17 + k * bar + bar * 0.25));
   ok(lv.every((x, i) => Math.abs(x - lv[0]) < 0.5 && Math.abs(lv0[i] - lv0[0]) < 0.5), `the same level at every seam (${lv.map((x) => x.toFixed(1)).join(", ")} dB before, ${lv0.map((x) => x.toFixed(1)).join(", ")} after)`);
 
