@@ -2210,7 +2210,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
   // changes (`setState`), 0.83 → about 0.5 s a patch; --fresh makes them again for every print.
   const keepNow = !a.flags.fresh;
   if (keepNow) process.env.TOGEDA_KEEP_CHAINS = "1";
-  const K = Math.max(1, Math.min(8, Math.round(num(a.flags.batch ?? 8, "batch")))), names = Array.from({ length: K }, (_, i) => `Keys ${i + 1}`);
+  const K = Math.max(1, Math.min(32, Math.round(num(a.flags.batch ?? 8, "batch")))), names = Array.from({ length: K }, (_, i) => `Keys ${i + 1}`);
   const measure = (out: string, lufs: number | null, e: LibEntry, patch: { engine: string }, eh: string, ms: number, mj?: string) => measureTake(product, out, lufs, e, patch, eh, ms, mj);
   try {
     await run(["new", proj, "--name", "take", ...A]);
