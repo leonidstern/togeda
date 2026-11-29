@@ -99,6 +99,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   const app = useApp();
   const { model, canEdit, undo } = app;
   const box = useRef<HTMLDivElement>(null);
+  /** The roll's height this render used for the lanes; the draw loop renders again when the box differs. */
+  const renderH = useRef(0);
   const cv = useRef<HTMLCanvasElement>(null);
   const grab = useRef<Grab | null>(null);
   // Notes as they are mid-drag (by id; copies under new keys), and the loop mid-drag.
@@ -130,7 +132,8 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   // The lanes under the roll (pick 74), their height, and the row height (pick 71).
   const ROW = app.st.rollRow, shownLanes = app.st.rollLanes;
   /** The tallest a lane can be with this many lanes: the grid keeps eight rows. */
-  const laneMax = (n: number) => Math.max(LANE_MIN, Math.floor(((box.current?.clientHeight ?? 300) - RULER - BAR - 8 * ROW - (Math.max(1, n) - 1)) / Math.max(1, n)));
+  renderH.current = box.current?.clientHeight ?? 300;
+  const laneMax = (n: number) => Math.max(LANE_MIN, Math.floor((renderH.current - RULER - BAR - 8 * ROW - (Math.max(1, n) - 1)) / Math.max(1, n)));
   // The kept height is what the person asked for; a second lane or a shorter view shows less of it.
   const LH = Math.min(app.st.rollLaneH, laneMax(shownLanes.length));
   const lanesH = shownLanes.length ? shownLanes.length * LH + shownLanes.length - 1 : 0;
@@ -533,11 +536,11 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   }
   useEffect(() => { draw(); });
   useEffect(() => {
-    let raf = 0, last = "", lastH = box.current?.clientHeight;
+    let raf = 0, last = "";
     const loopFn = () => {
       const key = `${app.playhead()}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
       // A new height renders again, so the lanes fit what's left (laneMax) before drawing.
-      if (box.current?.clientHeight !== lastH) { lastH = box.current?.clientHeight; redraw((k) => k + 1); }
+      if (box.current && box.current.clientHeight !== renderH.current) redraw((k) => k + 1);
       else if (key !== last) { last = key; draw(); }
       raf = requestAnimationFrame(loopFn);
     };
