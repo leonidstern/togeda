@@ -5,7 +5,9 @@ import { block, parseOut } from "../../../bridge/tests/ws.mjs";
 
 const RATE = 48000, RENDER_BLOCK = 4096;
 
-/** job: { id, name, trackName, project, projectName, slots, input, output, frames, at, bpm, sigNum, sigDen } */
+/** job: { id, name, trackName, project, projectName, slots, input, output, frames, at, bpm, sigNum, sigDen, keep?, epoch? }
+ *  keep: the chain stays loaded for the next print (serve, headless speed rec 4); each print is a new epoch, so the
+ *  plug-ins start clean (Chain flushes them on a new epoch). */
 export async function printChain(ws, j) {
   ws.send({ t: "chain", track: j.id, trackName: j.trackName, project: j.project, projectName: j.projectName, rate: RATE, slots: j.slots });
   let chain;
@@ -36,7 +38,7 @@ export async function printChain(ws, j) {
       const k = Math.min(RENDER_BLOCK, end - sent), have = Math.max(0, Math.min(k, frames - sent));
       const l = new Float32Array(k), r = new Float32Array(k);
       if (have > 0) { l.set(inL.subarray(sent, sent + have)); r.set(inR.subarray(sent, sent + have)); } else { l.set(zero.subarray(0, k)); r.set(zero.subarray(0, k)); }
-      let b = block({ stream: chain.stream, epoch: 1, pos: sent, left: l, right: r, timeline: at + sent, bpm });
+      let b = block({ stream: chain.stream, epoch: j.epoch ?? 1, pos: sent, left: l, right: r, timeline: at + sent, bpm });
       b.writeInt32LE(sigNum, 20); b.writeInt32LE(sigDen, 24);
       if (ei < nEv && evAt(ei) < sent + k) {
         const from = ei;
@@ -50,12 +52,14 @@ export async function printChain(ws, j) {
       sent += k;
     }
     const r = parseOut(await ws.next((x) => x.readUInt16LE(2) === chain.stream, true, 30_000));
+    // A kept chain: what was still on its way from the last print (an older epoch) is dropped.
+    if (j.keep && r.epoch !== (j.epoch ?? 1)) continue;
     if (r.pos > got) throw new Error(`${j.name}: the plug-in host skipped audio (${got} to ${r.pos})`);
     const keep = Math.max(0, Math.min(r.frames, frames - r.pos));
     if (keep > 0) { out.set(r.left.subarray(0, keep), r.pos); out.set(r.right.subarray(0, keep), frames + r.pos); }
     got = r.pos + r.frames;
   }
-  ws.send({ t: "unchain", track: j.id });
+  if (!j.keep) ws.send({ t: "unchain", track: j.id });
   writeFileSync(j.output, Buffer.from(out.buffer));
   rmSync(j.input, { force: true });
   if (j.events) rmSync(j.events, { force: true });
