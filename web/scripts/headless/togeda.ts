@@ -1680,7 +1680,8 @@ async function learnParams(o: Open, t: Track, keys?: string[], read?: Map<string
 function unitValue(text: string): { n: number; unit: string } | null {
   const t = text.trim().replace(/,/g, ".");
   if (/^-?\s*inf/i.test(t) || /^-\s*∞/.test(t)) return { n: -Infinity, unit: t.replace(/^-?\s*(inf(inity)?|∞)\s*/i, "").toLowerCase() };
-  const m = /(-?\d+(?:\.\d+)?)\s*(k(?=hz)|k(?![a-z]))?\s*(:\s*1|[a-z%°]+)?/i.exec(t);
+  // An exponent too: AUs show 23500 Hz as "2.35e+04 Hz" (8000Hz on AUNBandEQ landed on 10 Hz).
+  const m = /(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(k(?=hz)|k(?![a-z]))?\s*(:\s*1|[a-z%°]+)?/i.exec(t);
   if (!m) return null;
   let n = Number(m[1]), unit = (m[3] ?? "").toLowerCase().replace(/\s/g, "");
   if (m[2]) n *= 1000;
