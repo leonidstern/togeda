@@ -504,6 +504,9 @@ export async function mountCollab(h: CollabHooks) {
         c.search = "";
         c.panel = "comments";
         if (t) markRead([id], [t]);
+        // A comment on the picture: its frame shows with its pin (the ruler's marker, a faded pin, an agent's new
+        // one), as a click on its card does; while playing the playhead stays (Leo 2026-11-29, "do it").
+        if (t?.anchor.piece?.k === "spot") h.reveal(c.tickOf(t.anchor), { keepPlaying: true });
         h.changed();
       }, (o) => o === `t:${c.openThread}` && id !== c.openThread);
     },

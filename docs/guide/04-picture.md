@@ -363,7 +363,8 @@ your comment as usual. It goes on that frame and that spot.
 
 - The pin shows on its frame, faded on the rest of the shot, and goes at the next cut. While the
   project plays it's just its number.
-- Click a pin to open its comment. Drag your own pin or its edges to move or size it.
+- Click a pin, or its marker in the ruler, to open its comment: the playhead goes to the pinned frame
+  (while playing it stays). Drag your own pin or its edges to move or size it.
 - The comment card shows the frame with the pin on it, and the ruler pin has a small box.
 - Reviewers pin too, on the review page. Agents read the spot with `togeda comments`, and
   `togeda comments --frames` saves each pinned frame with its box drawn on it.
