@@ -702,8 +702,8 @@ follow, add one line here in the same PR.
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
-  Togeda Cmd+0); no Bridge menu; the menu bar icon only while a browser is
-  paired or Settings › General asks; one Togeda Settings window (General,
+  Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
+  General asks (Leo 2026-11-29, not while a browser is paired); one Togeda Settings window (General,
   Plug-ins, MIDI, Browsers, Places); no pairing code at launch, a notice
   "<browser> wants to use Togeda's plug-ins" with Show Code when a browser
   asks; inside the window the page says "Plug-ins" (info bar "Plug-ins ·
@@ -1017,6 +1017,7 @@ tracks are back, see above), the timeline playhead layer, meters on the Clip FX 
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
 an Electron app (2026-11-08: the Mac app is Togeda Bridge's own window),
+the togeda CLI bundled inside Togeda.app (declined 2026-11-29),
 GPU shader waveforms (parked 2026-10-29 after smooth zoom "works fast";
 raise only if Leo reports zoom blur or lag), Sequence Clips, Align Starts to
 Insert Line, showing a knob's automation lane when it moves, pushing later

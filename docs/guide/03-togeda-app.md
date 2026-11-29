@@ -304,10 +304,9 @@ export, Togeda asks first.
 **Always there, never in the way.** Togeda runs in the background,
 like a sync app.
 
-- **Mac:** Togeda is in the **Dock**. Its icon also shows in the **menu
-  bar** while a browser is paired, or when **Show in the menu bar** is on in
-  Settings › General. Click it to see what's connected. Right-click it for a
-  menu.
+- **Mac:** Togeda is in the **Dock**. To also have its icon in the **menu
+  bar**, turn on **Show in the menu bar** in Settings › General. Click it to
+  see what's connected. Right-click it for a menu.
 - **Windows:** its icon is in the **notification area** at the right of the
   taskbar while a browser uses its plug-ins, or while the Togeda window is
   closed. If you don't see it, click the **^** arrow. You can drag it out

@@ -85,9 +85,9 @@ Bridge).
 
 - A normal app (`NSApplicationActivationPolicyRegular`): Dock icon always;
   closing the window keeps it running for browsers; Window › Togeda (Cmd+0).
-- No Bridge menu. The menu bar icon (`_item.visible`) shows only while a
-  browser is paired (`Bridge::pairings()`, which leaves out the window's own)
-  or Settings › General › Show in the menu bar (`ShowInMenuBar` default).
+- No Bridge menu. The menu bar icon (`_item.visible`) shows only when
+  Settings › General › Show in the menu bar is on (`ShowInMenuBar` default,
+  off to start), not while a browser is paired (Leo 2026-11-29).
 - One Togeda Settings window (Cmd+,) with tabs General, Plug-ins, MIDI,
   Browsers, Places (`fillSettings`, rebuilt only when what the tab lists
   changes; the CPU line updates in place).

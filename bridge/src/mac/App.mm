@@ -6,7 +6,8 @@
 // The Bridge redesign ("do recs" on 1-6): a normal Mac app with a Dock icon;
 // closing the window keeps it running for browsers. The menu bar icon (its
 // panel: connected browsers, plug-ins, MIDI, updates; core/Panel.h) shows
-// only while a browser is paired or Settings asks for it. Pairing comes up
+// only when Settings asks for it (Leo 2026-11-29, "no need menu bar icon":
+// not while a browser is paired either). Pairing comes up
 // only when a browser asks: a notice names it, and the code shows on Show
 // Code (or Settings › Browsers › Pair a Browser) in the small pairing window.
 // One Togeda Settings window has General, Plug-ins, MIDI, Browsers, Places.
@@ -96,7 +97,7 @@ NSTextField* label(CGFloat size, NSFontWeight weight, NSColor* color, NSInteger 
 }
 
 NSString* const kGuide = @"https://togeda.app/docs/togeda-app";
-NSString* const kShowInMenuBar = @"ShowInMenuBar";  // Settings › General: the menu bar icon with no browser paired
+NSString* const kShowInMenuBar = @"ShowInMenuBar";  // Settings › General: the menu bar icon, off to start
 NSArray<NSString*>* const kSettingsTabs = @[ @"General", @"Plug-ins", @"MIDI", @"Browsers", @"Places" ];
 
 }  // namespace
@@ -488,7 +489,7 @@ static CGFloat panelHeight(CGFloat top) {
     _openedByLink = YES;  // the page only needs Bridge running; the window comes up when it waits for the code
 }
 
-// Opened at login: Bridge waits in the menu bar, no Togeda window.
+// Opened at login: Togeda waits in the background, no Togeda window.
 - (BOOL)launchedAtLogin {
     NSAppleEventDescriptor* e = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
     return e.eventID == kAEOpenApplication &&
@@ -1254,7 +1255,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     _item.button.action = @selector(statusClicked:);
     [_item.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
     _item.button.toolTip = @"Togeda: your plug-ins for Togeda in the browser";
-    _item.visible = NO;  // shown by refresh while a browser is paired or Settings asks (rec 2)
+    _item.visible = NO;  // shown by refresh only when Settings asks
     _iconLevel = -1;
     _popoverPanel = [[TBPanelView alloc] initForMenu:YES];
     _popoverPanel.target = self;
@@ -1412,8 +1413,8 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     const bool problem = !st.listening || st.pairingPaused || !st.skipped.empty() || !in.update.empty();
     [self setIcon:problem ? PanelDot::Problem : v.dot connected:pairedCount(st) > 0];
 
-    // The menu bar icon: only while a browser is paired, or Settings asks (rec 2).
-    _item.visible = !_bridge->pairings().empty() || [NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar];
+    // The menu bar icon: only when Settings asks (Leo 2026-11-29), never by itself.
+    _item.visible = [NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar];
 
     // A browser tab waits for the code: a notice names it, and the code shows
     // only on Show Code (rec 6); once each time. Pairing that paused, or a
@@ -1669,7 +1670,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         }
         [s addArrangedSubview:[self check:@"Show in the menu bar" on:[NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar]
                                    action:@selector(menuBarToggled:)]];
-        [s addArrangedSubview:[self text:@"The icon shows anyway while a browser is paired, with what's connected." secondary:YES]];
         gap(10);
         NSString* version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"";
         if (_snapshotState) version = ns(in.version);
