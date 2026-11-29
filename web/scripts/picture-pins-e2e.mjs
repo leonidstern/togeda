@@ -91,6 +91,10 @@ try {
   await anna.mouse.up();
   await anna.waitForSelector("#new-comment-body", { timeout: 5000 });
   if (SHOTS) await anna.screenshot({ path: join(SHOTS, "picture-pin-draft.png") });
+  // The window keeps clear of the toolbar and the comments panel, where the new comment is written.
+  const [pw, panel, bar] = [await box(anna, "#picture-window"), await box(anna, "#panel"), await box(anna, "#toolbar")];
+  ok("the picture window keeps clear of the comments panel and the toolbar", pw.x + pw.width <= panel.x + 1 && pw.y >= bar.y + bar.height - 1,
+    `window ${Math.round(pw.x)}-${Math.round(pw.x + pw.width)}, panel from ${Math.round(panel.x)}`);
 
   await anna.fill("#new-comment-body", "Logo is cut off here");
   await anna.click("[data-post-new]");

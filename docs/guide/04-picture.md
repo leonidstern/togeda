@@ -347,8 +347,9 @@ title bar:
     of Other Apps** keeps the picture over every app (Chrome and Edge).
 - **Pin** comments on a spot of the frame (below).
 - Drag the title bar to move the window. Drag any edge or corner to size it: the picture keeps its
-  shape and the opposite edge stays put. Double-click the title bar to fill the screen with it, and
-  again to go back.
+  shape and the opposite edge stays put. It stays under the toolbar and left of the Comments or
+  History panel, so it never covers the comment you're writing. Double-click the title bar to fill
+  the screen with it, and again to go back.
 
 ![The picture window's menu, with the timecode at the top and the bar position under it](images/picture-overlay.png)
 

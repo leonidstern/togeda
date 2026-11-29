@@ -239,15 +239,27 @@ export function PictureWindow() {
   // The wide title bar (26 px) only when the width it allows is 560 or more, after the screen's width.
   // The dropped-frames line, when there is one, is a row more (about 18 px).
   const more = pic.lastPass ? 18 : 0, bar = (w: number) => barH(w) + more;
-  const wide = Math.min(innerWidth, (innerHeight - 26 - more) * aspect);
-  // At least 200 px wide, unless the screen can't fit that (a tall picture in a short window).
-  const maxW = Math.max(1, wide >= 560 ? wide : Math.min(innerWidth, (innerHeight - 52 - more) * aspect, 559));
+  // Its room: under the toolbar and left of the comments or history panel (300 px) when it's open, so the
+  // window never covers the Comment buttons or the comment being written (it did, PR 378's test round).
+  // Filling the screen (a title-bar double-click) takes the whole window.
+  const zoomed = !!before.current;
+  const side = app.collab()?.panel && innerWidth >= 700 ? 300 : 0;
+  const top = zoomed ? 0 : Math.max(0, Math.round(document.getElementById("toolbar")?.getBoundingClientRect().bottom ?? 0));
+  const roomW = zoomed ? innerWidth : Math.max(1, innerWidth - side), roomH = innerHeight - top;
+  // As wide as fits: the room's width, and its height with the title bar.
+  // The wide title bar (26 px) only when the width it allows is 560 or more, after the room's width.
+  // The dropped-frames line, when there is one, is a row more (about 18 px).
+  const maxIn = (W: number, H: number) => {
+    const wide = Math.min(W, (H - 26 - more) * aspect);
+    return Math.max(1, wide >= 560 ? wide : Math.min(W, (H - 52 - more) * aspect, 559));
+  };
+  const maxW = maxIn(roomW, roomH);
+  // At least 200 px wide, unless the room can't fit that (a tall picture in a short window).
   const fit = (w: number) => Math.max(Math.min(200, maxW), Math.min(w, maxW));
   const w = fit(box.w), h = w / aspect + bar(w);
-  // At first right of the timeline, clear of the comments or history panel (300 px) when it's open.
-  const side = app.collab()?.panel ? 300 : 0;
-  const x = box.x < 0 ? Math.max(0, innerWidth - side - w - 24) : Math.max(0, Math.min(box.x, innerWidth - w));
-  const y = box.y < 0 ? 140 : Math.max(0, Math.min(box.y, innerHeight - h));
+  // At first at the room's right edge, clear of the panel.
+  const x = box.x < 0 ? Math.max(0, roomW - w - 24) : Math.max(0, Math.min(box.x, roomW - w));
+  const y = Math.max(top, box.y < 0 ? 140 : Math.min(box.y, innerHeight - h));
   const drag = (e: React.PointerEvent, edge: Edge | null) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
     e.preventDefault();
@@ -281,7 +293,7 @@ export function PictureWindow() {
     if ((e.target as HTMLElement).closest("button")) return;
     if (before.current) { pic.setBox(before.current, true); before.current = null; return; }
     before.current = { x, y, w };
-    const fw = fit(1e9), fh = fw / aspect + bar(fw);
+    const fw = maxIn(innerWidth, innerHeight), fh = fw / aspect + bar(fw);
     pic.setBox({ w: fw, x: Math.round((innerWidth - fw) / 2), y: Math.max(0, Math.round((innerHeight - fh) / 2)) }, true);
   };
   return (
