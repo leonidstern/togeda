@@ -1101,7 +1101,7 @@ const ctx: Ctx = {
     findTrack(open) { st.findTrack = open; ui.bump(); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
-    openFx(id) { st.selectedTrack = id; st.fx = true; keepDetail(); invalidate(); }, // asked for its plug-ins: Track View, kept
+    openFx(id) { st.selectedTrack = id; st.fx = true; keepDetail(); showDetail(true); }, // asked for its plug-ins: Track View, kept
     selectTrack, // as in Live: a track header shows its devices
     selectFx(unit, add = false) {
       st.fxSel = !unit ? [] : !add ? [unit] : st.fxSel.includes(unit) ? st.fxSel.filter((u) => u !== unit) : [...st.fxSel, unit];
@@ -3153,6 +3153,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   // clip shows its track.
   if (st.fx) { const t = model.clipById(clip.clipId)?.span.t; if (t) st.selectedTrack = t; }
   st.fxSel = []; // Delete then acts on the clip, not a plug-in picked before
+  st.trackClick = null; // a clip click ends following a header's track, even on a clip already selected
   st.range = null;
   mark = null;
   sync.setPresence({ sel: st.selection });
@@ -3856,7 +3857,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "tempo") { tempoEdit.dblclick(h.row, h.tick, x, y); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
-    st.fx = false; st.process = false; st.detailHidden = false;
+    st.fx = false; st.process = false; st.detailHidden = false; keepDetail();
     invalidate();
     return;
   }
@@ -5386,7 +5387,7 @@ function insertMidiClip(at?: { track: string; tick: number }) {
   if (!made.length) return;
   st.selection = made;
   st.range = null;
-  st.fx = false; st.process = false; st.detailHidden = false;
+  st.fx = false; st.process = false; st.detailHidden = false; keepDetail();
   sync.setPresence({ sel: st.selection });
   invalidate();
 }
