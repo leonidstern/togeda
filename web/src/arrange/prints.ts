@@ -96,7 +96,7 @@ export type PrintOptions = {
  */
 /** The most audio the printed chains of one export may hold at once. */
 const MAX_PRINT_BYTES = 4 * 2 ** 30;
-/** Chains printing at once (a level's): each loads its own copy of the plug-ins next to the ones playing. */
+/** Chains printing at once (a level's): each loads its own copy of the plug-ins next to the ones playing, one after another. */
 const PRINT_AT_ONCE = 4;
 
 export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; feed: PrintFeed }> {
@@ -139,10 +139,17 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
   if (o.signal?.aborted) stop.abort();
   const done = new Map<number, number>(); // frames printed so far, by job
   const tell = () => { let d = 0; for (const v of done.values()) d += v; o.progress?.(d / frames / jobs.length); };
+  // Chains load one at a time, then print side by side: two copies of a plug-in starting at once can clash
+  // (Omnisphere's STEAM check file popped a dialog when 4 hosts loaded together, 2026-11-28).
+  let gate: Promise<void> = Promise.resolve();
   const printOne = async (index: number, t: Track) => {
     const out = new Float32Array(frames * 2);
+    const turn = gate;
+    let release = () => {};
+    gate = new Promise<void>((r) => { release = r; });
     const inPtr = m._malloc(4096 * 2 * 4), evPtr = m._malloc(1024 * 8);
     try {
+      await turn;
       await o.bridge.render(t.id, frames, {
         tail: 0, timeline: at, bpm: model.bpmAt(model.framesToTicks(at)), sigNum: model.sigAt(model.framesToTicks(at))[0], sigDen: model.sigAt(model.framesToTicks(at))[1], signal: stop.signal,
         read: async (pos, k) => {
@@ -160,8 +167,10 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
         },
         write: (pos, l, r) => { out.set(l, pos); out.set(r, frames + pos); },
         onProgress: (d) => { done.set(index, d); tell(); },
+        onLoaded: release,
       });
     } finally {
+      release();
       m._free(inPtr);
       m._free(evPtr);
     }

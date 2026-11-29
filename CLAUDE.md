@@ -927,7 +927,7 @@ follow, add one line here in the same PR.
   `daw-bridge-headless` defaults to the test plug-ins; helpers end with their
   bridge. Agents and tests keep to existing plug-ins, no extra tools.
 - Export from the window (Leo 2026-11-28, "export there seems long", "its not what in togeda"): a
-  routing level's chains print side by side, 4 at a time (`daw_export_levels`, prints.ts; outboard
+  routing level's chains print side by side, 4 at a time, loading one after another (`daw_export_levels`, prints.ts; outboard
   gear alone); each print takes the plug-in's settings from the playing chain (kept parameter values
   left out), and a window's settings read also brings the slot's kept `p:` values to what the plug-in
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,

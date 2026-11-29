@@ -83,6 +83,8 @@ export type RenderOptions = {
   chain?: { name: string; slots: RenderSlot[] };
   signal?: AbortSignal;
   onProgress?(done: number): void;
+  /** The render's plug-ins are loaded (or it failed before): prints.ts lets the next chain load then. */
+  onLoaded?(): void;
 };
 export type RenderSlot = { key: string; plugin: string; state: string | null; params: Record<string, number>; by: string };
 export type BridgePlace = { id: string; name: string };
@@ -994,6 +996,7 @@ export class BridgeClient {
         this.send({ t: "chain", track: id, trackName: `${o.chain?.name ?? t!.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
       });
       loaded = null;
+      o.onLoaded?.();
       stream = ready.stream;
       this.post({ type: "render", stream, on: true });
       // The last `latency` frames come out after that much more input. Input goes on (the caller's silence past the
