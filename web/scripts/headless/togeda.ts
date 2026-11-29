@@ -4693,7 +4693,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
             const now = m.video(), name = basename(file).slice(0, 255);
             if (now?.code && now.name === name) {
               m.setVideoCode(now.id, r.text);
-              m.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+              m.updateVideo({ ...now, code: r.kind, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
               m.setVideoRate(rate);
               if (r.cuts.length) m.setVideoCuts(now.id, r.cuts);
               out.attached = "updated: the open window plays the new version on the same frame";

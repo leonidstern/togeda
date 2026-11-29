@@ -237,10 +237,12 @@ export function PictureWindow() {
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   // As wide as fits: the screen's width, and its height with the title bar.
   // The wide title bar (26 px) only when the width it allows is 560 or more, after the screen's width.
-  const wide = Math.min(innerWidth, (innerHeight - 26) * aspect);
-  const maxW = Math.max(200, wide >= 560 ? wide : Math.min(innerWidth, (innerHeight - 52) * aspect, 559));
+  // The dropped-frames line, when there is one, is a row more (about 18 px).
+  const more = pic.lastPass ? 18 : 0, bar = (w: number) => barH(w) + more;
+  const wide = Math.min(innerWidth, (innerHeight - 26 - more) * aspect);
+  const maxW = Math.max(200, wide >= 560 ? wide : Math.min(innerWidth, (innerHeight - 52 - more) * aspect, 559));
   const fit = (w: number) => Math.max(200, Math.min(w, maxW));
-  const w = fit(box.w), h = w / aspect + barH(w);
+  const w = fit(box.w), h = w / aspect + bar(w);
   // At first right of the timeline, clear of the comments or history panel (300 px) when it's open.
   const side = app.collab()?.panel ? 300 : 0;
   const x = box.x < 0 ? Math.max(0, innerWidth - side - w - 24) : Math.max(0, Math.min(box.x, innerWidth - w));
@@ -260,7 +262,7 @@ export function PictureWindow() {
       const byX = edge.includes("e") ? dx : edge.includes("w") ? -dx : null;
       const byY = edge.includes("s") ? dy * aspect : edge.includes("n") ? -dy * aspect : null;
       const grow = byX === null ? byY! : byY === null ? byX : Math.abs(byX) > Math.abs(byY) ? byX : byY;
-      const nw = fit(start.w + grow), nh = nw / aspect + barH(nw);
+      const nw = fit(start.w + grow), nh = nw / aspect + bar(nw);
       // The opposite edge stays where it was.
       last = { w: nw, x: edge.includes("w") ? start.x + start.w - nw : start.x, y: edge.includes("n") ? start.y + startH - nh : start.y };
       setDrag(last);
@@ -278,7 +280,7 @@ export function PictureWindow() {
     if ((e.target as HTMLElement).closest("button")) return;
     if (before.current) { pic.setBox(before.current, true); before.current = null; return; }
     before.current = { x, y, w };
-    const fw = fit(1e9), fh = fw / aspect + barH(fw);
+    const fw = fit(1e9), fh = fw / aspect + bar(fw);
     pic.setBox({ w: fw, x: Math.round((innerWidth - fw) / 2), y: Math.max(0, Math.round((innerHeight - fh) / 2)) }, true);
   };
   return (

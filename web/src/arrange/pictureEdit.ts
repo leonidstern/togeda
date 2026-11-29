@@ -241,7 +241,8 @@ export function createPictureEdit(d: PictureDeps) {
     const now = model.video();
     if (now?.id !== v.id) { d.toast(`The picture changed while ${got.file.name} was read: choose Update from File… again.`); return; }
     model.setVideoCode(v.id, r.text);
-    model.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+    model.updateVideo({ ...now, code: r.kind, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+    model.setVideoRate(nearestRate(r.fps));
     if (r.cuts.length) model.setVideoCuts(v.id, r.cuts);
     pic.attachCode(model.video() ?? now, got.handle);
     d.toast(got.handle ? `${v.name} is updated, and saving ${got.file.name} updates it again while the project is open here.` : `${v.name} is updated from ${got.file.name}.`);
