@@ -756,7 +756,12 @@ pub struct Spot {
 impl Spot {
     fn ok(&self) -> bool {
         let unit = |v: f64| v.is_finite() && (0.0..=1.0).contains(&v);
-        unit(self.x) && unit(self.y) && unit(self.w) && unit(self.h) && self.x + self.w <= 1.0001 && self.y + self.h <= 1.0001
+        unit(self.x)
+            && unit(self.y)
+            && unit(self.w)
+            && unit(self.h)
+            && self.x + self.w <= 1.0001
+            && self.y + self.h <= 1.0001
     }
 }
 
@@ -796,10 +801,15 @@ pub async fn comment(
         return Err(bad("bad parent"));
     }
     // A pin goes on a comment at a moment of the picture, never on a reply.
-    if req.spot.is_some_and(|p| !p.ok() || req.at.is_none() || req.parent.is_some()) {
+    if req
+        .spot
+        .is_some_and(|p| !p.ok() || req.at.is_none() || req.parent.is_some())
+    {
         return Err(bad("bad spot"));
     }
-    let spot = req.spot.map(|p| json!({ "k": "spot", "x": p.x, "y": p.y, "w": p.w, "h": p.h }).to_string());
+    let spot = req
+        .spot
+        .map(|p| json!({ "k": "spot", "x": p.x, "y": p.y, "w": p.w, "h": p.h }).to_string());
     let voice = match &req.voice {
         Some(v) => Some(v.checked(state.db()?, &project).await?),
         None => None,

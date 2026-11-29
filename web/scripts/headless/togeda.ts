@@ -25,7 +25,7 @@ import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
-import { isCodeName, readCode } from "../../src/arrange/codePicture";
+import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
 import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
