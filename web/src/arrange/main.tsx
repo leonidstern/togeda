@@ -1854,7 +1854,9 @@ function afterFrame() {
   const what = laterWork;
   laterWork = null;
   if (what === "media") openMedia();
-  const picKey = `${model.video()?.id ?? ""}:${model.videoCopy()?.hash ?? ""}`;
+  const v = model.video();
+  // A code picture's size is shared too: a new w or h resizes everyone's frame (refresh's same-cut path).
+  const picKey = `${v?.id ?? ""}:${model.videoCopy()?.hash ?? ""}${v?.code ? `:${v.w}x${v.h}` : ""}`;
   if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
   pic.findCuts(canEdit() && !version);
 }
