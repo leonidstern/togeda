@@ -127,6 +127,11 @@ export class BridgeClient {
   access: LocalAccess = null;
   url = "";
   version = "";
+  /** What this app does that older ones don't ("setState", "liveTrack"), from its hello. */
+  can = new Set<string>();
+  /** Each playing slot's settings as the plug-in has them (base64), by "track|key": sent with the chain, given
+   *  with setState, or read back from it. New settings in the project that differ go to the plug-in that plays. */
+  private inPlugin = new Map<string, string>();
   plugins: PluginInfo[] = [];              // what the picker offers: the formats shown in Settings › Plug-ins
   private hiddenIds = new Set<string>();   // installed, in a hidden format: not offered, still loads and plays
   scanning = false;                        // the bridge is still reading installed plug-ins; the list grows
@@ -368,6 +373,8 @@ export class BridgeClient {
       case "hello": {
         this.nonce = msg.nonce;
         this.version = msg.version ?? "";
+        this.can = new Set(msg.can ?? []);
+        this.inPlugin.clear(); // a new connection: its chains start from the project's settings
         this.formats = msg.formats ?? [];
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
@@ -447,6 +454,7 @@ export class BridgeClient {
           this.stateWaiting.delete(msg.track);
           return;
         }
+        this.inPlugin.set(`${msg.track}|${msg.key}`, msg.data); // what it holds: never sent back to it
         return this.onState(msg.track, msg.key, msg.plugin, msg.data, msg.params ?? []);
       case "editor": {
         const k = `${msg.track}|${msg.key}`;
@@ -894,7 +902,7 @@ export class BridgeClient {
       if (!this.links.has(t.id)) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
-      if (this.sent.get(t.id) === sig) continue;
+      if (this.sent.get(t.id) === sig) { this.pushStates(project, t); continue; }
       // Settings stored by hash come from the bucket first; the chain waits for them.
       const waiting = t.fx.filter((s) => s.stateHash && fxState(s.stateHash) === undefined && !this.noState.has(s.stateHash));
       if (waiting.length) {
@@ -915,6 +923,9 @@ export class BridgeClient {
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
         slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: state(s), by: s.by, params: s.params, auto: auto[s.key] ?? {} })) });
       for (const s of t.fx) this.autoSent.set(`${t.id}|${s.key}`, JSON.stringify(auto[s.key] ?? {}));
+      // A chain sent again keeps the plug-ins it has (with their settings): new settings for those go with setState.
+      this.pushStates(project, t);
+      for (const s of t.fx) this.inPlugin.set(`${t.id}|${s.key}`, state(s) ?? ""); // "" = its own defaults
     }
     this.syncAuto(model, want);
     this.syncValues(model);
@@ -925,6 +936,32 @@ export class BridgeClient {
     }
     this.sent = want;
     this.syncLinks();
+  }
+
+  /** Settings the project has now for a slot of a chain already playing (Load Preset of the same plug-in, Compare,
+   *  Undo, a collaborator's change): the plug-in that plays takes them (Leo 2026-11-29, live edits), no new copy.
+   *  An app from before setState makes a new one from them instead (Reload: the old one plays until it's ready). */
+  private pushStates(project: string, t: Track) {
+    for (const s of t.fx) {
+      const k = `${t.id}|${s.key}`;
+      const had = this.inPlugin.get(k);
+      if (had === undefined) continue; // not in a chain the app has yet: it gets the project's settings with it
+      let now: string | null | undefined = s.state;
+      if (s.stateHash) {
+        now = fxState(s.stateHash);
+        if (now === undefined) {
+          if (!this.noState.has(s.stateHash)) void loadFxState(project, s.stateHash).then((b64) => {
+            if (b64 === null) this.noState.add(s.stateHash!);
+            else if (this.lastSync) this.sync(...this.lastSync);
+          });
+          continue;
+        }
+      }
+      if (!now || now === had) continue;
+      this.inPlugin.set(k, now);
+      if (this.can.has("setState")) this.send({ t: "setState", track: t.id, key: s.key, data: now, params: s.params });
+      else this.reload(t.id, s.key);
+    }
   }
 
   /** A track with plug-ins that plays without them: every engine link is taken (LINKS). */
@@ -1222,6 +1259,19 @@ export class BridgeClient {
   }
   /** This page takes the MIDI controllers (a click in it). */
   /** The track whose instrument plays what the controllers play (pick 1), or none. */
+  /** Tracks I'm touching (selected, played from my controller) and tracks with their plug-in window open run with a
+   *  short lead in Native, so a knob, preset or note there is heard almost at once (Leo 2026-11-29, live edits;
+   *  Logic's live track). Sent only when it changes, and only to an app that can. */
+  focus(tracks: (string | null)[]) {
+    if (this.state !== "ready" || !this.nativeOnNow || !this.can.has("liveTrack")) { this.focusSent = ""; return; }
+    const ids = new Set(tracks.filter((t): t is string => !!t));
+    for (const e of this.editors) ids.add(e.split("|")[0]);
+    const sig = [...ids].sort().join("|");
+    if (sig === this.focusSent) return;
+    this.focusSent = sig;
+    this.send({ t: "nativeFocus", tracks: [...ids] });
+  }
+  private focusSent = "";
   midiThru(track: string | null) { if (this.state === "ready" && track !== this.thru) { this.thru = track; this.send({ t: "midiThru", track }); } }
   private thru: string | null = null;
   midiFocus() { if (this.state === "ready" && !this.midiMine) this.send({ t: "midiFocus" }); }

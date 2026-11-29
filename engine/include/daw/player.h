@@ -260,7 +260,12 @@ struct Transport {
 // note on at a note's start, off at its end. Returns how many.
 // Controller changes come with them, after a frame's note offs and before its note ons. With chase (playback
 // jumped to pos), first each controller's value at pos: its last change before pos, else its first.
+// and a note on for each note sounding at pos (started before, ends after): long notes play from the middle.
 int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase = false);
+// The pitches of track t's instrument notes that started before pos and end at pos or later (their note off
+// not sent yet), a bit each in bits[2]: what an instrument should still hold there (BridgeStreams lets go of
+// the rest after an edit).
+void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]);
 
 class Player {
 public:

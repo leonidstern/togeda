@@ -143,8 +143,11 @@ if (SHOTS) await page.screenshot({ path: `${SHOTS}/presets-menu.png`, clip: awai
   const x = Math.min(...rs.map((r) => r.left)) - 8, y = Math.min(...rs.map((r) => r.top)) - 8;
   return { x, y, width: Math.max(...rs.map((r) => r.right)) + 8 - x, height: Math.min(Math.max(...rs.map((r) => r.bottom)) + 8, 860) - y };
 }, await gainKey()) });
+const keyBefore = await gainKey();
 await page.click('[data-card-preset="Quiet"]');
 ok("Load Preset › Quiet puts its settings back", await (async () => { for (let i = 0; i < 20; i++) { await sleep(200); if (Math.abs((await p0()) - 0.6) < 0.002) return true; } return false; })(), String(await p0()));
+// Live edits (Leo 2026-11-29): a preset of the same plug-in goes into the slot that plays, no new copy.
+ok("and loads into the plug-in that plays (same slot)", (await gainKey()) === keyBefore, `${keyBefore} → ${await gainKey()}`);
 
 // The browser: Racks on top, presets under their plug-in. Taller, so the
 // list shows under the sections and the collections (open once a preset is in one).

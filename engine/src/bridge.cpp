@@ -34,6 +34,7 @@ void BridgeStreams::start(int k, const Transport& t) {
     L.dry = false;
     L.part = 0;
     L.base = int32_t(pre);
+    L.held[0] = L.held[1] = 0;  // the chain resets its plug-ins at a new epoch
     // The counts are for this play (Leo 2026-10-28): a long session's old gaps don't stay on.
     if (L.play != plays_) {
         L.play = plays_;
@@ -114,9 +115,31 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             }
             // An instrument's notes in this piece (the chain's first plug-in plays them; Player skips their tone).
             if (!master && slot.events < kBridgeEvents) {
-                const int k = noteEvents(s, track, r.position, n, slot.event + slot.events, kBridgeEvents - slot.events, r.position != L.evNext);
+                NoteEvent* ev = slot.event + slot.events;
+                const int room = kBridgeEvents - slot.events;
+                const bool chase = r.position != L.evNext;
+                int k = 0;
+                // Let go of what the song doesn't sound here any more: all of it at a jump (the notes sounding
+                // there come again with the chase), else what an edit took away.
+                if (L.held[0] | L.held[1]) {
+                    uint64_t keep[2] = {0, 0};
+                    if (!chase) soundingPitches(s, track, r.position, keep);
+                    for (int h = 0; h < 2; ++h)
+                        for (uint64_t go = L.held[h] & ~keep[h]; go && k < room; go &= go - 1) {
+                            const int p = h * 64 + std::countr_zero(go);
+                            ev[k++] = {0, uint8_t(0x80), uint8_t(p), uint8_t(0), 0};
+                            L.held[h] &= ~(uint64_t(1) << (p & 63));
+                        }
+                }
+                k += noteEvents(s, track, r.position, n, ev + k, room - k, chase);
                 L.evNext = r.position + n;
-                for (int e = slot.events; e < slot.events + k; ++e) slot.event[e].frame += done;
+                for (int e = 0; e < k; ++e) {
+                    const int kind = ev[e].status & 0xF0, p = ev[e].data1 & 0x7F;
+                    const uint64_t bit = uint64_t(1) << (p & 63);
+                    if (kind == 0x90 && ev[e].data2 > 0) L.held[p >> 6] |= bit;
+                    else if (kind == 0x80 || kind == 0x90) L.held[p >> 6] &= ~bit;
+                    ev[e].frame += done;
+                }
                 slot.events += k;
             }
             if (!input) {

@@ -267,6 +267,8 @@ private:
     bool handleNative(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     std::map<std::string, int> nativeLinks_;  // track id -> engine link, as the page last said
     void wireNative(const Session& s);
+    std::set<std::string> nativeFocus_;  // tracks the person is touching (nativeFocus)
+    void focusNative();
     void nativeOff();
     nlohmann::json nativeOutJson() const;
     void flushNative();

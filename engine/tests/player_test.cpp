@@ -138,6 +138,14 @@ int main() {
         check(n == 3 && bend && mod && vol, "a jump chases every controller (the last before, else the first)");
         check(daw::noteEvents(s, 0, 450, 10, ev, 16) == 0, "without a jump, nothing between changes");
         check(daw::noteEvents(s, 1, 0, 1000, ev, 16, true) == 0, "another track gets none");
+        n = daw::noteEvents(s, 0, 130, 10, ev, 16, true);
+        bool on = false;
+        for (int i = 0; i < n; ++i) on |= ev[i].status == 0x90 && ev[i].data1 == 60 && ev[i].frame == 0;
+        check(on, "a jump into a sounding note chases it too (an export starting mid-note plays it)");
+        n = daw::noteEvents(s, 0, 150, 10, ev, 16, true);
+        on = false;
+        for (int i = 0; i < n; ++i) on |= ev[i].status == 0x90;
+        check(!on, "but not a note that ends right there (its note off only)");
     }
 
     {  // A clip plays its source from its offset, at its start, with its gain.

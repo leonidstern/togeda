@@ -22,12 +22,18 @@ void check(bool ok, const char* what) {
 // The worker and the bridge in one: takes every sent block of the current
 // epoch, scales it (halves by default) and writes it back at the same stream
 // position.
+// The instrument's events the fake bridge took, at their stream position.
+struct Heard { int32_t at; uint8_t status, pitch; };
+std::vector<Heard>* gHeard = nullptr;
+
 void fakeBridge(daw::BridgeLink& b, float gain = 0.5f, int most = 1 << 30) {
     int32_t r = b.sendR.load();
     const int32_t w = std::min(b.sendW.load(), r + most);
     for (; r < w; ++r) {
         const daw::BridgeSendSlot& s = b.send[uint32_t(r) % daw::kBridgeSlots];
         if (s.epoch != b.epoch.load()) continue;
+        if (gHeard)
+            for (int e = 0; e < s.events; ++e) gHeard->push_back({s.pos + s.event[e].frame, uint8_t(s.event[e].status & 0xF0), s.event[e].data1});
         for (int i = 0; i < s.frames; ++i) {
             const uint32_t at = uint32_t(s.pos + i) % daw::kBridgeRet;
             b.retLeft[at] = s.left[i] * gain;
@@ -90,7 +96,57 @@ struct Rig {
 
 }  // namespace
 
+// Checks that every note on of `pitch` has its note off before the next on, and returns how many ons.
+int pairs(const std::vector<Heard>& h, int pitch, bool& ok, bool& endsHeld) {
+    bool held = false;
+    int ons = 0;
+    for (const Heard& e : h) {
+        if (e.pitch != pitch) continue;
+        if (e.status == 0x90) {
+            if (held) ok = false;
+            held = true;
+            ++ons;
+        } else if (e.status == 0x80) held = false;
+    }
+    endsHeld = held;
+    return ons;
+}
+
 int main() {
+    {  // Instruments (Leo 2026-11-29, live edits): a note sounding where play starts is chased, a note an edit
+       // takes away gets its note off, and a note across the loop's end lets go at the wrap.
+        std::vector<Heard> heard;
+        gHeard = &heard;
+        Rig rig;
+        rig.snap.notes.push_back({.track = 0, .start = 0, .length = 96000, .pitch = 60, .velocity = 100, .out = true});
+        rig.snap.prepare();
+        rig.t.playing = true;
+        rig.t.position = 48000;  // a second into the two-second note
+        rig.play(100, 1, true);
+        check(!heard.empty() && heard.front().status == 0x90 && heard.front().pitch == 60,
+              "a note already sounding at play is chased (note on at the stream's start)");
+        heard.clear();
+        rig.snap.notes.clear();  // the note deleted while it sounds
+        rig.snap.prepare();
+        rig.play(100, 1, false);
+        check(heard.size() == 1 && heard[0].status == 0x80 && heard[0].pitch == 60, "a note an edit takes away gets its note off");
+
+        heard.clear();
+        Rig loop;
+        loop.snap.notes.push_back({.track = 0, .start = 4000, .length = 20000, .pitch = 62, .velocity = 100, .out = true});
+        loop.snap.notes.push_back({.track = 0, .start = 0, .length = 9000, .pitch = 64, .velocity = 100, .out = true});
+        loop.snap.prepare();
+        loop.t.playing = true;
+        loop.t.position = 0;
+        loop.t.loop = true;
+        loop.t.loopStart = 0;
+        loop.t.loopEnd = 9000;
+        loop.play(600, 1, true);
+        bool ok = true, held62 = false, held64 = false;
+        const int on62 = pairs(heard, 62, ok, held62), on64 = pairs(heard, 64, ok, held64);
+        check(ok && on62 >= 5 && on64 >= 5, "across the loop's end: each pass lets go before it plays the note again");
+        gHeard = nullptr;
+    }
     {
         Rig rig;
         rig.t.playing = true;

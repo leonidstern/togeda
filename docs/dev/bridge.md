@@ -397,6 +397,16 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   there; until then it's listed as missing, as any file).
 - Limits: recording (the page refuses it in Native). Not on Windows (CMake
   leaves it out there).
+- Live edits (Leo 2026-11-29): the page's `nativeFocus {tracks}` names the
+  tracks the person is touching (selected, the MIDI controller's, plug-in
+  window open). Their links lead by `latency + kLiveHorizon` (2.5 blocks)
+  plus, for each lane that takes their audio (`below_`, from the song's
+  routing), its latency and two blocks, instead of `kBaseHorizon` (300 ms):
+  a knob, preset or note there is heard about 0.1 s later. A focused link
+  that counts a dropout goes back to the safe lead until it's focused again.
+  `setState {track, key, data, params}` gives new settings to the playing
+  plug-in (Load Preset of the same plug-in, Compare, Undo); the hello's
+  `can` lists it and `liveTrack` for the page to check.
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track

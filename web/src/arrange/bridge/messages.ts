@@ -26,7 +26,8 @@ const hwDevice = z.object({ id: str, name: str, ins: z.int(), outs: z.int() });
 const midiBytes = z.array(z.int().check(z.gte(0), z.lte(255))).check(z.maxLength(1024));
 
 const message = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))) }),
+  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str), formats: z.optional(z.array(id).check(z.maxLength(32))),
+    can: z.optional(z.array(id).check(z.maxLength(32))) }),
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
   // hidden: ids of installed plug-ins in a format hidden in Settings › Plug-ins (not offered, still installed).

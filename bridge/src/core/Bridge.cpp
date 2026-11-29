@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <set>
 #include <mutex>
 #include <thread>
 #include <fstream>
@@ -660,7 +661,9 @@ void Bridge::onOpen(Connection::Ptr c) {
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
     send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda"}, {"version", kVersion}, {"nonce", s->nonce},
-              {"formats", formats}, {"tls", c->tls}});
+              {"formats", formats}, {"tls", c->tls},
+              // What this app does that older ones don't, for the page to check.
+              {"can", json::array({"setState", "liveTrack"})}});
     if (platform_.changed) platform_.changed();
 }
 
@@ -985,6 +988,29 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             json e = {{"t", "error"}, {"code", "preset"}, {"for", "loadPreset"}, {"message", name + " didn't load that preset."}};
             if (!req.is_null()) e["req"] = req;
             return e;
+        });
+    }
+    // New settings for the plug-in that plays (Load Preset, Compare, Undo; Leo 2026-11-29, live edits): the same
+    // plug-in takes them, no new copy and no gap. The project keeps them already; only a failure answers.
+    if (t == "setState") {
+        std::vector<uint8_t> data;
+        if (msg.contains("data") && msg["data"].is_string()) {
+            const auto& b64 = msg["data"].get_ref<const std::string&>();
+            if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, data);
+        }
+        if (data.empty()) return fail("bad-state", "Those settings are empty.");
+        std::vector<std::pair<int, float>> values;
+        if (msg.contains("params") && msg["params"].is_object())
+            for (auto& [id, v] : msg["params"].items())
+                if (v.is_number())
+                    for (size_t i = 0; i < slot->paramIds.size(); ++i)
+                        if (slot->paramIds[i] == id) values.emplace_back(int(i), std::clamp(v.get<float>(), 0.0f, 1.0f));
+        return answer([&p, data = std::move(data), values = std::move(values), track, key, name = slot->name] {
+            if (!p.setState(data))
+                return json{{"t", "error"}, {"code", "preset"}, {"for", "setState"}, {"track", track}, {"key", key},
+                            {"message", name + " didn't take those settings."}};
+            for (const auto& [i, v] : values) p.setParam(i, v);
+            return json();
         });
     }
     if (t == "editor") {
@@ -1361,6 +1387,14 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                       float(std::clamp(num(msg, "v", 0), -1e9, 1e9)));
         return true;
     }
+    if (t == "nativeFocus") {  // the tracks the person is touching: a short lead (Leo 2026-11-29, live edits)
+        nativeFocus_.clear();
+        if (msg.contains("tracks") && msg["tracks"].is_array())
+            for (const auto& id : msg["tracks"])
+                if (id.is_string() && nativeFocus_.size() < 64) nativeFocus_.insert(id.get<std::string>().substr(0, 100));
+        focusNative();
+        return true;
+    }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
     // Recording (recs 1 and 2): from a track's output (its engine index) or an interface input pair.
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1409,6 +1443,15 @@ void Bridge::wireNative(const Session& s) {
         if (it != s.tracks.end() && it->second.chain) links.emplace_back(k, it->second.chain);
     }
     native_->setLinks(links);
+    focusNative();
+}
+
+void Bridge::focusNative() {
+    if (!native_) return;
+    uint64_t mask = 0;
+    for (const auto& [track, k] : nativeLinks_)
+        if (k >= 0 && k < daw::kBridgeLinks && nativeFocus_.count(track)) mask |= uint64_t(1) << k;
+    native_->setFocus(mask);
 }
 
 // What the output does now, for the Audio menu: frames per cycle, the range the device allows, its rate, its own
@@ -2283,6 +2326,12 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
 
     std::map<std::string, std::shared_ptr<Slot>> current;
     for (auto& x : ts.chain->slots()) current[x->key] = x;
+    // A plug-in the page replaced by another one (a preset of another plug-in, a rack) plays on in its place
+    // while the new one loads, so the track doesn't go quiet (Leo 2026-11-29, live edits).
+    const Chain::SlotList before = ts.chain->slots();
+    std::set<std::string> wanted;
+    for (const auto& sl : spec["slots"])
+        if (sl.is_object()) wanted.insert(str(sl, "key", 100));
 
     Chain::SlotList next;
     json statuses = json::array();
@@ -2445,6 +2494,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         // While a new one loads (or if it doesn't), the stopped one stays in
         // the chain: still the delayed dry signal, so the latency holds.
         if (!slot && stopped) next.push_back(stopped);
+        else if (!slot && st["status"] == "loading" && i < before.size() && !wanted.count(before[i]->key))
+            next.push_back(before[i]);
         statuses.push_back(st);
     }
     // Plug-ins created for slots the page has since removed.

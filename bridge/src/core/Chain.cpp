@@ -333,6 +333,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             kept_ = 0;
             fadeFrom_ = INT32_MIN;
             ++resets_;
+            std::fill(std::begin(held_), std::end(held_), uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
                 s->plugin->reset();
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
@@ -345,6 +346,23 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         } else if (latency_ != epochLatency_) {
             realign = true;
             epochLatency_ = latency_.load();
+        }
+        // A new instrument in the first slot (a preset of another plug-in, Reload) hears the notes held now
+        // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit.
+        MidiEvent chased[kMaxEvents];
+        const Slot* inst = slots_.empty() ? nullptr : slots_.front().get();
+        if (inst && inst != noteSlot_ && noteSlot_) {
+            int k = 0;
+            for (int p = 0; p < 128 && k < kMaxEvents; ++p)
+                if (held_[p]) chased[k++] = {0, uint8_t(0x90), uint8_t(p), held_[p], 0};
+            for (int i = 0; i < nEvents && k < kMaxEvents; ++i) chased[k++] = events[i];
+            if (k > nEvents) events = chased, nEvents = k;
+        }
+        noteSlot_ = inst;
+        for (int i = 0; i < nEvents; ++i) {
+            const int kind = events[i].status & 0xF0, p = events[i].data1 & 0x7F;
+            if (kind == 0x90 && events[i].data2 > 0) held_[p] = events[i].data2;
+            else if (kind == 0x80 || kind == 0x90) held_[p] = 0;
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
