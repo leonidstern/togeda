@@ -361,8 +361,8 @@ your comment as usual. It goes on that frame and that spot.
 
 ![A pin on the picture, and its comment with the frame](images/picture-pin.png)
 
-- The pin shows on its frame, faded on the rest of the shot, and goes at the next cut. While the
-  project plays it's just its number.
+- The pin shows on its frame. While its comment is open it stays, faded, on the rest of the shot,
+  and goes at the next cut. While the project plays it's just its number.
 - Click a pin, or its marker in the ruler, to open its comment: the playhead goes to the pinned frame
   (while playing it stays). Drag your own pin or its edges to move or size it.
 - The comment card shows the frame with the pin on it, and the ruler pin has a small box.

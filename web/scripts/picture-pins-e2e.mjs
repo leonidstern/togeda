@@ -106,15 +106,20 @@ try {
   await anna.waitForSelector(`[data-picture-pin="${t.id}"]`, { timeout: 3000 });
   const solid = await anna.evaluate((id) => !document.querySelector(`[data-picture-pin="${id}"]`).className.includes("opacity-45"), t.id);
   ok("the pin shows on its frame", solid);
-  // An open comment's pin stays solid; closed, it fades off its frame.
+  // Off its frame only the open comment's pin shows, faded; a closed one's is gone (several at once got busy).
+  const pinAt = (sec) => anna.evaluate(async ([id, sec]) => { __arrange.locate(__arrange.model.framesToTicks(sec * __arrange.model.rate())); await new Promise((r) => setTimeout(r, 300)); return document.querySelector(`[data-picture-pin="${id}"]`)?.className ?? null; }, [t.id, sec]);
   await anna.evaluate(() => { const c = __arrange.collab(); if (c.openThread) c.toggleThread(c.openThread); });
-  await anna.evaluate(() => __arrange.locate(__arrange.model.framesToTicks(4 * __arrange.model.rate())));
-  await sleep(300);
-  const faded = await anna.evaluate((id) => document.querySelector(`[data-picture-pin="${id}"]`)?.className.includes("opacity-45"), t.id);
-  ok("faded on other frames of the same shot", faded === true);
-  await anna.evaluate(() => __arrange.locate(__arrange.model.framesToTicks(1 * __arrange.model.rate())));
-  await sleep(300);
-  ok("gone in another shot", await anna.evaluate((id) => !document.querySelector(`[data-picture-pin="${id}"]`), t.id));
+  ok("closed, it's gone from other frames of the shot", (await pinAt(4)) === null);
+  await anna.evaluate((id) => __arrange.collab().toggleThread(id), t.id);
+  ok("open, it stays faded on other frames of the same shot", (await pinAt(4))?.includes("opacity-45") === true);
+  ok("gone in another shot", (await pinAt(1)) === null);
+  // Opening a picture comment from its pin (ruler or picture) goes to its frame while stopped.
+  await anna.evaluate(() => { const c = __arrange.collab(); if (c.openThread) c.toggleThread(c.openThread); });
+  await pinAt(4.5);
+  await anna.evaluate((id) => __arrange.collab().showThread(id), t.id);
+  await sleep(200);
+  const cls = await anna.evaluate((id) => document.querySelector(`[data-picture-pin="${id}"]`)?.className ?? null, t.id);
+  ok("opening it from its pin goes to its frame", cls !== null && !cls.includes("opacity-45"), String(cls));
   // 3: the card has the frame, drawn with its box.
   await anna.evaluate((id) => __arrange.collab().showThread(id), t.id);
   await anna.waitForSelector("[data-frame-still] canvas", { state: "visible", timeout: 8000 }).catch(() => {});

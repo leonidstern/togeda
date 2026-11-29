@@ -4,8 +4,9 @@
 // the picture (collab.ts Piece "spot") so it sits on the same place at any
 // window size. Pin (the picture window's title bar) places one: click a point
 // or drag a box, and the New Comment box opens on it. A pin shows on its frame
-// and, faded, through the rest of its shot (cut mark to cut mark); while
-// playing only as a small dot. A click opens its thread; your own pins (any,
+// and, while its comment is open, faded through the rest of its shot (cut
+// mark to cut mark); while playing only as a small dot. A click opens its
+// thread and, while stopped, goes to its frame; your own pins (any,
 // for an editor) drag to move, a box's edges and corners to size it.
 
 import { useEffect, useRef, useState } from "react";
@@ -105,7 +106,11 @@ export function PicturePins() {
     if (t.resolved && c.openThread !== t.id) continue;
     const tt = tOf(c.tickOf(t.anchor));
     if (shotOf(tt) !== at.shot) continue;
-    list.push({ id: t.id, n: i + 1, spot: t.anchor.piece, on: pic.frame(tt) === at.frame, open: c.openThread === t.id, t });
+    // On its own frame every pin shows; through the rest of the shot only the open comment's, faded
+    // (all of them at once got busy with several pins in a shot: Leo 2026-11-29, "do it").
+    const on = pic.frame(tt) === at.frame, open = c.openThread === t.id;
+    if (!on && !open) continue;
+    list.push({ id: t.id, n: i + 1, spot: t.anchor.piece, on, open, t });
   }
   const d = c.draft;
   if (d?.k === "time" && d.piece?.k === "spot" && (shotOf(tOf(d.s)) === at.shot)) list.push({ id: null, n: n + 1, spot: d.piece, on: pic.frame(tOf(d.s)) === at.frame, open: true });
@@ -176,7 +181,7 @@ export function PicturePins() {
         // While playing a pin is a small dot; off its own frame it's faded.
         const dot = at.playing && !p.open;
         return (
-          <div key={p.id ?? "draft"} data-picture-pin={p.id ?? "draft"} className={cx("absolute", !p.on && !p.open && "opacity-45")} style={{ left, top, width: s.w * box.w, height: s.h * box.h }}>
+          <div key={p.id ?? "draft"} data-picture-pin={p.id ?? "draft"} className={cx("absolute", !p.on && p.id !== null && "opacity-45")} style={{ left, top, width: s.w * box.w, height: s.h * box.h }}>
             {isBox && !dot && <div className={cx("absolute inset-0 border border-dashed pointer-events-none", p.open ? "border-accent" : "border-white/80")} />}
             {isBox && p.open && movable && !at.playing && (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const).map((m) => (
               <span key={m} aria-hidden data-pin-edge={m} className={cx("absolute pointer-events-auto",
