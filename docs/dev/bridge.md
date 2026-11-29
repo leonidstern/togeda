@@ -555,6 +555,10 @@ wraps each format's Host: listing and scanning stay as they were, but
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no
   setting in the UI.
+  Prints (export, Render, Commit: `render:` chains) pass `Host::Start::group`
+  "print", so their copies sit in helpers of their own (`<key>#print`) that
+  end when the print's chain goes: a plug-in crashing in its own teardown
+  (Omnisphere, 2026-11-28) then can't take the playing instances with it.
 - A helper needs to make a plug-in without scanning: `Host::recipe()` gives
   one line (VST3: bundle, vendor, name; CLAP: the file) and the helper's
   host `learn()`s it before `create()`. AU and Test make it from the id.

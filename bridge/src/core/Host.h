@@ -220,6 +220,9 @@ public:
     struct Start {
         std::vector<uint8_t> state;
         std::vector<std::pair<std::string, float>> values;
+        // Plug-ins of one group share a helper process apart from the others' (RemoteHost): "print" for an
+        // export's or render's own copies, so their teardown can't take the playing ones with it.
+        std::string group;
     };
     struct Started {
         bool stateOk = true;

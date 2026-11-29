@@ -76,5 +76,28 @@ for (const buf of [256, 512, 1024]) {
   check(Math.abs(p - q) < 0.002 * RATE, "reading it six times a frame follows the engine as fast as reading it once");
 }
 
+// A Play whose engine waits at its start (first pages, plug-in blocks; Native before the app answers), then
+// runs: the playhead waits too, never runs ahead and snaps back, never steps back (Leo 2026-11-28, "playhead
+// on start glitching").
+for (const [name, wait] of [["browser, 600 ms wait", 600], ["native, 1.2 s wait", 1200]]) {
+  const c = new SmoothClock(), from = 10 * RATE;
+  let last = -Infinity, back = 0, lead = 0;
+  for (let t = 0; t < 3000; t += FRAME) {
+    const raw = t < wait ? from : from + Math.floor(((t - wait) / 1000) * RATE / 512) * 512;
+    const p = c.read(raw, true, RATE, 1000 + t);
+    if (p < last - 1) back++;
+    lead = Math.max(lead, (p - raw) / RATE * 1000);
+    last = p;
+  }
+  check(back === 0, `${name}: never steps back (${back} times)`);
+  check(lead < 80, `${name}: at most ${lead.toFixed(0)} ms ahead of the engine while it waits`);
+}
+// A slow display (a frame every 50 ms) across the end of a wait: the engine's next block is no jump back.
+{
+  const c = new SmoothClock(), r0 = 10 * RATE;
+  const a = c.read(r0, true, RATE, 1000), b = c.read(r0, true, RATE, 1050), d = c.read(r0 + 512, true, RATE, 1100);
+  check(a <= b && b <= d, `50 ms frames over a wait's end: ${((b - r0) / RATE * 1000).toFixed(1)} then ${((d - r0) / RATE * 1000).toFixed(1)} ms, never back`);
+}
+
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all ok");

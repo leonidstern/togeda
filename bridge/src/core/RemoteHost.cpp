@@ -784,7 +784,7 @@ public:
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
         if (pluginProcess() == PluginProcess::Off) return inner_->create(id, rate, maxFrames, std::move(done));
-        make(id, rate, maxFrames, json(), [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json&) { done(std::move(p), std::move(e)); });
+        make(id, rate, maxFrames, json(), {}, [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json&) { done(std::move(p), std::move(e)); });
     }
     // In the helper, right after it's made: its settings, values, and parameter list come back with it.
     void createStarted(const std::string& id, double rate, int maxFrames, Start start, StartedDone done) override {
@@ -792,7 +792,7 @@ public:
         json values = json::object();
         for (const auto& [k, v] : start.values) values[k] = v;
         const json extra = {{"state", base64Encode(start.state)}, {"values", values}};
-        make(id, rate, maxFrames, extra, [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+        make(id, rate, maxFrames, extra, start.group, [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
             std::shared_ptr<Started> started;
             if (p && r.contains("params") && r["params"].is_array()) {
                 started = std::make_shared<Started>();
@@ -815,12 +815,16 @@ public:
     }
 
 private:
-    void make(const std::string& id, double rate, int maxFrames, const json& extra,
+    void make(const std::string& id, double rate, int maxFrames, const json& extra, const std::string& group,
               std::function<void(std::unique_ptr<Plugin>, std::string, const json&)> done) {
         const PluginProcess mode = pluginProcess();
-        const std::string key = mode == PluginProcess::Together ? std::string("all")
-                                : mode == PluginProcess::PerPlugin ? id
-                                                                   : std::to_string(gNextInst.load()) + "#";
+        // A group (Start::group: an export's own copies) gets helpers of its own: Omnisphere crashed in its own
+        // teardown when an export's 11 copies were disposed, and took the 11 playing in the same helper with it
+        // (Leo 2026-11-28, "no audio" after Export). The group's helper ends when its last plug-in goes.
+        const std::string key = (mode == PluginProcess::Together ? std::string("all")
+                                 : mode == PluginProcess::PerPlugin ? id
+                                                                    : std::to_string(gNextInst.load()) + "#") +
+                                (group.empty() || mode == PluginProcess::PerInstance ? std::string() : "#" + group);
         std::shared_ptr<HelperLease> lease;
         {
             std::lock_guard<std::mutex> lock(mutex_);
