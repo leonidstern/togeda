@@ -31,8 +31,10 @@ void macPlayableCopy(const std::string& dir, std::function<void(double)> progres
       if (!ex) return (*answer)("", "macOS can't read this video");
       [NSFileManager.defaultManager createDirectoryAtPath:into withIntermediateDirectories:YES attributes:nil error:nil];
       NSString* base = from.lastPathComponent.stringByDeletingPathExtension;
+      // Never over an earlier copy (two videos can share a name): "<name> (H.264 2).mov" and on.
       NSString* to = [into stringByAppendingPathComponent:[base stringByAppendingString:@" (H.264).mov"]];
-      [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+      for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:to]; ++n)
+        to = [into stringByAppendingPathComponent:[base stringByAppendingFormat:@" (H.264 %d).mov", n]];
       ex.outputURL = [NSURL fileURLWithPath:to];
       ex.outputFileType = AVFileTypeQuickTimeMovie;
       ex.shouldOptimizeForNetworkUse = YES;

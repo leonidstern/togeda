@@ -18,6 +18,9 @@ export class CodeFrame {
   private pending: { kind: CodeKind; code: string } | null = null;
   private sent = -1;
   private sentPlaying = false;
+  private last: { t: number; playing: boolean } | null = null;
+  private doc = "";
+  private loaded = false;
   /** What the code reported once it ran: its length and cut marks, when it says. */
   onLoaded: (r: { duration: number | null; cuts: number[] | null }) => void = () => {};
   onError: (text: string) => void = () => {};
@@ -33,7 +36,7 @@ export class CodeFrame {
     const runtime = `${location.origin}/picture-frame.js`;
     // No network: only the frame's own script, and what the code carries inline (blob: and data: URLs).
     const csp = `default-src 'none'; script-src ${runtime} blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:`;
-    f.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script src="${runtime}"></script></head><body style="margin:0;background:#000"></body></html>`;
+    f.srcdoc = this.doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script src="${runtime}"></script></head><body style="margin:0;background:#000"></body></html>`;
     addEventListener("message", this.listen);
   }
 
@@ -44,8 +47,12 @@ export class CodeFrame {
     const d = m.data;
     if (d.togeda === "ready") {
       this.ready = true;
-      if (this.pending) this.post({ togeda: "load", ...this.pending });
       this.sent = -1;
+      if (this.pending) {
+        this.post({ togeda: "load", ...this.pending });
+        this.loaded = true;
+        if (this.last) this.time(this.last.t, this.last.playing);
+      }
     } else if (d.togeda === "loaded") this.onLoaded({ duration: d.duration ?? null, cuts: d.cuts ?? null });
     else this.onError(d.text);
   };
@@ -55,10 +62,16 @@ export class CodeFrame {
   load(kind: CodeKind, code: string) {
     this.pending = { kind, code };
     this.sent = -1;
-    if (this.ready) this.post({ togeda: "load", kind, code });
+    if (!this.loaded) { if (this.ready) { this.post({ togeda: "load", kind, code }); this.loaded = true; } return; }
+    // Again: a fresh document, so the code's own declarations, timers and onFrame callbacks start over
+    // (a classic script's `const` can't run twice in one page). Ready loads it and goes to the last time.
+    this.ready = false;
+    this.loaded = false;
+    this.el.srcdoc = this.doc;
   }
   /** The picture at `t` seconds of the code's own clock; sent only when it changed. */
   time(t: number, playing: boolean) {
+    this.last = { t, playing };
     if (!this.ready || !this.pending) return;
     if (Math.abs(t - this.sent) < 1e-4 && playing === this.sentPlaying) return;
     this.sent = t;

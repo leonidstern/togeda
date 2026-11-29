@@ -1696,7 +1696,17 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (folder.empty()) return r["error"] = "the project has no folder on this Mac yet", send(s, r), true;
         if (!plainName(name) || url.rfind("https://", 0) != 0) return r["error"] = "not an https address", send(s, r), true;
         const fs::path dir = folder / "Picture", file = dir / name;
-        if (!directlyIn(dir, file)) return r["error"] = "not a file name", send(s, r), true;
+        // The file is new: check its folder (made here, no symbolic links) and that nothing but a plain
+        // file already has the name; the name has no folders in it (plainName).
+        {
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            const auto fst = fs::symlink_status(file, ec);
+            const fs::path real = fs::canonical(dir, ec), home = fs::canonical(folder, ec);
+            if (real.empty() || home.empty() || !fs::is_directory(fs::symlink_status(dir, ec)) || real.parent_path() != home ||
+                (fs::exists(fst) && !fs::is_regular_file(fst)))
+                return r["error"] = "not a file name", send(s, r), true;
+        }
         std::weak_ptr<Session> weak = sp;
         auto download = platform_.download;
         std::thread([this, weak, onMain = onMain_, download, url, dir, file, req] {

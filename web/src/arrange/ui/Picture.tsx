@@ -236,7 +236,9 @@ export function PictureWindow() {
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   // As wide as fits: the screen's width, and its height with the title bar.
-  const tall = (innerHeight - 26) * aspect, maxW = Math.max(200, Math.min(innerWidth, tall >= 560 ? tall : (innerHeight - 52) * aspect));
+  // The wide title bar (26 px) only when the width it allows is 560 or more, after the screen's width.
+  const wide = Math.min(innerWidth, (innerHeight - 26) * aspect);
+  const maxW = Math.max(200, wide >= 560 ? wide : Math.min(innerWidth, (innerHeight - 52) * aspect, 559));
   const fit = (w: number) => Math.max(200, Math.min(w, maxW));
   const w = fit(box.w), h = w / aspect + barH(w);
   // At first right of the timeline, clear of the comments or history panel (300 px) when it's open.

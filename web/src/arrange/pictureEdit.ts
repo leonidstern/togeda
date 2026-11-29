@@ -237,10 +237,13 @@ export function createPictureEdit(d: PictureDeps) {
     if (!isCodeName(got.file.name)) { d.toast(`${got.file.name} isn't an .svg or .html file: choose Replace with New Cut… for a video.`); return; }
     const r = readCode(got.file.name, await got.file.text());
     if ("error" in r) { d.toast(`Can't use ${got.file.name}: ${r.error}.`); return; }
+    // Read it again: a collaborator may have changed the cut while the file was picked and read.
+    const now = model.video();
+    if (now?.id !== v.id) { d.toast(`The picture changed while ${got.file.name} was read: choose Update from File… again.`); return; }
     model.setVideoCode(v.id, r.text);
-    model.updateVideo({ ...v, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+    model.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
     if (r.cuts.length) model.setVideoCuts(v.id, r.cuts);
-    pic.attachCode(model.video() ?? v, got.handle);
+    pic.attachCode(model.video() ?? now, got.handle);
     d.toast(got.handle ? `${v.name} is updated, and saving ${got.file.name} updates it again while the project is open here.` : `${v.name} is updated from ${got.file.name}.`);
     d.invalidate();
   }

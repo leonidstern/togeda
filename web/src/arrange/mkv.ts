@@ -26,7 +26,6 @@ export type MkvFrame = { t: number; key: boolean; data: Uint8Array };
 
 /** Whether a file is EBML (WebM, Matroska), from its first bytes or its name. */
 export async function isMatroska(file: Blob & { name?: string }): Promise<boolean> {
-  if (file.name && /\.(webm|mkv)$/i.test(file.name)) return true;
   const b = new DataView(await file.slice(0, 4).arrayBuffer());
   return b.byteLength === 4 && b.getUint32(0) === EBML;
 }
@@ -140,7 +139,7 @@ export async function mkvFrames(file: Blob, info: MkvInfo, onFrame: (f: MkvFrame
     const tn = vint(d, 0);
     if (!tn || tn.v !== info.track.number || d.length < tn.n + 3) return;
     const rel = new DataView(d.buffer, d.byteOffset + tn.n, 2).getInt16(0), flags = d[tn.n + 2];
-    if (flags & 0x06) return; // laced video is very rare; such frames are skipped
+    if (flags & 0x06) throw new Error("this WebM or MKV file packs several video frames in one block (lacing), which Togeda doesn't read: use Make Playable Copy…, or an MP4 or MOV");
     if (onFrame({ t: sec(cluster + rel), key: key ?? !!(flags & 0x80), data: d.subarray(tn.n + 3) })) stop = true;
   };
   while (!stop && (pos < file.size || buf.length)) {

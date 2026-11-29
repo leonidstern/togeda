@@ -4304,7 +4304,7 @@ function pinnedFrames(o: Open, dir: string, all: boolean) {
   const args = [file];
   const paths: { id: string; path: string; body: string; timecode: string }[] = [];
   for (const c of pins) {
-    const sp = c.spot!, path = join(dir, `comment-${c.id}-${sp.timecode.replace(/[:;]/g, "-")}.jpg`);
+    const sp = c.spot!, path = join(dir, `comment-${String(c.id).replace(/[^A-Za-z0-9_-]/g, "_")}-${sp.timecode.replace(/[:;]/g, "-")}.jpg`);
     args.push("--pin", String(sp.videoSeconds), String(sp.x), String(sp.y), String(sp.w), String(sp.h), path);
     paths.push({ id: c.id, path, body: c.body, timecode: sp.timecode });
   }
@@ -4694,6 +4694,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
             if (now?.code && now.name === name) {
               m.setVideoCode(now.id, r.text);
               m.updateVideo({ ...now, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+              m.setVideoRate(rate);
               if (r.cuts.length) m.setVideoCuts(now.id, r.cuts);
               out.attached = "updated: the open window plays the new version on the same frame";
             } else {
