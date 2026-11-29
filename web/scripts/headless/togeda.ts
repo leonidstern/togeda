@@ -953,6 +953,7 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
     const r = await new Promise<{ code: number; json: string }>((ok) => {
       const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds), "--slot", String(o.slot ?? 0), "--of", String(o.of ?? 1)], { stdio: ["ignore", "pipe", "pipe"] });
       o.live?.(p);
+      p.on("error", (e) => ok({ code: 1, json: JSON.stringify({ error: `the player didn't start (${e.message})` }) }));
       let so = "";
       p.stdout.on("data", (d) => (so += d));
       p.stderr.on("data", (d) => String(d).split("\n").filter(Boolean).forEach((l) => { if (/togeda-listen: early/.test(l)) o.early?.(out); else if (process.env.TOGEDA_LISTEN_VERBOSE) say(l); }));
@@ -1170,6 +1171,8 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
       await playQueue(links.map((url) => ({ url, why: "" })), store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
         say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, shape: song.shape, vibe: song.vibe, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
+    // (A profile nothing was measured into isn't saved: an empty shape would read as a song.)
+    if (!p.songs.length) throw new Error([`${name}: nothing measured, so no profile was saved`, ...failed.map((f) => `  not added: ${f}`)].join("\n"));
     saveProfile(p);
     return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
       ...how.map((h) => `  ${h}`), ...failed.map((f) => `  not added: ${f}`)].join("\n"));

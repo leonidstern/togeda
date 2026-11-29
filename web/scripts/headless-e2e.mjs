@@ -236,6 +236,17 @@ try {
     for (const [n, bpm] of [["r1", 120], ["r2", 126], ["r3", 132]]) clicks(join(tmp, `${n}.wav`), 32, bpm);
     ok(/3 added, 3 songs/.test(togeda("taste", "add", "Clicks", join(tmp, "r1.wav"), join(tmp, "r2.wav"), join(tmp, "r3.wav"))) && existsSync(join(TD, "Clicks.json")), "taste add: three files into a profile (~/.togeda/taste)");
     ok(/introBars/.test(togeda("taste", "show", "Clicks")) && /Clicks\s+3 songs/.test(togeda("taste", "list")), "taste show and list");
+    // A link whose player made no sound (Leo 2026-11-29, Envato previews): an error, never a ✓, and no empty song saved.
+    {
+      const fake = join(tmp, "fake-listen.mjs");
+      writeFileSync(fake, `import { writeFileSync } from "node:fs"; const a = process.argv, out = a[a.indexOf("--out") + 1], n = 48000 * 30, b = Buffer.alloc(44 + n * 4);
+b.write("RIFF", 0); b.writeUInt32LE(36 + n * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(48000, 24); b.writeUInt32LE(192000, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 4, 40);
+writeFileSync(out, b); console.log(JSON.stringify({ title: "Silent", seconds: 30 }));`);
+      const bin = join(tmp, "fake-listen"); writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`); spawnSync("chmod", ["+x", bin]);
+      const r = spawnSync(process.execPath, [CLI, "taste", "add", "Silent", "https://example.com/preview.mp3", "--on-request"], { encoding: "utf8", env: { ...process.env, TOGEDA_AGENT: "test", TOGEDA_LISTEN_BIN: bin, TOGEDA_TASTE_DIR: TD } });
+      const said = r.stdout + r.stderr;
+      ok(/no audio captured/.test(said) && !/sound ✓/.test(said) && !existsSync(join(TD, "Silent.json")), `taste add: a link that played silence says so and saves nothing (${said.trim().split("\n").pop()})`);
+    }
     const tc = json("taste", "check", E, "Clicks").result;
     ok(tc.profile === "Clicks" && Array.isArray(tc.outside) && typeof tc.measures === "object", `taste check: where the project falls outside the profile (${tc.outside[0]})`);
     ok(json("compare", E, "--taste", "Clicks").result.taste?.profile === "Clicks", "compare --taste");

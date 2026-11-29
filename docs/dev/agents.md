@@ -762,6 +762,7 @@ download path in Togeda.
 
 - **Only on request**: an agent plays a link only when the person asked for it;
   `taste add` refuses links without `--on-request`. Files and folders need nothing.
+  A link straight to an audio file (a store's preview .mp3, .m4a, .wav…) plays in an audio element of the player's own page, under the same rules (Leo 2026-11-29: Envato previews had come back as empty songs). A track that played nothing or only silence, or under 15 s, is an error ("no audio captured"), never a ✓, and a profile nothing was measured into isn't saved. A store listing (Envato Elements' music search) is read for preview files in the page; Envato loads them only when a play button is pressed, so such a page says "nothing played": pass the preview links themselves.
 - **Polite**: each track once ever (its address in
   ~/.togeda/taste/links/links.json; `--refresh` plays it again) and at most 50
   tracks a day per site (`--limit n`), then it says when it continues.
