@@ -248,6 +248,10 @@ Agent** instead of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
 says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
 reply and choose **Ask Agent**: it remembers what it did in that thread.
+To ask about one piece, right-click it (some notes, a track, a plug-in, an
+automation lane) and choose **Ask Agent…**: the agent works on just that.
+What it changes shows in your thread, with **Listen**, **Before** and
+**After**, **Revert** and **Keep**.
 While it works, a line by its name says what it's on ("Bouncing the verse").
 When it needs you to decide, it offers two to six choices with its
 recommendation: tap one and it goes on. A finished ask closes the comment.

@@ -412,6 +412,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
   # togeda-render and the plug-in host are built (about 10 s).
   run_e2e cli-gaps-test
+  # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
+  # an asked agent's thread on its commits (about 5 s).
+  run_e2e comment-pieces-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).

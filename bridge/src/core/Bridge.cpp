@@ -2014,6 +2014,10 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
         "use them before answering, and never say togeda can't do something before trying `togeda help <command>`. "
         "First read the whole thread: `togeda comments . --all` lists every comment with its place (track, bars) and every reply; "
         "this thread is " + thread + ". Its newest words are below, but the earlier ones are part of the ask. "
+        // Rec 2 and 3 of the comment menu page (Leo 2026-11-29): a comment can point at notes, a track, a plug-in, a
+        // lane or a slot, with the command that reads it; and `diff --comment` is what changed since it was written.
+        "When the comment points at a piece (`piece` and `read` in its listing), work on that piece and leave the rest as it is; "
+        "`togeda diff . --comment " + thread + "` says what changed since the person wrote it. "
         "Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). "
         "If it will take more than about a minute, say what you're on with `" + R + " --progress \"<what you're on now>\"` and a new line when the step changes. "
         "When it's done: `" + R + " --done \"<what you heard and what changed>\"`. "
@@ -2026,7 +2030,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
         "The newest words in the thread: " + text;
     // The person's own shell (a login zsh) finds claude and node where their Terminal does.
     const std::string script =
-        "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude; "
+        "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude TOGEDA_THREAD=\"$6\"; "
         "command -v claude >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1 || exit 126; "
         "a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); "
         // The guide and every command, from the togeda this run uses, as the agent's system prompt (Leo 2026-11-28,
@@ -2045,7 +2049,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
         ProcessOptions po;
         po.cancel = cancel.get();
         po.background = true;
-        const int rc = runProcess({"/bin/zsh", "-lc", script, "zsh", dir.string(), prompt, resume, out.string(), err.string()},
+        const int rc = runProcess({"/bin/zsh", "-lc", script, "zsh", dir.string(), prompt, resume, out.string(), err.string(), thread},
                                   15 * 60 * 1000, po);
         json done = {{"t", "agentDone"}, {"project", project}, {"thread", thread}, {"ok", false}};
         if (rc == 127) done["message"] = "Claude Code isn't installed on this Mac (claude.com/claude-code).";

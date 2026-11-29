@@ -22,7 +22,7 @@ import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
-import { mountCollab, type Collab } from "./collab";
+import { mountCollab, type Anchor, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
@@ -795,6 +795,7 @@ function newSession() {
     selectClips: (ids) => select(ids),
     invalidate: () => invalidate(),
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
+    pieceItems: (piece) => askItems({ k: "song", piece }, { comment: true }),
     launcher,
     transport: {
       playing: () => engine.playing(),
@@ -1140,7 +1141,7 @@ const ctx: Ctx = {
     autoTarget: (track, from, to) => autoEdit.setTarget(track, from, to),
     autoLaneShown: (track, target, on) => autoEdit.setShown(track, target, on),
     autoMode: (track, mode) => autoEdit.setMode(track, mode),
-    autoMenu(track, target, x, y) { openMenu(x, y, autoEdit.menu(track, target, null)); },
+    autoMenu(track, target, x, y) { openMenu(x, y, laneMenu(track, target, null)); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
@@ -1164,6 +1165,7 @@ const ctx: Ctx = {
     setNativeExclusive: (on) => setNativeExclusive(on),
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
+    pieceItems: (anchor, o) => askItems(anchor, o),
     insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, fxMenu(sel, track, unit)); invalidate(); },
     fxMenu: (track, unit, o) => forRole(fxMenu(track === model.masterId() ? "master" : track, track, unit, o)),
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
@@ -6416,11 +6418,25 @@ function cmd(id: string, over: { label?: string; run?: () => void; disabled?: bo
   };
 }
 
+/**
+ * Ask Agent… under Add Comment… (Leo 2026-11-29, rec 1 of the comment menu page): the New Comment box on exactly
+ * this piece, with Ask Agent its main button (in a browser, a comment to @Claude). `comment` adds Add Comment… too,
+ * for menus that had none.
+ */
+function askItems(anchor: Anchor | null, o: { comment?: boolean } = {}): MenuEntry[] {
+  const off = !collab?.canComment() || !anchor;
+  const on = (ask: boolean) => () => { if (anchor) collab?.commentOn(anchor, { ask }); };
+  return [
+    ...(o.comment ? [{ id: "comment-piece", label: "Add Comment…", disabled: off, run: on(false) }] : []),
+    { id: "ask-agent", label: "Ask Agent…", disabled: off, run: on(true) },
+  ];
+}
+
 function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (h.area !== "lane") return rulerMenu(h.tick);
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "tempo") return tempoEdit.menu(h.tick, x, y);
-  if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
+  if (row?.kind === "auto" && row.laneId) return laneMenu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master" && !menuProbe) st.selectedTrack = row.trackId;
   const takeItems: MenuEntry[] = [];
@@ -6476,11 +6492,13 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       ...(c?.notes ? ["-" as const, cmd("duplicate-alias"), cmd("link-aliases"), cmd("unlink-alias")] : []),
       "-",
       { id: "comment-clip", label: "Add Comment to Clip", disabled: !commenting, run: () => collab?.openNewComment() },
+      ...askItems(c ? { k: "clip", clip: c.id, dt: 0, dl: model.clipEnd(c) - c.span.s } : null),
     ];
   }
   if (inRange) return [
     ...takeItems,
     { id: "comment-selection", label: "Add Comment to Selection", disabled: !commenting, run: () => collab?.openNewComment() },
+    ...askItems(st.range ? { k: "time", s: st.range.s, e: st.range.e, track: st.range.tracks.length === 1 ? st.range.tracks[0] : null } : null),
     { id: "loop-selection", label: "Loop Selection", run: loopSelection },
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
     "-",
@@ -6503,6 +6521,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
     { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(tick) },
     { id: "comment-here", label: "Add Comment Here", disabled: !commenting, run: () => collab?.commentAt(tick) },
+    ...askItems({ k: "time", s: Math.max(0, Math.round(tick)), e: null, track }),
     "-",
     cmd("new-track"), cmd("new-midi-track"),
     ...(track && model.track(track)?.midi ? [cmd("insert-midi-clip", { run: () => insertMidiClip({ track, tick: snap(tick) }) })] : []),
@@ -6536,6 +6555,7 @@ function rulerMenu(tick: number): MenuEntry[] {
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(t) },
     { id: "section-here", label: "Add Section Here", edit: true, run: () => addSection(t) },
     { id: "comment-here", label: "Add Comment Here", disabled: !collab?.canComment(), run: () => collab?.commentAt(t) },
+    ...askItems({ k: "time", s: Math.max(0, Math.round(t)), e: null, track: null }),
     tempoEdit.addItem(tick),
   ];
   if (sec) {
@@ -6636,6 +6656,8 @@ function fxMenu(sel: string, track: string, unit: string, o: { configure?: (() =
     ...(rack || s!.rack ? [{ id: "fx-ungroup", label: "Ungroup Plug-ins", keys: keyOfId("ungroup-fx"), disabled: ro,
       run: () => { st.selectedTrack = sel; st.fx = true; ungroupFx(unit); } }] : []),
     "-",
+    // On the plug-in, at what you hear now (rec 2): the agent reads its settings (`togeda fx … show`).
+    ...(s ? [...askItems({ k: "time", s: Math.max(0, Math.round(heardTick())), e: null, track: t.id, piece: { k: "fx", slot: s.key, name: s.name } }, { comment: true }), "-" as const] : []),
     { id: "fx-delete", label: rack ? `Delete ${name} and Its Plug-ins` : `Delete ${name}`, keys: rack ? undefined : keyOfId("delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
@@ -6666,6 +6688,16 @@ function selectTrackClips(id: string | null) {
  * Order: name and color, state, routing and views, grouping, then the big ones last. Height, moving tracks and
  * New Track are in the menu bar's Track and View menus (the toolbar's More in a browser).
  */
+/** An automation lane's menu, with Add Comment… and Ask Agent… on the lane (its selected range, else here). */
+function laneMenu(track: string, target: AutoTarget, tick: number | null): MenuEntry[] {
+  const node = autoEdit.nodeOf(track), sel = node && st.autoSel?.node === node && st.autoSel.target === target && st.autoSel.e > st.autoSel.s ? st.autoSel : null;
+  const at = sel ? { s: sel.s, e: sel.e } : { s: Math.max(0, Math.round(tick ?? heardTick())), e: null };
+  return [...autoEdit.menu(track, target, tick), "-",
+    ...askItems({ k: "time", ...at, track, piece: { k: "lane", target, name: targetName(target, node) } }, { comment: true })];
+}
+/** A comment on a whole track (rec 2): pinned at the project's start on its row. */
+const wholeTrack = (id: string): Anchor => ({ k: "time", s: 0, e: null, track: id, piece: { k: "track" } });
+
 function trackMenu(id: string): MenuEntry[] {
   const t = model.track(id);
   if (!t) return [];
@@ -6685,6 +6717,8 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...ioMenu(id),
     showFx,
+    "-",
+    ...askItems(wholeTrack(id), { comment: true }),
     "-",
     { ...deleteOne, id: "delete-return", label: "Delete Return Track", run: () => {
       model.deleteTrack(id);
@@ -6752,6 +6786,8 @@ function trackMenu(id: string): MenuEntry[] {
     ]),
     mixMenu,
     vcaMenu,
+    "-",
+    ...askItems(wholeTrack(id), { comment: true }),
     "-",
     ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
     ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),

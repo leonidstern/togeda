@@ -101,6 +101,21 @@ The pop-up offers:
 
 ![New Comment box](images/new-comment.png)
 
+**Point at exactly what you mean.** Right-click almost anything and choose
+**Add Comment…** or **Ask Agent…**: notes in the piano roll, a track's
+header, a plug-in, an automation lane, a clip slot or a scene, as well as
+clips, a selection and the ruler. The New Comment box opens on that piece,
+such as "2 notes, 5.1.1 to 5.3.1 · Bass" or "Pro-Q 3 · Vox". A comment on
+notes follows the notes when you move them.
+
+- **Ask Agent…** makes **Ask Agent** the box's main button in the Togeda
+  app, so Return sends it to the agent (see [Ask an agent from a
+  comment](03-togeda-app.md#togeda-on-your-mac)). In a browser it starts the
+  comment with **@Claude**, for an agent that reads the project's comments.
+- An agent reads what the comment points at, works on that piece and leaves
+  the rest alone. It also sees what has changed since you wrote it, so it
+  knows what you heard.
+
 To put a comment straight on the timeline, press **C**, or choose **Pick a
 Spot on the Timeline…** in the pop-up. With
 [Logic keys](11-shortcuts.md#key-sets-pro-tools-live-or-logic)
