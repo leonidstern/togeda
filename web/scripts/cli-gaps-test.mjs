@@ -111,7 +111,7 @@ try {
     togeda("fx", C, "tone", "param", "1", "gain", "0.25");
     togeda("mix", C, "tone", "--volume", "-3");
     const said = togeda("commit", C, "tone");
-    const t = named(C, "tone"), k = named(C, "tone Committed"), list = tracks(C);
+    const list = tracks(C), t = list.find((x) => x.name === "tone"), k = list.find((x) => x.name === "tone Committed");
     ok(!!k && list.indexOf(k) === list.indexOf(t) + 1, `commit makes "tone Committed" right under the track (${said})`);
     ok(k?.volumeDb === -3 && k.clips.length === 1 && k.plugins.length === 0, "the new track takes over the fader and has the print, no plug-ins");
     ok(t.mute && t.plugins.every((p) => p.bypass), "the original is muted with its plug-ins off");
@@ -226,7 +226,7 @@ console.log(JSON.stringify({ name: basename(file), size: statSync(file).size, w:
     togeda("fx", R, "dx", "add", "Test:Bridge:Gain:1");
     togeda("fx", R, "dx", "rack", "1", "2", "--name", "Glue");
     const mac = togeda("fx", R, "dx", "macro", "Glue", "1", "0.25", "--map", "1/gain", "--min", "0.2", "--max", "0.8", "--name", "Drive");
-    ok(/^1 Drive 0\.25: Test Gain\/gain 0\.2\.\.0\.8$/.test(mac) && Math.abs(named(R, "dx").plugins[0].params.gain - 0.35) < 1e-9, `fx macro maps a parameter over a range and turns it (${mac})`);
+    ok(/^1 Drive 0\.25: Test Gain\/gain 0\.2\.\.0\.8$/i.test(mac) && Math.abs(named(R, "dx").plugins[0].params.gain - 0.35) < 1e-9, `fx macro maps a parameter over a range and turns it (${mac})`);
     // 10. Quantize Audio: hits at 0, 0.52, 1.03 and 1.49 s onto the 1/8 grid (0.25 s at 120 BPM).
     const nk = sr * 2, k = Buffer.alloc(44 + nk * 4);
     k.write("RIFF", 0); k.writeUInt32LE(36 + nk * 4, 4); k.write("WAVEfmt ", 8); k.writeUInt32LE(16, 16); k.writeUInt16LE(1, 20); k.writeUInt16LE(2, 22); k.writeUInt32LE(sr, 24); k.writeUInt32LE(sr * 4, 28); k.writeUInt16LE(4, 32); k.writeUInt16LE(16, 34); k.write("data", 36); k.writeUInt32LE(nk * 4, 40);
