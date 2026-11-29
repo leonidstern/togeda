@@ -103,7 +103,8 @@ public:
     // the time, written at most once a second while the window looks), and asks through .togeda-inbox/ instead of
     // writing the song file: "<id>.flush" (write the song now, so I read your latest) or "<id>.togeda" (my edits:
     // bring them in and write). The window answers each with "<id>.done" ("ok" or why not).
-    struct InboxItem { std::string id, kind; fs::path file; };  // kind "flush" or "edit"
+    // kind "flush", "edit" or "ask" (a question for the window as JSON, its body: selection, show; agent comms)
+    struct InboxItem { std::string id, kind; fs::path file; std::string body; };
     // inbox: the page answers the inbox; dirty: the window has edits not in the song file yet (agents skip asking
     // for a save when it hasn't, headless speed rec 2).
     void heartbeat(const std::string& project, bool inbox = true, bool dirty = true);
@@ -113,6 +114,9 @@ public:
     std::vector<InboxItem> inbox(const std::string& project) const;
     // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.
     void inboxDone(const std::string& project, const std::string& id, const std::string& answer);
+    // The window's live events for agents (`togeda watch --window`): one JSON line each in .togeda-events.jsonl,
+    // the newest 1 MB kept.
+    void event(const std::string& project, const std::string& line);
 
     // Seconds since 1970; tests set their own clock.
     std::function<double()> now;

@@ -1489,7 +1489,7 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture" && t != "songInboxDone" && t != "songRelink" && t != "songDirty")
+        t != "songCheck" && t != "songPicture" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1543,6 +1543,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         json inbox = json::array();
         for (const auto& it : songs_->inbox(project)) {
             json x = {{"id", it.id}, {"kind", it.kind}};
+            if (it.kind == "ask") x["body"] = it.body;
             if (it.kind == "edit") {
                 Offer o{randomHex(12), "togeda", it.file.stem().string(), it.file};
                 offers_[o.token] = o;
@@ -1561,6 +1562,11 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             if (changed) songs_->seen(project);
         }
         return send(s, r), true;
+    }
+    //   songEvent {project, line}: one of the window's live events for agents (togeda watch --window).
+    if (t == "songEvent") {
+        if (songConn_ == s.conn->id && songProject_ == project) songs_->event(project, str(msg, "line", 16384));
+        return true;
     }
     //   songDirty {project, dirty}: whether the window has edits the song file doesn't (agents skip a save request
     //   when it hasn't); the heartbeat says so at once.
@@ -1587,8 +1593,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     }
     //   songInboxDone {project, id, error?}  ->  songInboxDone {}: the inbox item goes, "<id>.done" answers the agent.
     if (t == "songInboxDone") {
-        const std::string err = str(msg, "error", 400);
-        songs_->inboxDone(project, str(msg, "id", 40), err.empty() ? "ok" : err);
+        const std::string err = str(msg, "error", 400), answer = str(msg, "answer", 256 * 1024);
+        songs_->inboxDone(project, str(msg, "id", 40), !err.empty() ? err : !answer.empty() ? answer : "ok");
         return send(s, {{"t", "songInboxDone"}, {"req", req}}), true;
     }
     // The project's picture from its folder's Picture (Leo 2026-11-28, "build it"): an agent's

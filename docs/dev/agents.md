@@ -193,7 +193,18 @@ the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
 after each bounce the least recently used chains go until the host fits (11
 Omnispheres held 6.2 GB). labit demo score 8: one track changed 3.9 → 1.2 s,
 a tempo change (every chain) 13.3 → 4.2 s, loudness per 2 s within 0.2 dB of
-a fresh print. Edit's Revert
+a fresh print.
+
+**Agents and the window talk** (Leo 2026-11-29, "do recs and 5"): asks
+(`<id>.ask`, a JSON body inline in `songCheck`; the answer in `<id>.done`, up to
+256 KB): `togeda selection` (tracks, range, clips, selected notes, playhead)
+and `togeda show <bars> [--track] [--play]` (selects, reveals, locates, plays;
+main.tsx `onAgentAsk`). `togeda watch --window` tails the folder's
+`.togeda-events.jsonl` (Bridge `songEvent`, the newest 1 MB): `edit` (Undo's
+name, one per burst), `comment`, `play`/`stop`/`position` (bar), `select`.
+Agent cursor: after the window brings a run in, the start of the newest agent
+edit's places is drawn as a playhead in the agent's color (`placeAgent`,
+`agentsNow`) while it's at work (2 quiet minutes). Edit's Revert
 Agent Edit (the window's smart undo) reads the same names. Plug-in ids in a
 command are written as the plug-in's name ("fx Bass add Omnisphere"). A project
 `togeda new` made carries meta `madeBy`. Until a person's first edit (any commit

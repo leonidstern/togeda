@@ -686,15 +686,17 @@ export class BridgeClient {
    * this app wrote or saw it: then a token to read it (openRead), and the
    * sounds another writer put in Audio Files. An older app never says so.
    */
-  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[]; inbox: { id: string; kind: "flush" | "edit"; token?: string }[] }> {
+  async songCheck(project: string): Promise<{ changed: boolean; token?: string; audio: string[]; inbox: { id: string; kind: "flush" | "edit" | "ask"; token?: string; body?: string }[] }> {
     const m = await this.request({ t: "songCheck", project, inbox: true }, 10_000); // inbox: this page answers agents' asks
     if (m.t !== "songChecked") return { changed: false, audio: [], inbox: [] };
     return { changed: m.changed, token: m.token, audio: m.audio, inbox: m.inbox ?? [] };
   }
   /** An agent's ask is answered: it goes from the inbox, and "<id>.done" tells the agent (`error`: why not). */
-  async songInboxDone(project: string, id: string, error?: string): Promise<void> {
-    await this.request({ t: "songInboxDone", project, id, ...(error ? { error } : {}) }, 10_000);
+  async songInboxDone(project: string, id: string, error?: string, answer?: string): Promise<void> {
+    await this.request({ t: "songInboxDone", project, id, ...(error ? { error } : {}), ...(answer ? { answer } : {}) }, 10_000);
   }
+  /** One live event for agents watching the window (`togeda watch --window`), a JSON object. */
+  songEvent(project: string, event: Record<string, unknown>) { this.send({ t: "songEvent", project, line: JSON.stringify({ at: Date.now(), ...event }) }); }
   /**
    * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):
    * a token to read it (openRead) and its size, or null when it isn't there (or the app is older).
