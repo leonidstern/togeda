@@ -1,7 +1,7 @@
 // What a code picture says about itself (no zod, so the command line stays small).
 // Animation and code as the picture (Leo 2026-11-29, "what about svg animation
 // and code", recs 14-17 of the picture pins page). An animated .svg (SMIL or
-// CSS) or an .html page (CSS, Web Animations, GSAP, canvas reading
+// CSS) or an .html page (CSS, Web Animations, canvas reading
 // togeda.time) is the picture track's video. Its text is in the project
 // (model.ts videoCode, a LoroText per cut), so it goes to everyone the project
 // is shared with and into the .togeda, and an edit to it (in an editor, by an

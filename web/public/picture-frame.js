@@ -39,8 +39,6 @@
       if (svg.ownerSVGElement || typeof svg.setCurrentTime !== "function") continue;
       try { svg.pauseAnimations(); svg.setCurrentTime(s); } catch { /* no SMIL */ }
     }
-    const g = window.gsap;
-    if (g && g.globalTimeline) { try { g.globalTimeline.pause(); g.globalTimeline.time(s, false); } catch { /* not GSAP's */ } }
     for (const fn of fns.slice()) { try { fn(s); } catch (e) { say({ kind: "error", text: String(e && e.message || e).slice(0, 300) }); } }
     dispatchEvent(new CustomEvent("togeda:time", { detail: s }));
   }

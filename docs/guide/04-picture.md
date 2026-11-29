@@ -387,7 +387,7 @@ the picture: title sequences, lyric videos, UI animations, generative visuals. C
 ![An animated SVG as the picture](images/picture-code.png)
 
 - Togeda holds the clock. Every animation on the page (SVG animation, CSS animations and
-  transitions, Web Animations, GSAP) is paused and set to the playhead's frame, so it plays in
+  transitions, Web Animations) is paused and set to the playhead's frame, so it plays in
   sync, scrubs and loops like a video.
 - A page that draws for itself (canvas, WebGL) reads `togeda.time` or calls `togeda.onFrame(t =>
   …)`.
