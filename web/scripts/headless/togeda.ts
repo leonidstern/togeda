@@ -375,9 +375,17 @@ function renderJsonAsync<T = any>(args: string[], maxBuffer?: number): Promise<T
   }));
 }
 /** A file's samples through togeda-render decode (planar float32 in `out`), a view per channel. */
+/** A whole file, also past readFileSync's 2 GiB (a 2 h 15 min take; Mac test 2026-11-29): read in 1 GiB parts. */
+function readBig(path: string): Buffer {
+  const size = statSync(path).size;
+  if (size < 2 ** 31 - 1) return readFileSync(path);
+  const b = Buffer.allocUnsafe(size), fd = openSync(path, "r");
+  try { for (let at = 0; at < size;) { const n = readSync(fd, b, at, Math.min(2 ** 30, size - at), at); if (n <= 0) break; at += n; } } finally { closeSync(fd); }
+  return b;
+}
 function decodeF32(file: string, out: string): { frames: number; channels: Float32Array[] } {
   const info = renderJson<{ frames: number; channels: number }>(["decode", file, out]);
-  const buf = readFileSync(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+  const buf = readBig(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
   return { frames: info.frames, channels: Array.from({ length: info.channels }, (_, c) => all.subarray(c * info.frames, (c + 1) * info.frames)) };
 }
 /**
@@ -394,7 +402,7 @@ function clipPcm(o: Open, c: Clip): Float32Array[] {
 function pcmOf(path: string): Float32Array[] {
   const had = pcmKept.get(path);
   if (had) return had;
-  const b = readFileSync(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
+  const b = readBig(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
   let out: Float32Array[] | null = null;
   if (b.length > 12 && tag(0) === "RIFF" && tag(8) === "WAVE") {
     let fmt = 0, ch = 0, rate = 0, bits = 0;
@@ -3015,7 +3023,7 @@ function data(o: Open) {
     }),
     clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.notes ? { notes: c.notes.length } : {}),
       ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
-      ...(c.fades && c.xf ? { crossfade: +(c.xf / RATE).toFixed(3) } : {}),
+      ...(c.fades && c.xf !== null ? { crossfade: +(c.xf / RATE).toFixed(3), ...(c.xf === 0 ? { crossfadeAfter: +(c.fades[0] / RATE).toFixed(3) } : {}) } : {}),
       ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
       ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
     automation: Object.fromEntries([...m.autoLanes().values()].filter((l) => l.node === t.id && l.pts.length)
@@ -5071,20 +5079,38 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     walk(from);
     if (!takes.length) throw new Error(`no audio files in ${a.flags.in}`);
     if (!dry) mkdirSync(to, { recursive: true });
+    // What each take gave last time, by its size and time and the options (in the save folder): a rerun reads only
+    // takes that are new or changed (a rerun of 1,587 takes analysed them all again, 24 min; Mac test 2026-11-29).
+    const indexFile = join(to, ".togeda-loops.json"), opts = JSON.stringify([LOOPS_VERSION, loopLengths(a) ?? null, beats, per, min, xfMs]);
+    let index: Record<string, { size: number; mtime: number; opts: string; files: string[]; said?: string }> = {};
+    try { index = JSON.parse(readFileSync(indexFile, "utf8")); } catch { /* first run */ }
+    const keep = () => { if (!dry) try { writeFileSync(indexFile, JSON.stringify(index)); } catch { /* a full disk */ } };
+    // A take kept as WAV and MP3 (or any two formats) is one take: the first in this order is read, the rest skipped.
+    const rank = (f: string) => [".wav", ".wave", ".aif", ".aiff", ".flac", ".caf", ".m4a", ".mp3", ".ogg"].indexOf(extname(f).toLowerCase());
+    const byTake = new Map<string, string>();
+    for (const f of [...takes].sort((x, y) => rank(x) - rank(y))) { const k = join(dirname(f), basename(f).replace(/\.[^.]+$/, "")).toLowerCase(); if (!byTake.has(k)) byTake.set(k, f); }
     const lines: string[] = [];
-    let saved = 0, had = 0;
+    let saved = 0, had = 0, same = 0, unchanged = 0;
     for (const f of takes) {
       const take = basename(f).replace(/\.[^.]+$/, "");
+      if (byTake.get(join(dirname(f), take).toLowerCase()) !== f) { same++; continue; }
+      const st = statSync(f), was = index[resolve(f)];
+      if (was && was.size === st.size && was.mtime === st.mtimeMs && was.opts === opts && was.files.every((x) => existsSync(join(to, x)))) { unchanged++; had += was.files.length; continue; }
+      const made: string[] = [];
       try {
         const { loops, keyAt } = await loopsIn(f, { lengths: loopLengths(a), xfMs, beatsPerBar: beats });
         const good = bestLoops(loops, per).filter((x) => x.score >= min && !x.notes.some((n) => n.startsWith("its kicks drift")));
-        if (!good.length) { lines.push(`${take}: no loop scores ${min} or more${loops.length ? ` (best ${Math.round(Math.max(...loops.map((x) => x.score)))})` : ""}`); continue; }
+        if (!good.length) {
+          lines.push(`${take}: no loop scores ${min} or more${loops.length ? ` (best ${Math.round(Math.max(...loops.map((x) => x.score)))})` : ""}`);
+          index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: [] }; continue;
+        }
         const ch = pcmOf(f);
         for (const x of good) {
           const k = keyAt(x.s)?.replace(/\s*major$/i, "").replace(/\s*minor$/i, "m");
           const bpmText = Number.isInteger(r1(x.bpm)) ? String(r1(x.bpm)) : r1(x.bpm).toFixed(1);
           const name = `${take} · ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} · ${x.bars} bar${x.bars > 1 ? "s" : ""} · ${bpmText} BPM${k ? ` · ${k}` : ""}.wav`;
           const out = join(to, name.replace(/[/\\:]/g, "-"));
+          made.push(basename(out));
           if (existsSync(out)) { had++; continue; }
           if (dry) { lines.push(`would save ${basename(out)}  (score ${Math.round(x.score)})`); continue; }
           // The end's last xf frames fade into the audio before the start, which plays on into the start itself.
@@ -5100,11 +5126,15 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
           writeFileSync(out, floatWav(chs, bextChunk({ at: 0, rate: RATE, description: `${take} bars ${x.bar + 1}-${x.bar + x.bars}`, channels: chs.length, bits: 32, float: true })));
           lines.push(`saved ${basename(out)}  (score ${Math.round(x.score)})`); saved++;
         }
+        index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: made };
       } catch (e) {
         lines.push(`${take}: ${e instanceof Error ? e.message.replace(/^[^:]*: /, "") : e}`);
+        if (/no steady beat|too short/.test(String(e))) index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: [] };
       } finally { pcmKept.delete(f); }
+      if (!dry && (saved + unchanged) % 20 === 0) keep();
     }
-    lines.push(`${takes.length} take${takes.length > 1 ? "s" : ""}: ${dry ? "nothing saved (--dry-run)" : `${saved} loop${saved === 1 ? "" : "s"} saved to ${a.flags.save}`}${had ? `, ${had} already there` : ""}; find them: togeda sounds --in ${JSON.stringify(String(a.flags.save))}`);
+    keep();
+    lines.push(`${takes.length} take${takes.length > 1 ? "s" : ""}: ${dry ? "nothing saved (--dry-run)" : `${saved} loop${saved === 1 ? "" : "s"} saved to ${a.flags.save}`}${had ? `, ${had} already there` : ""}${unchanged ? `, ${unchanged} take${unchanged > 1 ? "s" : ""} unchanged since the last run` : ""}${same ? `, ${same} other format${same > 1 ? "s" : ""} of the same take${same > 1 ? "s" : ""} skipped` : ""}; find them: togeda sounds --in ${JSON.stringify(String(a.flags.save))}`);
     return lines.join("\n");
   }
   if (cmd === "loop" && rest[0] && AUDIO_EXT.test(rest[0]) && !rest[0].endsWith(".togeda")) {

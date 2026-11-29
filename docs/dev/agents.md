@@ -499,10 +499,12 @@ tone against the beat before the start, the hard cut's click; over the loop the
 bars' drift and how much the next loop's length sounds like it (repeats);
 starting on a section line counts as a phrase, running from inside a section
 into the next is marked, and so is a loop whose low-end hits (kicks, bass
-notes) drift across its beats (their phase on the eighths spread out, under
-30% together: the tempo found is wrong there, or the take changes tempo; a
-23-minute jam read 108.8 for 136); when a third of the loops are, the list
-starts with a warning. Beat 1 is a vote over the take's beats (do recs, Leo
+notes) fit a sixteenth grid at one of the beat finder's usual slips (x 2/3,
+3/4, 4/5, 5/4, 4/3, 3/2) clearly better than at the tempo found (the phases'
+circular mean length, 0.25 more and under 0.3 at the tempo found: a 23-minute
+jam read 108.8 for 136, a choir loop 94.7 for 142); held against eighths alone,
+bass on the off-sixteenths marked 10 of 12 real takes. When a third of the
+loops are marked, the list starts with a warning. Beat 1 is a vote over the take's beats (do recs, Leo
 2026-11-29): which beat of 4 the chord changes (chroma), sound changes and
 kicks land on most (`chooseDownbeat`). With pitched material "repeats" also
 compares each bar's chroma, and a seam whose next chord isn't its first is
@@ -527,7 +529,10 @@ cut; a pick that "cuts a tail" suggests it. `loop --in <folder> --save
 drifting kicks) as float WAVs exactly their bars long, the last 15 ms faded
 into the audio before the start so the file loops by itself, named "<take> ·
 bars a-b · N bars · 121.3 BPM · Am" for `sounds` (decimal BPM in names is
-read); a rerun skips files already there. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
+read); the save folder's `.togeda-loops.json` keeps what each take gave (its
+size, time and the options), so a rerun reads only new or changed takes; a
+take kept in two formats (WAV and MP3) is read once, the WAV; takes over 2 GiB
+are read in parts. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
 a clip's warp, markers, gain line, fades and Clip FX (`Model.copyClip`);
 `sounds` takes a loop's tempo and key as heard (`soundTempo`: music's or the
 beat finder's, whichever makes whole bars of the loop, the name's only on a

@@ -109,6 +109,16 @@ try {
     const marked = tj("loop", tc, "--max", "200").loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks drift"))).length;
     ok(/WARNING/.test(txt) || marked > 0, `a take that changes tempo gets its off-beat loops marked (${marked} marked${/WARNING/.test(txt) ? ", warned" : ""})`);
     ok(tj("loop", rec, "--max", "200").loops.every((x) => !x.notes.some((n) => n.startsWith("its kicks drift"))), "the steady jam's loops aren't marked");
+    // House: a bass note on the last sixteenth of every beat, as loud in the low end as the kick (real takes were
+    // marked on every loop by it, Mac test 2026-11-29).
+    const h = jam(138, 16, { lead: 0.2, wobble: 0, tail: 0.5, seed: 21 });
+    for (let k = 0; k < 16; k++) { const beat = (h.lines[k + 1] - h.lines[k]) / 4; for (let q = 0; q < 4; q++) {
+      const at = Math.round(h.lines[k] + (q + 0.75) * beat);
+      for (let i = 0; i < beat * 0.2; i++) { const v = 0.5 * Math.sin(2 * Math.PI * 55 * (i / R)) * Math.min(1, i / 48) * Math.exp(-i / 3000); h.ch[0][at + i] += v; h.ch[1][at + i] += v; } } }
+    const hf = join(dir, "House.wav");
+    wav(hf, h.ch);
+    const hl = tj("loop", hf, "--max", "200");
+    ok(hl.loops.length && hl.loops.every((x) => !x.notes.some((n) => n.startsWith("its kicks drift"))), `a house take with off-sixteenth bass isn't marked (${hl.bpm} BPM, ${hl.loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks drift"))).length} of ${hl.loops.length} marked)`);
   }
 
   // 2. --import --pick: a project with the jam, the best 4 bar loop made at 120 BPM.
@@ -200,7 +210,10 @@ try {
   ok(Math.abs(lf[0].length - (nb * 4 * 60 * R) / fb) < R * 0.002, `exactly its bars long (${lf[0].length} frames, ${nb} bars at ${fb})`);
   const wrapStep = Math.max(...lf.map((c) => Math.abs(c[0] - c[c.length - 1]))), innerStep = Math.max(...lf.map((c) => { let mx = 0; for (let i = 1; i < c.length; i++) mx = Math.max(mx, Math.abs(c[i] - c[i - 1])); return mx; }));
   ok(wrapStep <= innerStep, `its end runs into its start (${wrapStep.toFixed(4)} against ${innerStep.toFixed(4)} inside)`);
-  ok(/already there/.test(t("loop", "--in", takes, "--save", saved, "--per", "2", "--min", "0")), "a rerun leaves the saved ones alone");
+  writeFileSync(join(takes, "Jam take 3.mp3"), "not read: the WAV is the same take");
+  const t0 = Date.now(), again = t("loop", "--in", takes, "--save", saved, "--per", "2", "--min", "0"), took = Date.now() - t0;
+  ok(/already there/.test(again) && /1 take unchanged/.test(again) && /1 other format of the same take skipped/.test(again), `a rerun reads nothing again and skips the MP3 of the same take (${took} ms: ${again.split("\n").pop()})`);
+  ok((await import("node:fs")).readdirSync(saved).filter((f) => f.endsWith(".wav")).length === 2, "still two loops");
   ok(t("sounds", "jam", "--in", saved, "--json").includes("BPM"), `sounds finds them (${said.split("\n").pop()})`);
 } finally {
   if (!process.env.KEEP) rmSync(dir, { recursive: true, force: true }); else console.log(dir);

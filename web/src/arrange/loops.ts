@@ -16,7 +16,7 @@
 // a phrase the player came back to).
 
 /** Bumped when what findLoops finds changes (togeda keeps each file's loops by it). */
-export const LOOPS_VERSION = 5;
+export const LOOPS_VERSION = 6;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
@@ -445,24 +445,27 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       const crosses = !sections.has(i) && [...sections].some((b) => b > i && b < i + L);
       const phrase = sections.has(i) || [...sections].some((b) => b <= i && (i - b) % L === 0);
       const click = !xf && clickDb > 12 && Math.abs(jump) > 0.003;
-      // Bar lines that miss the playing: hits all through the loop (one a beat or more) but few on its lines means the
-      // bars don't follow it (a tempo change or a free part: a 23-minute jam read 108.8 for 136, Mac test 2026-11-29).
-      // On busy material every bar line finds some hit, so the low end decides: its hits inside the loop keep one
-      // place against the loop's own eighth notes (wherever the kick's rise peaks, it peaks there each time), so their
-      // phases in the eighth gather (circular mean length near 1). At 4/5 of the tempo a kick on every beat moves 0.6
-      // of an eighth each time and the phases spread evenly (near 0). Counted against a place, real house loops failed:
-      // the low band's rise peaks 10-25 ms after a kick's start (Mac test 2026-11-29).
-      let hitLines = 0, lowIn = 0, cx = 0, cy = 0;
+      // A tempo the playing doesn't follow (a 23-minute jam read 108.8 for 136, a choir loop 94.7 for 142; Mac tests
+      // 2026-11-29): the low end's hits inside the loop are held against a sixteenth grid from its start, at the tempo
+      // found and at the beat finder's usual slips (x 2/3, 3/4, 4/5, 5/4, 4/3, 3/2). Each hit's phase in a sixteenth;
+      // how much they gather (circular mean length) says how well a grid fits. Only a slip that fits clearly better
+      // than the tempo found marks the loop: held against eighths alone, bass on the off-sixteenths spread the phases
+      // and 10 of 12 real takes were marked (house at 4-22% together).
+      let hitLines = 0;
       for (let j = 0; j <= L; j++) if (onHit[i + j]) hitLines++;
-      for (let q = firstKick(kicks, s), j = 0; q < kicks.length; q++) {
-        const f = kicks[q];
-        if (f >= e) break;
-        while (j + 1 < L && lines[i + j + 1] <= f) j++;
-        const b0 = lines[i + j], len = lines[i + j + 1] - b0, ph = (2 * Math.PI * (f - b0)) / (len / (bpb * 2));
-        cx += Math.cos(ph); cy += Math.sin(ph); lowIn++;
-      }
-      const together = lowIn ? Math.hypot(cx, cy) / lowIn : 1;
-      const offGrid = lowIn >= L * bpb && together < 0.3;
+      const q0 = firstKick(kicks, s), six = (e - s) / (L * bpb * 4);
+      let lowIn = 0;
+      while (q0 + lowIn < kicks.length && kicks[q0 + lowIn] < e) lowIn++;
+      const gather = (period: number) => {
+        let cx = 0, cy = 0;
+        for (let q = q0; q < q0 + lowIn; q++) { const ph = (2 * Math.PI * (kicks[q] - s)) / period; cx += Math.cos(ph); cy += Math.sin(ph); }
+        return lowIn ? Math.hypot(cx, cy) / lowIn : 1;
+      };
+      const together = gather(six);
+      const slip = lowIn >= L * bpb && together < 0.3 ? Math.max(...[2 / 3, 3 / 4, 4 / 5, 5 / 4, 4 / 3, 3 / 2].map((r) => gather(six / r))) : 0;
+      const offGrid = slip > together + 0.25;
+      const slipBy = offGrid ? [2 / 3, 3 / 4, 4 / 5, 5 / 4, 4 / 3, 3 / 2].find((r) => gather(six / r) === slip)! : 1;
+      const ratio = (r: number) => ({ [2 / 3]: "2/3", [3 / 4]: "3/4", [4 / 5]: "4/5", [5 / 4]: "5/4", [4 / 3]: "4/3", [3 / 2]: "3/2" } as Record<number, string>)[r];
       // The chord after its end in the take against its first: a loop goes back to a chord the take didn't go to.
       // Only a change matters: a last bar on the loop's first chord goes back to it seamlessly.
       const chordMatch = tonal && barChroma[i + L] ? cosine(barChroma[i], barChroma[i + L]) : 1;
@@ -479,7 +482,7 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       if (driftMs > 15) notes.push(`tempo drifts ${Math.round(driftMs)} ms a bar`);
       if (crosses) notes.push("crosses a section change");
       if (newChord) notes.push("its seam is a chord change the take didn't make (its next chord isn't its first)");
-      if (offGrid) notes.push(`its kicks drift across its beats (${Math.round(100 * together)}% together): the tempo found is wrong here, or it changes`);
+      if (offGrid) notes.push(`its kicks drift across its beats (${Math.round(100 * together)}% together, ${Math.round(100 * slip)}% at ${ratio(slipBy)} of the tempo, ${Math.round(((L * bpb * 60 * rate) / (e - s)) * slipBy)} BPM): the tempo found is wrong here, or it changes`);
       out.push({ bar: i, bars: L, s, e, lines: lines.slice(i, i + L + 1), bpm: Math.round(((L * bpb * 60 * rate) / (e - s)) * 100) / 100, score,
         seam: { cutTailDb: r1(cutTailDb), carryInDb: r1(carryInDb), levelDb: r1(levelDb), toneDb: r1(tone), clickDb: r1(clickDb) },
         repeats: Math.round(repeats * 100) / 100, driftMs: r1(driftMs), chordMatch: Math.round(chordMatch * 100) / 100, match: 0, shift: 0, onHits: hitLines, notes });
