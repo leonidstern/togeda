@@ -723,10 +723,13 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
             const double off = t - (double(spans[i][0]) + k * q);
             if (std::fabs(off) < q / 8) ms.push_back(off / kRate * 1000);
         }
-        double med = 0;
+        double med = 0, jit = 0;
         if (!ms.empty()) { std::nth_element(ms.begin(), ms.begin() + long(ms.size() / 2), ms.end()); med = ms[ms.size() / 2]; }
-        char row[80];
-        std::snprintf(row, sizeof row, "%s{\"ms\":%.1f,\"hits\":%zu}", b ? "," : "", med, ms.size());
+        // Jitter (techno rec 12): the median distance from that median, ms. Onsets are found on 256-sample hops (5.3 ms),
+        // so a band right on the grid still reads about 1.3; timing lives in the low end (Hove et al. 2014).
+        if (!ms.empty()) { std::vector<double> d; for (double v : ms) d.push_back(std::fabs(v - med)); std::nth_element(d.begin(), d.begin() + long(d.size() / 2), d.end()); jit = d[d.size() / 2]; }
+        char row[96];
+        std::snprintf(row, sizeof row, "%s{\"ms\":%.1f,\"jitter\":%.1f,\"hits\":%zu}", b ? "," : "", med, jit, ms.size());
         feel += row;
     }
     // The vibe read (Leo 2026-11-28, "do recs" on the vibe measures 1, 3, 5, 10; plain DSP): space, sound character,

@@ -402,6 +402,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
     run_e2e hearing-bench # the measures that follow the ear (roughness in asper, tilt and bumps, loudness heard, consonance from notes) on sounds with a known answer
+    run_e2e techno-bench  # repetitive electronic music: changes on the phrase lines, breakdown, build and drop, the low end's timing, club level and very low bass
     run_e2e vibe-bench    # the vibe read (space, character, tempo, layers, texture, harmony, words) on songs with a known answer
     run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
     run_e2e section-bench # section cuts found from the sound alone, on songs with known sections

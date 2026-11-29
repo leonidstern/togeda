@@ -35,7 +35,7 @@ import { parseScale, readGroove, roll, scaleName, type Tool } from "../../src/ar
 import { addComment, exportComments, heardAt, listComments, progressOn, replyTo } from "./comments";
 import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
 import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
-import { heardOf, roughOf, tiltOf, type Heard as HeardBalance, type Tilt } from "./hearing";
+import { heardOf, roughOf, subOf, tiltOf, type Heard as HeardBalance, type Tilt } from "./hearing";
 /** A bump in dB, or that the range holds almost nothing heard (then its bump says nothing). */
 const bumpText = (share: number, db: number) => (share < 0.02 ? "next to nothing heard" : `${Math.round(share * 100)}% heard, ${db >= 0 ? "+" : ""}${db} dB over the mids' line`);
 /** A worst second as heard: mud and harshness (share of what's heard, dB over the mids' line), roughness in asper. */
@@ -43,6 +43,8 @@ const heardWorst = (w: { heardMud: number; mudDb: number; heardHarsh: number; ha
   `mud ${bumpText(w.heardMud, w.mudDb)}, harsh ${bumpText(w.heardHarsh, w.harshDb)}${w.asper !== null ? `, rough ${w.asper} asper` : ""}`;
 /** A spectrum's tilt and balance as heard, in a line. */
 const tiltText = (t: Tilt, h: HeardBalance) => `tilt ${t.dbPerOct >= 0 ? "+" : ""}${t.dbPerOct} dB an octave over 500 Hz-10 kHz (pink 0, most mixes fall); of what's heard at 80 dB: low ${Math.round(h.low * 100)}%, mud (200-500 Hz) ${bumpText(h.mud, t.mudDb)}, harsh (2-5 kHz) ${bumpText(h.harsh, t.harshDb)}, air ${Math.round(h.air * 100)}%; played quietly (60 dB) the low end is ${Math.abs(h.quietLowDb)} dB weaker`;
+/** On a club system: what the low end weighs there, and the very low bass (25-31.5 Hz against 50-100 Hz). */
+const clubText = (h: HeardBalance) => `on a club system (100 dB) the low end is ${Math.round(h.clubLow * 100)}% of what's heard (${Math.round(h.low * 100)}% at 80); under 36 Hz ${h.subDb === null ? "nothing (no bass)" : `${h.subDb} dB against 50-100 Hz${h.subDb < -18 ? " (a club sub has little to play)" : h.subDb > -3 ? " (as loud as the bass: check it's wanted, most speakers can't play it)" : ""}`}`;
 import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, spectrasonicsPatchAt, spectrasonicsPatchIndex, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
@@ -3878,6 +3880,7 @@ async function spectrumCmd(o: Open | null, file: string | null, a: Args): Promis
     if (a.flags.json) return JSON.stringify({ ok: true, command: "spectrum", result: json });
     return [`1/3-octave spectrum (dB under the whole)${ref ? ` against ${p!.name} (${ref.songs} song${ref.songs === 1 ? "" : "s"})` : ""}; under 160 Hz: ${Math.round(low * 100)}%`,
       ...(tilt ? [`as heard: ${tiltText(tilt, heard)}; rough ${rough.median} asper (worst second ${rough.worst})`] : []),
+      `${clubText(heard)}`,
       ...(tilt && refTilt ? [`${p!.name}'s tilt ${refTilt.dbPerOct >= 0 ? "+" : ""}${refTilt.dbPerOct} dB an octave, 200-500 Hz ${refTilt.mudDb >= 0 ? "+" : ""}${refTilt.mudDb} dB, 2-5 kHz ${refTilt.harshDb >= 0 ? "+" : ""}${refTilt.harshDb} dB: yours is ${Math.abs(tilt.dbPerOct - refTilt.dbPerOct) < 0.5 ? "the same slope" : tilt.dbPerOct > refTilt.dbPerOct ? `${r1(tilt.dbPerOct - refTilt.dbPerOct)} dB an octave brighter` : `${r1(refTilt.dbPerOct - tilt.dbPerOct)} dB an octave darker`}`] : []),
       `     band    yours${ref ? `  theirs  gap` : ""}`, ...rows, ...(ref ? [`most off: ${bandText(rel, ref.db)}`] : [])].join("\n");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -3932,15 +3935,24 @@ async function maskingCmd(o: Open, a: Args): Promise<string> {
         return { name: x.name, levelDb: Math.round((rms(mo) - allDb) * 10) / 10, lowShare: Math.round((lowOf(rel) - allLow) * 100) / 100, hits: h.map((v, k) => Math.round((v - hitsAll![k]) * 10) / 10) as [number, number, number], band: bandText(rel, mixRel, 1) };
       });
     }
+    // Kick and bass in the sub (techno rec 9): each one's very low bass, and which owns 25-63 Hz (a clash there is mud a club makes worse).
+    const lowParts = per.filter((x) => ["kick", "bass", "sub"].includes(gateFor(x.name))).map((x) => ({ name: x.name, role: gateFor(x.name), subDb: subOf(x.abs), sub: THIRD_HZ.reduce((a, hz, b) => a + (hz <= 63 ? 10 ** (x.abs[b] / 10) : 0), 0) }));
+    const kicks = lowParts.filter((x) => x.role === "kick"), basses = lowParts.filter((x) => x.role !== "kick");
+    const lowOwner = kicks.length && basses.length ? (() => {
+      const k = kicks.reduce((a, x) => a + x.sub, 0), bs = basses.reduce((a, x) => a + x.sub, 0), d = Math.round(10 * Math.log10((k + 1e-15) / (bs + 1e-15)) * 10) / 10;
+      return Math.abs(d) < 3 ? `${kicks.map((x) => x.name).join(", ")} and ${basses.map((x) => x.name).join(", ")} within ${Math.abs(d)} dB: they share it (duck the bass under the kick, or split it: kick's sub or the bass's)` : `${d > 0 ? kicks.map((x) => x.name).join(", ") : basses.map((x) => x.name).join(", ")} owns it, ${Math.abs(d)} dB over ${d > 0 ? basses.map((x) => x.name).join(", ") : kicks.map((x) => x.name).join(", ")}`;
+    })() : null;
     const result = { parts: per.map((x) => ({ name: x.name, third: x.rel, worst: x.worst, veto: x.veto, buried: mm.hidden.find((h) => h.name === x.name)!.share, hides: mm.hides.find((h) => h.name === x.name)!.share })),
-      bands: mm.bands, clashes, mix: { worst: mixV.worst, veto: mixV.why, tilt: mixTilt, heard: mixHeard, third: mixRel, ref: ref?.db ?? null, off: ref ? bandText(mixRel, ref.db) : null, hits: hitsAll }, deltas };
+      bands: mm.bands, clashes, low: { parts: lowParts.map(({ name, role, subDb }) => ({ name, role, subDb })), owner: lowOwner }, mix: { worst: mixV.worst, veto: mixV.why, tilt: mixTilt, heard: mixHeard, third: mixRel, ref: ref?.db ?? null, off: ref ? bandText(mixRel, ref.db) : null, hits: hitsAll }, deltas };
     if (a.flags.json) return JSON.stringify({ ok: true, command: "masking", result });
     const peakBand = (rel: number[]) => hzText(THIRD_HZ[rel.indexOf(Math.max(...rel))]);
     return [`${per.length} parts heard as stems${a.flags.from || a.flags.to ? ` (bars ${a.flags.from ?? 1}-${a.flags.to ?? "end"})` : ""}:`,
       ...result.parts.map((x) => `  ${x.name}: strongest at ${peakBand(x.third)}; worst second ${x.worst.level} dB, ${heardWorst(x.worst)}; buried ${Math.round(x.buried * 100)}% of itself, hides ${Math.round(x.hides * 100)}% of the others${x.veto.length ? `; VETO: ${x.veto.join("; ")}` : ""}`),
       `masking (a part buried 3 dB or more in a band holding 5% of it, by the loudest other there):`, ...(clashes.length ? clashes.flatMap((c, i) => [`  ${i + 1}. ${hzText(c.hz)}: ${c.a} hides ${c.b} (${c.buriedDb} dB under the rest there, ${Math.round(c.shareB * 100)}% of ${c.b}; ${c.gapDb} dB apart)`, ...c.fixes.map((f) => `       ${f}`)]) : ["  none"]),
       `mix: worst second ${mixV.worst.level} dB, ${heardWorst(mixV.worst)}${mixV.why.length ? `; VETO: ${mixV.why.join("; ")}` : ""}`,
-      ...(mixTilt ? [`mix as heard: ${tiltText(mixTilt, mixHeard)}`] : []),
+      ...(mixTilt ? [`mix as heard: ${tiltText(mixTilt, mixHeard)}`, `mix ${clubText(mixHeard)}`] : []),
+      ...lowParts.map((x) => `  ${x.name}: under 36 Hz ${x.subDb === null ? "nothing" : `${x.subDb} dB against its 50-100 Hz`}`),
+      ...(lowOwner ? [`  sub (25-63 Hz): ${lowOwner}`] : []),
       ...(ref ? [`mix against ${p!.name}: most off ${result.mix.off}`] : []),
       ...(deltas ? [`without each (against the full mix, hits/s low/mid/top ${hitsAll!.join("/")}):`, ...deltas.map((d) => `  − ${d.name}: ${d.levelDb > 0 ? "+" : ""}${d.levelDb} dB, low share ${d.lowShare > 0 ? "+" : ""}${Math.round(d.lowShare * 100)}%, hits ${d.hits.map((v) => (v > 0 ? `+${v}` : `${v}`)).join("/")}, most at ${d.band}`)] : [])].join("\n");
   } finally { rmSync(tmp, { recursive: true, force: true }); }

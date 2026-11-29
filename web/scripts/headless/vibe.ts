@@ -33,7 +33,9 @@ export type Vibe = {
     /** dB per octave over 500 Hz-10 kHz (pink 0), and 2-5 kHz and 200-500 Hz over that line (dB): harshness and mud as the ear hears them. */
     tilt: Sure<number>; harshDb: Sure<number>; mudDb: Sure<number>;
     /** 2-5 kHz's share of the loudness heard at a studio level (sones), and the bass lost played quietly (dB). */
-    heardHarsh: Sure<number>; quietLowDb: Sure<number> };
+    heardHarsh: Sure<number>; quietLowDb: Sure<number>;
+    /** On a club system (100 dB SPL): under 160 Hz's share of the loudness heard; 25-31.5 Hz against 50-100 Hz (dB). */
+    clubLow: Sure<number>; subDb: Sure<number> };
   layers: { kind: Layer; score: number }[];
   texture: { floorDb: Sure<number>; hiss: Sure<number>; grit: Sure<number>; field: Sure<number> };
   harmony: { mode: Sure<string>; drone: Sure<string>; voicing: Sure<string> };
@@ -325,6 +327,7 @@ export function vibeOf(m: MusicLike): Vibe {
     // (A bump in a range that holds almost nothing the ear hears says little: its sureness falls with that share.)
     tilt: tl ? ok(tl.dbPerOct, sure3) : null, harshDb: tl && hd ? ok(tl.harshDb, sure3 * Math.min(1, hd.harsh / 0.1)) : null, mudDb: tl && hd ? ok(tl.mudDb, sure3 * Math.min(1, hd.mud / 0.1)) : null,
     heardHarsh: hd ? ok(hd.harsh, sure3) : null, quietLowDb: hd ? ok(hd.quietLowDb, sure3) : null,
+    clubLow: hd ? ok(hd.clubLow, sure3) : null, subDb: hd && hd.subDb !== null ? ok(hd.subDb, sure3) : null,
   };
   // Field recording: a steady floor that's noise, not tone (high floor, flat top while quiet).
   const texture: Vibe["texture"] = {
@@ -396,7 +399,7 @@ export function vibeMeasures(vb: Vibe): Record<string, number | null> {
     decayMs: n(vb.space.decayMs), predelayMs: n(vb.space.predelayMs), wet: n(vb.space.wet), earlyDb: n(vb.space.early),
     widthLow: w ? w[0] : null, widthMid: w ? w[1] : null, widthHigh: w ? w[2] : null,
     attackMs: n(vb.character.attackMs), sustainMs: n(vb.character.sustainMs), noisy: n(vb.character.noisy), centroidHz: n(vb.character.centroid),
-    harsh: n(vb.character.harsh), tilt: n(vb.character.tilt), harshDb: n(vb.character.harshDb), mudDb: n(vb.character.mudDb), heardHarsh: n(vb.character.heardHarsh), quietLowDb: n(vb.character.quietLowDb), saturation: n(vb.character.saturation), floorDb: n(vb.texture.floorDb), hiss: n(vb.texture.hiss), grit: n(vb.texture.grit),
+    harsh: n(vb.character.harsh), tilt: n(vb.character.tilt), harshDb: n(vb.character.harshDb), mudDb: n(vb.character.mudDb), heardHarsh: n(vb.character.heardHarsh), quietLowDb: n(vb.character.quietLowDb), clubLow: n(vb.character.clubLow), subDb: n(vb.character.subDb), saturation: n(vb.character.saturation), floorDb: n(vb.texture.floorDb), hiss: n(vb.texture.hiss), grit: n(vb.texture.grit),
     sweeps: n(vb.motion.sweeps), swells: n(vb.motion.swells), fades: n(vb.motion.fades), widthMoves: n(vb.motion.widthMoves), panMoves: n(vb.motion.panMoves),
     throws: n(vb.motion.throws), lfoHz: vb.motion.lfo && vb.motion.lfo.sure >= SURE ? vb.motion.lfo.v.hz : null, moving: n(vb.motion.moving),
   };

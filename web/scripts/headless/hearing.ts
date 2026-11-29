@@ -39,8 +39,8 @@ export function phonOf(hz: number, spl: number): number {
 /** Sones from phons (40 phon = 1 sone, twice as loud every 10 phon; Stevens' steeper curve under 40). */
 export const soneOf = (phon: number) => (phon <= 0 ? 0 : phon >= 40 ? 2 ** ((phon - 40) / 10) : (phon / 40) ** 2.642);
 
-/** Listening levels (dB SPL of the whole sound): a mix at a studio level, and played quietly. */
-export const LISTEN = { loud: 80, quiet: 60 };
+/** Listening levels (dB SPL of the whole sound): a mix at a studio level, played quietly, and on a club system. */
+export const LISTEN = { loud: 80, quiet: 60, club: 100 };
 // ISO 532-1's critical bands at the bottom: 1/3-octave bands 25-80 Hz, 100-160 Hz and 200-315 Hz are each one band.
 const GROUPS: number[][] = (() => {
   const g: number[][] = [[], [], []];
@@ -77,13 +77,26 @@ export type Heard = {
   sones: number;
   /** How much weaker the low end sounds played quietly (dB, 60 against 80 dB SPL): the ear's bass loss. */
   quietLowDb: number;
+  /** Under 160 Hz's share of the loudness heard on a club system (100 dB SPL), where the contours flatten and the low end weighs more. */
+  clubLow: number;
+  /**
+   * Very low bass: the 25 and 31.5 Hz bands (22-36 Hz, felt more than heard: Cameron et al. 2022) against the bass's
+   * 50-100 Hz, in dB of power (null with no bass at all). A club sub reproduces it, most speakers don't.
+   */
+  subDb: number | null;
 };
 /** The ear's balance of a spectrum (`abs`: 1/3-octave levels, dB). */
 export function heardOf(abs: number[]): Heard {
   const loud = heardBands(abs, LISTEN.loud), quiet = heardBands(abs, LISTEN.quiet);
   const lo = shareIn(loud, 0, 160), lq = shareIn(quiet, 0, 160);
   return { low: r2(lo), mud: r2(shareIn(loud, 200, 500)), harsh: r2(shareIn(loud, 2000, 5000)), air: r2(shareIn(loud, 8000, 1e9)), sones: r1(loud.reduce((a, x) => a + x, 0)),
-    quietLowDb: lo > 0 && lq > 0 ? r1(10 * Math.log10(lq / lo)) : 0 };
+    quietLowDb: lo > 0 && lq > 0 ? r1(10 * Math.log10(lq / lo)) : 0, clubLow: r2(shareIn(heardBands(abs, LISTEN.club), 0, 160)), subDb: subOf(abs) };
+}
+/** The 25 and 31.5 Hz bands against 50-100 Hz (dB of power), null when 50-100 Hz holds nothing (no bass). */
+export function subOf(abs: number[]): number | null {
+  const pw = (lo: number, hi: number) => THIRD_HZ.reduce((a, hz, b) => a + (hz >= lo && hz <= hi && Number.isFinite(abs[b]) ? 10 ** (abs[b] / 10) : 0), 0);
+  const sub = pw(0, 31.5), bass = pw(50, 100), all = pw(0, 1e9);
+  return bass > 1e-6 * all ? r1(10 * Math.log10(sub / bass + 1e-9)) : null;
 }
 
 // ---------- 2. Tilt ----------

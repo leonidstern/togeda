@@ -952,6 +952,9 @@ follow, add one line here in the same PR.
   heard (sones on ISO 226 contours, bumps over the mids' line), tilt in dB an octave, roughness in asper and
   consonance from MIDI notes (`harmony`, `check`, `no low voicings`); the vetoes judge these
   (hearing.ts, consonance.ts, docs/dev/agents.md "Hearing").
+  Techno (Leo 2026-11-29, "do recs" 9-12): club level (100 dB) and very low bass (`subDb`, kick or bass
+  owns the sub), change rate on 4-bar lines, breakdown-build-drop, the low end's timing jitter (togeda-render
+  feel `jitter`), in `listen` and profiles (taste.ts `phrases`, `breakRoutine`, `lowTiming`; techno-bench).
   Audition vetoes (Leo 2026-11-28, item 3 of "2, 3, 5"; the roles and motifs of
   that pick went with the generators, A/B/C takes with the trim of 2026-11-29).
   Agents decide musically with their own reasoning and make every change

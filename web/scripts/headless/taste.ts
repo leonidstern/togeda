@@ -19,7 +19,7 @@ export type Ear = {
   bars: EarBar[]; novelty: number[]; novelty2?: number[]; novelty8?: number[]; prev: number[];
   still: { fromBar: number; toBar: number; most: number }[]; copies: { fromBar: number; toBar: number; sameAsBar: number; lag: number }[];
   /** Each band's onsets against the bars' quarters: median ms ahead (-) or behind (+); low, mids, top. */
-  feel?: { ms: number; hits: number }[];
+  feel?: { ms: number; jitter?: number; hits: number }[];
 };
 export type Note = { pitch: number; at: number; length: number };
 export type Music = {
@@ -69,7 +69,7 @@ export const tasteDir = () => TASTE().replace(homedir(), "~");
 // ---------- Reading files ----------
 
 /** A new measure (another field, another threshold) is a new folder: everything is read again. */
-const MUSIC_V = 2;
+const MUSIC_V = 3;
 /** togeda-render music for a file, cached by path, size and time (~/.togeda/taste/music-<v>/). About 8 s for a song the first time. */
 export async function musicOf(file: string, bin: string): Promise<Music> {
   const st = statSync(file);
@@ -277,7 +277,112 @@ export function listen(h: Heard, every = 8): string[] {
 }
 /** The song as a whole, in a line each: contrast, hook, tension, register, feel. */
 export function overall(h: Heard): string[] {
-  return [contrast(h)?.line, hook(h)?.line, tension(h)?.line, crowding(h)?.line, feel(h).line].filter((x): x is string => !!x);
+  return [contrast(h)?.line, hook(h)?.line, tension(h)?.line, crowding(h)?.line, feel(h).line, phrases(h)?.line, breakRoutine(h)?.line, lowTiming(h)?.line].filter((x): x is string => !!x);
+}
+
+// ---------- Repetitive electronic music (Leo 2026-11-29, "do recs" 9-12 on the music perception page) ----------
+// Repetition is the pleasure there (Garcia 2005, "process pleasure"), but liking still follows an inverted U with
+// exposure: a loop lives on change at the right rate, landing on the phrase lines a dancer counts (8, 16, 32 bars).
+// The drop is the peak of a track (Solberg and Dibben 2019: skin conductance highest there), and timing is heard in
+// the low end (Hove et al. 2014).
+
+const bdb = (x: number) => 10 * Math.log10(Math.max(0.1, x));
+/** The bar a song's phrases count from: its first bar with sound (0-based). */
+const phraseStart = (B: EarBar[]) => Math.max(0, B.findIndex((b) => b.level > -60));
+/** What changed from the bar before (0-based `i`): a layer in or out (a band 6 dB), a filter move (the top 3 dB), a new rhythm (4 hits), a project's parts. */
+function barChange(h: Heard, i: number): string[] {
+  const B = h.ear.bars, a = B[i - 1], b = B[i], out: string[] = [];
+  if (!a || (a.level <= -60 && b.level <= -60)) return out;
+  const BANDS = ["low end", "mids", "top"];
+  b.band.forEach((x, k) => { const d = x - a.band[k]; if (Math.abs(d) >= 6 && Math.max(x, a.band[k]) > -60) out.push(`${BANDS[k]} ${d > 0 ? "in" : "out"}`); });
+  if (Math.abs(bdb(mean(b.bright)) - bdb(mean(a.bright))) >= 3 && !out.some((w) => w.startsWith("top"))) out.push("filter");
+  const diff = b.steps.reduce((t, row, k) => t + [...row].filter((c, s) => (c === ".") !== (a.steps[k][s] === ".")).length, 0);
+  if (diff >= 4 && !out.length) out.push("rhythm");
+  const pa = h.playing?.[i - 1], pb = h.playing?.[i];
+  if (pa && pb) { for (const t of pb) if (!pa.includes(t)) out.push(`${t} in`); for (const t of pa) if (!pb.includes(t)) out.push(`${t} out`); }
+  return [...new Set(out)];
+}
+
+/**
+ * (10) Change rate by phrase: each bar that changes from the one before, whether it lands on a phrase line (every 4
+ * bars, counted from the first bar with sound; the bar just before an 8-bar line is a lead-in, a fill, and counts
+ * for neither: a 4-bar riser into a drop starts on a 4-bar line), how often
+ * something changes, and the longest run with no change. A profile's range says too static and too busy alike.
+ */
+export function phrases(h: Heard) {
+  const B = h.ear.bars, n = B.length, o = phraseStart(B);
+  if (n - o < 16) return null;
+  const changes: { bar: number; what: string[]; on: boolean }[] = [];
+  // A change that goes on into the next bar (a sweep, or a change that straddles the bar line when the downbeat is
+  // read a beat off) counts once, at its first bar; a lead-in doesn't start one.
+  let lead = 0, prev = false;
+  // From the third bar: the first is often partial (the music read starts a bar before the first downbeat it hears).
+  for (let i = o + 2; i < n; i++) {
+    const w = barChange(h, i), pos = (i - o) % 8;
+    if (!w.length) { prev = false; continue; }
+    if (pos === 7) { lead++; prev = false; continue; }
+    if (prev) continue;
+    prev = true;
+    changes.push({ bar: i + 1, what: w, on: pos % 4 === 0 });
+  }
+  const on = changes.filter((c) => c.on).length, played = n - o;
+  let longest = 0, last = o;
+  for (const c of [...changes.map((c) => c.bar - 1), n]) { longest = Math.max(longest, c - last); last = c; }
+  const every = changes.length ? r1(played / changes.length) : null, onShare = changes.length ? r1(on / changes.length) : null;
+  const off = changes.filter((c) => !c.on).slice(0, 6).map((c) => `${c.bar} (${c.what.join(", ")})`);
+  return { changes, every, onPhrase: onShare, leadIns: lead, longestNoChange: longest,
+    line: !changes.length ? `phrases: nothing changes in ${played} bars` : `phrases: something changes every ${every} bars, ${Math.round(onShare! * 100)}% of the changes on a 4-bar line${lead ? `, ${lead} lead-in bar${lead === 1 ? "" : "s"} before an 8-bar line` : ""}; longest run with no change ${longest} bars${off.length ? `; off the lines: bar ${off.join(", ")}` : ""}` };
+}
+
+/**
+ * (11) The break routine (Solberg and Dibben 2019): a breakdown (2 bars or more with the low end 12 dB under its
+ * usual level), a build through its last bars (the top, noise, hits or level climbing), and the drop (the low end
+ * back within 4 dB) on an 8-bar line. Each drop's contrast is how far the low end and the whole come back, in dB.
+ */
+export function breakRoutine(h: Heard) {
+  const B = h.ear.bars, n = B.length, o = phraseStart(B), loud = B.filter((b) => b.level > -60);
+  if (n < 16 || !loud.length) return null;
+  const lowMed = median(loud.map((b) => b.band[0]));
+  const down = B.map((b) => b.level > -60 && b.band[0] <= lowMed - 12);
+  const drops: { bar: number; breakdown: [number, number]; lowDb: number; levelDb: number; built: string[]; onPhrase: boolean }[] = [];
+  for (let i = 0; i < n; ) {
+    if (!down[i]) { i++; continue; }
+    let j = i;
+    while (j < n && down[j]) j++;
+    const d = B[j];
+    if (j - i >= 2 && d && d.band[0] >= lowMed - 4) {
+      const run = B.slice(i, j), tail = B.slice(Math.max(i, j - 4), j), half = Math.max(1, Math.floor(tail.length / 2));
+      const first = tail.slice(0, half), last = tail.slice(-half), built: string[] = [];
+      if (tail.length >= 2) {
+        if (mean(last.map((b) => bdb(mean(b.bright)))) - mean(first.map((b) => bdb(mean(b.bright)))) >= 3) built.push("brighter");
+        if (mean(last.map((b) => b.flat)) >= 1.3 * mean(first.map((b) => b.flat)) && mean(last.map((b) => b.flat)) > 0) built.push("noisier");
+        const hits = (bs: EarBar[]) => mean(bs.map((b) => b.on[0] + b.on[1] + b.on[2]));
+        if (hits(last) >= 1.5 * hits(first) && hits(last) - hits(first) >= 1) built.push("busier");
+        if (mean(last.map((b) => b.level)) - mean(first.map((b) => b.level)) >= 3) built.push("louder");
+      }
+      drops.push({ bar: j + 1, breakdown: [i + 1, j], lowDb: r1(d.band[0] - median(run.map((b) => b.band[0]))), levelDb: r1(d.level - median(run.map((b) => b.level))), built, onPhrase: (j - o) % 8 === 0 });
+    }
+    i = j;
+  }
+  const line = drops.length
+    ? `drops: ${drops.map((x) => `bar ${x.bar} (breakdown ${bars(...x.breakdown)}; low end back +${x.lowDb} dB, the whole ${x.levelDb >= 0 ? "+" : ""}${x.levelDb} dB; ${x.built.length ? `built ${x.built.join(", ")}` : "no build"}${x.onPhrase ? "" : ", off the 8-bar line"})`).join("; ")}`
+    : "drops: no breakdown and drop (the low end never leaves for 2 bars and comes back)";
+  return { drops, line, lowDb: drops.length ? median(drops.map((x) => x.lowDb)) : null, built: drops.length ? r1(drops.filter((x) => x.built.length).length / drops.length) : null,
+    onPhrase: drops.length ? r1(drops.filter((x) => x.onPhrase).length / drops.length) : null };
+}
+
+/**
+ * (12) Kick and bass timing: the low end's onsets against the bars' quarters, how far they wander (jitter, ms) next to
+ * the top's; flagged when the low end wanders 4 ms or more and more than the top (1 ms). Noise hits are found less sharply than a
+ * kick, so the top reads 3-5 ms even when tight, the low end about 2: a low end looser than the top is loose.
+ */
+export function lowTiming(h: Heard) {
+  const f = h.ear.feel;
+  if (f?.length !== 3 || f[0].jitter === undefined || f[0].hits < 16) return null;
+  const low = f[0].jitter!, top = f[2].hits >= 16 ? f[2].jitter ?? null : null, loose = low >= 4 && (top === null || low >= top + 1);
+  const ahead = top === null ? null : r1(f[0].ms - f[2].ms);
+  return { lowJitter: low, topJitter: top, lowVsTop: ahead, loose,
+    line: `low end timing: wanders ${low} ms from its own median${top !== null ? ` (the top ${top} ms)` : ""}${ahead !== null && Math.abs(ahead) >= 4 ? `, ${Math.abs(ahead)} ms ${ahead > 0 ? "behind" : "ahead of"} the top` : ""}${loose ? ": loose, quantize the kick and bass (togeda quantize, or quantize-audio)" : ""}` };
 }
 
 // ---------- More of the ear (Leo 2026-11-28, second round rec 6) ----------
@@ -407,6 +512,12 @@ export function measure(h: Heard, barsPerChord: number | null): Measures {
     tensionPeaks: tn?.peaks.length ?? null, tensionBuilt: tn?.built ?? null, tensionReleased: tn?.released ?? null,
     midShare: cr && "midShare" in cr ? cr.midShare ?? null : null, accentSpread: fl.accentSpread,
   });
+  const ph = phrases(h), br = breakRoutine(h), lt = lowTiming(h);
+  Object.assign(out, {
+    changeEvery: ph?.every ?? null, onPhrase: ph?.onPhrase ?? null, longestNoChange: ph?.longestNoChange ?? null,
+    drops: br ? br.drops.length : null, dropLowDb: br?.lowDb ?? null, dropBuilt: br?.built ?? null, dropOnPhrase: br?.onPhrase ?? null,
+    lowJitterMs: lt?.lowJitter ?? null,
+  });
   lev.forEach((x, k) => (out[`energy${k + 1}`] = r1(x - levTop)));
   arc((b) => mean(b.bright)).forEach((x, k) => (out[`bright${k + 1}`] = r1(x)));
   arc((b) => b.width).forEach((x, k) => (out[`width${k + 1}`] = r1(x)));
@@ -503,6 +614,16 @@ const WORDS: Record<string, { what: string; is: (x: number) => string; range: (x
   tensionReleased: { what: "tension peaks", is: (x) => `are let go after ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
   midShare: { what: "mids", is: (x) => `hold ${pc(x)} of the energy`, range: pc, more: "more", less: "less" },
   accentSpread: { what: "drum loudness", is: (x) => `varies ${pc(x)}`, range: pc, more: "more", less: "less" },
+  clubLow: { what: "low end", is: (x) => `is ${pc(x)} of what's heard on a club system`, range: pc, more: "heavier", less: "lighter" },
+  subDb: { what: "very low bass (under 36 Hz)", is: (x) => `is ${x} dB against 50-100 Hz`, range: (x) => `${x} dB`, more: "more", less: "less" },
+  changeEvery: { what: "changes", is: (x) => `come every ${x} bars`, range: String, more: "rarer (more static)", less: "more often (busier)" },
+  onPhrase: { what: "changes", is: (x) => `land on a 4-bar line ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  longestNoChange: { what: "longest run with no change", is: (x) => `is ${x} bars`, range: String, more: "longer", less: "shorter" },
+  drops: { what: "song", is: (x) => `has ${x} drops after a breakdown`, range: String, more: "more", less: "fewer" },
+  dropLowDb: { what: "drops", is: (x) => `bring the low end back ${x} dB`, range: (x) => `${x} dB`, more: "harder", less: "softer" },
+  dropBuilt: { what: "breakdowns", is: (x) => `build into the drop ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  dropOnPhrase: { what: "drops", is: (x) => `land on an 8-bar line ${pc(x)} of the time`, range: pc, more: "more", less: "less" },
+  lowJitterMs: { what: "low end", is: (x) => `wanders ${x} ms off its beat`, range: (x) => `${x} ms`, more: "looser", less: "tighter" },
 };
 const ARCS: Record<string, string> = { energy: "loudness", bright: "brightness", width: "width" };
 const PART = ["the start", "the first quarter", "the first third", "before the middle", "after the middle", "the last third", "the last quarter", "the end"];
