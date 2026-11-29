@@ -360,7 +360,7 @@ jobs:
     # The engine jobs are skipped when engine/ is unchanged; then both builds
     # come straight from the cache.
     if: >-
-      always() && needs.changes.outputs.smoke == 'true' &&
+      !cancelled() && needs.changes.outputs.smoke == 'true' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     services:
@@ -407,6 +407,21 @@ jobs:
           actions-cache-folder: emsdk-cache
       - if: steps.wasm.outputs.cache-hit != 'true'
         run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-wasm
+      # Kept for the next runs. A miss here means engine/ is unchanged (else
+      # the engine jobs ran first and saved), so this engine already passed
+      # its tests and the native build may go under the same key.
+      - if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/daw-media
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - if: steps.wasm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build-wasm/daw_*.js
+            build-wasm/daw_*.wasm
+          key: ${{ steps.wasm.outputs.cache-primary-key }}
       - name: Engine into the web app
         run: |
           mkdir -p web/public/engine
