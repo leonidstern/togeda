@@ -168,6 +168,7 @@ private:
     void send(const Session& s, const nlohmann::json& msg) const;
     void applyChain(const SessionPtr& s, const std::string& track);
     void tick();
+    void pokeInbox();
     void sendStats();
     void flushParams();
     void flushLevels();
@@ -222,7 +223,9 @@ private:
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
     int songConn_ = 0;  // the connection whose song is the window's now
-    bool songInbox_ = false;  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
+    bool songInbox_ = false;
+    bool songDirty_ = true;     // the window's edits not in the song file yet (songDirty), in the heartbeat
+    size_t inboxSeen_ = 0;      // asks waiting at the last look (the window is told when there are new ones)  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
     std::string songProject_;
     fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
     std::string openedName_;  // ... and its file's name (the project it opens has that name)

@@ -8,7 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, totalmem } from "node:os";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,13 +134,15 @@ async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array 
 /** The window writes the song now when it has it open, so this run reads the person's latest. */
 async function freshen(file: string): Promise<void> {
   const dir = dirname(file);
-  if (windowHas(dir)) {
+  // Nothing unsaved in the window (its heartbeat says so, rec 2): the file is what it has, no need to ask.
+  if (windowHas(dir) && heartbeatDirty(dir) !== false) {
     const answer = await askWindow(dir, { flush: true }, 3000).catch(() => null);
     // No answer from a heartbeat without "inbox" (Togeda 0.1.313 with the window's older page): write as before.
     if (answer === null && !heartbeatSays(dir)) probed.set(dir, "old");
   }
   warnOldWindow(dir);
 }
+const heartbeatDirty = (dir: string): boolean | undefined => { try { return JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")).dirty; } catch { return undefined; } };
 const heartbeatSays = (dir: string) => { try { return "inbox" in JSON.parse(readFileSync(join(dir, ".togeda-window"), "utf8")); } catch { return false; } };
 
 async function open(path: string, fresh = false): Promise<Open> {
@@ -1468,7 +1470,7 @@ async function openHost(dbg: (w: string) => void = () => {}) {
       host.once("exit", () => done());
       setTimeout(done, 3000);
     });
-    return { ws, close };
+    return { ws, close, pid: host.pid ?? 0 };
   } catch (e) {
     host.kill();
     throw e;
@@ -1653,7 +1655,19 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
       const auto = fxAutomation(m, t.id);
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
-      // Each bounce's own ids: on a warm host's connection a reply for an earlier bounce's chain never matches.
+      // Under `serve` the chain stays loaded for the next bounce (headless speed rec 4): one id per track, and each
+      // plug-in's key carries its settings and values, so an unchanged plug-in is the same one, still loaded, and a
+      // changed one loads afresh (the host keeps a slot whose key and plug-in match). Otherwise each bounce's own
+      // ids: on a warm host's connection a reply for an earlier bounce's chain never matches.
+      if (serving && keepBudget() > 0) {
+        const id = `render:keep:${o.project}:${t.id}`;
+        const was = keptChains.get(id);
+        keptChains.set(id, { used: Date.now(), epoch: (was?.epoch ?? 0) + 1 });
+        for (const sl of slots) sl.key = `${sl.key}.${createHash("sha1").update(JSON.stringify([sl.plugin, sl.state, sl.params])).digest("hex").slice(0, 10)}`;
+        return { id, keep: true, epoch: keptChains.get(id)!.epoch, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+          input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
+          ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
+      }
       return { id: `render:${run}:${n}:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
         input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
         ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
@@ -1694,7 +1708,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
               const k = keys.get(j);
               if (k) { try { mkdirSync(cache, { recursive: true }); copyFileSync(j.output, join(cache, `${k}.f32`)); } catch { /* not kept */ } }
               running--; busy -= size; pump();
-            }, (e) => { failed = true; fail(e); });
+            }, (e) => { if (j.keep) { keptChains.delete(j.id); try { ws.send({ t: "unchain", track: j.id }); } catch { /* gone */ } } failed = true; fail(e); });
           }
         };
         pump();
@@ -1703,6 +1717,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
     }
     rmSync(join(dir, "input.f32"), { force: true });
     if (hits) dbg(`${hits} chains from the print cache`);
+    if (serving && opened) await trimKept(opened, dbg);
     // The cache keeps its newest prints up to 2 GB.
     try {
       const all = readdirSync(cache).map((f) => { const st = statSync(join(cache, f)); return { f, t: st.mtimeMs, b: st.size }; }).sort((x, y) => y.t - x.t);
@@ -1712,7 +1727,7 @@ async function printPlugins(o: Open, from: number, to: number, main: boolean): P
   } catch (e) {
     // A warm host that went away (a crash, a quit): the next bounce starts a new one.
     dbg(`print failed: ${(e as Error)?.message}`);
-    if (serving && opened) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); }
+    if (serving && opened) { const h = warmHost; warmHost = null; keptChains.clear(); await h?.close().catch(() => {}); }
     throw e;
   } finally {
     if (opened && !serving) await opened.close();
@@ -3369,7 +3384,16 @@ export const OPS: Record<string, Op> = {
         // The plug-in's own text for each value (Leo 2026-11-28): read again from the plug-in when a value was set
         // without it (auto, the TUI, an older run), so "Threshold" says -16.0 dB, not 0.6.
         const cur = s, now = new Map<string, { id: string; text: string; v: number }[]>();
-        if (!learned) await learnParams(o, m.track(t.id) ?? m.masterTrack() ?? t, [s.key], now).catch(() => 0);
+        // Kept by what decides them (headless speed rec 5): the plug-in, its settings and its parameter values. A
+        // second show of the same settings reads no plug-in (Omnisphere 1.9 s → instant).
+        const st = slotState(o, s);
+        const textKey = createHash("sha256").update(JSON.stringify([s.plugin, s.stateHash ?? (st ? createHash("sha256").update(st).digest("hex") : null), s.params])).digest("hex");
+        const textFile = join(KEEP, "cache", "fx-texts", `${textKey}.json`);
+        try { now.set(s.key, JSON.parse(readFileSync(textFile, "utf8"))); } catch { /* not yet */ }
+        if (!learned && !now.has(s.key)) {
+          await learnParams(o, m.track(t.id) ?? m.masterTrack() ?? t, [s.key], now).catch(() => 0);
+          if (now.has(s.key)) { mkdirSync(dirname(textFile), { recursive: true }); writeFileSync(textFile, JSON.stringify(now.get(s.key))); }
+        }
         const live = new Map((now.get(s.key) ?? []).map((x) => [x.id, x]));
         o.readOnly = !learned;
         const p = cur.params, info = (cur.info ?? []).map((x) => ({ ...x, text: live.get(x.id)?.text ?? x.text, v: live.get(x.id)?.v ?? p[x.id] }));
@@ -3582,6 +3606,42 @@ function nameCommits(o: Open, agent: string, what: string): () => void {
 let serving = false;
 /** Under `serve`: the plug-in host kept up between bounces (headless speed rec 2). */
 let warmHost: Awaited<ReturnType<typeof openHost>> | null = null;
+/** Chains kept loaded in the warm host between bounces (headless speed rec 4): last use and the epoch of their next print. */
+const keptChains = new Map<string, { used: number; epoch: number }>();
+/**
+ * How much memory kept plug-ins may hold, in bytes (Leo 2026-11-28, "check 4 if it wont overflow"): a cold print
+ * of 11 Omnispheres peaked at 11.5 GB across the host and its plug-in helpers. A quarter of this Mac's memory, at
+ * most 16 GB; TOGEDA_KEEP_PLUGINS_MB sets it, 0 keeps none.
+ */
+const keepBudget = () => {
+  const env = process.env.TOGEDA_KEEP_PLUGINS_MB;
+  if (env !== undefined) return Math.max(0, Number(env) || 0) * 1024 * 1024;
+  return Math.min(16 * 1024 ** 3, totalmem() / 4);
+};
+/** The host and every plug-in helper under it, in bytes (resident). */
+function hostMemory(pid: number): number {
+  try {
+    const rows = execFileSync("ps", ["-axo", "pid=,ppid=,rss="], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number));
+    const kids = new Map<number, number[]>();
+    for (const [p, pp] of rows) kids.set(pp, [...(kids.get(pp) ?? []), p]);
+    const rss = new Map(rows.map(([p, , r]) => [p, r]));
+    let sum = 0;
+    for (const stack = [pid]; stack.length;) { const p = stack.pop()!; sum += (rss.get(p) ?? 0) * 1024; stack.push(...(kids.get(p) ?? [])); }
+    return sum;
+  } catch { return 0; }
+}
+/** After a bounce: the least recently used chains go until the host fits the budget (their helpers end with them). */
+async function trimKept(h: { ws: { send: (m: unknown) => void }; pid: number }, dbg: (w: string) => void) {
+  const budget = keepBudget();
+  for (let i = 0; i < 64 && keptChains.size; i++) {
+    const used = hostMemory(h.pid);
+    if (used <= budget) { dbg(`kept plug-ins: ${(used / 1024 ** 3).toFixed(1)} GB of ${(budget / 1024 ** 3).toFixed(1)} GB, ${keptChains.size} chains`); return; }
+    const [oldest] = [...keptChains.entries()].sort((a, b) => a[1].used - b[1].used)[0];
+    keptChains.delete(oldest);
+    h.ws.send({ t: "unchain", track: oldest });
+    await new Promise((r) => setTimeout(r, 400)); // its helpers end
+  }
+}
 const kept = new Map<string, { o: Open; mtime: number; size: number }>();
 const stamp = (file: string) => { try { const st = statSync(file); return { mtime: st.mtimeMs, size: st.size }; } catch { return { mtime: 0, size: -1 }; } };
 

@@ -174,7 +174,26 @@ whose name changed is a named commit ("Rhodes: Omnisphere preset → Humble
 Rhodes", `presetName` in presetName.ts, also in `diff`, `info` and `fx`). A
 .togeda opened from a folder under the songs root that no project keeps stays
 there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
-"<name> 2". Checked: headless-e2e with TOGEDA_APP, song-folders-e2e. Edit's Revert
+"<name> 2". Checked: headless-e2e with TOGEDA_APP, song-folders-e2e.
+
+**Speed with the window open** (Leo 2026-11-29, "do recs" 1-5): the app tells the
+window the moment an ask lands (`songInboxWaiting`, looked at every 100 ms in
+the app; the window's 0.5 s look stays as a fallback); the window says whether
+it has unsaved edits (`songDirty`, in the heartbeat as `dirty`; an open plug-in
+window counts) and agents skip the save request when it hasn't; an edit is
+answered once it's in, and the file written right after. Measured on a hidden
+app: an edit 1.3-2.1 s → 0.2-0.4 s, a read 1.0-1.3 s → 0.07 s (0.3 s with
+unsaved edits). `fx show` keeps each plug-in's value texts by its plug-in,
+settings and values (~/.togeda/cache/fx-texts): Omnisphere 1.9 s → 0.2 s the
+second time. Under `serve`, printed chains stay loaded between bounces: one
+chain id per track, each plug-in's key carries a hash of its settings and
+values (an unchanged plug-in stays loaded, a changed one loads afresh), a new
+epoch per print so plug-ins start clean. Kept plug-ins may hold a quarter of
+the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
+after each bounce the least recently used chains go until the host fits (11
+Omnispheres held 6.2 GB). labit demo score 8: one track changed 3.9 → 1.2 s,
+a tempo change (every chain) 13.3 → 4.2 s, loudness per 2 s within 0.2 dB of
+a fresh print. Edit's Revert
 Agent Edit (the window's smart undo) reads the same names. Plug-in ids in a
 command are written as the plug-in's name ("fx Bass add Omnisphere"). A project
 `togeda new` made carries meta `madeBy`. Until a person's first edit (any commit
