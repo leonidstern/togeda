@@ -2522,9 +2522,31 @@ async function mapAll(product: string, a: Args): Promise<string> {
 }
 
 /** The map read as a lookup: words (clean, dark, bright, warm, wide, mono, slow, fast, still, moving, no mud…) and --role. */
+/**
+ * A drum sound's kind (Leo 2026-11-29: kick, clap, hat and snare queries found nothing): from its name and folder
+ * first (Omnisphere names its hits: "Distant Kick", "Kicks"), else from its numbers (a short hit: low → kick, very
+ * bright → hat, a noisy middle → snare or clap). null for what isn't a hit.
+ */
+const DRUM_WORDS: [string, RegExp][] = [["kick", /\bkicks?\b|\bbd\b|bass ?drum|\b808\b/i], ["hat", /\bhats?\b|hi-?hats?\b|\bhh\b|\bhihat/i], ["snare", /\bsnares?\b|\brim ?shots?\b|\brims?\b/i],
+  ["clap", /\bclaps?\b|hand ?clap|\bsnaps?\b/i], ["cymbal", /cymbal|\bcrash|\bride\b|\bsplash\b/i], ["tom", /\btoms?\b/i], ["shaker", /shaker|tambourine|\btamb\b|maraca/i], ["perc", /\bpercs?\b|percussion|\bhits?\b|\bdrums?\b/i]];
+function drumKind(r: Record<string, unknown>): string | null {
+  const t = `${r.name} ${r.folder}`;
+  for (const [k, re] of DRUM_WORDS) if (k !== "perc" && re.test(String(r.name))) return k;
+  for (const [k, re] of DRUM_WORDS) if (k !== "perc" && re.test(t)) return k;
+  const att = Number(r.attackMs) || 0, tail = Number(r.tailMs) || 0, cen = Number(r.cen) || 0, low = Number(r.lowShare) || 0, noisy = Number(r.noisy) || 0;
+  if (!(att <= 30 && tail <= 600)) return DRUM_WORDS.find(([k]) => k === "perc")![1].test(t) ? "perc" : null;
+  if (low >= 0.3 && cen < 900) return "kick";
+  if (cen >= 4500) return "hat";
+  if (noisy >= 0.4 && cen >= 900) return "snare";
+  return "perc";
+}
 function soundLookup(product: string, words: string[], a: Args): string {
   if (!existsSync(MAP_DIR)) throw new Error(`togeda library sound-map ${product} first`);
-  const t0 = Date.now(), w = words.join(" ").toLowerCase(), role = typeof a.flags.role === "string" ? a.flags.role : (w.match(/\b(pad|bass|pluck|keys|lead|percussion|kick|texture)\b/) ?? [])[1];
+  const t0 = Date.now(), w = words.join(" ").toLowerCase(), drum = (w.match(/\b(kick|snare|clap|hat|hihat|hi-hat|cymbal|tom|shaker)s?\b/) ?? [])[1]?.replace(/hi-?hat|hihat/, "hat");
+  const role = typeof a.flags.role === "string" ? a.flags.role : drum ? null : (w.match(/\b(pad|bass|pluck|keys|lead|percussion|texture)\b/) ?? [])[1];
+  // Words that aren't a measure count where the patch's name or folder has them ("glass", "808", "vinyl").
+  const KNOWN = /^(clean|pure|no|dirt|mud|clear|dark|bright|airy|warm|slow|fast|tight|punchy|wide|mono|narrow|still|steady|moving|evolving|dry|wet|spacious|big|long|short|tail|release|slowly|swell|pulsing|static|atmosphere|ambient|soundscape|attack|closed|open|soft|hard|deep|snappy|kick|snare|clap|hat|hats|cymbal|tom|shaker|pad|bass|pluck|keys|lead|percussion|texture|and|with|a|the|of|sound|sounds|very|much)$/;
+  const free = w.split(/[^a-z0-9-]+/).filter((x) => x.length >= 3 && !KNOWN.test(x));
   const raw = existsSync(MAP_ALL) ? readFileSync(MAP_ALL, "utf8").split("\n") : readdirSync(MAP_DIR).map((f) => readFileSync(join(MAP_DIR, f), "utf8")), seen = new Set<string>();
   const rows = raw.reverse().flatMap((l) => { try { const r = JSON.parse(l); const k = `${r.folder}|${r.name}`; if (seen.has(k)) return []; seen.add(k); return r.error || r.copyOf || (r.product && r.product.toLowerCase() !== product.toLowerCase()) ? [] : [r]; } catch { return []; } });
   const n = (r: Record<string, unknown>, k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
@@ -2532,6 +2554,17 @@ function soundLookup(product: string, words: string[], a: Args): string {
     let s = 0;
     const [, rm, rt] = String(r.rough ?? "0/0/0").split("/").map(Number), cen = n(r, "cen") ?? 1000;
     if (role && !String(r.roles).split(",").includes(role)) s += 5;
+    if (drum) {
+      const kind = drumKind(r), att = n(r, "attackMs") ?? 50, tail = n(r, "tailMs") ?? 500;
+      s += kind === drum ? 0 : kind === "perc" ? 3 : kind ? 4 : 8;
+      // Named for it outright ("Distant Kick") beats a hit that only sounds like one.
+      if (DRUM_WORDS.find(([k]) => k === drum)?.[1].test(String(r.name))) s -= 1;
+      for (const x of ["closed", "open", "acoustic", "electric", "808", "909", "vinyl"]) if (w.includes(x) && String(r.name).toLowerCase().includes(x)) s -= 1;
+      if (/punch|snappy|tight|short|closed/.test(w)) s += Math.max(0, (tail - 150) / 300) + Math.max(0, (att - 10) / 20);
+      if (/open|long|boom/.test(w)) s += Math.max(0, (400 - tail) / 300);
+      if (/deep|sub|low/.test(w)) s += Math.max(0, 0.5 - (n(r, "lowShare") ?? 0)) * 3;
+    }
+    for (const x of free) if (`${r.name} ${r.folder}`.toLowerCase().includes(x)) s -= 1.5;
     if (/clean|pure|no dirt/.test(w)) s += Math.max(0, rm - 1) + Math.max(0, rt - 1.2) + (n(r, "rich") ?? 0) * 2 + (String(r.problems ?? "") ? 2 : 0);
     if (/no mud|clear/.test(w)) s += Math.max(0, (n(r, "mud") ?? 0) - 0.3) * 6;
     if (/dark/.test(w)) s += Math.max(0, Math.log2(cen / 600));
@@ -2558,8 +2591,8 @@ function soundLookup(product: string, words: string[], a: Args): string {
   const top = rows.map((r) => ({ r, s: score(r) })).sort((x, y) => x.s - y.s).slice(0, a.flags.max ? num(a.flags.max, "max") : 5);
   const ms = Date.now() - t0;
   if (a.flags.json) return JSON.stringify({ ms, of: rows.length, top: top.map((x) => x.r) }, null, 2);
-  return [`${top.length} of ${rows.length} mapped ${product} sounds for "${w}"${role ? ` (${role})` : ""}, in ${ms} ms:`,
-    ...top.map(({ r }, i) => `${i + 1}. ${r.name}  [${r.folder}]  ${r.roles} · attack ${r.attackMs} ms · tone ${Math.round(Number(r.cen))} Hz · ${r.width} · mud ${r.mud} · range ${r.range ?? "—"}${r.problems ? ` · ${r.problems}` : ""}${r.long && !(r.long as { error?: string }).error ? ` · over 20 s: ${(r.long as { evolution: string }).evolution}, tail ${(r.long as { tailCapped: boolean }).tailCapped ? "10 s+" : `${Math.round(Number((r.long as { tailMs: number }).tailMs) / 100) / 10} s`}` : ""}`)].join("\n");
+  return [`${top.length} of ${rows.length} mapped ${product} sounds for "${w}"${role ? ` (${role})` : drum ? ` (${drum})` : ""}, in ${ms} ms:`,
+    ...top.map(({ r }, i) => `${i + 1}. ${r.name}  [${r.folder}]  ${drum ? `${drumKind(r) ?? "not a hit"} · tail ${r.tailMs} ms` : r.roles} · attack ${r.attackMs} ms · tone ${Math.round(Number(r.cen))} Hz · ${r.width} · mud ${r.mud} · range ${r.range ?? "—"}${r.problems ? ` · ${r.problems}` : ""}${r.long && !(r.long as { error?: string }).error ? ` · over 20 s: ${(r.long as { evolution: string }).evolution}, tail ${(r.long as { tailCapped: boolean }).tailCapped ? "10 s+" : `${Math.round(Number((r.long as { tailMs: number }).tailMs) / 100) / 10} s`}` : ""}`)].join("\n");
 }
 
 // ---------- Omnisphere's FX units by name (Leo 2026-11-28, "1-2") ----------

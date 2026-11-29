@@ -131,6 +131,14 @@ try {
     const got = look("clean", "dark", "pad", "slow", "no", "mud");
     ok(got.top[0].name === "Dark Clean" && got.of === 5 && got.ms < 1000, `library sounds: the clean dark slow pad first, copies left out (${got.top.map((x) => x.name).join(", ")}, ${got.ms} ms)`);
     ok(look("bright", "pad").top[0].name === "Bright Clean" && look("fast", "pluck").top[0].name === "Fast Pluck", "library sounds: bright and fast pluck find their own");
+    // Drum hits (Leo 2026-11-29: kick, clap and hat queries found nothing): by name first, else by their numbers.
+    const hit = (name, x) => ({ product: "Omnisphere", name, folder: "Test/Drums", attackMs: 5, tailMs: 90, holdDb: -40, cen: 1500, lowShare: 0.1, noisy: 0.2, width: "mono", rough: "0/0/0", mud: 0, roles: "percussion", ...x });
+    [hit("Boom Kick", { cen: 200, lowShare: 0.8, tailMs: 400 }), hit("Snappy Kick", { cen: 300, lowShare: 0.7, tailMs: 80 }), hit("Wide Clap", { tailMs: 120 }), hit("Tin HiHat Closed", { cen: 8000, tailMs: 40 }),
+      hit("Tin HiHat Open", { cen: 8000, tailMs: 500 }), hit("Untitled Thump", { cen: 150, lowShare: 0.9 })].forEach((r, i) => writeFileSync(join(MD, `d${i}.json`), JSON.stringify(r)));
+    const top = (...q) => look(...q).top.map((x) => x.name);
+    ok(top("punchy", "kick")[0] === "Snappy Kick" && top("closed", "hat")[0] === "Tin HiHat Closed" && top("open", "hat")[0] === "Tin HiHat Open" && top("tight", "clap")[0] === "Wide Clap",
+      `library sounds: kick, hat and clap find hits by name (${top("punchy", "kick").slice(0, 2).join(", ")}; ${top("closed", "hat")[0]}; ${top("tight", "clap")[0]})`);
+    ok(top("kick").includes("Untitled Thump") && !top("kick").slice(0, 3).includes("Clean"), "library sounds: an unnamed low short hit reads as a kick");
     // library fx-sounds: the FX map by words: a long clean tail, not the dirty or loud one.
     const FD = join(LD, "fx-vibes");
     mkdirSync(FD, { recursive: true });
