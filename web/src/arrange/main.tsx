@@ -398,6 +398,14 @@ function newPic() {
   p.onChange = () => invalidate();
   p.onThumb = () => invalidate(false);
   p.media = pipe;
+  // A cut from a link downloads here only on a yes: the address is the other person's, not this computer's.
+  p.confirmLink = (v, url) => {
+    let host = url;
+    try { host = new URL(url).host; } catch { /* shown whole */ }
+    const who = v.by === sync.user ? "You" : collab?.nameOf(v.by) ?? "Someone";
+    return askConfirm({ title: `Download ${v.name}?`, ok: "Download",
+      message: `${who} added this cut from a link on ${host}. Togeda downloads it to this computer once, then keeps it here.` });
+  };
   // In the Togeda window: a picture an agent attached is read from the project's folder (Picture/), no Link Video click.
   if (inApp && !REVIEW) p.fromFolder = async (v) => {
     if (bridge.state !== "ready" || !songFolderShown(project)) return null; // looked for again once the folder is open

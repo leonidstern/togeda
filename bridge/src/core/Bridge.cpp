@@ -1704,20 +1704,22 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             const auto fst = fs::symlink_status(file, ec);
             const fs::path real = fs::canonical(dir, ec), home = fs::canonical(folder, ec);
             if (real.empty() || home.empty() || !fs::is_directory(fs::symlink_status(dir, ec)) || real.parent_path() != home ||
-                (fs::exists(fst) && !fs::is_regular_file(fst)))
-                return r["error"] = "not a file name", send(s, r), true;
+                fs::exists(fst))
+                return r["error"] = fs::exists(fst) ? "a file by that name is already in the project's Picture folder" : "not a file name", send(s, r), true;
         }
         std::weak_ptr<Session> weak = sp;
         auto download = platform_.download;
-        std::thread([this, weak, onMain = onMain_, download, url, dir, file, req] {
+        // Its own staging name (made here: the random source is the main thread's), so two downloads of one
+        // name never share or remove each other's bytes.
+        const fs::path part = dir / ("." + randomHex(8) + ".part");
+        std::thread([this, weak, onMain = onMain_, download, url, dir, file, part, req] {
             std::error_code ec;
             fs::create_directories(dir, ec);
-            fs::path part = file;
-            part += ".part";
             std::string err = download(url, part.string());
             if (err.empty()) {
-                fs::rename(part, file, ec);  // never half a file under the name the window looks for
-                if (ec) err = ec.message();
+                // Never half a file under the name the window looks for, and never over a file that came meanwhile.
+                if (fs::exists(fs::symlink_status(file, ec))) err = "a file by that name came into the Picture folder meanwhile", fs::remove(part, ec);
+                else { fs::rename(part, file, ec); if (ec) err = ec.message(); }
             } else fs::remove(part, ec);
             onMain([this, weak, err, file, req] {
                 json m = {{"t", "songDownloaded"}, {"req", req}};

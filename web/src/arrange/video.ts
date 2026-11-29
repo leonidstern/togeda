@@ -189,6 +189,8 @@ export class PictureTrack {
   onChange: () => void = () => {};
   /** Says something went wrong or is needed (the page's toast). */
   notify: (text: string) => void = () => {};
+  /** Before this computer downloads a cut from its link (main.tsx asks; nothing is downloaded without a yes). */
+  confirmLink: (v: Video, url: string) => Promise<boolean> = async () => false;
   /**
    * The cut's file from the project's folder on this Mac (Picture/, where an agent's
    * `togeda picture --attach` puts it), or null: the Togeda window sets it (main.tsx).
@@ -248,7 +250,11 @@ export class PictureTrack {
   async refresh() {
     const v = this.model.video(), copy = this.model.videoCopy();
     if (!v) { if (this.state !== "none") { this.detach(); this.state = "none"; this.onChange(); } return; }
-    if (this.linked === v.id && (this.source === "original" || this.source === "code" || (copy && copy.hash === this.copyHash))) return;
+    if (this.linked === v.id && (this.source === "original" || this.source === "code" || (copy && copy.hash === this.copyHash))) {
+      // Someone else's reload changed a code picture's size: this frame follows it.
+      if (this.source === "code") this.code?.size(v.w, v.h);
+      return;
+    }
     if (this.linked) this.detach();
     // A code picture is in the project: everyone has it, nothing to link.
     if (v.code) { this.attachCode(v); this.onChange(); return; }
@@ -286,7 +292,9 @@ export class PictureTrack {
     }
     if (stale()) return;
     // A cut from a link (rec 12): downloaded on this computer too, once, and kept like a linked file.
-    if ((this.state as LinkState) === "missing" && v.src && !copy) {
+    // Never on its own: the address is whatever the person who added the cut typed, so this computer asks first.
+    if ((this.state as LinkState) === "missing" && v.src && !copy && await this.confirmLink(v, v.src)) {
+      if (stale()) return;
       const got = await this.fetchLink(v.src, v.name);
       if (stale()) return;
       if (got instanceof File) {

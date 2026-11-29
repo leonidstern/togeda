@@ -38,8 +38,8 @@ project's **Picture** folder and uses it. Elsewhere, ask the editor for an H.264
 
 **No download folder in between.** To use a cut the editor posted online, choose **File** ›
 **Import** › **Video from Link…** (or **New Cut from Link…** in the track's menu) and paste the
-address of the video file. Togeda downloads it once, and everyone in the project downloads it
-from the same link.
+address of the video file. Togeda downloads it once, and everyone in the project can download it
+from the same link: Togeda asks each of them first, naming who added it and the site.
 
 - The Togeda app for Mac downloads from any https link into the project's **Picture** folder.
 - A browser downloads only from sites that let other sites read their files. When a site
