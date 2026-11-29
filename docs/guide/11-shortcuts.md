@@ -163,6 +163,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Duplicate the selected notes (in the piano roll) | Cmd+D |
 | Deactivate or activate notes (in the piano roll) | 0 |
 | Zoom to the selected notes / back (in the piano roll) | Z / X |
+| Expand or Collapse Clip View | Option+Shift+E |
 | Go to Next or Previous Hit | Option+→ / Option+←, or Option+Tab for the one before (Windows: Alt+→ / Alt+←) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 
@@ -238,6 +239,8 @@ deselects.
 | Stretch a clip (TCE Trim) | Control+Cmd+drag its edge (Windows: Ctrl+Shift+drag) |
 | Zoom | Cmd+scroll, Option+scroll or pinch |
 | Zoom in Clip View | Cmd+scroll or pinch over the waveform; drag down or up on its bar numbers; double-click them for the whole clip |
+| Taller or shorter rows (piano roll) | Option+scroll, or drag sideways on the keys |
+| Select a pitch's notes (piano roll) | Click its key (Shift adds); drag down the keys for a range |
 | Scroll sideways | Shift+scroll |
 | Zoom the waveforms | Option+Shift+scroll |
 | Set the loop | Hold on the play strip, then drag |

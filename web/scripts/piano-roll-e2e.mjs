@@ -613,6 +613,95 @@ if (seen) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "track-follows.png") });
 }
 
+// 23. The roll's layout recs (Leo 2026-11-29, 71-76): taller rows, ruler zoom, a key selects its notes, two lanes
+// and their size, typed values, Expand.
+{
+  const nc = await page.evaluate(({ track, bar }) => {
+    const m = __arrange.model, id = m.addMidiClip({ track, tick: 40 * bar, ticks: bar, name: "Layout",
+      notes: [{ p: 60, t: 0, d: 240, v: 100 }, { p: 64, t: 0, d: 240, v: 80 }, { p: 60, t: 480, d: 240, v: 90 }, { p: 67, t: 960, d: 240, v: 70 }] });
+    __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.st.rollFocus = null; __arrange.st.fx = false; __arrange.act.invalidate();
+    return id;
+  }, { track, bar });
+  await sleep(500);
+  const el = page.locator("#piano-roll"), nn = () => page.evaluate((id) => __arrange.model.clipById(id).notes, nc);
+  let b = await el.boundingBox();
+  // 71: Option+scroll makes the rows taller.
+  const row0 = Number(await el.getAttribute("data-row"));
+  await page.mouse.move(b.x + b.width / 2, b.y + 80);
+  await page.keyboard.down("Alt");
+  for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -40); await sleep(40); }
+  await page.keyboard.up("Alt");
+  await sleep(150);
+  const row1 = Number(await el.getAttribute("data-row"));
+  ok("Option+scroll makes the roll's rows taller", row1 === row0 + 4, `${row0} -> ${row1}`);
+  // 73: drag down on the ruler zooms in.
+  const w0 = (await el.getAttribute("data-view")).split(":").map(Number);
+  await page.mouse.move(b.x + 44 + (b.width - 44) / 2, b.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 44 + (b.width - 44) / 2, b.y + 92, { steps: 6 });
+  await page.mouse.up();
+  await sleep(150);
+  const w1 = (await el.getAttribute("data-view")).split(":").map(Number);
+  ok("dragging down on the ruler zooms in", w1[1] - w1[0] < (w0[1] - w0[0]) * 0.6, `${w0[1] - w0[0]} -> ${w1[1] - w1[0]}`);
+  await page.locator("#piano-roll canvas").focus();
+  await page.keyboard.press("z"); // back to all the notes
+  await sleep(150);
+  // 76: a click on C3's key selects both C3s.
+  b = await el.boundingBox();
+  const top = Number(await el.getAttribute("data-top")), row = Number(await el.getAttribute("data-row"));
+  await page.mouse.click(b.x + 36, b.y + 24 + (top - 60) * row + row / 2);
+  await sleep(150);
+  let sel = await page.evaluate(() => __arrange.st.noteSel.ids);
+  const c3 = (await nn()).filter((n) => n.p === 60).map((n) => n.id);
+  ok("a click on a key selects every note of that pitch", sel.length === 2 && c3.every((id) => sel.includes(id)), JSON.stringify(sel));
+  // 74: Mod Wheel on the lanes' bar: two lanes; again: one; the bar's free part sizes them.
+  await page.click('#roll-lanes [data-lane="cc:1"]');
+  await sleep(150);
+  ok("the lanes' bar shows a second lane", (await page.locator("#roll-lanes").getAttribute("data-lanes")) === "vel cc:1");
+  const lh0 = await page.evaluate(() => __arrange.st.rollLaneH);
+  const bar0 = await page.locator("#roll-lanes").boundingBox();
+  await page.mouse.move(bar0.x + bar0.width - 30, bar0.y + bar0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar0.x + bar0.width - 30, bar0.y - 40, { steps: 5 });
+  await page.mouse.up();
+  ok("dragging the bar up makes the lanes taller", (await page.evaluate(() => __arrange.st.rollLaneH)) > lh0);
+  if (SHOTS) await page.locator("#detail").screenshot({ path: join(SHOTS, "roll-layout.png") }).catch(() => {});
+  await page.click('#roll-lanes [data-lane="cc:1"]');
+  await page.locator("#roll-lanes").dblclick({ position: { x: bar0.width - 30, y: 10 } });
+  await sleep(150);
+  ok("…and hides it again; a double-click sets the standard height", (await page.locator("#roll-lanes").getAttribute("data-lanes")) === "vel" && (await page.evaluate(() => __arrange.st.rollLaneH)) === 52);
+  // 75: typed velocity goes to both selected notes; a drag moves them by as much.
+  await page.click('[data-midi-tab="notes"]');
+  ok("the Notes tab shows the selected notes' values", (await page.locator("#note-values").getAttribute("data-count")) === "2" && (await page.inputValue("#note-velocity")) === "Mixed");
+  await page.click("#note-velocity");
+  await page.fill("#note-velocity", "64");
+  await page.keyboard.press("Enter");
+  await sleep(200);
+  let vs = (await nn()).filter((n) => c3.includes(n.id)).map((n) => n.v);
+  ok("a typed Velocity goes to every selected note", vs.every((v) => v === 64), JSON.stringify(vs));
+  await page.keyboard.press("ArrowUp");
+  await sleep(700);
+  vs = (await nn()).filter((n) => c3.includes(n.id)).map((n) => n.v);
+  ok("↑ in the field raises them all by one", vs.every((v) => v === 65), JSON.stringify(vs));
+  await page.keyboard.press("Escape");
+  await page.click("#note-pitch");
+  await page.fill("#note-pitch", "D3");
+  await page.keyboard.press("Enter");
+  await sleep(200);
+  ok("a typed Pitch (D3) moves both notes there", (await nn()).filter((n) => c3.includes(n.id)).every((n) => n.p === 62));
+  await page.keyboard.press("Escape");
+  // 72: Expand gives the Clip View the tracks' room.
+  const h0 = (await page.locator("#bottom").boundingBox()).height;
+  await page.click("#detail-expand");
+  await sleep(300);
+  const h1 = (await page.locator("#bottom").boundingBox()).height;
+  ok("Expand makes the Clip View much taller", h1 > h0 * 1.8, `${h0} -> ${h1}`);
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "roll-expanded.png") });
+  await page.keyboard.press("Alt+Shift+KeyE");
+  await sleep(300);
+  ok("Option+Shift+E collapses it again", Math.abs((await page.locator("#bottom").boundingBox()).height - h0) < 2);
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

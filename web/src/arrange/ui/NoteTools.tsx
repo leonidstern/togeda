@@ -11,6 +11,9 @@ import { useSignal } from "../../ui/store";
 import { PPQ, type Clip, type Note, type NoteOps } from "../model";
 import { PLAYS, playsOf, ROOTS, SCALES, TOOLS, UTILITIES, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
 import { useApp } from "./ctx";
+import { ScrubField } from "./ScrubField";
+import { noteName } from "./PianoRoll";
+import { fmtBars, parseBars } from "../values";
 
 const GRIDS = [
   { id: String(PPQ), label: "1/4" }, { id: String(PPQ / 2), label: "1/8" }, { id: String(PPQ / 4), label: "1/16" }, { id: String(PPQ / 8), label: "1/32" },
@@ -67,6 +70,7 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
   return (
     <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto [&>*]:shrink-0">
       {part === "notes" && <>
+      {picked.length > 0 && <Selected c={c} picked={picked} />}
       <div className={grid}>
         {/* 26: the project's scale, for every MIDI clip; agents are told it too. */}
         <span className={rowLabel}>Scale</span>
@@ -191,6 +195,69 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
         <Select id="util-length" label="Length for every note" small className="w-fit" value={String(len)} options={GRIDS} onChange={(v) => setLen(Number(v))} />
       </span>
       </>}
+    </div>
+  );
+}
+
+const NAMES: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+/** "C3", "F#2", "Bb1" or a MIDI number (C3 is 60). */
+export function parsePitch(s: string): number | null {
+  const t = s.trim().replace("♯", "#").replace("♭", "b");
+  if (/^\d+$/.test(t)) return Number(t);
+  const m = /^([A-Ga-g])([#b]?)(-?\d+)$/.exec(t);
+  if (!m) return null;
+  return NAMES[m[1].toUpperCase()] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0) + (Number(m[3]) + 2) * 12;
+}
+
+/**
+ * The selected notes' values, typed or dragged (Leo 2026-11-29, pick 75, Bitwig's Inspector): a typed Pitch, Length,
+ * Velocity or Chance goes to every selected note, a drag or arrow moves them all by as much; Start moves the
+ * selection so its first note starts there. "Mixed" when the notes differ. Each change is one Undo step.
+ */
+function Selected({ c, picked }: { c: Clip; picked: Note[] }) {
+  const app = useApp();
+  const { model, canEdit, undo, ui } = app;
+  const edit = canEdit();
+  const lead = [...picked].sort((a, b) => a.t - b.t || b.p - a.p)[0];
+  const shift = c.span.s - c.span.o / model.midiFramesPerTick();
+  const mixed = (f: (n: Note) => number) => new Set(picked.map(f)).size > 1;
+  const put = (name: string, f: (n: Note) => Note) => {
+    if (!edit) return;
+    undo.step(name, () => { model.editNotes(c.id, { put: picked.map(f) }); });
+    ui.bump(); app.act.invalidate();
+  };
+  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  const cls = "w-[76px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm tabular-nums shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40";
+  const lo = Math.min(...picked.map((n) => n.p)), hi = Math.max(...picked.map((n) => n.p));
+  const t0 = Math.min(...picked.map((n) => n.t));
+  const vel = (n: Note) => n.v, ch = (n: Note) => Math.round((n.c ?? 1) * 100);
+  return (
+    <div className={grid} id="note-values" data-count={picked.length}>
+      <span className="col-span-2 text-sm text-text">Selected · {picked.length === 1 ? "1 note" : `${picked.length} notes`}</span>
+      <span className={rowLabel}>Pitch</span>
+      <ScrubField id="note-pitch" label="Pitch of the selected notes" value={lead.p} mixed={mixed((n) => n.p)} digits={0} min={0} max={127} step={1} fine={1} perPx={0.15}
+        format={(v) => noteName(Math.round(v))} parse={parsePitch} disabled={!edit} className={cls}
+        onSet={(v) => { const d = Math.max(-lo, Math.min(127 - hi, v - lead.p)); if (d) put("Transpose Notes", (n) => ({ ...n, p: n.p + d })); }}
+        onType={(v) => put("Change Pitch", (n) => ({ ...n, p: v }))} />
+      <span className={rowLabel}>Start</span>
+      <ScrubField id="note-start" label="Start of the selected notes" value={lead.t + shift} digits={0} min={Math.max(0, shift)} max={shift + PPQ * 4 * 1024} step={PPQ / 4} fine={PPQ / 16} perPx={PPQ / 32} dragStep={PPQ / 4}
+        format={(v) => model.barsText(v)} parse={(t) => model.parseBarsText(t)} disabled={!edit} className={cls}
+        onSet={(v) => { const d = Math.max(-t0, Math.round(v - shift - lead.t)); if (d) put("Move Notes", (n) => ({ ...n, t: n.t + d })); }} />
+      <span className={rowLabel}>Length</span>
+      <ScrubField id="note-length" label="Length of the selected notes" value={lead.d} mixed={mixed((n) => n.d)} digits={0} min={1} max={PPQ * 4 * 64} step={PPQ / 4} fine={PPQ / 16} perPx={PPQ / 32} dragStep={PPQ / 16}
+        format={(v) => fmtBars(v, tpb, beat, true)} parse={(t) => parseBars(t, tpb, beat, true)} disabled={!edit} className={cls}
+        onSet={(v) => { const d = Math.round(v - lead.d); if (d) put("Change Note Length", (n) => ({ ...n, d: Math.max(1, n.d + d) })); }}
+        onType={(v) => put("Change Note Length", (n) => ({ ...n, d: Math.max(1, Math.round(v)) }))} />
+      <span className={rowLabel}>Velocity</span>
+      <ScrubField id="note-velocity" label="Velocity of the selected notes" value={lead.v} mixed={mixed(vel)} digits={0} min={1} max={127} step={1} fine={1} perPx={0.5}
+        disabled={!edit} className={cls}
+        onSet={(v) => { const d = v - lead.v; if (d) put("Change Velocity", (n) => ({ ...n, v: Math.max(1, Math.min(127, n.v + d)) })); }}
+        onType={(v) => put("Change Velocity", (n) => ({ ...n, v }))} />
+      <span className={rowLabel}>Chance</span>
+      <ScrubField id="note-chance" label="Chance of the selected notes" value={ch(lead)} mixed={mixed(ch)} digits={0} min={0} max={100} step={1} fine={1} perPx={0.5}
+        format={(v) => `${Math.round(v)} %`} parse={(t) => { const n = Number(t.replace("%", "").trim()); return Number.isFinite(n) ? n : null; }} disabled={!edit} className={cls}
+        onSet={(v) => { const d = v - ch(lead); if (d) put("Change Chance", (n) => ({ ...n, c: Math.max(0, Math.min(100, ch(n) + d)) / 100 })); }}
+        onType={(v) => put("Change Chance", (n) => ({ ...n, c: v / 100 }))} />
     </div>
   );
 }

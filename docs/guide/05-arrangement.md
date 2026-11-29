@@ -742,7 +742,9 @@ To start:
 
 In the piano roll:
 
-- **Click a key** to hear it.
+- **Click a key** to hear it and select every note of that pitch. **Shift**
+  adds them to the selection, and a drag down or up the keys selects a range
+  of pitches.
 - **Double-click** the grid to add a note one grid step long, and
   **double-click a note** to delete it.
 - **Drag a note** to move it in time and pitch. Drag its **right edge** to
@@ -757,7 +759,24 @@ In the piano roll:
 - Notes snap to the toolbar's grid, or to sixteenths when the grid is Bar,
   Frame or Off. Hold **Cmd** to place them freely.
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
-  **Shift+scroll** to move along the clip.
+  **Shift+scroll** to move along the clip. Drag **down or up on the ruler**
+  to zoom in or out around that spot, and sideways to scroll, as in Live. A
+  click on the ruler still moves the playhead.
+
+**Room for every note.** Make the rows taller or shorter: drag **sideways on
+the keys**, or **Option+scroll** over the roll. Rows go from 6 to 24 pixels,
+and from 14 pixels up every white key shows its name. Click **Expand** in
+the Clip View's title bar (**Option+Shift+E**, or **View › Expand Clip
+View**) and the Clip View takes the tracks' room, leaving a strip of them on
+top; the piano roll then shows three times the rows. Click **Collapse** to
+go back. The row height and Expand stay as you left them, for you only.
+
+**Type exact values.** Select notes and the **Notes** tab shows their
+**Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's
+Inspector does. Type a value and every selected note takes it, or drag a
+field up or down (or press **↑ ↓** in it) to move them all by the same
+amount. **Start** moves the selection so its first note starts there. A field
+says **Mixed** when the notes differ.
 
 **Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
 three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
@@ -814,14 +833,21 @@ over the ruler, to edit that one instead.
 In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **X** zooms back.
 
-**Chance and velocity range.** Click **Vel** under the keys and pick
-**Chance**, then drag a note's stem down so it plays only some of the
-time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
+**Show the lanes you need.** The bar under the grid names the lanes:
+**Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
+other controllers. Click a name to show that lane, or to hide it; two show at
+once, one above the other, such as Velocity over Mod Wheel. Drag the bar's
+empty part up or down to make the lanes taller or shorter (double-click it
+for the standard height), and hide them all to give the rows the room. A
+lane's name at the left also picks what that lane shows.
+
+**Chance and velocity range.** Show the **Chance** lane, then drag a note's
+stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
 plays up to that much softer, at random. Each play rolls again.
 
-**Bend it, sweep it, hold it.** The lane under the keys also draws pitch
-bend, the mod wheel and any controller. Click **Vel** and pick **Pitch
-Bend**, **Mod Wheel**, **Expression**, **Sustain**, **Volume**, **Pan**,
+**Bend it, sweep it, hold it.** The lanes also draw pitch bend, the mod
+wheel and any controller. Click **Pitch Bend** or **Mod Wheel** on the lanes'
+bar, or **More** for **Expression**, **Sustain**, **Volume**, **Pan**,
 **Brightness**, **Breath** or **Pressure**. Drag across the lane to draw a
 line; drag a point to move it, double-click a point to delete it, and
 right-click the lane to clear it. The clip's instrument plays the lanes
