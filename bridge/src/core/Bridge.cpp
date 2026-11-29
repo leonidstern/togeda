@@ -1718,8 +1718,10 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             std::string err = download(url, part.string());
             if (err.empty()) {
                 // Never half a file under the name the window looks for, and never over a file that came meanwhile.
-                if (fs::exists(fs::symlink_status(file, ec))) err = "a file by that name came into the Picture folder meanwhile", fs::remove(part, ec);
-                else { fs::rename(part, file, ec); if (ec) err = ec.message(); }
+                // A hard link fails when the name exists, so two downloads of one name can't replace each other.
+                fs::create_hard_link(part, file, ec);
+                if (ec) err = fs::exists(fs::symlink_status(file)) ? "a file by that name came into the Picture folder meanwhile" : ec.message();
+                fs::remove(part, ec);
             } else fs::remove(part, ec);
             onMain([this, weak, err, file, req] {
                 json m = {{"t", "songDownloaded"}, {"req", req}};
