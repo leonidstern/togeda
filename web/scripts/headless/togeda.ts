@@ -2231,7 +2231,8 @@ async function soundMap(product: string, a: Args): Promise<string> {
       return jobs.map((j, i) => {
         const file = jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`);
         const lufs = jobs.length === 1 ? b.lufs ?? null : b.files?.find((x) => x.track === names[i])?.lufs ?? null;
-        return measure(file, lufs, j.e, j.patch, j.eh, ms);
+        // (A silent patch, an arpeggio waiting for a clock or an empty one, is its own result, not the batch's failure.)
+        try { return measure(file, lufs, j.e, j.patch, j.eh, ms); } catch (err) { if (!/^silent/.test((err as Error).message)) throw err; return { product, name: j.e.name, folder: j.e.folder, error: (err as Error).message }; }
       });
     };
     let batch: Job[] = [];
@@ -2245,7 +2246,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
         const one = got ? null : [] as Record<string, number | string | null>[];
         if (!got) for (const j of batch) {
           try { one!.push((await again(() => play([j])))[0]); inRow = 0; }
-          catch (err) { failed++; inRow++; one!.push({ product, name: j.e.name, folder: j.e.folder, error: String((err as Error).message).slice(0, 300) }); log(`failed ${j.e.folder}/${j.e.name}: ${(err as Error).message}`); if (inRow >= 5) { stopped = `stopped after 5 failures in a row (last: ${(err as Error).message.slice(0, 120)}): a licence or plug-in window may be waiting`; break; } }
+          catch (err) { failed++; if (!/^silent/.test((err as Error).message)) inRow++; one!.push({ product, name: j.e.name, folder: j.e.folder, error: String((err as Error).message).slice(0, 300) }); log(`failed ${j.e.folder}/${j.e.name}: ${(err as Error).message}`); if (inRow >= 5) { stopped = `stopped after 5 failures in a row (last: ${(err as Error).message.slice(0, 120)}): a licence or plug-in window may be waiting`; break; } }
         }
         (got ?? one!).forEach((r, i) => { const j = batch[i]; keep(j.f, (r)); if (!r.error) { engines.set(j.eh, j.key); done++; } });
         if (got) inRow = 0;
