@@ -154,10 +154,18 @@ function description(mp4: ISOFile, id: number): Uint8Array | undefined {
   return new Uint8Array(s.buffer, 8); // without the box header
 }
 
+/**
+ * The file's picture track. mp4box lists only the codecs it knows as video tracks, so a ProRes, DNxHD or MPEG-2
+ * .mov would read as "no picture": a track with QuickTime's video handler counts too (its size from the track header).
+ */
+function videoTrack(mp4: ISOFile, info: Movie): Movie["tracks"][number] | undefined {
+  return info.videoTracks[0] ?? info.tracks.find((t) => (mp4.getTrackById(t.id) as unknown as { mdia?: { hdlr?: { handler?: string } } }).mdia?.hdlr?.handler === "vide");
+}
+
 async function probe(file: File): Promise<Probe> {
   if (await isMatroska(file)) return probeMkv(file);
   const { mp4, info } = await open(file);
-  const v = info.videoTracks[0];
+  const v = videoTrack(mp4, info);
   if (!v) throw new Error("no picture in the file");
   const trak = mp4.getTrackById(v.id);
   // Frame rate from the most common frame length (a variable rate file's first frames can be odd).
@@ -247,7 +255,7 @@ async function decodeAll(file: File, onFrame: (frame: VideoFrame, shift: number)
   from = 0, done: () => boolean = () => false) {
   if (await isMatroska(file)) return decodeAllMkv(file, onFrame, post, busy, from, done);
   const { mp4, info, read } = await open(file);
-  const v = info.videoTracks[0];
+  const v = videoTrack(mp4, info);
   if (!v) throw new Error("no picture in the file");
   const shift = editShift(mp4, info, v.id, v.timescale);
   let decoded = 0, failed: unknown = null;

@@ -6,26 +6,55 @@
 
 #include "PlayableCopy.h"
 
+#include <cstdlib>
 #include <memory>
 
 namespace bridge {
+
+// The export leaves the source's timecode track out: copy it into the new file and tie it to the picture,
+// so the copy starts at the same timecode (Spot to Picture, the overlay). Nothing when the source has none.
+static void keepTimecode(NSURL* from, NSURL* to) {
+    AVMovie* src = [AVMovie movieWithURL:from options:nil];
+    AVMovieTrack* tc = [src tracksWithMediaType:AVMediaTypeTimecode].firstObject;
+    if (!tc) return;
+    NSError* e = nil;
+    AVMutableMovie* out = [AVMutableMovie movieWithURL:to options:nil error:&e];
+    AVMutableMovieTrack* video = [out tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (!out || !video) return;
+    out.defaultMediaDataStorage = [[AVMediaDataStorage alloc] initWithURL:to options:nil];  // samples go at the file's end
+    AVMutableMovieTrack* t = [out addMutableTrackWithMediaType:AVMediaTypeTimecode copySettingsFromTrack:tc options:nil];
+    if (!t || ![t insertTimeRange:tc.timeRange ofTrack:tc atTime:tc.timeRange.start copySampleData:YES error:&e]) {
+        NSLog(@"Make Playable Copy: timecode not kept: %@", e);
+        return;
+    }
+    [video addTrackAssociationToTrack:t type:AVTrackAssociationTypeTimecode];
+    if (![out writeMovieHeaderToURL:to fileType:AVFileTypeQuickTimeMovie options:AVMovieWritingAddMovieHeaderToDestination error:&e])
+        NSLog(@"Make Playable Copy: timecode not kept: %@", e);
+}
 
 void macPlayableCopy(const std::string& dir, std::function<void(double)> progress,
                      std::function<void(std::string, std::string)> done) {
     auto answer = std::make_shared<std::function<void(std::string, std::string)>>(std::move(done));
     auto step = std::make_shared<std::function<void(double)>>(std::move(progress));
     NSString* into = [NSString stringWithUTF8String:dir.c_str()];
+    // Tests (web/scripts/app/, a local build): the file comes from DAW_TEST_PLAYABLE_FROM instead of the
+    // open panel, so nothing comes to the front while the person works in other apps.
+    const char* testFrom = getenv("DAW_TEST_CONTROL") ? getenv("DAW_TEST_PLAYABLE_FROM") : nullptr;
+    NSString* chosen = testFrom ? [NSString stringWithUTF8String:testFrom] : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSOpenPanel* panel = [NSOpenPanel openPanel];
-      panel.canChooseFiles = YES;
-      panel.canChooseDirectories = NO;
-      panel.allowsMultipleSelection = NO;
-      panel.allowedContentTypes = @[ UTTypeMovie ];
-      panel.prompt = @"Make Copy";
-      panel.message = @"Choose the video. Togeda makes an H.264 copy with the same frames in the project's Picture folder.";
-      [NSApp activateIgnoringOtherApps:YES];
-      if ([panel runModal] != NSModalResponseOK || !panel.URL) return (*answer)("", "");
-      NSURL* from = panel.URL;
+      NSURL* from = chosen ? [NSURL fileURLWithPath:chosen] : nil;
+      if (!from) {
+        NSOpenPanel* panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = YES;
+        panel.canChooseDirectories = NO;
+        panel.allowsMultipleSelection = NO;
+        panel.allowedContentTypes = @[ UTTypeMovie ];
+        panel.prompt = @"Make Copy";
+        panel.message = @"Choose the video. Togeda makes an H.264 copy with the same frames in the project's Picture folder.";
+        [NSApp activateIgnoringOtherApps:YES];
+        if ([panel runModal] != NSModalResponseOK || !panel.URL) return (*answer)("", "");
+        from = panel.URL;
+      }
       AVURLAsset* asset = [AVURLAsset URLAssetWithURL:from options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
       AVAssetExportSession* ex = [AVAssetExportSession exportSessionWithAsset:asset presetName:AVAssetExportPresetHighestQuality];
       if (!ex) return (*answer)("", "macOS can't read this video");
@@ -49,7 +78,10 @@ void macPlayableCopy(const std::string& dir, std::function<void(double)> progres
       [ex exportAsynchronouslyWithCompletionHandler:^{
         dispatch_async(dispatch_get_main_queue(), ^{
           dispatch_source_cancel(timer);
-          if (ex.status == AVAssetExportSessionStatusCompleted) (*answer)(std::string(to.UTF8String), "");
+          if (ex.status == AVAssetExportSessionStatusCompleted) {
+              keepTimecode(from, ex.outputURL);
+              (*answer)(std::string(to.UTF8String), "");
+          }
           else {
             [NSFileManager.defaultManager removeItemAtPath:to error:nil];
             NSString* why = ex.error.localizedDescription ?: @"the copy didn't finish";

@@ -8,7 +8,7 @@ import { cx, fieldClass, Push, Radio, RadioGroup, Sheet } from "./kit";
 import { signal, useSignal } from "./store";
 
 type Question =
-  | { kind: "text"; title: string; label?: string; value: string; ok: string; done: (v: string | null) => void }
+  | { kind: "text"; title: string; label?: string; value: string; ok: string; max?: number; done: (v: string | null) => void }
   | { kind: "confirm"; title: string; message?: string; ok: string; cancel: string | null; danger?: boolean; other?: string; done: (v: boolean | "other") => void }
   | { kind: "form"; title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok: string; done: (v: FormAnswer | null) => void };
 
@@ -29,7 +29,8 @@ function show(q: Question) {
 }
 
 /** Asks for a line of text; null when cancelled or left empty. */
-export function askText(o: { title: string; label?: string; value?: string; ok?: string }): Promise<string | null> {
+/** `max`: the longest answer (120 characters unless said; a web address needs more). */
+export function askText(o: { title: string; label?: string; value?: string; ok?: string; max?: number }): Promise<string | null> {
   return new Promise((done) => show({ kind: "text", value: "", ok: "OK", ...o, done }));
 }
 /** Asks for a few typed values at once (and a choice); null when cancelled. */
@@ -76,7 +77,7 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | FormAns
       {q.kind === "text" && (
         <label className="flex flex-col gap-1 text-sm text-text2">
           {q.label && <span>{q.label}</span>}
-          <input name="answer" aria-label={q.label ? undefined : q.title} autoFocus value={v} maxLength={120} className={cx(fieldClass, "w-full")}
+          <input name="answer" aria-label={q.label ? undefined : q.title} autoFocus value={v} maxLength={q.max ?? 120} className={cx(fieldClass, "w-full")}
             onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />
         </label>
       )}

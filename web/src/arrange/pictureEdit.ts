@@ -172,7 +172,7 @@ export function createPictureEdit(d: PictureDeps) {
   async function addFromLink() {
     if (!d.canEdit()) { d.toast("Only people who can edit the project can add its video."); return; }
     if (model.video() && locked("a new cut")) return;
-    const text = await askText({ title: model.video() ? "New cut from a link" : "Video from a link", label: "The address of an .mp4, .mov, .webm or .mkv file (https)", value: "", ok: "Download" });
+    const text = await askText({ title: model.video() ? "New cut from a link" : "Video from a link", label: "The address of an .mp4, .mov, .webm or .mkv file (https)", value: "", ok: "Download", max: 2000 });
     if (!text) return;
     let url: URL;
     try { url = new URL(text.trim()); } catch { d.toast("That isn't a web address."); return; }

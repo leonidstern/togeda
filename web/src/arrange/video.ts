@@ -576,7 +576,7 @@ export class PictureTrack {
     this.detach();
     const text = this.model.videoCodeText(v.id);
     if (!text || !v.code) { this.state = "missing"; this.onChange(); return; }
-    const frame = this.code = new CodeFrame();
+    const frame = this.code = new CodeFrame(v.w, v.h);
     const kind = v.code;
     frame.onError = (t) => console.warn("code picture", t);
     frame.onLoaded = (r) => this.codeReported(v.id, r);

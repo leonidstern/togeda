@@ -78,7 +78,7 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
-import { moveSongFolder, onAgentAsk, onSongFolderOpen, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
@@ -410,11 +410,13 @@ function newPic() {
   if (inApp && !REVIEW) {
     const read = async (token: string, name: string) => new File([await bridge.openRead(token) as BlobPart], name, { type: /\.webm$/i.test(name) ? "video/webm" : /\.mkv$/i.test(name) ? "video/x-matroska" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4" });
     p.appDownload = async (url, name) => {
+      await openSongFolderNow();
       if (bridge.state !== "ready" || !bridge.can.has("songDownload")) return { error: "this version of the Togeda app can't download links: update it" };
       const r = await bridge.songDownload(project, url, name);
       return "error" in r ? r : await read(r.token, name);
     };
     p.makeCopy = async () => {
+      await openSongFolderNow();
       if (bridge.state !== "ready" || !bridge.can.has("songPlayableCopy")) return { error: "this version of the Togeda app can't make copies: update it" };
       bridge.onCopying = (f) => { p.fetching = f; p.onChange(); };
       toast("Choose the video to copy…");
