@@ -15,7 +15,6 @@ import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
-import { TakesRow } from "./Takes";
 import { notesBefore, revertAgentEdits } from "./agentRevert";
 import { editPlaces, keepEdits, noteDecision } from "../agentEdits";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
@@ -512,7 +511,6 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
           </div>
         </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
         {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
-        {kind === "r" && (m as Reply).takes && !isEditing && <TakesRow t={t} r={m as Reply} />}
       </div>
     </div>
   );

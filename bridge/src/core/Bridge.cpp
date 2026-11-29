@@ -1996,8 +1996,8 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     const std::string R = "togeda reply . " + thread;
     const std::string prompt =
         "You were asked from the Togeda app (a DAW) in a comment thread of the project in this folder. "
-        "Work only through the `togeda` command line on the project `.`: your system prompt has its guide and every command (`togeda agent-brief`); "
-        "use them before answering, and never say togeda can't do something before trying `togeda help`. "
+        "Work only through the `togeda` command line on the project `.`: your system prompt has every command's usage (`togeda agent-brief`; `togeda help <command>` says what one does, `togeda guide <section>` reads the guide); "
+        "use them before answering, and never say togeda can't do something before trying `togeda help <command>`. "
         "First read the whole thread: `togeda comments . --all` lists every comment with its place (track, bars) and every reply; "
         "this thread is " + thread + ". Its newest words are below, but the earlier ones are part of the ask. "
         "Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). "

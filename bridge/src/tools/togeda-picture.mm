@@ -6,9 +6,13 @@
 // 16 bins a channel, a cut where they change a lot more than they had been,
 // at least half a second apart); and a still at each cut for an agent to look at.
 //
-//   togeda-picture <video> [--frames <dir>] [--no-cuts]
+//   togeda-picture <video> [--frames <dir>] [--no-cuts] [--prints <file>]
 //
 // One JSON line: {"name","w","h","fps","dur","tc","cuts":[s…],"frames":[path…]}.
+// --prints (Leo 2026-11-29, `togeda conform`): every frame's fingerprint as the
+// window keeps it (arrange/video-worker.ts printer: 16x9 brightness, each the
+// mean of a 2x2 block of the 32x18 picture), to <file>: per frame its second
+// (float64, little-endian) and then the 144 bytes.
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -16,6 +20,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -54,7 +59,7 @@ double startTimecode(AVAsset* asset, double fps) {
 
 // Cuts, as the window's cuts(): a 16-bin-a-channel colour histogram of each frame at 32x18.
 bool gDecoded = false;  // a frame came out (the Mac can't decode every codec: VP9 often not)
-std::vector<double> findCuts(AVAsset* asset, AVAssetTrack* video) {
+std::vector<double> findCuts(AVAsset* asset, AVAssetTrack* video, FILE* prints) {
     std::vector<double> found;
     NSError* err = nil;
     AVAssetReader* r = [AVAssetReader assetReaderWithAsset:asset error:&err];
@@ -77,6 +82,7 @@ std::vector<double> findCuts(AVAsset* asset, AVAssetTrack* video) {
             const auto* base = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(img));
             const size_t bw = CVPixelBufferGetWidth(img), bh = CVPixelBufferGetHeight(img), row = CVPixelBufferGetBytesPerRow(img);
             std::fill(hist.begin(), hist.end(), 0.0f);
+            float luma[W * H];
             // Each of the 32x18 cells: the average of its pixels (a few samples a cell, evenly spread).
             for (int y = 0; y < H; ++y)
                 for (int x = 0; x < W; ++x) {
@@ -90,7 +96,18 @@ std::vector<double> findCuts(AVAsset* asset, AVAssetTrack* video) {
                             s[0] += p[2], s[1] += p[1], s[2] += p[0], ++n;
                         }
                     for (int c = 0; c < 3; ++c) hist[size_t(c * BINS + (int(s[c] / n) >> 4))] += 1;
+                    luma[y * W + x] = float((s[0] * 0.299 + s[1] * 0.587 + s[2] * 0.114) / n);
                 }
+            if (prints) {
+                uint8_t fp[(W / 2) * (H / 2)];
+                for (int y = 0; y < H / 2; ++y)
+                    for (int x = 0; x < W / 2; ++x) {
+                        const float* q = luma + (y * 2) * W + x * 2;
+                        fp[y * (W / 2) + x] = uint8_t(std::lround((q[0] + q[1] + q[W] + q[W + 1]) / 4));
+                    }
+                std::fwrite(&t, sizeof t, 1, prints);
+                std::fwrite(fp, 1, sizeof fp, prints);
+            }
             CVPixelBufferUnlockBaseAddress(img, kCVPixelBufferLock_ReadOnly);
             if (!prev.empty()) {
                 double d = 0;
@@ -136,15 +153,17 @@ bool still(AVAsset* asset, double t, NSString* path) {
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc < 2) {
-            std::fprintf(stderr, "usage: togeda-picture <video> [--frames <dir>] [--no-cuts]\n");
+            std::fprintf(stderr, "usage: togeda-picture <video> [--frames <dir>] [--no-cuts] [--prints <file>]\n");
             return 1;
         }
         NSString* frames = nil;
+        const char* printsTo = nullptr;
         bool cuts = true;
         for (int i = 2; i < argc; ++i) {
             const std::string a = argv[i];
             if (a == "--frames" && i + 1 < argc) frames = @(argv[++i]);
             else if (a == "--no-cuts") cuts = false;
+            else if (a == "--prints" && i + 1 < argc) printsTo = argv[++i];
         }
         NSURL* url = [NSURL fileURLWithPath:@(argv[1])];
         AVURLAsset* asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
@@ -155,7 +174,14 @@ int main(int argc, char** argv) {
         }
         const CGSize size = CGSizeApplyAffineTransform(video.naturalSize, video.preferredTransform);
         const double fps = video.nominalFrameRate, dur = CMTimeGetSeconds(asset.duration), tc = startTimecode(asset, fps);
-        std::vector<double> at = cuts ? findCuts(asset, video) : std::vector<double>{};
+        FILE* prints = printsTo ? std::fopen(printsTo, "wb") : nullptr;
+        if (printsTo && !prints) {
+            std::printf("{\"error\":\"can't write %s\"}\n", esc(printsTo).c_str());
+            return 2;
+        }
+        if (prints) cuts = true;  // the prints come from the same pass over the frames
+        std::vector<double> at = cuts ? findCuts(asset, video, prints) : std::vector<double>{};
+        if (prints) std::fclose(prints);
         std::string list, shots;
         for (double t : at) list += (list.empty() ? "" : ",") + std::to_string(std::round(t * 1e6) / 1e6);
         if (frames) {

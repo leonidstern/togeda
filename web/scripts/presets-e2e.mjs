@@ -99,7 +99,9 @@ if (SHOTS) await page.locator("#save-preset").screenshot({ path: `${SHOTS}/prese
 await page.click("#save-preset [data-ok]");
 ok("the rack is saved to the account and takes its name", await until(() => document.querySelector(`[data-preset-name^="rack:"]`)?.textContent === "Drum Bus")
   && (await racks(ids.Drums))[0]?.name === "Drum Bus");
+// The account's list can lag the rack's new name by a moment: ask again for up to 5 s.
 let list = await mine();
+for (let i = 0; i < 25 && !list.some((e) => e.name === "Drum Bus"); i++) { await sleep(200); list = await mine(); }
 const bus = list.find((e) => e.name === "Drum Bus");
 ok("as a rack preset with its plug-ins and collection", bus?.kind === "rack" && bus.colors === 2 && bus.plugins.map((p) => p.name).join() === "Test Gain,Test Delay", JSON.stringify(bus));
 

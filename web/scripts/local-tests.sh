@@ -409,6 +409,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz, 16 agents
   # writing one project at once; no browser or server (about 40 s).
   run_e2e midi-torture-test
+  # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
+  # togeda-render and the plug-in host are built (about 10 s).
+  run_e2e cli-gaps-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).

@@ -135,7 +135,7 @@ follow, add one line here in the same PR.
   PR, or by hand from Actions), never on every push.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
-  keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
+  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
@@ -272,14 +272,17 @@ follow, add one line here in the same PR.
   Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
   (`editPlaces`), agents read and answer comments (`togeda comments`,
   `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
-  or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
-  (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
-  through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
+  or type (`untilFree`). Stage 3 (A/B/C takes on replies), clip `alts` and
+  `agentsPropose` were removed (Leo 2026-11-29, "1,2" on the trim page): agents
+  offer versions as variant scenes and ask with reply choices; model.ts Takes
+  stays only for `taste rank #clip --a … --b …`.
   Live ideas (Leo 2026-11-28, "do recs and quantize"): project scale (meta
   `scale` {root, mode}), note chance `c` and velocity range `r` (note values
   6 and 7, rolled per play by `Engine.noteSeed`), note tools in
-  `arrange/midiTools.ts` (Quantize, Strum, Arpeggiate, Ornament, Connect,
-  Velocity Shaper; ui/NoteTools.tsx, `togeda transform`), Fold
+  `arrange/midiTools.ts` (Quantize, Velocity Shaper, Spread; Strum,
+  Arpeggiate, Ornament and Connect removed 2026-11-29: agents write those
+  notes; `togeda transform`; the roll's Tools tab keeps only Quantize since
+  2026-11-29, ui/NoteTools.tsx), Fold
   (off/notes/scale) and Draw mode (B in the roll, keysTaken keeps it from
   Split).
   Groove quantize (pick 55): togeda-render's `music` gives `grooveTemplate`
@@ -287,10 +290,8 @@ follow, add one line here in the same PR.
   `groove` + `feel` follow it.
   Agents, picks 56-62 (Leo 2026-11-28): track `role` (drums/bass/chords/
   lead/pad, from the name when not given), GM drum names on drum tracks,
-  clip `alts` (kept takes and what Use replaced), `togeda check` on the
-  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`,
-  meta `agentsPropose` (Project Settings; note commands become take A on a
-  comment instead).
+  `togeda check` on the
+  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`.
   Bitwig recs (Leo 2026-11-28, "do recs" 63, 64, 66, 69, 70): note ops
   (value 8 `op`: repeats `rp`/`rc`, occurrence `oc`, recurrence `rec`,
   model.ts `playedIn` for the engine and drawing), Snap to Key in the roll
@@ -400,8 +401,7 @@ follow, add one line here in the same PR.
   left on an audio track, audio dropped on a MIDI track gets its own track);
   MIDI tracks have no Input (their Session View slots hold MIDI clips since 2026-11-28; Record Enable came
   back for MIDI recording, pick 1); + Audio,
-  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
-  REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
+  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T), a MIDI chip on MIDI headers; `togeda` refuses the same.
   The drum step sequencer was removed (Leo 2026-11-28, "remove drum midi
   for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
@@ -454,7 +454,7 @@ follow, add one line here in the same PR.
   Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
   rack's name doesn't open presets (double-click still renames).
 - Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
-  column (Macros, Devices, Map, Rand) down the left edge, plug-ins and racks
+  column (Macros, Devices, Map; Rand removed 2026-11-29) down the left edge, plug-ins and racks
   fold to 22 px strips with the name written bottom to top (a folded rack is
   46 px with its view column), the rack's preset line sits in its title bar,
   and only the macros in use show, in one column, plus "+ Macro".
@@ -914,7 +914,7 @@ follow, add one line here in the same PR.
   Genre targets (compare 8) not built: no measured references.
 - Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
   (listening notes, monotony, transitions), taste profiles in
-  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
+  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert (and Keep Take rows from before 2026-11-29) that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
@@ -942,6 +942,24 @@ follow, add one line here in the same PR.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
+- CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
+  does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
+  signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
+  cut (`togeda-picture --prints`).
+- UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
+  page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
+  and the roll's Velocity Shaper and Spread are gone (a saved set reads as
+  Pro Tools; both tools stay in `togeda transform`); `togeda` gained comments
+  --csv/--mid, strip, quantize-audio (`togeda-render onsets`), fade shapes and
+  --xf, auto holds (`9=-6!`), fx rack/macro, and process (Render with
+  Plug-in). Fade presets, the ±dB buttons, Close Gaps and the trace's canvas
+  senses stay (the critics split).
+- Speed and hearing recs (Leo 2026-11-29, "do recs except 8" on the speed
+  page, "test it after if we should keep it all"): the window keeps plug-in
+  prints (OPFS, `bridge/printCache.ts`) for Export, Commit Track and Render
+  with Plug-in; `togeda process` uses the print cache; `analyze --at
+  <track>/<plug-in>` and `analyze --vs`; a slim `agent-brief` (`--full`
+  keeps the old). Live meters in `watch --window` (8) not taken.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
@@ -978,7 +996,7 @@ follow, add one line here in the same PR.
 ### Parked or dropped (don't raise again)
 
 Capture/BPM-detect-when-stopped (dropped), Togeda's own pattern generators, rhythm algorithms, `arrange`
-and `arrange --like` (removed 2026-11-28: the agent writes the parts), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
+and `arrange --like` (removed 2026-11-28: the agent writes the parts), the Strum, Arpeggiate, Ornament and Connect note tools, A/B/C takes on replies, clip Alternatives and Agents Propose (removed 2026-11-29, same reason), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
 tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),

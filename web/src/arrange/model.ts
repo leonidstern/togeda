@@ -349,17 +349,11 @@ export type Clip = {
   ml?: [number, number];
   /** Lock for Agents on the whole clip (pick 15): agents can't touch any of its notes. */
   nl?: boolean;
-  /**
-   * Alternatives (Leo 2026-11-28, pick 58, like Logic's take folders): other versions of some of its bars
-   * (source ticks [s, e)), kept on the clip; using one swaps it with what plays there.
-   */
-  alts?: Alt[];
   /** Clip Aliases (pick 69, Bitwig 6's): clips with the same id play the same notes; an edit to one is an edit to all. */
   alias?: string;
   /** Controller lanes (pick 2, ccLanes.ts): pitch bend, pressure and CCs by lane id, points in source ticks. */
   cc?: CcLanes;
 };
-export type Alt = { id: string; label: string; by: string; s: number; e: number; notes: [number, number, number, number][] };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
 /** `lk`: locked for agents (Leo 2026-11-28, pick 15): an agent can't change, move or delete it; you still can. */
 /**
@@ -394,18 +388,12 @@ export const noteValue = (n: Omit<Note, "id">) => {
   return c !== null || r !== null ? [n.p, n.t, n.d, n.v, n.lk ? 1 : 0, c ?? 1, r ?? 0] : n.lk ? [n.p, n.t, n.d, n.v, 1] : [n.p, n.t, n.d, n.v];
 };
 /**
- * A/B/C versions of some bars (Leo 2026-11-28, piano roll stage 3): an agent
- * answers a comment with takes of a MIDI clip's source ticks [s, e); each
- * take's notes are [pitch, tick, length, velocity] in the clip's source ticks.
- * They ride on the agent's reply in the comments, so nothing in the song
- * changes until someone keeps one.
+ * Versions of some bars of a MIDI clip, source ticks [s, e); each take's notes
+ * are [pitch, tick, length, velocity] in the clip's source ticks. Only `togeda
+ * taste rank` makes them now, to rank an agent's ideas before it writes one
+ * (A/B/C takes on replies were removed 2026-11-29: agents offer versions as scenes).
  */
 export type Takes = { clip: string; s: number; e: number; list: { label: string; notes: [number, number, number, number][] }[] };
-/** A clip's notes with a take tried in place (heard and drawn, not saved): its notes replace those starting in [s, e). */
-export function withTake<T extends Pick<Clip, "id" | "notes">>(c: T, take: { clip: string; s: number; e: number; notes: Note[] } | null | undefined): T {
-  if (!take || take.clip !== c.id || !c.notes) return c;
-  return { ...c, notes: [...c.notes.filter((n) => n.t < take.s || n.t >= take.e || n.lk), ...take.notes] };
-}
 export const takeNotes = (t: Takes, i: number): Note[] => (t.list[i]?.notes ?? []).flatMap(([p, tk, d, v], k) => {
   const n = readNote(`take${i}-${k}`, [p, tk, d, v]);
   return n ? [n] : [];
@@ -1266,7 +1254,7 @@ export class Model {
       ...(c.get("midi") === true ? this.readNotes(c) : {}),
     };
   }
-  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alts" | "alias" | "cc"> {
+  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alias" | "cc"> {
     const notes: Note[] = [];
     let cc: CcLanes | null = null;
     for (const k of c.keys()) {
@@ -1282,8 +1270,7 @@ export class Model {
     notes.sort((a, b) => a.t - b.t || a.p - b.p || (a.id < b.id ? -1 : 1));
     const ml = c.get("ml");
     const loop = Array.isArray(ml) && ml.length === 2 && ml.every(Number.isFinite) && ml[0] >= 0 && ml[1] > 0 ? { ml: [ml[0], ml[1]] as [number, number] } : {};
-    const alts = Array.isArray(c.get("alts")) ? (c.get("alts") as Alt[]).filter((x) => x && typeof x.id === "string" && Array.isArray(x.notes) && x.e > x.s) : [];
-    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}), ...(alts.length ? { alts } : {}), ...(typeof c.get("alias") === "string" ? { alias: c.get("alias") as string } : {}), ...(cc ? { cc } : {}) };
+    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}), ...(typeof c.get("alias") === "string" ? { alias: c.get("alias") as string } : {}), ...(cc ? { cc } : {}) };
   }
 
   // ---------- Time shifts (Delete Time, Insert Silence) ----------
@@ -2943,31 +2930,13 @@ export class Model {
     if (!m || m.get("midi") !== true || !this.free([clipId]).length) return;
     if (on) m.set("nl", true); else if (m.get("nl") !== undefined) m.delete("nl");
   }
-  /** Keeps take `i` of `t`: the clip's notes that start in [s, e) give way to the take's (no commit); the others and what played stay as alternatives (pick 58). */
-  keepTake(t: Takes, i: number, by = "agent"): string[] | null {
+  /** Keeps take `i` of `t`: the clip's notes that start in [s, e) give way to the take's (no commit). */
+  keepTake(t: Takes, i: number): string[] | null {
     const c = this.clipById(t.clip);
     if (!c?.notes || !t.list[i]) return null;
     const was = c.notes.filter((n) => n.t >= t.s && n.t < t.e && !n.lk);
     const out = this.editNotes(c.id, { remove: was.map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
-    this.addAlts(c.id, [{ label: "Original", by: "", s: t.s, e: t.e, notes: was.map((n) => [n.p, n.t, n.d, n.v]) },
-      ...t.list.flatMap((x, k) => (k === i ? [] : [{ label: `Take ${x.label}`, by, s: t.s, e: t.e, notes: x.notes }]))]);
     return out;
-  }
-  /** Adds alternatives to a MIDI clip (no commit), the newest 16 kept. */
-  addAlts(clipId: string, list: Omit<Alt, "id">[]) {
-    const m = this.clip(clipId), c = this.clipById(clipId);
-    if (!m || !c?.notes || !list.length) return;
-    m.set("alts", [...(c.alts ?? []), ...list.map((a) => ({ ...a, id: newId() }))].slice(-16));
-  }
-  /** Plays an alternative (no commit): its notes in its bars, and what played there becomes an alternative ("Before …"). */
-  useAlt(clipId: string, altId: string, by = "") {
-    const m = this.clip(clipId), c = this.clipById(clipId), a = c?.alts?.find((x) => x.id === altId);
-    if (!m || !c?.notes || !a) return null;
-    const was = c.notes.filter((n) => n.t >= a.s && n.t < a.e && !n.lk);
-    const ids = this.editNotes(clipId, { remove: was.map((n) => n.id), put: a.notes.map(([p, t, d, v]) => ({ p, t, d, v })) }, false, by ? "agent" : "person");
-    if (ids === null) return null; // refused (locked for agents, or a MIDI clip on an audio track): the alternative stays
-    m.set("alts", [...(c.alts ?? []).filter((x) => x.id !== altId), { id: newId(), label: `Before ${a.label}`, by, s: a.s, e: a.e, notes: was.map((n) => [n.p, n.t, n.d, n.v] as [number, number, number, number]) }].slice(-16));
-    return ids;
   }
   /** A MIDI clip's loop (source ticks), or null for none. */
   setMidiLoop(clipId: string, loop: [number, number] | null, commit = true) {
@@ -3024,7 +2993,6 @@ export class Model {
       for (const n of src.notes) m.set(`n:${n.id}`, noteValue(n));
       if (src.ml) m.set("ml", src.ml);
       if (src.nl) m.set("nl", true);
-      if (src.alts?.length) m.set("alts", src.alts);
       if (src.alias) m.set("alias", src.alias); // a copy or a piece of an alias stays linked
       for (const [lane, pts] of Object.entries(src.cc ?? {})) m.set(`cc:${lane}`, pts);
     }

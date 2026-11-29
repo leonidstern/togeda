@@ -42,7 +42,7 @@ import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid, readNotes } from "./midiOps";
 import { revertAgentEdits } from "./ui/agentRevert";
-import { playedIn, withTake, TRACK_ROLES, type TrackRole } from "./model";
+import { playedIn, TRACK_ROLES, type TrackRole } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, fitsTrack, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, fxNames, fxTarget, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
@@ -276,7 +276,6 @@ const freshState = (): LocalState => ({
   heights: new Map<string, number>(),
   detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
-  tryTake: null,
   rollFold: "off",
   rollDraw: false,
   trackClick: null,
@@ -1458,7 +1457,7 @@ let peopleSel = "";
  * waveform as loaded, the tempo map, Waveform Zoom, whether I can edit and
  * whether a launch overrides the track. All the same: the drawing is kept.
  */
-type DrawMemo = { tt?: LocalState["tryTake"]; no?: LocalState["notesOver"]; c: Clip; t: Track; row: number; a: unknown; pcm: unknown; wv: unknown; map: unknown; zoom: number; edit: boolean; over: boolean; ld: string; dc: DrawClip };
+type DrawMemo = { no?: LocalState["notesOver"]; c: Clip; t: Track; row: number; a: unknown; pcm: unknown; wv: unknown; map: unknown; zoom: number; edit: boolean; over: boolean; ld: string; dc: DrawClip };
 let drawMemo = new Map<string, DrawMemo>();
 /** The scene, read with the song held as it is (the tempo map read once, not once per clip). */
 function buildScene(): Scene { return model.reading(sceneNow); }
@@ -1582,7 +1581,7 @@ function sceneNow(): Scene {
     const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id && !a?.disk;
     const handles = editing && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id);
     if (keepIt && old && old.c === c && old.t === t && old.row === row && old.a === a && old.pcm === a?.channels && old.wv === wv
-      && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey && old.tt === st.tryTake && old.no === st.notesOver) {
+      && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey && old.no === st.notesOver) {
       const dc = old.dc;
       dc.ring = ring(c.id); dc.sel = mine.has(c.id); dc.tag = tag(c.id);
       if (dc.fade) { dc.fade.handles = handles; dc.fade.xin = xin.has(c.id); dc.fade.xout = xout.has(c.id); }
@@ -1598,11 +1597,11 @@ function sceneNow(): Scene {
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
       pending: missing(c.blob), loading: ld, quick, alias: !!c.alias, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && (!!c.blob || !!c.notes),
-      notes: c.notes ? midiDraw(st.notesOver?.map.has(c.id) ? { ...c, notes: st.notesOver.map.get(c.id)! } : withTake(c, st.tryTake), span) : undefined,
+      notes: c.notes ? midiDraw(st.notesOver?.map.has(c.id) ? { ...c, notes: st.notesOver.map.get(c.id)! } : c, span) : undefined,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     };
-    if (keepIt) memoNext.set(c.id, { c, t, row, a, pcm: a?.channels, wv, map, zoom: waveZoom, edit: editing, over, ld: ldKey, tt: st.tryTake, no: st.notesOver, dc });
+    if (keepIt) memoNext.set(c.id, { c, t, row, a, pcm: a?.channels, wv, map, zoom: waveZoom, edit: editing, over, ld: ldKey, no: st.notesOver, dc });
     out.push(dc);
   }
   drawMemo = memoNext;
@@ -2363,7 +2362,7 @@ function frameLaunches(playing: boolean) {
 }
 /** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
 function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
-  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, tryTake: st.tryTake, notesOver: st.notesOver?.map ?? null };
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null };
 }
 function stop() {
   ownTransport();
@@ -6181,126 +6180,9 @@ const LOGIC_KEYS: Record<string, string[]> = {
   "export": ["Mod+B"],
   "shortcuts": ["Mod+/", "Alt+K"],
 };
-// Cubase (Leo 2026-10-28, from Steinberg's default key commands). Its digits
-// pick tools, which Togeda doesn't have, so they stay Go to Section; Mac
-// keyboards have no Insert key, so Add Section is also Shift+M.
-const CUBASE_KEYS: Record<string, string[]> = {
-  "process": ["Alt+R"], // Option+R stays Render with Plug-in outside the Pro Tools set
-  "repeat": [],
-  "detail": ["Alt+Shift+D"],
-  "duplicate-track": [],
-  "play": ["Space", "NumEnter", "Num0"],
-  "back": [",", "NumSub"],
-  "forward": [".", "NumAdd"],
-  "go-section": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Shift+1", "Shift+2", "Shift+3", "Shift+4", "Shift+5", "Shift+6", "Shift+7", "Shift+8", "Shift+9"],
-  "add-section": ["Insert", "Shift+M"],
-  "loop": ["P", "NumDiv"],
-  "split": ["Alt+X", "Mod+E"],
-  "duplicate": ["Mod+D", "Mod+K"],
-  "deselect": ["Escape", "Mod+Shift+A"],
-  "crossfade": ["X", "Mod+F"],
-  "fades": [],
-  "strip-silence": [],
-  "fade-in": [],
-  "fade-out": [],
-  "insert-time": ["Mod+Shift+E"],
-  "delete-time": ["Shift+Delete", "Mod+Shift+Delete"],
-  "shuffle-delete": [],
-  "rename-clip": [], // Option+Shift+N is Select to Next Hit here
-  "nudge-left": ["ArrowLeft"],
-  "nudge-right": ["ArrowRight"],
-  "hit-next": ["Alt+N"],
-  "hit-prev": ["Alt+B"],
-  "hit-extend": ["Shift+Alt+N"],
-  "hit-extend-back": ["Shift+Alt+B"],
-  "solo": ["S"],
-  "mute": ["M"],
-  "view": ["F3", "Mod+=", "Tab"],
-  "detail-view": ["Mod+Alt+E", "Alt+D"],
-  "zoom-in": ["H", "="],
-  "zoom-out": ["G", "-"],
-  "zoom-sel": ["Alt+S", "Z"],
-  "zoom-back": [],
-  "fit": ["Shift+F", "W"],
-  "fit-tracks": ["Mod+Alt+ArrowDown"],
-  "track-move-up": [], // Cmd+Option+Down is Fit Tracks here
-  "track-move-down": [],
-  "snap": ["J"],
-};
-// Studio One (from PreSonus' Studio One Pro 7 key command sheet). Its
-// Browser key, F5, is the browser's reload.
-const S1_KEYS: Record<string, string[]> = {
-  "process": ["Alt+R"], // Option+R stays Render with Plug-in outside the Pro Tools set
-  "repeat": [],
-  "detail": ["Alt+Shift+D"],
-  "duplicate-track": [],
-  "back": [",", "NumSub"],
-  "forward": [".", "NumAdd"],
-  "loop": ["P", "NumDiv"],
-  "redo": ["Mod+Shift+Z", "Mod+Y"],
-  "split": ["Alt+X"],
-  "duplicate": ["D", "Mod+D"],
-  "heal": ["G", "Mod+J"],
-  "crossfade": ["X", "Mod+F"],
-  "fades": [],
-  "strip-silence": [],
-  "fade-in": [],
-  "fade-out": [],
-  "delete": ["Delete"],
-  "nudge-left": ["ArrowLeft"],
-  "nudge-right": ["ArrowRight"],
-  "solo": ["S"],
-  "mute": ["M", "0"],
-  "new-track": ["T", "Mod+Alt+T"],
-  "view": ["F3", "Mod+=", "Tab"],
-  "detail-view": ["F2", "Alt+D"],
-  "zoom-in": ["E", "="],
-  "zoom-out": ["W", "-"],
-  "zoom-sel": ["Shift+S"],
-  "zoom-back": [],
-  "zoom-toggle": ["Z"],
-  "fit": ["Alt+Z"],
-  "snap": ["N"],
-  "export": ["Mod+E"],
-};
-// REAPER (from REAPER's Quick Start guide). Its Insert Track (Ctrl+T) is the
-// browser's new tab, Record (Ctrl+R) its reload, and on a Mac Cmd+M (Mixer)
-// minimizes the window; Ctrl+Page Up / Down switch tabs on Windows.
-const REAPER_KEYS: Record<string, string[]> = {
-  "process": ["Alt+R"], // Option+R stays Render with Plug-in outside the Pro Tools set
-  "repeat": [],
-  "detail": ["Alt+Shift+D"],
-  "duplicate-track": [],
-  "play": ["Space", "Return", "Num0"],
-  "start": ["Home", "W"],
-  "loop": ["R", "Mod+Shift+L"],
-  "record": ["F9"],
-  "add-section": ["M", "NumEnter"],
-  "split": ["S", "Mod+E"],
-  "crossfade": ["X", "Mod+F"],
-  "fades": [],
-  "strip-silence": [],
-  "clip-mute": isMac ? ["Ctl+M"] : [], // Ctrl+M is REAPER's Mixer here
-  "zoom-back": [],
-  "solo": ["Shift+S"],
-  "mute": ["Shift+M", "0"],
-  "hit-prev": ["Shift+Tab", "Alt+ArrowLeft"],
-  "hit-extend": ["Shift+Alt+ArrowRight"],
-  "hit-extend-back": ["Shift+Alt+ArrowLeft"],
-  "view": isMac ? ["Mod+=", "Tab"] : ["Mod+M", "Mod+=", "Tab"],
-  "taller": ["PageUp", "Alt+="],
-  "shorter": ["PageDown", "Alt+-"],
-  "zoom-sel": isMac ? ["Mod+PageUp", "Z"] : ["Z"],
-  "fit": isMac ? ["Mod+PageDown", "Shift+PageDown"] : ["Shift+PageDown"],
-  "export": ["Mod+Alt+R"],
-  "new-return": ["Mod+Shift+Alt+T"],
-  "new-midi-track": [], // its key is REAPER's New Return Track here
-  "info-help": [],
-  "shortcuts": ["?", "Mod+/"],
-};
-const SET_KEYS: Record<KeySet, Record<string, string[]>> = { pt: {}, live: LIVE_KEYS, logic: LOGIC_KEYS, cubase: CUBASE_KEYS, s1: S1_KEYS, reaper: REAPER_KEYS };
+const SET_KEYS: Record<KeySet, Record<string, string[]>> = { pt: {}, live: LIVE_KEYS, logic: LOGIC_KEYS };
 const SET_TEXT: Record<KeySet, Record<string, string>> = {
-  pt: {}, live: {}, logic: { "go-section": "1 to 9 or Keypad 1 to 9" }, cubase: { "go-section": "1 to 9 or Shift+1 to 9" }, s1: {}, reaper: {},
+  pt: {}, live: {}, logic: { "go-section": "1 to 9 or Keypad 1 to 9" },
 };
 const PT_KEYS = new Map(commands.map((c) => [c.id, c.keys]));
 const PT_TEXT = new Map(commands.map((c) => [c.id, c.keyText]));

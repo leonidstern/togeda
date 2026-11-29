@@ -29,7 +29,7 @@ import { ToggleButton } from "react-aria-components";
 import { dark } from "../canvas";
 import { C } from "../../palette";
 import { dragEnded, dragStarted } from "../drags";
-import { PPQ, notesIn, withTake, type Clip, type Note } from "../model";
+import { PPQ, notesIn, type Clip, type Note } from "../model";
 import { info } from "../info";
 import { isMac } from "../keys";
 import { rulerMarks } from "../rulerMarks";
@@ -120,11 +120,10 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
   /** Timeline tick of a source tick, and back. */
   const shift = clip.span.s - o;
   const s = clip.span.s, e = s + len;
-  // A take tried in place (ui/Takes.tsx) shows here as it plays; the roll can't edit it until it's kept.
-  // Before on an agent's edit (ui/Collab.tsx) shows its notes from before, read-only too.
+  // Before on an agent's edit (ui/Collab.tsx) shows its notes from before, read-only.
   const before = app.st.notesOver?.map.get(clip.id);
-  const trying = app.st.tryTake?.clip === clip.id || !!before;
-  const base = before ?? withTake(clip, app.st.tryTake).notes ?? [];
+  const trying = !!before;
+  const base = before ?? clip.notes ?? [];
   const notes: Note[] = draft.notes
     ? [...base.filter((n) => !draft.notes!.has(n.id)), ...draft.notes.values()]
     : base;

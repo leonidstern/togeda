@@ -235,10 +235,9 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
-`togeda takes <project> <comment id> '#<clip>' --a '<notes>' --b '<notes>'
-[--c …] [--words …]` answers with A/B/C versions of the comment's bars on that
-MIDI clip (notes as in `notes`, beats from the clip's start); they ride on
-the reply (`takes`) and change nothing until the person keeps one.
+To offer versions, make variant scenes (`togeda scene`) the person launches
+and drags onto the timeline; A/B/C takes on replies, clip alternatives and
+Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.
 Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an
 edit leaves them as they are (said on stderr), a clip with Lock for Agents
 refuses `notes` and `takes`, and `delete` keeps clips and tracks with locked
@@ -246,9 +245,11 @@ notes.
 `togeda scale <project> "A minor"` sets the project's scale (`none` clears
 it; `info` and `json` show it). `togeda transform <project> '#<clip>' <tool>`
 runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
---swing 0.3 --ends`), strum (`--amount` beats, below 0 down), arpeggiate
-(`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
---amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
+--swing 0.3 --ends`), velocity (`--from --to`), spread (`--of velocity|chance
+--width --shift --scatter`), feel, and Pitch and Time's fit, humanize, reverse,
+invert, stretch (`--factor`) and length (`--length` beats); `--ids a,b` for
+some notes. Arpeggios, strums, grace notes and legato are written as notes
+(Leo 2026-11-29: the agent writes them, no tool makes them).
 Notes take `chance` (0-1) and `range` (0-126) too, and Bitwig's operators:
 `repeats` (2-16 hits inside the note), `curve` (-1 slowing down to 1 speeding
 up) and `plays` (which loop passes: `all`, `first`, `later`, `1of2`, `2of2`,
@@ -284,15 +285,10 @@ More for agents (picks 56-62): `togeda comments --for Claude` lists the
 comments that @mention the agent; `togeda role <project> <track> drums|bass|
 chords|lead|pad|none` (and `midi-track --role`, else from the name) sets a
 part's role; on drum tracks pitches are drum names (`kick`, `snare`, `hat`,
-`open hat`, `crash`…, General MIDI) in and out; `togeda alternatives
-<project> '#<clip>' [--bars 5-8 --label L --add json | --use L]` keeps other
-versions of some bars on the clip; `togeda check <project>` checks the
+`open hat`, `crash`…, General MIDI) in and out; `togeda check <project>` checks the
 brief's rules (in scale · <part> below/above <note> · no <part> in bars a-b ·
 max n notes a beat); `togeda match-groove <project> <reference> [--at bar]` scores
-drums and bass against the groove and bassline `music` hears; `togeda propose
-<project> on|off` (Project Settings › Agents propose changes): with it on,
-notes/bars/transform/copy-bars leave the song as it was and add a comment
-with their change as take A.
+drums and bass against the groove and bassline `music` hears.
 `togeda music <file> --groove-to <project> [--groove-name n]` keeps the
 reference's groove (per 16th: timing against the grid and accent, from
 togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>
@@ -444,6 +440,71 @@ Real loops (88 Loopcloud exports in ~/Music, their tempo from their length):
 tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
 and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
+
+**CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route
+<t> --output <track|group|return|main>` (Output, Model.setAudioTo), `group
+<name> <tracks>` and `--ungroup` (summing groups), `vca <name> <tracks>`,
+`mix-group <name> <tracks>` and `--delete`; `tempo` takes the map: `9=128` a
+step, `17=~90` a ramp into bar 17, `--sig 13=7/8`, `--clear`, no words lists
+it (a lone number still sets the tempo); `time insert --at <bar> --bars n |
+--seconds s` and `time delete --from <bar> --to <bar>` (Insert Silence and
+Delete Time on every track, comments on a time move with them); `commit <t>`
+(Commit Track: the track bounced through its plug-ins, tail until silent, onto
+"<name> Committed" under it with its fader, pan, sends, Output and automation;
+the original muted, its plug-ins off; audio tracks only); `conform <project>
+<new cut> [--from <old cut>] [--dry-run]` (Add New Cut and Conform:
+`togeda-picture --prints` gives each frame's 16×9 brightness, compared as the
+window does (conform.ts `compareCuts`, `applyConform`, one named step), the new
+cut copied into Picture/). `TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
+Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
+
+**UI trim round 2** (Leo 2026-11-29, "do recs" 8-12 on the UI trim page): the
+window's editing tools agents now run too. `comments <p> --csv <file> | --mid
+<file>` (Export Comments, comment-export.ts: a spreadsheet, or markers for Pro
+Tools' memory locations, Logic and Cubase, with the picture's start timecode);
+`strip <p> <#clip|track…> [--db --silence --min --pre --post] [--separate]`
+(Strip Silence, strip.ts on the clip's audio: a 48 kHz WAV read in Node, else
+decoded by togeda-render); `quantize-audio <p> <track…> [--from --to] [--lead]
+[--grid 1/16] [--strength --swing --sensitivity] [--warp] [--no-fill]`
+(Beat Detective, quantize.ts and Model.sliceAudio; the hits from `togeda-render
+onsets`, the warp worker's findOnsets); `fade … --shape lin|eqp|fast|slow`,
+`--in-shape`/`--out-shape` and `--xf ms --place before|center|after --link
+auto|eqp|lin` (the Fades dialog's crossfades); `auto … 9=-6!` (a Hold: the
+value stays until the next point, automation.ts toggleHold); `fx <t> rack
+<n…> [--name]` and `fx <t> macro <rack> <1-8> [value] [--map <plug-in>/<param>
+[--min --max]] [--unmap …] [--name …]` (Live's Map mode); `process <p>
+<#clip…> <plug-in> [--param id=v] | --like <track>/<n>` (Render with Plug-in:
+the clips and others from the same recording through one plug-in in the
+headless host, 2 s handles, a ring-out at the file's end, a float WAV with its
+bext stamp in Audio Files, a Clip FX step on top, as process.ts writes it).
+Checked by `web/scripts/cli-gaps-test.mjs` (process only with the host built).
+
+**Speed and hearing recs** (Leo 2026-11-29, "do recs except 8" on the speed page,
+then "test it after if we should keep it all"):
+1. The window's prints are kept (`web/src/arrange/bridge/printCache.ts`):
+   BridgeClient.render reads a chain's dry input and notes first, keys them
+   with the chain as it plays now (settings read from the plug-in, kept
+   values, automation, bypass, plug-in versions), the start, tempo,
+   signature and length, and takes a kept print from OPFS `print-cache/`
+   without loading a plug-in. Newest 2 GB; outboard gear and prints over
+   about 11 minutes aren't kept; `localStorage togeda.freshPrints = "1"`
+   prints afresh (as `TOGEDA_FRESH_PRINTS`).
+2. Export, Commit Track and Render with Plug-in all render through it, and
+   `togeda process` keeps its prints in Bounced Files/.render/print-cache as
+   bounces do (the host starts only on a miss). An Export and a Commit of
+   the same track share a print only when their ranges and tails match.
+6. `analyze --at <track>/<plug-in>`: the track's input (with the prints
+   that feed a bus or Main), through the chain up to the plug-in and with
+   it (later ones bypassed), both read by `analyze-wav`; `heard` says the
+   difference in words (`heardDiff`: loudness, peak, loudness range, crest,
+   punch, low/mid/high, bands against the overall change, width, mono).
+7. `analyze --vs [last|<runs>|<age>|<backup.togeda>]`: the analysis before
+   (Loro `forkAt`, as diff) and now, `heard` per section and track, and the
+   edits.
+10. `agent-brief` is slim by default (43.6 → 11.5 KB: the rules, notation,
+    the guide's section names, every usage); `help <command>` and `guide
+    <section>` give the rest, `agent-brief --full` (`TOGEDA_BRIEF=full`) the
+    old one.
 
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
@@ -762,22 +823,22 @@ download path in Togeda.
   The tap comes in about 17 dB under the file (measures are relative).
 
 Learning from Keep and Revert: the window keeps each Keep, Revert (Comments
-panel, Edit › Revert Last Agent Edit) and Keep Take in the song
+panel, Edit › Revert Last Agent Edit) in the song
 (`agentDecisions`, agentEdits.ts `noteDecision`; a revert's record is in its
 Undo step); `taste decide <p> keep|revert` does the same from a terminal. `taste
 learn [<project>…]` (default: every folder in ~/Music/Togeda) measures each new
 one: the edit's bars (one either side) before and after (Loro forks at the
-edit's first and last change), or the kept take against each other take,
-bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
+edit's first and last change), bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
 width, novelty, copies, transition events, the mix's LUFS, notes changed), into
 ~/.togeda/taste/decisions.jsonl. A logistic fit in plain TypeScript (features
 scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
 round, no bias) says the weights in words; `taste rank` scores candidates by
-it. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
+it (versions of some bars, `#clip --a … --b …`, or other .togeda files); Keep
+Take rows learned before 2026-11-29 still count as Bradley-Terry pairs. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
 app (2026-11-28, `web/scripts/taste-app-e2e.mjs`, local-tests, the hidden app with no
 sound): Keep on an agent's run, Revert on another (taken back with Edit › Undo: its
-record goes too), Revert again and Keep Take B are all saved in the song, and `taste
-learn` reads 3 decisions (1 kept, 1 reverted, 1 take pair). Checked: 13
+record goes too) and Revert again are saved in the song, and `taste
+learn` reads them. Checked: 13
 decisions on an arranged house project (busier kept, sparser reverted) learned
 "clearly keeps edits that make it busier".
 

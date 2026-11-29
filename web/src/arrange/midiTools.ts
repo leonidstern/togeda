@@ -99,7 +99,7 @@ export const playsOf = (o: { oc?: string; rec?: [number, number] } | undefined) 
 // ---------- 28 + Quantize. Transformations ----------
 
 export type Change = { put: (Omit<Note, "id"> & { id?: string })[]; remove: string[] };
-export type Tool = "quantize" | "strum" | "arpeggiate" | "ornament" | "connect" | "velocity" | "spread"
+export type Tool = "quantize" | "velocity" | "spread"
   // Pitch and Time (Live's Pitch and Time Utilities, pick 41): one-click, on the Notes tab's buttons.
   | "fit" | "humanize" | "reverse" | "invert" | "stretch" | "length";
 /** The one-click Pitch and Time tools (pick 41), as the Notes tab shows them. */
@@ -108,12 +108,10 @@ export const UTILITIES: { id: Tool; label: string; set?: ToolSettings }[] = [
   { id: "stretch", label: "×2", set: { factor: 2 } }, { id: "stretch", label: "÷2", set: { factor: 0.5 } },
 ];
 export const TOOLS: { id: Tool; label: string }[] = [
-  { id: "quantize", label: "Quantize" }, { id: "strum", label: "Strum" }, { id: "arpeggiate", label: "Arpeggiate" },
-  { id: "ornament", label: "Ornament" }, { id: "connect", label: "Connect" }, { id: "velocity", label: "Velocity Shaper" },
-  { id: "spread", label: "Spread" },
+  { id: "quantize", label: "Quantize" }, { id: "velocity", label: "Velocity Shaper" }, { id: "spread", label: "Spread" },
 ];
 export type ToolSettings = {
-  /** Quantize, Arpeggiate: the grid or rate, ticks. */
+  /** Quantize: the grid, ticks. */
   grid?: number;
   /** Quantize: 0-1 of the way to the grid. */
   strength?: number;
@@ -125,12 +123,8 @@ export type ToolSettings = {
   groove?: Groove | null;
   /** Quantize with a groove: 0-1 of the way to its accents' velocities. */
   feel?: number;
-  /** Strum: ticks between a chord's notes; below 0 strums down (top note first). */
+  /** Humanize: ticks a start may move; Stretch: the tick it stretches from. */
   amount?: number;
-  /** Arpeggiate: the order. */
-  style?: "up" | "down" | "updown" | "random";
-  /** Ornament: a flam before each note, or a grace note a scale step above. */
-  kind?: "flam" | "grace";
   /** Velocity Shaper: from and to, 1-127, along the notes in time. */
   from?: number; to?: number;
   /** Stretch: times as long, from the first note's start (×2, ÷2, a Note Stretch drag). */
@@ -148,10 +142,6 @@ export type ToolSettings = {
 };
 export const toolDefaults = (t: Tool): ToolSettings => ({
   quantize: { grid: PPQ / 4, strength: 1, swing: 0, ends: false, groove: null, feel: 0.5 },
-  strum: { amount: PPQ / 16 },
-  arpeggiate: { grid: PPQ / 4, style: "up" as const },
-  ornament: { kind: "flam" as const, amount: PPQ / 32 },
-  connect: {},
   velocity: { from: 40, to: 120 },
   spread: { of: "velocity" as const, width: 100, shift: 0, scatter: 0 },
   fit: {}, humanize: { amount: PPQ / 32 }, reverse: {}, invert: {}, stretch: { factor: 2 }, length: { length: PPQ / 4 },
@@ -159,16 +149,6 @@ export const toolDefaults = (t: Tool): ToolSettings => ({
 
 const keep = (n: Note) => ({ ...n });
 const clampV = (v: number) => Math.max(1, Math.min(127, Math.round(v)));
-/** Notes that start together (within a 64th) make a chord. */
-function chords(notes: Note[]): Note[][] {
-  const tol = PPQ / 16, out: Note[][] = [];
-  for (const n of [...notes].sort((a, b) => a.t - b.t || a.p - b.p)) {
-    const last = out.at(-1);
-    if (last && n.t - last[0].t <= tol) last.push(n); else out.push([n]);
-  }
-  return out;
-}
-
 /**
  * Runs a tool on these notes. `origin`: the source tick the grid counts from
  * (the clip's bar line), so the grid lines up with the bars.
@@ -201,48 +181,6 @@ export function transform(tool: Tool, notes: Note[], set: ToolSettings, scale: S
         const t = Math.max(0, Math.round(n.t + (target(n.t) - n.t) * k));
         const end = s.ends ? Math.round(n.t + n.d + (target(n.t + n.d) - (n.t + n.d)) * k) : t + n.d;
         return { ...keep(n), t, d: Math.max(1, end - t) };
-      }) };
-    }
-    case "strum": {
-      const put: Change["put"] = [];
-      for (const ch of chords(notes)) {
-        const order = s.amount! >= 0 ? ch : [...ch].reverse(), step = Math.abs(s.amount!);
-        order.forEach((n, i) => { const t = n.t + i * step; put.push({ ...keep(n), t, d: Math.max(1, n.t + n.d - t) }); });
-      }
-      return { put, remove: [] };
-    }
-    case "arpeggiate": {
-      // Each chord becomes its pitches one after another, every grid step, for as long as it lasted.
-      const put: Change["put"] = [], remove: string[] = [], g = Math.max(1, s.grid!);
-      for (const ch of chords(notes)) {
-        if (ch.length < 2) continue;
-        const ps = [...ch].sort((a, b) => a.p - b.p);
-        const seq = s.style === "down" ? [...ps].reverse() : s.style === "updown" ? [...ps, ...ps.slice(1, -1).reverse()] : ps;
-        const start = Math.min(...ch.map((n) => n.t)), end = Math.max(...ch.map((n) => n.t + n.d));
-        let r = 7;
-        for (let t = start, i = 0; t < end && put.length < 20_000; t += g, i++) { // a clip holds 20,000 notes at most
-          const n = s.style === "random" ? seq[(r = (r * 1103515245 + 12345) & 0x7fffffff) % seq.length] : seq[i % seq.length];
-          put.push({ p: n.p, t, d: Math.min(g, end - t), v: n.v, ...(n.lk ? { lk: true } : {}) });
-        }
-        remove.push(...ch.map((n) => n.id));
-      }
-      return { put, remove };
-    }
-    case "ornament": {
-      // A short note just before each one: the same pitch (flam) or a scale step above (grace).
-      const a = Math.max(1, Math.abs(s.amount!)), put: Change["put"] = [];
-      for (const n of notes) {
-        if (n.t - a < 0) continue;
-        put.push({ p: s.kind === "grace" ? scaleStep(scale, n.p, 1) : n.p, t: n.t - a, d: a, v: clampV(n.v * 0.6) });
-      }
-      return { put, remove: [] };
-    }
-    case "connect": {
-      // Legato: each note lasts until the next start (a chord's notes end together).
-      const starts = [...new Set(notes.map((n) => n.t))].sort((x, y) => x - y);
-      return { remove: [], put: notes.flatMap((n) => {
-        const next = starts.find((t) => t > n.t);
-        return next === undefined ? [] : [{ ...keep(n), d: next - n.t }];
       }) };
     }
     case "fit": return { remove: [], put: notes.map((n) => ({ ...keep(n), p: snapToScale(scale, n.p) })) };

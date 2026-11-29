@@ -15,19 +15,24 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { presetName } from "../../src/arrange/presetName";
-import { fxOff, MAX_FX_STATE, Model, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
-import { fxAutomation, fxTarget, parseFxTarget } from "../../src/arrange/automation";
+import { bextChunk } from "../../src/arrange/bwf";
+import { canHold, fxAutomation, fxTarget, isHeld, lanePts, parseFxTarget, toggleHold } from "../../src/arrange/automation";
 import { ringOut } from "../../src/arrange/ringout";
 import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
+import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
+import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
+import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
+import type { Prints } from "../../src/arrange/video-worker";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
-import { addAlt, checkBrief, copyBars, matchReference, editBars, exportMid, readAlts, useAltByLabel, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
+import { checkBrief, copyBars, matchReference, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
-import { addComment, listComments, notesNow, progressOn, proposeInstead, replyTakes, replyTo } from "./comments";
+import { addComment, exportComments, listComments, progressOn, replyTo } from "./comments";
 import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
@@ -257,6 +262,21 @@ function genesis(doc: LoroDoc, name: string) {
 
 // ---------- Audio files ----------
 
+/** A 32-bit float WAV with a chunk (bext) before its data. */
+function floatWav(chs: Float32Array[], chunk: Uint8Array): Buffer {
+  const k = chs.length, n = chs[0].length, data = n * 4 * k, b = Buffer.alloc(12 + 24 + chunk.length + 8 + data);
+  b.write("RIFF", 0); b.writeUInt32LE(b.length - 8, 4); b.write("WAVE", 8);
+  b.write("fmt ", 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(3, 20); b.writeUInt16LE(k, 22); b.writeUInt32LE(RATE, 24); b.writeUInt32LE(RATE * 4 * k, 28); b.writeUInt16LE(4 * k, 32); b.writeUInt16LE(32, 34);
+  Buffer.from(chunk).copy(b, 36);
+  const d = 36 + chunk.length;
+  b.write("data", d); b.writeUInt32LE(data, d + 4);
+  for (let i = 0, q = d + 8; i < n; i++) for (let c = 0; c < k; c++, q += 4) b.writeFloatLE(chs[c][i], q);
+  return b;
+}
+/** The fades the engine plays (ui/ClipEditor.tsx fadesOf): saved ones, else a 4 ms declick on edges that cut into the source. */
+const fadesOf = (c: Clip, frames: number | undefined): Fades =>
+  c.fades ?? [c.span.o > 0 ? DEFAULT_FADE_FRAMES : 0, frames !== undefined && c.span.o + c.span.n < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
+
 /** A plain WAV's (or BWF's, RF64 aside) frames from its header: no decode needed. */
 function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: number; rate: number } | null {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
@@ -309,7 +329,7 @@ function renderBin(): string {
  * beats, probe) is kept by the file's path, size and time and togeda-render's own (headless speed rec 4), in
  * ~/.togeda/cache/analysis: a reference read twice costs nothing. Files in temp folders and bounces aren't kept.
  */
-const READS = new Set(["music", "features", "analyze-wav", "beats", "probe"]);
+const READS = new Set(["music", "features", "analyze-wav", "beats", "probe", "onsets"]);
 /** Where a read's answer is kept, or null when it isn't kept. */
 function keptRead(args: string[], bin: string): string | null {
   const file = args[1];
@@ -354,6 +374,41 @@ function decodeF32(file: string, out: string): { frames: number; channels: Float
   const buf = readFileSync(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
   return { frames: info.frames, channels: Array.from({ length: info.channels }, (_, c) => all.subarray(c * info.frames, (c + 1) * info.frames)) };
 }
+/**
+ * A clip's audio as 48 kHz float channels: a 48 kHz WAV read here (16, 24 or 32-bit, or float), anything else
+ * decoded by togeda-render. Kept per file for the run.
+ */
+const pcmKept = new Map<string, Float32Array[]>();
+function clipPcm(o: Open, c: Clip): Float32Array[] {
+  const path = c.blob ? audioFiles(o).get(c.blob) : undefined;
+  if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+  const had = pcmKept.get(path);
+  if (had) return had;
+  const b = readFileSync(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
+  let out: Float32Array[] | null = null;
+  if (b.length > 12 && tag(0) === "RIFF" && tag(8) === "WAVE") {
+    let fmt = 0, ch = 0, rate = 0, bits = 0;
+    for (let at = 12; at + 8 <= b.length;) {
+      const id = tag(at), size = v.getUint32(at + 4, true);
+      if (id === "fmt ") { fmt = v.getUint16(at + 8, true); if (fmt === 0xfffe) fmt = v.getUint16(at + 32, true); ch = v.getUint16(at + 10, true); rate = v.getUint32(at + 12, true); bits = v.getUint16(at + 22, true); }
+      if (id === "data" && rate === RATE && ch && ((fmt === 1 && [16, 24, 32].includes(bits)) || (fmt === 3 && bits === 32))) {
+        const bytes = bits / 8, frames = Math.floor(Math.min(size, b.length - at - 8) / (bytes * ch));
+        out = Array.from({ length: ch }, () => new Float32Array(frames));
+        for (let f = 0, q = at + 8; f < frames; f++) for (let k = 0; k < ch; k++, q += bytes)
+          out[k][f] = fmt === 3 ? v.getFloat32(q, true) : bits === 16 ? v.getInt16(q, true) / 32768 : bits === 24 ? ((b[q] | (b[q + 1] << 8) | (b[q + 2] << 16)) << 8 >> 8) / 8388608 : v.getInt32(q, true) / 2147483648;
+        break;
+      }
+      at += 8 + size + (size & 1);
+    }
+  }
+  if (!out) {
+    const tmp = mkdtempSync(join(tmpdir(), "togeda-pcm-"));
+    try { out = decodeF32(path, join(tmp, "a.f32")).channels.map((x) => new Float32Array(x)); } finally { rmSync(tmp, { recursive: true, force: true }); }
+  }
+  pcmKept.set(path, out);
+  return out;
+}
+
 /** A file's tempo from its audio (Auto-Warp's beat finder, togeda-render beats), when it's sure enough. */
 function measuredBpm(path: string): number | null {
   try { const j = renderJson(["beats", path]); if (j.bpm > 0 && j.confidence > 2) return r1(j.bpm); } catch { /* none */ }
@@ -456,7 +511,7 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
+type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; fromTick?: number; toTick?: number; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
 
 /** Plug-ins that play (not bypassed) on a track, a return or Main: then a bounce prints them as the app does. */
 function playingPlugins(o: Open): string[] {
@@ -593,6 +648,134 @@ async function analyze(o: Open, b: { from?: string; to?: string }) {
     sections: a.sections.map((x) => ({ name: x.name, range: `${at(x.start)}-${at(x.end)}`, lufs: x.lufs, peak: x.peak })),
     tracks: dry.tracks.map((t) => ({ name: names[t.track], lufs: t.lufs, peak: t.peak, sharePercent: t.energyPercent })).sort((x, y) => y.sharePercent - x.sharePercent),
   });
+}
+
+/**
+ * What changed between two analyses, in words an agent can act on (Leo 2026-11-29, speed recs 6 and 7): loudness,
+ * peaks, dynamics, low/mid/high, the tone (each band against the overall change), width, each section and each
+ * track; only changes past a small threshold, biggest first within a kind.
+ */
+function heardDiff(a: Look, b: Look): string[] {
+  const out: string[] = [];
+  const d = (x: number | null | undefined, y: number | null | undefined) => (x == null || y == null ? null : r1(y - x));
+  const sign = (v: number) => `${v > 0 ? "+" : ""}${v}`;
+  const lu = d(a.lufs, b.lufs);
+  if (lu !== null && Math.abs(lu) >= 0.3) out.push(`loudness ${sign(lu)} LU (${a.lufs} → ${b.lufs} LUFS)`);
+  const tp = d(a.truePeak, b.truePeak);
+  if (tp !== null && Math.abs(tp) >= 0.3) out.push(`true peak ${sign(tp)} dB (${a.truePeak} → ${b.truePeak} dBTP)`);
+  const lra = d(a.loudnessRange, b.loudnessRange);
+  if (lra !== null && Math.abs(lra) >= 0.5) out.push(`loudness range ${sign(lra)} LU`);
+  const crest = d(a.dynamics.crestDb, b.dynamics.crestDb);
+  if (crest !== null && Math.abs(crest) >= 0.5) out.push(`crest ${sign(crest)} dB (${crest < 0 ? "more compressed, less peaky" : "more open, peakier"})`);
+  const punch = d(a.dynamics.punchDb, b.dynamics.punchDb);
+  if (punch !== null && Math.abs(punch) >= 0.5) out.push(`punch ${sign(punch)} dB`);
+  for (const k of ["lowPercent", "midPercent", "highPercent"] as const) {
+    const v = d(a.balance[k], b.balance[k]);
+    if (v !== null && Math.abs(v) >= 2) out.push(`${k.replace("Percent", "")} share ${sign(v)} points (${a.balance[k]} → ${b.balance[k]} %)`);
+  }
+  // Tone: togeda-render gives each band in dB against the whole, so a louder mix doesn't read as "more of
+  // everything" (subtracting the loudness change again made a plain gain read as +6 dB in every band).
+  const tone = b.bands.map((x, i) => ({ hz: x.hz, v: d(a.bands[i]?.db, x.db) })).filter((x): x is { hz: number; v: number } => x.v !== null && Number.isFinite(x.v))
+    .filter((x) => Math.abs(x.v) >= 1.5).sort((x, y) => Math.abs(y.v) - Math.abs(x.v)).slice(0, 6);
+  for (const x of tone) out.push(`${x.v > 0 ? "more" : "less"} around ${x.hz >= 1000 ? `${r1(x.hz / 1000)} kHz` : `${Math.round(x.hz)} Hz`}: ${sign(x.v)} dB against the rest`);
+  const corr = a.mono.correlation != null && b.mono.correlation != null ? Math.round((b.mono.correlation - a.mono.correlation) * 100) / 100 : null;
+  if (corr !== null && Math.abs(corr) >= 0.05) out.push(`${corr < 0 ? "wider" : "narrower"}: L/R correlation ${a.mono.correlation} → ${b.mono.correlation}`);
+  const drop = d(a.mono.dropLu, b.mono.dropLu);
+  if (drop !== null && Math.abs(drop) >= 0.5) out.push(`in mono it loses ${b.mono.dropLu} LU (was ${a.mono.dropLu})`);
+  for (const x of b.sections) {
+    const w = a.sections.find((y) => y.name === x.name), v = d(w?.lufs, x.lufs);
+    if (v !== null && Math.abs(v) >= 0.5) out.push(`section ${x.name} ${sign(v)} LU`);
+  }
+  for (const x of b.tracks) {
+    const w = a.tracks.find((y) => y.name === x.name);
+    if (!w) { out.push(`track ${x.name} is new (${x.sharePercent} % of the mix)`); continue; }
+    const v = d(w.lufs, x.lufs), sh = r1(x.sharePercent - w.sharePercent);
+    if ((v !== null && Math.abs(v) >= 0.5) || Math.abs(sh) >= 2) out.push(`track ${x.name}${v !== null ? ` ${sign(v)} LU` : ""}, ${sign(sh)} points of the mix (${w.sharePercent} → ${x.sharePercent} %)`);
+  }
+  for (const w of a.tracks) if (!b.tracks.some((x) => x.name === w.name)) out.push(`track ${w.name} is gone (was ${w.sharePercent} %)`);
+  return out;
+}
+
+/** analyze --vs: the project now against an earlier state (the last run, n runs, an age, or a backup file). */
+async function analyzeVs(o: Open, vs: string | true, b: { from?: string; to?: string }) {
+  const v = vs === true ? "last" : vs;
+  const was = v === "last" ? before(o, { runs: 1 }) : /^\d+$/.test(v) ? before(o, { runs: Number(v) })
+    : /^\d+(?:\.\d+)?\s*(s|m|h)$/.test(v) || /^\d{4}-\d\d-\d\d/.test(v) ? before(o, { since: v })
+    : existsSync(home(v)) ? await open(home(v)) : null;
+  if (!was) throw new Error(`--vs ${v}: last, a number of runs (2), an age (10m, 2h), a time (2026-11-29T09:00) or a backup .togeda`);
+  const then = await analyze(was, b), now = await analyze(o, b);
+  const edits = changes(data(was), data(o)).map(changeLine);
+  const heard = heardDiff(then, now);
+  return { vs: v, range: now.range, heard: heard.length ? heard : ["no audible change past the thresholds (0.3 LU, 0.5 dB crest, 2 points of balance, 1.5 dB of tone)"],
+    edits: edits.length > 12 ? [...edits.slice(0, 12), `… and ${edits.length - 12} more (togeda diff)`] : edits, then: { lufs: then.lufs, truePeak: then.truePeak }, now: { lufs: now.lufs, truePeak: now.truePeak } };
+}
+
+/**
+ * analyze --at <track>/<plug-in> (speed rec 6): what one plug-in does to this song. The track's input as it plays
+ * here (with the prints that feed a bus or Main), through the chain up to the plug-in and up to and with it (the
+ * ones after it left out), both read as analyze reads the mix, and the difference said in words.
+ */
+async function analyzeAt(o: Open, spec: string, b: { from?: string; to?: string }) {
+  const cut = spec.lastIndexOf("/");
+  if (cut <= 0) throw new Error(`--at ${spec}: <track>/<plug-in>, like Vocals/2 or "Vocals/Pro-Q 3"`);
+  const m = o.model, bin = renderBin();
+  if (!hostBin()) throw new Error(NO_HOST);
+  const mainT = m.masterTrack();
+  const name = spec.slice(0, cut), t = /^main$/i.test(name) && mainT ? mainT : track(o, name), s = slot(t, spec.slice(cut + 1)), k = t.fx.indexOf(s);
+  const all = [...m.tracks(), ...m.returns()], idx = t.id === mainT?.id ? -1 : all.indexOf(t);
+  const end = songEnd(o);
+  const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0, to = b.to ? m.ticksToFrames(tick(o, b.to)) : end;
+  if (to <= from) throw new Error("nothing to analyze: the range is empty");
+  const at = Math.max(0, from - PREROLL), frames = Math.round(to - at), skip = Math.round(from - at);
+  const tmp = prepRender(o);
+  let pr: Awaited<ReturnType<typeof printPlugins>> | null = null;
+  const ws: { h: Awaited<ReturnType<typeof openHost>> | null } = { h: null };
+  try {
+    const { levels } = JSON.parse(execFileSync(bin, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()) as { levels?: number[] };
+    // A bus or Main hears the prints of what plays into it (print cache); a track on the first level hears only its clips.
+    const needs = idx < 0 || (levels?.[idx] ?? 0) > 0;
+    if (needs) pr = await printPlugins(o, from, to, false);
+    const dir = pr?.dir ?? join(tmp, "prints"), base = pr?.scratch ?? tmp;
+    mkdirSync(dir, { recursive: true });
+    const input = join(dir, idx < 0 ? "tap-main.f32" : `in${idx}.f32`);
+    const args = [join(base, "song.esn1"), join(base, "sources.tsv"), String(frames), "-", "--from", String(at), "--prints", dir, "--prints-at", String(at)];
+    if (idx < 0) execFileSync(bin, [...args, "--print-input", "-1", input]);
+    else execFileSync(bin, [...args, "--print-inputs", String(idx), dir]);
+    const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
+    const auto = fxAutomation(m, t.id);
+    const through = async (upto: number, out: string) => {
+      ws.h ??= await openHost();
+      const slots = t.fx.map((sl, i) => ({ key: sl.key, plugin: sl.plugin, bypass: i > upto || (i < upto ? fxOff(t, sl) : false), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
+      // printChain deletes its input and events when done: each pass gets its own copies (the input is read again
+      // as "before" for the first plug-in, and twice for a later one).
+      const ev = join(dir, `ev${idx}.bin`), inCopy = join(dir, `tap-in-${upto}.f32`), evCopy = join(dir, `tap-ev-${upto}.bin`);
+      copyFileSync(input, inCopy);
+      const hasEv = idx >= 0 && existsSync(ev);
+      if (hasEv) copyFileSync(ev, evCopy);
+      await printChain(ws.h.ws, { id: `render:tap:${randomUUID().slice(0, 8)}`, name: t.name, trackName: `${t.name} (analyze)`, project: o.project, projectName: o.name, slots,
+        input: inCopy, output: out, ...(hasEv ? { events: evCopy } : {}), frames, at, bpm, sigNum, sigDen });
+      return out;
+    };
+    const look = (f32: string, wav: string) => {
+      const buf = readFileSync(f32), x = new Float32Array(buf.buffer, buf.byteOffset, frames * 2);
+      wav24(wav, x.subarray(skip, frames), x.subarray(frames + skip, frames * 2));
+      return lookOf(renderJson<Analysis>(["analyze-wav", wav]), { range: "", project: { bpm: 0 }, plugins: "", silent: [], sections: [], tracks: [] });
+    };
+    // Before: the chain up to the plug-in (the input itself for the first one); after: with it.
+    const pre = k > 0 ? await through(k - 1, join(dir, "tap-before.f32")) : input;
+    const post = await through(k, join(dir, "tap-after.f32"));
+    const a1 = look(pre, join(dir, "tap-before.wav")), a2 = look(post, join(dir, "tap-after.wav"));
+    const barAt = (f: number) => bar(o, m.framesToTicks(f));
+    const brief = (l: Look) => ({ lufs: l.lufs, truePeak: l.truePeak, loudnessRange: l.loudnessRange, crestDb: l.dynamics.crestDb, punchDb: l.dynamics.punchDb, balance: l.balance, correlation: l.mono.correlation });
+    const heard = heardDiff(a1, a2);
+    return { at: `${t.name} / ${k + 1} ${s.name}${fxOff(t, s) ? " (off in the project: heard as if on)" : ""}`, range: `${barAt(from)}-${barAt(to)}`,
+      heard: heard.length ? heard : ["no audible change past the thresholds (0.3 LU, 0.5 dB crest, 2 points of balance, 1.5 dB of tone)"],
+      before: brief(a1), after: brief(a2), later: t.fx.slice(k + 1).map((x) => x.name) };
+  } finally {
+    await ws.h?.close().catch(() => {});
+    rmSync(tmp, { recursive: true, force: true });
+    if (pr) rmSync(pr.scratch, { recursive: true, force: true });
+  }
 }
 
 /** analyze's answer from togeda-render's numbers, with the parts that need the project (bars, names) given. */
@@ -1274,7 +1457,7 @@ function notesChanged(x: Model, y: Model): number {
 
 /**
  * taste learn: every decision kept in the projects (the window's folder, or those named) not measured yet is
- * measured: the edit's bars before and after (for a take: the kept take and each other one), bounced dry and
+ * measured: the edit's bars before and after, bounced dry and
  * heard, and logged in ~/.togeda/taste/decisions.jsonl with the feature change. Returns how many were new.
  */
 async function learnDecisions(paths: string[], say: (w: string) => void): Promise<number> {
@@ -1291,53 +1474,31 @@ async function learnDecisions(paths: string[], say: (w: string) => void): Promis
       const key = `${o.project}|${k.kind}|${k.edit ?? k.reply}`;
       if (seen.has(key)) continue;
       try {
-        if (k.kind !== "take") {
-          const e = agentEdits(o.doc).find((x) => x.id === k.edit);
-          if (!e) continue;
-          const first = [...e.changes].sort((x, y) => x.counter - y.counter)[0], last = [...e.changes].sort((x, y) => y.counter - x.counter)[0];
-          const before = forkOpen(o, o.doc.forkAt(first.deps)), after = forkOpen(o, o.doc.forkAt([{ peer: last.peer, counter: last.counter + last.length - 1 }]));
-          const places = editPlaces(o.doc, o.model, e);
-          const za = places.length ? barOf(Math.min(...places.map((x) => x.s))) : 1, zz = places.length ? barOf(Math.max(...places.map((x) => x.e)) - 1) : 8;
-          say(`taste learn: ${basename(d)}: ${k.kind} ${e.by}: ${e.what} (bars ${za}-${zz})`);
-          const x = sub(await featuresAt(after, Math.max(1, za - 1), zz + 1, notesChanged(before.model, after.model)), await featuresAt(before, Math.max(1, za - 1), zz + 1, 0));
-          logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0 }), n++;
-        } else {
-          const tk = takesOf(o, k.comment!, k.reply!);
-          if (!tk || !k.before) continue;
-          const kept = tk.list.findIndex((t) => t.label === k.kept);
-          if (kept < 0) continue;
-          const base = o.doc.forkAt(k.before);
-          const at = (i: number) => { const f = base.fork(); const mm = new Model(f as never, "agent"); mm.keepTake(tk, i); f.commit(); return forkOpen(o, f); };
-          const c = o.model.clipById(tk.clip);
-          const za = c ? barOf(o.model.midiTickOnTimeline(c, tk.s)) : 1, zz = c ? barOf(o.model.midiTickOnTimeline(c, tk.e) - 1) : 4;
-          const baseModel = new Model(base as never, "agent");
-          const feats = [];
-          for (let i = 0; i < tk.list.length; i++) { const s = at(i); feats.push(await featuresAt(s, Math.max(1, za - 1), zz + 1, notesChanged(baseModel, s.model))); }
-          for (let i = 0; i < tk.list.length; i++) if (i !== kept) logDecision({ key: `${key}|${i}`, project: o.project, kind: "take", at: k.at, by: k.by, what: `${k.kept} over ${tk.list[i].label}: ${k.what}`, x: sub(feats[kept], feats[i]), y: 1 }), n++;
-          logDecision({ key, project: o.project, kind: "take", at: k.at, by: k.by, what: `marker`, x: sub(feats[kept], feats[kept]), y: 1 });
-        }
+        // Keep Take (A/B/C takes on replies, removed 2026-11-29): older ones are skipped.
+        if (k.kind === "take") continue;
+        const e = agentEdits(o.doc).find((x) => x.id === k.edit);
+        if (!e) continue;
+        const first = [...e.changes].sort((x, y) => x.counter - y.counter)[0], last = [...e.changes].sort((x, y) => y.counter - x.counter)[0];
+        const before = forkOpen(o, o.doc.forkAt(first.deps)), after = forkOpen(o, o.doc.forkAt([{ peer: last.peer, counter: last.counter + last.length - 1 }]));
+        const places = editPlaces(o.doc, o.model, e);
+        const za = places.length ? barOf(Math.min(...places.map((x) => x.s))) : 1, zz = places.length ? barOf(Math.max(...places.map((x) => x.e)) - 1) : 8;
+        say(`taste learn: ${basename(d)}: ${k.kind} ${e.by}: ${e.what} (bars ${za}-${zz})`);
+        const x = sub(await featuresAt(after, Math.max(1, za - 1), zz + 1, notesChanged(before.model, after.model)), await featuresAt(before, Math.max(1, za - 1), zz + 1, 0));
+        logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0 }), n++;
       } catch (e) { say(`taste learn: ${basename(d)}: ${(e as Error).message}`); }
       seen.add(key);
     }
   }
   return n;
 }
-/** A reply's takes, from the project's comments. */
-function takesOf(o: Open, comment: string, reply: string): Takes | null {
-  const doc = new LoroDoc();
-  if (o.parts.comments) doc.import(o.parts.comments);
-  const t = doc.getMap("comments").get(comment) as { toJSON?: () => { replies?: Record<string, { takes?: Takes }> } } | undefined;
-  return t?.toJSON?.().replies?.[reply]?.takes ?? null;
-}
-
 /**
  * taste rank: agent ideas ranked by what the person kept and reverted before (taste learn's fit), before they
- * hear them: a comment's takes (the newest reply with takes), takes not sent yet (#clip --a … --b …), or other
- * versions of the project (.togeda files). Below 10 decisions they stay in the order given, with what each changes.
+ * hear them: versions of some bars not written yet (#clip --a … --b …), or other versions of the project
+ * (.togeda files). Below 10 decisions they stay in the order given, with what each changes.
  */
 async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<string> {
   const [path, ...refs] = pos;
-  if (!path || (!refs.length && a.flags.a === undefined)) throw new Error("taste rank <project> <comment id> | <#clip> --a <notes> --b <notes> … | <other .togeda…>");
+  if (!path || (!refs.length && a.flags.a === undefined)) throw new Error("taste rank <project> <#clip> --a <notes> --b <notes> … | <other .togeda…>");
   const o = await openKept(path);
   const map = o.model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
   const rows = decisions();
@@ -1355,13 +1516,6 @@ async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<strin
     for (const k of "abcdef") { if (a.flags[k] === undefined) break; list.push(notesArg(a, k)); }
     const tk = takesFromNotes(o, c.id, list);
     fromTakes(tk, o.doc);
-  } else if (refs[0] && !refs[0].endsWith(".togeda") && !existsSync(refs[0])) {
-    const doc = new LoroDoc();
-    if (o.parts.comments) doc.import(o.parts.comments);
-    const t = doc.getMap("comments").get(refs[0]) as { toJSON?: () => { replies?: Record<string, { at: number; takes?: Takes }> } } | undefined;
-    const reply = Object.values(t?.toJSON?.().replies ?? {}).filter((r) => r.takes).sort((x, y) => y.at - x.at)[0];
-    if (!reply?.takes) throw new Error(`no takes on comment ${refs[0]} (togeda comments)`);
-    fromTakes(reply.takes, o.doc);
   } else {
     const end = songEnd(o);
     region = [1, barLines(o, end).length - 1];
@@ -1378,7 +1532,7 @@ async function tasteRank(pos: string[], a: Args, asJson: boolean): Promise<strin
   return asJson ? JSON.stringify({ ok: true, command: "taste rank", result: { decisions: rows.length, ranked: rows.length >= ENOUGH, list: ranked } })
     : [head, ...ranked.map((c, i) => `${i + 1}. ${c.label}${c.score !== null ? `  ${c.score > 0 ? "+" : ""}${c.score}` : ""}  ${c.change}`)].join("\n");
 }
-/** Takes as `togeda takes` makes them (comments.ts replyTakes), without replying: taste rank before sending. */
+/** Versions of some bars of a MIDI clip (model.ts Takes), for taste rank before an agent writes one. */
 function takesFromNotes(o: Open, clipId: string, list: NoteIn[][]): Takes {
   const m = o.model, c = m.clipById(clipId);
   if (!c?.notes) throw new Error("rank: takes go on a MIDI clip");
@@ -1526,7 +1680,8 @@ async function learnParams(o: Open, t: Track, keys?: string[], read?: Map<string
 function unitValue(text: string): { n: number; unit: string } | null {
   const t = text.trim().replace(/,/g, ".");
   if (/^-?\s*inf/i.test(t) || /^-\s*∞/.test(t)) return { n: -Infinity, unit: t.replace(/^-?\s*(inf(inity)?|∞)\s*/i, "").toLowerCase() };
-  const m = /(-?\d+(?:\.\d+)?)\s*(k(?=hz)|k(?![a-z]))?\s*(:\s*1|[a-z%°]+)?/i.exec(t);
+  // An exponent too: AUs show 23500 Hz as "2.35e+04 Hz" (8000Hz on AUNBandEQ landed on 10 Hz).
+  const m = /(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(k(?=hz)|k(?![a-z]))?\s*(:\s*1|[a-z%°]+)?/i.exec(t);
   if (!m) return null;
   let n = Number(m[1]), unit = (m[3] ?? "").toLowerCase().replace(/\s/g, "");
   if (m[2]) n *= 1000;
@@ -1763,8 +1918,8 @@ async function bounce(o: Open, b: BounceOpts) {
   let pr: Awaited<ReturnType<typeof printPlugins>> | null = null;
   try {
   const end = songEnd(o);
-  const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
-  let to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
+  const from = b.fromTick !== undefined ? m.ticksToFrames(b.fromTick) : b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
+  let to = b.toTick !== undefined ? m.ticksToFrames(b.toTick) : b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
   if (to <= from) throw new Error(`nothing to bounce: ${b.to ?? "the end"} isn't after ${b.from ?? "bar 1"}`);
   const range = b.from || b.to ? ` ${bar(o, m.framesToTicks(from))}-${bar(o, m.framesToTicks(to))}` : "";
   const all = [...m.tracks(), ...m.returns()]; // the snapshot's track order (arrange/engine.ts fill)
@@ -2625,7 +2780,7 @@ const changeLine = (c: Change) => (c.kind === "changed" ? `~ ${c.what}: ${JSON.s
 /** The project as it was just before `since` (an ISO time or "10m" ago) or before the last `runs` named runs. */
 function before(o: Open, opts: { since?: string; runs?: number }): Open {
   const all = [...o.doc.getAllChanges()].flatMap(([peer, list]) => list.map((c) => ({ peer, c })));
-  let cut: number;
+  let cut: number, cutLamport = Infinity;
   if (opts.since) {
     const m = /^(\d+(?:\.\d+)?)\s*(s|m|h)$/.exec(opts.since);
     cut = m ? Date.now() / 1000 - Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2] as "s"] : Date.parse(opts.since) / 1000;
@@ -2635,11 +2790,15 @@ function before(o: Open, opts: { since?: string; runs?: number }): Open {
     const n = Math.max(1, opts.runs ?? 1);
     if (!runs.length) throw new Error("no named runs in this project yet: use --since");
     const msgs = new Set(runs.slice(0, n));
-    cut = Math.min(...all.filter((x) => x.c.message && msgs.has(x.c.message)).map((x) => x.c.timestamp));
+    // By Lamport time, not seconds: runs a second apart (or less) share a timestamp, and cutting by time took
+    // the run before too (analyze --vs heard two runs' edits as one).
+    cut = Infinity;
+    cutLamport = Math.min(...all.filter((x) => x.c.message && msgs.has(x.c.message)).map((x) => x.c.lamport));
   }
-  // Every change before the cut (by time; a change with no time counts as before), as a version to fork at.
+  // Every change before the cut (by time, or by Lamport time for runs; a change with no time counts as before), as a version to fork at.
   const vv = new Map<`${number}`, number>();
-  for (const { peer, c } of all) if (!c.timestamp || c.timestamp < cut) vv.set(peer, Math.max(vv.get(peer) ?? 0, c.counter + c.length));
+  const early = (c: { timestamp: number; lamport: number }) => (cutLamport < Infinity ? c.lamport < cutLamport : !c.timestamp || c.timestamp < cut);
+  for (const { peer, c } of all) if (early(c)) vv.set(peer, Math.max(vv.get(peer) ?? 0, c.counter + c.length));
   const doc = o.doc.forkAt(o.doc.vvToFrontiers(VersionVector.parseJSON(vv)));
   return { ...o, doc, model: new Model(doc as never, "agent") };
 }
@@ -2859,7 +3018,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip> <quantize|strum|arpeggiate|ornament|connect|velocity|spread|feel> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--style up|down|updown|random] [--kind flam|grace] [--from v] [--to v]",
+    usage: "transform <project> <#clip> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's; feel: a real drummer's (or a saved part's) timing and accents per 16th on what you wrote, re-centred on the grid (--take, --amount, --as for a one-sound track)",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -2879,8 +3038,8 @@ export const OPS: Record<string, Op> = {
       const set = {
         ...(f.grid ? { grid: gridOf(String(f.grid)) } : {}), ...(f.strength !== undefined ? { strength: num(f.strength, "strength") } : {}),
         ...(f.swing !== undefined ? { swing: num(f.swing, "swing") } : {}), ...(f.ends ? { ends: true } : {}),
-        ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}), ...(f.style ? { style: String(f.style) as never } : {}),
-        ...(f.kind ? { kind: String(f.kind) as never } : {}),
+        ...(f.amount !== undefined ? { amount: Math.round(num(f.amount, "amount") * 960) } : {}),
+        ...(f.factor !== undefined ? { factor: num(f.factor, "factor") } : {}), ...(f.length !== undefined ? { length: Math.round(num(f.length, "length") * 960) } : {}),
         ...(f.groove ? { groove: (() => { const g = o.model.grooves().find((x) => x.name === String(f.groove)); if (!g) throw new Error(`no groove "${f.groove}": ${o.model.grooves().map((x) => x.name).join(", ") || "none yet (togeda music <file> --groove-to <project>)"}`); return g; })() } : {}),
         ...(f.feel !== undefined ? { feel: num(f.feel, "feel") } : {}), ...(f.from !== undefined ? { from: num(f.from, "from") } : {}), ...(f.to !== undefined ? { to: num(f.to, "to") } : {}),
         ...(f.of ? { of: (String(f.of) === "chance" ? "chance" : "velocity") as "chance" | "velocity" } : {}), ...(f.width !== undefined ? { width: num(f.width, "width") } : {}),
@@ -3075,21 +3234,6 @@ export const OPS: Record<string, Op> = {
       return `${saved.name}: ${notes.length} notes over ${bars} bars from ${names.join(", ")} kept (togeda pattern <project> "${saved.name}", or --feel "${saved.name}")`;
     },
   },
-  alternatives: {
-    usage: "alternatives <project> <#clip> [--bars 5-8 --label L --add json | --use <label>]", write: true,
-    help: "other versions of some bars kept on a MIDI clip: list (no flags), add one (doesn't play until used), or use one",
-    run: (o, a) => {
-      const c = clip(o, (a.pos[0] ?? "").replace(/^#/, ""));
-      if (a.flags.use) return useAltByLabel(o.model, c.id, String(a.flags.use), { by: by(a, o) });
-      if (a.flags.add || a.flags.file) return addAlt(o.model, c.id, String(a.flags.bars ?? "1"), String(a.flags.label ?? "Alternative"), notesArg(a, "add"), { by: by(a, o) });
-      o.readOnly = true;
-      return readAlts(o.model, c.id);
-    },
-  },
-  propose: {
-    usage: "propose <project> <on|off>", write: true, help: "on: agents' note changes arrive as takes on a comment for you to keep, instead of changing the song",
-    run: (o, a) => { const on = a.pos[0] === "on"; o.model.meta.set("agentsPropose", on); o.doc.commit(); return `agents ${on ? "propose (their note changes come as takes to keep)" : "edit directly"}`; },
-  },
   role: {
     usage: "role <project> <track> <drums|bass|chords|lead|pad|none>", write: true, help: "what a track's part does: drum names, the harmony check and agents read it",
     run: (o, a) => {
@@ -3111,7 +3255,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   "copy-bars": {
-    usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|strum|… with its flags]", write: true,
+    usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|velocity|humanize|… with its flags]", write: true,
     help: "copies a MIDI track's bars to start at another bar (onto another track with --track-to), optionally through a note tool",
     run: (o, a) => {
       const [ref, range] = a.pos, t = track(o, ref ?? ""), f = a.flags;
@@ -3148,8 +3292,15 @@ export const OPS: Record<string, Op> = {
     },
   },
   comments: {
-    usage: "comments <project> [--all] [--for <agent>]", help: "open comments (--all: resolved too) with their place: track and bars",
-    run: (o, a) => listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined),
+    usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file>]", help: "open comments (--all: resolved too) with their place: track and bars; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase)",
+    run: async (o, a) => {
+      const to = a.flags.csv ?? a.flags.mid;
+      if (!to) return listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
+      const kind = a.flags.mid ? "mid" : "csv", file = resolve(String(to));
+      const r = await exportComments(o, kind, !!a.flags.all);
+      writeFileSync(file, r.bytes);
+      return `${r.count === 1 ? "1 comment" : `${r.count} comments`} → ${file}${r.startTc ? ` (starts at ${r.startTc}, the project's start: in Pro Tools, import it with Spot at that timecode)` : ""}`;
+    },
   },
   comment: {
     usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--suggest]", write: true, help: "a comment from the agent: on a track's bars, a moment, or the whole project; --suggest: a change you propose there, which the person can tap Do It on",
@@ -3159,16 +3310,6 @@ export const OPS: Record<string, Op> = {
         ? { k: "time" as const, s: tick(o, String(a.flags.at)), e: a.flags.to ? tick(o, String(a.flags.to)) : null, track: a.flags.track ? track(o, String(a.flags.track)).id : null }
         : { k: "song" as const };
       return `comment ${addComment(o, words, anchor, by(a, o), !!a.flags.suggest)}`;
-    },
-  },
-  takes: {
-    usage: "takes <project> <comment id> <#clip> --a json --b json [--c json …] [--words text]", write: true,
-    help: "answers a comment with A/B/C versions of its bars (notes as in `notes`): heard in place, kept with one tap",
-    run: (o, a) => {
-      const [id, ref] = a.pos;
-      const list: NoteIn[][] = [];
-      for (const k of "abcdef") { if (a.flags[k] === undefined) break; list.push(notesArg(a, k)); }
-      return replyTakes(o, id, clip(o, (ref ?? "").replace(/^#/, "")).id, list, by(a, o), a.flags.words ? String(a.flags.words) : undefined);
     },
   },
   reply: {
@@ -3185,7 +3326,11 @@ export const OPS: Record<string, Op> = {
       const rec = typeof a.flags.recommend === "string" ? a.flags.recommend.trim() : "";
       const recommend = !rec ? undefined : /^[A-Fa-f]$/.test(rec) ? rec.toUpperCase().charCodeAt(0) - 65 : choices.findIndex((c) => c.label === rec);
       if (recommend !== undefined && (recommend < 0 || recommend >= choices.length)) throw new Error(`reply: --recommend ${rec} isn't one of the choices`);
-      return replyTo(o, id, words.join(" "), by(a, o), !!(a.flags.done || a.flags.resolve), choices, recommend);
+      // `reply . <id> --done "<words>"` (as the Ask Agent prompt writes it): the words came in as --done's value.
+      // 4 of 6 agent runs sent it that way first, failed, read help and sent it again.
+      const tail = [a.flags.done, a.flags.resolve].find((x): x is string => typeof x === "string") ?? "";
+      const said = [...words, tail].filter(Boolean).join(" ");
+      return replyTo(o, id, said, by(a, o), !!(a.flags.done || a.flags.resolve), choices, recommend);
     },
   },
   return: { usage: "return <project>", write: true, help: "a new return track (up to 4)", run: (o) => { o.model.addReturn(); return "return added"; } },
@@ -3267,17 +3412,78 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => { const db = num(a.pos.pop(), "dB"); for (const p of a.pos) o.model.setClip(clip(o, p.replace(/^#/, "")).id, { gainDb: db }); return `${a.pos.length} clip(s) at ${db} dB`; },
   },
   fade: {
-    usage: "fade <project> <#clip…> [--in seconds] [--out seconds]", write: true, help: "fade in and out lengths",
+    usage: "fade <project> <#clip|track…> [--in seconds] [--out seconds] [--shape lin|eqp|fast|slow] [--in-shape …] [--out-shape …] [--xf ms [--place before|center|after] [--link auto|eqp|lin]]", write: true,
+    help: "fades as the Fades dialog makes them: in and out lengths and shapes (Linear, Equal Power, Fast Start, Slow Start); --xf crossfades the edits where these clips meet their neighbors (between them when several), before, centered on or after the cut, equal power or gain (auto: gain inside one recording); a track means all its clips",
     run: (o, a) => {
-      const edits = a.pos.map((p) => {
-        const c = clip(o, p.replace(/^#/, ""));
-        const old = c.fades ?? [0, 0, "eqp", "eqp"];
-        const fin = a.flags.in !== undefined ? Math.round(num(a.flags.in, "in") * RATE) : old[0];
-        const fout = a.flags.out !== undefined ? Math.round(num(a.flags.out, "out") * RATE) : old[1];
-        return { id: c.id, fades: [fin, fout, old[2], old[3]] as typeof old, xf: null };
-      });
-      o.model.setFades(edits);
-      return `${edits.length} clip(s) faded`;
+      const m = o.model;
+      const SHAPES: Record<string, FadeShape> = { lin: "lin", linear: "lin", eqp: "eqp", power: "eqp", fast: 0.5, slow: -0.5 };
+      const shapeOf = (f: string): FadeShape | undefined => {
+        const v = a.flags[f] ?? a.flags.shape;
+        if (v === undefined) return undefined;
+        const x = SHAPES[String(v).toLowerCase()];
+        if (x === undefined) throw new Error(`--${a.flags[f] !== undefined ? f : "shape"} ${v}: lin, eqp, fast or slow`);
+        return x;
+      };
+      const cs = new Map<string, Clip>();
+      for (const p of a.pos) {
+        if (p.startsWith("#") || m.clipById(p)) { const c = clip(o, p.replace(/^#/, "")); cs.set(c.id, c); continue; }
+        const t = track(o, p);
+        for (const c of m.lane(t.id, null).items) if (c.blob) cs.set(c.id, c);
+      }
+      if (!cs.size) throw new Error("fade: which clips (#id) or tracks");
+      const files = audioFiles(o), lenOf = new Map<string, number | undefined>();
+      const framesOf = (c: Clip) => {
+        if (!c.blob) return undefined;
+        if (!lenOf.has(c.blob)) { const path = files.get(c.blob); let f: number | undefined; try { f = path ? probe(path, readFileSync(path)).frames : undefined; } catch { f = undefined; } lenOf.set(c.blob, f); }
+        return lenOf.get(c.blob);
+      };
+      type Edit = { fades: Fades; xf: number | null; xs?: "eqp" | "lin" | null };
+      const next = new Map<string, Edit>();
+      const get = (c: Clip): Edit => next.get(c.id) ?? { fades: [...fadesOf(c, framesOf(c))] as Fades, xf: c.xf };
+      let crossed = 0;
+      const xfMs = a.flags.xf !== undefined ? num(a.flags.xf, "xf") : null;
+      const after = new Set<string>(), before = new Set<string>();
+      if (xfMs !== null) {
+        const place = String(a.flags.place ?? "before"), link = String(a.flags.link ?? "auto");
+        if (!["before", "center", "after"].includes(place)) throw new Error(`--place ${place}: before, center or after`);
+        if (!["auto", "eqp", "lin"].includes(link)) throw new Error(`--link ${link}: auto, eqp or lin`);
+        const len = m.framesToTicks((m.rate() * xfMs) / 1000), sel = new Set(cs.keys());
+        for (const t of new Set([...cs.values()].map((c) => c.span.t))) {
+          const lane = m.lane(t, null).items.filter((c) => c.blob), ends = new Map(lane.map((c) => [`${Math.round(m.clipEnd(c))}`, c]));
+          for (const bc of lane) {
+            const at = Math.round(bc.span.s), ac = [0, -1, 1].map((d) => ends.get(`${at + d}`)).find((x) => x && x !== bc);
+            if (!ac || !(sel.size > 1 ? sel.has(ac.id) && sel.has(bc.id) : sel.has(ac.id) || sel.has(bc.id))) continue;
+            const fa = framesOf(ac), af = fa === undefined ? Infinity : fa - (ac.span.o + ac.span.n);
+            const back = m.srcToTicks(bc, bc.span.o, 0), fwd = Number.isFinite(af) ? m.srcToTicks(ac, Math.max(0, af), ac.span.o + ac.span.n) : Infinity;
+            let pre = place === "before" ? len : place === "center" ? len / 2 : 0, post = len - pre;
+            pre = Math.min(pre, back, m.lengthTicks(ac)); post = Math.min(post, fwd, m.lengthTicks(bc));
+            if (pre + post < 1) continue;
+            const e = get(bc);
+            e.fades = [Math.max(0, m.ticksToSrc(bc, post)), e.fades[1], "eqp", e.fades[3]];
+            e.xf = -m.ticksToSrc(bc, -pre);
+            e.xs = link === "auto" ? null : (link as "eqp" | "lin");
+            next.set(bc.id, e);
+            before.add(ac.id); after.add(bc.id);
+            crossed++;
+          }
+        }
+      }
+      const inShape = shapeOf("in-shape"), outShape = shapeOf("out-shape");
+      const setIn = a.flags.in !== undefined || inShape !== undefined, setOut = a.flags.out !== undefined || outShape !== undefined;
+      let faded = 0;
+      for (const c of cs.values()) {
+        const doIn = setIn && !after.has(c.id), doOut = setOut && !before.has(c.id);
+        if (!doIn && !doOut) continue;
+        const e = get(c), n = c.span.n, fr = (sec: number) => Math.round(sec * m.rate() * m.warpSpeed(c));
+        let fin = doIn && a.flags.in !== undefined ? fr(num(a.flags.in, "in")) : e.fades[0], fout = doOut && a.flags.out !== undefined ? fr(num(a.flags.out, "out")) : e.fades[1];
+        if (fin + fout > n) { const want = fin + fout; fin = Math.floor((fin / want) * n); fout = Math.floor((fout / want) * n); }
+        e.fades = [fin, fout, doIn && inShape !== undefined ? inShape : e.fades[2], doOut && outShape !== undefined ? outShape : e.fades[3]];
+        next.set(c.id, e);
+        faded++;
+      }
+      if (!next.size) throw new Error(xfMs !== null ? "fade --xf: no clips meet here (a crossfade goes where one clip ends and the next starts)" : "fade: give --in, --out, a --shape or --xf");
+      m.setFades([...next].map(([id, e]) => ({ id, ...e })));
+      return [crossed ? `crossfaded ${crossed} edit${crossed === 1 ? "" : "s"}` : "", faded ? `faded ${faded} clip${faded === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
     },
   },
   compare: {
@@ -3316,9 +3522,14 @@ export const OPS: Record<string, Op> = {
     },
   },
   analyze: {
-    usage: "analyze <project> [--from <bar>] [--to <bar>]",
-    help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share",
-    run: (o, a) => analyze(o, rangeOf(a)),
+    usage: "analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]]",
+    help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share; --at: what one plug-in does here (its chain before and with it, in words); --vs: what changed audibly since the last run (or n runs, an age, a backup), with the edits",
+    run: (o, a) => {
+      if (a.flags.at && a.flags.vs) throw new Error("analyze: --at or --vs, not both");
+      if (typeof a.flags.at === "string") { o.readOnly = true; return analyzeAt(o, a.flags.at, rangeOf(a)); }
+      if (a.flags.vs) { o.readOnly = true; return analyzeVs(o, a.flags.vs as string | true, rangeOf(a)); }
+      return analyze(o, rangeOf(a));
+    },
   },
   diff: {
     usage: "diff <project> [--runs n | --since 10m|<time>]",
@@ -3379,9 +3590,9 @@ export const OPS: Record<string, Op> = {
     }),
   },
   fx: {
-    usage: "fx <project> <track|main> [add <plug-in> [--at n] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <0-1 | value in its units: -16dB, 4:1, 30ms, a word> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
+    usage: "fx <project> <track|main> [add <plug-in> [--at n] | rack <n…> [--name …] | macro <rack> [<1-8> [value] [--map <plug-in>/<param> [--min --max]] [--unmap …] [--name …]] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <0-1 | value in its units: -16dB, 4:1, 30ms, a word> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]",
     write: true,
-    help: "a track's plug-ins: list (no action), add one by name or id, remove, bypass, reorder, set a parameter (0-1, or in the plug-in's own units, found on its scale; prints the plug-in's own text), show one's parameters as the plug-in shows them now, list its own presets or load one by name; Omnisphere (Spectrasonics): load a patch from the person's library, an FX rack preset or one effect",
+    help: "a track's plug-ins: list (no action), add one by name or id, group some into a rack and map, name and turn its macros, remove, bypass, reorder, set a parameter (0-1, or in the plug-in's own units, found on its scale; prints the plug-in's own text), show one's parameters as the plug-in shows them now, list its own presets or load one by name; Omnisphere (Spectrasonics): load a patch from the person's library, an FX rack preset or one effect",
     run: async (o, a) => {
       const [tname, action, ...args] = a.pos;
       const m = o.model;
@@ -3402,6 +3613,51 @@ export const OPS: Record<string, Op> = {
         const fresh = m.track(t.id) ?? m.masterTrack();
         if (fresh) await learnParams(o, fresh, [key]).catch(() => 0);
         return lines();
+      }
+      if (action === "rack") {
+        // Group plug-ins into a rack (Cmd+G in Track View), in chain order: fx <t> rack 2 3.
+        const keys = args.map((r) => slot(m.track(t.id) ?? t, r).key);
+        if (!keys.length) throw new Error("rack <n…>: the plug-ins to group");
+        const id = m.groupFx(t.id, keys);
+        if (!id) throw new Error(`${t.name} is protected`);
+        if (a.flags.name) m.setRack(t.id, id, { name: String(a.flags.name).slice(0, 64) });
+        return `${keys.length} plug-ins in a rack (${(m.track(t.id) ?? m.masterTrack())?.racks.find((r) => r.id === id)?.name ?? "Rack"})`;
+      }
+      if (action === "macro") {
+        // A rack's macros (Live's Map mode): fx <t> macro <rack> <1-8> [value] [--map <plug-in>/<param> [--min 0 --max 1]] [--unmap <plug-in>/<param>] [--name …]; no macro lists them.
+        const cur = () => m.track(t.id) ?? m.masterTrack() ?? t;
+        const racks = cur().racks, rref = args[0] ?? "";
+        const rack = racks.find((r) => r.id === rref || r.name.toLowerCase() === rref.toLowerCase()) ?? (/^\d+$/.test(rref) ? racks[Number(rref) - 1] : undefined);
+        if (!rack) throw new Error(`no rack ${rref || "named"} on ${t.name}; racks: ${racks.map((r, i) => `${i + 1} ${r.name}`).join(", ") || "none (fx … rack <n…> makes one)"}`);
+        const nameOf = (mp: { slot: string; param: string }) => { const f = cur().fx.find((x) => x.key === mp.slot); return `${f?.name ?? mp.slot}/${f?.info?.find((x) => x.id === mp.param)?.name ?? mp.param}`; };
+        const show = () => cur().racks.find((r) => r.id === rack.id)!.macros.map((mc, i) => mc.maps.length || mc.name ? `${i + 1} ${mc.name ?? ""}${mc.name ? " " : ""}${round(mc.v, 3)}: ${mc.maps.map((mp) => `${nameOf(mp)} ${round(mp.min, 3)}..${round(mp.max, 3)}`).join(", ") || "nothing mapped"}` : "").filter(Boolean).join("\n") || `${rack.name} has no macros mapped`;
+        if (args[1] === undefined) { o.readOnly = true; return show(); }
+        const n = num(args[1], "macro") - 1;
+        if (!Number.isInteger(n) || n < 0 || n >= 8) throw new Error("a macro is 1 to 8");
+        const param = (spec: string) => {
+          const cut = spec.lastIndexOf("/");
+          if (cut <= 0) throw new Error(`"${spec}": a parameter is <plug-in>/<parameter>, like "Pro-Q 3/Gain" or "2/gain"`);
+          const f = slot(cur(), spec.slice(0, cut));
+          if (f.rack !== rack.id) throw new Error(`${f.name} isn't in ${rack.name}`);
+          const want = spec.slice(cut + 1), info = f.info?.find((x) => x.id === want || x.name.toLowerCase() === want.toLowerCase());
+          if (f.info?.length && !info) throw new Error(`${f.name} has no parameter "${want}" (fx … show lists them)`);
+          return { f, id: info?.id ?? want };
+        };
+        if (a.flags.unmap) { const { f, id } = param(String(a.flags.unmap)); m.unmapMacro(t.id, rack.id, n, f.key, id); }
+        if (a.flags.map) {
+          const { f, id } = param(String(a.flags.map));
+          m.mapMacro(t.id, rack.id, n, f.key, id, f.params[id] ?? 0.5, false);
+          if (a.flags.min !== undefined || a.flags.max !== undefined) m.setMacroRange(t.id, rack.id, n, f.key, id, a.flags.min !== undefined ? num(a.flags.min, "min") : 0, a.flags.max !== undefined ? num(a.flags.max, "max") : 1);
+        }
+        if (a.flags.name !== undefined) m.setMacroName(t.id, rack.id, n, String(a.flags.name) || null);
+        if (args[2] !== undefined) {
+          // Turning it moves what it maps, as the knob does (macroValue), saved as the plug-ins' values.
+          const v = Math.max(0, Math.min(1, num(args[2], "value (0-1)")));
+          m.setMacro(t.id, rack.id, n, v, false);
+          for (const mp of cur().racks.find((r) => r.id === rack.id)!.macros[n].maps) m.setFxParam(t.id, mp.slot, mp.param, macroValue(mp, v), false);
+          m.doc.commit();
+        }
+        return show();
       }
       let s = slot(m.track(t.id) ?? t, args[0] ?? "");
       // No names yet (added before, never loaded): read them from the plug-in first, and keep them.
@@ -3453,9 +3709,9 @@ export const OPS: Record<string, Op> = {
     },
   },
   auto: {
-    usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]",
+    usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]",
     write: true,
-    help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range",
+    help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0; 5=-6! holds it until the next point, which jumps), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range",
     run: async (o, a) => {
       const [tname, spec, ...pts] = a.pos;
       const m = o.model;
@@ -3483,14 +3739,23 @@ export const OPS: Record<string, Op> = {
       const from = a.flags.from ? tick(o, String(a.flags.from)) : -Infinity, to = a.flags.to ? tick(o, String(a.flags.to)) : Infinity;
       const lane = m.autoLane(node, target);
       const remove = a.flags.clear ? (lane?.pts ?? []).filter((p) => p.tick >= from && p.tick <= to).map((p) => p.id) : [];
+      // <bar>=<value>! holds the value until the next point, which then jumps (the Clip View's Hold, Bitwig's).
+      const holds: number[] = [];
       const put = pts.map((x) => {
-        const [at, v] = x.split("=");
-        if (v === undefined) throw new Error(`"${x}": a point is <bar>=<value>, like 5=-6`);
+        const [at, v0] = x.split("=");
+        if (v0 === undefined) throw new Error(`"${x}": a point is <bar>=<value>, like 5=-6 (5=-6! holds it until the next point)`);
+        const hold = v0.endsWith("!"), v = hold ? v0.slice(0, -1) : v0;
         const n = num(v, "value");
         if (parseFxTarget(target) && (n < 0 || n > 1)) throw new Error(`"${x}": a plug-in parameter goes from 0 to 1`);
-        return { tick: tick(o, at), v: n };
+        const tk = tick(o, at);
+        if (hold) holds.push(tk);
+        return { tick: tk, v: n };
       });
       if (!m.editAuto(node, target, { remove, put })) throw new Error("the track is protected, or too many points");
+      if (holds.length) {
+        const lp = lanePts(m, node, target), ids = holds.map((tk) => lp.filter((p) => p.tick === tk).at(-1)).filter((p) => p && canHold(lp, p.id) && !isHeld(lp, p.id)).map((p) => p!.id);
+        if (ids.length) toggleHold(m, node, target, ids);
+      }
       return show();
     },
   },
@@ -3513,7 +3778,11 @@ export const OPS: Record<string, Op> = {
       }).join("\n");
     },
   },
-  tempo: { usage: "tempo <project> <bpm>", write: true, help: "the project's tempo", run: (o, a) => { o.model.setTempo(num(a.pos[0], "bpm")); return `${o.model.bpm()} BPM`; } },
+  tempo: {
+    usage: "tempo <project> <bpm> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]", write: true,
+    help: "the project's tempo, or its tempo map: a step at a bar (17=128) or a ramp that glides there from the point before (33=~90); --sig changes the time signature on whole bars (25=7/8, comma-separated for several); --clear takes every change out; no values lists the map",
+    run: (o, a) => tempoEdit(o, a),
+  },
   section: {
     usage: "section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
     help: "sections: add one at a bar; list them; duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
@@ -3568,6 +3837,309 @@ export const OPS: Record<string, Op> = {
       return show();
     },
   },
+  "quantize-audio": {
+    usage: "quantize-audio <project> <track…> [--from <bar> --to <bar>] [--lead <track>] [--grid 1/16] [--strength 100] [--swing 0] [--sensitivity 50] [--warp] [--no-fill] [--xfade 5]", write: true,
+    help: "Quantize Audio (Beat Detective): the hits in those tracks' audio (the lead track's, else all of them) moved onto the grid, the same cuts on every track so a kit stays in phase; slices with the gaps filled and crossfaded, or --warp for warp markers; strength, swing and sensitivity in percent; whole clips' span when no bars are given",
+    run: (o, a) => {
+      if (!a.pos.length) throw new Error("quantize-audio: which tracks");
+      const m = o.model, ts = a.pos.map((r) => track(o, r));
+      for (const t of ts) if (t.kind !== "audio" || t.midi || t.group || t.vca) throw new Error(`${t.name}: Quantize Audio is for audio tracks (MIDI notes: transform … quantize)`);
+      const ids = ts.map((t) => t.id), clips = m.clips().filter((c) => !c.lane && c.blob && !c.mute && ids.includes(c.span.t));
+      if (!clips.length) throw new Error("quantize-audio: no audio clips on those tracks");
+      const s = a.flags.from !== undefined ? tick(o, String(a.flags.from)) : Math.min(...clips.map((c) => c.span.s));
+      const e = a.flags.to !== undefined ? tick(o, String(a.flags.to)) : Math.max(...clips.map((c) => c.span.s + m.lengthTicks(c)));
+      if (e <= s) throw new Error("quantize-audio: --to must be after --from");
+      const pct = (f: string, d: number) => a.flags[f] !== undefined ? Math.max(0, Math.min(100, num(a.flags[f], f))) / 100 : d;
+      const g = String(a.flags.grid ?? "1/16").match(/^1\/(\d+)(t?)$/i);
+      if (!g) throw new Error(`--grid ${a.flags.grid}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t`);
+      const v: QuantizeSettings = { ...DEFAULT_QUANTIZE, method: a.flags.warp ? "warp" : "slices", lead: a.flags.lead ? track(o, String(a.flags.lead)).id : null,
+        grid: Math.round((PPQ * 4) / Number(g[1]) * (g[2] ? 2 / 3 : 1)), strength: pct("strength", 1), swing: pct("swing", 0), sensitivity: pct("sensitivity", 0.5),
+        fill: !a.flags["no-fill"], xfadeMs: a.flags.xfade !== undefined ? num(a.flags.xfade, "xfade") : 5 };
+      if (v.lead && !ids.includes(v.lead)) throw new Error("--lead must be one of the tracks quantized");
+      // The hits, as the page finds them (the warp worker's findOnsets, here togeda-render onsets), with their attack's level.
+      const hits: QuantHit[] = [], frames = new Map<string, number>();
+      for (const c of clips) {
+        const c0 = c.span.s, c1 = c0 + m.lengthTicks(c);
+        if (c1 <= s || c0 >= e) continue;
+        const path = audioFiles(o).get(c.blob!);
+        if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+        const on = renderJson<{ onsets: number[]; frames: number }>(["onsets", path]), pcm = clipPcm(o, c);
+        frames.set(c.blob!, on.frames);
+        for (const f of on.onsets) if (f >= c.span.o && f < c.span.o + c.span.n) hits.push({ track: c.span.t, tick: c0 + m.srcToTicks(c, f - c.span.o), db: hitDb(pcm, f, RATE) });
+      }
+      const tm = m.tempoMap(), merge = Math.max(m.ticksFor(s, RATE * 0.03), v.grid / 2);
+      const points = cuts(hits, { lead: v.lead, sensitivity: v.sensitivity, merge, s, e });
+      const mv = quantMoves(points, (t) => tm.barStart(t), v);
+      if (!mv.length) throw new Error("quantize-audio: no hits found there (raise --sensitivity, or pick another --lead)");
+      if (v.method === "warp") {
+        for (const c0 of clips) {
+          const a0 = c0.span.s, a1 = a0 + m.lengthTicks(c0);
+          if (a1 <= s || a0 >= e) continue;
+          const inside = mv.filter((x) => x.from > Math.max(s, a0) && x.from < Math.min(e, a1));
+          if (!inside.length) continue;
+          if (!isWarped(c0)) m.setWarp(c0.id, { ...(c0.warp ?? { on: true, mode: "beats", transpose: 0, formants: false }), on: true, mode: c0.warp?.mode ?? "beats" }, m.bpmAt(a0));
+          const c = m.clipById(c0.id), w = c && m.warpMap(c);
+          if (!c || !w) continue;
+          const srcAt = (t: number) => c.span.o + m.ticksToSrc(c, t - a0), b0 = w.beat(c.span.o), beatOf = (t: number) => b0 + (t - a0) / PPQ;
+          const lo = Math.max(s, a0), hi = Math.min(e, a1), fLo = srcAt(lo), fHi = srcAt(hi);
+          const next = c.wm.filter((x) => x.f < fLo || x.f > fHi);
+          next.push({ f: fLo, b: beatOf(lo) }, { f: fHi, b: beatOf(hi) });
+          for (const x of inside) next.push({ f: srcAt(x.from), b: beatOf(x.to) });
+          m.setWarpMarkers(c.id, next, frames.get(c.blob!));
+        }
+      } else {
+        // Each cut a little ahead of its hit, so no attack is cut into (as the page does).
+        const pre = m.ticksFor(s, RATE * 0.002);
+        m.sliceAudio(ids, s, e, mv.map((x) => ({ from: x.from - pre, to: x.to - pre })), { fill: v.fill, xf: Math.round((v.xfadeMs / 1000) * RATE) });
+      }
+      const n = mv.filter((x) => x.to !== x.from).length;
+      return `quantized ${n} hit${n === 1 ? "" : "s"} of ${hits.length} found on ${ts.map((t) => t.name).join(", ")} (${m.barsText(s)} to ${m.barsText(e)}), ${v.method === "warp" ? "with warp markers" : "cut in the same places on each"}`;
+    },
+  },
+  process: {
+    usage: "process <project> <#clip…> (<plug-in> [--param <id>=<0-1>…] | --like <track>/<n>)", write: true,
+    help: "Render with Plug-in (Pro Tools' AudioSuite, Clip FX): the clips' audio as it plays now, with 2 s handles, through one plug-in, as a new step on top (the original kept; the window's Clip FX card changes or removes it); a plug-in by name with its default settings and --param values, or --like a track's plug-in with its settings; clips cut or copied from one recording are processed together; Mac with the plug-in host",
+    run: async (o, a) => {
+      const m = o.model, refs = a.pos.filter((p) => p.startsWith("#")), words = a.pos.filter((p) => !p.startsWith("#"));
+      if (!refs.length) throw new Error("process: which clips (#id)");
+      // The plug-in and its settings: one on a track (--like Bass/2), else by name with its defaults.
+      let plugin: ProcStep["p"], state: string | null = null, params: Record<string, number> = {};
+      if (a.flags.like) {
+        const spec = String(a.flags.like), cut = spec.lastIndexOf("/");
+        if (cut <= 0) throw new Error(`--like ${spec}: <track>/<plug-in>, like Bass/2 or "Vocals/Pro-Q 3"`);
+        const t = track(o, spec.slice(0, cut)), sl = slot(t, spec.slice(cut + 1));
+        plugin = { id: sl.plugin, name: sl.name, vendor: sl.vendor, format: sl.format };
+        state = slotState(o, sl); params = { ...sl.params };
+      } else {
+        if (!words.length) throw new Error("process: which plug-in (a name, or --like <track>/<n>)");
+        const p = findPlugin(words.join(" "));
+        if (isInstrument(p)) throw new Error(`${p.name} is an instrument: Render with Plug-in takes an effect`);
+        plugin = { id: p.id, name: p.name, vendor: p.vendor, format: p.format };
+      }
+      for (const x of [a.flags.param ?? []].flat()) {
+        const [k, v] = String(x).split("=");
+        if (v === undefined) throw new Error(`--param ${x}: <id>=<0-1>`);
+        params[k] = Math.max(0, Math.min(1, num(v, "param")));
+      }
+      const HANDLE = 2 * RATE, TAIL = 10 * RATE, END_FADE = 96, SILENT = 1e-5;
+      const done = new Set<string>(), said: string[] = [];
+      // The host only when a print isn't kept (speed rec 2, 2026-11-29): Bounced Files/.render/print-cache, as bounces.
+      let ws: Awaited<ReturnType<typeof openHost>> | null = null;
+      const cache = join(o.dir, "Bounced Files", ".render", "print-cache");
+      try {
+        for (const ref of refs) {
+          const c = clip(o, ref.slice(1));
+          if (done.has(c.id)) continue;
+          if (!!c.notes || !c.blob) throw new Error(`${c.name}: Render with Plug-in is for audio clips`);
+          // The clips that play the same audio with the same steps (split pieces, copies): processed together.
+          const same = (x: Clip) => x.blob === c.blob && x.ch === c.ch && JSON.stringify(x.pv) === JSON.stringify(c.pv);
+          const clips = [c, ...m.clips().filter((x) => x.id !== c.id && same(x))];
+          for (const x of clips) done.add(x.id);
+          const pv = c.pv, ob = pv?.ob ?? c.blob, ch = pv ? pv.ch ?? null : c.ch ?? null;
+          const pcmOf = (hash: string, only: number | null) => {
+            const all = clipPcm(o, { ...c, blob: hash } as Clip);
+            return only !== null ? [all[only] ?? all[0]] : all.slice(0, 2);
+          };
+          let input: Float32Array[], at: number, origLen: number;
+          if (!pv || pv.on === 0) {
+            const orig = pcmOf(ob, ch);
+            origLen = orig[0].length;
+            let lo = Infinity, hi = 0;
+            for (const x of clips) { lo = Math.min(lo, x.span.o); hi = Math.max(hi, x.span.o + x.span.n); }
+            lo = Math.max(0, lo - HANDLE); hi = Math.min(origLen, hi + HANDLE);
+            at = lo;
+            input = orig.map((x) => x.subarray(lo, hi));
+          } else {
+            const top = pv.steps[pv.on - 1];
+            input = pcmOf(top.b, null);
+            at = top.at;
+            origLen = pcmOf(ob, ch)[0].length;
+          }
+          // Through the plug-in host, as the page's render does: at the file's end the plug-in rings out over silence.
+          const len = input[0].length, tail = at + len >= origLen, frames = len + (tail ? TAIL : 0);
+          const dir = mkdtempSync(join(tmpdir(), "togeda-process-"));
+          let l: Float32Array, r: Float32Array;
+          try {
+            const inBuf = new Float32Array(frames * 2);
+            inBuf.set(input[0], 0); inBuf.set(input[1] ?? input[0], frames);
+            writeFileSync(join(dir, "in.f32"), Buffer.from(inBuf.buffer));
+            const bpm = m.bpmAt(c.span.s), [sigNum, sigDen] = m.sigAt(c.span.s);
+            const key = createHash("sha256").update(JSON.stringify(["process", plugin.id, params, state, frames, bpm, sigNum, sigDen])).update(Buffer.from(inBuf.buffer)).digest("hex");
+            const kept = join(cache, `${key}.f32`);
+            if (!process.env.TOGEDA_FRESH_PRINTS && existsSync(kept)) copyFileSync(kept, join(dir, "out.f32"));
+            else {
+            ws ??= await openHost();
+            await printChain(ws.ws, { id: `render:process:${randomUUID().slice(0, 8)}`, name: c.name, trackName: `${c.name} (Render with Plug-in)`, project: o.project, projectName: o.name,
+              slots: [{ key: "p", plugin: plugin.id, bypass: false, by: "", params, auto: {}, state }], input: join(dir, "in.f32"), output: join(dir, "out.f32"), frames, at: 0, bpm, sigNum, sigDen });
+            try { mkdirSync(cache, { recursive: true }); copyFileSync(join(dir, "out.f32"), kept); } catch { /* not kept */ }
+            }
+            const b = readFileSync(join(dir, "out.f32")), all = new Float32Array(b.buffer, b.byteOffset, frames * 2);
+            l = all.slice(0, frames); r = all.slice(frames);
+          } finally { rmSync(dir, { recursive: true, force: true }); }
+          let n = frames;
+          if (tail) {
+            while (n > len && Math.abs(l[n - 1]) < SILENT && Math.abs(r[n - 1]) < SILENT) n--;
+            const f = Math.min(END_FADE, n);
+            for (let i = 0; i < f; i++) { const g = i / f; l[n - 1 - i] *= g; r[n - 1 - i] *= g; }
+          }
+          const out = input.length === 2 ? [l.slice(0, n), r.slice(0, n)] : [l.slice(0, n).map((x, i) => (x + r[i]) / 2)];
+          // A 32-bit float WAV, time stamped where its first frame plays in the project (bwf.ts), into Audio Files.
+          const stamp = Math.max(0, m.startSeconds() + (m.ticksToFrames(c.span.s) - (c.span.o + procAt(pv) - at)) / RATE);
+          const name = `${c.name} ${plugin.name}`.replace(/[\\/:*?"<>|]+/g, " ").slice(0, 60);
+          const file = join(tmpdir(), `${name} ${randomUUID().slice(0, 6)}.wav`);
+          writeFileSync(file, floatWav(out, bextChunk({ at: stamp, rate: RATE, description: name, channels: out.length, bits: 32, float: true })));
+          const added = addAudio(o, file);
+          rmSync(file, { force: true });
+          // Its settings with the project, as the window keeps them (by hash when large).
+          let sh: string | null = null, st: string | null = null;
+          if (state) { if (state.length <= MAX_FX_STATE) st = state; else { sh = createHash("sha256").update(Buffer.from(state, "base64")).digest("hex"); o.parts.plugins.set(sh, state); } }
+          const step: ProcStep = { b: added.hash, at, n: out[0].length, p: plugin, sh, st, v: params, by: `agent:${by(a)}`, t: Date.now() };
+          const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step], next: ClipProc = { ob, ch, on: steps.length, steps };
+          m.setFileStamp(added.hash, stamp, false);
+          m.setClipAudio(clips.map((x) => x.id), added.hash, procAt(pv) - procAt(next), next, null);
+          said.push(`${clips.length === 1 ? c.name : `${c.name} and ${clips.length - 1} more from the same recording`} through ${plugin.name} (step ${steps.length})`);
+        }
+      } finally { await ws?.close().catch(() => {}); }
+      return `rendered ${said.join("; ")}`;
+    },
+  },
+  strip: {
+    usage: "strip <project> <#clip|track…> [--from <bar> --to <bar>] [--db -48] [--silence 250] [--min 50] [--pre 10] [--post 80] [--separate]", write: true,
+    help: "Strip Silence (Pro Tools'): keeps the clips' stretches louder than --db (after clip gain), quiet gaps under --silence ms joined, loud bits under --min ms dropped, --pre/--post ms kept round each; --separate cuts there and keeps everything; a track means all its clips; --from/--to only inside those bars",
+    run: (o, a) => {
+      if (!a.pos.length) throw new Error("strip: which clips (#id) or tracks");
+      const m = o.model, set: StripSettings = { ...STRIP_DEFAULTS };
+      for (const [k, f] of [["db", "db"], ["silence", "silence"], ["clip", "min"], ["pre", "pre"], ["post", "post"]] as const) if (a.flags[f] !== undefined) set[k] = num(a.flags[f], f);
+      const r0 = a.flags.from !== undefined ? tick(o, String(a.flags.from)) : null, r1 = a.flags.to !== undefined ? tick(o, String(a.flags.to)) : null;
+      const cs = new Map<string, Clip>();
+      for (const ref of a.pos) {
+        if (ref.startsWith("#")) { const c = clip(o, ref.slice(1)); cs.set(c.id, c); continue; }
+        const t = track(o, ref);
+        for (const c of m.clips()) if (c.span.t === t.id && !c.lane && c.blob && !c.notes) cs.set(c.id, c);
+      }
+      const separate = !!a.flags.separate, pieces = new Map<string, [number, number][]>();
+      let cut = 0, before = 0;
+      for (const c of cs.values()) {
+        if (!!c.notes || !c.blob) throw new Error(`${c.name}: Strip Silence is for audio clips`);
+        const o0 = c.span.o, end = o0 + c.span.n, len = m.lengthTicks(c);
+        const from = r0 !== null ? o0 + m.ticksToSrc(c, Math.max(0, r0 - c.span.s)) : o0;
+        const to = r1 !== null ? Math.min(end, o0 + m.ticksToSrc(c, Math.min(len, r1 - c.span.s))) : end;
+        if (to <= from) continue;
+        const lv = levels(clipPcm(o, c), c.ch ?? null), keep = loudParts(lv, STRIP_BLOCK, from, to, set, m.rate(), c.gainDb);
+        const inner = separate ? separateParts(keep, from, to) : keep, ps: [number, number][] = [];
+        for (const p of [...(from > o0 ? [[o0, from] as [number, number]] : []), ...inner, ...(to < end ? [[to, end] as [number, number]] : [])]) {
+          const last = ps.at(-1);
+          if (last && !separate && last[1] >= p[0]) last[1] = Math.max(last[1], p[1]); else ps.push([p[0], p[1]]);
+        }
+        pieces.set(c.id, ps); before++;
+        cut += c.span.n - ps.reduce((n, [x, y]) => n + y - x, 0);
+      }
+      if (!pieces.size) throw new Error("strip: no audio clips there");
+      const ids = m.cutInto(pieces);
+      return separate ? `separated ${before} clip${before === 1 ? "" : "s"} into ${ids.length}: ${ids.map((i) => `#${i}`).join(" ")}`
+        : cut > 0 ? `stripped ${(cut / m.rate()).toFixed(1)} s of silence (under ${set.db} dB): ${ids.length} clip${ids.length === 1 ? "" : "s"} left: ${ids.map((i) => `#${i}`).join(" ")}` : `nothing under ${set.db} dB to strip`;
+    },
+  },
+  route: {
+    usage: "route <project> <track> [--output <track|group|return|main>]", write: true,
+    help: "a track's Output (Pro Tools' word): where it plays into, a group, another track, a return, or Main; no flag says where it plays now",
+    run: (o, a) => {
+      const t = track(o, a.pos[0] ?? ""), m = o.model;
+      const where = (x: Track) => { const to = m.track(x.out ?? "") ?? m.returns().find((r) => r.id === x.out); return to ? to.name : "Main"; };
+      if (a.flags.output === undefined) { o.readOnly = true; return `${t.name} → ${where(t)}`; }
+      const want = String(a.flags.output);
+      const to = want.toLowerCase() === "main" ? null : track(o, want).id;
+      if (to === t.id) throw new Error(`${t.name} can't play into itself`);
+      if (t.kind !== "audio") throw new Error(`${t.name} has no Output to set`);
+      m.setAudioTo(t.id, to);
+      return `${t.name} → ${where(m.track(t.id)!)}`;
+    },
+  },
+  group: {
+    usage: "group <project> <name> <track,track…> | group <project> --ungroup <group>", write: true,
+    help: "a group track (Logic's summing stack, Cmd+G): the tracks play into it, nested under it; --ungroup puts them back where it was",
+    run: (o, a) => {
+      const m = o.model;
+      if (a.flags.ungroup) {
+        const g = track(o, String(a.flags.ungroup));
+        if (!g.group) throw new Error(`${g.name} isn't a group track`);
+        m.ungroup(g.id);
+        return `${g.name} ungrouped`;
+      }
+      const [name, list] = a.pos;
+      if (!name || !list) throw new Error("group <project> <name> <track,track…>");
+      const ids = list.split(",").map((x) => track(o, x.trim()).id);
+      const id = m.groupTracks(ids, name);
+      if (!id) throw new Error("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)");
+      return `group ${name}: ${m.tracks().filter((t) => ids.includes(t.id)).map((t) => t.name).join(", ")}`;
+    },
+  },
+  vca: {
+    usage: "vca <project> <name> <track,track…>", write: true,
+    help: "a VCA (fader only): its volume moves the tracks' faders together, their balance kept; set it with `mix <project> <vca> --volume`",
+    run: (o, a) => {
+      const [name, list] = a.pos;
+      if (!name || !list) throw new Error("vca <project> <name> <track,track…>");
+      const ids = list.split(",").map((x) => track(o, x.trim()).id);
+      const id = o.model.addVca(ids, name);
+      if (!id) throw new Error("couldn't make it (VCAs follow audio, MIDI and group tracks, not returns or other VCAs)");
+      return `VCA ${name} over ${o.model.vcaMembers(id).map((x) => o.model.track(x)?.name).join(", ")}`;
+    },
+  },
+  "mix-group": {
+    usage: "mix-group <project> <name> <track,track…> | mix-group <project> --delete <name>", write: true,
+    help: "a mix group (Pro Tools): volume (relative), mute, solo and selection linked, not pan or Output",
+    run: (o, a) => {
+      const m = o.model;
+      if (a.flags.delete) {
+        const g = m.mixGroups().find((x) => x.name === String(a.flags.delete));
+        if (!g) throw new Error(`no mix group "${a.flags.delete}": ${m.mixGroups().map((x) => x.name).join(", ") || "none"}`);
+        m.deleteMixGroup(g.id);
+        return `mix group ${g.name} deleted (its tracks stay)`;
+      }
+      const [name, list] = a.pos;
+      if (!name || !list) throw new Error("mix-group <project> <name> <track,track…>");
+      const id = m.addMixGroup(list.split(",").map((x) => track(o, x.trim()).id), name);
+      if (!id) throw new Error("no tracks");
+      return `mix group ${name}: ${m.mixMembers(id).map((x) => m.track(x)?.name).join(", ")}`;
+    },
+  },
+  time: {
+    usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
+    help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)",
+    run: (o, a) => {
+      const m = o.model, f = a.flags, op = a.pos[0];
+      commentTimes(o);
+      if (op === "insert") {
+        const at = tick(o, String(f.at ?? ""));
+        let len: number;
+        // n bars: as long as the n bars from the one it starts in (signature changes counted).
+        if (f.bars !== undefined) { const map = m.tempoMap(), k = Math.floor(map.barAt(at) + 1e-9); len = map.tickOfBar(k + Math.round(num(f.bars, "bars"))) - map.tickOfBar(k); }
+        else if (f.seconds !== undefined) len = Math.ceil(m.framesToTicks(m.ticksToFrames(at) + num(f.seconds, "seconds") * RATE) - 1e-6) - at;
+        else throw new Error("insert: --bars n or --seconds s");
+        if (!(len > 0)) throw new Error("insert: nothing to insert");
+        m.insertTime(at, len);
+        return `inserted ${f.bars !== undefined ? `${f.bars} bar${Number(f.bars) === 1 ? "" : "s"}` : `${f.seconds} s`} at ${bar(o, at)}`;
+      }
+      if (op === "delete") {
+        const s = tick(o, String(f.from ?? "")), e = tick(o, String(f.to ?? ""));
+        if (!(e > s)) throw new Error("delete: --to must be after --from");
+        m.deleteTime(s, e);
+        return `deleted ${bar(o, s)} to ${bar(o, e)}`;
+      }
+      throw new Error("time <project> insert --at <bar> --bars n | delete --from <bar> --to <bar>");
+    },
+  },
+  commit: {
+    usage: "commit <project> <track>", write: true,
+    help: "Commit Track (Pro Tools): prints the track through its plug-ins to a new audio track right under it, which takes over its volume, pan, sends, Output and automation; the original stays, muted with its plug-ins off",
+    run: async (o, a) => commitTrack(o, track(o, a.pos[0] ?? "")),
+  },
+  conform: {
+    usage: "conform <project> <new cut video> [--from <old cut video>]", write: true,
+    help: "Add New Cut and Conform (Mac): compares the new cut with the project's picture frame by frame, moves clips, automation, sections and comments per shot, and makes the new cut the picture (Picture/)",
+    run: async (o, a) => conformTo(o, a),
+  },
   export: {
     usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
     help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export",
@@ -3576,6 +4148,164 @@ export const OPS: Record<string, Op> = {
 };
 
 // ---------- The command line ----------
+
+/** Time comments for the model (as collab.ts gives the window's): Delete Time, Insert Silence and Conform move them too. */
+function commentTimes(o: Open) {
+  const doc = new LoroDoc();
+  if (o.parts.comments) doc.import(o.parts.comments);
+  const map = doc.getMap("comments");
+  o.model.timeComments = () => {
+    const out: { id: string; s: number; track: string | null }[] = [];
+    for (const id of map.keys()) {
+      const a = (map.get(id) as { get?: (k: string) => unknown } | undefined)?.get?.("anchor") as { k?: string; s?: number; track?: string | null } | undefined;
+      if (a?.k === "time" && typeof a.s === "number") out.push({ id, s: a.s, track: a.track ?? null });
+    }
+    return out;
+  };
+}
+
+/** tempo: one BPM (as before), or the map's steps, ramps and signature changes (Leo 2026-11-29, CLI gaps 2). */
+function tempoEdit(o: Open, a: Args): string {
+  const m = o.model, f = a.flags;
+  const list = () => {
+    const map = m.tempoMap(), sig0 = m.sig();
+    return [`bar 1: ${m.bpm()} BPM, ${sig0[0]}/${sig0[1]}`,
+      ...map.points.map((p) => `${bar(o, p.tick)}: ${p.ramp ? "ramps to " : ""}${p.bpm} BPM`),
+      ...map.sigs.map((x) => `bar ${x.bar}: ${x.n}/${x.d}`)].join("\n");
+  };
+  if (a.pos.length === 1 && /^\d+(\.\d+)?$/.test(a.pos[0])) { m.setTempo(num(a.pos[0], "bpm")); return `${m.bpm()} BPM`; }
+  const sigs = typeof f.sig === "string" ? f.sig.split(",").filter(Boolean) : [];
+  if (!a.pos.length && !sigs.length && !f.clear) { o.readOnly = true; return list(); }
+  if (f.clear) {
+    const map = m.tempoMap();
+    if (map.points.length) m.editTempo([], map.points.map((p) => p.id));
+    if (map.sigs.length) m.editSigs([], map.sigs.map((x) => x.id));
+  }
+  // Signatures first: they move where later bars start.
+  const put = sigs.map((x) => {
+    const r = /^(\d+)=(\d+)\/(1|2|4|8|16|32)$/.exec(x.trim());
+    if (!r) throw new Error(`--sig ${x}: <bar>=<n>/<d>, like 25=7/8`);
+    return { bar: Number(r[1]), n: Number(r[2]), d: Number(r[3]) };
+  });
+  for (const x of put) if (x.bar === 1) m.setSig(x.n, x.d);
+  if (put.some((x) => x.bar > 1)) m.editSigs(put.filter((x) => x.bar > 1));
+  const steps = a.pos.map((x) => {
+    const r = /^([\d.]+)=(~?)(\d+(\.\d+)?)$/.exec(x.trim());
+    if (!r) throw new Error(`"${x}": <bar>=<bpm> for a step, <bar>=~<bpm> for a ramp`);
+    return { tick: tick(o, r[1]), bpm: Number(r[3]), ramp: r[2] === "~" };
+  });
+  for (const x of steps.filter((x) => x.tick === 0)) m.setTempo(x.bpm);
+  const later = steps.filter((x) => x.tick > 0);
+  if (later.length) {
+    const have = m.tempoMap().points;
+    m.editTempo(later.map((x) => ({ ...(have.find((p) => p.tick === x.tick) ? { id: have.find((p) => p.tick === x.tick)!.id } : { tick: x.tick }), bpm: x.bpm, ramp: x.ramp })));
+  }
+  return list();
+}
+
+/**
+ * Commit Track headless (CLI gaps 3, as arrange/commit.ts): the track's stem For Mixing (its plug-ins printed,
+ * pre-fader) from its first clip to where its tail falls silent, onto a new track under it that takes over its
+ * volume, pan, sends, Output and automation; the original is muted with its plug-ins off.
+ */
+async function commitTrack(o: Open, t: Track): Promise<string> {
+  const m = o.model;
+  if (t.kind !== "audio" || t.group || t.vca) throw new Error(`${t.name}: only audio and MIDI tracks can be committed`);
+  if (!t.fx.some((f) => !fxOff(t, f))) throw new Error(`${t.name} has no plug-ins on, so there is nothing to commit`);
+  if (m.sourcesOf(t.id).length) throw new Error(`other tracks play into ${t.name}: commit those first, or change their Output`);
+  const own = m.clips().filter((c) => c.span.t === t.id && !c.lane);
+  if (!own.length) throw new Error(`${t.name} has no clips to commit`);
+  const s = Math.min(...own.map((c) => c.span.s)), e = Math.max(...own.map((c) => m.clipEnd(c)));
+  const name = `${t.name} Committed`.slice(0, 64);
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-commit-"));
+  try {
+    const out = join(tmp, `${name.replace(/[\/\\:*?"<>|]/g, " ")}.wav`);
+    await bounce(o, { out, tail: 0, tailGiven: false, fromTick: s, toTick: e, from: bar(o, s), to: bar(o, e), track: t.id });
+    const file = addAudio(o, out);
+    const now = m.track(t.id)!;
+    const id = m.addTrack(name, now.color);
+    const after = m.tracks()[m.tracks().findIndex((x) => x.id === t.id) + 1]?.id ?? null;
+    m.moveTrack(id, after === id ? null : after);
+    m.setTrack(id, { volumeDb: now.volumeDb, pan: now.pan });
+    for (const [ret, [db, pre]] of Object.entries(now.sends)) m.setSend(id, ret, db, pre);
+    if (now.out) m.setAudioTo(id, now.out);
+    for (const target of ["vol", "pan"]) {
+      const lane = m.autoLane(t.id, target);
+      if (!lane) continue;
+      if (lane.pts.length) m.editAuto(id, target, { put: lane.pts.map((p) => ({ tick: p.tick, v: p.v, sub: p.sub })) });
+      if (!lane.read) m.setAutoRead(id, target, false);
+    }
+    m.addClip({ track: id, tick: s, blob: file.hash, frames: file.frames, name });
+    m.setTrack(t.id, { mute: true });
+    for (const slot of now.fx) if (!fxOff(now, slot)) m.setFxBypass(t.id, slot.key, true);
+    return `${t.name} committed to ${name} (${(file.frames / RATE).toFixed(1)} s, Audio Files/${basename(out)}); ${t.name} is muted with its plug-ins off`;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** A video through togeda-picture (Mac): its size, rate, timecode, cuts and, with a file, every frame's fingerprint. */
+function pictureInfo(file: string, printsTo?: string) {
+  const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
+  if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
+  let raw = "";
+  try { raw = execFileSync(exe, [file, ...(printsTo ? ["--prints", printsTo] : [])], { encoding: "utf8", maxBuffer: 64 << 20 }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }
+  const v = JSON.parse(raw.trim() || "{}");
+  if (v.error) throw new Error(`${basename(file)}: ${v.error}`);
+  return v as { name: string; size: number; w: number; h: number; fps: number; dur: number; tc: number; cuts: number[] };
+}
+/** togeda-picture --prints' file as the window's Prints (video-worker.ts): per frame a float64 second, then 16×9 bytes. */
+function readPrints(path: string): Prints {
+  const b = readFileSync(path), rec = 8 + 144, n = Math.floor(b.length / rec);
+  const at = new Float64Array(n), data = new Uint8Array(n * 144);
+  for (let i = 0; i < n; i++) { at[i] = b.readDoubleLE(i * rec); data.set(b.subarray(i * rec + 8, (i + 1) * rec), i * 144); }
+  return { at, data };
+}
+
+/**
+ * Add New Cut and Conform headless (CLI gaps 5): the new cut becomes the picture (a new version, the old one
+ * kept in the list), then everything moves with the picture it was on, as the window's Conform does
+ * (arrange/conform.ts applyConform), as one run. The old cut is the project's picture in Picture/, or --from.
+ */
+async function conformTo(o: Open, a: Args): Promise<string> {
+  const m = o.model, old = m.video();
+  if (!old) throw new Error("the project has no picture yet: togeda picture <video> --to <project> --attach");
+  const file = a.pos[0] ? home(a.pos[0]) : "";
+  if (!file || !existsSync(file)) throw new Error("conform <project> <new cut video> [--from <old cut video>]");
+  const from = a.flags.from ? home(String(a.flags.from)) : join(dirname(o.file), "Picture", old.name);
+  if (!existsSync(from)) throw new Error(`the project's picture isn't on this computer (${from}): --from <old cut video>`);
+  if (resolve(from) === resolve(file)) throw new Error("that's the cut the project has now");
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-conform-"));
+  try {
+    const was = pictureInfo(from, join(tmp, "old.prints")), v = pictureInfo(file, join(tmp, "new.prints"));
+    const rate = nearestRate(v.fps), fps = rate.fps;
+    if (Math.abs(nearestRate(was.fps).fps - fps) > 1e-6) throw new Error(`the cuts' frame rates differ (${was.fps} and ${v.fps} fps): conform needs the same rate`);
+    const c = compareCuts(readPrints(join(tmp, "old.prints")), readPrints(join(tmp, "new.prints")), fps, v.cuts);
+    if (unchanged(c)) { o.readOnly = true; return `${basename(file)} has the same picture as ${old.name}, frame for frame: nothing to conform`; }
+    const id = newKey();
+    m.addVideoVersion({ id, name: basename(file), size: v.size, dur: v.dur, w: v.w, h: v.h, tc: Math.round(v.tc * fps), by: o.agent ?? "Agent" }, rate);
+    if (v.cuts.length) m.setVideoCuts(id, v.cuts);
+    commentTimes(o);
+    applyConform(m, c);
+    m.doc.commit();
+    // The file into Picture/, where the window links it by itself (as picture --attach).
+    if (!process.argv.includes("--dry-run")) {
+      const dest = join(dirname(o.file), "Picture", basename(file));
+      if (resolve(file) !== resolve(dest) && !(existsSync(dest) && statSync(dest).size === statSync(file).size)) {
+        mkdirSync(dirname(dest), { recursive: true });
+        copyFileSync(file, `${dest}.part`);
+        renameSync(`${dest}.part`, dest);
+      }
+    }
+    const kept = c.runs.filter((r) => !r.moved).length, moved = c.runs.filter((r) => r.moved).length;
+    return [`conformed to ${basename(file)} from ${old.name}: ${kept} stretch${kept === 1 ? "" : "es"} in order, ${moved} moved, ${c.added.length} new, ${c.removed.length} taken out`,
+      ...c.added.map((x) => `  new picture at ${(x.n0 / fps).toFixed(2)} s (${x.len} frames): silence there`),
+      ...c.removed.map((x) => `  taken out: ${x.len} frames from ${(x.o0 / fps).toFixed(2)} s of the old cut, with its audio`),
+      ...c.runs.filter((r) => r.moved).map((r) => `  moved: ${r.len} frames from ${(r.o0 / fps).toFixed(2)} s to ${(r.n0 / fps).toFixed(2)} s, its audio with it`)].join("\n");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 /** A line's words, as a shell splits them: spaces, "double" and 'single' quotes, backslash escapes. */
 function words(line: string): string[] {
@@ -3768,11 +4498,19 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : "would change nothing";
     return plain(v);
   };
+  if (cmd === "help" && rest[0]) {
+    // One command's usage and help (speed rec 10: the slim brief lists usages, an agent reads the rest here).
+    const want = rest[0].toLowerCase(), op = (OPS as Record<string, { usage: string; help: string }>)[want];
+    if (op) return `togeda ${op.usage}\n  ${op.help}`;
+    const hits = (await run(["help"])).split("\n").filter((l) => l.toLowerCase().startsWith(`togeda ${want} `) || l.toLowerCase() === `togeda ${want}`);
+    return hits.length ? hits.map((l) => l.replace(/ {2,}/, "\n  ")).join("\n") : `no command "${rest[0]}": togeda help lists them all`;
+  }
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
-      "togeda guide   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill)",
-      "togeda agent-brief   the system prompt of an agent asked from the app or togeda tui: the rules, the guide and every command",
+      "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
+      "togeda help [<command>]   every command, or one command's usage and what it does",
+      "togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
       "togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key",
       "togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change",
@@ -3792,14 +4530,48 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
   }
   if (cmd === "guide") {
-    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header.
-    return readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header; `guide <word>`
+    // gives only the sections whose heading has that word (speed rec 10), `guide --sections` their headings.
+    const all = readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    const parts = all.split(/\n(?=## )/);
+    if (rest[0] === "--sections") return parts.slice(1).map((x) => x.split("\n")[0].replace(/^## /, "")).join("\n");
+    if (rest[0]) {
+      const w = rest.join(" ").toLowerCase(), hit = parts.slice(1).filter((x) => x.split("\n")[0].toLowerCase().includes(w));
+      return hit.length ? hit.join("\n\n") : `no section with "${rest.join(" ")}"; togeda guide --sections lists them`;
+    }
+    return all;
   }
   if (cmd === "agent-brief") {
     // What an agent started from the app (Ask Agent) or togeda tui gets as its system prompt (Leo 2026-11-28, "claude
     // dont understand tooling from togeda calls"): the guide and every command, from this very CLI, so it is never
     // behind what togeda can do.
+    const full = rest.includes("--full") || process.env.TOGEDA_BRIEF === "full";
     const guide = await run(["guide"]), all = await run(["help"]);
+    // The slim brief (speed rec 10, Leo 2026-11-29): the rules, how things are written and the guide's section
+    // names, and every command's usage without its help (`togeda help <command>`, `togeda guide <section>` read the
+    // rest when needed). About a third of the full one; --full (TOGEDA_BRIEF=full) is the whole guide and help.
+    if (!full) {
+      const sections = guide.split(/\n(?=## )/);
+      const keep = sections.filter((x) => /^## (Asked from a comment|How things are written)/.test(x));
+      const opsLines = new Set(Object.values(OPS).map((o) => `togeda ${o.usage}`.split(" ")[1]));
+      const index = [...all.split("\n").filter((l) => l.startsWith("togeda ") && !opsLines.has(l.split(" ")[1])).map((l) => l.replace(/ {2,}.*$/, "")),
+        ...Object.values(OPS).map((o) => `togeda ${o.usage}`)];
+      return [
+        "# You are Togeda's agent, asked from a comment",
+        "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
+        "- Every command is listed below by its usage. `togeda help <command>` says what one does and its flags; `togeda guide <section>` reads a part of the guide. Read them before a command you haven't used yet; never say togeda can't do something before checking.",
+        "- Answer from measurements, not guesses: listen, analyze (--at <track>/<plug-in> for what one plug-in does, --vs for what your run changed), music, compare --deep, taste check, fx … show, library search; quote their numbers.",
+        "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
+        "- If a command fails, read its error and `togeda help <command>`, then try again before telling the person.",
+        "",
+        ...keep,
+        "",
+        `## The guide's sections (togeda guide <section>)\n${sections.slice(1).map((x) => `- ${x.split("\n")[0].replace(/^## /, "")}`).join("\n")}`,
+        "",
+        "## Every command (togeda help <command> for its help)",
+        ...index,
+      ].join("\n");
+    }
     return [
       "# You are Togeda's agent, asked from a comment",
       "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
@@ -3826,7 +4598,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
-    const exe = builtTool("togeda-picture");
+    const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
     if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
     let raw = "";
     try { raw = execFileSync(exe, [file, ...(a.flags.frames ? ["--frames", resolve(String(a.flags.frames))] : [])], { encoding: "utf8" }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }
@@ -4316,13 +5088,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
   o.readOnly = false; o.commentsChanged = false; // a kept project (serve) carries them from the last run
-  // Agents propose (pick 62): note commands leave the song as it was and hand their change over as a take.
-  const proposing = op.write && !dry && o.model.meta.get("agentsPropose") === true && PROPOSE.has(cmd);
-  const snap = proposing ? notesNow(o.model) : null;
   try {
     if (op.write) setIcon(o, agent, icon);
     r = await op.run(o, a);
-    if (snap) { const p = proposeInstead(o as never, snap, agent, o.what); if (p.length) r = `${typeof r === "string" ? `${r}\n` : ""}proposed instead (agents propose is on):\n${p.map((x) => `  ${x}`).join("\n")}`; }
   } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
@@ -4335,8 +5103,6 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   return op.write ? locked(songFileOf(path), runOp) : runOp();
 }
 
-/** The commands whose note changes become proposals when the project says agents propose (pick 62). */
-const PROPOSE = new Set(["notes", "bars", "transform", "copy-bars"]);
 
 /**
  * togeda watch (idea 8): what changes in a project as it happens, as lines (or
