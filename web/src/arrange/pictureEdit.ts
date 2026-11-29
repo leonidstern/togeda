@@ -16,7 +16,7 @@ import { versionLabel, type Model, type Video } from "./model";
 import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, PictureTrack, type Overlay } from "./video";
-import { compareCuts, findFlash, unchanged, type Comparison } from "./conform";
+import { applyConform, compareCuts, findFlash, unchanged, type Comparison } from "./conform";
 import { C } from "../palette";
 
 export type PictureDeps = {
@@ -772,51 +772,7 @@ export function createPictureEdit(d: PictureDeps) {
     if (!info || !d.canEdit() || info.toId !== model.video()?.id) return;
     // Frame numbers in the comparison are at the rate it was made at.
     if (info.fps !== model.videoRate().fps) { conform = null; sheet.bump(); d.toast("The cut's frame rate changed after the comparison. Compare the cuts again, then conform."); return; }
-    const c = info.c, p = shared(), fps = p.rate.fps;
-    const F = (f: number) => tickAt(p.at + f / fps);
-    const spine = c.runs.filter((r) => !r.moved).sort((a, b) => a.n0 - b.n0);
-    const moved = c.runs.filter((r) => r.moved).sort((a, b) => a.n0 - b.n0);
-    // Comments and sections on a moved shot go where the shot goes.
-    const onMoved = <T,>(list: T[], tick: (x: T) => number) => moved.flatMap((r) => {
-      const s = F(r.o0), e = F(r.o0 + r.len), to = F(r.n0);
-      return list.flatMap((x) => { const t = tick(x); return t >= s && t < e ? [{ x, tick: to + (t - s) }] : []; });
-    });
-    const notes = onMoved(model.timeComments(), (x) => x.s + model.commentShift(x.id)).map((m) => ({ id: m.x.id, tick: m.tick }));
-    const marks = onMoved(model.markers(), (x) => x.tick);
-    const end = Math.max(model.songEndTick(), F(c.oldFrames), F(c.newFrames), ...model.markers().map((m) => m.tick)) + tickOf(60);
-    d.undoGroup(() => {
-      // 1. Moved shots' audio waits past the end of the song.
-      let hold = end;
-      const holds: { n0: number; len: number; at: number; ticks: number }[] = [];
-      for (const r of moved) {
-        const s = F(r.o0), e = F(r.o0 + r.len);
-        model.copySongRange(s, e, hold);
-        holds.push({ n0: r.n0, len: r.len, at: hold, ticks: e - s });
-        hold += e - s;
-      }
-      const holdStart = end;
-      // 2. From the end back: the old picture's frames between the shots that kept their order go, the new picture's come in.
-      let net = 0;
-      for (let i = spine.length; i >= 0; i--) {
-        const oldA = i === 0 ? 0 : spine[i - 1].o0 + spine[i - 1].len, oldB = i === spine.length ? c.oldFrames : spine[i].o0;
-        const newA = i === 0 ? 0 : spine[i - 1].n0 + spine[i - 1].len, newB = i === spine.length ? c.newFrames : spine[i].n0;
-        const pos = F(oldA);
-        if (oldB > oldA) { const e = F(oldB); model.deleteTime(pos, e); net -= e - pos; }
-        if (newB > newA) { const len = tickAt(secOf(pos) + (newB - newA) / fps) - pos; model.insertTime(pos, len); net += len; }
-      }
-      // 3. Moved shots into their places: in at the new picture's frames, and the room made for them in step 2 goes.
-      let drift = net;
-      for (const h of holds) {
-        const to = F(h.n0), room = F(h.n0 + h.len) - to;
-        model.copySongRange(h.at + drift, h.at + drift + h.ticks, to);
-        model.deleteTime(to + h.ticks, to + h.ticks + room);
-        drift += h.ticks - room;
-      }
-      // 4. The waiting area goes, and the comments on moved shots land with them.
-      if (holds.length) model.deleteTime(holdStart + drift, hold + drift);
-      if (notes.length) model.placeComments(notes);
-      for (const m of marks) model.setMarker(m.x.id, { tick: m.tick });
-    }, `Conform to ${info.toLabel}`);
+    d.undoGroup(() => applyConform(model, info.c), `Conform to ${info.toLabel}`);
     const n = info.changes.length;
     conform = null;
     sheet.bump();

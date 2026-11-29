@@ -430,6 +430,24 @@ tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
 and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
 
+**CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route
+<t> --output <track|group|return|main>` (Output, Model.setAudioTo), `group
+<name> <tracks>` and `--ungroup` (summing groups), `vca <name> <tracks>`,
+`mix-group <name> <tracks>` and `--delete`; `tempo` takes the map: `9=128` a
+step, `17=~90` a ramp into bar 17, `--sig 13=7/8`, `--clear`, no words lists
+it (a lone number still sets the tempo); `time insert --at <bar> --bars n |
+--seconds s` and `time delete --from <bar> --to <bar>` (Insert Silence and
+Delete Time on every track, comments on a time move with them); `commit <t>`
+(Commit Track: the track bounced through its plug-ins, tail until silent, onto
+"<name> Committed" under it with its fader, pan, sends, Output and automation;
+the original muted, its plug-ins off; audio tracks only); `conform <project>
+<new cut> [--from <old cut>] [--dry-run]` (Add New Cut and Conform:
+`togeda-picture --prints` gives each frame's 16×9 brightness, compared as the
+window does (conform.ts `compareCuts`, `applyConform`, one named step), the new
+cut copied into Picture/). Render with Plug-in (Clip FX) is not headless yet.
+`TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
+Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
+
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends

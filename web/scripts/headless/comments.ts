@@ -60,7 +60,10 @@ export function listComments(o: CommentHost, all = false, forName?: string) {
       const at = new RegExp(`@${forName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
       if (![r.body, ...replies.map((x) => x.body)].some((b) => at.test(b ?? ""))) continue;
     }
-    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, r.anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
+    // A comment on a time moves with Delete Time, Insert Silence, tempo changes and Conform, as the window shows it (collab.ts).
+    const d = r.anchor.k === "time" ? o.model.commentShift(id) : 0;
+    const anchor: Anchor = d && r.anchor.k === "time" ? { ...r.anchor, s: r.anchor.s + d, e: r.anchor.e === null ? null : r.anchor.e + d } : r.anchor;
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, anchor), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
       ...(r.progress ? { progress: { by: r.progress.by, text: r.progress.text } } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);

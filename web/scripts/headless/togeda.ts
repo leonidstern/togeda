@@ -24,6 +24,8 @@ import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
+import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
+import type { Prints } from "../../src/arrange/video-worker";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { checkBrief, copyBars, matchReference, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
@@ -445,7 +447,7 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
+type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; fromTick?: number; toTick?: number; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
 
 /** Plug-ins that play (not bypassed) on a track, a return or Main: then a bounce prints them as the app does. */
 function playingPlugins(o: Open): string[] {
@@ -1723,8 +1725,8 @@ async function bounce(o: Open, b: BounceOpts) {
   let pr: Awaited<ReturnType<typeof printPlugins>> | null = null;
   try {
   const end = songEnd(o);
-  const from = b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
-  let to = b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
+  const from = b.fromTick !== undefined ? m.ticksToFrames(b.fromTick) : b.from ? m.ticksToFrames(tick(o, b.from)) : 0;
+  let to = b.toTick !== undefined ? m.ticksToFrames(b.toTick) : b.to ? m.ticksToFrames(tick(o, b.to)) : end + b.tail * RATE;
   if (to <= from) throw new Error(`nothing to bounce: ${b.to ?? "the end"} isn't after ${b.from ?? "bar 1"}`);
   const range = b.from || b.to ? ` ${bar(o, m.framesToTicks(from))}-${bar(o, m.framesToTicks(to))}` : "";
   const all = [...m.tracks(), ...m.returns()]; // the snapshot's track order (arrange/engine.ts fill)
@@ -3420,7 +3422,11 @@ export const OPS: Record<string, Op> = {
       }).join("\n");
     },
   },
-  tempo: { usage: "tempo <project> <bpm>", write: true, help: "the project's tempo", run: (o, a) => { o.model.setTempo(num(a.pos[0], "bpm")); return `${o.model.bpm()} BPM`; } },
+  tempo: {
+    usage: "tempo <project> <bpm> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]", write: true,
+    help: "the project's tempo, or its tempo map: a step at a bar (17=128) or a ramp that glides there from the point before (33=~90); --sig changes the time signature on whole bars (25=7/8, comma-separated for several); --clear takes every change out; no values lists the map",
+    run: (o, a) => tempoEdit(o, a),
+  },
   section: {
     usage: "section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
     help: "sections: add one at a bar; list them; duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
@@ -3475,6 +3481,106 @@ export const OPS: Record<string, Op> = {
       return show();
     },
   },
+  route: {
+    usage: "route <project> <track> [--output <track|group|return|main>]", write: true,
+    help: "a track's Output (Pro Tools' word): where it plays into, a group, another track, a return, or Main; no flag says where it plays now",
+    run: (o, a) => {
+      const t = track(o, a.pos[0] ?? ""), m = o.model;
+      const where = (x: Track) => { const to = m.track(x.out ?? "") ?? m.returns().find((r) => r.id === x.out); return to ? to.name : "Main"; };
+      if (a.flags.output === undefined) { o.readOnly = true; return `${t.name} → ${where(t)}`; }
+      const want = String(a.flags.output);
+      const to = want.toLowerCase() === "main" ? null : track(o, want).id;
+      if (to === t.id) throw new Error(`${t.name} can't play into itself`);
+      if (t.kind !== "audio") throw new Error(`${t.name} has no Output to set`);
+      m.setAudioTo(t.id, to);
+      return `${t.name} → ${where(m.track(t.id)!)}`;
+    },
+  },
+  group: {
+    usage: "group <project> <name> <track,track…> | group <project> --ungroup <group>", write: true,
+    help: "a group track (Logic's summing stack, Cmd+G): the tracks play into it, nested under it; --ungroup puts them back where it was",
+    run: (o, a) => {
+      const m = o.model;
+      if (a.flags.ungroup) {
+        const g = track(o, String(a.flags.ungroup));
+        if (!g.group) throw new Error(`${g.name} isn't a group track`);
+        m.ungroup(g.id);
+        return `${g.name} ungrouped`;
+      }
+      const [name, list] = a.pos;
+      if (!name || !list) throw new Error("group <project> <name> <track,track…>");
+      const ids = list.split(",").map((x) => track(o, x.trim()).id);
+      const id = m.groupTracks(ids, name);
+      if (!id) throw new Error("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)");
+      return `group ${name}: ${m.tracks().filter((t) => ids.includes(t.id)).map((t) => t.name).join(", ")}`;
+    },
+  },
+  vca: {
+    usage: "vca <project> <name> <track,track…>", write: true,
+    help: "a VCA (fader only): its volume moves the tracks' faders together, their balance kept; set it with `mix <project> <vca> --volume`",
+    run: (o, a) => {
+      const [name, list] = a.pos;
+      if (!name || !list) throw new Error("vca <project> <name> <track,track…>");
+      const ids = list.split(",").map((x) => track(o, x.trim()).id);
+      const id = o.model.addVca(ids, name);
+      if (!id) throw new Error("couldn't make it (VCAs follow audio, MIDI and group tracks, not returns or other VCAs)");
+      return `VCA ${name} over ${o.model.vcaMembers(id).map((x) => o.model.track(x)?.name).join(", ")}`;
+    },
+  },
+  "mix-group": {
+    usage: "mix-group <project> <name> <track,track…> | mix-group <project> --delete <name>", write: true,
+    help: "a mix group (Pro Tools): volume (relative), mute, solo and selection linked, not pan or Output",
+    run: (o, a) => {
+      const m = o.model;
+      if (a.flags.delete) {
+        const g = m.mixGroups().find((x) => x.name === String(a.flags.delete));
+        if (!g) throw new Error(`no mix group "${a.flags.delete}": ${m.mixGroups().map((x) => x.name).join(", ") || "none"}`);
+        m.deleteMixGroup(g.id);
+        return `mix group ${g.name} deleted (its tracks stay)`;
+      }
+      const [name, list] = a.pos;
+      if (!name || !list) throw new Error("mix-group <project> <name> <track,track…>");
+      const id = m.addMixGroup(list.split(",").map((x) => track(o, x.trim()).id), name);
+      if (!id) throw new Error("no tracks");
+      return `mix group ${name}: ${m.mixMembers(id).map((x) => m.track(x)?.name).join(", ")}`;
+    },
+  },
+  time: {
+    usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
+    help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)",
+    run: (o, a) => {
+      const m = o.model, f = a.flags, op = a.pos[0];
+      commentTimes(o);
+      if (op === "insert") {
+        const at = tick(o, String(f.at ?? ""));
+        let len: number;
+        // n bars: as long as the n bars from the one it starts in (signature changes counted).
+        if (f.bars !== undefined) { const map = m.tempoMap(), k = Math.floor(map.barAt(at) + 1e-9); len = map.tickOfBar(k + Math.round(num(f.bars, "bars"))) - map.tickOfBar(k); }
+        else if (f.seconds !== undefined) len = Math.ceil(m.framesToTicks(m.ticksToFrames(at) + num(f.seconds, "seconds") * RATE) - 1e-6) - at;
+        else throw new Error("insert: --bars n or --seconds s");
+        if (!(len > 0)) throw new Error("insert: nothing to insert");
+        m.insertTime(at, len);
+        return `inserted ${f.bars !== undefined ? `${f.bars} bar${Number(f.bars) === 1 ? "" : "s"}` : `${f.seconds} s`} at ${bar(o, at)}`;
+      }
+      if (op === "delete") {
+        const s = tick(o, String(f.from ?? "")), e = tick(o, String(f.to ?? ""));
+        if (!(e > s)) throw new Error("delete: --to must be after --from");
+        m.deleteTime(s, e);
+        return `deleted ${bar(o, s)} to ${bar(o, e)}`;
+      }
+      throw new Error("time <project> insert --at <bar> --bars n | delete --from <bar> --to <bar>");
+    },
+  },
+  commit: {
+    usage: "commit <project> <track>", write: true,
+    help: "Commit Track (Pro Tools): prints the track through its plug-ins to a new audio track right under it, which takes over its volume, pan, sends, Output and automation; the original stays, muted with its plug-ins off",
+    run: async (o, a) => commitTrack(o, track(o, a.pos[0] ?? "")),
+  },
+  conform: {
+    usage: "conform <project> <new cut video> [--from <old cut video>]", write: true,
+    help: "Add New Cut and Conform (Mac): compares the new cut with the project's picture frame by frame, moves clips, automation, sections and comments per shot, and makes the new cut the picture (Picture/)",
+    run: async (o, a) => conformTo(o, a),
+  },
   export: {
     usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
     help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export",
@@ -3483,6 +3589,164 @@ export const OPS: Record<string, Op> = {
 };
 
 // ---------- The command line ----------
+
+/** Time comments for the model (as collab.ts gives the window's): Delete Time, Insert Silence and Conform move them too. */
+function commentTimes(o: Open) {
+  const doc = new LoroDoc();
+  if (o.parts.comments) doc.import(o.parts.comments);
+  const map = doc.getMap("comments");
+  o.model.timeComments = () => {
+    const out: { id: string; s: number; track: string | null }[] = [];
+    for (const id of map.keys()) {
+      const a = (map.get(id) as { get?: (k: string) => unknown } | undefined)?.get?.("anchor") as { k?: string; s?: number; track?: string | null } | undefined;
+      if (a?.k === "time" && typeof a.s === "number") out.push({ id, s: a.s, track: a.track ?? null });
+    }
+    return out;
+  };
+}
+
+/** tempo: one BPM (as before), or the map's steps, ramps and signature changes (Leo 2026-11-29, CLI gaps 2). */
+function tempoEdit(o: Open, a: Args): string {
+  const m = o.model, f = a.flags;
+  const list = () => {
+    const map = m.tempoMap(), sig0 = m.sig();
+    return [`bar 1: ${m.bpm()} BPM, ${sig0[0]}/${sig0[1]}`,
+      ...map.points.map((p) => `${bar(o, p.tick)}: ${p.ramp ? "ramps to " : ""}${p.bpm} BPM`),
+      ...map.sigs.map((x) => `bar ${x.bar}: ${x.n}/${x.d}`)].join("\n");
+  };
+  if (a.pos.length === 1 && /^\d+(\.\d+)?$/.test(a.pos[0])) { m.setTempo(num(a.pos[0], "bpm")); return `${m.bpm()} BPM`; }
+  const sigs = typeof f.sig === "string" ? f.sig.split(",").filter(Boolean) : [];
+  if (!a.pos.length && !sigs.length && !f.clear) { o.readOnly = true; return list(); }
+  if (f.clear) {
+    const map = m.tempoMap();
+    if (map.points.length) m.editTempo([], map.points.map((p) => p.id));
+    if (map.sigs.length) m.editSigs([], map.sigs.map((x) => x.id));
+  }
+  // Signatures first: they move where later bars start.
+  const put = sigs.map((x) => {
+    const r = /^(\d+)=(\d+)\/(1|2|4|8|16|32)$/.exec(x.trim());
+    if (!r) throw new Error(`--sig ${x}: <bar>=<n>/<d>, like 25=7/8`);
+    return { bar: Number(r[1]), n: Number(r[2]), d: Number(r[3]) };
+  });
+  for (const x of put) if (x.bar === 1) m.setSig(x.n, x.d);
+  if (put.some((x) => x.bar > 1)) m.editSigs(put.filter((x) => x.bar > 1));
+  const steps = a.pos.map((x) => {
+    const r = /^([\d.]+)=(~?)(\d+(\.\d+)?)$/.exec(x.trim());
+    if (!r) throw new Error(`"${x}": <bar>=<bpm> for a step, <bar>=~<bpm> for a ramp`);
+    return { tick: tick(o, r[1]), bpm: Number(r[3]), ramp: r[2] === "~" };
+  });
+  for (const x of steps.filter((x) => x.tick === 0)) m.setTempo(x.bpm);
+  const later = steps.filter((x) => x.tick > 0);
+  if (later.length) {
+    const have = m.tempoMap().points;
+    m.editTempo(later.map((x) => ({ ...(have.find((p) => p.tick === x.tick) ? { id: have.find((p) => p.tick === x.tick)!.id } : { tick: x.tick }), bpm: x.bpm, ramp: x.ramp })));
+  }
+  return list();
+}
+
+/**
+ * Commit Track headless (CLI gaps 3, as arrange/commit.ts): the track's stem For Mixing (its plug-ins printed,
+ * pre-fader) from its first clip to where its tail falls silent, onto a new track under it that takes over its
+ * volume, pan, sends, Output and automation; the original is muted with its plug-ins off.
+ */
+async function commitTrack(o: Open, t: Track): Promise<string> {
+  const m = o.model;
+  if (t.kind !== "audio" || t.group || t.vca) throw new Error(`${t.name}: only audio and MIDI tracks can be committed`);
+  if (!t.fx.some((f) => !fxOff(t, f))) throw new Error(`${t.name} has no plug-ins on, so there is nothing to commit`);
+  if (m.sourcesOf(t.id).length) throw new Error(`other tracks play into ${t.name}: commit those first, or change their Output`);
+  const own = m.clips().filter((c) => c.span.t === t.id && !c.lane);
+  if (!own.length) throw new Error(`${t.name} has no clips to commit`);
+  const s = Math.min(...own.map((c) => c.span.s)), e = Math.max(...own.map((c) => m.clipEnd(c)));
+  const name = `${t.name} Committed`.slice(0, 64);
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-commit-"));
+  try {
+    const out = join(tmp, `${name.replace(/[\/\\:*?"<>|]/g, " ")}.wav`);
+    await bounce(o, { out, tail: 0, tailGiven: false, fromTick: s, toTick: e, from: bar(o, s), to: bar(o, e), track: t.id });
+    const file = addAudio(o, out);
+    const now = m.track(t.id)!;
+    const id = m.addTrack(name, now.color);
+    const after = m.tracks()[m.tracks().findIndex((x) => x.id === t.id) + 1]?.id ?? null;
+    m.moveTrack(id, after === id ? null : after);
+    m.setTrack(id, { volumeDb: now.volumeDb, pan: now.pan });
+    for (const [ret, [db, pre]] of Object.entries(now.sends)) m.setSend(id, ret, db, pre);
+    if (now.out) m.setAudioTo(id, now.out);
+    for (const target of ["vol", "pan"]) {
+      const lane = m.autoLane(t.id, target);
+      if (!lane) continue;
+      if (lane.pts.length) m.editAuto(id, target, { put: lane.pts.map((p) => ({ tick: p.tick, v: p.v, sub: p.sub })) });
+      if (!lane.read) m.setAutoRead(id, target, false);
+    }
+    m.addClip({ track: id, tick: s, blob: file.hash, frames: file.frames, name });
+    m.setTrack(t.id, { mute: true });
+    for (const slot of now.fx) if (!fxOff(now, slot)) m.setFxBypass(t.id, slot.key, true);
+    return `${t.name} committed to ${name} (${(file.frames / RATE).toFixed(1)} s, Audio Files/${basename(out)}); ${t.name} is muted with its plug-ins off`;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** A video through togeda-picture (Mac): its size, rate, timecode, cuts and, with a file, every frame's fingerprint. */
+function pictureInfo(file: string, printsTo?: string) {
+  const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
+  if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
+  let raw = "";
+  try { raw = execFileSync(exe, [file, ...(printsTo ? ["--prints", printsTo] : [])], { encoding: "utf8", maxBuffer: 64 << 20 }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }
+  const v = JSON.parse(raw.trim() || "{}");
+  if (v.error) throw new Error(`${basename(file)}: ${v.error}`);
+  return v as { name: string; size: number; w: number; h: number; fps: number; dur: number; tc: number; cuts: number[] };
+}
+/** togeda-picture --prints' file as the window's Prints (video-worker.ts): per frame a float64 second, then 16×9 bytes. */
+function readPrints(path: string): Prints {
+  const b = readFileSync(path), rec = 8 + 144, n = Math.floor(b.length / rec);
+  const at = new Float64Array(n), data = new Uint8Array(n * 144);
+  for (let i = 0; i < n; i++) { at[i] = b.readDoubleLE(i * rec); data.set(b.subarray(i * rec + 8, (i + 1) * rec), i * 144); }
+  return { at, data };
+}
+
+/**
+ * Add New Cut and Conform headless (CLI gaps 5): the new cut becomes the picture (a new version, the old one
+ * kept in the list), then everything moves with the picture it was on, as the window's Conform does
+ * (arrange/conform.ts applyConform), as one run. The old cut is the project's picture in Picture/, or --from.
+ */
+async function conformTo(o: Open, a: Args): Promise<string> {
+  const m = o.model, old = m.video();
+  if (!old) throw new Error("the project has no picture yet: togeda picture <video> --to <project> --attach");
+  const file = a.pos[0] ? home(a.pos[0]) : "";
+  if (!file || !existsSync(file)) throw new Error("conform <project> <new cut video> [--from <old cut video>]");
+  const from = a.flags.from ? home(String(a.flags.from)) : join(dirname(o.file), "Picture", old.name);
+  if (!existsSync(from)) throw new Error(`the project's picture isn't on this computer (${from}): --from <old cut video>`);
+  if (resolve(from) === resolve(file)) throw new Error("that's the cut the project has now");
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-conform-"));
+  try {
+    const was = pictureInfo(from, join(tmp, "old.prints")), v = pictureInfo(file, join(tmp, "new.prints"));
+    const rate = nearestRate(v.fps), fps = rate.fps;
+    if (Math.abs(nearestRate(was.fps).fps - fps) > 1e-6) throw new Error(`the cuts' frame rates differ (${was.fps} and ${v.fps} fps): conform needs the same rate`);
+    const c = compareCuts(readPrints(join(tmp, "old.prints")), readPrints(join(tmp, "new.prints")), fps, v.cuts);
+    if (unchanged(c)) { o.readOnly = true; return `${basename(file)} has the same picture as ${old.name}, frame for frame: nothing to conform`; }
+    const id = newKey();
+    m.addVideoVersion({ id, name: basename(file), size: v.size, dur: v.dur, w: v.w, h: v.h, tc: Math.round(v.tc * fps), by: o.agent ?? "Agent" }, rate);
+    if (v.cuts.length) m.setVideoCuts(id, v.cuts);
+    commentTimes(o);
+    applyConform(m, c);
+    m.doc.commit();
+    // The file into Picture/, where the window links it by itself (as picture --attach).
+    if (!process.argv.includes("--dry-run")) {
+      const dest = join(dirname(o.file), "Picture", basename(file));
+      if (resolve(file) !== resolve(dest) && !(existsSync(dest) && statSync(dest).size === statSync(file).size)) {
+        mkdirSync(dirname(dest), { recursive: true });
+        copyFileSync(file, `${dest}.part`);
+        renameSync(`${dest}.part`, dest);
+      }
+    }
+    const kept = c.runs.filter((r) => !r.moved).length, moved = c.runs.filter((r) => r.moved).length;
+    return [`conformed to ${basename(file)} from ${old.name}: ${kept} stretch${kept === 1 ? "" : "es"} in order, ${moved} moved, ${c.added.length} new, ${c.removed.length} taken out`,
+      ...c.added.map((x) => `  new picture at ${(x.n0 / fps).toFixed(2)} s (${x.len} frames): silence there`),
+      ...c.removed.map((x) => `  taken out: ${x.len} frames from ${(x.o0 / fps).toFixed(2)} s of the old cut, with its audio`),
+      ...c.runs.filter((r) => r.moved).map((r) => `  moved: ${r.len} frames from ${(r.o0 / fps).toFixed(2)} s to ${(r.n0 / fps).toFixed(2)} s, its audio with it`)].join("\n");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 /** A line's words, as a shell splits them: spaces, "double" and 'single' quotes, backslash escapes. */
 function words(line: string): string[] {
@@ -3732,7 +3996,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const file = a.pos[0] ? home(a.pos[0]) : "";
     if (!file || !existsSync(file)) throw new Error("usage: togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]");
-    const exe = builtTool("togeda-picture");
+    const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
     if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
     let raw = "";
     try { raw = execFileSync(exe, [file, ...(a.flags.frames ? ["--frames", resolve(String(a.flags.frames))] : [])], { encoding: "utf8" }); } catch (e) { raw = String((e as { stdout?: string }).stdout ?? ""); }

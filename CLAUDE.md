@@ -921,6 +921,10 @@ follow, add one line here in the same PR.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
+- CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
+  does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
+  signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
+  cut (`togeda-picture --prints`); Render with Plug-in stays UI only for now.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
