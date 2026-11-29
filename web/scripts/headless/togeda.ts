@@ -2336,7 +2336,16 @@ function closeHostOnStop() {
 }
 async function mapAll(product: string, a: Args): Promise<string> {
   closeHostOnStop();
-  const steps = [() => fxVibes(product, a), () => soundMap(product, { ...a, flags: { ...a.flags, first: true } }), () => soundMap(product, a)];
+  // The patches in rounds of 1,500, a new process each (one long run's memory grew to 3.4 GB and it slowed 2×).
+  const rounds = (first: boolean) => async () => {
+    let l = "";
+    for (;;) {
+      l = await new Promise<string>((ok) => execFile(process.execPath, [process.argv[1], "library", "sound-map", product, "--max", "1500", ...(first ? ["--first"] : [])], { encoding: "utf8", maxBuffer: 16 << 20 }, (_e, out, err) => ok(String(out || err).trim().split("\n").pop() ?? "")));
+      appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} round: ${l}\n`);
+      if (/nothing left|stopped after|^$/.test(l)) return l;
+    }
+  };
+  const steps = [() => fxVibes(product, a), rounds(true), rounds(false)];
   const lines: string[] = [];
   for (const st of steps) { const l = await st(); lines.push(l); appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} ${l}\n`); if (/stopped after/.test(l)) break; }
   return lines.join("\n");
