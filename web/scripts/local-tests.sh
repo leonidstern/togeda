@@ -431,6 +431,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # Headless speed recs 1-4 (Leo 2026-11-29): serve starting by itself, the warm-up, the Omnisphere host queue,
   # music --bars, in a HOME of its own (about 20 s).
   run_e2e headless-speed-test
+  # Agent guardrails (Leo 2026-11-30, recs 1-6): serve's key, a run asked from a comment kept to its project,
+  # links and lasting steps on the person's word, comments as data (about 60 s).
+  run_e2e agent-guard-test
   # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
   # an asked agent's thread on its commits (about 5 s).
   run_e2e comment-pieces-test

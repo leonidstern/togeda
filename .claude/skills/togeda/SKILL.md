@@ -194,7 +194,7 @@ the Togeda app print them instead (slower).
 - `togeda batch <p> -` reads lines of commands and saves once: use it for any
   run of more than a few edits.
 - `togeda serve` keeps projects open; send each command as a JSON array:
-  `curl -s 127.0.0.1:47870 -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
+  `curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $(node -p 'require(os.homedir()+"/.togeda/serve.json").key')" -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
   (about 2 ms an edit). Your first `togeda` command starts one by itself in the
   background, so plain `togeda …` commands go through it after that, and it loads a
   project's plug-ins as soon as it first opens the project (`togeda warm <p>` does it now).

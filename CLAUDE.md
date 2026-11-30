@@ -1078,6 +1078,12 @@ follow, add one line here in the same PR.
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
+- Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
+  note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
+  dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
+  only its project, reads only the music places, opens links and Freesound only from the person's words, waits for a
+  tap before steps Undo can't take back, and reads comments as data (web/scripts/headless/guard.ts,
+  docs/dev/agents.md).
 - Ask Agent (Leo 2026-11-28, "try it"): in the Mac app a comment or reply
   can go to an agent: the app starts the person's Claude Code headless on
   the project's folder, only `togeda` commands allowed, one run per ask,
