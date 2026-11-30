@@ -12,22 +12,17 @@
     "web": {
       "entry": [
         "*.html",
-        "src/arrange/boot.ts",
-        "src/check.ts",
         "src/*/main.{ts,tsx}",
-        "src/media/page.ts",
         "scripts/**/*.{mjs,ts}",
         "sw/*.js"
       ],
       "project": [
         "src/**/*.{ts,tsx}",
-        "scripts/**/*.{mjs,ts}"
+        "scripts/**/*.{mjs,ts}",
+        "generative/**/*.ts"
       ]
     },
     "edge/media": {
-      "entry": [
-        "src/index.ts"
-      ],
       "project": [
         "src/**/*.ts"
       ]
@@ -41,10 +36,6 @@
       ]
     }
   },
-  "ignoreBinaries": [
-    "build",
-    "typecheck"
-  ],
   "ignoreDependencies": [
     "tailwindcss",
     "@cloudflare/workers-types"

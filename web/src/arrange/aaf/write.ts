@@ -18,6 +18,7 @@
 // Positions and lengths are in samples from the sequence's start.
 
 import { AafWriter, obj, type Indirect, type WObj } from "./objectsWrite";
+import { hex } from "../../bytes";
 
 export type AafOutSource = {
   key: string; name: string; frames: number;
@@ -100,7 +101,7 @@ const timeStamp = (d: Date) => ({ date: { year: d.getUTCFullYear(), month: d.get
 function newAuid(rnd: () => number): string {
   const b = Array.from({ length: 16 }, () => Math.floor(rnd() * 256));
   b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
-  const h = b.map((x) => x.toString(16).padStart(2, "0")).join("");
+  const h = hex(b);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 /** A SMPTE UMID for a mob, as the AAF SDK makes them. */

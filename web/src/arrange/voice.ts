@@ -4,6 +4,8 @@
 // kind `voice` (api blobs.rs) and the comment keeps `voice: {h, s, t, w}`.
 // Echo cancellation keeps the speakers out of the note as well as it can.
 
+import { hex } from "../bytes";
+
 export type Voice = {
   /** The blob's sha256. */
   h: string;
@@ -39,8 +41,7 @@ export function waveDigits(levels: number[], n = BARS): string {
 }
 
 export async function sha256(blob: Blob): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
-  return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+  return hex(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
 }
 
 /** Voice notes recorded by the Togeda app (rec 16, bridge mac/AppAudio.h): mono AAC in MP4, as Safari records. */

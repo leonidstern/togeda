@@ -2,9 +2,12 @@
 // Fakes the folder picker with a folder in the page's private file system (a
 // real FileSystemDirectoryHandle): N files plus a subfolder of N more. Before
 // the fix, 10,000 files froze the page 1-2 s per open and ~1 s on each redraw.
-// Usage: node web/scripts/places-big-folder.mjs http://localhost:4173/ [N] [screenshot.png]
+// Usage: node web/scripts/places-big-folder.mjs http://localhost:4173/ [N | screenshot dir] [screenshot.png]
+// (local-tests.sh passes its screenshots folder second: the picture goes there as places-big-folder.png.)
 import { chromium } from "playwright";
-const APP = process.argv[2], N = Number(process.argv[3] ?? 5000);
+const APP = process.argv[2], second = process.argv[3];
+const N = second && /^\d+$/.test(second) ? Number(second) : 5000;
+const SHOT = process.argv[4] ?? (second && !/^\d+$/.test(second) ? `${second}/places-big-folder.png` : "/tmp/places.png");
 const API = "http://localhost:8081";
 const { id } = await fetch(`${API}/v1/projects`, { method: "POST", headers: { "X-Dev-User": "anna", "Content-Type": "application/json" }, body: JSON.stringify({ name: "Places hang" }) }).then((r) => r.json());
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -35,7 +38,8 @@ await page.waitForFunction(() => document.getElementById("browser-list").scrollH
 console.log(`add and open: ${Date.now() - t0} ms, list ${await listH()} px, ${await page.locator("#browser [role=option]").count()} rows drawn`);
 const t3 = Date.now();
 await page.click("[aria-label='Expand Loops']");
-await page.waitForFunction(() => document.getElementById("browser-list").scrollHeight > 20 * 29 * 1000, null, { timeout: 120000 }).catch(() => console.log("sub never opened"));
+// Open, the subfolder's N rows (41 px each) come under the first N.
+await page.waitForFunction((n) => document.getElementById("browser-list").scrollHeight > 41 * 1.5 * n, N, { timeout: 120000 }).catch(() => console.log("sub never opened"));
 console.log(`open sub: ${Date.now() - t3} ms, list ${await listH()} px, ${await page.locator("#browser [role=option]").count()} rows drawn`);
 // Rows sit where they would without windowing: scroll far down and look.
 const probe = await page.evaluate(async (n) => {
@@ -72,7 +76,7 @@ const keys = await page.evaluate(() => {
   return { row: r.innerText.split("\n")[0], inView: a.top >= b.top && a.bottom <= b.bottom };
 });
 check("Down 60 times keeps the chosen row in view", keys.inView && keys.row === "loop_60", JSON.stringify(keys));
-await page.screenshot({ path: process.argv[4] ?? "/tmp/places.png" });
+await page.screenshot({ path: SHOT });
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

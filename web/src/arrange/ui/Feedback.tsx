@@ -28,14 +28,10 @@ import { sessionStore, trace } from "../../traced";
 import { RecordButton, TakeBar, useRecorder } from "./VoiceNote";
 
 /** A blob as base64, for the api's JSON. */
-async function base64(b: Blob): Promise<string> {
-  const bytes = new Uint8Array(await b.arrayBuffer());
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
+const base64 = async (b: Blob) => toBase64(new Uint8Array(await b.arrayBuffer()));
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
+import { toBase64 } from "../../bytes";
 
 const iconButton = "size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text";
 

@@ -88,8 +88,8 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
     return (
       <span className="flex flex-col items-start gap-2 text-sm text-text2">
         {!inApp && <span className="leading-[1.4]">{isMac
-          ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins for Togeda in the browser, and opens Togeda in its own window."
-          : "The Togeda app runs your VST3 and CLAP plug-ins for Togeda in the browser."}</span>}
+          ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins, and opens Togeda in its own window."
+          : "The Togeda app runs your VST3 and CLAP plug-ins, and opens Togeda in its own window."}</span>}
         {status}{connect}<GetBridge />
       </span>
     );

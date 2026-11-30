@@ -28,6 +28,7 @@ import type { AppVoice } from "../voice";
 import { isKit, kitFiles } from "../sampler";
 import { b64ToText } from "../plist";
 import { onSongAudio, songFolderHas } from "../songAudio";
+import { hex, toBase64 } from "../../bytes";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
@@ -103,10 +104,9 @@ export type MidiPort = { name: string; on: boolean; open: boolean; error?: strin
 export type BridgeEntry = { name: string; dir?: boolean; size?: number };
 
 const hexBytes = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
-const toHex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 async function hmac(tokenHex: string, text: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", hexBytes(tokenHex), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return toHex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
 }
 const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
 
@@ -398,7 +398,7 @@ export class BridgeClient {
         this.formats = msg.formats ?? [];
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
-        const mine = toHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
+        const mine = hex(crypto.getRandomValues(new Uint8Array(16)).buffer);
         this.pending = { token: saved.token, nonce: mine };
         this.send({ t: "auth", id: saved.id, nonce: mine, mac: await hmac(saved.token, `client|${this.nonce}|${mine}`) });
         return;
@@ -645,7 +645,7 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.for === "setState" && msg.track && msg.key) this.pushing.delete(`${msg.track}|${msg.key}`);
-        // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
+        // The app's engine (Native): said in a toast, not as the connection's status.
         if (msg.for?.startsWith("native")) {
           this.nativeWait?.(false);
           this.nativeWait = null;
@@ -979,7 +979,7 @@ export class BridgeClient {
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
 
-  /** The Playback Engine is Native: the app's own engine plays (the Togeda window only). */
+  /** Native plays: the app's own engine (the Togeda window only; the browser engine stands in when it can't). */
   nativeOnNow = false;
   /** The last state it sent: playhead and when it came. */
   nativeState = { playing: false, pos: 0, at: 0 };
@@ -1474,9 +1474,7 @@ export class BridgeClient {
     try {
       for (let offset = 0; offset < file.size || offset === 0;) {
         const bytes = new Uint8Array(await file.slice(offset, offset + PIECE).arrayBuffer());
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        const m = await this.request({ t: "audioConvert", project: this.projectId, job, name: file.name.slice(0, 200), offset, size: file.size, data: btoa(bin) }, 300_000);
+        const m = await this.request({ t: "audioConvert", project: this.projectId, job, name: file.name.slice(0, 200), offset, size: file.size, data: toBase64(bytes) }, 300_000);
         if (m.t !== "audioConverted") return null;
         job = m.job;
         offset += bytes.length;

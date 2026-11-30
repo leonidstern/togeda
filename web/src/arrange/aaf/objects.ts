@@ -5,6 +5,7 @@
 // follow the AAF Object Specification v1.1 (pyaaf2, MIT, as the reference).
 
 import { auid, Cfb, type Entry } from "./cfb";
+import { hex } from "../../bytes";
 
 /** Class AUID → [name, parent's name] for the classes the specification defines. */
 const CLASSES: Record<string, [string, string | null]> = {
@@ -186,7 +187,6 @@ function utf16(b: Uint8Array): string {
   }
   return s;
 }
-const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 export class AafObject {
   constructor(readonly file: AafFile, readonly entry: Entry, readonly cls: string, readonly props: Map<number, Uint8Array>,

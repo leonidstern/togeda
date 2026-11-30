@@ -14,6 +14,7 @@ import { loadFxState, storeFxState } from "./fxstates";
 import { isLocalProject } from "../localProjects";
 import { readStored } from "../sync/client";
 import { loadLocalVersions, songAt } from "./localVersions";
+import { plural } from "./values";
 
 /** A song read from the api, read only. */
 export function songFrom(bytes: Uint8Array, user: string): Model {
@@ -97,8 +98,6 @@ function print(m: Model, id: string): string {
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   return JSON.stringify([t.name, t.volumeDb, t.pan, t.mute, t.fx.map((s) => [s.plugin, s.bypass, s.stateHash ?? s.state]), t.sends, clips]);
 }
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The other song's audio tracks; with `here` (this song, for a version of it), each says what happened since. */
 export function pickRows(src: Model, here?: Model): PickRow[] {

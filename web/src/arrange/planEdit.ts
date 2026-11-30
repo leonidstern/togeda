@@ -3,14 +3,14 @@
 // Along its top the sections (the project's markers) with their vibe words, under them the marks written on
 // phrase lines ("hats in", orange "not heard" when the mix didn't do it), then one tension line: drag a point up
 // or down (Shift: fine), sideways onto another phrase line (Shift: any bar); double-click adds one, Option-click
-// removes it; orange under it where the mix missed it. A drag across the row selects bars on phrase lines; the
+// removes it; what the mix did shows dashed until the next edit. A drag across the row selects bars on phrase lines; the
 // right-click menu asks Claude about them or locks them from Claude. While Claude works on an ask, its bars glow
 // in its color with where the edit will land. main.tsx passes what this needs, as for ./tempoEdit.ts.
 
 import { askText } from "../ui/ask";
 import { PIN, RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
-import { energyBars, LINES, type LineKind, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn,  readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
+import { energyBars, LINES, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 import { C } from "../palette";
 
@@ -25,8 +25,6 @@ export type PlanDeps = {
   ask: (from: number, to: number) => Promise<string | null>;
   /** Whether an agent still works on a thread. */
   working: (thread: string) => boolean;
-  /** Opens the Words list in Notes (what the person's words mean). */
-  words: (word?: string) => void;
 };
 
 /** The Plan row's height: sections, marks, then the tension line. */
@@ -294,15 +292,6 @@ export function createPlanEdit(d: PlanDeps) {
     });
     d.invalidate();
   }
-  /** What the line means (tension, density, brightness, space, novelty); what the mix did is heard again. */
-  function setLine(k: LineKind) {
-    writePlan(model, (p) => { if (k === "tension") delete p.line; else p.line = k; delete p.heard; });
-    d.invalidate();
-  }
-  function setPhrase(n: number) {
-    writePlan(model, (p) => { p.phrase = n; });
-    d.invalidate();
-  }
   function lock(from: number, to: number, on: boolean) {
     writePlan(model, (p) => { p.locks = setLock(readPagePlan(model).locks, from, to, on); });
     d.invalidate();
@@ -342,6 +331,6 @@ export function createPlanEdit(d: PlanDeps) {
   /** Delete with bars selected on the row clears the selection only (the plan stays). */
   function clearSel(): boolean { if (!st.planSel) return false; st.planSel = null; d.invalidate(false); return true; }
 
-  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, menu, toggle, shown, setPhrase, setLine, heardState, askAbout, lock, clearSel, plan };
+  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, menu, toggle, shown, heardState, askAbout, lock, clearSel, plan };
 }
 export type PlanEdit = ReturnType<typeof createPlanEdit>;

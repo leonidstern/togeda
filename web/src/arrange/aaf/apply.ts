@@ -11,10 +11,10 @@ import { Session } from "../session";
 import { framesToTc, nearestRate, type Picture } from "../timecode";
 import { interleave } from "./pcm";
 import { cropGain, readAaf, type AafClip, type AafPart } from "./read";
+import { plural } from "../values";
 
 /** A stereo pair's files are often named Name.L and Name.R (or A1, A2): joined, they're Name. */
 const pairName = (name: string) => name.replace(/[._ -](L|R|Left|Right|A1|A2)$/i, "");
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export async function importAaf(file: File, h: {
   model: Model; media: Media; user: string;

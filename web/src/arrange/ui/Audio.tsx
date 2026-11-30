@@ -60,7 +60,7 @@ function NativeProblem() {
     <section id="native-problem" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <div className="flex items-center gap-2">
         <span className="flex-1 text-yellow">Native couldn't start: {why}</span>
-        <Push small data-try-native onPress={() => app.act.setPlaybackEngine("native")}>Try Native</Push>
+        <Push small data-try-native onPress={() => app.act.startNative()}>Try Native</Push>
       </div>
     </section>
   );

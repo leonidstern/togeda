@@ -17,10 +17,12 @@
 
 import type { WarpMode } from "../model";
 import { checkPlan } from "./check";
-import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
+import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, vst3Uid, vstPreset } from "./plugins";
 import { kid, kids, parseXml, xsBool, type El } from "./xml";
 import { LIMIT_PRESET, Zip, normPath } from "./zip";
 import { BRIDGE } from "../bridge/name";
+import { toBase64 } from "../../bytes";
+import { plural } from "../values";
 
 export type Unit = "beats" | "seconds";
 
@@ -98,7 +100,6 @@ const num = (s: string | undefined): number | undefined => {
   return Number.isFinite(v) ? v : undefined;
 };
 const unitOf = (s: string | undefined): Unit | undefined => (s === "beats" || s === "seconds" ? s : undefined);
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A warp mode from an audio `algorithm`: ours (write.ts WARP_ALGORITHM) and other DAWs' names for the same ideas. */
 export function warpMode(algorithm: string | undefined): WarpMode {

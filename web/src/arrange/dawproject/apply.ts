@@ -11,10 +11,9 @@ import { Session } from "../session";
 import { TempoMap, ticksPerBar } from "../tempomap";
 import { MAX_MARKERS, WarpMap, type WarpMarker } from "../warpmap";
 import { readDawproject, type PlanAuto, type PlanClip } from "./read";
+import { plural } from "../values";
 
 export type ImportReport = { file: string; app: string; imported: string[]; changed: string[]; skipped: string[] };
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The palette entry nearest a "#rrggbb" colour, by hue first. */
 export function nearestTrackColor(hex: string | null, fallback: number): number {

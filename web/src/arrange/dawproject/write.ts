@@ -20,8 +20,9 @@
 import { DEFAULT_FADE_FRAMES, fxOff, gainLineDb, PPQ, SEND_OFF_DB, type FxSlot, type GainPt, type Model, type Track, type WarpMode } from "../model";
 import { Session, type SessionClip } from "../session";
 import { TRACK } from "../../palette";
-import { dbToPos, posToDb } from "../values";
+import { dbToPos, plural, posToDb } from "../values";
 import { crc32, zip } from "../zipwrite";
+import { fromBase64 } from "../../bytes";
 
 export type AudioFormat = "int24" | "float32";
 export type PcmSource = (hash: string) => { channels: Float32Array[]; frames: number } | undefined;
@@ -50,14 +51,6 @@ const attrs = (a: Record<string, string | number | boolean | undefined>) =>
 const tag = (name: string, a: Record<string, string | number | boolean | undefined>, body?: string) =>
   body === undefined ? `<${name}${attrs(a)}/>` : `<${name}${attrs(a)}>${body}</${name}>`;
 const gain = (db: number) => (db <= SEND_OFF_DB ? 0 : 10 ** (db / 20));
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-
-export function fromBase64(s: string): Uint8Array {
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
 
 /** File names that are safe everywhere and unique within the archive. */
 function namer() {

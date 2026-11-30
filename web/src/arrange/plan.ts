@@ -210,25 +210,6 @@ export function phraseCeilIn(bar: number, starts: number[], phrase: number): num
   const next = starts.filter((s) => s > bar);
   return Math.min(f + phrase, ...next);
 }
-/** The next phrase line at or after `bar` (1-based; lines at 1, 1+phrase, …). */
-export const phraseCeil = (bar: number, phrase: number) => 1 + Math.ceil((bar - 1) / phrase) * phrase;
-export const phraseFloor = (bar: number, phrase: number) => 1 + Math.floor((bar - 1) / phrase) * phrase;
-
-/** Bars where the heard tension sits a level and a half or more under (or over) the plan: runs, for the amber. */
-export function misses(levels: number[], heard: PlanHeard | null, min = 1.5): { from: number; to: number; plan: number; heard: number }[] {
-  if (!heard) return [];
-  const out: { from: number; to: number; plan: number; heard: number }[] = [];
-  for (let b = 1; b <= levels.length; b++) {
-    const want = levels[b - 1], got = heard.tension[b - 1];
-    const off = Number.isFinite(want) && got !== null && got !== undefined && Math.abs(want - got) >= min;
-    const last = out[out.length - 1];
-    if (!off) continue;
-    if (last && last.to === b - 1) { last.to = b; last.plan = Math.max(last.plan, want); last.heard = Math.round(((last.heard * (b - last.from)) + (got as number)) / (b - last.from + 1) * 10) / 10; }
-    else out.push({ from: b, to: b, plan: want, heard: got as number });
-  }
-  return out;
-}
-
 /** A lock's ticks: from the start of `from` to the start of the bar after `to`. */
 export function lockTicks(m: Model, l: PlanLock): { s: number; e: number } {
   const map = m.tempoMap();

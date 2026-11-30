@@ -69,16 +69,16 @@ export type TempoDraw = { row: number; lo: number; hi: number; bpm0: number;
   sel: string | null; hover: string | null; label: (bpm: number) => string };
 /**
  * The Plan row (./planEdit.ts, ./plan.ts): sections with their vibe words along the top, the marks written on
- * phrase lines under them, the tension line (orange where the mix missed it, with the heard line faint), locked
- * bars and what an agent works on now. Ticks throughout.
+ * phrase lines under them (orange "not heard" when the mix missed one), the tension line (with what the mix did
+ * dashed), locked bars and what an agent works on now. Ticks throughout.
  */
 export type PlanDraw = { row: number;
   sections: { s: number; e: number; name: string; vibe: string }[];
   marks: { tick: number; text: string; miss: boolean }[];
   line: [number, number][]; pts: { i: number; tick: number; level: number }[]; heard: [number, number][] | null;
-  /** The line's look apart from automation (preview of 1c recs 1-3): Claude's color, the scale's words, builds named. */
+  /** The line's look apart from automation (preview of 1c recs 1-3): Claude's color. */
   look: { color: string };
-  /** The project changed since the mix was heard (critics' rec 7): the heard line and misses fade. */
+  /** The project changed since the mix was heard: the heard line hides until the mix is heard again (Leo 2026-11-30, "go b"). */
   stale: boolean;
   locks: { s: number; e: number }[];
   work: { s: number; e: number; color: string; label: string; land: number | null }[];

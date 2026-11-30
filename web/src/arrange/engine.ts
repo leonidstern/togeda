@@ -107,8 +107,8 @@ export type LocalPlayState = {
 export class Engine {
   private mod: DawArrange | null = null;
   /**
-   * The Playback Engine switch at Native (./native.ts): the song plays in the
-   * app's own engine; this one stays stopped and only writes the snapshots.
+   * Native (./native.ts, the Togeda window): the song plays in the app's own
+   * engine; this one stays stopped and only writes the snapshots.
    */
   private native: NativeOut | null = null;
   private lastSong: Uint8Array | null = null;

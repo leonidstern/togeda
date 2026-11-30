@@ -17,10 +17,10 @@ import type { Media } from "./media";
 import type { Model } from "./model";
 import { loadFxState } from "./fxstates";
 import { songFileBlob } from "./songFile";
-import { fromBase64 } from "./dawproject/write";
 import { isLocalProject, localProjects, setLocalProject } from "../localProjects";
 import { localVersionsNow } from "./localVersions";
 import { songAudioFrom, songAudioLanded } from "./songAudio";
+import { fromBase64 } from "../bytes";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
 /** The Main a project here is an alternative of: the app keeps it in that folder's Alternatives/. */

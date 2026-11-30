@@ -5,9 +5,9 @@
 // them): Engine.fill samples each lane into controller changes where its 7-bit (14-bit for pitch bend) value
 // changes, at most one every 2 ms, and the engine chases each lane's value when playback jumps.
 
-import { CC_POINTS_MAX, isCcLane, readCcPts, type CcLanes, type CcPt } from "./model";
+import { isCcLane, type CcLanes, type CcPt } from "./model";
 
-export { CC_POINTS_MAX, isCcLane, readCcPts, type CcLanes, type CcPt };
+export { isCcLane, type CcPt };
 
 /** The lanes the roll offers by name, in its picker's order; any other CC is "CC <n>". */
 export const CC_NAMED: { id: string; name: string }[] = [
@@ -26,8 +26,6 @@ export const ccName = (id: string) => CC_NAMED.find((x) => x.id === id)?.name ??
 const SHORT: Record<string, string> = { pb: "Bend", "1": "Mod", "11": "Expr", "64": "Sustain", "7": "Volume", "10": "Pan", "74": "Bright", "2": "Breath", at: "Press" };
 /** The name on the roll's lane (44 px). */
 export const ccShort = (id: string) => SHORT[id] ?? `CC ${id}`;
-/** Where a new lane starts: pitch bend in the middle, Volume and Expression full, Pan centered, the rest at 0. */
-export const ccRest = (id: string) => (id === "pb" || id === "10" ? 0.5 : id === "7" || id === "11" ? 1 : 0);
 /** Shown value: pitch bend −100..100, the rest 0..127. */
 export const ccShown = (id: string, v: number) => (id === "pb" ? `${Math.round((v - 0.5) * 200)}` : `${Math.round(v * 127)}`);
 
