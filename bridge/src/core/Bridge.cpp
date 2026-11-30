@@ -1614,6 +1614,20 @@ bool directlyIn(const fs::path& dir, const fs::path& file) {
     const fs::path home = fs::canonical(dir, ec);
     return !ec && real.parent_path() == home;
 }
+// A place to write into under `root` (the project folder) with no symbolic link on the way, the place
+// itself included when it's there: an adopted project could hold "Bounced Files" -> somewhere else, and an
+// export writing through it would replace files outside the project (review of #395).
+bool unlinked(const fs::path& root, const fs::path& place) {
+    std::error_code ec;
+    fs::path at = root;
+    if (fs::is_symlink(fs::symlink_status(at, ec))) return false;
+    for (const auto& part : place.lexically_relative(root)) {
+        if (part == ".." || part == ".") return false;
+        at /= part;
+        if (fs::is_symlink(fs::symlink_status(at, ec))) return false;
+    }
+    return true;
+}
 // A file's own name: no folders, nothing hidden.
 bool plainName(const std::string& n) {
     return !n.empty() && n.find('/') == std::string::npos && n.find('\\') == std::string::npos && n[0] != '.';
@@ -2268,6 +2282,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
 //   exportCancel {job}               stops it soon after: exportDone {error: "cancelled"}
 //   exportNote {project, folder?, name, text}   a text file beside the export (Session info.txt)
 //   exportReveal {token, folder?}               Show in Finder: the file written, or its folder
+//   exportDiscard {tokens}                      deletes files it wrote that weren't kept (a clip warning's)
 //
 // The page loads the render chains (render:<n>:<track>) first, as for its own prints, and lets them go after
 // exportDone. Only the Togeda window, into its project's Bounced Files; outboard gear stays on the page's path.
@@ -2290,7 +2305,7 @@ double finite(double v, double def) { return std::isfinite(v) ? v : def; }
 }  // namespace
 
 bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal") return false;
+    if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal" && t != "exportDiscard") return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     const auto fail = [&](const std::string& code, const std::string& text) {
@@ -2301,7 +2316,27 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         return fail("unsupported", "Only the Togeda app exports into a project's folder.");
     if (t == "exportCancel") {
         const auto it = exports_.find(int(whole(msg, "job", 0, 0, 1 << 30)));
-        if (it != exports_.end()) it->second.cancel->store(true);
+        if (it != exports_.end() && it->second.conn == s.conn->id) it->second.cancel->store(true);
+        return true;
+    }
+    // Files an export wrote that the person didn't keep (they'd clip, and Turn Down makes them again): gone, and
+    // a stems folder with them when nothing else is left in it.
+    if (t == "exportDiscard") {
+        if (msg.contains("tokens") && msg["tokens"].is_array())
+            for (const auto& tok : msg["tokens"]) {
+                if (!tok.is_string()) continue;
+                const auto it = offers_.find(tok.get<std::string>());
+                if (it == offers_.end() || it->second.kind != "bounce") continue;
+                std::error_code ec;
+                const fs::path file = it->second.file, dir = file.parent_path();
+                offers_.erase(it);
+                if (!fs::is_regular_file(fs::symlink_status(file, ec))) continue;
+                fs::remove(file, ec);
+                if (dir.filename() != "Bounced Files") {
+                    fs::remove(dir / "Session info.txt", ec);
+                    if (fs::is_empty(dir, ec) && !ec) fs::remove(dir, ec);
+                }
+            }
         return true;
     }
     // Show in Finder: a file this app's export wrote (its token), or with `folder` the folder it's in.
@@ -2321,6 +2356,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (!plainName(name)) return fail("bad-request", "That file name can't be used.");
         std::error_code ec;
         const fs::path dir = folder.empty() ? bounced : bounced / fs::u8path(folder);
+        if (!unlinked(song, dir / fs::u8path(name))) return fail("write", "Bounced Files is a link to somewhere else.");
         fs::create_directories(dir, ec);
         std::ofstream f(dir / fs::u8path(name), std::ios::binary | std::ios::trunc);
         f << text;
@@ -2412,6 +2448,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }
     if (job->passes.empty() || job->end <= job->start) return fail("bad-request", "There is no audio to export.");
     std::error_code ec;
+    if (!unlinked(song, bounced)) return fail("write", "Bounced Files is a link to somewhere else.");
     fs::create_directories(bounced, ec);
     // Stems go in a folder of their own; one file, straight into Bounced Files. Nothing already there is replaced.
     job->dir = folder.empty() ? bounced : bounced / fs::u8path(freeName(bounced, folder));

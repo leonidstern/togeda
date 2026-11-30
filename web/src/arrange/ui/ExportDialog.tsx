@@ -140,7 +140,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     void ctx.bridge!.songPicture(ctx.projectId, p.name).then((f) => { if (live) setAppPic(!!f && f.size === p.shareFile!.size); });
     return () => { live = false; };
   }, [ctx.picture?.name, ctx.picture?.shareFile, ctx.projectId, bridgeReady]);
-  const aac = appPic || aacOk;
   useEffect(() => { let live = true; void shareAac().then((v) => { if (live) setAacOk(v || !!(window as unknown as { __shareOpus?: boolean }).__shareOpus); }); return () => { live = false; }; }, []);
   const [added, setAdded] = useState<"no" | "adding" | "yes">("no");
   const [missing, setMissing] = useState(() => missingAudio(model, media));
@@ -176,6 +175,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const gearTracks = chains(model).filter((t) => t.fx.some((x) => isHardware(x.plugin) && !fxOff(t, x))).map((t) => t.name);
   const gear = gearTracks.length ? gearTracks.join(", ") : "";
   const printing = opts.plugins === "printed" && fx.length > 0;
+  // The app takes To Share only without gear to print (../nativeExport.ts inAppExport); else the page makes it.
+  const appShare = appPic && !(printing && gear);
+  const aac = appShare || aacOk;
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
@@ -201,7 +203,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     ? !picture?.shareFile ? `Link your video first. To Share is made from ${picture?.name ?? "the picture"} or its shared copy, on this computer.`
       : aac === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
       : shareSrc === null ? `Can't read ${picture.shareFrom === "copy" ? "the shared copy" : picture.name}.`
-      : shareSrc && !shareSrc.decodable && !appPic ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
+      : shareSrc && !shareSrc.decodable && !appShare ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
       : !shareRange ? `The ${opts.range === "loop" ? "loop" : "selection"} is outside the picture, which runs ${picture.tc} to ${picture.endTc}.`
       : null
     : !picture?.file
@@ -430,13 +432,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const shownOpts = o;
     if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
-    // To Share made in the Togeda app (../nativeExport.ts), when the original is the project folder's Picture.
-    if (toShare && appPic && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
-      const pic = await ctx.bridge.songPicture(ctx.projectId, picture.name);
-      if (pic && pic.size === picture.shareFile?.size)
-        o = { ...o, appVideo: { picture: pic.token, name: outName(ctx, o), ...shareRange, fps: picture.r.fps, ...shareDims, bitrate: shareRate,
-          tc: o.burnIn === false ? null : { start: picture.tcFrames + shareRange.first, df: picture.r.df, top: picture.burn.top, size: BURN_SIZE[picture.burn.size] } } };
-    }
     // the Notes tab (Leo 2026-10-29) replaces the window's own notes box; Session info.txt names quick copies printed
     o = { ...o, notes: model.notes(), quick: quickAudio(model, media).map((h) => media.name(h) ?? h.slice(0, 8)) };
     const miss = missingAudio(model, media);
@@ -445,11 +440,19 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setStage("running");
     setDetail(null);
     setProgress(0);
-    abort.current = new AbortController();
+    const ctl = abort.current = new AbortController();
     let r: Result;
     try {
+      // To Share made in the Togeda app (../nativeExport.ts), when the original is the project folder's Picture.
+      if (toShare && appShare && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+        const pic = await ctx.bridge.songPicture(ctx.projectId, picture.name);
+        if (ctl.signal.aborted) throw new Error("cancelled");
+        if (pic && pic.size === picture.shareFile?.size)
+          o = { ...o, appVideo: { picture: pic.token, name: outName(ctx, o), ...shareRange, fps: picture.r.fps, ...shareDims, bitrate: shareRate,
+            tc: o.burnIn === false ? null : { start: picture.tcFrames + shareRange.first, df: picture.r.df, top: picture.burn.top, size: BURN_SIZE[picture.burn.size] } } };
+      }
       const part = o.kind === "video" && o.videoFor === "share" && !o.appVideo ? 0.15 : 1; // To Share: the picture is most of the work
-      r = await render(ctx, o, (d) => setProgress(d * part), abort.current.signal);
+      r = await render(ctx, o, (d) => setProgress(d * part), ctl.signal);
     } catch (e) {
       setStage("setup");
       setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export canceled." : (e as Error).message}</div>);
@@ -464,7 +467,18 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt.</div>);
   };
 
-  const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
+  // Made in the app, a clip warning's files are already in Bounced Files: they go unless Export Clipped keeps them.
+  const dropClipped = () => {
+    const r = result.current;
+    if (stage !== "clipped" || !r?.inApp) return;
+    const tokens = r.files.map((f) => f.token).filter((t): t is string => !!t);
+    if (tokens.length) ctx.bridge?.send({ t: "exportDiscard", tokens });
+    result.current = null;
+  };
+  const dropRef = useRef(dropClipped);
+  dropRef.current = dropClipped;
+  useEffect(() => () => dropRef.current(), []);
+  const close = () => { if (abort.current) abort.current.abort(); else { dropClipped(); onClose(); } };
 
   // Our own segmented control, square (Leo 2026-10-27: Live-like corners).
   const seg = (group: "kind" | "mode" | "format" | "rate" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) =>
@@ -704,9 +718,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           <Push className={square} data-act="down" onPress={() => {
             const gainDb = new Map(opts.gainDb);
             for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));
+            dropClipped();
             void go({ ...opts, gainDb });
           }}>Turn Down and Export</Push>
-          {!video && <Push primary className={square} data-act="float" onPress={() => void go(opts, { format: "float32" })}>Export as 32-bit Float</Push>}
+          {!video && <Push primary className={square} data-act="float" onPress={() => { dropClipped(); void go(opts, { format: "float32" }); }}>Export as 32-bit Float</Push>}
         </> : stage === "done" ? <Push primary className={square} data-act="close" onPress={close}>Done</Push>
           : <>
             <Push className={square} data-act="close" onPress={close}>Cancel</Push>

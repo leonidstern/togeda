@@ -215,8 +215,12 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                         const auto& s = job.sources[i];
                         std::error_code ec;
                         if (s.file.empty() || !fs::is_regular_file(s.file, ec)) continue;
-                        ok[i] = decode(s.file, decoded[i]);
-                        if (ok[i] && s.warp) ok[i] = warp(decoded[i], s.map, s.settings);
+                        try {  // a throw here would end the app; a file that can't be read counts as missing
+                            ok[i] = decode(s.file, decoded[i]);
+                            if (ok[i] && s.warp) ok[i] = warp(decoded[i], s.map, s.settings);
+                        } catch (...) {
+                            ok[i] = 0;
+                        }
                     }
                 });
             for (auto& t : pool) t.join();
@@ -400,7 +404,8 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             if (!file) throw std::runtime_error("couldn't write " + f.name + ": is the disk full?");
             f.peakDb = stats.peak > 0 ? 20 * std::log10(double(stats.peak)) : -INFINITY;
             f.overs = stats.overs;
-            f.size = uint64_t(fs::file_size(f.path, ec));
+            std::error_code sec;  // each pass its own: passes run side by side
+            f.size = uint64_t(fs::file_size(f.path, sec));
             if (meter) {
                 res.lufs = meter->integrated();
                 res.truePeak = meter->truePeakDb();

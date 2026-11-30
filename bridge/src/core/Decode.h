@@ -51,7 +51,11 @@ struct Decoded {
 
 inline bool decode(const std::filesystem::path& path, Decoded& d) {
     constexpr int kRate = 48000;
-    std::FILE* f = std::fopen(path.string().c_str(), "rb");
+#ifdef _WIN32
+    std::FILE* f = _wfopen(path.c_str(), L"rb");  // path.string() loses names outside the code page
+#else
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+#endif
     if (!f) return false;
     FileReader reader(f);
     std::string error;

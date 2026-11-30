@@ -78,8 +78,8 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
       bext: true, stampAt: model.startSeconds() + o.start / RATE, folder: o.stemsFolder, m4a: !!opts.m4a,
       ...(opts.kind === "video" ? { video: opts.appVideo } : {}),
     }, (p) => progress(base + (1 - base) * p), signal);
-    if (done.error === "missing") return null;
     if (done.error === "cancelled" || signal.aborted) throw new Error("cancelled");
+    if (done.error === "missing") return null;
     if (done.error) throw new Error(`${BRIDGE_START} couldn't export: ${done.error}.`);
     const db = (v: number | null | undefined) => (typeof v === "number" ? v : -Infinity);
     const files: Rendered[] = done.files.map((f) => ({
@@ -90,7 +90,8 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
     return {
       files, frames: done.frames ?? 0, rate, tail: done.tail ?? 0,
       loudness: { lufs: db(l?.lufs), truePeak: db(l?.truePeak), lra: l?.lra ?? 0, samplePeak: db(l?.samplePeak) },
-      inApp: { dir: done.dir ?? "", folder: o.stemsFolder || null, m4a: done.m4a ?? null, m4aError: done.m4aError ?? null,
+      // Stems go in a folder of their own, renamed by the app when the name was taken: its name, not ours.
+      inApp: { dir: done.dir ?? "", folder: o.stemsFolder ? (done.dir ?? "").split(/[\\/]/).filter(Boolean).pop() ?? o.stemsFolder : null, m4a: done.m4a ?? null, m4aError: done.m4aError ?? null,
         video: done.video ?? null },
     };
   } finally {

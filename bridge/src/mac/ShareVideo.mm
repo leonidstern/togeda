@@ -149,18 +149,26 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             while (!vin.readyForMoreMediaData) {
                 if (cancel.load()) return false;
                 // The audio input may be what the writer waits on: feed it meanwhile.
-                CMSampleBufferRef a = !audioDone && ain.readyForMoreMediaData ? [aout copyNextSampleBuffer] : nullptr;
-                if (a) {
-                    [ain appendSampleBuffer:a];
-                    CFRelease(a);
-                } else {
-                    // The mix ended: say so, or the writer keeps waiting for it to interleave.
-                    if (!audioDone && ain.readyForMoreMediaData) {
-                        audioDone = true;
-                        [ain markAsFinished];
+                if (!audioDone && ain.readyForMoreMediaData) {
+                    CMSampleBufferRef a = [aout copyNextSampleBuffer];
+                    if (a) {
+                        const BOOL ok = [ain appendSampleBuffer:a];
+                        CFRelease(a);
+                        if (!ok) {
+                            failed = "the AAC encoder stopped";
+                            return false;
+                        }
+                        continue;
                     }
-                    [NSThread sleepForTimeInterval:0.002];
+                    if (aread.status == AVAssetReaderStatusFailed) {
+                        failed = "can't read the mix";
+                        return false;
+                    }
+                    // The mix ended: say so, or the writer keeps waiting for it to interleave.
+                    audioDone = true;
+                    [ain markAsFinished];
                 }
+                [NSThread sleepForTimeInterval:0.002];
             }
             CVPixelBufferRef px = nullptr;
             if (CVPixelBufferPoolCreatePixelBuffer(nullptr, adaptor.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
@@ -188,12 +196,22 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             return ok;
         };
         double lastTold = 0;
+        int64_t shownUntil = 0;  // the slot after the last frame read stops showing
         while (made < j.count && failed.empty()) {
             if (cancel.load()) break;
             CMSampleBufferRef s = [vout copyNextSampleBuffer];
-            if (!s) break;
+            if (!s) {
+                if (vread.status == AVAssetReaderStatusFailed) failed = "can't read the picture";
+                // The last frame shows for its own length: fill its slots.
+                else if (have)
+                    while (made < std::min(shownUntil, j.count) && slot(made)) ++made;
+                break;
+            }
             const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
             const int64_t n = int64_t(std::llround(t * j.fps)) - j.first;  // this frame's place in the stretch
+            const CMTime dur = CMSampleBufferGetDuration(s);
+            const double len = CMTIME_IS_NUMERIC(dur) ? CMTimeGetSeconds(dur) : 1.0 / j.fps;
+            shownUntil = std::max(shownUntil, int64_t(std::llround((t + len) * j.fps)) - j.first);
             CVImageBufferRef image = CMSampleBufferGetImageBuffer(s);
             if (n < made || !image) {  // before the stretch, or a repeat
                 CFRelease(s);
@@ -233,6 +251,10 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             }
             CMSampleBufferRef a = [aout copyNextSampleBuffer];
             if (!a) {
+                if (aread.status == AVAssetReaderStatusFailed) {
+                    failed = "can't read the mix";
+                    break;
+                }
                 audioDone = true;
                 [ain markAsFinished];
                 break;

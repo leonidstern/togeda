@@ -1345,6 +1345,7 @@ export class BridgeClient {
     const job = m.job;
     const cancel = () => this.send({ t: "exportCancel", job });
     signal?.addEventListener("abort", cancel);
+    if (signal?.aborted) cancel(); // canceled while the app was starting it
     try {
       return await new Promise<ExportDone>((ok) => {
         const early = this.exportEarly.get(job);

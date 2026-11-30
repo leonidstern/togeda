@@ -163,6 +163,22 @@ try {
   const third = await ask(app, body());
   const d3 = await app.next((m) => m.t === "exportDone" && m.job === third.job, false, 30000);
   ok(d3.files[0]?.name === "Export Test - mix 2.wav" && fs.existsSync(mixPath), `a second mix doesn't replace the first (${d3.files[0]?.name})`);
+  // Discarded (a clip warning's files not kept): the file goes, the stems folder with its note too.
+  app.send({ t: "exportDiscard", tokens: [d3.files[0].token, ...stems.files.map((f) => f.token)] });
+  await ask(app, { t: "exportNote", project: "px", folder: "", name: "after.txt", text: "x" });  // answered after the discard
+  ok(!fs.existsSync(path.join(folder, "Bounced Files", "Export Test - mix 2.wav")) && fs.existsSync(mixPath) && !fs.existsSync(stemDir),
+    "exportDiscard removes only the files it names, and their emptied stems folder");
+  fs.rmSync(path.join(folder, "Bounced Files", "after.txt"));
+  // Bounced Files as a link to somewhere else: nothing written through it.
+  const outside = path.join(tmp, "outside");
+  fs.mkdirSync(outside);
+  fs.renameSync(path.join(folder, "Bounced Files"), path.join(folder, "Bounced Real"));
+  fs.symlinkSync(outside, path.join(folder, "Bounced Files"));
+  const linked = await ask(app, body());
+  const viaNote = await ask(app, { t: "exportNote", project: "px", folder: "", name: "x.txt", text: "x" });
+  ok(linked.t === "error" && viaNote.t === "error" && fs.readdirSync(outside).length === 0, "nothing is written through a linked Bounced Files");
+  fs.unlinkSync(path.join(folder, "Bounced Files"));
+  fs.renameSync(path.join(folder, "Bounced Real"), path.join(folder, "Bounced Files"));
 
   // A file not in the folder: answered at once, nothing started (the page makes it then).
   const gone = "b".repeat(64);
