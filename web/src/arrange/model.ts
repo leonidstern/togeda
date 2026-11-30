@@ -16,7 +16,7 @@
 // what the edit takes out of the comp first becomes the track's own clips,
 // and a copy whose lane is "" plays no take there (keepComp).
 
-import { LoroDoc, LoroMap, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
+import { LoroDoc, LoroMap, LoroText, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
@@ -632,7 +632,14 @@ export type Section = { key: string; start: number; end: number; name: string };
  * in seconds of the song, so a tempo change doesn't move the picture), and
  * `videoCuts` (where the picture cuts, found by whoever linked it first).
  */
-export type Video = { id: string; name: string; size: number; dur: number; w: number; h: number; tc: number; by: string };
+export type Video = { id: string; name: string; size: number; dur: number; w: number; h: number; tc: number; by: string;
+  /**
+   * A code picture (Leo 2026-11-29, recs 14-17 of the picture pins page): an animated SVG or an HTML page whose
+   * text is in the project (`pictureCode`, ./codePicture.ts), so there's no file to link.
+   */
+  code?: "svg" | "html";
+  /** A video linked from an address (rec 12): every computer downloads it from there once. */
+  src?: string };
 /**
  * The 720p copy of the video that collaborators play (video design, section
  * B), uploaded only when someone with the file chose Share Copy. `id` is the
@@ -4057,6 +4064,27 @@ export class Model {
       if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
       for (const k of ["videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k);
     }
+    this.doc.commit();
+  }
+  /** The same cut with new numbers (a code picture's length or size after an edit): its marks and copy stay. */
+  updateVideo(v: Video) {
+    if (this.video()?.id !== v.id) return;
+    this.meta.set("video", v);
+    this.doc.commit();
+  }
+  /** A code picture's text (./codePicture.ts), one per cut, kept in the project. */
+  videoCodeText(id: string): LoroText | null {
+    const t = this.doc.getMap("pictureCode").get(id);
+    return t instanceof LoroText ? t : null;
+  }
+  videoCode(id: string): string | null { return this.videoCodeText(id)?.toString() ?? null; }
+  /** Writes a code picture's text as the smallest edit from what's there, so the history keeps only what changed. */
+  setVideoCode(id: string, text: string, quiet = false) {
+    const t = this.doc.getMap("pictureCode").getOrCreateContainer(id, new LoroText());
+    if (t.toString() === text) return;
+    t.update(text, { timeoutMs: 2000 });
+    // A save in an editor reloading it isn't a step to undo (undo.ts skips "found").
+    if (quiet) this.doc.setNextCommitOrigin("found");
     this.doc.commit();
   }
   /** The shared copy of the project's video, if someone shared one. */

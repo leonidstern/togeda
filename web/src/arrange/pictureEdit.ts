@@ -9,13 +9,15 @@
 // ./conform.ts). ./video.ts plays the file; main.tsx passes what this needs,
 // as for ./autoEdit.ts.
 
+import type { Spot2D } from "./collab";
 import { askConfirm, askForm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { PictureDraw, Row, RulerTc } from "./canvas";
 import { versionLabel, type Model, type Video } from "./model";
-import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
+import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nearestRate, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, PictureTrack, type Overlay } from "./video";
+import { isCodeName, readCode } from "./codePicture";
 import { applyConform, compareCuts, findFlash, unchanged, type Comparison } from "./conform";
 import { C } from "../palette";
 
@@ -39,7 +41,8 @@ export type PictureDeps = {
   /** Imports a guide track's file at `tick` as a new track first in the song; returns the track, or null. */
   importGuide: (file: File, tick: number) => Promise<string | null>;
   /** A comment at the frame shown (the picture window's Add Comment Here), and whether this person may comment. */
-  commentHere: () => void; canComment: () => boolean;
+  /** A comment at the heard frame; with `spot`, on that spot of the picture (Ask Agent its main button with `ask`). */
+  commentHere: (spot?: Spot2D, ask?: boolean) => void; canComment: () => boolean;
   /** A command's key in the chosen key set, as menus write it. */
   keyOf: (id: string) => string | undefined;
   /** In the Togeda window on a Mac: its web view can't pop the picture out or keep it on top (no window.open there). */
@@ -91,7 +94,7 @@ export function createPictureEdit(d: PictureDeps) {
 
   function linkText(v: Video): string | null {
     if (pic.state === "linked") return null;
-    if (pic.fetching !== null) return `Downloading the shared picture, ${Math.round(pic.fetching * 100)}%. The audio plays as normal.`;
+    if (pic.fetching !== null) return `Downloading the ${v.src ? "picture from its link" : "shared picture"}${pic.fetching ? `, ${Math.round(pic.fetching * 100)}%` : ""}. The audio plays as normal.`;
     if (pic.state === "permission") return `${v.name} was linked on this computer before: choose Allow Access in the track's header to see the picture.`;
     if (model.videoCopy()) return "The shared picture didn't download. Open the project again to try again. The audio plays as normal.";
     // Safari and Firefox keep a copy of the original in the browser (./video.ts); without one, "another computer" would be wrong there.
@@ -139,17 +142,110 @@ export function createPictureEdit(d: PictureDeps) {
     if (!d.canEdit()) { d.toast("Only people who can edit the project can add its video."); return; }
     const got = await pic.choose();
     if (!got) return;
+    if (isCodeName(got.file.name)) return addCode(got.file, got.handle, false);
     const probe = await pic.probe(got.file);
-    if (!probe) return;
-    const { video, rate: r } = pic.describe(got.file, probe, d.user());
+    if (!probe) return offerCopy();
+    await addFile(got.file, got.handle, probe);
+  }
+  /** A video file as the project's picture (Add Video…, a link, a playable copy): the first cut, or a new one. */
+  async function addFile(file: File, handle: Parameters<PictureTrack["attach"]>[2], probe: NonNullable<Awaited<ReturnType<PictureTrack["probe"]>>>, src?: string) {
+    const described = pic.describe(file, probe, d.user());
+    if (src) described.video.src = src;
+    if (model.video()) { if (!locked("a new cut")) await replaceWith(file, handle, described); return; }
+    const { video, rate: r } = described;
     model.setVideo(video, r);
-    try { await pic.attach(got.file, video, got.handle); } catch (e) {
+    try { await pic.attach(file, video, handle); } catch (e) {
       // Remembering the file for next time failed (private window, full storage): it still plays now.
       console.warn("attach video", e);
-      await pic.attach(got.file, video, null).catch(() => {});
+      await pic.attach(file, video, null).catch(() => {});
     }
     // No sheet now (Leo 2026-10-28: "dont bring share window right away"): sharing is in the track's menu, and nothing uploads before Share Copy.
-    d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer${pic.canShare() ? "; to show it to collaborators, choose Share Picture Copy… in the track's menu" : ""}.`);
+    d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. ${src ? "Everyone in the project downloads it from the link" : "Your original stays on this computer"}${pic.canShare() ? "; to show it to collaborators, choose Share Picture Copy… in the track's menu" : ""}.`);
+    d.invalidate();
+  }
+
+  /**
+   * Video from Link… (rec 12): an https address of a video file. The Togeda app downloads it into the project's
+   * folder; a browser only from a site that allows it. Everyone else downloads it from the same link. Players
+   * (YouTube, Vimeo) are refused: they don't hand out the file.
+   */
+  async function addFromLink() {
+    if (!d.canEdit()) { d.toast("Only people who can edit the project can add its video."); return; }
+    if (model.video() && locked("a new cut")) return;
+    const text = await askText({ title: model.video() ? "New cut from a link" : "Video from a link", label: "The address of an .mp4, .mov, .webm or .mkv file (https)", value: "", ok: "Download", max: 2000 });
+    if (!text) return;
+    let url: URL;
+    try { url = new URL(text.trim()); } catch { d.toast("That isn't a web address."); return; }
+    if (url.protocol !== "https:") { d.toast("Use an https:// address."); return; }
+    if (/(^|\.)(youtube\.com|youtu\.be|vimeo\.com)$/i.test(url.hostname)) {
+      d.toast("YouTube and Vimeo play videos but don't hand out the file. Download it from there, or use a direct link to the file (Dropbox, Frame.io and a web server give one).");
+      return;
+    }
+    // Dropbox's share pages give the file itself with dl=1.
+    if (/(^|\.)dropbox\.com$/i.test(url.hostname)) url.searchParams.set("dl", "1");
+    const last = decodeURIComponent(url.pathname.split("/").pop() ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 200);
+    if (!/\.(mp4|m4v|mov|webm|mkv)$/i.test(last)) { d.toast("The link doesn't end in a video file's name (.mp4, .mov, .webm or .mkv). Use the file's own address."); return; }
+    d.toast(`Downloading ${last}…`);
+    const got = await pic.fetchLink(url.href, last);
+    if (!(got instanceof File)) { d.toast(`Couldn't download ${last}: ${got.error}.`); return; }
+    const probe = await pic.probe(got);
+    if (!probe) return offerCopy();
+    await addFile(got, null, probe, url.href);
+  }
+  /** After probe turned a file down in the Togeda window: offers Make Playable Copy… at once (rec 11). */
+  async function offerCopy() {
+    const name = pic.unplayable;
+    if (!name || !pic.makeCopy) return;
+    const yes = await askConfirm({ title: `Make a playable copy of ${name}?`, message: "Togeda makes an H.264 copy with the same frames and timecode in the project's Picture folder. You choose the file again so the app can read it.", ok: "Make Playable Copy…", cancel: "Not Now" });
+    if (yes) await makePlayable();
+  }
+  /** Make Playable Copy… (rec 11): the Togeda app writes an H.264 copy of a video into Picture/ and it becomes the picture. */
+  async function makePlayable() {
+    if (!pic.makeCopy || !d.canEdit()) return;
+    const got = await pic.makeCopy();
+    if (!got) return;
+    if (!(got instanceof File)) { d.toast(`Couldn't make the copy: ${got.error}.`); return; }
+    const probe = await pic.probe(got);
+    if (probe) await addFile(got, null, probe);
+  }
+
+  /**
+   * An animated SVG or an HTML page as the picture (recs 14-17): its text goes into the project, so everyone has
+   * it; `asCut` adds it as a new cut, as Replace with New Cut does for a video.
+   */
+  async function addCode(file: File, handle: Parameters<PictureTrack["attachCode"]>[1], asCut: boolean) {
+    const r = readCode(file.name, await file.text());
+    if ("error" in r) { d.toast(`Can't use ${file.name}: ${r.error}.`); return; }
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const video: Video = { id, name: file.name.slice(0, 255), size: r.text.length, dur: r.dur, w: r.w, h: r.h, tc: 0, by: d.user(), code: r.kind };
+    const rate = nearestRate(r.fps);
+    const before = model.video();
+    model.setVideoCode(id, r.text);
+    if (asCut && before) model.addVideoVersion(video, rate); else model.setVideo(video, rate);
+    if (r.cuts.length) model.setVideoCuts(id, r.cuts);
+    pic.attachCode(video, handle);
+    const what = r.kind === "svg" ? "animation" : "page";
+    d.toast(`${video.name} is on the picture track, ${rateLabel(rate)}, ${r.dur < 90 ? `${Math.round(r.dur * 10) / 10} seconds` : `${Math.round(r.dur / 60)} minutes`}. The ${what} is in the project, so everyone sees it${handle ? "; saving the file updates it" : ""}.`);
+    d.invalidate();
+  }
+  /** Update from File…: a code picture's file again (a browser that keeps the file then watches it for saves). */
+  async function updateCode() {
+    const v = model.video();
+    if (!v?.code || !d.canEdit()) return;
+    const got = await pic.choose();
+    if (!got) return;
+    if (!isCodeName(got.file.name)) { d.toast(`${got.file.name} isn't an .svg or .html file: choose Replace with New Cut… for a video.`); return; }
+    const r = readCode(got.file.name, await got.file.text());
+    if ("error" in r) { d.toast(`Can't use ${got.file.name}: ${r.error}.`); return; }
+    // Read it again: a collaborator may have changed the cut while the file was picked and read.
+    const now = model.video();
+    if (now?.id !== v.id) { d.toast(`The picture changed while ${got.file.name} was read: choose Update from File… again.`); return; }
+    model.setVideoCode(v.id, r.text);
+    model.updateVideo({ ...now, code: r.kind, dur: r.dur, w: r.w, h: r.h, size: r.text.length });
+    model.setVideoRate(nearestRate(r.fps));
+    model.setVideoCuts(v.id, r.cuts); // none in the new file: the old marks go (the running code may report its own)
+    pic.attachCode(model.video() ?? now, got.handle);
+    d.toast(got.handle ? `${v.name} is updated, and saving ${got.file.name} updates it again while the project is open here.` : `${v.name} is updated from ${got.file.name}.`);
     d.invalidate();
   }
 
@@ -205,11 +301,12 @@ export function createPictureEdit(d: PictureDeps) {
   async function link() {
     const v = model.video();
     if (!v) return add();
+    if (v.code) return updateCode();
     const got = await pic.choose();
     if (!got) return;
     if (pic.matches(got.file, v)) { await pic.attach(got.file, v, got.handle); d.invalidate(); return; }
     const probe = await pic.probe(got.file);
-    if (!probe) return;
+    if (!probe) return offerCopy();
     const theirs = rateLabel(model.videoRate()), mine = pic.describe(got.file, probe, d.user());
     if (!d.canEdit()) {
       d.toast(`This file doesn't match: ${fmtSize(got.file.size)}, ${rateLabel(mine.rate)}. The project's video is ${v.name}, ${fmtSize(v.size)}, ${theirs}.`);
@@ -227,8 +324,10 @@ export function createPictureEdit(d: PictureDeps) {
     if (!d.canEdit() || locked("a new cut")) return;
     const got = await pic.choose();
     if (!got) return;
+    if (isCodeName(got.file.name)) return addCode(got.file, got.handle, true);
     const probe = await pic.probe(got.file);
     if (probe) await replaceWith(got.file, got.handle, pic.describe(got.file, probe, d.user()));
+    else await offerCopy();
   }
   /** A new cut: it plays from now on, and the one before stays in the header's list of cuts. */
   async function replaceWith(file: File, handle: Parameters<PictureTrack["attach"]>[2], next: { video: Video; rate: Rate }) {
@@ -446,7 +545,10 @@ export function createPictureEdit(d: PictureDeps) {
         ? { id: "pic-stop-share", label: "Stop Sharing the Picture…", disabled: ro, run: () => void stopSharing() }
         : { id: "pic-share", label: "Share Picture Copy…", disabled: ro || !pic.canShare() || !!pic.sharing, run: () => openShare() },
       pic.source === "original" ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro || lock, run: () => void replace(), gesture: true }
+        : pic.source === "code" ? { id: "pic-update", label: "Update from File…", disabled: ro || lock, run: () => void updateCode(), gesture: true }
         : { id: "pic-link", label: pic.source === "copy" ? "Link Your Original…" : "Link Video…", run: () => void link(), gesture: true },
+      { id: "pic-cut-link", label: "New Cut from Link…", disabled: ro || lock || !!model.video()?.code, run: () => void addFromLink() },
+      ...(pic.makeCopy ? [{ id: "pic-playable", label: "Make Playable Copy…", disabled: ro || lock, run: () => void makePlayable() }] : []),
       { id: "pic-unlink", label: "Unlink on This Computer", disabled: pic.source !== "original", run: () => void pic.unlink() },
       { id: "pic-remove", label: "Delete Picture Track", danger: true, disabled: ro || lock, run: () => void remove() },
     ];
@@ -554,7 +656,8 @@ export function createPictureEdit(d: PictureDeps) {
     ];
   }
   /** The picture window's menu (right-click the picture, or its Window ▾): size, a comment at this frame, the overlay, where it sits. */
-  function windowItems(): MenuEntry[] {
+  /** The picture's menu; from a right-click on the picture, `spot` is where it was, for Add Comment Here… and Ask Agent Here…. */
+  function windowItems(spot?: Spot2D): MenuEntry[] {
     const v = model.video();
     if (!v) return [];
     const linked = pic.state === "linked", w = pic.el.videoWidth || v.w || 960;
@@ -568,7 +671,9 @@ export function createPictureEdit(d: PictureDeps) {
       size(0.25, "Quarter Size"), size(0.5, "Half Size"), size(1, "Actual Size"), size(2, "Double Size"),
       { id: "pic-full", label: "Enter Full Screen", disabled: !linked, run: () => fullScreen(), gesture: true },
       "-",
-      { id: "pic-comment", label: "Add Comment Here", disabled: !d.canComment(), run: () => d.commentHere() },
+      { id: "pic-comment", label: spot ? "Add Comment Here…" : "Add Comment Here", disabled: !d.canComment(), run: () => d.commentHere(spot) },
+      ...(spot ? [{ id: "pic-ask", label: "Ask Agent Here…", disabled: !d.canComment(), run: () => d.commentHere(spot, true) }] : []),
+      { id: "pic-pin", label: "Pin a Spot", checked: pic.pinning, disabled: !d.canComment() || !linked, run: () => pic.setPinning(!pic.pinning) },
       "-",
       { id: "ov-on", label: "Timecode Overlay", checked: pic.overlay.on, run: () => pic.setOverlay({ on: !pic.overlay.on }) },
       { id: "pic-overlay", label: "Overlay Style", items: overlayItems() },
@@ -783,7 +888,7 @@ export function createPictureEdit(d: PictureDeps) {
   return {
     setTimecode, windowItems, overlayItems, fullScreen, goToCut, sectionsFromCuts, addPops, checkPops, popInfo, goToPass,
     compare, compareWhenRead, conformInfo, closeConform, conformNow, comparing: () => comparing,
-    addRow, draw, rulerTc, add, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
+    addRow, draw, rulerTc, add, addFromLink, makePlayable, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
     nudgeFrame, snapFrame, nearCut, menu, setupItems, rateItems, setRate, toggleWindow, sheet, secOf, tickOf,
     versions, useVersion, versionItems, toggleLock, addGuide,
     openShare, closeShare, shareInfo, shareCopy, stopSharing, askToShare, asking, notNowToAsks,

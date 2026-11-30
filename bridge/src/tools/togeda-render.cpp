@@ -10,7 +10,7 @@
 //   togeda-render au
 //   togeda-render beats <file>
 //   togeda-render onsets <file>      transients in 48 kHz frames (Quantize Audio)
-//   togeda-render music <file>       chords by bar, sections, tempo and key over time
+//   togeda-render music <file> [--bars]  chords by bar, sections, tempo and key over time (--bars: only those)
 //   togeda-render analyze-wav <file> [--section <start>:<end>:<name>]...
 //   togeda-render <snapshot.esn1> <sources.tsv> <frames> - --analyze [--section <start>:<end>:<name>]...
 //
@@ -960,7 +960,9 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
     return out + "],\"still\":[" + still + "],\"copies\":[" + copies + "],\"feel\":[" + feel + "]" + space + "}";
 }
 
-std::string musicOf(const Decoded& d) {
+// barsOnly (Leo 2026-11-29, speed outline option 4): tempo, bars, chords, sections, tempo and key over time only;
+// the groove, bass and top lines, feel, energy and the ear are left out (empty), most of a full read's time.
+std::string musicOf(const Decoded& d, bool barsOnly = false) {
     const long long frames = d.frames;
     std::vector<float> mono(static_cast<size_t>(frames));
     for (long long i = 0; i < frames; ++i) {
@@ -1181,7 +1183,7 @@ std::string musicOf(const Decoded& d) {
     // Groove (rec 1): kick (30-150 Hz), snare (150 Hz-2.5 kHz with its noise to 5 kHz) and hats (over 6 kHz)
     // hits from a fine spectral flux (1024, hop 256), on each bar's 16th grid, and the swing of the hats' 8th offbeats.
     std::string groove, swingOut = "null", bassNotes, topNotes, grooveTemplate = "null", feelOut;
-    if (beat) {
+    if (beat && !barsOnly) {
         constexpr size_t M = 1024, HM = 256;
         std::vector<double> w2(M);
         for (size_t i = 0; i < M; ++i) w2[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
@@ -1719,7 +1721,7 @@ std::string musicOf(const Decoded& d) {
     // of energy over 4 kHz), width (side against mid) and low end (share under 150 Hz), so an agent sees
     // where a song builds, drops and opens up.
     std::string energyOut;
-    {
+    if (!barsOnly) {
         Biquad lo = rbj(false, 150, kRate), hi = rbj(true, 4000, kRate);
         size_t bi = 0;
         double e = 0, eh = 0, el = 0, em = 0, es = 0;
@@ -1741,15 +1743,15 @@ std::string musicOf(const Decoded& d) {
             flush();
         }
     }
-    std::string ear;
-    {
+    std::string ear = "null";
+    if (!barsOnly) {
         std::vector<std::array<long long, 2>> spans;
         std::vector<std::array<double, 12>> cs;
         for (const auto& b : bars) spans.push_back({b.start, b.end}), cs.push_back(b.c);
         ear = earOf(mono, chL, chR, frames, spans, cs);
     }
-    char head[300];
-    std::snprintf(head, sizeof head, "{\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", double(frames) / kRate, grid.bpm,
+    char head[320];
+    std::snprintf(head, sizeof head, "{%s\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", barsOnly ? "\"barsOnly\":true," : "", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
     return std::string(head) + "\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
@@ -2025,10 +2027,10 @@ int main(int argc, char** argv) {
         std::printf("{\"frames\":%lld,\"channels\":%d}\n", (long long)d.frames, d.channels);
         return 0;
     }
-    if (argc == 3 && std::string(argv[1]) == "music") {
+    if ((argc == 3 || (argc == 4 && std::string(argv[3]) == "--bars")) && std::string(argv[1]) == "music") {
         Decoded d;
         if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
-        std::printf("%s\n", musicOf(d).c_str());
+        std::printf("%s\n", musicOf(d, argc == 4).c_str());
         return 0;
     }
     // ear <file> --bars s0,s1,…,end: the ear (earOf) on given bars (sample positions at 48 kHz), a project's own bar

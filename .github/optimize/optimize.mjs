@@ -182,6 +182,9 @@ function native(out, renderBin) {
   // The headless togeda on a fixed project: 8 tracks × 20 s, then a few edits and a bounce, each counted.
   const togeda = join(ROOT, "web/scripts/headless/togeda.mjs");
   if (existsSync(togeda)) {
+    // Each command counted in its own process: no serve started by itself to hand them to (client.mjs).
+    process.env.TOGEDA_AUTOSERVE = "0";
+    process.env.TOGEDA_NO_SERVE = "1";
     const work = mkdtempSync(join(tmpdir(), "togeda-bench-"));
     const proj = join(work, "Bench");
     const sounds = [];

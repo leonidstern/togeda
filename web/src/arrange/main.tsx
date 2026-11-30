@@ -78,7 +78,7 @@ import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
-import { moveSongFolder, onAgentAsk, onSongFolderOpen, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
+import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { startAgentAsk } from "./agentAsk";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
@@ -398,19 +398,51 @@ function newPic() {
   p.onChange = () => invalidate();
   p.onThumb = () => invalidate(false);
   p.media = pipe;
+  // A cut from a link downloads here only on a yes: the address is the other person's, not this computer's.
+  p.confirmLink = (v, url) => {
+    let host = url;
+    try { host = new URL(url).host; } catch { /* shown whole */ }
+    const who = v.by === sync.user ? "You" : collab?.nameOf(v.by) ?? "Someone";
+    return askConfirm({ title: `Download ${v.name}?`, ok: "Download",
+      message: `${who} added this cut from a link on ${host}. Togeda downloads it to this computer once, then keeps it here.` });
+  };
   // In the Togeda window: a picture an agent attached is read from the project's folder (Picture/), no Link Video click.
   if (inApp && !REVIEW) p.fromFolder = async (v) => {
     if (bridge.state !== "ready" || !songFolderShown(project)) return null; // looked for again once the folder is open
     const f = await bridge.songPicture(project, v.name);
-    if (!f || (v.size && f.size !== v.size)) return null; // another file by that name: not this cut
-    return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
+    // A code picture's size changes with each save: its file is whatever Picture/ holds now.
+    if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
+    return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
   };
+  // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
+  if (inApp && !REVIEW) {
+    const read = async (token: string, name: string) => new File([await bridge.openRead(token) as BlobPart], name, { type: /\.webm$/i.test(name) ? "video/webm" : /\.mkv$/i.test(name) ? "video/x-matroska" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4" });
+    p.appDownload = async (url, name) => {
+      const origin = project; // the project it started in, even if another opens meanwhile
+      await openSongFolderNow();
+      if (bridge.state !== "ready" || !bridge.can.has("songDownload")) return { error: "this version of the Togeda app can't download links: update it" };
+      const r = await bridge.songDownload(origin, url, name);
+      return "error" in r ? r : await read(r.token, name);
+    };
+    p.makeCopy = async () => {
+      const origin = project;
+      await openSongFolderNow();
+      if (bridge.state !== "ready" || !bridge.can.has("songPlayableCopy")) return { error: "this version of the Togeda app can't make copies: update it" };
+      bridge.onCopying = (f) => { p.fetching = f; p.onChange(); };
+      toast("Choose the video to copy…");
+      try {
+        const r = await bridge.songPlayableCopy(origin);
+        return !r ? null : "error" in r ? r : await read(r.token, r.name);
+      } finally { bridge.onCopying = () => {}; p.fetching = null; p.onChange(); }
+    };
+  }
+  p.canEdit = () => canEdit() && !version;
   if (REVIEW && p.mode === "dock") p.setMode("float"); // a reviewer's page has no Detail View to dock in
   return p;
 }
 let pic = newPic();
 const newPicEdit = () => createPictureEdit({
-  commentHere: () => collab?.commentAt(heardTick()), canComment: () => !!collab?.canComment(), inApp, keyOf: (id) => keyOfId(id),
+  commentHere: (spot, ask) => (spot ? collab?.commentOnPicture(heardTick(), spot, { ask }) : collab?.commentAt(heardTick())), canComment: () => !!collab?.canComment(), inApp, keyOf: (id) => keyOfId(id),
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
@@ -1822,7 +1854,9 @@ function afterFrame() {
   const what = laterWork;
   laterWork = null;
   if (what === "media") openMedia();
-  const picKey = `${model.video()?.id ?? ""}:${model.videoCopy()?.hash ?? ""}`;
+  const v = model.video();
+  // A code picture's size is shared too: a new w or h resizes everyone's frame (refresh's same-cut path).
+  const picKey = `${v?.id ?? ""}:${model.videoCopy()?.hash ?? ""}${v?.code ? `:${v.w}x${v.h}` : ""}`;
   if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
   pic.findCuts(canEdit() && !version);
 }
@@ -7359,7 +7393,7 @@ function exportPicture(): ExportPicture | undefined {
   return {
     name: v.name, at: model.videoAt(), dur: v.dur, tc: framesToTc(v.tc, r), endTc: framesToTc(v.tc + Math.round(v.dur * r.fps), r),
     rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc, burn: { top: pic.overlay.top, size: pic.overlay.size },
-    shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" ? pic.source : null,
+    shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" && pic.source !== "code" ? pic.source : null,
     instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
   };
 }
@@ -8050,6 +8084,8 @@ const menuBar = (() => {
           act("file:import-audio", "Audio, DAWproject or AAF…", () => { if (ed()) document.getElementById("import")?.click(); }, { enabled: ed() }),
           cmdItem("import-tracks"),
           act("file:add-video", "Video…", () => { if (ed()) void picEdit.add(); }, { enabled: ed() && !hasVideo }),
+          act("file:add-video-link", "Video from Link…", () => { if (ed()) void picEdit.addFromLink(); }, { enabled: ed() && !hasVideo }),
+          ...(pic.makeCopy ? [act("file:playable-copy", "Playable Copy of Video…", () => { if (ed()) void picEdit.makePlayable(); }, { enabled: ed() })] : []),
         ]),
         sub("file:picture", "Picture", picItems.length ? entries("file:picture", picItems) : [act("file:picture:none", "No Picture in This Project", () => {}, { enabled: false })]),
         "-",

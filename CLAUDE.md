@@ -588,6 +588,20 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
+  14-17, 20 on the picture pins page): Pin in the picture window comments on a
+  point or box of a frame (anchor piece `spot`, parts of the picture; only its
+  author moves it, as the relay allows), shown on its frame, faded in its shot,
+  a dot while playing; the card shows the frame; reviewers pin
+  (`review_comments.spot`); `togeda comments --frames`, `comment --spot`; CSV
+  box columns. WebM/MKV (own EBML reader, `mkv.ts`); Make Playable Copy… in the
+  Mac app (AVFoundation H.264 into Picture/); Video from Link… (the app downloads
+  any https file link, a browser only with CORS; YouTube/Vimeo refused, no
+  players). An animated .svg or .html page is the picture (text in the project,
+  sandboxed iframe, Togeda drives its clock, cuts from the code, live reload);
+  no pop-out or filmstrip for it. The window sizes from any edge or corner and
+  a title-bar double-click fills the screen. Not taken: tracking (7), stills
+  (10), YouTube/Vimeo players (13), rendering code to video (18), Lottie (19).
 - Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
   11, 12): a review with no picture opens a music page on a computer too
   (`review/Phone.tsx` wide: cover, name, waveform, sections, comments beside
@@ -1004,6 +1018,10 @@ follow, add one line here in the same PR.
   with Plug-in; `togeda process` uses the print cache; `analyze --at
   <track>/<plug-in>` and `analyze --vs`; a slim `agent-brief` (`--full`
   keeps the old). Live meters in `watch --window` (8) not taken.
+- Headless speed round 3 (Leo 2026-11-29, "recs" then "add", options 1-4): `togeda` starts its own serve
+  (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
+  first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
+  host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);

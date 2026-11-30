@@ -666,7 +666,12 @@ void Bridge::onOpen(Connection::Ptr c) {
     send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda"}, {"version", kVersion}, {"nonce", s->nonce},
               {"formats", formats}, {"tls", c->tls},
               // What this app does that older ones don't, for the page to check.
-              {"can", json::array({"setState", "liveTrack"})}});
+              {"can", [this] {
+                   json can = json::array({"setState", "liveTrack"});
+                   if (platform_.download) can.push_back("songDownload");
+                   if (platform_.playableCopy) can.push_back("songPlayableCopy");
+                   return can;
+               }()}});
     if (platform_.changed) platform_.changed();
 }
 
@@ -1567,7 +1572,7 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent")
+        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1692,6 +1697,95 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         r["token"] = o.token;
         r["size"] = uint64_t(fs::file_size(file, ec));
         return send(s, r), true;
+    }
+    // A video from a link into the folder's Picture (Leo 2026-11-29, rec 12 of the picture pins page): the app
+    // downloads it (the page's own requests may reach only Togeda's services), then the window reads it as
+    // songPicture's file. Answers when it's there, however long that takes.
+    //   songDownload {project, url, name}  ->  songDownloaded {token?, size?, error?}
+    if (t == "songDownload") {
+        const std::string url = str(msg, "url", 2000), name = str(msg, "name", 500);
+        const fs::path folder = songs_->folder(project);
+        json r = {{"t", "songDownloaded"}, {"req", req}};
+        if (!platform_.download) return r["error"] = "this version of the app can't download", send(s, r), true;
+        if (folder.empty()) return r["error"] = "the project has no folder on this Mac yet", send(s, r), true;
+        if (!plainName(name) || url.rfind("https://", 0) != 0) return r["error"] = "not an https address", send(s, r), true;
+        const fs::path dir = folder / "Picture", file = dir / name;
+        // The file is new: check its folder (made here, no symbolic links) and that nothing but a plain
+        // file already has the name; the name has no folders in it (plainName).
+        {
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            const auto fst = fs::symlink_status(file, ec);
+            const fs::path real = fs::canonical(dir, ec), home = fs::canonical(folder, ec);
+            if (real.empty() || home.empty() || !fs::is_directory(fs::symlink_status(dir, ec)) || real.parent_path() != home ||
+                fs::exists(fst))
+                return r["error"] = fs::exists(fst) ? "a file by that name is already in the project's Picture folder" : "not a file name", send(s, r), true;
+        }
+        std::weak_ptr<Session> weak = sp;
+        auto download = platform_.download;
+        // Its own staging name (made here: the random source is the main thread's), so two downloads of one
+        // name never share or remove each other's bytes.
+        const fs::path part = dir / ("." + randomHex(8) + ".part");
+        std::thread([this, weak, onMain = onMain_, download, url, dir, file, part, req] {
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            std::string err = download(url, part.string());
+            if (err.empty()) {
+                // Never half a file under the name the window looks for, and never over a file that came meanwhile.
+                // A hard link fails when the name exists, so two downloads of one name can't replace each other.
+                fs::create_hard_link(part, file, ec);
+                if (ec) err = fs::exists(fs::symlink_status(file)) ? "a file by that name came into the Picture folder meanwhile" : ec.message();
+                fs::remove(part, ec);
+            } else fs::remove(part, ec);
+            onMain([this, weak, err, file, req] {
+                json m = {{"t", "songDownloaded"}, {"req", req}};
+                if (!err.empty()) m["error"] = err.substr(0, 300);
+                else {
+                    std::error_code e2;
+                    Offer o{randomHex(12), "picture", file.stem().string(), file};
+                    offers_[o.token] = o;
+                    m["token"] = o.token;
+                    m["size"] = uint64_t(fs::file_size(file, e2));
+                }
+                if (auto s2 = weak.lock()) send(*s2, m);
+            });
+        }).detach();
+        return true;
+    }
+    // Make Playable Copy… (rec 11): the app asks for the video and writes its H.264 copy into the folder's
+    // Picture; the window then reads it as songPicture's file. songCopying {p} while it runs.
+    //   songPlayableCopy {project}  ->  songCopied {token?, name?, size?, error?}  (none of them: canceled)
+    if (t == "songPlayableCopy") {
+        const fs::path folder = songs_->folder(project);
+        json r = {{"t", "songCopied"}, {"req", req}};
+        if (!platform_.playableCopy) return r["error"] = "this version of the app can't make copies", send(s, r), true;
+        if (folder.empty()) return r["error"] = "the project has no folder on this Mac yet", send(s, r), true;
+        std::weak_ptr<Session> weak = sp;
+        auto alive = std::weak_ptr<std::atomic<bool>>(alive_);
+        platform_.playableCopy(
+            (folder / "Picture").string(),
+            [this, weak, alive](double p) {
+                if (auto a = alive.lock(); !a || !*a) return;
+                if (auto s2 = weak.lock()) send(*s2, {{"t", "songCopying"}, {"p", p}});
+            },
+            [this, weak, alive, req](std::string path, std::string error) {
+                if (auto a = alive.lock(); !a || !*a) return;
+                auto s2 = weak.lock();
+                if (!s2) return;
+                json m = {{"t", "songCopied"}, {"req", req}};
+                if (!error.empty()) m["error"] = error.substr(0, 300);
+                else if (!path.empty()) {
+                    std::error_code ec;
+                    const fs::path file = fs::u8path(path);
+                    Offer o{randomHex(12), "picture", file.stem().string(), file};
+                    offers_[o.token] = o;
+                    m["token"] = o.token;
+                    m["name"] = file.filename().string();
+                    m["size"] = uint64_t(fs::file_size(file, ec));
+                }
+                send(*s2, m);
+            });
+        return true;
     }
     if (t == "songReveal") {
         const fs::path dir = songs_->folder(project);

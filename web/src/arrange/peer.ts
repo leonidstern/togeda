@@ -52,6 +52,8 @@ export const video = z.object({
   id: z.string(), name: z.string().check(z.maxLength(255)), size: z.number().check(z.gte(0)),
   dur: z.number().check(z.gte(0), z.lte(86400)), w: z.int().check(z.gte(0)), h: z.int().check(z.gte(0)),
   tc: z.int().check(z.gte(0), z.lt(86400 * 60)), by: z.string(),
+  code: z.catch(z.optional(z.enum(["svg", "html"])), undefined),
+  src: z.catch(z.optional(z.string().check(z.maxLength(2000), z.regex(/^https:\/\//))), undefined),
 });
 /** Its frame rate: [frames per second, drop frame]. */
 export const videoRate = z.tuple([z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
@@ -158,6 +160,8 @@ const piece = z.catch(z.optional(z.discriminatedUnion("k", [
   z.object({ k: z.literal("lane"), target: pieceName, name: pieceName }),
   z.object({ k: z.literal("slot"), track: pieceName, scene: pieceName, name: pieceName }),
   z.object({ k: z.literal("scene"), scene: pieceName, name: pieceName }),
+  // A spot on the picture (Leo 2026-11-29, pins on the picture): parts of the picture's width and height, w and h 0 for a point.
+  z.object({ k: z.literal("spot"), x: unit, y: unit, w: unit, h: unit }),
 ])), undefined);
 const anchor = z.discriminatedUnion("k", [
   z.object({ k: z.literal("clip"), clip: z.string(), dt: finite, dl: z.optional(z.nullable(finite)), piece }),

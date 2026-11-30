@@ -69,7 +69,14 @@ export type Piece =
   | { k: "fx"; slot: string; name: string }
   | { k: "lane"; target: string; name: string }
   | { k: "slot"; track: string; scene: string; name: string }
-  | { k: "scene"; scene: string; name: string };
+  | { k: "scene"; scene: string; name: string }
+  /**
+   * A spot on the picture (Leo 2026-11-29, "pins like from labit" on the picture): x, y, w and h are parts of the
+   * picture's width and height (0 to 1, from the top left), so a pin sits on the same place at any window size;
+   * w and h are 0 for a point. Always on a time anchor: the frame is the anchor's time.
+   */
+  | { k: "spot"; x: number; y: number; w: number; h: number };
+export type Spot2D = Extract<Piece, { k: "spot" }>;
 /** dl and e make a range; "song" is a comment on the whole song. */
 export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null; piece?: Piece } | { k: "time"; s: number; e: number | null; track: string | null; piece?: Piece } | { k: "song"; piece?: Piece };
 /** Who wrote a clean copy's comment, when it wasn't the sharer (cleanCopy.ts). */
@@ -306,6 +313,7 @@ export async function mountCollab(h: CollabHooks) {
         return n ? `${n} note${n === 1 ? "" : "s"}` : "Notes deleted";
       }
       if (p.k === "track") return "Whole track";
+      if (p.k === "spot") return p.w || p.h ? "Box on the picture" : "Spot on the picture";
       if (p.k === "fx") return p.name;
       if (p.k === "lane") return `${p.name} automation`;
       if (p.k === "slot") return `Clip slot${p.name ? ` in ${p.name}` : ""}`;
@@ -435,6 +443,31 @@ export async function mountCollab(h: CollabHooks) {
       if (!c.canComment()) return;
       void leaveVoice(() => newComment(anchor, !!o.ask), (x) => x !== "new");
     },
+    /** A pin on the picture at `tick` (its frame): the New Comment box on that spot, Ask Agent its main button with `ask`. */
+    commentOnPicture(tick: number, spot: Spot2D, o: { ask?: boolean } = {}) {
+      c.commentOn({ k: "time", s: Math.max(0, Math.round(tick)), e: null, track: mixTrack(), piece: spot }, o);
+    },
+    /** Whether this person may move or size a thread's pin: their own, or any in the project's doc for an editor. */
+    canMoveSpot(t: Thread): boolean {
+      if (t.anchor.piece?.k !== "spot" || t.agent) return false;
+      if (t.review) return false; // a reviewer's pin is on the server with their comment: it stays where they put it
+      // Only its author, as with the comment's words (the relay takes an anchor change from no one else).
+      return !c.reviewer && t.author === c.myId();
+    },
+    /** Moves or sizes a pin (a drag on the picture); the draft's pin while writing moves too. */
+    moveSpot(id: string | null, spot: Spot2D) {
+      if (id === null) {
+        if (c.draft?.k === "time" && c.draft.piece?.k === "spot") { c.draft = { ...c.draft, piece: spot }; if (c.newComment) c.newComment = c.newComment.map((s) => (s.id === "piece" ? { ...s, anchor: c.draft! } : s)); h.changed(); }
+        return;
+      }
+      const t = c.threads().find((x) => x.id === id), m = thread(id);
+      if (!t || !m || !c.canMoveSpot(t)) return;
+      const a = m.get("anchor") as Anchor | undefined;
+      if (a?.k !== "time") return;
+      m.set("anchor", { ...a, piece: { k: "spot", x: spot.x, y: spot.y, w: spot.w, h: spot.h } });
+      comments!.doc.commit();
+      h.changed();
+    },
     pickSpot(id: Spot["id"]) {
       const s = c.newComment?.find((x) => x.id === id);
       if (!s) return;
@@ -471,6 +504,9 @@ export async function mountCollab(h: CollabHooks) {
         c.search = "";
         c.panel = "comments";
         if (t) markRead([id], [t]);
+        // A comment on the picture: its frame shows with its pin (the ruler's marker, a faded pin, an agent's new
+        // one), as a click on its card does; while playing the playhead stays (Leo 2026-11-29, "do it").
+        if (t?.anchor.piece?.k === "spot") h.reveal(c.tickOf(t.anchor), { keepPlaying: true });
         h.changed();
       }, (o) => o === `t:${c.openThread}` && id !== c.openThread);
     },
@@ -866,10 +902,10 @@ export async function mountCollab(h: CollabHooks) {
 
   function reviewThreads(): Thread[] {
     type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; who: string;
-      voice?: Voice | null };
+      voice?: Voice | null; spot?: Spot2D | null };
     const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
       id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
-      anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
+      anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack(), ...(x.spot && x.at !== null ? { piece: x.spot } : {}) },
       resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: x.voice ?? null,
       replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: y.voice ?? null, deleted: null })),
       review: { id: review.id, n: review.n, comment: x.id },
@@ -931,7 +967,8 @@ export async function mountCollab(h: CollabHooks) {
     if (take && !voice) return false;
     try {
       // Whole song: a comment with no time.
-      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000), voice });
+      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000), voice,
+        ...(a.k !== "song" && a.piece?.k === "spot" ? { spot: a.piece } : {}) });
       c.draft = null;
       c.newComment = null;
       await refreshReview();

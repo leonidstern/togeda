@@ -109,6 +109,8 @@ export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
   const rows: (string | number)[][] = [[
     "Number", "Status", "Start (Bars)", "Start (Time)", ...(p ? ["Start (Timecode)"] : []), "End (Bars)", "End (Time)", ...(p ? ["End (Timecode)"] : []), "Track",
     "From", "Comment", "Voice Note", "Replies", "Posted",
+    // A pin on the picture (picture pins rec 6): where, as parts of the frame from the top left (0 to 1).
+    ...(p ? ["Picture X", "Picture Y", "Picture Width", "Picture Height"] : []),
   ]];
   list.forEach((t, i) => {
     const song = t.anchor.k === "song";
@@ -120,6 +122,7 @@ export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
       e === null ? "" : bars(model, e), e === null ? "" : clock(model, e), ...tc(e),
       trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, t.voice ? voiceClock(t.voice.s) : "", replies,
       posted(t.at),
+      ...(!p ? [] : t.anchor.piece?.k === "spot" ? [t.anchor.piece.x, t.anchor.piece.y, t.anchor.piece.w, t.anchor.piece.h] : ["", "", "", ""]),
     ]);
   });
   // A byte order mark, so Excel reads the names and emoji as UTF-8.

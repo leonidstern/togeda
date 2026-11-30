@@ -36,7 +36,8 @@ export function loadReview(token: string, poll = false): Promise<Reply> {
   return api(`/v1/review/${token}${poll ? "?poll=1" : ""}`, { schema: reviewViewReply });
 }
 
-export async function postComment(token: string, c: { at: number | null; until?: number | null; body: string; parent?: string | null; voice?: Voice | null }) {
+export async function postComment(token: string, c: { at: number | null; until?: number | null; body: string; parent?: string | null; voice?: Voice | null;
+  spot?: { k: "spot"; x: number; y: number; w: number; h: number } }) {
   await api(`/v1/review/${token}/comments`, { method: "POST", body: c });
 }
 

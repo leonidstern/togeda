@@ -53,9 +53,12 @@ import { fileURLToPath } from "node:url";
 try { enableCompileCache?.(join(homedir(), ".togeda", "cache", "v8")); } catch { /* an older Node */ }
 // A running \`togeda serve\` of this same package takes the command (client.mjs): no start, projects already open.
 {
-  const { viaServe } = await import("./client.mjs");
-  const r = await viaServe(process.argv.slice(2), fileURLToPath(new URL("./togeda-main.mjs", import.meta.url)));
+  const { viaServe, startServe } = await import("./client.mjs");
+  const main = fileURLToPath(new URL("./togeda-main.mjs", import.meta.url));
+  const r = await viaServe(process.argv.slice(2), main);
   if (r) { (r.code ? process.stderr : process.stdout).write(r.out); process.exit(r.code); }
+  // None yet: one starts in the background for the next commands (client.mjs), this one runs here.
+  await startServe(process.argv.slice(2), main, fileURLToPath(import.meta.url));
 }
 const { main } = await import("./togeda-main.mjs");
 try {

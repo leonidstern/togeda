@@ -79,6 +79,13 @@ local-tests' performance stage records togeda's times in perf.json (a
 command, batch and one by one, serve, bounce dry and printed, stems, analyze,
 compare, music; 12 tracks of 60 s), so perf-compare flags a slowdown.
 
+**Code pictures** (Leo 2026-11-29, recs 14-17): `togeda picture <file.svg|.html>
+--to <p> --attach` puts an animation's text in the project (model.ts `videoCode`, a
+LoroText per cut in the root map `pictureCode`; meta `video.code`), reads its length,
+size, rate and cuts with `codePicture.ts readCode`, and a file of the same name
+updates that cut in place (the window reloads it on the same frame). The window
+plays it in a sandboxed iframe (`CodeFrame`, `public/picture-frame.js`, no network).
+
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
@@ -244,7 +251,13 @@ anchor; older pages drop it, peer.ts). `togeda comments` lists it as `piece` and
 `read` (the command that reads just that: `notes . #<clip> --ids …`, `fx . <t> show
 <n>`, `auto . <t> <lane>`); a notes comment's place is its notes' own and follows
 them. Every comment keeps `heard`, the project's frontiers when it was written:
-`togeda diff . --comment <id>` diffs from there. `togeda comment … --notes
+`togeda diff . --comment <id>` diffs from there. Pins on the picture (Leo 2026-11-29, recs 1-6 of the
+picture pins page): a time anchor's `piece` {k: "spot", x, y, w, h} in parts of the
+picture (w and h 0 for a point); `togeda comments` lists `spot` (frame, video
+seconds, timecode, box), `--frames <dir>` saves each pinned frame as a JPEG with the
+box drawn (`togeda-picture --pin`, the video in Picture/ or `TOGEDA_PICTURE_FILE`),
+and `togeda comment … --spot x,y[,w,h] --at <bar>` pins one. Reviewers' pins are
+`review_comments.spot` (migration 0028). `togeda comment … --notes
 #<clip>[:ids]` or `--fx <n> --track <t>` points an agent's own comment. Ask Agent's
 run gets `TOGEDA_THREAD`: each commit's name ends " (re: comment <id>)"
 (agentEdits.ts `threadOf`), so the window shows that edit's Revert and Keep in the
@@ -1050,6 +1063,40 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
   checkout that's gone (`TOGEDA_SHIM=1` forces it).
 - daw-bridge-headless is dead-stripped and symbol-stripped like
   togeda-render: 3.8 → 2.7 MB.
+
+**Round 3** (Leo 2026-11-29, "recs" then "add" on the headless speed outline, options 1-4; `web/scripts/headless-speed-test.mjs` in local-tests):
+1. Serve starts by itself (`client.mjs` `startServe`): a command that finds no serve of its bundle starts one
+   in the background (`serve --auto --idle 30`, its log in `~/.togeda/serve-<bundle hash>.log`, one launcher at a
+   time through `.starting`) and runs here meanwhile; the next ones go through it (`info` 116 → 43 ms in a cloud
+   container). An auto serve ends once no launcher can reach it: after 30 minutes without a command (`TOGEDA_SERVE_IDLE`;
+   a warm-up doesn't count), once its bundle is rebuilt, or once its note is gone or names another serve (a test's
+   throwaway HOME deleted: Leo's Mac had 8 such serves, hours old, 2026-11-30). Only a running command holds it, and no
+   plug-in host outlives it. On
+   47870 being taken it takes any free port (`serve.json` says which). A launcher hands over only to a serve with
+   its own `TOGEDA_*`/`DAW_*` settings (`envKey`; the agent's name, debug and log settings don't count), so a test's
+   TOGEDA_FRESH_PRINTS or folders never go to the person's serve; with another serve's settings it runs here and
+   starts none. `TOGEDA_AUTOSERVE=0` starts none (local-tests sets it); `TOGEDA_NO_SERVE=1` as before.
+2. Warm-up: a project serve opens for the first time has its plug-in chains printed in the background once serve
+   is idle (300 ms), over the same range as a plain `bounce` (Tail Until Silent), so the chains stay loaded and
+   their prints are in the print cache: the first bounce costs what one after an edit does, or nothing. One print at
+   a time in serve (`printPlugins` queues), so a bounce that comes meanwhile waits for it; edits and reads don't.
+   It warms again only when the plug-ins that play change (an `fx add` through serve), not for a setting.
+   `togeda warm <p>` does it now (outside serve it fills only the print cache); `TOGEDA_NO_WARM=1` leaves it out.
+   Memory (measured on Leo's Mac Studio): an idle serve is about 100 MB and 0% CPU; a print's audio is garbage
+   once done but an idle Node never collects it (8 tracks of 4 minutes held 2.8 GB), so serve runs a full
+   collection 2 s after its last command or warm-up.
+   The window opening a project doesn't start it: the agent's first command does.
+3. One Omnisphere host (`hostQueue.ts`): a host that loads a Spectrasonics plug-in takes the turn first
+   (`~/.togeda/host.busy`, its pid), saying it wants the host in the sound map's `host-wanted/<pid>` (PR 341: the
+   map closes its host after its current patch) and waiting while `host-map.busy` or another togeda has it ("waiting
+   for the plug-in host: the sound map (pid …) has Omnisphere", up to 15 minutes). Other makers' plug-ins don't take
+   turns. Under serve the warm host gives the turn back when another togeda wants it, or after 5 idle minutes (the
+   map waits for it); a short host (fx show, presets) that needs it closes the warm one first; a warm-up never
+   waits for the turn. When PR 341 lands, its `askForHost`/`hostDone` go and its `mapTurn` should wait on
+   `host.busy` too (`hostQueue.ts` holds the files).
+4. `music <file> --bars`: tempo, bars, chords, sections, tempo and key over time only (togeda-render `music <f>
+   --bars` skips the groove, bass and top lines, feel, energy and ear; `barsOnly` in the JSON); a full read already
+   kept answers it. `--build` and `--groove-to` need the full read.
 
 **togeda tui** (Leo 2026-11-28, "build it" on the TUI mockup): `togeda tui
 <project>` (`web/scripts/headless/tui.ts`), the project in a terminal over the
