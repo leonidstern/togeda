@@ -233,6 +233,11 @@ private:
     // each format's list replaces its part of the catalogue when it's done.
     void startScan();
     void publishCatalog();  // to paired pages, and chains waiting for a plug-in
+    // The last scan's list (plugin-list.json in the data folder, with each plug-in's Host::recipe), so a project's
+    // plug-ins load at launch without waiting for the scan; the scan replaces each format's part as it ends.
+    void loadKnownPlugins();
+    void saveKnownPlugins() const;
+    bool scannedOnce_ = false;  // the first scan runs at user-initiated QoS, later ones (Rescan) in the background
     const PluginDesc* findPlugin(const std::string& id);
     Host* hostFor(const std::string& id);
 

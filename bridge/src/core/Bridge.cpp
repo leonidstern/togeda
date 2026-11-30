@@ -697,32 +697,81 @@ void Bridge::saveState() const {
 void Bridge::startScan() {
     if (scanning_ || hosts_.empty()) return;
     if (scanner_.joinable()) scanner_.join();  // the last scan has finished
+    if (catalog_.empty()) loadKnownPlugins();  // nothing listed yet: what the last scan found, until this one ends
     scanning_ = true;
     scanCancel_ = false;
     const uint64_t gen = ++scanGen_;
+    // The first scan is what a project opened at launch waits for (a plug-in the last list doesn't have); a Rescan
+    // or a page's "scan" never takes time from sound. Nothing is opened just to list it either way (Scan.cpp).
+    const bool first = !scannedOnce_;
+    scannedOnce_ = true;
+    auto left = std::make_shared<size_t>(hosts_.size());  // main thread: formats still listing
     std::weak_ptr<std::atomic<bool>> alive = alive_;
-    scanner_ = std::thread([this, alive, gen] {
-        audio_priority::background();  // plug-in scans never take time from sound (AudioPriority.h)
-        for (size_t i = 0; i < hosts_.size() && !scanCancel_; ++i) {
-            auto list = hosts_[i]->list(scanCancel_);
-            if (scanCancel_) return;
-            platform_.postMain([this, alive, gen, format = hosts_[i]->format(), list = std::move(list),
-                                skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung(), last = i + 1 == hosts_.size()] {
-                if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
-                skipped_[format] = skipped;
-                hung_[format] = hung;
-                catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
-                                              [&](const PluginDesc& d) { return d.format == format; }),
-                               catalog_.end());
-                catalog_.insert(catalog_.end(), list.begin(), list.end());
-                std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
-                    return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+    scanner_ = std::thread([this, alive, gen, first, left] {
+        const auto priority = [first] { first ? audio_priority::userInitiated() : audio_priority::background(); };
+        priority();
+        // The formats side by side: each lists its own files with its own helpers and cache.
+        std::vector<std::thread> each;
+        for (size_t i = 0; i < hosts_.size(); ++i)
+            each.emplace_back([this, alive, gen, left, priority, i] {
+                priority();
+                auto list = hosts_[i]->list(scanCancel_);
+                if (scanCancel_) return;
+                platform_.postMain([this, alive, gen, left, format = hosts_[i]->format(), list = std::move(list),
+                                    skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung()] {
+                    if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
+                    skipped_[format] = skipped;
+                    hung_[format] = hung;
+                    catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
+                                                  [&](const PluginDesc& d) { return d.format == format; }),
+                                   catalog_.end());
+                    catalog_.insert(catalog_.end(), list.begin(), list.end());
+                    std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
+                        return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+                    });
+                    if (--*left == 0) scanning_ = false;
+                    saveKnownPlugins();
+                    // Made from the last list while this format was being scanned and failed (moved, updated since):
+                    // tried again now from what the scan found.
+                    for (auto& [id, sp] : sessions_)
+                        for (auto& [track, ts] : sp->tracks)
+                            for (auto e = ts.errorPlugin.begin(); e != ts.errorPlugin.end();) {
+                                if (e->second.rfind(format + ":", 0) != 0) { ++e; continue; }
+                                ts.errors.erase(e->first);
+                                e = ts.errorPlugin.erase(e);
+                            }
+                    publishCatalog();
                 });
-                if (last) scanning_ = false;
-                publishCatalog();
             });
-        }
+        for (auto& t : each) t.join();
     });
+}
+
+void Bridge::loadKnownPlugins() {
+    const json all = json::parse(readFile(options_.dataDir / "plugin-list.json"), nullptr, false);
+    if (!all.is_object() || !all.contains("plugins") || !all["plugins"].is_array()) return;
+    for (const auto& e : all["plugins"]) {
+        if (!e.is_object()) continue;
+        PluginDesc d{str(e, "id", 1000), str(e, "format", 20), str(e, "name", 500), str(e, "vendor", 500),
+                     str(e, "version", 100), str(e, "category", 200), str(e, "tags", 1000)};
+        Host* h = hostFor(d.id);
+        if (d.id.empty() || !h || h->format() != d.format) continue;  // a format this build or run doesn't host
+        // How to make it without its scan (VST3's bundle, CLAP's file): the scan sets it again when it ends.
+        if (const std::string r = str(e, "recipe", 4000); !r.empty()) h->learn(d.id, r);
+        catalog_.push_back(std::move(d));
+    }
+}
+
+void Bridge::saveKnownPlugins() const {
+    json list = json::array();
+    for (const auto& d : catalog_) {
+        std::string recipe;
+        for (const auto& h : hosts_)
+            if (h->format() == d.format) recipe = h->recipe(d.id);
+        list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor}, {"version", d.version},
+                        {"category", d.category}, {"tags", d.tags}, {"recipe", recipe}});
+    }
+    writeFile(options_.dataDir / "plugin-list.json", json{{"plugins", list}}.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void Bridge::publishCatalog() {

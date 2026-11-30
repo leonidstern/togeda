@@ -50,6 +50,16 @@ opened every plug-in again and iLok ran its checks for each protected one.
 asks for real ones, and helpers (scan and plug-in) end when the bridge that
 started them is gone, even with their main thread stuck in a licence window.
 
+At launch (speed fix, 2026-11-30) a project's plug-ins don't wait for the
+scan: the last scan's list is kept in the data folder's `plugin-list.json`
+(each plug-in's `Host::recipe`, so VST3 and CLAP can be made without their
+scan; `Bridge::loadKnownPlugins` `learn()`s them) and loaded before the scan
+starts; each format's results replace its part as they come (`scanning`
+stays true until the last), and a slot that failed from the old list is
+tried again then. The formats are listed side by side (a thread each), the
+first scan at user-initiated QoS, Rescan in the background. Nothing is
+opened to make the list.
+
 Offline rendering (exports, Commit) goes through `bridge.render()` in
 `web/src/arrange/bridge/client.ts`: the app loads its own copy of the
 track's chain (track id `render:<n>:<track>`) and the page streams blocks

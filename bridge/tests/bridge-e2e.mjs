@@ -151,6 +151,10 @@ try {
   const list = plugins.list;
   const ids = list.map((p) => p.id);
   console.log(`  ${list.length} plug-ins`);
+  // Kept for the next launch (plugin-list.json), with how to make each without its scan (Host::recipe).
+  const known = JSON.parse(fs.readFileSync(path.join(data, "plugin-list.json"), "utf8")).plugins;
+  ok(ids.every((id) => known.some((p) => p.id === id)) && known.filter((p) => p.format !== "Test").every((p) => p.recipe),
+    "the list is kept for the next launch, each with its recipe");
 
   if (formats.includes("test")) {
     ok(ids.includes("Test:Bridge:Delay:1") && !ids.some((i) => i.includes("/")), "lists plug-ins by id, no paths");

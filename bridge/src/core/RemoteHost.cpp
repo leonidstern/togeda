@@ -824,6 +824,7 @@ public:
     std::vector<std::string> hung() const override { return inner_->hung(); }
     void retrySkipped() override { inner_->retrySkipped(); }
     std::string recipe(const std::string& id) override { return inner_->recipe(id); }
+    void learn(const std::string& id, const std::string& recipe) override { inner_->learn(id, recipe); }  // the last list (Bridge::loadKnownPlugins)
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
