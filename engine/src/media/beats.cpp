@@ -417,6 +417,18 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
                 w0 = w1;
             }
     }
+    // One or two windows off between two that agree are the switch between readings, not the playing (live_jam
+    // read 132.4, 111.4 for 8 s between 136 and 136): they take their neighbours' tempo.
+    for (size_t w = 1; w + 1 < nW; ++w)
+        for (size_t n = 1; n <= 2 && w + n < nW; ++n) {
+            const double before = windowPeriod[w - 1], after = windowPeriod[w + n];
+            if (std::abs(std::log(after / before)) >= std::log(1.02)) continue;
+            bool off = false;
+            for (size_t k = w; k < w + n; ++k) off |= std::abs(std::log(windowPeriod[k] / before)) >= std::log(1.02);
+            if (!off) continue;
+            for (size_t k = w; k < w + n; ++k) windowPeriod[k] = before + (after - before) * double(k - w + 1) / double(n + 1);
+            break;
+        }
     // A loop file (under 40 s) is almost always a whole number of bars long: a tempo within 1.5% of the one
     // found that makes it 1, 2, 3, 4, 6, 8, 12 or 16 bars is taken exactly (bars of perBar beats).
     double wholeBars = 0;
