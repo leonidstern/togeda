@@ -242,6 +242,8 @@ export async function takeOutside(h: MergeHost, parts: SongParts, name: string):
 // project's meta `agentIcon:<name>`), else its initial.
 
 export type AgentAtWork = { name: string; what: string; at: number; icon: string | null;
+  /** When its current stretch of work began: its first run after 10 s without one (agentBusy). */
+  since: number;
   /** Where its last run changed things (agent cursor, Leo 2026-11-29 "5"): a tick and a track, drawn in its color. */
   place?: { tick: number; track: string } };
 const QUIET_MS = 2 * 60_000;
@@ -262,8 +264,9 @@ export function noteAgents(messages: string[], iconOf?: (name: string) => string
   for (const m of messages) {
     const i = m.indexOf(": ");
     if (i <= 0) continue;
-    const name = m.slice(0, i);
-    working.set(name, { name, what: m.slice(i + 2), at: now, icon: iconOf?.(name) ?? null });
+    const name = m.slice(0, i), was = working.get(name);
+    const since = was && now - was.at <= BUSY_MS ? was.since : now;
+    working.set(name, { ...was, name, what: m.slice(i + 2), at: now, icon: iconOf?.(name) ?? null, since });
   }
   if (messages.length) publish();
 }
@@ -273,6 +276,15 @@ export function placeAgent(name: string, place: { tick: number; track: string })
   if (!a) return;
   working.set(name, { ...a, place });
   publish();
+}
+/**
+ * An agent still at work on the open project (Leo 2026-11-30, "when adding new mute it maybe until done"): a run of
+ * its came in within the last 10 s. Returns when that stretch of work began, else null.
+ */
+const BUSY_MS = 10_000;
+export function agentBusy(name: string, now = Date.now()): number | null {
+  const a = working.get(name);
+  return a && now - a.at <= BUSY_MS ? a.since : null;
 }
 /** The agents at work now, for drawing their cursors. */
 export const agentsNow = () => shown;

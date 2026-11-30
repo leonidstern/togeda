@@ -117,8 +117,9 @@ right are four boxes:
 **Know when sync slips.** If the picture dropped frames or fell out of sync
 during a play, an orange line stays under the name until the next play, as
 Pro Tools' dropped frames counter does: **4 frames dropped at
-01:00:12:04**. The picture window's title bar says it in full. Click it to
-go where it started. Closing other tabs and apps, a smaller picture window,
+01:00:12:04**. The picture window says it in full on the picture, at the
+edge away from the timecode, so the picture never moves. Click either to go
+where it started. Closing other tabs and apps, a smaller picture window,
 or a shared copy instead of a 4K original usually helps.
 
 Under the header:

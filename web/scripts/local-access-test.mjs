@@ -4,7 +4,7 @@
 // waits for the answer instead of giving up after 4 s; blocked during the
 // prompt, it stops at once; allowed later, it connects by itself.
 // Runs in Node with a stand-in for Chrome's permission and Togeda Bridge's
-// hello on a local port.
+// hello on a free local port (the client's __togedaBridgePort).
 // Usage: node web/scripts/local-access-test.mjs
 
 import { rmSync } from "node:fs";
@@ -35,6 +35,26 @@ globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 globalThis.document = { querySelector: () => null, createElement: () => ({ click() {} }) };
 globalThis.location = new URL("https://studio.togeda.app/arrange.html");
 
+// Togeda Bridge's hello on the port, sent after `delay` ms (the time Chrome's
+// prompt stays open before the socket goes through). Sockets are counted.
+let delay = 0, sockets = 0;
+const server = createServer();
+server.on("upgrade", (req, sock) => {
+  sockets++;
+  const accept = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  sock.on("error", () => {});
+  setTimeout(() => {
+    if (sock.destroyed) return;
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const hello = Buffer.from('{"t":"hello"}');
+    sock.write(Buffer.concat([Buffer.from([0x81, hello.length]), hello]));
+  }, delay);
+});
+// On a free port: Togeda's own 47800 is often in use on the Mac that runs CI (the app is open there).
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const PORT = server.address().port;
+globalThis.__togedaBridgePort = PORT;
+
 const out = new URL("./.local-access-test.mjs", import.meta.url);
 await build({
   entryPoints: [new URL("../src/arrange/bridge/client.ts", import.meta.url).pathname],
@@ -51,22 +71,6 @@ const ok = (name, cond, detail = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Togeda Bridge's hello on the port, sent after `delay` ms (the time Chrome's
-// prompt stays open before the socket goes through). Sockets are counted.
-let delay = 0, sockets = 0;
-const server = createServer();
-server.on("upgrade", (req, sock) => {
-  sockets++;
-  const accept = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-  sock.on("error", () => {});
-  setTimeout(() => {
-    if (sock.destroyed) return;
-    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    const hello = Buffer.from('{"t":"hello"}');
-    sock.write(Buffer.concat([Buffer.from([0x81, hello.length]), hello]));
-  }, delay);
-});
-await new Promise((r) => server.listen(47800, "127.0.0.1", r));
 
 const engine = { HEAPU8: { buffer: new ArrayBuffer(8) }, _daw_bridge_links: () => 0, _daw_bridge_link_size: () => 0 };
 const client = () => { const c = new BridgeClient(); c.attach(engine); return c; };
@@ -82,7 +86,7 @@ ok("blocked: opens no socket", sockets === 0, `${sockets} sockets`);
 access.set("granted");
 for (let i = 0; i < 50 && c.state !== "connecting" && !c.url; i++) await sleep(20);
 for (let i = 0; i < 100 && !c.url; i++) await sleep(20);
-ok("allowed later: connects by itself", c.url.startsWith("ws://127.0.0.1:47800"), `${c.state} ${c.url}`);
+ok("allowed later: connects by itself", c.url.startsWith(`ws://127.0.0.1:${PORT}`), `${c.state} ${c.url}`);
 
 // 3. Prompt open for 6 s: the probe waits for the answer, and the page says what to choose.
 access.state = "prompt";

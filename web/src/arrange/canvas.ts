@@ -137,6 +137,8 @@ export type Scene = {
   /** Sections; `color` a track color's hex when one was picked (Pro Tools' marker colors). */
   markers: { tick: number; name: string; time?: boolean; color?: string }[];
   loop: { on: boolean; s: number; e: number };
+  /** The loop is on but waits while a launched Session clip plays (main.tsx applyLoop): drawn as off, and says so. */
+  loopWait?: boolean;
   playhead: number;
   others: { tick: number; color: string; initial: string }[];
   /** Dropouts heard while playing (./dropouts.ts): marked in the play strip, as Ardour marks xruns. */
@@ -182,7 +184,8 @@ export type Scene = {
  */
 export type PictureDraw = {
   row: number; s: number; e: number; cuts: number[]; aspect: number; text: string | null;
-  thumb: (tick: number) => ImageBitmap | null;
+  /** `w` x `h`: the tile's size in device pixels, which the picture is made at. */
+  thumb: (tick: number, w: number, h: number) => ImageBitmap | null;
 };
 /** Timecode labels for the ruler's play strip, between t0 and t1, at least `minTicks` apart. */
 export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: number; label: string }[];
@@ -1515,8 +1518,9 @@ export class ArrangeCanvas {
     head.delete();
   }
 
-  // SkImages of the filmstrip's pictures, by bitmap; the oldest go first.
+  // SkImages of the filmstrip's pictures, by bitmap; the least recently drawn go first past ~32 MB.
   private thumbImages = new Map<ImageBitmap, import("canvaskit-wasm").Image | null>();
+  private thumbImagePixels = 0;
   private drawPicture(c: Canvas, pic: PictureDraw, r: Row | undefined, view: View) {
     if (!r) return;
     const ck = this.ck, p = this.paint, w = view.width;
@@ -1536,26 +1540,33 @@ export class ArrangeCanvas {
     if (x1 <= x0) return;
     p.setColor(hex(ck, C.line));
     c.drawRect(ck.LTRBRect(x0, top, x1, bottom), p);
-    // Tiles from the first frame, each as wide as the picture is at this height.
+    // Tiles from the first frame, each as wide as the picture is at this height. Each picture is made at
+    // the tile's size in device pixels and drawn on whole device pixels, so it stays sharp at 2x.
     const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
+    // drawLanes translates by RULER_H - scrollY (not always whole pixels): snap in screen space, draw in lane space.
+    const d = this.dpr, o = (RULER_H - view.scrollY) * d;
+    // The size asked for doesn't depend on the offset, so scrolling never asks for the frames again (the clip trims a spare pixel).
+    const dy = Math.round(stripTop * d + o) - o, dh = Math.max(1, Math.round(h * d)), dw = Math.max(1, Math.round((tw - 1) * d));
     const first = Math.max(0, Math.floor((view.scrollTick - pic.s) / tt));
     c.save();
     c.clipRect(ck.LTRBRect(x0, top, x1, bottom), ck.ClipOp.Intersect, false);
     for (let k = first; ; k++) {
       const tick = pic.s + k * tt, x = this.x(view, tick);
       if (x > x1 || tick > pic.e) break;
-      const b = pic.thumb(tick);
+      const b = pic.thumb(tick, dw, dh);
       if (!b) continue;
       let img = this.thumbImages.get(b);
       if (img === undefined) {
         try { img = ck.MakeImageFromCanvasImageSource(b); } catch { img = null; }
-        this.thumbImages.set(b, img);
-        if (this.thumbImages.size > 1000) {
+        if (img) this.thumbImagePixels += img.width() * img.height();
+        while ((this.thumbImagePixels > 8_000_000 || this.thumbImages.size > 1000) && this.thumbImages.size) {
           const [k0, old] = this.thumbImages.entries().next().value!;
+          this.thumbImagePixels -= old ? old.width() * old.height() : 0;
           old?.delete(); this.thumbImages.delete(k0);
         }
-      }
-      if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(x, stripTop, tw - 1, h), p);
+      } else this.thumbImages.delete(b);
+      this.thumbImages.set(b, img);
+      if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(Math.round(x * d) / d, dy / d, dw / d, dh / d), p);
     }
     // Cut marks.
     p.setColor(hex(ck, C.yellow));
@@ -1635,7 +1646,7 @@ export class ArrangeCanvas {
     if (scene.loop.e > scene.loop.s) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e), top = BARS_END + 3, h = RULER_H - BARS_END - 7;
       // Live's brace: a dark outline with hollow triangles, filled light blue while the loop is on (Leo 2026-10-28), grey while off.
-      const on = scene.loop.on;
+      const on = scene.loop.on && !scene.loopWait;
       p.setColor(hex(ck, on ? C.selTime : C.rulerBars));
       c.drawRect(ck.LTRBRect(a, top, b, top + h), p);
       p.setStyle(ck.PaintStyle.Stroke);
@@ -1650,10 +1661,12 @@ export class ArrangeCanvas {
       }
       p.setStyle(ck.PaintStyle.Fill);
       // Whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
-      const label = loopLabel(scene);
+      // Waiting for Session clips says so in the brace, not only by its color (no hover-only states).
+      const len = loopLabel(scene), wait = `${len} · waits for Session clips`;
+      const label = scene.loopWait && b - a > this.width(wait, this.smallFont) + 4 * h ? wait : len;
       const lw = this.width(label, this.smallFont);
       if (b - a > lw + 4 * h) {
-        p.setColor(hex(ck, scene.loop.on ? C.ink : C.rulerText));
+        p.setColor(hex(ck, on ? C.ink : C.rulerText));
         this.text(c, label, (a + b - lw) / 2, top + h - 2.5, Infinity, this.smallFont);
       }
     }
@@ -1795,7 +1808,7 @@ export class ArrangeCanvas {
     // The loop, while on: a dark line down the tracks at each end, no tint (as in Live, Leo 2026-10-28).
     const lastRow = scene.rows[scene.rows.length - 1];
     const contentBottom = Math.min(view.height, lastRow ? rowTop(view, lastRow) + lastRow.h : RULER_H - view.scrollY);
-    if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
+    if (scene.loop.on && !scene.loopWait && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
       p.setColor(hex(ck, C.line, 0.9));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);

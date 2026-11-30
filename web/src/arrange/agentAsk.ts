@@ -35,6 +35,8 @@ export function startAgentAsk(b: BridgeClient, onChange: () => void, toast: (tex
 /** Whether Ask Agent can show: in the Togeda app with its connection up. */
 export const canAskAgent = () => !!bridge && bridge.state === "ready";
 export const agentWorking = (thread: string) => working.has(thread);
+/** Some thread's agent is at work now. */
+export const anyAgentWorking = () => working.size > 0;
 export const agentFailed = (thread: string) => failed.get(thread) ?? null;
 /** The thread was asked before (a reply there goes on in that session). */
 export const agentAsked = (thread: string) => !!sessions()[thread];

@@ -108,6 +108,7 @@ ok("a voice note over 2 MB is refused", big.files?.[fake]?.reason === "too_large
 const ben = await open("ben");
 ok("Ben joins as commenter", await until(ben, () => __arrange.sync.role() === 2));
 await ben.click("#comments-toggle");
+await ben.click("#comments-tab-pins");
 await ben.click("[data-new-comment]");
 await ben.evaluate(() => __arrange.play());
 await ben.click("#new-comment [data-voice-record]");
@@ -164,6 +165,7 @@ if (SHOTS) {
 }
 
 // Leaving a reply while it records asks first (Leo 2026-10-29, design 2): a second comment to click.
+await anna.click("#comments-tab-pins");
 await anna.click("[data-new-comment]");
 await anna.fill("#new-comment-body", "Kick is a bit loud here");
 await anna.click("[data-post-new]");

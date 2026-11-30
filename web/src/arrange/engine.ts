@@ -100,6 +100,8 @@ export type LocalPlayState = {
   until?: number;
   /** Before / After on an agent's edit (ui/Collab.tsx): these clips play these notes instead, not saved. */
   notesOver?: Map<string, Note[]> | null;
+  /** Tracks an agent added and is still building (../agentHold.ts): they play muted for this person until it's done. */
+  held?: Set<string>;
 };
 
 export class Engine {
@@ -632,7 +634,7 @@ export class Engine {
     [...tracks, ...returns].forEach((t, i) => {
       const v = vcaOf(t);
       // An inactive track (Make Inactive) plays nothing and can't solo.
-      sw.track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, !!(t.mute || t.off || v?.mute),
+      sw.track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, !!(t.mute || t.off || v?.mute || local.held?.has(t.id)),
         !t.off && (local.solo.has(t.id) || (!!v && !v.off && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT))), linkOf(t.id));
       if (v) sw.vca(i, gain(v));
     });
