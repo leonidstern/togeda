@@ -7,6 +7,10 @@
 
 #include <atomic>
 #include <string>
+#include <vector>
+
+#include "Keys.h"
+#include "RemoteHost.h"
 
 namespace bridge {
 
@@ -48,10 +52,19 @@ inline void showPluginWindows(bool on) {
     [hidden removeAllObjects];
 }
 
+// Togeda's keys in a helper's plug-in windows (Leo 2026-11-30, as in Logic and Live): the ones the app asked
+// for (setPluginHelperKeys, RemoteHost.h) go back to it while no text field there has the keyboard. Main thread.
+inline NSSet<NSString*>* gHandBackKeys = nil;
+inline void handBackKeys(const std::vector<std::string>& combos) {
+    NSMutableSet* set = [NSMutableSet new];
+    for (const auto& c : combos) [set addObject:[NSString stringWithUTF8String:c.c_str()]];
+    gHandBackKeys = set;
+}
+
 // Cmd+W closes the plug-in window that has the keyboard. The app's own
 // windows get it from File › Close Window; a plug-in helper has no menu bar,
 // so it watches for the key itself. Esc stays the plug-in's (its own menus
-// and fields use it).
+// and fields use it). In a helper, Togeda's keys go back to the app (handBackKeys).
 inline void closePluginWindowsOnCmdW() {
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                           handler:^NSEvent*(NSEvent* e) {
@@ -70,6 +83,12 @@ inline void closePluginWindowsOnCmdW() {
                                             if (mods == NSEventModifierFlagCommand && [e.charactersIgnoringModifiers isEqualToString:@"w"] &&
                                                 [w.identifier isEqualToString:kPluginWindowId]) {
                                                 [w performClose:nil];
+                                                return nil;
+                                            }
+                                            NSString* combo = gHandBackKeys.count ? comboOf(e) : nil;
+                                            if (combo && [gHandBackKeys containsObject:combo] && [w.identifier isEqualToString:kPluginWindowId] &&
+                                                ![w.firstResponder isKindOfClass:NSText.class]) {
+                                                pluginHelperKey(combo.UTF8String, e.ARepeat);
                                                 return nil;
                                             }
                                             return e;

@@ -46,6 +46,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1999,6 +2000,21 @@ int main(int argc, char** argv) {
             list.push_back(std::move(s));
         }
     }
+    // A chain's input (--print-input/--print-inputs, Commit and Render's prints) plays only the tracks that feed it:
+    // only their files are decoded (Leo 2026-11-30, rec 5), not every file of the project.
+    std::vector<char> skip(list.size(), 0);
+    if (printTrack >= 0 || (!printMany.empty() && std::find(printMany.begin(), printMany.end(), -1) == printMany.end())) {
+        const daw::Snapshot routes = daw::exportView(snap, -1, daw::StemMode::AsHeard, 1.0f);
+        std::vector<int> targets = printMany;
+        if (printTrack >= 0) targets.push_back(printTrack);
+        std::set<int> used;
+        for (const auto& c : snap.clips) {
+            if (c.source < 0) continue;
+            for (int m : targets)
+                if (c.track == m || routes.feeds(c.track, m)) { used.insert(c.source); break; }
+        }
+        for (size_t i = 0; i < list.size(); ++i) skip[i] = !used.count(list[i].id);
+    }
     // The files on all cores at once.
     std::vector<Decoded> decoded(list.size());
     std::vector<char> ok(list.size(), 0);
@@ -2012,7 +2028,7 @@ int main(int argc, char** argv) {
             pool.emplace_back([&] {
                 for (size_t i; (i = next++) < list.size();) {
                     std::error_code ec;
-                    if (list[i].path.empty() || !fs::is_regular_file(list[i].path, ec)) continue;
+                    if (skip[i] || list[i].path.empty() || !fs::is_regular_file(list[i].path, ec)) continue;
                     // A warp's key adds its map and settings: the cache holds what the engine plays.
                     std::string extra;
                     if (list[i].render) {
@@ -2035,6 +2051,7 @@ int main(int argc, char** argv) {
     for (const auto& s : list) maxId = std::max(maxId, s.id);
     snap.sources.assign(size_t(std::max(0, maxId + 1)), daw::Source{});
     for (size_t i = 0; i < list.size(); ++i) {
+        if (skip[i]) continue;  // nothing the inputs play: silent, not missing
         if (!ok[i]) {
             missing.push_back(list[i].hash);
             continue;

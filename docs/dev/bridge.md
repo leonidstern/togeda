@@ -692,6 +692,11 @@ clips from the renders the window made), prints a routing level's chains side
 by side with the chains tapped (`Chain::setTap`: no block crosses the
 connection), and renders the passes with the engine's own export code, so a
 mix is the page's export sample for sample (app-export-e2e checks it).
+`web/scripts/app-speed.mjs` times the page's path against the app's for a mix,
+stems, Measure Loudness, Commit Track and Render with Plug-in (`TRACKS`,
+`SECONDS`, `RUNS`; `SPEED_JSON` keeps the numbers). Every answer from the app
+that carries a request number needs a case in BridgeClient's reply switch, or
+the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
 
 - `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
   end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes
@@ -731,8 +736,23 @@ mix is the page's export sample for sample (app-export-e2e checks it).
   prints): 32-bit float, stamped, written to `export-tmp/<job>`, hashed and
   moved into the project's Audio Files (`SongFolders::placeAudio`: a free
   name, or the file already there with that sha256). `exportDone` files carry
-  `hash` and `frames`; the page reads them back (`openRead`) and imports them
-  as usual (songWrite skips them). commit.ts, clipTools.ts.
+  `hash`, `frames` and `peaks` (peaks-v1, base64, `peaksOf` in Decode.h).
+  The page doesn't wait to read them back (Leo 2026-11-30, recs 1, 3, 5, 6,
+  7 on Commit and Render): `media.takeMade` keeps the peaks, marks the file
+  `app` (the engine's stand-in source with no pages, so Native plays it from
+  Audio Files by its sha) and copies it into the page behind
+  (`openRead`, `importKnown`, then `loadPcm`). songWrite skips them.
+  commit.ts (`commitTracks`: several tracks, 4 at a time, one Undo step),
+  clipTools.ts, process.ts.
+- What a print decodes (`runExport`): only the files on clips of tracks a
+  pass hears (the track and what plays into it; every track for the mix),
+  and only from the start's preroll to the end plus tail (`decodeRange`:
+  WAV and FLAC seek, a zeroed buffer elsewhere; warp sources whole).
+  `runProcess` decodes only the selection. togeda-render skips sources no
+  `--print-input(s)` target plays (its decode cache keeps whole files).
+- Render with Plug-in keeps its print chain loaded 60 s while the settings
+  are the same (`keptRender` in nativeExport.ts; a fresh load once if the
+  kept one fails).
 - `processRun {project, chain (render:…), hash, ch?, from, to, tail, name,
   description, stampAt, bpm, num, den}`: Render with Plug-in
   (`NativeExport.h runProcess`, process.ts): a stretch of one file through a
@@ -857,6 +877,32 @@ page checks and a fallback to the page's own way:
   WebCodecs only when the app can't).
 - **Main's meters** (22) were already the app's in Native (`nativeMeters`);
   engine.ts `peak()` no longer answers 0 while the web engine isn't loaded.
+
+## Keys in the app (Leo 2026-11-30, "make shortcuts desktop native as well", recs 1, 2, 3 and 5)
+
+The page keeps its keys (main.tsx "Keyboard"); the Mac app gets a copy so it can act without waiting for it.
+
+- **The page's side** (`web/src/arrange/appKeys.ts`, `web/src/app.ts` `setKeyMap`/`setKeyState`): `keyMap
+  {keys: [[combo, id], ...]}` for the key set in use, combos in the app's words (modifiers Mod, Ctl, Alt, Shift in
+  that order; `?` is `Shift+/`, `=` both ways), sent with the menus; `keyState {take, free, cue}` four times a
+  second and on focus, pointer and key changes: `take` (Native, no recording, preview, listen view or drag),
+  `free` (Play's keys no field, list, roll, Session View or the Space hand needs now), `cue` (where Play starts,
+  as playFromCursor: `{from, bpm, num, den}`, null while playing). Only the front tab's count (Studio.mm).
+- **Play and Stop** (App.mm `keyDown:`, `keyTransport`): a local key monitor in the app sees Play's keys in the
+  Togeda window first; with `take` and the key `free` it calls `Bridge::keyStop` (stops Native, gives the frame
+  it had played to) or `keyPlay` (cue's place and tempo) and sends the page `event {t: "transport", did, at}`;
+  the page then does the rest of togglePlay without the engine (`appTransport`, `Engine.appDid`): Stop's place
+  is where `at` was heard. Otherwise the key goes to the page as before.
+- **Plug-in windows**: in the app's own plug-in windows the monitor runs Togeda's keys (`pluginKey:`) unless a
+  text field there types, Cmd chords go to the menu bar as before, and arrows, Tab, Esc and Delete stay the
+  plug-in's (`Keys.h pluginKeepsKey`). Helpers get the keys to hand back (`setPluginHelperKeys`, message
+  `keys`; not Cut, Copy, Paste, Select All or Cmd+W) and send `{t: "key", combo, repeat}` (no `inst`) to the
+  app's reader, which calls `onPluginHelperKey`.
+- **App Shortcuts** (`readUserKeys`): NSUserKeyEquivalents' entries for the page's menu items (by name or menu
+  path) go to the page as `event {t: "userKeys", keys: {id: combo}}`; `withUserKeys` makes that the command's
+  only key and takes it from any other. Read when the menus change and when the app comes to the front. A
+  rebound key without Cmd goes straight to the window (`sendEvent:`), never through the menu, so fields type.
+- `Keys.h` names a key press as the page does (US key places, keypad as Num0…NumEnter, Delete for both deletes).
 
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 

@@ -10,6 +10,10 @@ Togeda's keys follow **Pro Tools** first: **Option+→** to the next hit,
 keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
 browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
+In the Togeda app on a Mac, Play and Stop answer at once, your keys work in
+plug-in windows too, and you can give any menu item a key of your own in
+System Settings (see [Keys that answer at once](03-togeda-app.md#keys-that-answer-at-once)).
+
 ## Key sets: Pro Tools, Live or Logic
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
@@ -83,6 +87,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Go to Previous / Next Section | Option+, / Option+. |
 | Add Section at Playhead | Keypad Enter |
 | Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 |
+| Set Loop Start / Set Loop End (at the insert line, or the playhead while playing) | I / O |
 | Go to Position… (type bars, minutes:seconds or timecode) | Option+G, / or Keypad * |
 | Bars or Time in Position | Keypad = |
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |

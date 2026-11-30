@@ -163,6 +163,13 @@ public:
     bool start();
     void stop();
 
+    // Play and Stop from a key in the Togeda app (Leo 2026-11-30, "make shortcuts desktop native as well"): the
+    // app's key goes straight to the native engine, without waiting for the page. Main thread. keyStop stops a
+    // playing (or asked) engine and gives the frame it had played to; false when it wasn't playing. keyPlay plays
+    // from `from` at the tempo there; false without a native engine.
+    bool keyStop(int64_t& at);
+    bool keyPlay(int64_t from, double bpm, int num, int den);
+
     // Main thread, for the window.
     BridgeStatus status() const;
     // A new pairing code; the old one stops working at once.
@@ -323,7 +330,9 @@ private:
         int conn = 0;
         std::shared_ptr<std::atomic<bool>> cancel;
         bool read = false;  // a picture read (pictureRead): runs beside an export
+        bool audio = false;  // a Commit's print into Audio Files: up to kAudioAtOnce run side by side
     };
+    static constexpr int kAudioAtOnce = 4;  // the page's commit.ts AT_ONCE
     std::map<int, ExportRun> exports_;
     std::shared_ptr<HardwareHub> mic_;  // setMic
     std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())

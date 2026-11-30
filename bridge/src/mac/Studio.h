@@ -32,6 +32,10 @@ extern TBStudioTest* gStudioTest;
 // The page's menus for the Mac's menu bar (web/src/app.ts setMenus), and whether a text field there has the keyboard.
 - (void)studioMenus:(NSArray*)menus;
 - (void)studioEditing:(BOOL)on;
+// The page's keys for the app (web/src/arrange/appKeys.ts): its key map ([combo, command id] pairs) and what it
+// needs for itself now ({free: Play's keys it leaves to the app, take, cue: where Play starts}).
+- (void)studioKeyMap:(NSArray*)keys;
+- (void)studioKeyState:(NSDictionary*)state;
 // The song open in the window now (its folder under ~/Music/Togeda), or nil:
 // exports offer its Bounced Files.
 - (NSString*)studioSongFolder;
@@ -63,6 +67,8 @@ extern TBStudioTest* gStudioTest;
 - (void)openPath:(NSString*)path;
 // Tells the page that an update is downloaded (its bar shows Restart).
 - (void)updateReady:(NSString*)version;
+// An event for the front tab's page (web/src/app.ts AppEvent): Play or Stop the app did, App Shortcuts' keys.
+- (void)appEvent:(NSDictionary*)event;
 // Project tabs (Leo 2026-11-30): each its own page; the page draws the tab row.
 @property(readonly) BOOL pageTabs;  // the page draws the tab row (an older web build doesn't)
 @property(readonly) BOOL canReopenTab;

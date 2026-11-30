@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "Host.h"
 #include "Util.h"
@@ -50,6 +51,14 @@ PluginProcess pluginProcess();
 // plug-in windows in front, Front.h). Any thread.
 void setPluginHelperSetting(const std::string& name, bool on);
 
+// Togeda's keys in plug-in windows (Leo 2026-11-30, as in Logic and Live): the keys every helper hands back to the
+// app when one of its plug-in windows has the keyboard and no text field (combos in the page's words, "Space",
+// "Shift+ArrowLeft"), now and when it starts; and where the app hears them (any thread). Any thread.
+void setPluginHelperKeys(const std::vector<std::string>& combos);
+void onPluginHelperKey(std::function<void(const std::string& combo, bool repeat)> f);
+// In a helper: hands a key back to the app (main thread).
+void pluginHelperKey(const std::string& combo, bool repeat);
+
 // For main(): runs `--plugins <format> <dataDir>` here (the helper side),
 // before anything else starts. `makeHost` makes the format's host in this
 // process; `post` runs a function on the main thread; `runMain` first hands
@@ -62,6 +71,8 @@ struct HelperHooks {
     std::function<void(const std::function<void(std::function<void()> quit)>& setQuit)> runMain;
     // A setting from the bridge ("front": keep plug-in windows in front). Main thread.
     std::function<void(const std::string& name, bool on)> setting;
+    // The keys to hand back to the app (setPluginHelperKeys). Main thread.
+    std::function<void(const std::vector<std::string>& combos)> keys;
     // True on the main thread (`post`'s); unset: never assumed.
     std::function<bool()> onMain;
 };

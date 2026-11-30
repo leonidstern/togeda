@@ -55,7 +55,7 @@ import { INSERT_LINE } from "./ui/Inserts";
 import { units } from "./ui/TrackView";
 import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/client";
 import { DropoutLog, LinkDropWatch } from "./dropouts";
-import { commitProblem, commitTrack } from "./commit";
+import { commitProblem, commitTrack, commitTracks } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from "./kitMake";
@@ -139,7 +139,8 @@ import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly, trashLocalProject } from "../localProjects";
 import { albumMix } from "../albumMix";
-import { checkForUpdates, inTabs, inWinApp, openOutside, recentProjects, setBusy, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { checkForUpdates, inTabs, inWinApp, onAppEvent, openOutside, recentProjects, setBusy, setKeyMap, setKeyState, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { appCombos, fakeKey, keyMapOf, withUserKeys } from "./appKeys";
 import { mountTabBar } from "../tabBar";
 import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
@@ -5974,6 +5975,16 @@ function toggleSnap() {
   ui.bump();
 }
 /** L: loop the selection (Live's Cmd+L, which the browser takes); without one, loop on/off. */
+/** Set Loop Start / Set Loop End at the insert line (the playhead while playing). */
+function setLoopEdge(which: "start" | "end") {
+  const L = st.loop, has = L.e > L.s, len = has ? L.e - L.s : 4 * model.ticksPerBar();
+  const at = Math.max(0, Math.round(editPoint()));
+  if (which === "start") st.loop = { ...L, s: at, e: has && L.e > at ? L.e : at + len };
+  else if (at <= 0) return;
+  else st.loop = { ...L, s: has && L.s < at ? L.s : Math.max(0, at - len), e: at };
+  applyLoop();
+  ui.bump();
+}
 function loopSelection() {
   const r = selectionRange();
   if (!r) { toggleLoop(); return; }
@@ -6446,6 +6457,10 @@ commands.push(
   { id: "forward", label: "Forward One Bar", group: "Transport", keys: [".", "Num2"], run: () => jumpBars(1), viewer: true },
   ...(RECORDING ? [{ id: "record", label: "Record", group: "Transport", keys: ["R", "F9"], run: () => ctx.act.record() } as Command] : []),
   { id: "loop", label: "Loop Selection / Loop On or Off", group: "Transport", keys: ["Mod+Shift+L", "L", "Num4"], run: loopSelection, viewer: true },
+  // In and out, as in picture editors (Leo 2026-11-30, "start loop end loop should have shortcut there like in live"):
+  // the loop's start or end at the insert line, else the playhead; the loop keeps its length when it would turn round.
+  { id: "loop-start", label: "Set Loop Start", group: "Transport", keys: ["I"], run: () => setLoopEdge("start"), viewer: true },
+  { id: "loop-end", label: "Set Loop End", group: "Transport", keys: ["O"], run: () => setLoopEdge("end"), viewer: true },
   { id: "add-section", label: "Add Section at Playhead", group: "Transport", keys: ["NumEnter"], run: () => addSection(playheadTick()) },
   { id: "section-prev", label: "Go to Previous Section", group: "Transport", keys: ["Alt+,"], run: () => jumpSection(-1), viewer: true },
   { id: "section-next", label: "Go to Next Section", group: "Transport", keys: ["Alt+."], run: () => jumpSection(1), viewer: true },
@@ -6611,8 +6626,10 @@ commands.push(
     menuLabel: () => (trackIs((t) => !!t.off) ? "Make Active" : "Make Inactive"), enabled: () => trackIs((t) => !t.vca) },
   { id: "protect-track", label: "Protect Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) protectTracks(st.selectedTrack); },
     checked: () => !!st.selectedTrack && !!model.protectedBy(st.selectedTrack), enabled: () => trackIs((t) => !t.group && !t.vca) },
-  { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void commit(st.selectedTrack); },
-    enabled: () => trackIs((t) => !t.group && chains(model).some((x) => x.id === t.id) && !committing.has(t.id)) },
+  // Several selected tracks commit together (Leo 2026-11-30, rec 3): the selected ones with plug-ins on.
+  { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => void commit(commitPicks()),
+    menuLabel: () => (commitPicks().length > 1 ? `Commit ${commitPicks().length} Tracks` : "Commit Track"),
+    enabled: () => commitPicks().length > 0 && !commitPicks().some((id) => committing.has(id)) },
   { id: "combine-kit", label: "Combine into Kit", group: "Tracks", keys: [], run: () => void combineKit(kitPicks()),
     menuLabel: () => (kitPicks().length > 1 ? `Combine ${kitPicks().length} Tracks into Kit` : "Combine into Kit"),
     enabled: () => inApp && isMac && kitPicks().length > 1 && !kitPicks().some((id) => kitBusy.has(id)) },
@@ -6835,6 +6852,8 @@ const LOGIC_KEYS: Record<string, string[]> = {
   "shortcuts": ["Mod+/", "Alt+K"],
 };
 const SET_KEYS: Record<KeySet, Record<string, string[]>> = { pt: {}, live: LIVE_KEYS, logic: LOGIC_KEYS };
+/** Keys set in System Settings › Keyboard › App Shortcuts for Togeda's menu items, in the Togeda app on a Mac (./appKeys.ts): they win. */
+let userKeys: Record<string, string> = {};
 const SET_TEXT: Record<KeySet, Record<string, string>> = {
   pt: {}, live: {}, logic: { "go-section": "1 to 9 or Keypad 1 to 9" },
 };
@@ -6844,7 +6863,7 @@ const PT_TEXT = new Map(commands.map((c) => [c.id, c.keyText]));
 function setKeySet(set: KeySet, bump = true) {
   keySet = set;
   for (const c of commands) {
-    c.keys = SET_KEYS[set][c.id] ?? PT_KEYS.get(c.id) ?? [];
+    c.keys = withUserKeys(SET_KEYS[set][c.id] ?? PT_KEYS.get(c.id) ?? [], c.id, userKeys);
     c.keyText = SET_TEXT[set][c.id] ?? PT_TEXT.get(c.id);
   }
   if (bump) ui.bump();
@@ -6998,6 +7017,85 @@ addEventListener("keydown", (ev) => {
   cmdFrom = "key";
   c.run();
 });
+
+// ---------- Keys in the Togeda app (Leo 2026-11-30, "make shortcuts desktop native as well"; ./appKeys.ts) ----------
+
+// What the app may do itself now: Play and Stop in Native, with the keys this page doesn't need for itself
+// (a field, list, roll or the Space hand has them), from where Play would start (as playFromCursor).
+let cueSent: { from: number; tick: number } | null = null;
+function appKeyState() {
+  const play = commands.find((c) => c.id === "play");
+  const t = (document.activeElement as HTMLElement | null) ?? document.body;
+  const take = !!play && engine.ready && engine.nativeOn && !LISTEN && !rec.on && !cueing && !dragging() && clipPreviewAt() === null && canRun(play);
+  const free = !take || !play ? [] : play.keys.filter((k) => {
+    const ev = fakeKey(k) as KeyboardEvent;
+    if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return false;
+    if (k === "Space" && overTimeline) return false; // held, Space is the hand there
+    return !(st.view === "session" && /^(Enter|Escape|Backspace|Arrow)/.test(ev.key)); // the Session View's own (sessionKey)
+  }).flatMap(appCombos);
+  let cue = null;
+  cueSent = null;
+  if (take && !engine.playing() && !launcher.playing()) {
+    const at = st.range ? Math.min(st.range.s, st.range.e) : mark?.tick;
+    const moved = playheadWins && playheadWins.mark === mark && playheadWins.range === st.range;
+    const tick = Math.max(0, at !== undefined && !moved ? at : st.stopTick);
+    const [num, den] = model.sigAt(tick);
+    cue = { from: model.ticksToFrames(tick), bpm: model.bpmAt(tick), num, den };
+    cueSent = { from: cue.from, tick };
+  }
+  setKeyState({ take, free, cue });
+}
+/** Where the playhead was heard when the engine had played to frame `raw` (heardTick, for one frame). */
+function heardAt(raw: number): number {
+  const lag = heardLagMs() / 1000 * model.rate();
+  if (raw >= engine.from && raw - engine.from < lag) return model.framesToTicks(engine.from);
+  const L = st.loop;
+  let t = model.framesToTicks(raw - lag);
+  if (L.on && L.e > L.s && !launcher.playing() && t < L.s && model.framesToTicks(raw) >= L.s) t = L.e - (L.s - t);
+  return Math.max(0, t);
+}
+/** The app played or stopped Native on a key, at once: the rest of Play and Stop here (togglePlay's, without the engine). */
+function appTransport(did: "play" | "stop", at: number) {
+  if (LISTEN) return;
+  ownTransport();
+  cmdFrom = "key";
+  trace.event("cmd", { id: "play", from: "app" });
+  cueing = null;
+  locating = null;
+  if (did === "stop") {
+    autoStop();
+    st.stopTick = stopReturns() && playStart !== null ? playStart : heardAt(at); // where it was heard (Leo 2026-11-30, "exact moment")
+    endStopAt(); launcher.stopped(); dirtyEngine = true;
+    engine.appDid(false, at);
+    sync.setPresence({ play: null });
+    showTick(st.stopTick);
+  } else {
+    stopClipPreview();
+    if (!engine.started) engine.start();
+    st.stopTick = cueSent?.from === at ? cueSent.tick : model.framesToTicks(at);
+    playheadWins = null;
+    endStopAt();
+    engine.appDid(true, at);
+    playStart = st.stopTick;
+    followPaused = false;
+    dirtyEngine = true;
+  }
+  invalidate(false);
+  ui.bump();
+  appKeyState();
+}
+if (inApp && !inWinApp) {
+  onAppEvent((e) => {
+    if (e.t === "transport") appTransport(e.did, e.at);
+    if (e.t === "userKeys") { userKeys = e.keys; setKeySet(keySet); }
+  });
+  // Said again when it may have changed: focus, the pointer over the timeline, a click or key, and 4 times a second.
+  const soon = () => setTimeout(appKeyState, 0);
+  for (const t of ["focusin", "focusout", "pointerup", "keyup"] as const) addEventListener(t, soon, true);
+  canvasEl.addEventListener("pointerenter", soon);
+  canvasEl.addEventListener("pointerleave", soon);
+  setInterval(appKeyState, 250);
+}
 
 // ---------- Right-click menus ----------
 
@@ -7453,29 +7551,42 @@ function trackColors(n = 1): MenuEntry {
   return { id: "color", label: n > 1 ? `Color of ${n} Tracks` : "Track Color",
     items: TRACK.map((hex, i) => cmd(`track-color-${i}`, { swatch: hex })) };
 }
-// Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it.
+// Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it; several selected
+// tracks print together (rec 3), one Undo step.
 const committing = new Set<string>();
-async function commit(id: string) {
-  const t = model.track(id);
-  if (!t || !canEdit() || committing.has(id)) return;
-  const problem = commitProblem(model, t, bridge);
-  if (problem) { toast(problem); return; }
-  committing.add(id);
-  if (!await originalsFirst(media, model.clips().filter((c) => c.span.t === id).map((c) => c.blob), "Commit Track", "Commit")) { committing.delete(id); return; }
+/** The selected tracks Commit Track takes: audio tracks with plug-ins on (the selected one alone when only it is). */
+function commitPicks(): string[] {
+  const withFx = new Set(chains(model).map((x) => x.id));
+  return selTracks().filter((id) => { const t = model.track(id); return !!t && !t.group && withFx.has(id); });
+}
+async function commit(ids: string[]) {
+  ids = ids.filter((id) => !committing.has(id));
+  const tracks = ids.map((id) => model.track(id)).filter((t): t is NonNullable<typeof t> => !!t);
+  if (!tracks.length || !canEdit()) return;
+  for (const t of tracks) {
+    const problem = commitProblem(model, t, bridge);
+    if (problem) { toast(problem); return; }
+  }
+  const what = tracks.length > 1 ? `${tracks.length} tracks` : tracks[0].name;
+  for (const t of tracks) committing.add(t.id);
+  const done = () => { for (const t of tracks) committing.delete(t.id); };
+  if (!await originalsFirst(media, model.clips().filter((c) => ids.includes(c.span.t)).map((c) => c.blob), "Commit Track", "Commit")) { done(); return; }
   const release = holdReload("Commit Track"); // Reload (the update bar) asks first
   let shown = -1;
-  toast(`Committing ${t.name}…`);
+  toast(`Committing ${what}…`);
   try {
-    const nid = await commitTrack({ model, media, engine, bridge, undo, progress: (d) => {
+    const nids = await commitTracks({ model, media, engine, bridge, undo, progress: (d) => {
       const pct = Math.floor(d * 10) * 10;
-      if (pct !== shown) { shown = pct; toast(`Committing ${t.name}… ${pct}%`); }
-    } }, id);
-    st.selectedTrack = nid;
-    reveal(nid, null);
-    toast(`Committed ${t.name} to a new track. The original is muted with its plug-ins off; ${keyLabel("Mod+Z")} undoes it.`);
+      if (pct !== shown) { shown = pct; toast(`Committing ${what}… ${pct}%`); }
+    } }, tracks.map((t) => t.id));
+    st.selectedTrack = nids[0];
+    reveal(nids[0], null);
+    toast(tracks.length > 1
+      ? `Committed ${tracks.length} tracks to new tracks. The originals are muted with their plug-ins off; ${keyLabel("Mod+Z")} undoes it.`
+      : `Committed ${what} to a new track. The original is muted with its plug-ins off; ${keyLabel("Mod+Z")} undoes it.`);
   } catch (e) {
-    toast(`Couldn't commit ${t.name}: ${(e as Error).message}`);
-  } finally { committing.delete(id); release(); }
+    toast(`Couldn't commit ${what}: ${(e as Error).message}`);
+  } finally { done(); release(); }
 }
 // Right-clicking anywhere else while a menu is open just closes it.
 addEventListener("contextmenu", (ev) => {
@@ -8914,7 +9025,7 @@ const menuBar = (() => {
           { enabled: !!collab?.canComment(), keys: keyLabel(commentKey(keySet)) }),
         cmdItem("comment-prev"), cmdItem("comment-next"), "-",
         cmdItem("cut-prev"), cmdItem("cut-next"), "-",
-        cmdItem("loop"), cmdItem("stop-return"),
+        cmdItem("loop"), cmdItem("loop-start"), cmdItem("loop-end"), cmdItem("stop-return"),
       ] },
       { title: "Audio", items: [
         ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void startNative()), "-" as const] : []),
@@ -8951,7 +9062,11 @@ const menuBar = (() => {
 })();
 if (inApp) {
   // A tab behind doesn't own the menu bar (setMenus ignores it): not built either; it sends them on coming to the front.
-  const send = () => { if (tabs.front()) setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))()); };
+  const send = () => {
+    if (!tabs.front()) return;
+    setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))());
+    setKeyMap(keyMapOf(commands)); // the app's copy, for Play and Stop and plug-in windows (./appKeys.ts)
+  };
   // Sent again when what they show may have changed: at most 4 times a second, and once a second
   // for what changes without a signal (the playhead's Play/Stop, the Undo name after a peer's edit).
   let queued = false;
@@ -9076,6 +9191,7 @@ function browserMenus(inWin = false): MenuEntry[] {
   /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
   tools: {
     commit: (id: string) => commitTrack({ model, media, engine, bridge, undo }, id),
+    commitMany: (ids: string[]) => commitTracks({ model, media, engine, bridge, undo }, ids),
     consolidate: (tracks: string[], s: number, e: number) => consolidate(toolDeps, tracks, s, e),
     process: (ids: string[], plugin: { id: string; name: string }, params: Record<string, number>) =>
       processClips({ model, media, bridge, project, undo }, model.clips().filter((c) => ids.includes(c.id)),

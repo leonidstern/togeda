@@ -132,6 +132,8 @@ const message = z.discriminatedUnion("t", [
       channels: z.int(), peakDb: z.nullable(z.number()), overs: num, size: num,
       // Made for the project's Audio Files (Commit Track, Consolidate, Render with Plug-in in the app).
       hash: z.optional(z.string().check(z.regex(/^[0-9a-f]{64}$/))), frames: z.optional(num),
+      // Its waveform (peaks-v1, base64), so the window takes it without reading the file back (Leo 2026-11-30, rec 1).
+      peaks: z.optional(z.string().check(z.maxLength(40_000_000), z.regex(/^[A-Za-z0-9+/]*={0,2}$/))),
       // Share Copy made in the app (pictureRead "copy"): its picture size.
       w: z.optional(z.int()), h: z.optional(z.int()),
     })).check(z.maxLength(600)),

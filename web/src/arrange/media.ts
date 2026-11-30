@@ -22,7 +22,15 @@ export type Audio = {
   disk?: DiskFile;
   /** Bumped when better audio replaces it (proxy, then original). */
   version: number;
+  /**
+   * Made by the Togeda app in the project's folder (rec 1): Native plays it from there, this page has only its
+   * waveform until its own copy comes in behind it (Media.takeMade). The browser engine hears silence meanwhile.
+   */
+  app?: boolean;
 };
+
+/** A file the app made in the project's Audio Files (./nativeExport.ts MadeFile): what it said, and a reader. */
+export type Made = { hash: string; name: string; frames: number; channels: number; size: number; peaks: Uint8Array | null; read(): Promise<File> };
 /** A decoded file in this browser's storage (web/src/media/worker.ts layout): interleaved float32, `stride` channels. */
 export type DiskFile = { path: string; stride: number };
 /** Files at least this long (device frames, 30 s) play from disk once decoded there, when streaming is on. */
@@ -359,6 +367,45 @@ export class Media {
     const [r] = await this.pipe.importFiles([file]);
     if (!r || "error" in r) throw new Error(r && "error" in r ? r.error : "import failed");
     return this.added(r.meta);
+  }
+
+  /**
+   * A file the Togeda app made in the project's folder (Leo 2026-11-30, rec 1): with its hash, length and
+   * waveform it is the project's at once (Native plays it from the folder), and this page's own copy is read and
+   * kept behind it. Without them (an older app) it is read and imported first, as before.
+   */
+  async takeMade(m: Made): Promise<MediaInfo> {
+    const have = this.audio.get(m.hash);
+    if (have && !have.app) return this.infoOf(m.hash, m.channels, m.frames); // the same sound again (a print kept, a redo)
+    if (!have && (!m.peaks || !(m.frames > 0) || !(await this.pipe.keepPeaks(m.hash, m.peaks)))) return this.importFile(await m.read());
+    const name = m.name.replace(/\.[^.]+$/, "");
+    if (name) this.names.set(m.hash, name);
+    this.mine.add(m.hash);
+    if (!have) {
+      this.audio.set(m.hash, { channels: null, count: Math.min(2, m.channels), frames: m.frames, version: 1, app: true });
+      await this.loadPeaks(m.hash);
+      this.notify(m.hash);
+      void this.copyMade(m);
+    }
+    const info = this.infoOf(m.hash, m.channels, m.frames);
+    for (const cb of this.addedListeners) cb(info);
+    return info;
+  }
+  private infoOf(hash: string, channels: number, frames: number): MediaInfo {
+    return { hash, name: this.names.get(hash) ?? "Audio", rate: RATE, channels, frames: this.audio.get(hash)?.frames ?? frames };
+  }
+  /** The page's own copy of a file the app made: read, kept and loaded as an import's, then it replaces the stand-in. */
+  private async copyMade(m: Made) {
+    for (let tries = 0; tries < 3; tries++) {
+      try {
+        await this.pipe.importKnown(await m.read(), m.hash);
+        await this.loadPcm(m.hash);
+        return;
+      } catch (e) {
+        console.warn("media: the app's file didn't come in", m.hash, e);
+        await new Promise((ok) => setTimeout(ok, 2000 * (tries + 1)));
+      }
+    }
   }
 
   /** A warped clip rendered at its stretched length (MediaPipeline.importWarped). */

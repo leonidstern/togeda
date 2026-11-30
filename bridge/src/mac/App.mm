@@ -28,6 +28,7 @@
 #include "Bridge.h"
 #include "ClapHost.h"
 #include "Front.h"
+#include "Keys.h"
 #include "Panel.h"
 #include "RemoteHost.h"
 #include "Scan.h"
@@ -418,6 +419,14 @@ static CGFloat panelHeight(CGFloat top) {
     BOOL _menusWaiting;
     BOOL _menuWatch;
     BOOL _pageEditing;                      // a text field in the page has the keyboard
+    // Keys in the app (Leo 2026-11-30, "make shortcuts desktop native as well"; web/src/arrange/appKeys.ts):
+    NSDictionary<NSString*, NSString*>* _keyMap;  // the key set in use: combo (Keys.h words) to command id
+    NSSet<NSString*>* _keyFree;   // Play's keys the page doesn't need now (no field, list or hand has them)
+    BOOL _keyTake;                // the app may play and stop Native itself (no recording, preview or listen view)
+    NSDictionary* _keyCue;        // where Play starts: {from, bpm, num, den}; nil until the page says again
+    NSDictionary* _userKeys;      // App Shortcuts' keys for the page's items (id: combo), as last sent
+    NSSet<NSString*>* _userCombos;
+    id _keyMonitor;
     BOOL _loginLaunch;
     NSMutableArray<NSString*>* _pendingOpens;  // song files opened before the bridge was up
     NSString* _songFolder;  // the song open in the Togeda window (SongFolders.h), nil when none
@@ -642,6 +651,7 @@ static NSString* projectPathIn(NSString* link) {
     [self buildWindow];
     if (!tbHeadless()) [self buildStatusItem];
     _bridge->start();
+    [self watchKeys];
     // Plug-in windows hide while another app is in front (Front.h showPluginWindows).
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
                                                        selector:@selector(frontAppChanged:)
@@ -1187,8 +1197,11 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     // Only the item's own chord counts: the last event can be an older key (the
     // test driver's menu op, headless agents), and then the menu still runs it.
     NSEvent* e = NSApp.currentEvent;
-    const bool chord = e.type == NSEventTypeKeyDown && item.keyEquivalent.length &&
-                       [e.charactersIgnoringModifiers.lowercaseString isEqualToString:item.keyEquivalent.lowercaseString];
+    // A key rebound in App Shortcuts (AppKit puts it on the item itself) is in the page's key map too.
+    const bool chord = e.type == NSEventTypeKeyDown &&
+                       ((item.keyEquivalent.length &&
+                         [e.charactersIgnoringModifiers.lowercaseString isEqualToString:item.keyEquivalent.lowercaseString]) ||
+                        [_keyMap[comboOf(e)] isEqualToString:cmd]);
     if (chord && e.window == _studio.window && ![_pageOwnKeys containsObject:cmd]) return;
     if (!_studio.open) [self showStudio:nil];
     [_studio runCommand:cmd];
@@ -1230,14 +1243,161 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     if (_pageItems && [shape isEqualToString:_pageShape ?: @""]) {
         for (NSDictionary* m in menus) if ([m isKindOfClass:NSDictionary.class]) [self update:m[@"items"]];
         for (NSMenuItem* top in NSApp.mainMenu.itemArray) if (top.submenu) [self layoutKeys:top.submenu];
+        [self readUserKeys];
         return;
     }
     _pageShape = shape;
     // Rebuilding the bar while it's open would close the menu under the pointer.
     if (_menuOpen) _menusWaiting = YES;
     else [self buildMenu];
+    [self readUserKeys];
 }
 - (void)studioEditing:(BOOL)on { _pageEditing = on; }
+
+// ---------- Keys in the app (Leo 2026-11-30, "make shortcuts desktop native as well") ----------
+//
+// The page keeps its keys and sends the app its key map (combo: command, in the key set in use), what it
+// needs for itself right now and where Play would start (web/src/arrange/appKeys.ts). With that the app
+// 1) plays and stops Native at once on Play's keys, never waiting for a busy page, and tells the page after;
+// 2) runs Togeda's keys pressed in a plug-in window (this process's and the helpers'), unless a text field
+//    there has the keyboard or it's a key plug-ins move with (Keys.h pluginKeepsKey), as Logic and Live do;
+// 5) reads keys set in System Settings › Keyboard › App Shortcuts for Togeda's menu items and hands them to
+//    the page as those commands' keys (a key rebound without Cmd never reaches the menu, so typing still works).
+
+- (void)studioKeyMap:(NSArray*)keys {
+    NSMutableDictionary* map = [NSMutableDictionary new];
+    for (NSArray* k in keys)
+        if ([k isKindOfClass:NSArray.class] && k.count == 2 && [k[0] isKindOfClass:NSString.class] && [k[1] isKindOfClass:NSString.class] &&
+            !map[k[0]])
+            map[k[0]] = k[1];
+    _keyMap = map;
+    // The helpers hand back the keys a plug-in window doesn't keep: not Cut, Copy, Paste and Select All, which
+    // stay a plug-in's own as in this process's windows (editProxy:).
+    NSSet* edits = [NSSet setWithArray:@[ @"copy", @"cut", @"paste", @"select-all" ]];
+    std::vector<std::string> helper;
+    for (NSString* combo in map)
+        if (!pluginKeepsKey(combo) && ![edits containsObject:map[combo]] && ![combo isEqualToString:@"Mod+W"]) helper.push_back(combo.UTF8String);
+    std::sort(helper.begin(), helper.end());
+    setPluginHelperKeys(helper);
+}
+
+- (void)studioKeyState:(NSDictionary*)msg {
+    NSMutableSet* free = [NSMutableSet new];
+    if ([msg[@"free"] isKindOfClass:NSArray.class])
+        for (id k in msg[@"free"]) if ([k isKindOfClass:NSString.class]) [free addObject:k];
+    _keyFree = free;
+    _keyTake = [msg[@"take"] isKindOfClass:NSNumber.class] && [msg[@"take"] boolValue];
+    NSDictionary* cue = [msg[@"cue"] isKindOfClass:NSDictionary.class] ? msg[@"cue"] : nil;
+    _keyCue = cue && [cue[@"from"] isKindOfClass:NSNumber.class] ? cue : nil;
+}
+
+- (void)watchKeys {
+    if (_keyMonitor || !_studio) return;
+    __weak AppDelegate* weakSelf = self;
+    _keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* e) {
+      AppDelegate* me = weakSelf;
+      return me ? [me keyDown:e] : e;
+    }];
+    onPluginHelperKey([weakSelf](const std::string& combo, bool repeat) {
+        NSString* c = [NSString stringWithUTF8String:combo.c_str()];
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf pluginKey:c repeat:repeat]; });
+    });
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(readUserKeys) name:NSApplicationDidBecomeActiveNotification object:nil];
+}
+
+- (NSEvent*)keyDown:(NSEvent*)e {
+    NSString* combo = comboOf(e);
+    NSWindow* w = e.window;
+    if (!combo || !w || !_studio) return e;
+    const BOOL cmd = (e.modifierFlags & NSEventModifierFlagCommand) != 0;
+    if (w == _studio.window) {
+        // Play and Stop: in the app, now (1).
+        if ([_keyMap[combo] isEqualToString:@"play"] && [_keyFree containsObject:combo] && !_pageEditing) {
+            if (e.ARepeat || [self keyTransport]) return nil;
+        }
+        // A key rebound without Cmd goes to the page, which runs it (never to the menu, which would take it
+        // from a text field).
+        if (!cmd && [_userCombos containsObject:combo]) { [w sendEvent:e]; return nil; }
+        return e;
+    }
+    if ([w.identifier isEqualToString:kPluginWindowId]) {
+        // Typing in the plug-in: its own, never the menu's.
+        if ([w.firstResponder isKindOfClass:NSText.class]) {
+            if (cmd) return e;
+            [w sendEvent:e];
+            return nil;
+        }
+        if (cmd) return e;  // Cmd chords: the menu bar, as before
+        return [self pluginKey:combo repeat:e.ARepeat] ? nil : e;
+    }
+    if (!cmd && [_userCombos containsObject:combo]) { [w sendEvent:e]; return nil; }  // Settings, sheets
+    return e;
+}
+
+// One of Togeda's keys in a plug-in window: Togeda runs it (2). NO: the plug-in keeps it.
+- (BOOL)pluginKey:(NSString*)combo repeat:(BOOL)repeat {
+    NSString* cmd = _keyMap[combo];
+    if (!cmd || !_studio || pluginKeepsKey(combo)) return NO;
+    if ([cmd isEqualToString:@"play"]) {
+        if (!repeat && ![self keyTransport]) [_studio runCommand:cmd];
+        return YES;
+    }
+    [_studio runCommand:cmd];
+    return YES;
+}
+
+// Play or Stop in the app's engine, then the page is told (it keeps the playhead, Follow and the rest).
+// NO when the app can't (not Native, nothing to play from yet): the page runs it.
+- (BOOL)keyTransport {
+    if (!_bridge || !_keyTake) return NO;
+    int64_t at = 0;
+    if (_bridge->keyStop(at)) {
+        [_studio appEvent:@{@"t" : @"transport", @"did" : @"stop", @"at" : @(at)}];
+        return YES;
+    }
+    NSDictionary* c = _keyCue;
+    if (!c) return NO;
+    const double bpm = [c[@"bpm"] isKindOfClass:NSNumber.class] ? [c[@"bpm"] doubleValue] : 120;
+    const int num = [c[@"num"] isKindOfClass:NSNumber.class] ? [c[@"num"] intValue] : 4;
+    const int den = [c[@"den"] isKindOfClass:NSNumber.class] ? [c[@"den"] intValue] : 4;
+    if (!_bridge->keyPlay([c[@"from"] longLongValue], bpm, num, den)) return NO;
+    _keyCue = nil;  // the page says where the next Play starts
+    [_studio appEvent:@{@"t" : @"transport", @"did" : @"play", @"at" : c[@"from"]}];
+    return YES;
+}
+
+// App Shortcuts' keys for Togeda's menu items (5): by the item's name, or its menu path (ESC before each menu's
+// name: "\033View\033Zoom In"), as System Settings writes them.
+static void collectUserKeys(NSMenu* menu, NSString* path, NSDictionary* user, NSDictionary* ids, NSMapTable* names,
+                            NSMutableDictionary* out) {
+    for (NSMenuItem* i in menu.itemArray) {
+        NSString* name = [names objectForKey:i] ?: i.title;
+        NSString* here = [NSString stringWithFormat:@"%@\033%@", path, name];
+        if (i.submenu) { collectUserKeys(i.submenu, here, user, ids, names, out); continue; }
+        NSString* cmd = ids[[NSValue valueWithNonretainedObject:i]];
+        if (!cmd || i.hidden) continue;
+        NSString* combo = comboOfUserKey(user[here] ?: user[name]);
+        if (combo) out[cmd] = combo;
+    }
+}
+
+- (void)readUserKeys {
+    if (!_studio || !_pageItems) return;
+    NSDictionary* user = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"NSUserKeyEquivalents"];
+    NSMutableDictionary* out = [NSMutableDictionary new];
+    if (user.count) {
+        NSMutableDictionary* ids = [NSMutableDictionary new];
+        for (NSString* cmd in _pageItems) ids[[NSValue valueWithNonretainedObject:_pageItems[cmd]]] = cmd;
+        NSMapTable* names = [NSMapTable strongToStrongObjectsMapTable];
+        for (NSMenuItem* i in _keyText) [names setObject:[_keyText objectForKey:i].firstObject forKey:i];
+        for (NSMenuItem* top in NSApp.mainMenu.itemArray)
+            if (top.submenu) collectUserKeys(top.submenu, [@"\033" stringByAppendingString:top.submenu.title], user, ids, names, out);
+    }
+    _userCombos = [NSSet setWithArray:out.allValues];
+    if ([out isEqualToDictionary:_userKeys ?: @{}]) return;
+    _userKeys = out;
+    [_studio appEvent:@{@"t" : @"userKeys", @"keys" : out}];
+}
 
 - (BOOL)pluginWindowIsKey {
     return [NSApp.keyWindow.identifier isEqualToString:kPluginWindowId];

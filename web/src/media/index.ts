@@ -263,6 +263,25 @@ export class MediaPipeline extends EventTarget {
     return out;
   }
 
+  /**
+   * A file the Togeda app made in the project's folder (Commit Track, Consolidate, Render with Plug-in: Leo
+   * 2026-11-30, rec 1), kept here too: the app named its hash, so it isn't hashed again. Uploads like an import.
+   */
+  async importKnown(file: File, hash: string): Promise<Meta> {
+    const r = await this.call<{ meta: Meta; persistent: boolean }>({ op: "import", blob: file, name: file.name, rate: this.opts.rate, hash });
+    if (!r.persistent) this.memory.set(r.meta.hash, file);
+    this.dispatchEvent(new CustomEvent("peaks", { detail: { hash: r.meta.hash } }));
+    await this.queueUpload(r.meta.hash, r.meta.name, r.meta.size);
+    return r.meta;
+  }
+
+  /** A file's waveform from elsewhere (the app's, rec 1), kept as its own would be: peaks() reads it. */
+  async keepPeaks(hash: string, bytes: Uint8Array): Promise<boolean> {
+    if (!parsePeaks(bytes)) return false;
+    await this.call({ op: "storePeaks", hash, bytes });
+    return true;
+  }
+
   /** Imports a recorded take (mono or stereo float, interleaved) as 24-bit FLAC (ENG-80). */
   async importTake(pcm: Float32Array, channels: number, name: string): Promise<Meta> {
     return this.importRendered(await this.call<{ meta: Meta; persistent: boolean }>(

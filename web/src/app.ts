@@ -11,7 +11,11 @@ type Reply = { id: number; error?: string } & Record<string, unknown>;
 export type AppEvent = { t: "updateReady"; version: string }
   | { t: "window"; maximized: boolean; fullScreen: boolean }
   | { t: "recents"; list: string[] }
-  | { t: "tabs"; me: string; tabs: AppTab[] };
+  | { t: "tabs"; me: string; tabs: AppTab[] }
+  // Keys in the app (./arrange/appKeys.ts): Play or Stop the app did on a key (at: the engine's frame), and keys set in
+  // System Settings › Keyboard › App Shortcuts for Togeda's menu items (command id: combo).
+  | { t: "transport"; did: "play" | "stop"; at: number }
+  | { t: "userKeys"; keys: Record<string, string> };
 /** One project tab of the Togeda window (bridge/src/mac/Studio.mm): asleep tabs have no page, so no plug-ins. */
 export type AppTab = { id: string; name: string; project: string; front: boolean; asleep: boolean; playing: boolean; changed: boolean; color: string };
 
@@ -133,6 +137,30 @@ if (inApp) {
   addEventListener("pointerdown", later, true);
 }
 
+// Keys in the app (./arrange/appKeys.ts, bridge/src/mac/App.mm): the key map of the key set in use, and what the
+// page needs for itself now. Sent when they change, by the tab in front (the app ignores the others').
+export type KeyState = { take: boolean; free: string[]; cue: { from: number; bpm: number; num: number; den: number } | null };
+let keyMapSent = "", keyStateSent = "";
+let keyMapLast: [string, string][] | null = null, keyStateLast: KeyState | null = null;
+export function setKeyMap(keys: [string, string][]): void {
+  if (!inApp || inWinApp) return;
+  keyMapLast = keys;
+  if (inTabs && !tabs.front()) return;
+  const json = JSON.stringify(keys);
+  if (json === keyMapSent) return;
+  keyMapSent = json;
+  tell({ t: "keyMap", keys });
+}
+export function setKeyState(state: KeyState): void {
+  if (!inApp || inWinApp) return;
+  keyStateLast = state;
+  if (inTabs && !tabs.front()) return;
+  const json = JSON.stringify(state);
+  if (json === keyStateSent) return;
+  keyStateSent = json;
+  tell({ t: "keyState", ...state });
+}
+
 // What quitting or an update's restart would cut off: the app asks before
 // either (Leo 2026-11-08, best practices: never restart while playing,
 // recording or exporting).
@@ -234,6 +262,7 @@ if (inTabs) {
     if (front === tabFront) return;
     tabFront = front;
     if (front && menusLast) { menusSent = ""; setMenus(menusLast, menuRunner ?? (() => {})); }
+    if (front) { keyMapSent = keyStateSent = ""; if (keyMapLast) setKeyMap(keyMapLast); if (keyStateLast) setKeyState(keyStateLast); }
     for (const f of frontListeners) f(front);
   });
   // Before the menus: the app adds its tab items (Close Tab, Reopen Closed Tab) once it knows the page draws tabs.

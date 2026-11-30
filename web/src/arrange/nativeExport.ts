@@ -11,7 +11,7 @@ import { inApp } from "../app";
 import type { ExportContext, ExportOptions, RenderResult, Rendered } from "./export";
 import type { BridgeClient, ExportDone, RenderSlot } from "./bridge/client";
 import type { Engine } from "./engine";
-import { RATE } from "./media";
+import { RATE, type Made } from "./media";
 import { fxOff, type Model } from "./model";
 import { chains } from "./prints";
 import { BRIDGE_START } from "./bridge/name";
@@ -118,13 +118,22 @@ export function appMakesAudio(bridge: BridgeClient | null | undefined): bridge i
   return !!bridge && bridge.state === "ready" && bridge.can.has("exportAudio") && !!bridge.projectId;
 }
 
-/** A file the app made, read back as the page's File, with what the app said of it. */
-export type MadeFile = { key: string; file: File; hash: string; frames: number; channels: number };
-async function readMade(bridge: BridgeClient, done: ExportDone, frames: number): Promise<MadeFile[]> {
-  return Promise.all(done.files.map(async (f) => ({
-    key: f.key, hash: f.hash ?? "", frames: f.frames ?? frames, channels: f.channels,
-    file: new File([await bridge.openRead(f.token) as BlobPart], f.name, { type: "audio/wav" }),
-  })));
+/**
+ * A file the app made in Audio Files, with what the app said of it (hash, length, waveform) and a reader for the
+ * page's own copy: media.takeMade takes it without reading it back first (Leo 2026-11-30, rec 1).
+ */
+export type MadeFile = Made & { key: string };
+function madeFiles(bridge: BridgeClient, done: ExportDone, frames: number): MadeFile[] {
+  return done.files.map((f) => ({
+    key: f.key, name: f.name, hash: f.hash ?? "", frames: f.frames ?? frames, channels: f.channels, size: f.size,
+    peaks: f.peaks ? fromBase64(f.peaks) : null,
+    read: async () => new File([await bridge.openRead(f.token) as BlobPart], f.name, { type: "audio/wav" }),
+  }));
+}
+function fromBase64(b64: string): Uint8Array {
+  const s = atob(b64), out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
 }
 
 /**
@@ -162,7 +171,7 @@ export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; mod
     if (done.error === "cancelled" || signal?.aborted) throw new Error("cancelled");
     if (done.error === "missing") return null;
     if (done.error) throw new Error(`${BRIDGE_START} couldn't render it: ${done.error}.`);
-    const made = await readMade(bridge, done, done.frames ?? 0);
+    const made = madeFiles(bridge, done, done.frames ?? 0);
     if (signal?.aborted) throw new Error("cancelled"); // canceled while it was read back: not used
     return made;
   } finally {
@@ -174,16 +183,33 @@ export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; mod
  * Render with Plug-in in the app: frames [from, to) of a project's file (channel `ch`, else its first two)
  * through one plug-in, as process.ts run() makes it, into Audio Files. Throws "Render canceled." or the app's sentence.
  */
-export async function processInApp(bridge: BridgeClient, model: Model, o: {
+type ProcessJob = {
   hash: string; ch: number | null; from: number; to: number; tail: boolean; name: string; stampAt: number;
   chain: { name: string; slots: RenderSlot[] };
-}, progress: (done: number) => void, signal?: AbortSignal): Promise<MadeFile | null> {
+};
+export async function processInApp(bridge: BridgeClient, model: Model, o: ProcessJob, progress: (done: number) => void,
+  signal?: AbortSignal): Promise<MadeFile | null> {
+  const reused = keptRender?.bridge === bridge && keptRender.key === JSON.stringify(o.chain);
+  try { return await processOnce(bridge, model, o, progress, signal); } catch (e) {
+    // A kept plug-in the app no longer has (it restarted meanwhile): once more, loaded afresh.
+    if (!reused || signal?.aborted) throw e;
+    return processOnce(bridge, model, o, progress, signal);
+  }
+}
+async function processOnce(bridge: BridgeClient, model: Model, o: ProcessJob, progress: (done: number) => void,
+  signal?: AbortSignal): Promise<MadeFile | null> {
   if (signal?.aborted) throw new Error("Render canceled.");
+  // The plug-in stays loaded between renders with the same settings (rec 7): a next clip starts at once.
+  const key = JSON.stringify(o.chain);
   let id: string;
-  try { id = await bridge.loadPrint(`proc-${o.hash.slice(0, 8)}`, signal, o.chain); } catch (e) {
+  const kept = keptRender?.bridge === bridge && keptRender.key === key && bridge.state === "ready" ? keptRender.id : null;
+  if (keptRender && !kept) dropKeptRender();
+  if (kept) { id = kept; clearTimeout(keptRender!.timer); keptRender = null; }
+  else try { id = await bridge.loadPrint(`proc-${o.hash.slice(0, 8)}`, signal, o.chain); } catch (e) {
     if (signal?.aborted) throw new Error("Render canceled.");
     throw e;
   }
+  let keep = false;
   try {
     const [num, den] = model.sig();
     const done = await bridge.exportRun({
@@ -194,12 +220,23 @@ export async function processInApp(bridge: BridgeClient, model: Model, o: {
     if (done.error === "cancelled" || signal?.aborted) throw new Error("Render canceled.");
     if (done.error === "missing") return null;
     if (done.error) throw new Error(`${BRIDGE_START} couldn't render it: ${done.error}.`);
-    const made = (await readMade(bridge, done, 0))[0] ?? null;
+    const made = madeFiles(bridge, done, 0)[0] ?? null;
     if (signal?.aborted) throw new Error("Render canceled.");
+    keep = true;
     return made;
   } finally {
-    bridge.unloadPrint(id);
+    if (keep) keptRender = { bridge, key, id, timer: setTimeout(dropKeptRender, KEEP_RENDER_MS) };
+    else bridge.unloadPrint(id);
   }
+}
+/** How long a Render with Plug-in's plug-in stays loaded for the next render with the same settings. */
+const KEEP_RENDER_MS = 60_000;
+let keptRender: { bridge: BridgeClient; key: string; id: string; timer: ReturnType<typeof setTimeout> } | null = null;
+function dropKeptRender() {
+  if (!keptRender) return;
+  clearTimeout(keptRender.timer);
+  keptRender.bridge.unloadPrint(keptRender.id);
+  keptRender = null;
 }
 
 // ---------- Exports the page made, straight to disk (rec 5) ----------
@@ -319,5 +356,6 @@ export async function guideInApp(bridge: BridgeClient, project: string, picture:
   const done = await bridge.exportRun({ t: "pictureRead", project, picture, read: "sound", name }, progress);
   if (done.error === "none") return null;
   if (done.error) throw new Error(done.error);
-  return (await readMade(bridge, done, 0))[0]?.file ?? null;
+  const made = madeFiles(bridge, done, 0)[0];
+  return made ? made.read() : null;
 }

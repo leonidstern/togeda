@@ -74,6 +74,11 @@ public:
                  const std::map<std::string, Render>& renders = {});
     void play(int64_t from);
     void stop();
+    // Main thread: playing, or a Play asked and not started yet (waiting for its first pages); a Stop asked is
+    // stopped. For Play and Stop from a key in the app (Bridge::keyPlay), which can't wait for a state.
+    bool playingOrAsked() const;
+    // Where the engine has played to (the end of the last block it rendered).
+    int64_t position() const { return position_.load(std::memory_order_relaxed); }
     void setLoop(bool on, int64_t start, int64_t end);
     // The song's tempo where play starts, for the plug-ins (their host tempo).
     void setTempo(double bpm, int num, int den);

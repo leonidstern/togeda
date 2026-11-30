@@ -76,6 +76,7 @@ int main(int argc, const char* argv[]) {
             for (NSWindow* w in NSApp.windows)
                 if ([w.identifier isEqualToString:kPluginWindowId]) levelPluginWindow(w);
         };
+        hooks.keys = handBackKeys;  // main thread (handle runs there)
         if (!runPluginHelper(argc, argv, rc, hooks)) return 2;  // only ever started by the app
         return rc;
     }

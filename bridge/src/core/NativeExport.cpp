@@ -328,9 +328,40 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         daw::Snapshot snap;
         if (!daw::readSnapshot(job.snapshot.data(), job.snapshot.size(), snap)) throw std::runtime_error("the project didn't arrive whole");
 
+        // ---- What the passes play (Leo 2026-11-30, rec 5) ----
+        // Only the files of the tracks a pass hears (its own and every track whose audio reaches it; every track
+        // for the mix or a loudness reading), and of each only the stretch the range plays (preroll and tail in):
+        // a Commit Track of one track no longer decodes the whole project's audio.
+        const bool printing0 = !job.prints.empty();
+        const int64_t lo = printing0 ? std::max<int64_t>(0, job.start - kPreroll) : job.start, hi = job.end + job.tail;
+        std::vector<char> hears(snap.tracks.size(), 0);
+        {
+            bool all = job.passes.empty();
+            for (const auto& p : job.passes) all = all || p.track < 0 || p.measure || job.heard;
+            if (all) std::fill(hears.begin(), hears.end(), char(1));
+            else {
+                const daw::Snapshot routes = daw::exportView(snap, -1, daw::StemMode::AsHeard, 1.0f);  // prepared: its upstream sets
+                for (const auto& p : job.passes)
+                    for (int u = 0; u < int(hears.size()); ++u)
+                        if (u == p.track || routes.feeds(u, p.track)) hears[size_t(u)] = 1;
+            }
+        }
+        // Per source id: the frames the range plays from it [first, last), or none.
+        std::map<int, std::pair<int64_t, int64_t>> spans;
+        for (const auto& c : snap.clips) {
+            if (c.source < 0 || c.track < 0 || size_t(c.track) >= hears.size() || !hears[size_t(c.track)]) continue;
+            const int64_t a = std::max(c.start, lo), b = std::min(c.start + c.length, hi);
+            if (b <= a) continue;
+            const int64_t first = c.offset + (a - c.start), last = c.offset + (b - c.start);
+            auto [it, fresh] = spans.try_emplace(c.source, first, last);
+            if (!fresh) it->second = {std::min(it->second.first, first), std::max(it->second.second, last)};
+        }
+
         // ---- The files, on all cores ----
         std::vector<Decoded> decoded(job.sources.size());
         std::vector<char> ok(job.sources.size(), 0);
+        std::vector<char> skipped(job.sources.size(), 0);
+        for (size_t i = 0; i < job.sources.size(); ++i) skipped[i] = !spans.count(job.sources[i].id);
         {
             std::atomic<size_t> next{0};
             const unsigned n = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(), unsigned(job.sources.size())));
@@ -339,10 +370,13 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                 pool.emplace_back([&] {
                     for (size_t i; (i = next++) < job.sources.size() && !cancel.load();) {
                         const auto& s = job.sources[i];
+                        if (skipped[i]) continue;  // nothing the passes hear plays it
                         std::error_code ec;
                         if (s.file.empty() || !fs::is_regular_file(s.file, ec)) continue;
                         try {  // a throw here would end the app; a file that can't be read counts as missing
-                            ok[i] = decode(s.file, decoded[i]);
+                            // A warped clip's render is made from the whole file; a plain one decodes what plays.
+                            const auto span = spans.at(s.id);
+                            ok[i] = s.warp ? decode(s.file, decoded[i]) : decodeRange(s.file, decoded[i], span.first, span.second);
                             if (ok[i] && s.warp) ok[i] = warp(decoded[i], s.map, s.settings);
                         } catch (...) {
                             ok[i] = 0;
@@ -356,6 +390,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         for (const auto& s : job.sources) maxId = std::max(maxId, s.id);
         snap.sources.assign(size_t(std::max(0, maxId + 1)), daw::Source{});
         for (size_t i = 0; i < job.sources.size(); ++i) {
+            if (skipped[i]) continue;  // silent: nothing heard plays it
             if (!ok[i]) {
                 if (std::find(res.missing.begin(), res.missing.end(), job.sources[i].hash) == res.missing.end()) res.missing.push_back(job.sources[i].hash);
                 continue;
@@ -592,7 +627,7 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         Decoded d;
         bool ok = false;
         try {
-            ok = decode(job.file, d);
+            ok = decodeRange(job.file, d, job.from, job.to);  // the stretch it renders (rec 6), not the whole file
         } catch (...) {
         }
         if (!ok || d.channels < 1) throw std::runtime_error("the clip's file can't be read");

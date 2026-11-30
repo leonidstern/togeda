@@ -628,6 +628,19 @@ export class BridgeClient {
       case "openFile":
       case "songQuick":
       case "songUploading":
+      // More in the app (#411): the answers to songParts, songAdopt, audioConvert, exportCopy, linkedFile, analyze,
+      // voiceStart, voiceLevel, voiceStop and nativeMicCalibrate (they had no case here, so each waited out its time
+      // and fell back or failed).
+      case "songNeed":
+      case "songAdopted":
+      case "analyzed":
+      case "voiceLevel":
+      case "audioConverted":
+      case "exportCopied":
+      case "linkedFile":
+      case "voiceStarted":
+      case "voiceStopped":
+      case "nativeMicCalibrated":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;

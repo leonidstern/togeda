@@ -281,6 +281,9 @@ class HelperProcess;
 std::mutex gLiveMutex;
 std::vector<std::weak_ptr<HelperProcess>> gLive;
 std::map<std::string, bool> gSettings;
+std::vector<std::string> gKeys;  // setPluginHelperKeys
+std::mutex gKeyHookMutex;
+std::function<void(const std::string&, bool)> gKeyHook;  // onPluginHelperKey
 PluginProcess startGrouping() {
     const char* v = std::getenv("DAW_BRIDGE_PLUGIN_PROCESS");
     const std::string s = v ? v : "";
@@ -417,6 +420,7 @@ public:
             gLive.erase(std::remove_if(gLive.begin(), gLive.end(), [](const auto& w) { return w.expired(); }), gLive.end());
             gLive.push_back(h);
             for (const auto& [name, on] : gSettings) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
+            if (!gKeys.empty()) h->tell({{"t", "keys"}, {"keys", gKeys}});
         }
         return h;
     }
@@ -777,6 +781,15 @@ void HelperProcess::read() {
             if (done) done(msg);
             continue;
         }
+        if (!msg.contains("inst") && str(msg, "t") == "key") {  // a key in one of its plug-in windows (setPluginHelperKeys)
+            std::function<void(const std::string&, bool)> hook;
+            {
+                std::lock_guard<std::mutex> lock(gKeyHookMutex);
+                hook = gKeyHook;
+            }
+            if (hook) hook(str(msg, "combo"), msg.value("repeat", false));
+            continue;
+        }
         const int inst = int(num(msg, "inst", -1));
         std::lock_guard<std::mutex> lock(mutex_);
         if (auto it = instances_.find(inst); it != instances_.end()) it->second->event(msg);
@@ -949,8 +962,27 @@ void setPluginHelperSetting(const std::string& name, bool on) {
     }
     for (const auto& h : live) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
 }
+void setPluginHelperKeys(const std::vector<std::string>& combos) {
+    std::vector<std::shared_ptr<HelperProcess>> live;
+    {
+        std::lock_guard<std::mutex> lock(gLiveMutex);
+        if (gKeys == combos) return;
+        gKeys = combos;
+        for (const auto& w : gLive)
+            if (auto h = w.lock()) live.push_back(std::move(h));
+    }
+    for (const auto& h : live) h->tell({{"t", "keys"}, {"keys", combos}});
+}
+void onPluginHelperKey(std::function<void(const std::string& combo, bool repeat)> f) {
+    std::lock_guard<std::mutex> lock(gKeyHookMutex);
+    gKeyHook = std::move(f);
+}
 namespace {
 std::atomic<bool> gInHelper{false};
+std::function<void(const std::string&, bool)> gKeyOut;  // the helper's way back to the app (runPluginHelper)
+}
+void pluginHelperKey(const std::string& combo, bool repeat) {
+    if (gKeyOut) gKeyOut(combo, repeat);
 }
 bool inPluginHelper() { return gInHelper.load(std::memory_order_relaxed); }
 bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHooks& hooks) {
@@ -978,6 +1010,7 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
     std::mutex sendMutex;
     std::map<int, std::unique_ptr<Instance>> instances;  // main thread
     const auto send = [&](const json& j) { sendMessage(fd, sendMutex, j); };
+    gKeyOut = [&](const std::string& combo, bool repeat) { send({{"t", "key"}, {"combo", combo}, {"repeat", repeat}}); };
     const auto reply = [&](const json& req, json r) {
         r["id"] = req["id"];
         if (!r.contains("ok")) r["ok"] = true;
@@ -1100,6 +1133,14 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
         if (t == "destroy") return stop(inst);
         if (t == "setting") {
             if (hooks.setting) hooks.setting(str(req, "name"), req.value("on", false));
+            return;
+        }
+        if (t == "keys") {
+            std::vector<std::string> keys;
+            if (req.contains("keys") && req["keys"].is_array())
+                for (const auto& k : req["keys"])
+                    if (k.is_string()) keys.push_back(k.get<std::string>());
+            if (hooks.keys) hooks.keys(keys);
             return;
         }
         const bool asks = req.contains("id");

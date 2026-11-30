@@ -152,6 +152,14 @@ follow, add one line here in the same PR.
   the playhead exactly where it was heard in every key set (Leo 2026-11-30,
   "should be exact moment"); Control+N turns on Pro Tools' return to where
   play started. Point edits (split, paste, fades, trims) use the insert line while stopped.
+- Native keys in the Mac app (Leo 2026-11-30, "make shortcuts desktop native as well", "do it" on recs 1-4,
+  then "and 5"): the page keeps its keys and sends the app its key map, which Play keys it leaves free and where
+  Play starts (arrange/appKeys.ts); the app plays and stops Native itself on those keys and tells the page
+  (bridge `keyPlay`/`keyStop`, App.mm "Keys in the app"); Togeda's keys run from plug-in windows, helpers'
+  included, except arrows, Tab, Esc, Delete, Cut/Copy/Paste/Select All and anything while a plug-in text field
+  types (mac/Keys.h); keys from System Settings › App Shortcuts for Togeda's menu items replace that command's
+  keys (`userKeys`). Set Loop Start / Set Loop End are I / O (Live has none; picture editors' in and out).
+  Windows keeps the page's keys for now.
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps
@@ -1248,6 +1256,10 @@ follow, add one line here in the same PR.
   window was handed go into Audio Files from disk (`songAdopt`), the app writes the .togeda from parts
   (`songAssemble`, core/Zip.h), the Mac's microphone records and calibrates in Native (`nativeMic`, a beep out of
   the speakers), Share Copy is made with AVFoundation (`pictureRead` copy); Main's meters were already Native's.
+  Commit and Render speed (Leo 2026-11-30, "do recs" 1, 3, 5, 6, 7; not 2 binary read-back, 4 background commit):
+  the page uses an app-made file at once (peaks sent, played from Audio Files, its own copy read behind), prints
+  decode only the files and stretch they play, Commit Track takes several selected tracks (4 at a time, one Undo
+  step), Render with Plug-in keeps its chain loaded 60 s (docs/dev/bridge.md).
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

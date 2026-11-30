@@ -28,6 +28,7 @@ export interface NativeOut {
   tempo(bpm: number, num: number, den: number): void;
   play(from: number): void;
   stop(): void;
+  did(playing: boolean, at: number): void;
   loop(on: boolean, start: number, end: number): void;
   live(i: number, what: number, v: number): void;
   playing(): boolean;
@@ -64,6 +65,10 @@ export class BridgePlayback implements NativeOut {
   stop() {
     this.cmd = { playing: false, from: this.position(), at: performance.now() };
     this.bridge.send({ t: "nativeStop" });
+  }
+  /** Play or Stop the app already did on a key (./appKeys.ts): the same as asking, without sending it again. */
+  did(playing: boolean, at: number) {
+    this.cmd = { playing, from: at, at: performance.now() };
   }
   loop(on: boolean, start: number, end: number) {
     this.loopOn = on;
