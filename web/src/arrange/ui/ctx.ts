@@ -460,8 +460,8 @@ export type Ctx = {
     calibrate(): void;
     /** The last calibration, and how far a take from the input moves back now (null until the input has opened). */
     calibration(): Calibration & { takeMs: number | null; source: "calibrated" | "estimate" | "default" | null };
-    /** The Togeda window (Mac, Windows): play through the web view's engine or the app's own (../native.ts). */
-    setPlaybackEngine(which: "browser" | "native"): void;
+    /** The Togeda window (Mac, Windows): play through the app's own engine again (Try Native; ../native.ts). */
+    startNative(): void;
     /** Which plays now in the Togeda window; null in a browser or a review. Native always, unless it couldn't start. */
     playbackEngine(): "browser" | "native" | null;
     /** Why Native couldn't start in the Togeda window (the Audio menu says it, with Try Native); null otherwise. */

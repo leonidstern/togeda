@@ -1657,7 +1657,7 @@ const ctx: Ctx = {
       const l = recorder?.hasInput ? recorder.latency() : null;
       return { ...calibration, takeMs: l ? (l.frames * 1000) / ENGINE_RATE : null, source: l?.source ?? null };
     },
-    setPlaybackEngine: (which) => void setPlaybackEngine(which),
+    startNative: () => void startNative(),
     playbackEngine: () => (nativeHere ? (engine.nativeOn ? "native" : "browser") : null),
     nativeWhy: () => (nativeHere && !engine.nativeOn && !handBack ? nativeWhy : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
@@ -8918,7 +8918,7 @@ const menuBar = (() => {
         cmdItem("loop"), cmdItem("stop-return"),
       ] },
       { title: "Audio", items: [
-        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void setPlaybackEngine("native")), "-" as const] : []),
+        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void startNative()), "-" as const] : []),
         ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
           act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max }))),
           ...(nout.canExclusive ? [act("audio:exclusive", "Low Latency (Exclusive)", () => setNativeExclusive(!nativeExclusive()), { checked: nativeExclusive() })] : [])]
@@ -8990,7 +8990,7 @@ if (inTabs) {
     } else {
       tabChanged = "";
       engine.pause(false);
-      if (nativeBack) { nativeBack = false; void setPlaybackEngine("native"); }
+      if (nativeBack) { nativeBack = false; void startNative(); }
       bridge.midiFocus();
       bridge.songFront();
       dirtyModel = dirtyEngine = true;
@@ -9228,23 +9228,17 @@ sweepExportFiles();
 // The browser engine plays only when Native can't start (the Audio menu says
 // why and offers Try Native) and for a microphone take or Calibrate, which use
 // the web view's input: Native hands over for them and comes back after.
-async function setPlaybackEngine(which: "browser" | "native") {
-  if (which === "native") {
-    if (!nativeHere || engine.nativeOn) return;
-    exclusiveAsked = inWinApp && nativeExclusive();
-    const on = bridge.state === "ready" && await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked).catch(() => false);
-    if (!on) {
-      nativeWhy ??= bridge.state === "ready" ? "the app didn't start its engine" : "the window isn't connected to the app yet";
-      ui.bump();
-      return;
-    }
-    nativeWhy = null;
-    engine.setNative(new BridgePlayback(bridge));
-  } else {
-    if (!engine.nativeOn) return;
-    engine.setNative(null);
-    bridge.nativeOff();
+async function startNative() {
+  if (!nativeHere || engine.nativeOn) return;
+  exclusiveAsked = inWinApp && nativeExclusive();
+  const on = bridge.state === "ready" && await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked).catch(() => false);
+  if (!on) {
+    nativeWhy ??= bridge.state === "ready" ? "the app didn't start its engine" : "the window isn't connected to the app yet";
+    ui.bump();
+    return;
   }
+  nativeWhy = null;
+  engine.setNative(new BridgePlayback(bridge));
   ui.bump();
 }
 /** A microphone take or Calibrate: the browser engine plays meanwhile (it has the web view's input). */
@@ -9260,7 +9254,7 @@ function borrowBrowser() {
 function giveBackNative() {
   if (!handBack) return;
   handBack = false;
-  setTimeout(() => void setPlaybackEngine("native"), 1500);
+  setTimeout(() => void startNative(), 1500);
 }
 // Buffer Size in Native (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): frames per cycle at the Mac's
 // output, 256 to start (5.3 ms), remembered on this Mac. The browser engine can't pick one (Web Audio): Low and Safe there.
@@ -9307,7 +9301,7 @@ if (nativeHere) {
     // A project tab opened behind (tabs coming back at launch) waits until it's in front: only the front tab plays.
     if (bridge.state !== "ready" || !tabs.front()) return;
     clearInterval(again);
-    void setPlaybackEngine("native");
+    void startNative();
   }, 500);
 }
 
@@ -9786,7 +9780,7 @@ async function switchProject(id: string, push = true) {
     // Native plays one song's folder: off for the switch, on again for the new song.
     const wasNative = engine.nativeOn;
     if (wasNative) { engine.setNative(null); bridge.nativeOff(); }
-    if (wasNative) setTimeout(() => void setPlaybackEngine("native"), 1500);
+    if (wasNative) setTimeout(() => void startNative(), 1500);
     preview.stop();
     st.menu = null; st.inlineEdit = null;
     // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before. A project

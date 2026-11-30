@@ -651,7 +651,7 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.for === "setState" && msg.track && msg.key) this.pushing.delete(`${msg.track}|${msg.key}`);
-        // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
+        // The app's engine (Native): said in a toast, not as the connection's status.
         if (msg.for?.startsWith("native")) {
           this.nativeWait?.(false);
           this.nativeWait = null;
@@ -985,7 +985,7 @@ export class BridgeClient {
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
 
-  /** The Playback Engine is Native: the app's own engine plays (the Togeda window only). */
+  /** Native plays: the app's own engine (the Togeda window only; the browser engine stands in when it can't). */
   nativeOnNow = false;
   /** The last state it sent: playhead and when it came. */
   nativeState = { playing: false, pos: 0, at: 0 };
