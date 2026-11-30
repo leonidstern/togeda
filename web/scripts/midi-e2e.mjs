@@ -1,53 +1,23 @@
-// MIDI controllers end to end: arrange.html in headless Chromium, the relay,
-// and daw-bridge-headless with its test MIDI port ("Togeda Test Controller",
-// DAW_BRIDGE_MIDI=test). Maps a fader and a button in MIDI Map mode, moves
+// MIDI controllers end to end: the Togeda window harness (window-harness.mjs: daw-bridge-headless as the app, with its test
+// MIDI port "Togeda Test Controller", DAW_BRIDGE_MIDI=test). Maps a fader and a button in MIDI Map mode, moves
 // them, and checks takeover, the LED feedback, that mappings stay out of
 // Undo, and that they're still there after a reload. Saves the guide's
-// pictures when a folder is given.
-// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
-//        node web/scripts/midi-e2e.mjs http://localhost:4173/ [screenshot dir]
+// pictures when a folder is given. (The window is paired with the app already: the old "connect and pair" steps are gone.)
+// Usage: BRIDGE_BIN=build-bridge/daw-bridge-headless node web/scripts/midi-e2e.mjs [screenshot dir]
 
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { startWindow, sleep } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-const { RELAY_BIN, DATABASE_URL, BRIDGE_BIN } = process.env;
-if (!APP || !RELAY_BIN || !DATABASE_URL || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... midi-e2e.mjs <app url>");
-const PORT = process.env.RELAY_PORT ?? "8093";
-const project = randomUUID();
-const CODE = "135790", NAME = "Togeda Test Controller";
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
+const NAME = "Togeda Test Controller";
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const procs = [];
-const run = (cmd, env) => {
-  const p = spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] });
-  procs.push(p);
-};
-process.on("exit", () => procs.forEach((p) => p.kill()));
-run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
-  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_MIDI: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
-// The guide is written for the Mac: its key names (⌥M) in the pictures too.
-await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
-const page = await ctx.newPage();
+const w = await startWindow({ bridgeEnv: { DAW_BRIDGE_MIDI: "test" } });
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-page.on("console", (m) => { if (m.type() === "error") console.log("console", m.text()); });
-const url = `${APP}arrange.html?project=${project}&dev_user=anna&relay=ws://localhost:${PORT}/v1`;
-await page.goto(url);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const until = async (fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
@@ -55,20 +25,13 @@ const until = async (fn, arg, ms = 8000) => {
 const midi = (d) => page.evaluate((m) => __arrange.bridge.send(m), { t: "midiTest", port: NAME, d });
 const watchSent = () => page.evaluate(() => { window.__sent = []; __arrange.bridge.onMidiSent = (d) => window.__sent.push(d); });
 
-await page.click("#demo");
-await until(() => __arrange.model.tracks().length >= 5);
+await w.demo(page);
 const drums = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
 await page.evaluate((id) => __arrange.act.volume(id, 0, true), drums);
 
-// MIDI Map mode before Bridge: the panel says where controllers come from.
+// MIDI Map mode (the app is already paired).
 await page.keyboard.press("Alt+M");
 ok("Alt+M opens MIDI Map mode", await until(() => !!document.querySelector("#midi-panel")));
-ok("without Bridge it says to connect it", /Togeda Bridge|the Togeda app/.test((await page.textContent("#midi-status")) ?? ""));
-await page.click("#midi-panel [data-fx=connect]");
-ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
-await page.fill("#fx-code", CODE);
-await page.click("#midi-panel [data-fx=pair]");
-ok("pairs", await until(() => __arrange.bridge.state === "ready"));
 ok("sees the controller and has it", await until((n) => __arrange.bridge.midiIns.some((p) => p.name === n && p.open) && __arrange.bridge.midiMine, NAME),
   await page.evaluate(() => JSON.stringify([__arrange.bridge.midiIns, __arrange.bridge.midiMine])));
 ok("tints the controls that can be mapped", await until(() => document.querySelectorAll("#midi-overlay [data-midi-box]").length > 10));
@@ -114,7 +77,7 @@ ok("and its LED lights", await until(() => window.__sent.some((d) => d[0] === 0x
   JSON.stringify(await page.evaluate(() => window.__sent)));
 await page.keyboard.press(" ");
 const vol = await page.evaluate((id) => __arrange.model.track(id).volumeDb, drums);
-await page.keyboard.press("ControlOrMeta+z");
+await page.keyboard.press("Meta+z");
 await sleep(300);
 ok("Undo takes back the fader's move", await page.evaluate(([id, v]) => __arrange.model.track(id).volumeDb !== v, [drums, vol]));
 ok("but not the mapping", await page.evaluate((id) => !!__arrange.midi.forTarget(`vol:${id}`), drums));
@@ -132,10 +95,11 @@ await page.keyboard.press("Escape");
 // After a reload: the project mapping comes from the project, Play's from the account (here: this browser).
 await sleep(500);
 await page.reload();
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await page.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30000 });
+await until(() => __arrange.bridge?.state === "ready", null, 30000);
 ok("mappings are still there after a reload", await until((id) => !!__arrange.midi.forTarget(`vol:${id}`) && !!__arrange.midi.forTarget("play"), drums),
   await page.evaluate(() => JSON.stringify(__arrange.midi.all().map((m) => m.target))));
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
