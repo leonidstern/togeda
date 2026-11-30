@@ -26,6 +26,7 @@ import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
 import { ToolbarFrameRate, ToolbarTimecode } from "./Picture";
 import { REVIEW, reviewTitle } from "../../review/data";
+import { usePhone } from "../../review/mixView";
 import type { Collab } from "../collab";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["2t", "1/2T"], ["4", "1/4"], ["4t", "1/4T"], ["8", "1/8"], ["8t", "1/8T"], ["16", "1/16"], ["16t", "1/16T"],
@@ -59,7 +60,7 @@ export function Toolbar() {
   // is on it changes.
   const bar = useRef<HTMLElement>(null);
   const [fold, setFold] = useState({ n: 0, at: "" });
-  const phone = usePhone();
+  const phone = usePhone(); // a lighter bar, and the panels over the timeline (App.tsx)
   const what = `${people.length}|${st.view}|${collab ? collab.preview : "-"}|${collab ? chipText(collab) : ""}|${phone}`;
   const n = fold.at === what ? fold.n : 0;
   useLayoutEffect(() => {
@@ -350,18 +351,6 @@ const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : "");
 function ReviewChip({ collab }: { collab: Collab }) {
   if (!collab.reviewJob) return null;
   return <Tool dim id="review-chip" className="text-sm tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
-}
-
-/** Under 700 px wide (a phone, as the review page's phone layout): a lighter bar, and the panels over the timeline (App.tsx). */
-function usePhone(): boolean {
-  const [q] = useState(() => matchMedia("(max-width: 699px)"));
-  const [on, setOn] = useState(q.matches);
-  useEffect(() => {
-    const f = () => setOn(q.matches);
-    q.addEventListener("change", f);
-    return () => q.removeEventListener("change", f);
-  }, [q]);
-  return on;
 }
 
 /** A collaborator's avatar: Follow them (Pro Tools' Satellite Link, Leo 2026-10-29) or go to their playhead. */

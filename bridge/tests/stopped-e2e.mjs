@@ -71,7 +71,7 @@ async function bridge(env, port) {
   proc.stderr.on("data", (d) => { log += d; });
   const deadline = Date.now() + 15000;
   while (!log.includes("listening") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-  const connect = (o = {}) => wsConnect({ port, data, origin: ORIGIN, ...o });
+  const connect = (o = {}) => wsConnect({ port, origin: ORIGIN, ...o });
   const a = await connect();
   await a.msg("hello");
   a.send({ t: "pair", code: CODE, name: "stopped test" });

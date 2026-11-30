@@ -8,7 +8,7 @@
 using namespace bridge;
 
 int main() {
-    const char* states[] = {"ready", "tab", "ending", "paused", "connected", "browsers",
+    const char* states[] = {"ready", "tab", "ending", "paused", "connected",
                             "scanning", "skipped", "empty", "error", "update"};
     int bad = 0;
     for (bool menu : {false, true}) {
@@ -21,8 +21,6 @@ int main() {
             if (v.hero == PanelHero::Code)
                 std::printf("  code %s  left %.2f %s\n", v.code.c_str(), v.codeLeft, v.codeNote.c_str());
             if (v.hero == PanelHero::Message) std::printf("  %s\n", v.message.c_str());
-            for (const auto& b : v.browsers) std::printf("  %s / %s\n", b.title.c_str(), b.detail.c_str());
-            if (!v.moreBrowsers.empty()) std::printf("  %s\n", v.moreBrowsers.c_str());
             for (const auto& b : v.buttons) std::printf("  [%s]%s", b.title.c_str(), b.primary ? "*" : "");
             std::printf("\n  %s\n", v.instruction.c_str());
             for (const auto& r : v.rows)

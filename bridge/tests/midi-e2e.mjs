@@ -48,7 +48,7 @@ async function stop() {
   await new Promise((r) => (p.exitCode !== null || p.signalCode !== null ? r() : p.once("exit", r)));
 }
 async function page(name) {
-  const ws = await connect({ port: PORT, data, origin: ORIGIN });
+  const ws = await connect({ port: PORT, origin: ORIGIN });
   pages.add(ws);
   await ws.msg("hello");
   ws.send({ t: "pair", code: CODE, name });

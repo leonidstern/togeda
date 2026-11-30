@@ -317,7 +317,7 @@ your own Mac with one command:
 
 ```sh
 brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once; emsdk 4.0.10 too, to build the engine
-web/scripts/local-tests.sh                  # builds, starts its own stack, about 15 to 20 min
+web/scripts/local-tests.sh                  # builds, starts its own stack, about 20 to 25 min
 web/scripts/local-tests.sh --e2e            # only the browser tests
 web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
 web/scripts/local-tests.sh --app            # only the Togeda window tests (Mac; part of --e2e too)
@@ -422,7 +422,9 @@ pnpm build && pnpm preview --port 4173
 
 `node scripts/guide-shots.mjs http://localhost:4173/` retakes the guide's
 Arrangement, Clip View and Mixer pictures into docs/guide/images (a user guide
-change ships with its pictures).
+change ships with its pictures). `scripts/tempo-shots.mjs` (timebase.png,
+tempo-track.png) and `scripts/plan-shots.mjs` (plan-row.png, plan-ask.png,
+plan-menu.png) retake their chapters' pictures the same way.
 
 `node scripts/guide-videos.mjs http://localhost:4173/ [clip ...]` records the
 guide's videos into docs/guide/videos: silent 2x 60 fps loops (H.264 .mp4 with a

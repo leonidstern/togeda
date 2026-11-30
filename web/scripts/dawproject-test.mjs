@@ -429,7 +429,8 @@ test("values out of range: a clip far past a day is left out; a bad tempo or pan
 
 test("export: tracks, comp-free clips, sends, Audio To, plug-ins with settings and automation come back on import", async () => {
   const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
-  const { writeDawproject, vstPresetFile, fromBase64 } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { writeDawproject, vstPresetFile } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { fromBase64 } = await vite.ssrLoadModule("/src/bytes.ts");
   const { LoroDoc } = loro;
   const m = new Model(new LoroDoc(), "anna");
   const master = m.tree.createNode();

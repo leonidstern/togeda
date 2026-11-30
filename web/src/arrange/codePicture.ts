@@ -2,8 +2,7 @@
 import { z } from "zod/mini";
 import type { CodeKind } from "./codeInfo";
 
-export { CODE_MAX, codeKind, isCodeName, readCode } from "./codeInfo";
-export type { CodeInfo, CodeKind } from "./codeInfo";
+export { isCodeName, readCode } from "./codeInfo";
 
 const fromFrame = z.discriminatedUnion("togeda", [
   z.object({ togeda: z.literal("ready") }),

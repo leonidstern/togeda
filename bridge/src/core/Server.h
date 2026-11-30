@@ -1,11 +1,8 @@
-// WebSocket server on 127.0.0.1 only (security critique 5). One port takes
-// both wss (TLS, first byte 0x16) and plain ws, so Safari can use TLS and
-// Chrome either. It answers nothing but:
+// WebSocket server (plain ws) on 127.0.0.1 only (security critique 5). It
+// answers nothing but:
 //   GET /v1 + WebSocket upgrade, from an allowed Origin, with Host 127.0.0.1 or localhost
-//   GET /   over TLS, a one-line page (lets Safari show and accept the certificate)
-// Each connection has one I/O thread that does all its reads and writes (an
-// Mbed TLS context must not be used by two threads at once). Sends from other
-// threads are queued and wake that thread.
+// Each connection has one I/O thread that does all its reads and writes. Sends
+// from other threads are queued and wake that thread.
 #pragma once
 
 #include <atomic>
@@ -18,7 +15,6 @@
 #include <thread>
 #include <vector>
 
-#include "Cert.h"
 
 namespace bridge {
 
@@ -42,8 +38,6 @@ public:
     virtual size_t queued() const = 0;
     int id = 0;
     std::string origin;
-    std::string userAgent;  // names the browser before it pairs ("Chrome wants to use…")
-    bool tls = false;
 };
 
 struct ServerHandlers {
@@ -56,7 +50,7 @@ struct ServerHandlers {
 
 class Server {
 public:
-    Server(ServerHandlers handlers, const TlsIdentity* tls);
+    explicit Server(ServerHandlers handlers);
     ~Server();
     // Binds 127.0.0.1:port. False when the port is taken.
     bool start(int port);
@@ -71,7 +65,6 @@ private:
         std::shared_ptr<std::atomic<bool>> done;
     };
     ServerHandlers handlers_;
-    const TlsIdentity* tls_;
     Sock listenFd_ = kNoSocket;
     int port_ = 0;
     std::atomic<bool> running_{false};

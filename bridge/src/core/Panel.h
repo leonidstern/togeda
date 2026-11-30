@@ -6,8 +6,8 @@
 // pairing code shows only while a page waits for it (a dev user's tests):
 //
 //   status line     a square dot and what's going on
-//   hero            a message (ready, paused, can't start), the pairing code
-//                   with a bar that runs down, or the paired browsers
+//   hero            a message (ready, paused, can't start) or the pairing
+//                   code with a bar that runs down
 //   buttons         at most two
 //   instruction     one or two lines
 //   three rows      Plug-ins, MIDI, CPU
@@ -50,7 +50,7 @@ struct PanelRow {
     PanelButton link{PanelAction::Help, ""};  // shown after the value, as a link
 };
 
-enum class PanelHero { Code, Browsers, Message };
+enum class PanelHero { Code, Message };
 
 struct PanelView {
     PanelDot dot = PanelDot::Idle;
@@ -60,11 +60,6 @@ struct PanelView {
     double codeLeft = -1;      // share of the code's time left, 0..1 (-1: no bar)
     bool codeEnding = false;   // under a minute left: the bar turns yellow
     std::string codeNote;      // "New code in 0:42"
-    struct Browser {
-        std::string title, detail;
-    };
-    std::vector<Browser> browsers;  // at most two
-    std::string moreBrowsers;       // "+1 more"
     std::string message;
     std::vector<PanelButton> buttons;
     std::string instruction;
@@ -99,7 +94,5 @@ bool fakePanelState(const std::string& state, PanelInput& in);
 
 // "studio.togeda.app" from "https://studio.togeda.app".
 std::string hostOf(const std::string& origin);
-// "Chrome", "Safari", "Edge", "Firefox" from a User-Agent; "" when unknown.
-std::string browserOf(const std::string& userAgent);
 
 }  // namespace bridge

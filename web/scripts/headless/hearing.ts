@@ -11,6 +11,8 @@
 //     where neighbouring channels move together (beating and buzz, not noise), and calibrated so a 1 kHz tone
 //     100% amplitude-modulated at 70 Hz reads 1 asper. (Written from the papers, not ECMA-418-2's own code.)
 // Docs: docs/dev/agents.md "Hearing".
+import { fft } from "../../src/arrange/loops";
+
 /** The ISO 1/3-octave bands, 25 Hz to 16 kHz (spectrum.ts and togeda-render's ear `third` use the same). */
 export const THIRD_HZ = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000];
 
@@ -133,25 +135,6 @@ export function tiltOf(db: number[], hz: number[] = THIRD_HZ): Tilt | null {
 
 // ---------- 3. Roughness ----------
 
-function fft(re: Float64Array, im: Float64Array) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
-  const tw = twiddles(n);
-  for (let len = 2; len <= n; len <<= 1) {
-    const half = len >> 1, step = n / len;
-    for (let i = 0; i < n; i += len) for (let k = 0; k < half; k++) {
-      const wr = tw.c[k * step], wi = tw.s[k * step], u = i + k, v = u + half;
-      const vr = re[v] * wr - im[v] * wi, vi = re[v] * wi + im[v] * wr;
-      re[v] = re[u] - vr; im[v] = im[u] - vi; re[u] += vr; im[u] += vi;
-    }
-  }
-}
-const TW = new Map<number, { c: Float64Array; s: Float64Array }>();
-function twiddles(n: number) {
-  let t = TW.get(n);
-  if (!t) { t = { c: new Float64Array(n / 2), s: new Float64Array(n / 2) }; for (let k = 0; k < n / 2; k++) { t.c[k] = Math.cos((-2 * Math.PI * k) / n); t.s[k] = Math.sin((-2 * Math.PI * k) / n); } TW.set(n, t); }
-  return t;
-}
 /** Glasberg and Moore's equivalent rectangular bandwidth (Hz) at `hz`, and the ERB-number scale. */
 export const erbOf = (hz: number) => 24.7 * (4.37 * (hz / 1000) + 1);
 const erbNumber = (hz: number) => 21.4 * Math.log10(4.37e-3 * hz + 1), fromErbNumber = (e: number) => (10 ** (e / 21.4) - 1) / 4.37e-3;

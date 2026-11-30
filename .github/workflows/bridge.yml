@@ -143,7 +143,7 @@ jobs:
       - name: Window screenshots (every state, the tray flyout, Settings)
         run: |
           mkdir -p shots
-          states="ready tab ending paused connected browsers scanning skipped empty error update menu-ready menu-connected settings"
+          states="ready tab ending paused connected scanning skipped empty error update menu-ready menu-connected settings"
           for state in $states; do
             DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$(cygpath -w "$PWD/shots/bridge-$state-windows.bmp")" \
               timeout 60 "build/Release/Togeda.exe"
@@ -253,7 +253,7 @@ jobs:
       - name: Window screenshots (every state, the menu-bar panel, Settings; one light)
         run: |
           mkdir -p shots
-          states="ready tab ending paused connected browsers scanning skipped empty error update menu-ready menu-connected settings"
+          states="ready tab ending paused connected scanning skipped empty error update menu-ready menu-connected settings"
           shoot() {
             DAW_BRIDGE_APPEARANCE=$2 DAW_BRIDGE_SNAPSHOT_STATE=$1 DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$1-$2.png" \
               perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/Togeda.app/Contents/MacOS/Togeda"

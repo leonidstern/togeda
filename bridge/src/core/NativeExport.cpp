@@ -382,10 +382,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                 throw std::runtime_error("printing " + std::to_string(job.prints.size()) + " plug-in chains over this length needs about " +
                                          std::to_string(int(double(bytes) / double(1ull << 30) * 10) / 10.0).substr(0, 3) +
                                          " GB of memory, more than the 4 GB it can hold. Export a shorter range, or fewer tracks at a time");
-            std::vector<int> level(raw.tracks.size(), 0);
-            for (int i : view.order)
-                for (int u = 0; u < int(raw.tracks.size()); ++u)
-                    if (i < int(level.size()) && view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
+            const std::vector<int> level = daw::printLevels(view);
             const auto levelOf = [&](int i) { return i < 0 ? INT32_MAX : i < int(level.size()) ? level[size_t(i)] : 0; };
             std::vector<ExportJob::Print> jobs = job.prints;
             // The flow's order within a level, as the page: view.order, then Main last.

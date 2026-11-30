@@ -1,7 +1,7 @@
 // Togeda for macOS (Leo 2026-11-08, one app, offline first): Togeda opens in
-// its own window (Studio.h) and the app runs the plug-ins, for that window and
-// for Togeda in browsers. Just "Togeda" on Windows too since Leo 2026-11-09
-// ("rename app to just Togeda, without bridge").
+// its own window (Studio.h) and the app runs the plug-ins for that window.
+// Just "Togeda" on Windows too since Leo 2026-11-09 ("rename app to just
+// Togeda, without bridge").
 //
 // The Bridge redesign ("do recs" on 1-6): a normal Mac app with a Dock icon;
 // closing the window keeps it running. The menu bar icon (its panel: plug-ins,
@@ -200,11 +200,6 @@ NSArray<NSString*>* const kSettingsTabs = @[ @"General", @"Plug-ins", @"MIDI", @
     NSTextField* _code;
     TBBar* _bar;
     NSTextField* _codeNote;
-    NSTextField* _b1;
-    NSTextField* _b1d;
-    NSTextField* _b2;
-    NSTextField* _b2d;
-    NSTextField* _more;
     NSTextField* _message;
     NSMutableArray<TBButton*>* _buttons;
     NSTextField* _instruction;
@@ -237,15 +232,10 @@ static CGFloat panelHeight(CGFloat top) {
     _bar = [TBBar new];
     _codeNote = label(11, NSFontWeightRegular, colText2());
     _codeNote.alignment = NSTextAlignmentRight;
-    _b1 = label(13, NSFontWeightMedium, colText());
-    _b1d = label(11, NSFontWeightRegular, colText2());
-    _b2 = label(13, NSFontWeightMedium, colText());
-    _b2d = label(11, NSFontWeightRegular, colText2());
-    _more = label(11, NSFontWeightRegular, colText2());
     _message = label(13, NSFontWeightRegular, colText(), 3);
     _instruction = label(11, NSFontWeightRegular, colText2(), 2);
     _footer = label(11, NSFontWeightRegular, colText2(), 2);
-    for (NSView* v in @[ _status, _code, _bar, _codeNote, _b1, _b1d, _b2, _b2d, _more, _message, _instruction, _footer ])
+    for (NSView* v in @[ _status, _code, _bar, _codeNote, _message, _instruction, _footer ])
         [self addSubview:v];
     _buttons = [NSMutableArray new];
     _footerButtons = [NSMutableArray new];
@@ -323,14 +313,9 @@ static CGFloat panelHeight(CGFloat top) {
     y += kStatus + 8;
 
     // Hero
-    const bool code = v.hero == PanelHero::Code, browsers = v.hero == PanelHero::Browsers,
-               message = v.hero == PanelHero::Message;
+    const bool code = v.hero == PanelHero::Code;
     _code.hidden = _bar.hidden = _codeNote.hidden = !code;
-    const bool two = browsers && v.browsers.size() > 1;
-    _b1.hidden = _b1d.hidden = !browsers;
-    _b2.hidden = _b2d.hidden = !two;
-    _more.hidden = !two || v.moreBrowsers.empty();
-    _message.hidden = !message;
+    _message.hidden = code;
     if (code) {
         _code.stringValue = ns(v.code);
         std::string spoken = "Pairing code";
@@ -345,20 +330,6 @@ static CGFloat panelHeight(CGFloat top) {
         [_bar setNeedsDisplay:YES];
         _codeNote.stringValue = ns(v.codeNote);
         _codeNote.frame = NSMakeRect(kW / 2, y + 12, w / 2, 16);
-    } else if (browsers) {
-        NSTextField* fields[] = {_b1, _b1d, _b2, _b2d};
-        for (int i = 0; i < 2; ++i) {
-            const bool has = i < int(v.browsers.size());
-            fields[i * 2].stringValue = has ? ns(v.browsers[i].title) : @"";
-            fields[i * 2 + 1].stringValue = has ? ns(v.browsers[i].detail) : @"";
-        }
-        _b1.frame = NSMakeRect(kM, y + (two ? 0 : 10), w, 17);
-        _b1d.frame = NSMakeRect(kM, y + (two ? 16 : 27), w, 14);
-        _b2.frame = NSMakeRect(kM, y + 30, w * 0.7, 17);
-        _b2d.frame = NSMakeRect(kM, y + 46, w * 0.7, 14);
-        _more.stringValue = ns(v.moreBrowsers);
-        _more.alignment = NSTextAlignmentRight;
-        _more.frame = NSMakeRect(kM + w * 0.6, y + 46, w * 0.4, 14);
     } else {
         _message.stringValue = ns(v.message);
         const bool short_ = v.message.size() < 24;
@@ -863,7 +834,7 @@ static NSString* projectPathIn(NSString* link) {
     if (_bridge) _bridge->picked(files);
 }
 
-// ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------
+// ---------- Menus: the Togeda menu, then the page's nine (ten in all; no Bridge menu) ----------
 
 - (NSMenuItem*)add:(NSMenu*)m title:(NSString*)t action:(SEL)a key:(NSString*)k {
     NSMenuItem* i = [m addItemWithTitle:t action:a keyEquivalent:k];
@@ -1460,28 +1431,14 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
 
 - (void)frontAppChanged:(NSNotification*)n { [self showPluginWindowsForFront]; }
 
-// Plug-in windows show while the app in front is Togeda, one of its helpers
-// (a plug-in window with the keyboard), or a browser with a Togeda page that
-// uses this Mac's plug-ins; with any other app in front they hide, as Logic's
-// and Live's do. Headless runs keep them as they are.
+// Plug-in windows show while the app in front is Togeda or one of its helpers
+// (a plug-in window with the keyboard); with any other app in front they hide,
+// as Logic's and Live's do. Headless runs keep them as they are.
 - (void)showPluginWindowsForFront {
     if (!_bridge || tbHeadless()) return;
     NSRunningApplication* front = NSWorkspace.sharedWorkspace.frontmostApplication;
     NSString* bundle = front.bundleIdentifier ?: @"";
-    bool shown = !front || front.processIdentifier == getpid() || [bundle hasPrefix:@"com.leonidstern.dawbridge"];
-    if (!shown) {
-        // The browsers' names as Panel.cpp's browserOf gives them.
-        NSDictionary<NSString*, NSArray<NSString*>*>* browsers = @{
-            @"Safari" : @[ @"com.apple.Safari", @"com.apple.SafariTechnologyPreview" ],
-            @"Firefox" : @[ @"org.mozilla.firefox", @"org.mozilla.firefoxdeveloperedition", @"org.mozilla.nightly" ],
-            @"Edge" : @[ @"com.microsoft.edgemac", @"com.microsoft.edgemac.Beta", @"com.microsoft.edgemac.Dev" ],
-            @"Chrome" : @[ @"com.google.Chrome", @"com.google.Chrome.beta", @"com.google.Chrome.dev", @"com.google.Chrome.canary",
-                           @"org.chromium.Chromium", @"com.brave.Browser", @"company.thebrowser.Browser", @"com.vivaldi.Vivaldi",
-                           @"com.operasoftware.Opera" ],
-        };
-        for (const auto& c : _bridge->status().clients)
-            if (!c.app && c.authed && [browsers[ns(c.browser)] containsObject:bundle]) shown = true;
-    }
+    const bool shown = !front || front.processIdentifier == getpid() || [bundle hasPrefix:@"com.leonidstern.dawbridge"];
     if (shown == gPluginWindowsShown) return;
     showPluginWindows(shown);              // the app's own (in-process plug-ins)
     setPluginHelperSetting("shown", shown);  // and every plug-in helper's
@@ -1489,7 +1446,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
 
 - (void)refresh {
     if (!_bridge) return;
-    [self showPluginWindowsForFront];  // a browser connected or went
+    [self showPluginWindowsForFront];
     [self installWhenIdle];
     const PanelInput in = [self input:NO];
     const BridgeStatus& st = in.st;
@@ -1607,7 +1564,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     install();
 }
 
-// ---------- Settings (redesign rec 3: one window, five tabs) ----------
+// ---------- Settings (redesign rec 3: one window, four tabs: kSettingsTabs) ----------
 
 - (void)showSettings:(id)sender {
     [_popover performClose:nil];

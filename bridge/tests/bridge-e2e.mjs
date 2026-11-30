@@ -1,6 +1,6 @@
 // End-to-end test of the bridge core against daw-bridge-headless and its
-// built-in test plug-ins: origin and host checks, wss with our certificate,
-// pairing and authentication, chains, and sample-exact latency alignment.
+// built-in test plug-ins: origin and host checks, pairing and authentication,
+// chains, and sample-exact latency alignment.
 //
 //   node bridge/tests/bridge-e2e.mjs <path to daw-bridge-headless> [formats]
 //
@@ -38,7 +38,7 @@ const ok = (cond, what) => {
   if (!cond) failures++;
 };
 
-const connect = (o = {}) => wsConnect({ port: PORT, data, origin: ORIGIN, ...o });
+const connect = (o = {}) => wsConnect({ port: PORT, origin: ORIGIN, ...o });
 
 const signal = (seed, n) => {
   const l = new Float32Array(n), r = new Float32Array(n);
@@ -113,15 +113,15 @@ try {
   // Origin and host checks (security critique 2a, 5).
   ok((await connect({ origin: "https://evil.example" })).status?.includes("403"), "refuses a foreign Origin");
   ok((await connect({ host: `evil.example:${PORT}` })).status?.includes("421"), "refuses a foreign Host (DNS rebinding)");
-  ok((await connect({ secure: false, origin: "" })).status?.includes("403"), "refuses a missing Origin");
-  ok((await connect({ origin: "https://0a1b2c3d.browser-daw-staging.pages.dev" })).status?.includes("403"),
-    "refuses a Pages preview address (old deployments stay online)");
+  ok((await connect({ origin: "" })).status?.includes("403"), "refuses a missing Origin");
+  ok((await connect({ origin: "https://studio.togeda.app" })).status?.includes("403"),
+    "refuses the DAW's site (browsers don't use the app's plug-ins, B3)");
 
-  // Pairing over wss, with the bridge's own authority as the only trusted CA.
+  // Pairing.
   const a = await connect();
-  ok(!!a.send, "wss handshake with the bridge's certificate");
+  ok(!!a.send, "WebSocket handshake");
   const hello = await a.msg("hello");
-  ok(hello.nonce?.length === 32 && hello.tls === true, "hello with a nonce over TLS");
+  ok(hello.nonce?.length === 32, "hello with a nonce");
   a.send({ t: "plugins" });
   ok((await a.msg("error")).code === "unauthenticated", "nothing works before pairing");
   a.send({ t: "ping", at: "x" });  // used to end the process (nlohmann's value() throws on a wrong type)
@@ -134,8 +134,8 @@ try {
   await a.msg("ready");
   a.close();
 
-  // Reconnect with the token: mutual HMAC check, over plain ws this time.
-  const b = await connect({ secure: false });
+  // Reconnect with the token: mutual HMAC check.
+  const b = await connect();
   const h2 = await b.msg("hello");
   const nonce = crypto.randomBytes(16).toString("hex");
   const hmac = (s) => crypto.createHmac("sha256", Buffer.from(paired.token, "hex")).update(s).digest("hex");

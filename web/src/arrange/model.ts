@@ -463,7 +463,6 @@ export function readCcPts(v: unknown): CcPt[] | null {
 export const NOTE_LEN_MAX = 1024 * 4 * 960;
 /** The warp a MIDI clip carries so the clip follows the project's tempo (no audio is warped). */
 export const MIDI_WARP: Warp = { on: true, mode: "repitch", transpose: 0, formants: false };
-export const isMidi = (c: Pick<Clip, "notes"> | undefined): boolean => !!c?.notes;
 export function readNote(id: string, v: unknown): Note | null {
   if (!Array.isArray(v) || v.length < 4) return null;
   const [p, t, d, vel] = v as number[];

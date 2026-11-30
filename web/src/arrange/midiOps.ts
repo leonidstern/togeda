@@ -89,8 +89,7 @@ function named(model: Model, by: string | null, what: string) {
 }
 
 /** Says (on stderr, once per call) that some notes were locked and left alone; the rest of the edit still went in. */
-let lockedNote = (n: number) => { console.warn(`${n} locked note${n === 1 ? "" : "s"} left as ${n === 1 ? "it is" : "they are"} (locked for agents)`); };
-export function onLocked(f: (n: number) => void) { lockedNote = f; }
+const lockedNote = (n: number) => { console.warn(`${n} locked note${n === 1 ? "" : "s"} left as ${n === 1 ? "it is" : "they are"} (locked for agents)`); };
 
 /** A new MIDI track; returns its id. */
 export function midiTrack(model: Model, name: string, opts: { after?: string | null; by?: string; role?: TrackRole | null } = {}): string {

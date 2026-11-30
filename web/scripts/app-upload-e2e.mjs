@@ -105,7 +105,7 @@ async function startBridge() {
   }, undefined, true);
   for (let i = 0; i < 100; i++) {
     try {
-      const ws = await wsConnect({ port: BRIDGE_PORT, data, origin: WINDOW });
+      const ws = await wsConnect({ port: BRIDGE_PORT, origin: WINDOW });
       if (ws.status === "closed") throw new Error("closed");
       await ws.msg("hello");
       ws.send({ t: "pair", code: "737373", name: "Togeda" });

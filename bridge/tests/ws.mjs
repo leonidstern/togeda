@@ -2,22 +2,17 @@
 // a small WebSocket client that sets Origin and Host like a browser, and
 // the audio block format of core/Protocol.h.
 import crypto from "node:crypto";
-import fs from "node:fs";
 import net from "node:net";
-import path from "node:path";
-import tls from "node:tls";
 
 const ZERO_MASK = Buffer.alloc(4);
 
 // zeroMask: frames go out with a zero mask (allowed; a mask only guards proxies), so nothing is XORed byte
 // by byte: the headless prints (web/scripts/headless/togeda.ts) send hundreds of MB this way.
-export function connect({ port, data, secure = true, origin, host = `127.0.0.1:${port}`, zeroMask = false }) {
+export function connect({ port, origin, host = `127.0.0.1:${port}`, zeroMask = false }) {
   return new Promise((resolve, reject) => {
-    const sock = secure
-      ? tls.connect({ host: "127.0.0.1", port, ca: fs.readFileSync(path.join(data, "ca.pem")), ALPNProtocols: ["http/1.1"] })
-      : net.connect({ host: "127.0.0.1", port });
+    const sock = net.connect({ host: "127.0.0.1", port });
     const key = crypto.randomBytes(16).toString("base64");
-    sock.once(secure ? "secureConnect" : "connect", () => {
+    sock.once("connect", () => {
       sock.write(`GET /v1 HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
         `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nOrigin: ${origin}\r\n\r\n`);
     });

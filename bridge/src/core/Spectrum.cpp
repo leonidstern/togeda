@@ -1,5 +1,7 @@
 #include "Spectrum.h"
 
+#include "daw/fft.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -8,30 +10,6 @@ namespace bridge {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-// In place, radix 2.
-void fft(float* re, float* im, int n) {
-    for (int i = 1, j = 0; i < n; ++i) {
-        int bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
-    }
-    for (int len = 2; len <= n; len <<= 1) {
-        const double a = -2 * kPi / len;
-        const float wr = float(std::cos(a)), wi = float(std::sin(a));
-        for (int i = 0; i < n; i += len) {
-            float cr = 1, ci = 0;
-            for (int k = 0; k < len / 2; ++k) {
-                const int p = i + k, q = p + len / 2;
-                const float tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
-                re[q] = re[p] - tr, im[q] = im[p] - ti;
-                re[p] += tr, im[p] += ti;
-                const float nr = cr * wr - ci * wi;
-                ci = cr * wi + ci * wr, cr = nr;
-            }
-        }
-    }
-}
 }  // namespace
 
 Spectrum::Spectrum(double rate)
@@ -66,7 +44,7 @@ void Spectrum::analyse(const std::vector<float>& ring, int8_t* bands) {
         re_[size_t(i)] = ring[(w_ + size_t(i)) % kSize] * window_[size_t(i)];
         im_[size_t(i)] = 0;
     }
-    fft(re_.data(), im_.data(), kSize);
+    daw::media::fft(re_.data(), im_.data(), size_t(kSize));
     // A full-scale sine peaks at kSize/4 in a Hann-windowed bin: that's 0 dB.
     const float norm = 4.0f / kSize;
     for (int b = 0; b < kBands; ++b) {

@@ -11,12 +11,6 @@
 
 import { kid, kids, parseXml, xsBool, type El } from "./xml";
 
-export function toBase64(b: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
 /** A VST3 class id as the bridge writes it: 32 upper-case hex digits. */
 export function vst3Uid(s: string): string | null {
   const hex = s.replace(/[{}\-\s]/g, "").toUpperCase();

@@ -19,11 +19,11 @@ import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn } from "../ui/kit";
 import { Ended } from "../ui/Ended";
 import { Phone } from "./Phone";
 import { albumCoverSrc, loadAlbum, loadReview, postAlbumComment, type AlbumView, type ReviewView } from "./data";
+import { clock } from "../arrange/voice";
 
 const POLL_MS = 20_000;
 const small = "text-text2 text-sm";
 const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const gapText = (g: number) => (g > 0 ? `${g % 1 ? g.toFixed(1) : g} s gap` : "Runs into the next song");
 
 export function Album({ code, initial, wide }: { code: string; initial: AlbumView; wide: boolean }) {

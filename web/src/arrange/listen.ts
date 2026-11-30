@@ -17,6 +17,7 @@ import { api } from "../account";
 import { inApp } from "../app";
 import type { MediaPipeline } from "../media";
 import { newestMixReply } from "../replies";
+import { peaksOf, sectionsOf } from "../review/data";
 import { signal } from "../ui/store";
 
 export type ListenMix = NonNullable<z.output<typeof newestMixReply>["mix"]>;
@@ -97,8 +98,7 @@ export class ListenPlayer {
       this.resume = null;
       this.mix = r.mix;
       if (r.mix) {
-        const b = atob(r.mix.peaks);
-        this.peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
+        this.peaks = peaksOf(r.mix);
         const url = await this.pipe.streamUrl(r.mix.hash);
         if (n !== this.serial) return false;
         if (url) this.audio.src = url;
@@ -137,14 +137,7 @@ export class ListenPlayer {
     this.changed.bump();
   }
   /** The song's sections as the mix was made (seconds), from what the review sent. */
-  sections(): { s: number; name: string }[] {
-    const list = (this.mix?.info ?? {}).sections;
-    if (!Array.isArray(list)) return [];
-    return list.flatMap((x: unknown) => {
-      const o = x as { s?: unknown; name?: unknown } | null;
-      return o && typeof o.s === "number" && typeof o.name === "string" ? [{ s: o.s, name: o.name }] : [];
-    }).sort((a, b) => a.s - b.s);
-  }
+  sections(): { s: number; name: string }[] { return sectionsOf({ info: this.mix?.info ?? null }); }
 }
 
 /** The page's listen view, or null in the editor (set by main.tsx before the panels render). */

@@ -6,6 +6,7 @@
 import { getKept, putKept } from "../kept";
 import { sendOrKeep } from "../outbox";
 import { api } from "../account";
+import { fromBase64, hex, toBase64 } from "../bytes";
 
 /** What the api takes: settings above this stay inline as before, if they fit. */
 export const MAX_FX_STATE_BYTES = 4 << 20;
@@ -14,21 +15,9 @@ const known = new Map<string, string>();        // hash -> base64
 const loading = new Map<string, Promise<string | null>>();
 const stored = new Set<string>();               // "project|hash" uploaded
 
-function toBytes(b64: string): Uint8Array {
-  const bin = atob(b64), out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-function toBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-
 /** Stores base64 settings for the project; resolves to their hash. Throws when it can't (offline, too big). */
 export async function storeFxState(project: string, b64: string): Promise<string> {
-  const bytes = toBytes(b64);
+  const bytes = fromBase64(b64);
   if (!bytes.length || bytes.length > MAX_FX_STATE_BYTES) throw new Error("size");
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
   // Kept on this computer too, so a song plays with its settings offline and

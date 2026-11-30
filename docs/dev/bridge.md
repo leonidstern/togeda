@@ -5,17 +5,19 @@
 "Bridge" stays the code's name for the part that hosts plug-ins for the
 browser: the folder, class names, `togeda-bridge://`, bridge.togeda.app, the
 Windows registry key and data folder `Togeda Bridge` (so settings carry over). The
-browser talks to it over a WebSocket on `127.0.0.1:47800` (`wss` and `ws`;
-Safari needs `wss`). A browser pairs once with a six-digit code and then
-authenticates with an HMAC of a shared token.
+page talks to it over a plain WebSocket on `127.0.0.1:47800` (no TLS: the
+Togeda window's page is served from 127.0.0.1 too). A page pairs once with a
+six-digit code and then authenticates with an HMAC of a shared token.
 
 Pairing is the only trust step, so it is guarded: a code lasts 5 minutes,
 and after 3 wrong codes Bridge stops pairing ("Pairing paused") until someone
-chooses New Pairing Code in its window. Only pages from the origins in
-`kOrigins` (`bridge/src/core/Bridge.cpp`) may connect. Local builds (no CI
-run number) also let in the Vite dev server and preview
-(`http://localhost:5173`, `:4173`); released builds don't, so for those set
-`DAW_BRIDGE_ORIGINS`. A new DAW address goes in `kOrigins`. Fields in page
+chooses New Pairing Code in its window. Only the Togeda window's own page
+(`http://127.0.0.1:47801`, `appOrigin`) may connect, plus the origins in
+`DAW_BRIDGE_ORIGINS` (the `togeda` CLI's plug-in host, tests). Local builds
+(no CI run number) also let in the Vite dev server and preview
+(`http://localhost:5173`, `:4173`, `kDevOrigins` in
+`bridge/src/core/Bridge.cpp`); released builds don't. No site's origin is
+let in: browsers don't use the app's plug-ins (B3). Fields in page
 messages are read with type checks (`str`, `num`, `flag`): a field of the
 wrong type reads as its default and never ends the process.
 

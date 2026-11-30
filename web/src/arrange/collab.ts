@@ -1372,7 +1372,7 @@ export async function mountCollab(h: CollabHooks) {
     if (!name) return;
     sync.doc.commit();
     // The mark is the project as it was when Save was pressed: an edit that lands while we wait doesn't count.
-    const vv = [...sync.doc.oplogVersion().encode()].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const vv = vvHex(sync.doc);
     const savedAt = Date.now(), id = crypto.randomUUID();
     if (local()) {
       // Kept here and in the .togeda at once; it also waits in the outbox, so sharing with history sends it up.

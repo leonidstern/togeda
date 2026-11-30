@@ -182,7 +182,7 @@ jobs:
           echo "relay=${relay/https:/wss:}/v1" >> "$GITHUB_OUTPUT"
           echo "api $api, relay $relay"
 
-  # Runs even when Railway fails, so static pages (e.g. /spike/) still ship;
+  # Runs even when Railway fails, so the static pages still ship;
   # the api and relay checks on the page then show the failure.
   web:
     needs: [check, services]
@@ -222,7 +222,6 @@ jobs:
           cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm web/public/engine/
           cp build-wasm/daw_media.js build-wasm/daw_media.wasm web/public/engine/
           cp build-wasm/daw_arrange.js build-wasm/daw_arrange.wasm web/public/engine/
-          cp build-wasm/daw_spike.js build-wasm/daw_spike.wasm web/public/spike/
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

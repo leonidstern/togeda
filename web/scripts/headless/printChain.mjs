@@ -99,8 +99,8 @@ async function streamThrough(ws, j, chain) {
 }
 
 /** A paired connection to the host (plain WebSocket on loopback, zero mask: the audio is all local). */
-export async function pairedHost(connect, { port, data, origin, code }) {
-  const ws = await connect({ port, data, origin, secure: false, zeroMask: true });
+export async function pairedHost(connect, { port, origin, code }) {
+  const ws = await connect({ port, origin, zeroMask: true });
   if (!ws.send) throw new Error(`the plug-in host refused: ${ws.status}`);
   await ws.msg("hello");
   ws.send({ t: "pair", code, name: "togeda" });

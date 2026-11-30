@@ -23,7 +23,7 @@ import { C } from "../palette";
 
 export type PictureDeps = {
   model: Model; pic: PictureTrack; user: () => string;
-  /** A person's name, for "Ask Ana to Share". */
+  /** A person's name, for "Ana hasn't shared the picture yet". */
   nameOf: (user: string) => string;
   canEdit: () => boolean; invalidate: (model?: boolean) => void; toast: (text: string) => void;
   playhead: () => number; locate: (tick: number) => void;

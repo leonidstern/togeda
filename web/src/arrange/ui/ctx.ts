@@ -78,7 +78,6 @@ export type LocalState = {
   rollDraw: boolean;
   /** The clip selection when a track's header was last clicked: while it's still the selection, the Clip View follows that track. */
   trackClick: string[] | null;
-  /** A drum track's clip in the Clip View: the step sequencer (pick 4) or the piano roll. */
   /** The lanes under the roll, top first (at most two, Leo 2026-11-29 pick 74): velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts); none hides them. */
   rollLanes: RollLane[];
   /** Each lane's height in px (pick 74), the roll's row height (pick 71) and Expand (pick 72): per person, kept in localStorage. */
@@ -460,8 +459,8 @@ export type Ctx = {
     calibrate(): void;
     /** The last calibration, and how far a take from the input moves back now (null until the input has opened). */
     calibration(): Calibration & { takeMs: number | null; source: "calibrated" | "estimate" | "default" | null };
-    /** The Togeda window (Mac, Windows): play through the web view's engine or the app's own (../native.ts). */
-    setPlaybackEngine(which: "browser" | "native"): void;
+    /** The Togeda window (Mac, Windows): play through the app's own engine again (Try Native; ../native.ts). */
+    startNative(): void;
     /** Which plays now in the Togeda window; null in a browser or a review. Native always, unless it couldn't start. */
     playbackEngine(): "browser" | "native" | null;
     /** Why Native couldn't start in the Togeda window (the Audio menu says it, with Try Native); null otherwise. */

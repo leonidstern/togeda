@@ -7,13 +7,14 @@
 // In the Togeda window the prints the app makes itself (../nativeExport.ts) are kept by the app instead, on disk in
 // the project folder's Print Cache (bridge core/NativeExport.h), by printKeyOf's chain key and what went in.
 
+import { hex } from "../../bytes";
+
 const DIR = "print-cache";
 const MAX_BYTES = 2 * 1024 ** 3;
 /** Hashed in slices this big, then the slices' digests (SubtleCrypto has no streaming digest). */
 const SLICE = 1 << 20;
 
 const enc = new TextEncoder();
-const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 /** Every print made fresh, none kept (localStorage `togeda.freshPrints`, as TOGEDA_FRESH_PRINTS): the app's too. */
 export function freshPrints(): boolean {

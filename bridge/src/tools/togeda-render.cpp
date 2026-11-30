@@ -63,6 +63,7 @@
 #endif
 
 #include "daw/export.h"
+#include "daw/fft.h"
 #include "daw/media.h"
 #include "daw/player.h"
 #include "daw/snapshot_io.h"
@@ -83,6 +84,7 @@ using bridge::FileReader;
 using bridge::Decoded;
 using bridge::decode;
 using bridge::warp;
+using daw::media::fft;
 
 std::string esc(const std::string& s);
 // The decode cache (Fable's audit, headless speed round 2): a printed bounce ran togeda-render three or four
@@ -203,25 +205,6 @@ std::vector<uint8_t> readAll(const char* path) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-bool writeWav(const char* path, const std::vector<float>& l, const std::vector<float>& r) {
-    const uint32_t frames = uint32_t(l.size()), data = frames * 6;
-    std::vector<uint8_t> b(44 + size_t(data));
-    uint8_t* p = b.data();
-    const auto put = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) *p++ = uint8_t(v >> (8 * i)); };
-    const auto tag = [&](const char* s) { for (int i = 0; i < 4; ++i) *p++ = uint8_t(s[i]); };
-    tag("RIFF"), put(36 + data, 4), tag("WAVE"), tag("fmt "), put(16, 4), put(1, 2), put(2, 2), put(kRate, 4), put(kRate * 6, 4), put(6, 2), put(24, 2);
-    tag("data"), put(data, 4);
-    for (uint32_t i = 0; i < frames; ++i)
-        for (float s : {l[i], r[i]}) {
-            const double c = std::max(-1.0, std::min(1.0, double(s)));
-            put(uint32_t(int32_t(std::lround(c * 8388607.0))), 3);
-        }
-    std::ofstream f(path, std::ios::binary);
-    f.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
-    f.close();  // the last buffered bytes are written here: look at the state after it
-    return bool(f);
-}
-
 std::string esc(const std::string& s) {
     std::string o;
     for (char c : s) o += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
@@ -255,31 +238,6 @@ std::string num1(double v) { return std::isfinite(v) ? std::to_string(std::round
 // transients a second, "punch": the median peak over RMS of 50 ms pieces), the
 // tempo (daw::media::findBeats) and the key (a chroma of the spectrum against
 // the Krumhansl-Kessler profiles). A JSON fragment, starting with a comma.
-void fft(std::vector<double>& re, std::vector<double>& im) {
-    const size_t n = re.size();
-    for (size_t i = 1, j = 0; i < n; ++i) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
-    }
-    // Twiddles once per size (the same few sizes are used over and over).
-    static thread_local std::vector<double> tc, ts;
-    if (tc.size() != n / 2) {
-        tc.resize(n / 2), ts.resize(n / 2);
-        for (size_t k = 0; k < n / 2; ++k) tc[k] = std::cos(-2 * M_PI * double(k) / double(n)), ts[k] = std::sin(-2 * M_PI * double(k) / double(n));
-    }
-    for (size_t len = 2; len <= n; len <<= 1) {
-        const size_t step = n / len;
-        for (size_t i = 0; i < n; i += len)
-            for (size_t k = 0; k < len / 2; ++k) {
-                const double wr = tc[k * step], wi = ts[k * step];
-                const size_t u = i + k, v = u + len / 2;
-                const double tr = re[v] * wr - im[v] * wi, ti = re[v] * wi + im[v] * wr;
-                re[v] = re[u] - tr, im[v] = im[u] - ti, re[u] += tr, im[u] += ti;
-            }
-    }
-}
 // fn(i) for i in [0, n) on all cores, in contiguous chunks; fn writes only its own i's results, so the
 // output is the same as one loop's.
 template <class F>
@@ -2001,11 +1959,8 @@ int main(int argc, char** argv) {
         const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
         std::string o;
         for (int i : view.order) o += (o.empty() ? "" : ",") + std::to_string(i);
-        // Each track's level (0: no other track feeds it; else 1 + its deepest feeder's): a level's chains print side by side.
-        std::vector<int> level(raw.tracks.size(), 0);
-        for (int i : view.order)
-            for (int u = 0; u < int(raw.tracks.size()); ++u)
-                if (view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
+        // Each track's level (daw::printLevels): a level's chains print side by side.
+        const std::vector<int> level = daw::printLevels(view);
         std::string lv;
         for (int x : level) lv += (lv.empty() ? "" : ",") + std::to_string(x);
         std::printf("{\"order\":[%s],\"levels\":[%s],\"tracks\":%zu}\n", o.c_str(), lv.c_str(), raw.tracks.size());

@@ -53,7 +53,7 @@ const deadline = Date.now() + 15000;
 while (!log.includes("listening") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
 
 async function paired(origin, code) {
-  const ws = await wsConnect({ port: PORT, data, origin });
+  const ws = await wsConnect({ port: PORT, origin });
   await ws.msg("hello");
   ws.send({ t: "pair", code, name: origin });
   await ws.msg("paired");
