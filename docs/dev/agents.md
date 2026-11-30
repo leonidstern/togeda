@@ -171,6 +171,22 @@ loopPlace.ts (Find Loop in the page and `loop --pick`). Test:
 web/scripts/cutting-test.mjs (a stand-in onsets finder without
 togeda-render), cutting-e2e.mjs for the page.
 
+**Drum kits** (pick 5): `kit <p> <clips|tracks> [--hits|--every|--at]`
+slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
+Apple's AUSampler on a new MIDI track, keys 36 up, with a MIDI clip playing
+them where the audio was, each note as long as its slice (AUSampler has no
+one-shot; its release is 60 s); the audio is muted. The kit's state is
+Togeda's own XML (web/src/arrange/sampler.ts: AUSampler's default as read on
+a Mac, one zone a pad) with each sound as `togeda-audio:<sha256>`; the
+project never holds a path. `togeda` puts the project folder's paths in when
+it sends the chain (`slotState`, `localKit`) and fails naming the missing
+sounds, as the app does with its own folder (Bridge::localKit, which holds
+the slot back as "failed" until the page sends it again when the sounds
+land: songFolder `onSongAudio`). What AUSampler hands back is never kept
+(model `kit`: setFxState keeps the slot's state). The page and the CLI share
+kitMake.ts. Test: web/scripts/sampler-test.mjs (the state, no Mac),
+cutting-test.mjs's kit section.
+
 **Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
 edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;

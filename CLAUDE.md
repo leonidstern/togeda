@@ -983,6 +983,12 @@ follow, add one line here in the same PR.
   Loop through `loopPlace.ts`), and the CLI's split --hits/--every, hits, trim,
   heal, cut, normalize, reverse, consolidate (web/src/arrange/cutting.ts).
   Side sheets (`Sheet side`) are non-modal so the timeline stays clickable.
+  Find Loop folds a loop played again into one row (`also`, ALIKE 0.8). Drum
+  kits (pick 5): Slice to MIDI Track (At Transients, On Grid, New Drum Kit
+  from Clips; Mac window only) and `togeda kit` put WAV slices in Apple's
+  AUSampler on a new MIDI track (keys 36-120, notes as long as their slices,
+  the audio muted); the kit's state holds `togeda-audio:<sha256>`, never a
+  path, made local by Bridge::localKit or `togeda` (sampler.ts, model `kit`).
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

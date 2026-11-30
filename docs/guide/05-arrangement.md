@@ -925,6 +925,29 @@ clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and
 repeats like any audio clip, and its notes go with it.
 
+### Drum kits from audio
+
+**Play your own loop from the keys.** In Togeda for Mac, right-click an audio
+clip and choose **Slice to MIDI Track**. Each piece becomes a pad of a drum
+kit in Apple's AUSampler, on a new MIDI track, as Live's Slice to New MIDI
+Track does. A MIDI clip plays the pads exactly where the audio played them,
+so it sounds the same. Then move, quantize, repeat or rewrite the notes.
+
+- **At Transients**: a pad for each hit, cut just before it, with the
+  sensitivity you last used in [Quantize Audio](#quantize-audio).
+- **On Grid**: a pad for each grid line of Snap.
+- **New Drum Kit from Clips**: a pad for each selected clip. Use it for
+  one-shots: a kick, a snare and a hat you've cut by hand.
+
+The pads sit on keys C1 (36) and up, in order, and each note lasts as long
+as its slice. The audio clips are muted, not deleted, so you can compare
+them. One Cmd+Z takes it all back. A kit holds up to 85 pads.
+
+Each pad is a WAV of its own in the project's Audio Files ("Loop Slice 01"
+and on). On someone else's Mac the kit plays once those files have come
+down with the project. Until then its plug-in card says the sounds aren't
+on this computer yet.
+
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the

@@ -191,7 +191,7 @@ them:
   paste, split, **Separate Clip**, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
   Delete Time, **Select** and **Automation**.
 - **Clip:** rename, color, Mute Clip, Lock Clip, Clip Gain, Spot, quantize,
-  Nudge, Reverse, Find Loop…, Render with Plug-in… and Save to Computer….
+  Nudge, Reverse, Find Loop…, **Slice to MIDI Track**, Render with Plug-in… and Save to Computer….
 - **Track:** new tracks, groups, rename, color, timebase, Solo Safe, Make
   Inactive, Protect Track, takes and Commit Track.
 - **View:** Session View, Detail View, the Browser, Comments, Notes, Version
