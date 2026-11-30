@@ -1,3 +1,4 @@
 fixtures/*.togeda
 fixtures/media/
 target/
+node_modules/

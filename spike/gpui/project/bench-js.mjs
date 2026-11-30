@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
-const require = createRequire("/home/user/browser-daw/web/package.json");
+const require = createRequire(new URL("./package.json", import.meta.url));
 const { LoroDoc } = require("loro-crdt");
 const path = process.argv[2] ?? new URL("../fixtures/big.togeda", import.meta.url).pathname;
 const runs = Number(process.argv[3] ?? 5);

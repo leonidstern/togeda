@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { crc32 } from "node:zlib";
-const require = createRequire("/home/user/browser-daw/web/package.json");
+const require = createRequire(new URL("./package.json", import.meta.url));
 const { LoroDoc, LoroMap } = require("loro-crdt");
 
 const out = process.argv[2] ?? new URL("../fixtures/big.togeda", import.meta.url).pathname;
