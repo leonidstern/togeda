@@ -8,7 +8,7 @@ const require = createRequire(new URL("./package.json", import.meta.url));
 const { LoroDoc } = require("loro-crdt");
 const path = process.argv[2] ?? new URL("../fixtures/big.togeda", import.meta.url).pathname;
 const runs = Number(process.argv[3] ?? 5);
-const rss = () => Number(readFileSync("/proc/self/status", "utf8").match(/VmHWM:\s+(\d+)/)[1]) / 1024;
+const rss = () => process.resourceUsage().maxRSS / 1024; // peak, MB (Linux and macOS)
 
 function entry(buf, want) { // minimal zip reader (central directory)
   const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
