@@ -9022,7 +9022,7 @@ onAgentAsk(async (p, body) => {
 // Agents keep up (Leo 2026-11-30, "do recs" on keeping Claude in sync): `open` when a project comes up here, `view`,
 // comments with their words, selections with clip names, so `togeda now` and `togeda wait` (headless/now.mjs) can
 // say where the person is without asking.
-function newestComment(): { thread: string; by: string; text: string } | null {
+function newestComment(): { at: number; thread: string; by: string; text: string } | null {
   let best: { at: number; thread: string; by: string; text: string } | null = null;
   for (const t of collab?.threads() ?? []) {
     for (const x of [t, ...t.replies]) {
@@ -9031,11 +9031,11 @@ function newestComment(): { thread: string; by: string; text: string } | null {
       if (!best || at > best.at) best = { at, thread: t.id, by: x.author, text: x.body.slice(0, 400) };
     }
   }
-  return best && { thread: best.thread, by: best.by, text: best.text };
+  return best;
 }
 {
   let lastSel = "", lastPlay = false, lastBar = "", editTimer = 0, docSeen: unknown = null, commentsSeen: unknown = null, commentTimer = 0;
-  let lastOpen = "", lastView = "", lastHere = 0, lastNames = "";
+  let lastOpen = "", lastView = "", lastHere = 0, lastNames = "", lastComment = 0;
   const say = (e: Record<string, unknown>) => { if (inApp && bridge.state === "ready" && songFolderShown(project)) bridge.songEvent(project, e); };
   // The selection as agents read it; `select` only when its words change (a move or rename of a selected clip too).
   const selEvent = () => { const n = selectionNow(); return { tracks: n.tracks, range: n.range, clips: n.clips.length, names: n.clips.slice(0, 6).map((c) => `${c.name} (${c.track} ${c.from})`), notes: n.notes?.count ?? 0 }; };
@@ -9062,9 +9062,14 @@ function newestComment(): { thread: string; by: string; text: string } | null {
     const cdoc = collab?.commentsDoc() ?? null;
     if (cdoc && cdoc !== commentsSeen) {
       commentsSeen = cdoc;
+      lastComment = newestComment()?.at ?? 0;
       (cdoc as unknown as { subscribeLocalUpdates?: (f: () => void) => unknown }).subscribeLocalUpdates?.(() => {
         clearTimeout(commentTimer);
-        commentTimer = window.setTimeout(() => say({ t: "comment", ...(newestComment() ?? {}) }), 400);
+        // Its words only for a comment written or edited now: a delete or resolve never names an older one.
+        commentTimer = window.setTimeout(() => {
+          const c = newestComment();
+          if (c && c.at > lastComment) { lastComment = c.at; say({ t: "comment", thread: c.thread, by: c.by, text: c.text }); } else say({ t: "comment" });
+        }, 400);
       });
     }
     const playing = engine.playing(), at = barText(playing ? playheadTick() : st.stopTick).split(".")[0];
