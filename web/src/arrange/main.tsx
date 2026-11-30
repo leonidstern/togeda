@@ -9100,6 +9100,9 @@ if (inTabs) {
       preview.stop();
       nativeBack = engine.nativeOn;
       if (nativeBack) { engine.setNative(null); bridge.nativeOff(); }
+      // Without Native the page's own engine answers, and it may still be playing (it ran under Native, or Native
+      // was off): stop it too before its clock is suspended, or it plays on when the tab is in front again.
+      if (engine.playing()) stop();
       engine.pause(true);
       saveView();
     } else {
