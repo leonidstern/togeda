@@ -22,6 +22,8 @@ import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 import { nearestRate, nominal, RATES, type Rate } from "./timecode";
 import { PPQ, TempoMap, MAX_BPM, MIN_BPM, type SigChange, type TempoPoint } from "./tempomap";
+import { isKit, kitFiles } from "./sampler";
+import { b64ToText } from "./plist";
 
 export { PPQ };
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -2548,7 +2550,12 @@ export class Model {
     }
     for (const t of [...this.tracks(), ...this.returns()]) {
       if (!want.has(t.id)) continue;
-      for (const s of t.fx) if (s.stateHash) states.add(s.stateHash);
+      for (const s of t.fx) {
+        if (s.stateHash) states.add(s.stateHash);
+        // A drum kit's sounds (sampler.ts): files of the project its state names, not clips (the song folder
+        // writes them so the app can play the kit; Import Tracks brings them along).
+        if (isKit(s) && s.state) for (const h of kitFiles(b64ToText(s.state))) blobs.add(h);
+      }
     }
     for (const id of this.clipMap.keys()) {
       const c = this.clip(id), span = c?.get("span") as { t?: unknown } | undefined;

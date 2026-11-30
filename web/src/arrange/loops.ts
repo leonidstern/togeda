@@ -97,8 +97,8 @@ function fftTables(n: number) {
   return t;
 }
 
-/** In-place radix-2 FFT (the length a power of 2). */
-function fft(re: Float64Array, im: Float64Array) {
+/** In-place radix-2 FFT (the length a power of 2); drumSort.ts uses it too. */
+export function fft(re: Float64Array, im: Float64Array) {
   const n = re.length, { rev, cos, sin } = fftTables(n);
   for (let i = 0; i < n; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
   for (let len = 2; len <= n; len <<= 1) {

@@ -29,8 +29,9 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
-import { kitPlan, placeKit, type KitPiece } from "../../src/arrange/kitMake";
-import { isKit, KIT_FIRST_KEY, localKit, padWav } from "../../src/arrange/sampler";
+import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitLayout, type KitMode, type KitPiece } from "../../src/arrange/kitMake";
+import { hitSound } from "../../src/arrange/drumSort";
+import { isKit, localKit, padSlice, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
@@ -4609,6 +4610,55 @@ function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitiv
   return { hits, frames, cutsOf };
 }
 
+/**
+ * A kit against the audio it came from (Leo 2026-11-30, "recs" 3 on the Demucs page, as Demucs's stems must add
+ * back up to the mix): the kit's track bounced silently and each hit's own audio laid where it sat, compared for
+ * timing (each hit's best lag within 5 ms), level (its first 30 ms) and the null of the whole (best gain).
+ */
+async function kitCheck(o: Open, made: { track: string; clip: string }, layout: KitLayout, plan: ReturnType<typeof kitPlan>, srcOf: (c: Clip) => Float32Array[]): Promise<string[]> {
+  const m = o.model, c = m.clipById(made.clip);
+  if (!c) return [];
+  const s = c.span.s, e = s + m.lengthTicks(c), f0 = Math.round(m.ticksToFrames(s)), len = Math.round(m.ticksToFrames(e)) - f0;
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-kitcheck-")), file = join(tmp, "kit.wav");
+  let kit: Float32Array;
+  try {
+    await bounce(o, { out: file, tail: 0, tailGiven: true, fromTick: s, toTick: e, track: made.track });
+    const chs = pcmOf(file);
+    kit = new Float32Array(len);
+    for (const ch of chs) for (let i = 0; i < Math.min(len, ch.length); i++) kit[i] += ch[i] / chs.length;
+    pcmKept.delete(file);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  const ref = new Float32Array(len), at: number[] = [];
+  for (const n of plan.notes) {
+    const p = plan.pieces[n.piece], src = srcOf(p.clip), f = Math.round(m.ticksToFrames(n.tick)) - f0;
+    at.push(f);
+    for (const ch of src) for (let k = 0; k < p.b - p.a && f + k < len; k++) if (f + k >= 0) ref[f + k] += (ch[p.a + k] ?? 0) / src.length;
+  }
+  const rms = (x: Float32Array, a: number, b: number) => { let q = 0; for (let i = Math.max(0, a); i < Math.min(x.length, b); i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
+  const W = Math.round(RATE * 0.03), L = Math.round(RATE * 0.005);
+  const hits = layout.notes.map((n, i) => {
+    const f = at[i];
+    let best = 0, lag = 0;
+    for (let d = -L; d <= L; d++) { let q = 0; for (let k = 0; k < W; k++) q += (ref[f + k] ?? 0) * (kit[f + k + d] ?? 0); if (q > best) { best = q; lag = d; } }
+    const r = rms(ref, f, f + W), k2 = rms(kit, f + lag, f + lag + W);
+    return { tick: n.tick, pad: layout.pads[n.pad].name, ms: (lag / RATE) * 1000, db: r > 1e-6 && k2 > 1e-6 ? 20 * Math.log10(k2 / r) : 0 };
+  });
+  let rk = 0, kk = 0, rr = 0;
+  for (let i = 0; i < len; i++) { rk += ref[i] * kit[i]; kk += kit[i] * kit[i]; rr += ref[i] * ref[i]; }
+  if (!(kk > 0)) return ["  check: the kit bounced silent (AUSampler couldn't read its pads?)"];
+  const g = rk / kk;
+  let res = 0;
+  for (let i = 0; i < len; i++) { const d = ref[i] - g * kit[i]; res += d * d; }
+  const nullDb = 10 * Math.log10(res / (rr || 1) + 1e-12), level = 20 * Math.log10(Math.sqrt(kk / (rr || 1)));
+  const worstT = hits.reduce((x, y) => (Math.abs(y.ms) > Math.abs(x.ms) ? y : x)), worstL = hits.reduce((x, y) => (Math.abs(y.db) > Math.abs(x.db) ? y : x));
+  const shared = layout.pads.length < plan.pieces.length;
+  const out = [`  check (bounced silently): timing within ${Math.abs(worstT.ms).toFixed(1)} ms (worst ${worstT.pad} at ${bar(o, worstT.tick)}), hits' level within ${Math.abs(worstL.db).toFixed(1)} dB (worst ${worstL.pad} at ${bar(o, worstL.tick)}, ${worstL.db > 0 ? "+" : ""}${worstL.db.toFixed(1)}), whole ${level >= 0 ? "+" : ""}${level.toFixed(1)} dB, null ${nullDb.toFixed(1)} dB${shared ? " (alike hits share a pad, so the null also says how alike they were)" : ""}`];
+  if (Math.abs(worstT.ms) > 2) out.push(`  WARNING: ${hits.filter((h) => Math.abs(h.ms) > 2).length} hits land over 2 ms off`);
+  if (Math.abs(worstL.db) > 3) out.push(`  WARNING: ${hits.filter((h) => Math.abs(h.db) > 3).length} hits play over 3 dB from their audio${shared ? ": a higher --alike keeps them apart" : ""}`);
+  if (nullDb > (shared ? -6 : -20)) out.push(`  WARNING: the kit plays far from the audio (null ${nullDb.toFixed(1)} dB)${shared ? ": a higher --alike keeps more pads" : ""}`);
+  return out;
+}
+
 function data(o: Open) {
   const m = o.model;
   const trk = (t: Track) => ({
@@ -5407,9 +5457,9 @@ export const OPS: Record<string, Op> = {
     },
   },
   kit: {
-    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …]", write: true,
-    help: "a drum kit in Apple's AUSampler (Mac): with --hits, --every or --at the clips are sliced there (Slice to MIDI Track), else each clip is one pad (New Drum Kit); the pads go on keys 36 up, each a WAV in Audio Files, on a new MIDI track whose MIDI clip plays them where the audio was (the audio clips are muted); then move, quantize or rewrite the notes (togeda notes, midi)",
-    run: (o, a) => {
+    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check]", write: true,
+    help: "a drum kit in Apple's AUSampler (Mac) on a new MIDI track whose MIDI clip plays it where the audio was (the audio clips are muted), each pad a WAV in Audio Files. --hits slices at the hits and sorts them: named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc on General MIDI's keys, hits that sound alike (--alike 0-1, 1 keeps a pad a hit) one pad played at each hit's velocity; --every or --at slice there and keep the chops in order from key 36; neither makes a named pad a clip. On a Mac it then bounces the kit silently and says how close it plays to the audio (timing, level, null; --no-check skips it). Then move, quantize or rewrite the notes (togeda notes, midi)",
+    run: async (o, a) => {
       const m = o.model, f = a.flags;
       if (!a.pos.length) throw new Error("kit: which clips (#id) or tracks");
       const slicing = f.hits || f.every !== undefined || f.at !== undefined;
@@ -5422,23 +5472,34 @@ export const OPS: Record<string, Op> = {
           if (!r || (t >= r.s - 1 && t < r.e)) pieces.push({ clip: c, a: x, b: y });
         }
       } else pieces = audioClipsOf(o, a.pos, "kit").filter((c) => !c.lane).map((c) => ({ clip: c, a: c.span.o, b: c.span.o + c.span.n }));
-      const plan = kitPlan(m, pieces), first = plan.pads[0].clip;
+      const mode: KitMode = f.hits ? "drums" : slicing ? "chops" : "clips";
+      const alike = f.alike !== undefined ? num(f.alike, "alike") : undefined;
+      if (alike !== undefined && !(alike >= 0 && alike <= 1)) throw new Error("--alike: 0 to 1 (1 keeps a pad a hit)");
+      const plan = kitPlan(m, pieces), first = plan.pieces[0].clip;
+      const srcOf = (c: Clip) => { const all = clipPcm(o, c); return c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2); };
+      const audio = plan.pieces.map((p) => padSlice(srcOf(p.clip), p));
+      const layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((chs) => hitSound(chs, RATE)), alike);
       const name = typeof f.name === "string" ? f.name.slice(0, 64) : `${first.name.replace(/ Slice \d+$/, "")} Kit`;
       const tmp = mkdtempSync(join(tmpdir(), "togeda-kit-")), hashes: string[] = [];
       try {
-        plan.pads.forEach((p, i) => {
-          const all = clipPcm(o, p.clip), src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2);
-          const x = Math.max(0, p.a), y = Math.min(src[0].length, p.b), fade = Math.min(Math.round(RATE * 0.002), Math.floor((y - x) / 4));
-          const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { if (x > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
-          const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} Slice ${String(i + 1).padStart(2, "0")}.wav`);
-          writeFileSync(path, padWav(chs, RATE)); // 24-bit: AUSampler streams float files with gaps
+        for (const p of layout.pads) {
+          const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} ${p.name}.wav`);
+          writeFileSync(path, padWav(audio[plan.pieces.indexOf(p.piece)], RATE)); // 24-bit: AUSampler streams float files with gaps
           hashes.push(addAudio(o, path).hash);
-        });
+        }
       } finally { rmSync(tmp, { recursive: true, force: true }); }
-      const made = placeKit(m, plan, hashes, { name, after: first.span.t });
+      const made = placeKit(m, layout, hashes, { name, after: first.span.t });
+      const what = padsText(layout);
+      const out = [`${name}: ${layout.pads.length} pad${layout.pads.length === 1 ? "" : "s"}${what ? ` (${what})` : ""} in AUSampler ${keysText(layout)}, ${layout.notes.length} note${layout.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`];
+      if (mode !== "chops") out.push(...layout.pads.map((p) => `  ${String(p.key).padStart(3)}  ${p.name}  ${layout.notes.filter((n) => layout.pads[n.pad] === p).length} hit${layout.notes.filter((n) => layout.pads[n.pad] === p).length === 1 ? "" : "s"}`));
+      // The check (Leo 2026-11-30, "recs" 3 on the Demucs page): the kit bounced, silently, against the audio it came from.
+      if (f["no-check"]) out.push("  check skipped (--no-check)");
+      else if (process.platform !== "darwin" || !hostBin()) out.push("  AUSampler is a Mac plug-in: the kit plays (and is checked) on a Mac");
+      else {
+        try { out.push(...(await kitCheck(o, made, layout, plan, srcOf))); } catch (e) { out.push(`  check failed: ${(e as Error).message}`); }
+      }
       m.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
-      return [`${name}: ${plan.pads.length} pad${plan.pads.length === 1 ? "" : "s"} in AUSampler on ${plan.pads.length === 1 ? `key ${KIT_FIRST_KEY}` : `keys ${KIT_FIRST_KEY}-${KIT_FIRST_KEY + plan.pads.length - 1}`}, ${plan.notes.length} note${plan.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`,
-        ...(process.platform === "darwin" ? [] : ["  AUSampler is a Mac plug-in: the kit plays on a Mac"])].join("\n");
+      return out.join("\n");
     },
   },
   heal: {

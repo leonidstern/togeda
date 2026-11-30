@@ -55,9 +55,9 @@ import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/clie
 import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
-import { clipPeaks, consolidate, padFiles, reverseClips } from "./clipTools";
-import { kitPlan, placeKit, type KitPiece } from "./kitMake";
-import { KIT_FIRST_KEY } from "./sampler";
+import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
+import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from "./kitMake";
+import { hitSound } from "./drumSort";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
 import { versionLabel } from "./process";
@@ -1222,20 +1222,27 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   }
   let plan: ReturnType<typeof kitPlan>;
   try { plan = kitPlan(model, pieces); } catch (e) { toast((e as Error).message); return; }
-  const first = plan.pads[0].clip, name = `${first.name.replace(/ Slice \d+$/, "")} Kit`;
-  toast(`Making ${plural(plan.pads.length, "pad")}…`);
-  let hashes: string[];
-  try { hashes = await padFiles(toolDeps, plan.pads, first.name); } catch (e) { toast((e as Error).message); return; }
+  const first = plan.pieces[0].clip, name = `${first.name.replace(/ Slice \d+$/, "")} Kit`;
+  // At transients the hits are sorted into a drum kit (drumSort.ts), from clips a pad a clip, on the grid in order.
+  const mode = how === "transients" ? "drums" : how === "clips" ? "clips" : "chops";
+  let layout: ReturnType<typeof kitLayout>, hashes: string[];
+  try {
+    const audio = await Promise.all(plan.pieces.map((p) => pieceAudio(toolDeps, p)));
+    layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((chs) => hitSound(chs, RATE)));
+    toast(`Making ${plural(layout.pads.length, "pad")}…`);
+    hashes = await padFiles(toolDeps, layout.pads.map((p) => ({ chs: audio[plan.pieces.indexOf(p.piece)], name: p.name })), first.name);
+  } catch (e) { toast((e as Error).message); return; }
   let made: ReturnType<typeof placeKit> | null = null;
   try {
     undo.step(how === "clips" ? "New Drum Kit" : "Slice to MIDI Track", () => {
-      made = placeKit(model, plan, hashes, { name, after: first.span.t });
+      made = placeKit(model, layout, hashes, { name, after: first.span.t });
       model.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
     });
   } catch (e) { toast((e as Error).message); return; }
   if (!made) return;
   select([(made as ReturnType<typeof placeKit>).clip]);
-  toast(`${name}: ${plural(plan.pads.length, "pad")} on keys ${KIT_FIRST_KEY} to ${KIT_FIRST_KEY + plan.pads.length - 1}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
+  const what = padsText(layout);
+  toast(`${name}: ${plural(layout.pads.length, "pad")}${what ? ` (${what})` : ""} ${keysText(layout)}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
 }
 
 const ctx: Ctx = {
