@@ -11,6 +11,7 @@ import { RATE, type Media } from "./media";
 import { peakDb, reversedPlace } from "./cutting";
 import { padSlice, padWav } from "./sampler";
 import type { KitPiece } from "./kitMake";
+import { beforeOf } from "./drumSort";
 import type { Clip, GainPt, Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 import type { Undo } from "./undo";
@@ -127,9 +128,10 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   return ids;
 }
 
-/** A kit piece's audio as its pad plays it (kitMake.ts padSlice: fades that cross at the cuts). */
-export async function pieceAudio(d: ClipToolDeps, p: KitPiece): Promise<Float32Array[]> {
-  return padSlice(await played(d, p.clip), p);
+/** A kit piece's audio as its pad plays it (sampler.ts padSlice: fades that cross at the cuts) and what sounded just before it (drumSort.ts beforeOf). */
+export async function pieceAudio(d: ClipToolDeps, p: KitPiece): Promise<{ chs: Float32Array[]; before: Float32Array[] }> {
+  const src = await played(d, p.clip);
+  return { chs: padSlice(src, p), before: beforeOf(src, p.a) };
 }
 
 /** A kit's pads as files in Project Audio (24-bit: sampler.ts padWav), named "<clip> Kick", "<clip> Slice 01". Returns their hashes in order. */

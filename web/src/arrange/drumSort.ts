@@ -19,8 +19,10 @@ export type HitSound = {
   low: number; mid: number; high: number;
   /** The attack's spectral centroid, Hz. */
   centroid: number;
-  /** How noisy the attack is from 150 Hz to 12 kHz: spectral flatness, 0 (a pure tone) to 1 (white noise). */
+  /** How noisy the attack is, from 150 Hz to 12 kHz or from 4 to 16 kHz, whichever is noisier: spectral flatness, 0 (a pure tone) to 1 (white noise). */
   noise: number;
+  /** Of the energy under 300 Hz (attack and body), the share under 90 Hz: a kick's, where a tom sits higher. */
+  sub: number;
   /** Band levels of the attack and of what follows, dB under the hit's loudest band (floored at -60): what "alike" compares. */
   shape: number[];
 };
@@ -51,10 +53,21 @@ function bandDb(p: Float64Array, rate: number): number[] {
   return e.map((x) => 10 * Math.log10(x + 1e-20));
 }
 
-/** A hit's sound from its audio (the slice, from just before its attack). */
-export function hitSound(chs: Float32Array[], rate: number): HitSound {
+/**
+ * A hit's sound from its audio (the slice, from just before its attack). With `before` (the audio just before
+ * the slice, any length; its last 43 ms are read), what was already sounding is taken out of the attack, as
+ * Demucs hears a hit apart from the chord or the ring under it: only what the hit adds is named and compared.
+ */
+export function hitSound(chs: Float32Array[], rate: number, before?: Float32Array[]): HitSound {
   const n = chs[0]?.length ?? 0, mono = new Float32Array(n);
   for (const ch of chs) for (let i = 0; i < n; i++) mono[i] += ch[i] / chs.length;
+  let under: Float64Array | null = null;
+  const bn = before?.[0]?.length ?? 0;
+  if (before && bn >= N / 4) {
+    const bm = new Float32Array(N), off = N - Math.min(N, bn);
+    for (const ch of before) for (let i = 0; i < Math.min(N, bn); i++) bm[off + i] += ch[bn - Math.min(N, bn) + i] / before.length;
+    under = power(bm, 0);
+  }
   // Level and decay from 1 ms blocks.
   const blk = Math.max(1, Math.round(rate / 1000)), blocks: number[] = [];
   for (let i = 0; i + blk <= n || (i < n && !blocks.length); i += blk) {
@@ -69,25 +82,37 @@ export function hitSound(chs: Float32Array[], rate: number): HitSound {
   while (down < blocks.length && blocks[down] > blocks[peakAt] - 20) down++;
   const decayMs = down - peakAt;
   // The two views: the attack and what follows.
-  const p1 = power(mono, 0), p2 = power(mono, N);
-  let lo = 0, mi = 0, hi = 0, wsum = 0, tot = 0, lg = 0, ar = 0, nb = 0;
+  const raw = power(mono, 0), p1 = Float64Array.from(raw), p2 = power(mono, N);
+  if (under) for (let k = 0; k < N / 2; k++) { p1[k] = Math.max(p1[k] * 0.01, p1[k] - under[k]); p2[k] = Math.max(p2[k] * 0.01, p2[k] - under[k]); }
+  let lo = 0, mi = 0, hi = 0, wsum = 0, tot = 0, lg = 0, ar = 0, nb = 0, s90 = 0, s300 = 0, lgh = 0, arh = 0, nbh = 0;
   for (let k = 1; k < N / 2; k++) {
     const f = (k * rate) / N, x = p1[k];
+    // The low end's weight from the attack and the body after it (a kick's sweep starts high and falls).
+    if (f < 90) s90 += x + p2[k];
+    if (f < 300) s300 += x + p2[k];
     if (f < 150) lo += x; else if (f < 6000) mi += x; else hi += x;
     wsum += f * x; tot += x;
-    if (f >= 150 && f < 12000) { lg += Math.log(x + 1e-20); ar += x; nb++; }
+    // Noisiness from the attack as heard (a subtracted spectrum's holes would read as tone).
+    if (f >= 150 && f < 12000) { lg += Math.log(raw[k] + 1e-20); ar += raw[k]; nb++; }
+    // And up high on its own, where a chord under a hat has nothing.
+    if (f >= 4000 && f < 16000) { lgh += Math.log(raw[k] + 1e-20); arh += raw[k]; nbh++; }
   }
-  const noise = nb && ar > 0 ? Math.exp(lg / nb) / (ar / nb) : 0;
+  const flat = (l: number, a: number, n: number) => (n && a > 0 ? Math.exp(l / n) / (a / n) : 0);
+  const noise = Math.max(flat(lg, ar, nb), flat(lgh, arh, nbh));
   const all = lo + mi + hi || 1, centroid = tot > 0 ? wsum / tot : 0;
   const a = bandDb(p1, rate), b = bandDb(p2, rate), top = Math.max(...a);
   const shape = [...a, ...b].map((x) => Math.max(FLOOR, Math.round((x - top) * 10) / 10));
-  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, shape };
+  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, shape };
   return { label: drumLabel(s), ...s };
 }
 
+/** The audio just before frame `a` that hitSound's `before` reads: 43 ms of each channel. */
+export const beforeOf = (src: Float32Array[], a: number): Float32Array[] => src.map((ch) => ch.slice(Math.max(0, a - N), Math.max(0, a)));
+
 /** A hit's name from where its energy sits and how long it rings. */
 export function drumLabel(s: Omit<HitSound, "label" | "shape">): DrumLabel {
-  if (s.low >= 0.5 || (s.low >= 0.3 && s.centroid < 300)) return "kick";
+  // Low and deep is a kick; low with its weight over 90 Hz a tom.
+  if (s.low >= 0.5 || (s.low >= 0.3 && s.centroid < 300)) return s.sub >= 0.2 ? "kick" : "tom";
   // Hats and cymbals are noise up high; a high tone (a bell, a blip) is a perc.
   if ((s.high >= 0.45 || (s.centroid > 5000 && s.low < 0.05)) && s.noise >= 0.05) return s.decayMs >= 400 ? "cymbal" : s.decayMs >= 120 ? "openhat" : "hat";
   if (s.centroid < 900 && s.low >= 0.08) return "tom";

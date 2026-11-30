@@ -1228,9 +1228,9 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   let layout: ReturnType<typeof kitLayout>, hashes: string[];
   try {
     const audio = await Promise.all(plan.pieces.map((p) => pieceAudio(toolDeps, p)));
-    layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((chs) => hitSound(chs, RATE)));
+    layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((x) => hitSound(x.chs, RATE, x.before)));
     toast(`Making ${plural(layout.pads.length, "pad")}…`);
-    hashes = await padFiles(toolDeps, layout.pads.map((p) => ({ chs: audio[plan.pieces.indexOf(p.piece)], name: p.name })), first.name);
+    hashes = await padFiles(toolDeps, layout.pads.map((p) => ({ chs: audio[plan.pieces.indexOf(p.piece)].chs, name: p.name })), first.name);
   } catch (e) { toast((e as Error).message); return; }
   let made: ReturnType<typeof placeKit> | null = null;
   try {

@@ -30,7 +30,7 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitLayout, type KitMode, type KitPiece } from "../../src/arrange/kitMake";
-import { hitSound } from "../../src/arrange/drumSort";
+import { beforeOf, hitSound } from "../../src/arrange/drumSort";
 import { isKit, localKit, padSlice, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
@@ -5478,7 +5478,7 @@ export const OPS: Record<string, Op> = {
       const plan = kitPlan(m, pieces), first = plan.pieces[0].clip;
       const srcOf = (c: Clip) => { const all = clipPcm(o, c); return c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2); };
       const audio = plan.pieces.map((p) => padSlice(srcOf(p.clip), p));
-      const layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((chs) => hitSound(chs, RATE)), alike);
+      const layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((chs, i) => hitSound(chs, RATE, beforeOf(srcOf(plan.pieces[i].clip), plan.pieces[i].a))), alike);
       const name = typeof f.name === "string" ? f.name.slice(0, 64) : `${first.name.replace(/ Slice \d+$/, "")} Kit`;
       const tmp = mkdtempSync(join(tmpdir(), "togeda-kit-")), hashes: string[] = [];
       try {
