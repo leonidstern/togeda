@@ -5440,8 +5440,11 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     busy++; last = lastCommand = Date.now();
     req.on("data", (d) => { body += d; });
     // A launcher gone before its whole request arrived queues nothing: its count goes back here, once.
-    req.once("close", () => { if (!queued && !req.complete) { queued = true; busy--; last = Date.now(); } });
+    // One that keeps a request open without finishing it is cut off after 10 s, so it can't hold the serve up.
+    const slow = setTimeout(() => req.destroy(), 10_000);
+    req.once("close", () => { clearTimeout(slow); if (!queued && !req.complete) { queued = true; busy--; last = Date.now(); } });
     req.on("end", () => {
+      clearTimeout(slow);
       if (queued) return;
       queued = true;
       queue = queue.then(async () => {
