@@ -589,14 +589,18 @@ function pruneDecoded() {
     for (const x of all) { sum += x.b; if (sum > 4 * 1024 ** 3) rmSync(join(DECODED, x.f), { force: true }); }
   } catch { /* none yet */ }
 }
+// Scratch folders prepRender made: a serve that stops mid-print (a warm-up) removes what's left of them.
+const liveScratch = new Set<string>();
 function prepRender(o: Open): string {
   pruneDecoded();
+  for (const d of liveScratch) if (!existsSync(d)) liveScratch.delete(d);
   const { bytes, sources, renders } = snapshot(o);
   const files = audioFiles(o);
   const recipe = new Map(renders.map((r) => [r.key, r]));
   const base = join(o.dir, "Bounced Files", ".render");
   mkdirSync(base, { recursive: true });
   const tmp = mkdtempSync(join(base, "run-"));
+  liveScratch.add(tmp);
   writeFileSync(join(tmp, "song.esn1"), bytes);
   writeFileSync(join(tmp, "sources.tsv"), sources.map(([i, h]) => {
     // A warped clip's render: its file, then how to make it (mode, transpose, formants, the map's [out, src] pairs).
@@ -5384,6 +5388,7 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
       if (liveHosts.size && Date.now() - t0 < 3000) return;
       clearInterval(done);
       for (const x of liveHosts) { try { x.kill("SIGKILL"); } catch { /* gone */ } }
+      for (const d of liveScratch) { try { rmSync(d, { recursive: true, force: true }); } catch { /* gone */ } }
       process.exit(0);
     }, 50);
   };
