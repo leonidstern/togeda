@@ -28,6 +28,8 @@ export const madeUpName = (name: string) => /^\s*(untitled|new)?\s*(marker|locat
 const CLIP_HEAD = 15;
 /** The loop corner (Logic's loop pointer): its width in the name bar, and the narrowest clip that shows it. */
 const LOOP_GRAB = 17, LOOP_MIN = 48;
+/** A wrapped clip name's next line, under the name bar's first (the bar grows by this much). */
+const NAME_LINE = 11;
 const EDGE_PX = 6;
 const FADE_GRAB = 7; // px around a fade handle
 /** A fade's gain at u (0..1 along it): straight, or equal power. */
@@ -122,8 +124,12 @@ export type DrawClip = {
   offers?: string;
   /** Logic's loop pointer: the name bar's right corner drags out repeats (main.tsx loopClip). */
   loop?: boolean;
-  /** A MIDI clip's notes in timeline ticks, drawn as short bars from its lowest to its highest pitch. */
-  notes?: { s: number; e: number; p: number }[];
+  /** A MIDI clip's notes in timeline ticks, drawn as short bars from its lowest to its highest pitch, as strong as their velocity. */
+  notes?: { s: number; e: number; p: number; v: number }[];
+  /** Where a MIDI clip's loop starts over, in timeline ticks (marked with a dotted line). */
+  repeats?: number[];
+  /** Set by drawing: the name bar's height, taller when the name wraps (the hit test's move zone). */
+  head?: number;
   top?: boolean;                                   // being dragged: drawn over the others (N3)
   /** Fade lengths in ticks and shapes; `handles` when the clip is hovered or selected (as Live). */
   /** xin, xout: that edge is a crossfade, drawn with Scene.xfades; only the fade-in's square shows (it sets the part after the edit). */
@@ -285,6 +291,22 @@ export const dark = (c: string) => {
   const n = parseInt(c.slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
 };
+/** `c` mixed with `t` of `over` (both #rrggbb), made once per color. */
+const mixed = new Map<string, string>();
+const mix = (c: string, over: string, t: number) => {
+  const k = `${c}${over}${t}`;
+  let v = mixed.get(k);
+  if (!v) {
+    const a = parseInt(c.slice(1, 7), 16), b = parseInt(over.slice(1, 7), 16);
+    const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t);
+    mixed.set(k, (v = `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, "0")}`));
+  }
+  return v;
+};
+/** A MIDI clip's body: its track color darkened toward the lane (the darkest colors keep more of themselves). */
+export const midiBody = (color: string) => mix(color, C.track, dark(color) ? 0.45 : 0.7);
+/** A MIDI clip's notes: its track color, lightened (more for the darkest colors, so they read on their body). */
+export const midiNote = (color: string) => mix(color, C.white, dark(color) ? 0.45 : 0.15);
 // Colors are made once: a frame sets about a thousand of them.
 const colors = new Map<string, Float32Array>();
 const hex = (ck: CanvasKit, c: string, a = 1) => {
@@ -368,7 +390,7 @@ export class ArrangeCanvas {
     if (r.kind !== "track" && r.kind !== "master") return h;
     const over = scene.rows.findIndex((o, i) => i > h.row! && o.over && o.trackId === r.trackId);
     if (over < 0) return h;
-    if (h.clip && y < rowTop(view, r) + 3 + CLIP_HEAD && h.part !== "select") return h;
+    if (h.clip && y < rowTop(view, r) + 3 + (h.clip.head ?? CLIP_HEAD) && h.part !== "select") return h;
     return { area: "lane", tick: h.tick, row: over, clip: null, part: null };
   }
 
@@ -407,7 +429,7 @@ export class ArrangeCanvas {
       // "make takes like in live/protools"), where the selected time is what Copy to Main copies.
       const r = scene.rows[row], top = rowTop(view, r) + 3;
       if (c.loop && r.kind === "track" && w >= LOOP_MIN && y < top + CLIP_HEAD && x1 - x < LOOP_GRAB) return { area: "lane", tick, row, clip: c, part: "loop" };
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : (r.kind === "track" || r.kind === "lane") && y >= top + CLIP_HEAD ? "select" : "body";
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : (r.kind === "track" || r.kind === "lane") && y >= top + (c.head ?? CLIP_HEAD) ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
@@ -1315,7 +1337,22 @@ export class ArrangeCanvas {
     const ck = this.ck, p = this.paint;
     const y0 = r.y + 3, y1 = r.y + r.h - 3;
     const lane = r.kind === "lane";
-    const head = lane ? 0 : CLIP_HEAD;
+    // Clips that touch show the lane between them (Leo 2026-11-30, MIDI clip page option 6).
+    if (x1 - x0 > 4) x0 += 1;
+    const midi = !!clip.notes && !clip.dim;
+    // The name bar's words: the name, then what's left of the bar for a note ("Quick copy") and the loop corner.
+    const grey = !!clip.pending && !clip.loading; // no word on the audio at all
+    const nx = Math.max(x0, 0); // the name stays at the visible left edge when the clip starts offscreen (C2)
+    const corner = !!clip.loop && x1 - x0 >= LOOP_MIN;
+    const note = clip.loading?.text ?? (clip.quick ? "Quick copy" : clip.alias ? "Alias" : clip.offers ?? ""), noteW = note ? this.width(note, this.smallFont) + 12 : 0;
+    // The note sits at the visible right end, so a clip running off the screen still says it.
+    const xr = Math.min(x1, view.width) - (corner && x1 <= view.width ? LOOP_GRAB : 0);
+    const room = xr - nx - 12, nameRoom = note && room - noteW > 40 ? room - noteW : room;
+    const name = grey ? `Waiting for audio · ${clip.name}` : clip.name;
+    // A MIDI clip's name that doesn't fit wraps between words, its name bar a line taller each (option 4).
+    const lines = midi && !lane ? this.wrapWords(name, nameRoom, Math.min(3, 1 + Math.floor((y1 - y0 - CLIP_HEAD - 16) / NAME_LINE))) : [name];
+    const head = lane ? 0 : CLIP_HEAD + NAME_LINE * (lines.length - 1);
+    clip.head = head; // the hit test's name bar
     const rect = ck.LTRBRect(x0, y0, x1, y1);
     const rr = ck.RRectXY(rect, 2, 2);
     p.setStyle(ck.PaintStyle.Fill);
@@ -1343,14 +1380,16 @@ export class ArrangeCanvas {
       // Leo's pick (look D, 2026-10-27): as Ableton, a light clip in the
       // track color with a dark waveform. Take lanes stay dim.
       // Solid, with the bar and beat lines over it as in Live (Leo 2026-10-28, "i like this contrast").
-      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 1) * a));
+      // MIDI clips (Leo 2026-11-30, look 2 of the MIDI clip page): a dark shade of the track color under
+      // the name bar, the notes light in the track color, as Bitwig and Logic draw them.
+      p.setColor(midi ? hex(ck, midiBody(clip.color), a) : hex(ck, clip.color, (clip.dim ? 0.1 : 1) * a));
       c.drawRect(rect, p);
       if (!clip.dim) {
         for (const g of this.grid) {
           if (g.t < clip.s || g.t >= clip.e) continue;
           const x = Math.round(this.x(view, g.t)) + 0.5;
           if (x <= x0 + 1) continue;
-          p.setColor(hex(ck, C.ink, (g.major ? 0.22 : 0.1) * a));
+          p.setColor(midi ? hex(ck, C.white, (g.major ? 0.13 : 0.06) * a) : hex(ck, C.ink, (g.major ? 0.22 : 0.1) * a));
           c.drawRect(ck.XYWHRect(x, y0 + head, 1, y1 - y0 - head), p);
         }
       }
@@ -1361,18 +1400,49 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, clip.color, 0.3));
       c.drawRect(ck.LTRBRect(this.x(view, h.s), y0, this.x(view, h.e), y1), p);
     }
-    if (clip.notes?.length) {
-      // MIDI: each note a bar at its pitch, the clip's range of pitches filling the body (Live).
+    if (clip.notes) {
+      // MIDI: each note a bar at its pitch, the clip's own range of pitches filling the body (Live), rows up to
+      // 8 px with a pixel between them; each note as strong as its velocity (option 3); a dotted line with a
+      // notch at the top and bottom where the clip's loop starts over (option 5).
       let lo = 127, hi = 0;
       for (const n of clip.notes) { lo = Math.min(lo, n.p); hi = Math.max(hi, n.p); }
-      const top = y0 + head + 3, bottom = y1 - 3, rows = Math.max(hi - lo + 1, 12);
-      const rh = Math.max(1, Math.min(4, (bottom - top) / rows)), mid = (lo + hi) / 2;
-      p.setColor(hex(ck, dark(clip.color) ? C.white : C.ink, clip.dim ? 0.4 : 0.8));
-      for (const n of clip.notes) {
-        const nx0 = Math.max(x0, this.x(view, n.s)), nx1 = Math.min(x1, this.x(view, n.e));
-        if (nx1 < 0 || nx0 > view.width || nx1 <= nx0) continue;
-        const y = (top + bottom) / 2 - (n.p - mid) * rh - rh / 2;
-        c.drawRect(ck.XYWHRect(nx0, Math.max(top, Math.min(bottom - rh, y)), Math.max(1, nx1 - nx0 - 1), rh), p);
+      const top = y0 + head + 3, bottom = y1 - 3, rows = Math.max(1, hi - lo + 1);
+      const rh = Math.max(1, Math.min(8, (bottom - top) / rows)), first = top + (bottom - top - rows * rh) / 2;
+      const nh = rows > 1 && rh >= 3 ? rh - 1 : rh;
+      const marks = (ink: string) => {
+        const yt = y0 + head;
+        for (const t of clip.repeats ?? []) {
+          const x = Math.round(this.x(view, t)) + 0.5;
+          if (x <= x0 + 1 || x >= x1 - 1 || x < -4 || x > view.width + 4) continue;
+          p.setColor(hex(ck, ink, 0.55 * a));
+          for (let y = yt; y < y1; y += 4) c.drawRect(ck.XYWHRect(x - 0.5, y, 1, Math.min(2, y1 - y)), p);
+          const notch = (y: number, dy: number) => { const path = this.poly([x - 3.5, y, x + 3.5, y, x, y + dy]); c.drawPath(path, p); path.delete(); };
+          p.setColor(hex(ck, ink, 0.6 * a));
+          notch(yt, 4);
+          notch(y1, -4);
+        }
+      };
+      const bars = (ink: string, alpha: number) => {
+        for (const n of clip.notes!) {
+          const nx0 = Math.max(x0, this.x(view, n.s)), nx1 = Math.min(x1, this.x(view, n.e));
+          if (nx1 < 0 || nx0 > view.width || nx1 <= nx0) continue;
+          // Soft notes faint, hard ones full, in steps of 5% (a color each).
+          const strength = clip.dim ? 1 : Math.round((0.2 + 0.8 * (n.v / 127) ** 2) * 20) / 20;
+          p.setColor(hex(ck, ink, alpha * strength));
+          c.drawRect(ck.XYWHRect(nx0, first + (hi - n.p) * rh, Math.max(1, nx1 - nx0 - 1), nh), p);
+        }
+      };
+      if (!clip.dim) marks(C.white);
+      // Light in the track color on the dark body; take lanes keep the faint ink.
+      if (clip.dim) bars(dark(clip.color) ? C.white : C.ink, 0.4);
+      else bars(midiNote(clip.color), a);
+      // Under my selection the body is Live's light blue: the notes and marks there are dark ink, as on audio clips.
+      if (sel && !clip.dim) {
+        c.save();
+        c.clipRect(ck.LTRBRect(this.x(view, sel.s), y0 + head, this.x(view, sel.e), y1), ck.ClipOp.Intersect, false);
+        marks(C.ink);
+        bars(C.ink, 0.8 * a);
+        c.restore();
       }
     }
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
@@ -1429,23 +1499,15 @@ export class ArrangeCanvas {
     if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
     if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
     const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true, clip.color); };
-    // The name stays at the visible left edge when the clip starts offscreen (C2).
-    const nx = Math.max(x0, 0);
     if (head) {
-      const grey = clip.pending && !clip.loading; // no word on the audio at all
       p.setColor(grey ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
       // A hairline under the name: the body is now nearly the name bar's color (look D).
       if (!grey && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
       const ink = grey || clip.muted || dark(clip.color) ? C.text : C.ink;
-      const corner = !!clip.loop && x1 - x0 >= LOOP_MIN;
       // How far the audio is, or "Quick copy", at the name bar's right end (before the loop corner).
-      const note = clip.loading?.text ?? (clip.quick ? "Quick copy" : clip.alias ? "Alias" : clip.offers ?? ""), noteW = note ? this.width(note, this.smallFont) + 12 : 0;
-      // The note sits at the visible right end, so a clip running off the screen still says it.
-      const xr = Math.min(x1, view.width) - (corner && x1 <= view.width ? LOOP_GRAB : 0);
-      const room = xr - nx - 12;
       p.setColor(hex(ck, ink));
-      this.text(c, grey ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, note && room - noteW > 40 ? room - noteW : room, this.smallFont);
+      lines.forEach((l, i) => this.text(c, l, nx + 6, y0 + 11 + i * NAME_LINE, nameRoom, this.smallFont));
       if (note && room - noteW > 40) this.text(c, note, xr - 6 - noteW + 12, y0 + 11, noteW, this.smallFont);
       if (corner) this.drawLoopCorner(c, x1, y0, ink);
     } else if (!clip.highlights?.length) {
@@ -1479,6 +1541,25 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.ink));
       this.text(c, clip.tag.text, x1 - tw + 6, y0 + 11, tw, this.smallFont);
     }
+  }
+
+  /**
+   * `text` in lines of at most `room` px, broken between words (Leo: wrap, never "…"), at most `max` lines:
+   * the last one takes the rest (and only it can still end in "…", when a single word is wider than the clip).
+   */
+  private wrapWords(text: string, room: number, max: number): string[] {
+    if (max <= 1 || this.width(text, this.smallFont) <= room) return [text];
+    const words = text.split(" "), lines: string[] = [];
+    let cur = "";
+    for (const [i, w] of words.entries()) {
+      const t = cur ? `${cur} ${w}` : w;
+      if (!cur || this.width(t, this.smallFont) <= room) { cur = t; continue; }
+      lines.push(cur);
+      if (lines.length === max - 1) { cur = words.slice(i).join(" "); break; }
+      cur = w;
+    }
+    lines.push(cur);
+    return lines;
   }
 
   /** The loop corner: a hairline and a circular arrow at the name bar's right end, always shown so it can be found (no hover-only parts). */
