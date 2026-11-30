@@ -604,13 +604,15 @@ bool isMovie(const fs::path& f) {
 }  // namespace
 
 void Bridge::picked(const std::vector<fs::path>& files) {
+    const auto o = openSongs_.find(songFront_);
+    const std::string front = o == openSongs_.end() ? "" : o->second.project;
     bool any = false;
     std::string last;
     for (const auto& f : files) {
         std::error_code ec;
         if (!isMovie(f) || !fs::is_regular_file(f, ec)) continue;
-        // Kept per project (the window's, when one is open), so two projects' Cut.mov stay apart.
-        last = songProject_.empty() ? u8(f.filename()) : songProject_ + "/" + u8(f.filename());
+        // Kept per project (the front tab's, when one is open), so two projects' Cut.mov stay apart.
+        last = front.empty() ? u8(f.filename()) : front + "/" + u8(f.filename());
         picked_[last] = f;
         any = true;
     }
