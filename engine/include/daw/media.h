@@ -259,6 +259,15 @@ std::vector<float> renderSpeed(const float* src, size_t srcFrames, uint32_t chan
 // one every 30 ms; quiet passages (45 dB under the loudest) have none.
 std::vector<uint32_t> findOnsets(const float* src, size_t frames, uint32_t channels, uint32_t rate);
 
+// Hits and tones apart (harmonic-percussive separation by median filters, src/media/hpss.cpp): the mono mix as a
+// percussive and a tonal layer that add up to it, each `frames` long. Either may be null.
+void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t rate, std::vector<float>* perc,
+                 std::vector<float>* tonal);
+
+// Hits for cutting and Quantize Audio (findOnsets' rules on the percussive layer, plus soft hits on the ring of
+// the one before): attack starts as source frames, at most one every 30 ms.
+std::vector<uint32_t> findHits(const float* src, size_t frames, uint32_t channels, uint32_t rate);
+
 // How findBeats spreads its independent work (one FFT frame each): fn(0..n-1) in any order and on any
 // thread, each call writing only its own results, so the answer is the same however it runs. The default is a
 // plain loop (the browser's engine stays on its one thread); native tools (togeda-render) set a thread pool.
