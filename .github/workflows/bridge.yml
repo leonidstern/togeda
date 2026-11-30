@@ -49,10 +49,10 @@ concurrency:
 jobs:
   linux:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get install -y ninja-build
+      - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
       - run: build/update-test
@@ -73,14 +73,16 @@ jobs:
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
-      - run: sudo apt-get install -y zsh && node bridge/tests/agent-ask-e2e.mjs build/daw-bridge-headless
+      - run: |
+          command -v zsh >/dev/null || sudo apt-get install -y zsh
+          node bridge/tests/agent-ask-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/open-file-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
   # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.
   key:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       ed: ${{ steps.key.outputs.ed }}
     steps:
@@ -92,7 +94,7 @@ jobs:
           printf %s "$SPARKLE_PRIVATE_KEY" | tr -d ' \n\r' | base64 --decode > seed
           if [ "$(wc -c < seed)" -ne 32 ]; then rm -f seed; echo "SPARKLE_PRIVATE_KEY isn't a 32-byte seed from generate_keys -x"; exit 1; fi
           (printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'; cat seed) > key.der
-          echo "ed=$(openssl pkey -inform DER -in key.der -pubout -outform DER | tail -c 32 | base64 -w0)" >> "$GITHUB_OUTPUT"
+          echo "ed=$(openssl pkey -inform DER -in key.der -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
           rm -f seed key.der
 
   windows:
@@ -170,7 +172,7 @@ jobs:
 
   web:
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       EMSDK_VERSION: 4.0.10
     steps:
@@ -189,7 +191,7 @@ jobs:
           version: ${{ env.EMSDK_VERSION }}
           actions-cache-folder: emsdk-cache
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y ninja-build
+        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Build engine
         run: |
@@ -217,7 +219,7 @@ jobs:
   macos:
     if: github.event_name != 'pull_request' && !inputs.windows_only
     needs: [key, web]
-    runs-on: macos-15
+    runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
@@ -369,7 +371,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
     needs: [key, linux, macos, windows]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -400,7 +402,7 @@ jobs:
           sign() {
             openssl pkeyutl -sign -inkey "$KEY" -keyform DER -rawin -in "$1" -out sig.bin
             openssl pkeyutl -verify -pubin -keyform DER -inkey pub.der -rawin -in "$1" -sigfile sig.bin >&2
-            base64 -w0 sig.bin
+            base64 < sig.bin | tr -d '\n'
           }
           mkdir -p site
           cp dl/Togeda-macos.zip "site/Togeda-$VERSION.zip"
@@ -424,13 +426,13 @@ jobs:
                 <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
                 <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
                 <enclosure url="$SITE/Togeda-$VERSION.zip" type="application/octet-stream"
-                  sparkle:edSignature="$MAC_SIG" length="$(stat -c %s "site/Togeda-$VERSION.zip")" />
+                  sparkle:edSignature="$MAC_SIG" length="$(wc -c < "site/Togeda-$VERSION.zip" | tr -d ' ')" />
               </item>
             </channel>
           </rss>
           XML
           printf '{"build":%s,"version":"%s","url":"%s","size":%s,"sig":"%s"}\n' "$BUILD" "$VERSION" \
-            "$SITE/Togeda-$VERSION.exe" "$(stat -c %s "site/Togeda-$VERSION.exe")" "$WIN_SIG" > site/windows.json
+            "$SITE/Togeda-$VERSION.exe" "$(wc -c < "site/Togeda-$VERSION.exe" | tr -d ' ')" "$WIN_SIG" > site/windows.json
           printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-macos.zip\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
           printf '/Togeda-Bridge-macos.zip /Togeda-macos.zip 301\n/Togeda-Bridge-windows.zip /Togeda-windows.zip 301\n' > site/_redirects
           cat site/appcast.xml site/windows.json
