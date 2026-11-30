@@ -31,6 +31,7 @@ import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitLayout, type KitMode, type KitPiece } from "../../src/arrange/kitMake";
 import { beforeOf, hitSound } from "../../src/arrange/drumSort";
+import { familyOf, kitFromAudio, kitPads, kitSourceTracks, kitStateOf, keepSources, makeGroups, MAX_RING_MS, padAgain, setPadLevel, tidyPlan, trackHits, type SourceAudio } from "../../src/arrange/kitTracks";
 import { isKit, localKit, padSlice, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
@@ -583,11 +584,11 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; fromTick?: number; toTick?: number; track?: string; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
+type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; fromTick?: number; toTick?: number; track?: string; tracks?: string[]; printOnly?: string[]; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
 
 /** Plug-ins that play (not bypassed) on a track, a return or Main: then a bounce prints them as the app does. */
-function playingPlugins(o: Open): string[] {
-  return o.model.fxTracks().flatMap((t) => t.fx.filter((f) => !f.bypass && !t.off).map((f) => `${f.name} on ${t.name}`));
+function playingPlugins(o: Open, only?: string[]): string[] {
+  return o.model.fxTracks().filter((t) => !only || only.includes(t.id)).flatMap((t) => t.fx.filter((f) => !f.bypass && !t.off).map((f) => `${f.name} on ${t.name}`));
 }
 
 /**
@@ -611,7 +612,7 @@ function bounceInApp(o: Open, b: BounceOpts) {
   const fromBar = b.from ? Math.floor(Number(String(b.from).split(".")[0])) : undefined;
   // The Export window takes whole bars, the last one in: to 17 (17.1.1) is up to bar 16, to 17.3 takes bar 17.
   const toBar = b.to ? (() => { const [n, beat = "1", six = "1"] = String(b.to).split("."); return Math.max(1, beat === "1" && six === "1" ? Number(n) - 1 : Number(n)); })() : undefined;
-  const stems = !!(b.stems || b.track);
+  const stems = !!(b.stems || b.track || b.tracks);
   const tmp = mkdtempSync(join(tmpdir(), "togeda-bounce-"));
   const r = JSON.parse(agent(["bounce", `${tmp}/`, "--kind", stems ? "stems" : "mix", ...(fromBar ? ["--firstBar", String(fromBar)] : []), ...(toBar ? ["--lastBar", String(toBar)] : [])]));
   const loud = (t: string) => { const x = t.match(/Integrated\n(−?[\d.]+) LUFS[\s\S]*?True peak\n(−?[\d.]+) dBTP/); return x ? { lufs: Number(x[1].replace("−", "-")), truePeak: Number(x[2].replace("−", "-")) } : {}; };
@@ -1956,12 +1957,12 @@ class HostTaken extends Error {}
 // One print at a time in this process: under serve a warm-up prints beside the commands, and a bounce that comes
 // meanwhile waits for it (then finds its chains loaded and printed).
 let printing: Promise<unknown> = Promise.resolve();
-function printPlugins(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean } = {}): Promise<{ dir: string; at: number; host: number; scratch: string }> {
+function printPlugins(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean; only?: string[] } = {}): Promise<{ dir: string; at: number; host: number; scratch: string }> {
   const go = printing.then(() => printPluginsNow(o, from, to, main, opts));
   printing = go.catch(() => {});
   return go;
 }
-async function printPluginsNow(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean }): Promise<{ dir: string; at: number; host: number; scratch: string }> {
+async function printPluginsNow(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean; only?: string[] }): Promise<{ dir: string; at: number; host: number; scratch: string }> {
   if (!hostBin()) throw new Error(NO_HOST);
   await askForHost();
   const t0 = Date.now();
@@ -1974,7 +1975,7 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
   const dir = join(tmp, "prints");
   mkdirSync(dir, { recursive: true });
   const { order, levels } = JSON.parse(execFileSync(render, [join(tmp, "song.esn1"), join(tmp, "sources.tsv"), "0", "-", "--order"], { encoding: "utf8" }).trim()) as { order: number[]; levels?: number[] };
-  const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i])).map((i) => [i, all[i]]);
+  const jobs: [number, Track][] = order.filter((i) => all[i] && plays(all[i]) && (!opts.only || opts.only.includes(all[i].id))).map((i) => [i, all[i]]);
   if (main && mainT && plays(mainT)) jobs.push([-1, mainT]);
 
   // The plug-in host only when a chain isn't in the print cache; under `serve` it stays up between bounces
@@ -2104,7 +2105,8 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
 async function bounce(o: Open, b: BounceOpts) {
   // Plug-ins that play are printed: by the headless plug-in host (rec 7, fast), or with --app by the Togeda
   // app itself with no window (also when the host isn't built). --dry leaves them out.
-  const usePrints = !b.dry && playingPlugins(o).length > 0;
+  // `printOnly`: stems of these tracks need only their own chains printed (a MIDI track has no audio in).
+  const usePrints = !b.dry && playingPlugins(o, b.printOnly).length > 0;
   if (usePrints && (b.app || !hostBin())) return bounceInApp(o, b);
   const bin = renderBin();
   const m = o.model;
@@ -2117,7 +2119,7 @@ async function bounce(o: Open, b: BounceOpts) {
   if (to <= from) throw new Error(`nothing to bounce: ${b.to ?? "the end"} isn't after ${b.from ?? "bar 1"}`);
   const range = b.from || b.to ? ` ${bar(o, m.framesToTicks(from))}-${bar(o, m.framesToTicks(to))}` : "";
   const all = [...m.tracks(), ...m.returns()]; // the snapshot's track order (arrange/engine.ts fill)
-  const picked = b.stems ? all : b.track ? [track(o, b.track)] : [];
+  const picked = b.stems ? all : b.tracks ? b.tracks.map((x) => track(o, x)) : b.track ? [track(o, b.track)] : [];
   const stemDir = b.out && picked.length > 1 ? resolve(b.out) : join(o.dir, "Bounced Files", `${o.name}${range} stems`);
   const safe = (n: string) => n.replace(/[\/\\:*?"<>|]/g, " ").trim() || "Track";
   const stemArgs = picked.flatMap((t) => {
@@ -2128,7 +2130,7 @@ async function bounce(o: Open, b: BounceOpts) {
   const mix = picked.length ? "-" : resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name}${range} - mix.wav`));
   if (mix !== "-") mkdirSync(dirname(mix), { recursive: true });
   // Plug-ins printed, with Export's default Tail, Until Silent (prints.ts ringOut, up to 10 s), unless --tail says.
-  pr = usePrints ? await printPlugins(o, from, to + (b.tailGiven ? 0 : 10 * RATE), !picked.length) : null;
+  pr = usePrints ? await printPlugins(o, from, to + (b.tailGiven ? 0 : 10 * RATE), !picked.length, { only: b.printOnly }) : null;
   if (pr && !b.tailGiven) {
     const prints = new Map<number, Float32Array>();
     for (const f of readdirSync(pr.dir).filter((n) => n.endsWith(".f32"))) {
@@ -4633,6 +4635,133 @@ function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitiv
 }
 
 /**
+ * Source tracks' prints for a kit made from tracks (sound groups rec 2): each track's stem pre-fader through its
+ * plug-ins (For Mixing, as the page's prints), from just before its first note to 6 s after its last. Inactive
+ * tracks (a kit's kept sources, for Update Kit) play for the print and go back to inactive.
+ */
+async function sourcePrints(o: Open, ids: string[]): Promise<SourceAudio[]> {
+  const m = o.model, hits = ids.flatMap((id) => trackHits(m, id));
+  if (!hits.length) throw new Error(`${ids.map((id) => m.track(id)?.name).join(", ")}: no notes to make pads of`);
+  const s = Math.max(0, Math.min(...hits.map((h) => h.tick)) - PPQ), e = Math.max(...hits.map((h) => h.end));
+  const to = m.framesToTicks(m.ticksToFrames(e) + 6 * RATE);
+  const off = ids.flatMap((id) => { const out: string[] = []; for (let x: string | null | undefined = id, k = 0; x && k < 16; x = m.track(x)?.parent, k++) if (m.track(x)?.off) out.push(x); return out; });
+  if (off.length) m.setInactive([...new Set(off)], false);
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-kitsrc-"));
+  try {
+    await bounce(o, { out: ids.length === 1 ? join(tmp, "stem.wav") : tmp, tail: 0, tailGiven: true, fromTick: s, toTick: to, tracks: ids, printOnly: ids });
+    const files = readdirSync(tmp).filter((n) => n.endsWith(".wav"));
+    const safe = (n: string) => n.replace(/[\/\\:*?"<>|]/g, " ").trim() || "Track";
+    return ids.map((id) => {
+      const t = m.track(id)!;
+      const f = ids.length === 1 ? "stem.wav" : files.find((n) => n === `${o.name} - ${safe(t.name)}.wav` || n.replace(/^\d+ /, "") === `${safe(t.name)}.wav`);
+      if (!f) throw new Error(`no print of ${t.name} (${files.join(", ")})`);
+      const chs = pcmOf(join(tmp, f));
+      return { track: id, at: m.ticksToFrames(s), chs: chs.length > 1 ? chs.slice(0, 2) : [chs[0], chs[0]] };
+    });
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+    if (off.length) m.setInactive([...new Set(off)], true);
+  }
+}
+
+/** Pads' files into Audio Files (24-bit, as AUSampler wants), named "<kit> <pad>.wav"; their hashes in order. */
+function padHashes(o: Open, kit: string, pads: { name: string; chs: Float32Array[] }[]): string[] {
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-kit-")), out: string[] = [];
+  try {
+    for (const p of pads) {
+      const path = join(tmp, `${`${kit} ${p.name}`.slice(0, 60).replace(/[\/\\:*?"<>|]/g, " ")}.wav`);
+      writeFileSync(path, padWav(p.chs, RATE));
+      out.push(addAudio(o, path).hash);
+    }
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  return out;
+}
+
+/**
+ * Combine into Kit from the command line (sound groups rec 2): the tracks' prints cut at their notes into pads of one
+ * AUSampler kit on a new MIDI track, the sources kept in a closed, inactive group. `oneShots` (tidy) leaves out a
+ * track whose hits ring longer than MAX_RING_MS and says so; with fewer than two left there's no kit.
+ */
+async function kitFromTracks(o: Open, ids: string[], name: string, oneShots = false): Promise<{ lines: string[]; track: string | null; left: string[] }> {
+  const m = o.model;
+  for (const id of ids) {
+    const t = m.track(id)!;
+    if (!t.midi || t.group || t.vca) throw new Error(`${t.name}: only MIDI tracks become pads (their notes cut the print)`);
+    if (m.shut(id)) throw new Error(`${t.name} is protected`);
+  }
+  let prints = await sourcePrints(o, ids), made = kitFromAudio(m, prints, name, RATE);
+  const left: string[] = [], lines: string[] = [];
+  if (oneShots) {
+    for (const id of ids) if ((made.rings.get(id) ?? 0) > MAX_RING_MS) left.push(id);
+    if (left.length) {
+      lines.push(`  not one-shots (ring over ${MAX_RING_MS / 1000} s): ${left.map((id) => `${m.track(id)?.name} ${((made.rings.get(id) ?? 0) / 1000).toFixed(1)} s`).join(", ")}`);
+      prints = prints.filter((p) => !left.includes(p.track));
+      if (prints.length < 2) return { lines, track: null, left: ids };
+      made = kitFromAudio(m, prints, name, RATE);
+    }
+  }
+  const hashes = padHashes(o, name, made.layout.pads.map((p, i) => ({ name: p.name, chs: made.audio[i] })));
+  const first = m.track(prints[0].track)!;
+  const kit = placeKit(m, made.layout, hashes, { name, after: first.id, drums: false, color: first.color });
+  const group = keepSources(m, kit.track, kit.key, made.from, hashes);
+  const used = prints.map((p) => m.track(p.track)?.name);
+  lines.unshift(`${name} (kit, ${made.layout.pads.length} pad${made.layout.pads.length === 1 ? "" : "s"} ${keysText(made.layout)}): ${used.join(", ")}; ${made.layout.notes.length} notes in #${kit.clip}`,
+    ...made.from.map((k) => { const n = made.layout.notes.filter((x) => made.layout.pads[x.pad].key === k.key).length; return `  ${String(k.key).padStart(3)}  ${k.name}  ${n} hit${n === 1 ? "" : "s"}  ${k.gainDb > 0 ? "+" : ""}${k.gainDb} dB`; }),
+    `  sources kept in ${group ? m.track(group)?.name : "place"}, inactive (togeda kit <project> "${name}" --update prints them again)`);
+  if (process.platform !== "darwin") lines.push("  AUSampler is a Mac plug-in: the kit plays on a Mac");
+  return { lines, track: kit.track, left };
+}
+
+/** `kit <project> <kit track>`: its pads, --pad levels (any kit), --update from the sources (a kit made from tracks). */
+async function kitOfTracks(o: Open, kitTrack: Track, a: Args): Promise<string> {
+  const m = o.model, f = a.flags, from = m.kitSources(kitTrack.id);
+  const slot = kitTrack.fx.find((x) => isKit(x));
+  if (!slot) throw new Error(`${kitTrack.name} has no kit (AUSampler with Togeda's pads)`);
+  const list = () => {
+    const now = m.track(kitTrack.id)!.fx.find((x) => x.key === slot.key)!, mu = new Set(now.pads?.mute), so = new Set(now.pads?.solo);
+    return kitPads(m, kitTrack.id, now).map((k) =>
+      `  ${String(k.key).padStart(3)}  ${k.name}${k.from ? `  from ${m.track(k.from)?.name ?? "(deleted track)"}` : ""}  ${k.gainDb > 0 ? "+" : ""}${k.gainDb} dB${mu.has(k.key) ? "  muted" : ""}${so.has(k.key) ? "  soloed" : ""}`);
+  };
+  // --mute Tap,Row / --unmute / --solo / --unsolo: the kit card's M and S on pads (their notes left out, for everyone).
+  const flips = (["mute", "unmute", "solo", "unsolo"] as const).filter((x) => f[x] !== undefined);
+  if (flips.length) {
+    const pads = kitPads(m, kitTrack.id, slot);
+    for (const x of flips) for (const name of String(f[x]).split(",").map((y) => y.trim()).filter(Boolean)) {
+      const k = pads.find((y) => y.name.toLowerCase() === name.toLowerCase());
+      if (!k) throw new Error(`${kitTrack.name} has no pad ${name} (${pads.map((y) => y.name).join(", ")})`);
+      m.setPadSwitch(kitTrack.id, slot.key, k.key, x.endsWith("mute") ? "mute" : "solo", !x.startsWith("un"));
+    }
+    if (f.pad === undefined) return [`${kitTrack.name}:`, ...list()].join("\n");
+  }
+  if (f.pad !== undefined) {
+    // --pad Tap=-3,Row=+2: each pad's level (AUSampler's zone gain), the files as they are; the kit card's Level knob.
+    const pads = kitPads(m, kitTrack.id, slot);
+    for (const x of String(f.pad).split(",")) {
+      const r = /^(.+?)=([+-]?\d+(\.\d+)?)$/.exec(x.trim());
+      if (!r) throw new Error(`--pad ${x}: <pad name>=<dB>, like Tap=-3`);
+      const k = pads.find((y) => y.name.toLowerCase() === r[1].trim().toLowerCase());
+      if (!k) throw new Error(`${kitTrack.name} has no pad ${r[1]} (${pads.map((y) => y.name).join(", ")})`);
+      setPadLevel(m, kitTrack.id, slot.key, k.key, Number(r[2]));
+    }
+    return [`${kitTrack.name}:`, ...list()].join("\n");
+  }
+  if (f.update) {
+    const { ids, gone } = kitSourceTracks(m, kitTrack.id);
+    if (!ids.length) throw new Error(from.length ? `${kitTrack.name}: its source tracks are gone, so there's nothing to print again` : `${kitTrack.name} wasn't made from tracks: --update prints a kit's source tracks again`);
+    const prints = await sourcePrints(o, ids);
+    const fresh = from.filter((k) => ids.includes(k.track));
+    const made = padHashes(o, kitTrack.name, fresh.map((k) => ({ name: k.name, chs: padAgain(m, prints.find((p) => p.track === k.track)!, k) })));
+    fresh.forEach((k, i) => { k.hash = made[i]; });
+    m.setKitSources(kitTrack.id, from);
+    m.setKit(kitTrack.id, slot.key, kitStateOf(from));
+    return [`${kitTrack.name}: ${fresh.length} pad${fresh.length === 1 ? "" : "s"} printed again from ${ids.map((id) => m.track(id)?.name).join(", ")}; notes as they were`,
+      ...(gone.length ? [`  ${from.filter((k) => gone.includes(k.track)).map((k) => k.name).join(", ")}: source deleted, kept as they were`] : [])].join("\n");
+  }
+  o.readOnly = true;
+  return [`${kitTrack.name}: ${from.length} pads`, ...list()].join("\n");
+}
+
+/**
  * A kit against the audio it came from (Leo 2026-11-30, "recs" 3 on the Demucs page, as Demucs's stems must add
  * back up to the mix): the kit's track bounced silently and each hit's own audio laid where it sat, compared for
  * timing (each hit's best lag within 15 ms), level (its first 30 ms) and the null of the whole (best gain).
@@ -4684,7 +4813,7 @@ async function kitCheck(o: Open, made: { track: string; clip: string }, layout: 
 function data(o: Open) {
   const m = o.model;
   const trk = (t: Track) => ({
-    id: t.id, name: t.name, kind: t.kind, ...(t.midi ? { midi: true } : {}), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, out: t.out,
+    id: t.id, name: t.name, kind: t.kind, ...(t.midi ? { midi: true } : {}), ...(t.group ? { group: true, ...(t.closed ? { closed: true } : {}) } : {}), ...(t.parent ? { in: m.track(t.parent)?.name } : {}), ...(t.off ? { inactive: true } : {}), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute, out: t.out,
     plugins: t.fx.map((f) => {
       // Its preset or patch by name when its settings say (Omnisphere's PatchName…), and which settings: a change
       // made inside the plug-in's window counts in diff (Leo 2026-11-28, "its not count as changes?").
@@ -4715,7 +4844,9 @@ function info(o: Open): string {
   const lines = [`${d.name}  ${d.bpm} BPM ${d.sig.join("/")}${sc ? `  ${scaleName(sc)}` : ""}  ends ${d.end}  ${o.file}`];
   if (d.sections.length) lines.push(`sections: ${d.sections.map((s) => `${s.at} ${s.name}`).join(" · ")}`);
   d.tracks.forEach((t, i) => {
-    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}${o.model.track(t.id)?.role ? ` ${o.model.track(t.id)!.role}` : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => (p.preset ? `${p.name}: ${p.preset}` : p.name)).join(", ")}]` : ""}`);
+    const mt = o.model.track(t.id), up = mt?.parent ? o.model.track(mt.parent) : null;
+    const where = `${mt?.group ? `  group${mt.closed ? " (folded)" : ""}` : ""}${up ? `  in ${up.name}` : ""}${mt?.off ? "  inactive" : ""}`;
+    lines.push(`${i + 1} ${t.name}${t.midi ? "  MIDI" : ""}${where}${o.model.track(t.id)?.role ? ` ${o.model.track(t.id)!.role}` : ""}  ${t.volumeDb.toFixed(1)} dB  pan ${t.pan}${t.mute ? "  muted" : ""}${t.plugins.length ? `  [${t.plugins.map((p) => (p.preset ? `${p.name}: ${p.preset}` : p.name)).join(", ")}]` : ""}`);
     for (const c of t.clips) lines.push(`    ${c.at}-${c.to}  ${c.name}  ${c.notes !== undefined ? `${c.notes} notes` : `${c.seconds}s`}${c.gainDb ? `  ${c.gainDb} dB` : ""}${c.muted ? "  muted" : ""}  #${c.id}`);
   });
   for (const r of d.returns) lines.push(`return ${r.name}  ${r.volumeDb.toFixed(1)} dB`);
@@ -5113,8 +5244,8 @@ export const OPS: Record<string, Op> = {
     },
   },
   score: {
-    usage: "score <project> --file score.json [--keep] | score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
-    help: "--file: a score file an agent writes as the composer (parts with bar patterns, notes at beats, seconds or cue names, chords voiced by name, swing and velocity per part, rests; generators only where asked: fills, ghosts, vary, feel, takes) rendered into MIDI clips, one per part's track (--keep leaves what's there); its chords, sections and cues become the plan. Without --file, the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it",
+    usage: "score <project> --file score.json [--keep] [--no-tidy] | score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
+    help: "--file: a score file an agent writes as the composer (parts with bar patterns, notes at beats, seconds or cue names, chords voiced by name, swing and velocity per part, rests; generators only where asked: fills, ghosts, vary, feel, takes) rendered into MIDI clips, one per part's track (--keep leaves what's there); a part's group puts its track in that group track (closed), and with no groups asked and 8 or more tracks the tracks that share a name are grouped by themselves (--no-tidy leaves them); its chords, sections and cues become the plan. Without --file, the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it",
     run: (o, a) => {
       const m = o.model, sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
       // A score file (Leo 2026-11-28, "yes": the agent composes, generators help): rendered into MIDI clips.
@@ -5122,7 +5253,7 @@ export const OPS: Record<string, Op> = {
         const file = resolve(home(String(a.flags.file)));
         let f: ScoreFile;
         try { f = JSON.parse(readFileSync(file, "utf8")); } catch (e) { throw new Error(`${file}: ${e instanceof Error ? e.message : e}`); }
-        return renderScore(m, f, { by: by(a, o), replace: !a.flags.keep }).join("\n");
+        return renderScore(m, f, { by: by(a, o), replace: !a.flags.keep, tidy: !a.flags["no-tidy"] }).join("\n");
       }
       let plan = a.flags.clear ? SC.emptyPlan() : getPlan(m) ?? SC.emptyPlan();
       const chords = sp("chords"), energy = sp("energy"), cues = sp("cues"), add = sp("add-cues");
@@ -5556,10 +5687,21 @@ export const OPS: Record<string, Op> = {
     },
   },
   kit: {
-    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check]", write: true,
-    help: "a drum kit in Apple's AUSampler (Mac) on a new MIDI track whose MIDI clip plays it where the audio was (the audio clips are muted), each pad a WAV in Audio Files. --hits slices at the hits and sorts them: named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc on General MIDI's keys, hits that sound alike (--alike 0-1, 1 keeps a pad a hit) one pad played at each hit's velocity; --every or --at slice there and keep the chops in order from key 36; neither makes a named pad a clip. On a Mac it then bounces the kit silently and says how close it plays to the audio (timing, level, null; --no-check skips it). Then move, quantize or rewrite the notes (togeda notes, midi)",
+    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check] | kit <project> --tracks <MIDI track,…> [--name …] | kit <project> <kit track> [--pad Tap=-3,…] [--mute|--unmute|--solo|--unsolo Tap,…] [--update]", write: true,
+    help: "a drum kit in Apple's AUSampler (Mac) on a new MIDI track whose MIDI clip plays it where the audio was (the audio clips are muted), each pad a WAV in Audio Files. --hits slices at the hits and sorts them: named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc on General MIDI's keys, hits that sound alike (--alike 0-1, 1 keeps a pad a hit) one pad played at each hit's velocity; --every or --at slice there and keep the chops in order from key 36; neither makes a named pad a clip. On a Mac it then bounces the kit silently and says how close it plays to the audio (timing, level, null; --no-check skips it). Then move, quantize or rewrite the notes (togeda notes, midi). --tracks (Combine into Kit): MIDI tracks of one-shots printed through their instruments and cut at their own notes, alike hits of a track one pad, a pad named after its track at its fader's level, the sources kept in a closed, inactive \"<kit> Sources\" group; then `kit <project> <kit>` lists the pads, --pad sets a pad's level (any kit), --mute and --solo a pad's M and S (its notes left out, for everyone), --update prints the sources again into the same pads (notes stay)",
     run: async (o, a) => {
       const m = o.model, f = a.flags;
+      // From tracks (sound groups rec 2): the tracks' prints cut at their notes; a kit made so: its pads, levels, Update.
+      if (typeof f.tracks === "string") {
+        const ids = [...new Set(f.tracks.split(",").map((x) => track(o, x.trim()).id))];
+        if (ids.length < 1) throw new Error("kit --tracks <track,track…>");
+        const name = typeof f.name === "string" ? f.name.slice(0, 64) : `${tidyPlan(m).kit?.name ?? "One-Shots"}`;
+        return (await kitFromTracks(o, ids, name)).lines.join("\n");
+      }
+      if (a.pos.length === 1 && !a.pos[0].startsWith("#")) {
+        const t = m.tracks().find((x) => x.name.toLowerCase() === a.pos[0].toLowerCase());
+        if (t && t.fx.some((x) => isKit(x))) return kitOfTracks(o, t, a);
+      }
       if (!a.pos.length) throw new Error("kit: which clips (#id) or tracks");
       const slicing = f.hits || f.every !== undefined || f.at !== undefined;
       let pieces: KitPiece[] = [];
@@ -6432,6 +6574,31 @@ export const OPS: Record<string, Op> = {
       const id = m.groupTracks(ids, name);
       if (!id) throw new Error("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)");
       return `group ${name}: ${m.tracks().filter((t) => ids.includes(t.id)).map((t) => t.name).join(", ")}`;
+    },
+  },
+  tidy: {
+    usage: "tidy <project> [--dry] [--no-kit]", write: true,
+    help: "groups similar sounds (Leo 2026-11-30, sound groups recs 2 and 4): short one-shot MIDI tracks (an instrument and nothing after it, notes of 2 beats or less, at most 2 a beat; not bass, chords or pads), three or more, become one kit (kit --tracks; a track whose hits ring over 1.5 s stays a track), then tracks that share a name (Whoosh A-D, UI Tap and UI Row) go into closed group tracks; --dry only says what it would do, --no-kit makes groups only. One step for Undo and Revert",
+    run: async (o, a) => {
+      const m = o.model, rows = () => m.tracks().filter((t) => !t.parent && t.kind === "audio").length, before = rows();
+      const name = (id: string) => m.track(id)?.name ?? id;
+      const plan = tidyPlan(m, { kit: !a.flags["no-kit"] });
+      if (a.flags.dry) {
+        o.readOnly = true;
+        if (!plan.kit && !plan.groups.length) return "nothing to tidy: no one-shots for a kit and no tracks that share a name";
+        return [
+          ...(plan.kit ? [`${plan.kit.name} (kit): ${plan.kit.ids.map(name).join(", ")}  (one-shots by their notes; each is printed and a track ringing over ${MAX_RING_MS / 1000} s stays a track)`] : []),
+          ...plan.groups.map((g) => `${g.name} (group): ${g.ids.map(name).join(", ")}`),
+          ...(plan.kept.length ? [`kept: ${plan.kept.map(name).join(", ")}`] : []),
+        ].join("\n");
+      }
+      const out: string[] = [], had = new Set(m.tracks().map((t) => t.id));
+      if (plan.kit) out.push(...(await kitFromTracks(o, plan.kit.ids, plan.kit.name, true)).lines);
+      const after = tidyPlan(m, { kit: false });
+      out.push(...makeGroups(m, after.groups));
+      if (!out.length) { o.readOnly = true; return "nothing to tidy: no one-shots for a kit and no tracks that share a name"; }
+      const kept = tidyPlan(m, { kit: false }).kept.filter((id) => had.has(id));
+      return [`tidy: ${before} tracks → ${rows()}`, ...out, ...(kept.length ? [`kept: ${kept.map(name).join(", ")}`] : [])].join("\n");
     },
   },
   vca: {

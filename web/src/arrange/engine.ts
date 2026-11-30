@@ -703,10 +703,12 @@ export class Engine {
     const rate = model.rate(), fpt = model.midiFramesPerTick();
     const midiNotes = (ti: number, c: Clip, s: number, e: number) => {
       const tr = model.track(c.span.t), inst = !!tr && !!instrumentOf(tr);
+      const quiet = inst ? model.quietPads(c.span.t) : null; // a kit's muted pads, or the ones a solo leaves out
       const o = c.span.o / fpt, a = o + (s - c.span.s), b = Math.min(o + c.span.n / fpt, o + (e - c.span.s));
       for (const n of playedIn(c, a, b)) {
         // Chance and velocity range (pick 27): rolled again on each play (Engine.reroll), the same within one.
         if (n.off || (n.c !== undefined && roll(this.noteSeed, n.id, n.t) >= n.c)) continue; // deactivated (pick 40), or not this time
+        if (quiet?.(n.p)) continue;
         const v = n.r ? Math.max(1, n.v - Math.round(roll(this.noteSeed ^ 0x5bd1e995, n.id, n.t) * n.r)) : n.v;
         const t0 = c.span.s + Math.max(n.t, a) - o, t1 = c.span.s + Math.min(n.t + n.d, b) - o;
         const f0 = model.ticksToFrames(t0), f1 = model.ticksToFrames(t1);

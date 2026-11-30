@@ -79,10 +79,11 @@ export function padsText(layout: KitLayout): string | null {
  * The kit on a new MIDI track after `after`: AUSampler first with Togeda's state (each pad on its key, its file
  * `hashes[n]`), and one MIDI clip over [s, e) on whole bars playing the notes. Returns the track, slot and clip.
  */
-export function placeKit(m: Model, layout: KitLayout, hashes: string[], o: { name: string; after?: string | null }): { track: string; key: string; clip: string } {
+export function placeKit(m: Model, layout: KitLayout, hashes: string[], o: { name: string; after?: string | null; drums?: boolean; color?: number }): { track: string; key: string; clip: string } {
   if (hashes.length !== layout.pads.length) throw new Error("A pad has no file.");
-  const track = m.addMidiTrack(o.name, undefined, o.after ?? null);
-  m.setTrackRole(track, "drums");
+  const track = m.addMidiTrack(o.name, o.color, o.after ?? null);
+  // A drum kit's keys read as drums (GM names); a kit of other one-shots (kitTracks.ts) reads as notes.
+  if (o.drums !== false) m.setTrackRole(track, "drums");
   const key = newId();
   m.addFx(track, { key, plugin: SAMPLER.id, name: SAMPLER.name, vendor: SAMPLER.vendor, format: SAMPLER.format, inst: true });
   if (!m.setKit(track, key, kitState(layout.pads.map((p, i) => ({ key: p.key, hash: hashes[i] }))))) throw new Error(`${o.name} can't take the kit`);

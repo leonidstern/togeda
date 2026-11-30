@@ -200,6 +200,8 @@ group track in Live: one fader, pan, plug-ins and sends for all of them.
 - Click the arrow by the group's name to close it. Its tracks are hidden, in
   Session View too, and their clips show dimmed on the group's lane. Click it
   again to open it. Closing is yours alone. Others keep their own view.
+  A group an agent makes for a pile of similar sounds (Whoosh A to D in
+  Whooshes) starts closed for everyone; open it as any other.
 - Drag a track between the tracks of an open group to put it in, or out of
   the group to take it out. **Move Out of Group** in its menu does the same.
 - A group holds no clips of its own. Soloing a track keeps its group playing.

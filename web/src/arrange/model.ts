@@ -82,6 +82,9 @@ export type FxSlot = {
    * plug-in hands back never replaces it (it holds this Mac's paths, or AUSampler's default after a missing file).
    */
   kit?: boolean;
+  /** A kit's pads muted and soloed (Live's Drum Rack pads, Leo 2026-11-30 "recs" on the kit card): keys, for
+   *  everyone, as a track's M and S. The engine leaves out those notes (Engine.fill `midiNotes`, `quietPads`). */
+  pads?: { mute: number[]; solo: number[] };
   /** Before surfing (Leo 2026-11-30, "save state if was changed by user so i can return to it"): its settings from
    *  before the last preset surf that kept another sound, tweaks and all; one per slot, not a preset. */
   was?: SurfWas | null;
@@ -255,6 +258,11 @@ export type Track = {
    * with no Audio To plays into it. Groups can hold groups.
    */
   group?: boolean;
+  /**
+   * A group made closed (an agent's or Combine into Kit's, Leo 2026-11-30 sound groups): it starts closed for
+   * each person until they open it (their own fold after that, main.tsx closedGroups).
+   */
+  closed?: boolean;
   /** The group this track is in, or null at the top. */
   parent?: string | null;
   /** How many groups deep (0 at the top). */
@@ -289,6 +297,8 @@ export type Track = {
   protect?: Protection;
 };
 export type Protection = { by: string; name: string; at: number };
+/** A kit pad's source (kitTracks.ts): its key, name and file, the source track, the hit's song tick, the slice's frames, its level. */
+export type KitSource = { key: number; name: string; hash: string; track: string; tick: number; frames: number; gainDb: number };
 export const TRACK_ROLES = ["drums", "bass", "chords", "lead", "pad"] as const;
 export type TrackRole = (typeof TRACK_ROLES)[number];
 /** Whether a track can hold clips: a group or a VCA can't. */
@@ -1132,6 +1142,7 @@ export class Model {
       input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
       timebase: kind === "audio" ? this.timebaseOf(nodeKey(n), d.get("tb")) : "bars",
       group: kind === "audio" && d.get("group") === true, parent, depth,
+      ...(kind === "audio" && d.get("group") === true && d.get("closed") === true ? { closed: true } : {}),
       vca: kind === "audio" && d.get("vca") === true,
       vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
       mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
@@ -1853,6 +1864,23 @@ export class Model {
     if (commit) this.doc.commit();
   }
   /** A drum kit's state (sampler.ts kitState, base64 XML), written as Togeda's: setFxState leaves it from then on. */
+  /**
+   * A kit made from tracks (kitTracks.ts, Combine into Kit): where each pad came from, so Update Kit can print the
+   * sources again into the same pads. Track key `kitFrom`: [key, track, tick, frames, gain dB, name, file hash] a pad.
+   */
+  kitSources(trackId: string): KitSource[] {
+    const v = this.trackNode(trackId)?.data.get("kitFrom");
+    if (!Array.isArray(v)) return [];
+    return v.flatMap((x) => Array.isArray(x) && x.length >= 7 && Number.isInteger(x[0]) && typeof x[1] === "string" && typeof x[5] === "string"
+      && typeof x[6] === "string" && /^[0-9a-f]{64}$/.test(x[6]) && [x[2], x[3], x[4]].every((n) => typeof n === "number" && Number.isFinite(n))
+      ? [{ key: x[0] as number, track: x[1] as string, tick: x[2] as number, frames: x[3] as number, gainDb: x[4] as number, name: (x[5] as string).slice(0, 64), hash: x[6] as string }] : []);
+  }
+  setKitSources(trackId: string, list: KitSource[], commit = true) {
+    const d = this.trackNode(trackId)?.data;
+    if (!d || this.shut(trackId)) return;
+    d.set("kitFrom", list.map((k) => [k.key, k.track, Math.round(k.tick), Math.round(k.frames), Math.round(k.gainDb * 10) / 10, k.name.slice(0, 64), k.hash]) as never);
+    if (commit) this.doc.commit();
+  }
   setKit(trackId: string, key: string, state: string, commit = true): boolean {
     if (this.shut(trackId)) return false;
     const m = this.fxSlot(trackId, key);
@@ -1863,6 +1891,27 @@ export class Model {
     m.set("by", this.user);
     if (commit) this.doc.commit();
     return true;
+  }
+  /** Mutes or solos a kit's pad (`key`, a note), or takes that off. */
+  setPadSwitch(trackId: string, slotKey: string, key: number, which: "mute" | "solo", on: boolean): boolean {
+    if (this.shut(trackId)) return false;
+    const m = this.fxSlot(trackId, slotKey);
+    if (!m || m.get("kit") !== true) return false;
+    const field = which === "mute" ? "padMute" : "padSolo";
+    const now = new Set(peer.or(peer.keys, m.get(field), []));
+    if (on === now.has(key)) return false;
+    if (on) now.add(key); else now.delete(key);
+    m.set(field, [...now].sort((a, b) => a - b) as never);
+    this.doc.commit();
+    return true;
+  }
+  /** The notes a track's kit doesn't play now: its muted pads, and with any solo on, every pad not soloed. */
+  quietPads(trackId: string): ((p: number) => boolean) | null {
+    const slot = this.track(trackId)?.fx.find((s) => s.kit && !s.bypass);
+    const pads = slot?.pads;
+    if (!pads || (!pads.mute.length && !pads.solo.length)) return null;
+    const mute = new Set(pads.mute), solo = new Set(pads.solo);
+    return (p) => mute.has(p) || (solo.size > 0 && !solo.has(p));
   }
   removeFx(trackId: string, key: string) {
     if (this.shut(trackId)) return;
@@ -2356,7 +2405,7 @@ export class Model {
    * Cmd+G on tracks: a group track where the first of them was, with them in
    * it in track order, in the first one's color. Returns its id. One undo step.
    */
-  groupTracks(ids: string[], name = "Group"): string | null {
+  groupTracks(ids: string[], name = "Group", o: { closed?: boolean } = {}): string | null {
     const order = this.tracks().filter((t) => t.kind === "audio" && !t.vca && ids.includes(t.id));
     // Inside a group only one level: a member of a picked group goes along with it.
     const picked = order.filter((t) => !order.some((o) => o.id !== t.id && this.inside(t.id, o.id)));
@@ -2368,7 +2417,7 @@ export class Model {
     if (picked.some((t) => at + 1 + this.heightBelow(this.trackNode(t.id)!) > Model.MAX_DEPTH)) return null;
     const g = parent ? parent.createNode(first.index() ?? 0) : this.tree.createNode(undefined, first.index() ?? 0);
     g.data.set("id", g.id);
-    for (const [k, v] of Object.entries({ kind: "audio", group: true, name, color: picked[0].color, volumeDb: 0, pan: 0, mute: false }))
+    for (const [k, v] of Object.entries({ kind: "audio", group: true, name, color: picked[0].color, volumeDb: 0, pan: 0, mute: false, ...(o.closed ? { closed: true } : {}) }))
       g.data.set(k, v as never);
     picked.forEach((t, i) => {
       const n = this.trackNode(t.id)!;
@@ -4399,7 +4448,7 @@ function readFx(d: LoroMap): FxSlot[] {
       preset: peer.or(peer.presetRef, m.get("preset"), null),
       folded: !!m.get("folded"),
       ...(m.get("inst") === true ? { inst: true } : {}),
-      ...(m.get("kit") === true ? { kit: true } : {}),
+      ...(m.get("kit") === true ? { kit: true, pads: { mute: peer.or(peer.keys, m.get("padMute"), []), solo: peer.or(peer.keys, m.get("padSolo"), []) } } : {}),
       was: peer.or(peer.surfWas, m.get("was"), null),
     });
   }

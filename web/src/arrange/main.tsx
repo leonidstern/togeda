@@ -57,6 +57,9 @@ import { commitProblem, commitTrack } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from "./kitMake";
+import { familyOf, keepSources, kitFromAudio, kitSourceTracks, kitStateOf, padAgain, tidyPlan } from "./kitTracks";
+import { combineProblem, printSources } from "./kitPrint";
+import { isKit } from "./sampler";
 import { hitSound } from "./drumSort";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
@@ -1341,6 +1344,71 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   toast(`${name}: ${plural(layout.pads.length, "pad")}${what ? ` (${what})` : ""} ${keysText(layout)}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
 }
 
+/**
+ * Combine into Kit (sound groups rec 2, kitTracks.ts): the selected MIDI tracks printed through their instruments,
+ * cut at their own notes into pads of one AUSampler kit on a new MIDI track, a pad a sound named after its track;
+ * the sources go into a closed, inactive "<kit> Sources" group. One undo step. Togeda for Mac only, as kits are.
+ */
+const kitBusy = new Set<string>();
+async function combineKit(ids: string[]) {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  const problem = combineProblem(model, ids, bridge);
+  if (problem) { toast(problem); return; }
+  if (ids.some((id) => kitBusy.has(id))) return;
+  ids.forEach((id) => kitBusy.add(id));
+  const release = holdReload("Combine into Kit");
+  const plan = tidyPlan(model, { notKit: [] });
+  const name = plan.kit && plan.kit.ids.every((id) => ids.includes(id)) ? plan.kit.name : `${familyOf(model.track(ids[0])!.name)?.name ?? "One-Shots"} Kit`;
+  try {
+    toast(`Printing ${plural(ids.length, "track")} for ${name}…`);
+    const prints = await printSources({ model, media, engine, bridge }, ids, (fn) => undo.quiet("kit", fn));
+    const made = kitFromAudio(model, prints, name, RATE);
+    toast(`Making ${plural(made.layout.pads.length, "pad")}…`);
+    const hashes = await padFiles(toolDeps, made.layout.pads.map((p, i) => ({ chs: made.audio[i], name: p.name })), name);
+    const first = model.track(ids[0])!;
+    let kit: ReturnType<typeof placeKit> | null = null;
+    undo.step("Combine into Kit", () => {
+      kit = placeKit(model, made.layout, hashes, { name, after: first.id, drums: false, color: first.color });
+      keepSources(model, kit.track, kit.key, made.from, hashes);
+    });
+    if (!kit) return;
+    st.trackSel = [];
+    st.selectedTrack = (kit as ReturnType<typeof placeKit>).track;
+    toast(`${name}: ${plural(made.layout.pads.length, "pad")} ${keysText(made.layout)} from ${ids.map((id) => model.track(id)?.name).join(", ")}. The sources are kept, inactive, in ${name} Sources; ${keyLabel("Mod+Z")} undoes it.`);
+  } catch (e) {
+    toast(`Couldn't make ${name}: ${(e as Error).message}`);
+  } finally { ids.forEach((id) => kitBusy.delete(id)); release(); }
+}
+
+/** Update Kit: a kit made from tracks prints its sources again into the same pads; notes and pad levels stay. */
+async function updateKit(kitId: string) {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  const t = model.track(kitId), slot = t?.fx.find((x) => isKit(x));
+  if (!t || !slot) return;
+  const { ids, gone } = kitSourceTracks(model, kitId);
+  if (!ids.length) { toast(`${t.name}'s source tracks are gone, so there's nothing to print again.`); return; }
+  if (bridge.state !== "ready") { toast(`Connect ${BRIDGE} to update the kit: it prints the instruments.`); return; }
+  if (kitBusy.has(kitId)) return;
+  kitBusy.add(kitId);
+  const release = holdReload("Update Kit");
+  try {
+    toast(`Printing ${plural(ids.length, "source")} of ${t.name}…`);
+    const prints = await printSources({ model, media, engine, bridge }, ids, (fn) => undo.quiet("kit", fn));
+    const from = model.kitSources(kitId), fresh = from.filter((k) => ids.includes(k.track));
+    const hashes = await padFiles(toolDeps, fresh.map((k) => ({ name: k.name, chs: padAgain(model, prints.find((p) => p.track === k.track)!, k) })), t.name);
+    fresh.forEach((k, i) => { k.hash = hashes[i]; });
+    undo.step("Update Kit", () => {
+      model.setKitSources(kitId, from, false);
+      model.setKit(kitId, slot.key, kitStateOf(from));
+    });
+    toast(`${t.name}: ${plural(fresh.length, "pad")} printed again${gone.length ? `; ${from.filter((k) => gone.includes(k.track)).map((k) => k.name).join(", ")} kept as they were (source deleted)` : ""}.`);
+  } catch (e) {
+    toast(`Couldn't update ${t.name}: ${(e as Error).message}`);
+  } finally { kitBusy.delete(kitId); release(); }
+}
+
 const ctx: Ctx = {
   ui, here, selTime, layout, rowWindow, rowWin: () => rowWin, playing: () => engine.playing(), model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
@@ -1540,6 +1608,7 @@ const ctx: Ctx = {
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),
     copyToMain(track, lane) { copyToMain(track, lane); },
+    updateKit(id) { void updateKit(id); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },
@@ -1829,6 +1898,8 @@ function hideTracks(ids: string[], hide: boolean) {
   }
   invalidate();
 }
+/** Groups made closed that this screen has seen (main.tsx rows): after that, opening them is the person's own. */
+const seenClosed = new Set<string>();
 /** Whether a track is inside a group that's closed (folded) on this screen. */
 function inClosedGroup(t: Track): boolean {
   for (let p = t.parent, k = 0; p && k < 16; p = model.track(p)?.parent, k++) if (st.closedGroups.has(p)) return true;
@@ -1885,6 +1956,8 @@ function sceneNow(): Scene {
   if (!REVIEW) y = planEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
   const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
+  // A group made closed (tidy, Combine into Kit) starts closed here the first time this screen sees it.
+  for (const t of tracks) if (t.closed && !seenClosed.has(t.id)) { seenClosed.add(t.id); st.closedGroups.add(t.id); }
   for (const t of tracks) {
     if (isHidden(t)) continue; // hidden for me (the Tracks list)
     if (inClosedGroup(t)) { // a closed group shows only its own row
@@ -6178,6 +6251,10 @@ function ungroupFx(only?: string) {
 const fxGrouping = () => !!fxTrack() && st.fxSel.length > 0;
 const fxUngrouping = () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); };
 /** Cmd+G on tracks: a group track (Logic's summing stack) with the selected tracks in it. */
+/** The selected MIDI tracks that could become pads (Combine into Kit). */
+function kitPicks(): string[] {
+  return selectedTracks().filter((x) => { const t = model.track(x); return !!t?.midi && !t.group && !t.vca && !model.kitSources(x).length; });
+}
 function groupSelectedTracks() {
   const ids = selectedTracks().filter((x) => model.track(x)?.kind === "audio" && !model.track(x)?.vca);
   if (!ids.length || !canEdit()) return;
@@ -6463,6 +6540,11 @@ commands.push(
     checked: () => !!st.selectedTrack && !!model.protectedBy(st.selectedTrack), enabled: () => trackIs((t) => !t.group && !t.vca) },
   { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void commit(st.selectedTrack); },
     enabled: () => trackIs((t) => !t.group && chains(model).some((x) => x.id === t.id) && !committing.has(t.id)) },
+  { id: "combine-kit", label: "Combine into Kit", group: "Tracks", keys: [], run: () => void combineKit(kitPicks()),
+    menuLabel: () => (kitPicks().length > 1 ? `Combine ${kitPicks().length} Tracks into Kit` : "Combine into Kit"),
+    enabled: () => inApp && isMac && kitPicks().length > 1 && !kitPicks().some((id) => kitBusy.has(id)) },
+  { id: "update-kit", label: "Update Kit", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void updateKit(st.selectedTrack); },
+    enabled: () => inApp && isMac && trackIs((t) => model.kitSources(t.id).length > 0 && !kitBusy.has(t.id)) },
   { id: "save-as-project", label: "Save as New Project…", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) saveAsProject(st.selectedTrack); },
     enabled: () => trackIs((t) => holdsClips(t) && !t.group && !t.vca) },
   { id: "start-to-playhead", label: "Move Clip Start to Playhead", group: "Edit", keys: [], enabled: hasClips,
@@ -7284,6 +7366,9 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
     ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),
+    // Sound groups rec 2: two or more selected MIDI tracks, or a kit made from tracks (Togeda for Mac).
+    ...(inApp && isMac && t.midi && !t.group && selectedTracks().includes(id) && kitPicks().length > 1 ? [cmd("combine-kit")] : []),
+    ...(inApp && isMac && model.kitSources(id).length ? [cmd("update-kit")] : []),
     // Tracks between projects (CLAUDE.md, package 2): from the track headers.
     ...(t.group ? [] : [cmd("save-as-project")]),
     { id: "hide-here", label: `Hide${many}`, run: () => hideTracks(sel, true) },
@@ -8617,7 +8702,7 @@ const menuBar = (() => {
         cmdItem("solo"), cmdItem("mute"), cmdItem("solo-safe"), cmdItem("make-inactive"), cmdItem("protect-track"), "-",
         cmdItem("fold"), cmdItem("copy-to-main"), cmdItem("track-clips"), "-",
         cmdItem("find-track"), cmdItem("hide-track"), cmdItem("show-all-tracks"), cmdItem("track-move-up"), cmdItem("track-move-down"), "-",
-        cmdItem("commit-track"), cmdItem("save-as-project"),
+        cmdItem("commit-track"), cmdItem("combine-kit"), cmdItem("update-kit"), cmdItem("save-as-project"),
       ] },
       { title: "View", items: [
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
