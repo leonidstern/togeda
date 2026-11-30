@@ -100,6 +100,8 @@ HOMEBREW_NO_AUTO_UPDATE=1
 EOF
 
 say "The service (starts at boot, without anyone logged in; lower priority than your apps)"
+# ProcessType Interactive: unset (or Standard), launchd throttles a daemon's CPU, and the
+# Bridge's real-time tests (hardware-e2e) then miss their timing. Nice 10 keeps it below your apps.
 sudo tee "$PLIST" >/dev/null <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -113,6 +115,7 @@ sudo tee "$PLIST" >/dev/null <<EOF
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>Nice</key><integer>10</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>$CI_HOME/runner.log</string>
   <key>StandardErrorPath</key><string>$CI_HOME/runner.log</string>
 </dict>

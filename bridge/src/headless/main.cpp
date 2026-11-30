@@ -8,6 +8,8 @@
 //                       (default "test": real plug-ins only when asked)
 //   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated (Windows: ;)
 //   DAW_BRIDGE_CLAP_PATH  extra folders with .clap plug-ins, colon separated (Windows: ;)
+//   DAW_BRIDGE_SYSTEM_PLUGINS  0: VST3 and CLAP only from the two above, not the
+//                       standard folders (tests on a Mac with plug-ins installed)
 //   DAW_BRIDGE_HIDE     formats left out of the DAW's list ("AU", "VST3",
 //                       "CLAP", "Test"), comma separated; saved like the
 //                       window's checkboxes

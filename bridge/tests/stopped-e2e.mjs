@@ -16,7 +16,7 @@ import path from "node:path";
 import { block, connect as wsConnect, parseOut } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = 47913;
+const PORT = 47913 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0);
 const ORIGIN = "http://localhost:5173";
 const CODE = "515151";
 
@@ -111,6 +111,9 @@ try {
   // failed output, never the undelayed input).
   const r1 = aligned(got, 0, sig, 0.5, sig.l.length - 1000);
   ok(r1.bad === 0 && r1.missing === 0, `the track stays in time through the failure (${r1.bad} frames off, ${r1.missing} missing of ${sig.l.length - 1000})`);
+  // the line may reach the pipe a moment after the chain says so (a busy machine, like the Mac Studio's runner)
+  for (const end = Date.now() + 3000; !/plug-in stopped working on t1: Test Delay/.test(live.log()) && Date.now() < end;)
+    await new Promise((r) => setTimeout(r, 50));
   ok(/plug-in stopped working on t1: Test Delay/.test(live.log()), "Bridge logs it");
 
   // More audio: the stopped slot is not called again, the chain plays on aligned.

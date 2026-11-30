@@ -50,6 +50,9 @@ jobs:
   linux:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    env:
+      # On the Mac Studio, Togeda and other sessions' local servers use 479xx: the tests' bridges move up 10000
+      BRIDGE_TEST_PORT_SHIFT: ${{ vars.CI_RUNNER && '10000' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
@@ -67,6 +70,8 @@ jobs:
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
+          # only the sample plug-ins, not ones installed on the Mac Studio's runner
+          DAW_BRIDGE_SYSTEM_PLUGINS: '0'
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
@@ -227,6 +232,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
+      BRIDGE_TEST_PORT_SHIFT: ${{ vars.CI_RUNNER && '10000' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - run: command -v ninja >/dev/null || brew install ninja
@@ -246,6 +252,8 @@ jobs:
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
         env:
+          # only the sample plug-ins, not ones installed on the Mac Studio's runner
+          DAW_BRIDGE_SYSTEM_PLUGINS: '0'
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)

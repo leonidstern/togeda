@@ -15,7 +15,7 @@ import { block, connect as wsConnect, parseOut } from "./ws.mjs";
 
 const bin = process.argv[2];
 const formats = process.argv[3] ?? "test";
-const PORT = 47911;
+const PORT = 47911 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0);
 const ORIGIN = "http://localhost:5173";
 const CODE = "424242";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-e2e-"));

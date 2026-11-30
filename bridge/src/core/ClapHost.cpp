@@ -796,24 +796,26 @@ private:
     // The standard folders (searched recursively), $CLAP_PATH, and the extra ones.
     std::vector<std::string> pluginPaths() {
         std::vector<fs::path> dirs;
-        const char* home = std::getenv("HOME");
+        if (systemPluginFolders()) {
+            const char* home = std::getenv("HOME");
 #ifdef __APPLE__
-        if (home) dirs.push_back(fs::path(home) / "Library/Audio/Plug-Ins/CLAP");
-        dirs.push_back("/Library/Audio/Plug-Ins/CLAP");
+            if (home) dirs.push_back(fs::path(home) / "Library/Audio/Plug-Ins/CLAP");
+            dirs.push_back("/Library/Audio/Plug-Ins/CLAP");
 #elif defined(_WIN32)
-        (void)home;
-        if (const char* common = std::getenv("COMMONPROGRAMFILES")) dirs.push_back(fs::path(common) / "CLAP");
-        if (const char* local = std::getenv("LOCALAPPDATA")) dirs.push_back(fs::path(local) / "Programs/Common/CLAP");
+            (void)home;
+            if (const char* common = std::getenv("COMMONPROGRAMFILES")) dirs.push_back(fs::path(common) / "CLAP");
+            if (const char* local = std::getenv("LOCALAPPDATA")) dirs.push_back(fs::path(local) / "Programs/Common/CLAP");
 #else
-        if (home) dirs.push_back(fs::path(home) / ".clap");
-        dirs.push_back("/usr/lib/clap");
+            if (home) dirs.push_back(fs::path(home) / ".clap");
+            dirs.push_back("/usr/lib/clap");
 #endif
-        if (const char* env = std::getenv("CLAP_PATH")) {
-            std::string s = env;
-            for (size_t at = 0; at <= s.size();) {
-                const size_t end = std::min(s.find(kPathListSeparator, at), s.size());
-                if (end > at) dirs.push_back(s.substr(at, end - at));
-                at = end + 1;
+            if (const char* env = std::getenv("CLAP_PATH")) {
+                std::string s = env;
+                for (size_t at = 0; at <= s.size();) {
+                    const size_t end = std::min(s.find(kPathListSeparator, at), s.size());
+                    if (end > at) dirs.push_back(s.substr(at, end - at));
+                    at = end + 1;
+                }
             }
         }
         for (const auto& d : extraDirs_) dirs.push_back(d);

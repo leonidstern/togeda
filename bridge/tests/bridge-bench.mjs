@@ -16,7 +16,7 @@ import { block, connect } from "./ws.mjs";
 const bin = process.argv[2];
 const SECONDS = Number(process.argv[3] ?? 15);
 const LOAD = process.argv[4] ?? "400";
-const TRACKS = 8, FRAMES = 1024, RATE = 48000, PORT = 47913, CODE = "246810";
+const TRACKS = 8, FRAMES = 1024, RATE = 48000, PORT = 47913 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0), CODE = "246810";
 const ORIGIN = "http://localhost:5173";
 const BLOCK_MS = (FRAMES / RATE) * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

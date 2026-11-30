@@ -23,7 +23,7 @@ import path from "node:path";
 import { connect as wsConnect } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = Number(process.env.NATIVE_REC_E2E_PORT ?? 47918);  // its own: other tests have 47911-47917
+const PORT = Number(process.env.NATIVE_REC_E2E_PORT ?? 47918 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0));  // its own: other tests have 47911-47917
 const APP = "http://127.0.0.1:47801";
 const CODE = "646464";
 const BEAT = 24000, FIRST = 12000;  // a click every beat at 120 BPM, the first half a beat in

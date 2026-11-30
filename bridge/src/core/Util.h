@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -40,6 +41,14 @@ constexpr int kProcessTimedOut = -3;
 // kProcessTimedOut when it timed out (both killed); -2 when it died from a
 // signal (a crash).
 int runProcess(const std::vector<std::string>& argv, int timeoutMs, const ProcessOptions& options = {});
+
+// False with DAW_BRIDGE_SYSTEM_PLUGINS=0: VST3 and CLAP scans then read only the
+// extra folders, not the standard ones or $CLAP_PATH (tests on a Mac that has
+// plug-ins installed, like CI on the Mac Studio).
+inline bool systemPluginFolders() {
+    const char* v = std::getenv("DAW_BRIDGE_SYSTEM_PLUGINS");
+    return !(v && std::string(v) == "0");
+}
 
 // Between folders in a path list variable ($CLAP_PATH, DAW_BRIDGE_VST3_PATH).
 #ifdef _WIN32
