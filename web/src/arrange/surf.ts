@@ -24,7 +24,8 @@ export type SurfItem =
   | { src: "mine"; name: string; folder: string; id: string }
   | { src: "was"; name: string; folder: string };
 
-type Played = { item: SurfItem; data: string; values: Record<string, number>; ref: PresetRef | null };
+/** `swap`: Before surfing kept from an earlier surf plays, so keeping it keeps this surf's start as the new one. */
+type Played = { item: SurfItem; data: string; values: Record<string, number>; ref: PresetRef | null; swap?: boolean };
 type Surf = {
   /** The slot as the project had it when the surf began. */
   start: SurfWas & { ref: PresetRef | null };
@@ -92,8 +93,10 @@ export function sourcesOf(h: PresetHost, s: FxSlot): SurfSource[] {
 /** The slot's Before surfing, as a list line (null when there is none). */
 export function wasItem(trackId: string, s: FxSlot): SurfItem | null {
   const sf = surfOf(trackId, s.key);
-  const was = sf ? sf.start : s.was;
-  if (!was || (!was.sh && !was.st)) return null;
+  // The one kept from an earlier surf, else where this surf began, else (before a surf starts, so the list's lines
+  // don't move when the first step starts one) the sound as it is now.
+  const was = s.was ?? (sf ? sf.start : { sh: s.stateHash, st: s.state, name: s.preset?.name ?? null });
+  if (!was.sh && !was.st) return null;
   return { src: "was", name: "Before surfing", folder: was.name ?? "" };
 }
 
@@ -121,6 +124,8 @@ export async function play(h: SurfHost, t: Track, s: FxSlot, item: SurfItem): Pr
   if (h.bridge.state !== "ready") return h.toast(`Surfing presets needs ${BRIDGE_START}: it plays the plug-ins.`);
   const k = kk(t.id, s.key);
   let sf = surfs.get(k);
+  // Before surfing kept from an earlier surf (with the slot), else this surf's own start.
+  const stored = item.src === "was" && s.was ? s.was : null;
   if (!sf) {
     sf = { start: { sh: s.stateHash, st: s.stateHash ? null : s.state, p: { ...s.params }, name: s.preset?.name ?? null, ref: s.preset }, playing: null, seq: 0, busy: false, error: "" };
     surfs.set(k, sf);
@@ -148,12 +153,13 @@ export async function play(h: SurfHost, t: Track, s: FxSlot, item: SurfItem): Pr
       h.bridge.playSettings(t.id, s.key, r.data, r.values);
       got = { item, data: r.data, values: r.values, ref: { id: e.id, name: e.name, by: h.user(), base: r.body } };
     } else {
-      const was = sf.start;
+      const was = stored ?? sf.start;
       const data = was.st ?? (was.sh ? await loadFxState(h.project(), was.sh) : null);
       if (!data) throw new Error("The settings from before surfing aren't here.");
       if (n !== sf.seq) return;
       h.bridge.playSettings(t.id, s.key, data, was.p);
-      got = { item, data, values: was.p, ref: was.ref };
+      const ref = stored ? (stored.name ? { id: null, name: stored.name, by: h.user(), factory: true, base: null } : null) : sf.start.ref;
+      got = { item, data, values: was.p, ref, swap: !!stored };
     }
     if (n !== sf.seq || surfs.get(k) !== sf) return;
     sf.playing = got;
@@ -185,9 +191,10 @@ export async function keep(h: SurfHost, t: Track, s: FxSlot): Promise<void> {
   const hash = await storeFxState(h.project(), data).catch(() => null);
   if (surfs.get(k) !== sf) return;
   surfs.delete(k);
-  // Back to Before surfing keeps the one it had; any other sound keeps where the surf began.
   const { ref: _ref, ...start } = sf.start;
-  const was = played.item.src === "was" ? undefined : start.sh || start.st ? start : undefined;
+  // Back to this surf's own start keeps the Before surfing it had; anything else (an earlier Before surfing too, so
+  // the two swap) keeps where this surf began.
+  const was = played.item.src === "was" && !played.swap ? undefined : start.sh || start.st ? start : undefined;
   h.undo.step(`Load Preset “${played.item.src === "was" ? played.ref?.name ?? "Before surfing" : played.item.name}”`, () => {
     h.model.setSurfed(t.id, s.key, played.ref, was);
     if (hash) h.model.setFxStateHash(t.id, s.key, s.plugin, hash, params);

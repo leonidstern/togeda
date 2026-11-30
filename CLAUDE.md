@@ -462,6 +462,12 @@ follow, add one line here in the same PR.
   the card's ··· menu.
   Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
   rack's name doesn't open presets (double-click still renames).
+- Preset surfing (Leo 2026-11-30, "surf options for fx/vst presets right away", "in plugins itself ok build it
+  not in headers", "need without map dependencies"): each plug-in card has a sound line ‹ name ▾ › under its title
+  (not on track headers): Library (Spectrasonics patches read from their own files in the Mac app, no sound map),
+  Its Presets (the plug-in's own, back on cards for surfing only) and Mine. Steps play only for the person until
+  Keep (one Undo step) or Back; Before surfing (slot key `was`) keeps the settings from before, tweaks included
+  ("save state if was changed by user so i can return to it"). arrange/surf.ts, ui/Surf.tsx.
 - Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
   column (Macros, Devices, Map; Rand removed 2026-11-29) down the left edge, plug-ins and racks
   fold to 22 px strips with the name written bottom to top (a folded rack is

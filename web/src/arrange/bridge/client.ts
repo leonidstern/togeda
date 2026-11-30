@@ -443,6 +443,8 @@ export class BridgeClient {
         if (msg.track.startsWith(PROCESS)) { if (!msg.echo) this.processRev++; return this.onChange(); }
         // An echo of our own "set": its text only, the value is already ours.
         // A parameter its lane plays: the lane's value, not a change to keep (unless I'm recording it).
+        // Surfing: a sound only this person hears moves the plug-in's parameters; the project keeps its values until Keep.
+        if (this.surfing.has(k)) return this.onChange();
         if (id && !msg.echo && this.automated.get(k)?.has(id)) this.onAutoParam(msg.track, msg.key, id, msg.v);
         else if (id && !msg.echo) {
           (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;

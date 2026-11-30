@@ -105,8 +105,15 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
   const [q, setQ] = useState("");
   const kept = surfOf(t.id, s.key)?.playing?.item ?? null;
   const [folder, setFolder] = useState<string | null>(null);
-  const [sel, setSel] = useState(-1);
-  const how = useRef<"keep" | "back">("keep");
+  const [sel, setSelNow] = useState(-1);
+  // Read by keys pressed faster than React draws: the newest selection.
+  const selRef = useRef(-1);
+  const setSel = (n: number) => { selRef.current = n; setSelNow(n); };
+  // The list closes: what plays is kept (Return, a click outside) or the sound from before plays again (Esc).
+  const finish = (how: "keep" | "back") => {
+    onClose();
+    if (surfOf(t.id, s.key)) void (how === "back" ? back(h, t, s) : keep(h, t, s));
+  };
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -145,8 +152,9 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
   // The playing sound selected and in view when the list opens or changes.
   useEffect(() => {
     const at = all.findIndex((r) => r.kind === "item" && isPlaying(t.id, s, r.item));
+    if (at < 0) return; // nothing playing in this list: the selection stays where the keys put it
     setSel(at);
-    if (at >= 0) requestAnimationFrame(() => listRef.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" }));
+    requestAnimationFrame(() => listRef.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" }));
   }, [all]);
 
   const pick = (n: number) => {
@@ -160,22 +168,21 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
   const enter = (n: number) => {
     const r = all[n];
     if (r?.kind === "folder") { setFolder(r.folder); setQ(""); return; }
-    how.current = "keep";
-    onClose();
+    finish("keep");
   };
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation(); // the arrangement's keys stay out of the list
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      pick(Math.max(0, Math.min(all.length - 1, sel + (e.key === "ArrowDown" ? 1 : -1))));
-    } else if (e.key === "Enter") { e.preventDefault(); enter(sel); }
-    else if (e.key === "Escape") { how.current = "back"; }
+      pick(Math.max(0, Math.min(all.length - 1, selRef.current + (e.key === "ArrowDown" ? 1 : -1))));
+    } else if (e.key === "Enter") { e.preventDefault(); enter(selRef.current); }
+    else if (e.key === "Escape") { e.preventDefault(); finish("back"); }
     else if (e.key === "ArrowLeft" && e.currentTarget.tagName === "DIV" && folder !== null && multiFolder) { e.preventDefault(); setFolder(null); }
   };
 
   return (
     <Popover triggerRef={trigger} isOpen placement="bottom start" offset={2} containerPadding={8}
-      onOpenChange={(o) => { if (o) return; onClose(); if (surfOf(t.id, s.key)) void (how.current === "back" ? back(h, t, s) : keep(h, t, s)); }}
+      onOpenChange={(o) => { if (!o) finish("keep"); }}
       className={cx("w-[max(300px,var(--trigger-width))] max-h-[min(460px,var(--visible-height))] flex flex-col text-sm", popPanel)}>
       <Dialog aria-label={`Sounds for ${s.name}`} className="outline-none flex flex-col min-h-0 p-1.5 gap-1.5" data-surf-list={s.key}>
         <input autoFocus aria-label={`Search ${s.name}`} placeholder={`Search ${s.name}`} value={q} className={cx(fieldClass, "h-6 text-sm")}
@@ -205,8 +212,8 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
               </button>
             : <button key={`${r.item.src}:${r.item.folder}|${r.item.name}`} type="button" role="option" aria-selected={n === sel} data-row={n} tabIndex={-1}
                 data-surf-item={r.item.name} onClick={() => pick(n)} onDoubleClick={() => enter(n)}
-                className={cx("text-left border-0 bg-transparent px-1.5 py-[3px] rounded-1 flex items-center gap-2 hover:bg-white/6",
-                  isPlaying(t.id, s, r.item) ? "bg-accent text-white hover:bg-accent" : n === sel && "bg-white/8",
+                className={cx("text-left border-0 px-1.5 py-[3px] rounded-1 flex items-center gap-2",
+                  isPlaying(t.id, s, r.item) ? "bg-accent text-white" : n === sel ? "bg-white/8" : "bg-transparent hover:bg-white/6",
                   r.item.src === "was" && "mb-1 shadow-[0_1px_0_var(--color-line)]")}>
                 <span className="flex-1 min-w-0 break-words">{r.item.name}</span>
                 {r.item.src === "was" && r.item.folder && <span className="text-text3 min-w-0 break-words text-right">{r.item.folder}</span>}

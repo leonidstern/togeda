@@ -57,28 +57,36 @@ await page.click("[data-fx=add]");
 await page.fill("#fx-search", "Test Gain");
 await page.press("#fx-search", "Enter");
 ok("Test Gain runs", await until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), track));
-// Its first settings saved, so there is something to go back to.
-await until((id) => !!__arrange.model.track(id).fx[0]?.stateHash || !!__arrange.model.track(id).fx[0]?.state, track);
+// Its settings read once (which saves them in the project, by hash), so there is something to go back to.
+const key0 = await page.evaluate((id) => __arrange.model.track(id).fx[0].key, track);
+const plays = () => page.evaluate(async ({ id, key }) => (await __arrange.bridge.slotState(id, key)).data, { id: track, key: key0 });
+const beforeData = await plays();
+ok("its settings are saved", await until((id) => !!__arrange.model.track(id).fx[0]?.stateHash, track, 20000));
 const slot = () => page.evaluate((id) => { const s = __arrange.model.track(id).fx[0]; return { key: s.key, sh: s.stateHash, st: s.state, preset: s.preset, was: s.was }; }, track);
-const plays = () => page.evaluate(async ({ id, key }) => (await __arrange.bridge.slotState(id, key)).data, { id: track, key: (await slot()).key });
-const before = await slot(), beforeData = await plays();
+const before = await slot();
 ok("the card has a sound line", await page.$(`[data-surf-line="${before.key}"]`) !== null);
 
 // Open the list: Its Presets lists Unity and Half.
 await page.click(`[data-surf-menu="${before.key}"]`);
 await page.waitForSelector(`[data-surf-list="${before.key}"]`);
-ok("Its Presets lists the plug-in's own", await until(() => [...document.querySelectorAll("[data-surf-item]")].map((x) => x.getAttribute("data-surf-item")).join() === "Unity,Half"),
+ok("Its Presets lists the plug-in's own, after Before surfing", await until(() => [...document.querySelectorAll("[data-surf-item]")].map((x) => x.getAttribute("data-surf-item")).join() === "Before surfing,Unity,Half"),
   await page.$$eval("[data-surf-item]", (b) => b.map((x) => x.getAttribute("data-surf-item")).join()));
 
-// ↓ ↓: Half plays in the plug-in; the project hasn't changed.
-await page.keyboard.press("ArrowDown");
-await page.keyboard.press("ArrowDown");
+// ↓ ↓ ↓ (past Before surfing and Unity): Half plays in the plug-in; the project hasn't changed.
+const names = [];
+for (let i = 0; i < 3; i++) {
+  await page.keyboard.press("ArrowDown");
+  await sleep(250);
+  names.push(await page.evaluate((n) => document.querySelector(`[data-surf-name="${n}"]`)?.textContent, before.key));
+}
+console.log("stepped:", names.join(" → "));
 ok("a step plays only for me", await until(({ id, key }) => __arrange.bridge.isSurfing(id, key), { id: track, key: before.key }));
 await sleep(300);
 const half = await plays();
-ok("the plug-in has the preset", half !== beforeData);
+const playingName = await page.evaluate((n) => document.querySelector(`[data-surf-name="${n}"]`)?.textContent, before.key);
+ok("the plug-in has the preset", half !== beforeData, `${playingName}: ${beforeData} → ${half}`);
 const mid = await slot();
-ok("the project keeps its settings while surfing", mid.sh === before.sh && mid.st === before.st && !mid.preset, JSON.stringify(mid.preset));
+ok("the project keeps its settings while surfing", mid.sh === before.sh && mid.st === before.st && !mid.preset, `${before.sh} → ${mid.sh}`);
 
 // Esc: back to the settings from before, nothing written.
 await page.keyboard.press("Escape");
@@ -86,7 +94,7 @@ ok("Esc ends the surf", await until(({ id, key }) => !__arrange.bridge.isSurfing
 await sleep(300);
 ok("…and the sound from before plays again", (await plays()) === beforeData);
 const after = await slot();
-ok("…and the project never changed", after.sh === before.sh && !after.preset && !after.was);
+ok("…and the project never changed", after.sh === before.sh && !after.preset && !after.was, `${before.sh} → ${after.sh}`);
 
 // ‹ › on the line, then Keep: Half goes into the project as one named Undo step, with Before surfing.
 await page.click(`[aria-label="Next sound for Test Gain"]`);
@@ -98,8 +106,8 @@ const kept = await slot();
 ok("…as a plug-in's own sound", kept.preset?.factory === true && kept.preset?.id === null);
 ok("…with the settings it plays", kept.sh !== before.sh);
 ok("…and keeps Before surfing", kept.was?.sh === before.sh, JSON.stringify(kept.was));
-const undoName = await page.evaluate(() => __arrange.undo.list?.().at(-1)?.name ?? __arrange.undo.names?.().at(-1) ?? null);
-ok("one Undo step named for it", undoName === null || /Load Preset “Half”/.test(undoName), String(undoName));
+const undoName = await page.evaluate(() => __arrange.undo.next());
+ok("one Undo step named for it", /Load Preset “Half”/.test(undoName ?? ""), String(undoName));
 
 // The list now offers Before surfing on top; for the guide's picture, surf to Unity with it open.
 await page.click(`[data-surf-menu="${before.key}"]`);
@@ -119,7 +127,9 @@ await page.keyboard.press("Escape");
 ok("Esc from Before surfing's list leaves Half kept", await until((id) => __arrange.model.track(id).fx[0].preset?.name === "Half", track));
 
 // Undo takes the kept sound back out.
-await page.evaluate(() => __arrange.act.undo?.() ?? __arrange.undo.undo());
+const nextUndo = await page.evaluate(() => __arrange.undo.next());
+ok("Undo's next step is the kept sound", /Load Preset “Half”/.test(nextUndo ?? ""), String(nextUndo));
+await page.evaluate(() => __arrange.undo.undo());
 ok("Undo takes it back", await until((id) => !__arrange.model.track(id).fx[0].preset, track));
 
 await browser.close();
