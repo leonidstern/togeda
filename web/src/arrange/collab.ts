@@ -1331,13 +1331,13 @@ export async function mountCollab(h: CollabHooks) {
     return { id: `waiting:${i.id}`, kind: "named", name: b.name, note: null, summary: "", at: b.at, authors: [], waiting: isLocalProject(project) ? "local" : "network" };
   });
   const unwaiting = outboxChanged.subscribe(() => { c.versions = [...waitingVersions(), ...fetched]; h.changed(); });
-  const unsent = onOutboxSent((i) => {
+  const unsent = onOutboxSent((i, ok) => {
     if (i.kind !== "version" || i.project !== project) return;
     void loadVersions();
     // A version that waited only a moment (another call was on its way) still gets its mix; one saved offline long
-    // ago doesn't: the project has moved on since.
+    // ago doesn't: the project has moved on since. One the server refused has nothing to put a mix on.
     const b = i.body as { id?: unknown; name?: unknown; at?: unknown; kind?: unknown };
-    if (b.kind === "named" && typeof b.id === "string" && typeof b.name === "string" && typeof b.at === "number" && Date.now() - b.at < 120_000)
+    if (ok && b.kind === "named" && typeof b.id === "string" && typeof b.name === "string" && typeof b.at === "number" && Date.now() - b.at < 120_000)
       h.versionSaved?.(project, b.id, b.name);
   });
   life.signal.addEventListener("abort", () => { unsent(); unwaiting(); });
