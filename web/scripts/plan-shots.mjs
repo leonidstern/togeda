@@ -60,7 +60,7 @@ await page.screenshot({ path: `${OUT}plan-menu.png`, clip: { x: 0, y: 0, width: 
 console.log("saved", `${OUT}plan-menu.png`);
 
 // The Ask Claude sheet from that item.
-await page.getByText("Ask Claude about Bars 9-16", { exact: false }).first().click();
+await page.getByText("Ask Claude about Bars", { exact: false }).first().click();
 await page.waitForSelector('input[name="answer"]', { timeout: 5000 });
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${OUT}plan-ask.png` });
