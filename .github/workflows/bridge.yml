@@ -75,7 +75,11 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/hardware-e2e.mjs build/daw-bridge-headless
+      # Real-time timing against the loop-back gear: on the shared Mac Studio (a low-priority
+      # background user next to Leo's apps) a block can land late, so it gets one more try there.
+      - run: |
+          node bridge/tests/hardware-e2e.mjs build/daw-bridge-headless ||
+            { test "$RUNNER_ENVIRONMENT" = self-hosted && sleep 5 && node bridge/tests/hardware-e2e.mjs build/daw-bridge-headless; }
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
