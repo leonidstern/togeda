@@ -221,9 +221,12 @@ elseif(NOT WIN32)
 endif()
 # togeda-picture: a video's size, rate, timecode, cuts and stills for agents (Mac: AVFoundation; togeda.ts picture).
 if(APPLE)
-  add_executable(togeda-picture src/tools/togeda-picture.mm)
+  # Cuts and fingerprints by the app's own code (core/PictureRead.cpp over mac/ReadPicture.mm), so `togeda conform`
+  # and the window's Conform see the same cuts.
+  add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm)
+  target_include_directories(togeda-picture PRIVATE src/core src/mac)
   target_compile_options(togeda-picture PRIVATE -fobjc-arc)
-  target_link_libraries(togeda-picture PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+  target_link_libraries(togeda-picture PRIVATE mbedcrypto "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
     "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
 endif()
 # togeda-listen: a song at a link (YouTube, SoundCloud, Bandcamp) heard in a hidden web view, this app's own sound

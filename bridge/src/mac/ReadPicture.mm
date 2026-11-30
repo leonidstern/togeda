@@ -1,7 +1,8 @@
 // The picture's cut marks, fingerprints and guide track read in the app (core/PictureRead.h, rec 6) with
 // AVFoundation: AVAssetReader decodes the frames (BGRA, asked at 256×144 so the decoder scales; any size it
 // gives is fine) and the first sound track (float, at its own rate and channels), at their play times (the
-// movie's edits applied). The cells are 32×18 means of each frame, as togeda-picture's (tools/togeda-picture.mm).
+// movie's edits applied). The cells are 32×18 means of each frame; togeda-picture (tools/togeda-picture.mm) reads
+// its cuts and fingerprints through this too.
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
