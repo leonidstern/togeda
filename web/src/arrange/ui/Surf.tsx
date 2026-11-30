@@ -183,9 +183,9 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
   return (
     <Popover triggerRef={trigger} isOpen placement="bottom start" offset={2} containerPadding={8}
       onOpenChange={(o) => { if (!o) finish("keep"); }}
-      className={cx("w-[max(300px,var(--trigger-width))] max-h-[min(460px,var(--visible-height))] flex flex-col text-sm", popPanel)}>
+      className={cx("w-[max(220px,var(--trigger-width))] max-h-[min(460px,var(--visible-height))] flex flex-col text-xs", popPanel)}>
       <Dialog aria-label={`Sounds for ${s.name}`} className="outline-none flex flex-col min-h-0 p-1.5 gap-1.5" data-surf-list={s.key}>
-        <input autoFocus aria-label={`Search ${s.name}`} placeholder={`Search ${s.name}`} value={q} className={cx(fieldClass, "h-6 text-sm")}
+        <input autoFocus aria-label={`Search ${s.name}`} placeholder={`Search ${s.name}`} value={q} className={cx(fieldClass, "h-6 text-xs")}
           onChange={(e) => { setQ(e.target.value); }} onKeyDown={onKey} />
         {sources.length > 1 && <div role="radiogroup" aria-label="Sounds from" className="flex p-px rounded-2 bg-lane">
           {sources.map((x) => (
