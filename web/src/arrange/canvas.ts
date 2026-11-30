@@ -1420,7 +1420,9 @@ export class ArrangeCanvas {
     // Tiles from the first frame, each as wide as the picture is at this height. Each picture is made at
     // the tile's size in device pixels and drawn on whole device pixels, so it stays sharp at 2x.
     const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
-    const d = this.dpr, dy = Math.round(stripTop * d), dh = Math.max(1, Math.round(bottom * d) - dy), dw = Math.max(1, Math.round((tw - 1) * d));
+    // drawLanes translates by RULER_H - scrollY (not always whole pixels): snap in screen space, draw in lane space.
+    const d = this.dpr, o = (RULER_H - view.scrollY) * d;
+    const dy = Math.round(stripTop * d + o) - o, dh = Math.max(1, Math.round(bottom * d + o) - o - dy), dw = Math.max(1, Math.round((tw - 1) * d));
     const first = Math.max(0, Math.floor((view.scrollTick - pic.s) / tt));
     c.save();
     c.clipRect(ck.LTRBRect(x0, top, x1, bottom), ck.ClipOp.Intersect, false);
@@ -1433,7 +1435,7 @@ export class ArrangeCanvas {
       if (img === undefined) {
         try { img = ck.MakeImageFromCanvasImageSource(b); } catch { img = null; }
         if (img) this.thumbImagePixels += img.width() * img.height();
-        while (this.thumbImagePixels > 8_000_000 && this.thumbImages.size) {
+        while ((this.thumbImagePixels > 8_000_000 || this.thumbImages.size > 1000) && this.thumbImages.size) {
           const [k0, old] = this.thumbImages.entries().next().value!;
           this.thumbImagePixels -= old ? old.width() * old.height() : 0;
           old?.delete(); this.thumbImages.delete(k0);
