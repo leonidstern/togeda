@@ -81,7 +81,8 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 // must list the same as the original, which is read without loading; copies
 // of the test CLAP named "Hangs" and "Crashes" are skipped (Scan.h).
 const scanDir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-scan-"));
-const scanEnv = { DAW_BRIDGE_SCAN_TIMEOUT_MS: "3000" };
+// Not the scans other Togedas on this computer shared (Scan.cpp): a CI runner keeps them between runs.
+const scanEnv = { DAW_BRIDGE_SCAN_TIMEOUT_MS: "3000", DAW_BRIDGE_SCAN_SHARED: "off" };
 if (formats.includes("vst3") && process.env.DAW_BRIDGE_VST3_PATH) {
   const old = path.join(scanDir, "vst3", "adelay.vst3");  // the binary inside must keep its name
   fs.cpSync(path.join(process.env.DAW_BRIDGE_VST3_PATH, "adelay.vst3"), old, { recursive: true });
@@ -151,9 +152,10 @@ try {
   const list = plugins.list;
   const ids = list.map((p) => p.id);
   console.log(`  ${list.length} plug-ins`);
-  // Kept for the next launch (plugin-list.json), with how to make each without its scan (Host::recipe).
+  // Kept for the next launch (plugin-list.json), with how to make each without its scan (Host::recipe;
+  // AU and Test plug-ins need none: they're made from their id).
   const known = JSON.parse(fs.readFileSync(path.join(data, "plugin-list.json"), "utf8")).plugins;
-  ok(ids.every((id) => known.some((p) => p.id === id)) && known.filter((p) => p.format !== "Test").every((p) => p.recipe),
+  ok(ids.every((id) => known.some((p) => p.id === id)) && known.filter((p) => p.format !== "Test" && p.format !== "AU").every((p) => p.recipe),
     "the list is kept for the next launch, each with its recipe");
 
   if (formats.includes("test")) {
