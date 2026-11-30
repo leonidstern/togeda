@@ -108,7 +108,8 @@ try {
       if (rebuilt) utimesSync(bundle, new Date(), new Date(Date.now() + i * 1000));
       togeda(["info", P]);
       // After a rebuild only the replacement's note counts (the old serve's may still be there for a moment).
-      await until(() => note() && alive(note().pid) && (!rebuilt || note().pid !== before), 5000);
+      const up = await until(() => note() && alive(note().pid) && (!rebuilt || note().pid !== before), 10_000);
+      if (!up) ok(false, `command ${i + 1}: ${rebuilt ? "no replacement serve after the rebuild" : "no serve"}`);
       if (note()) seen.add(note().pid);
     }
     await sleep(3000);

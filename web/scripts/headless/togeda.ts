@@ -5374,6 +5374,7 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     try { if (JSON.parse(readFileSync(mine, "utf8")).pid === process.pid) rmSync(mine, { force: true }); } catch { /* gone */ }
     if (stopping) return;
     stopping = true;
+    try { server.close(); } catch { /* not listening yet */ } // no new connections; requests on open ones get 503
     // Every host is asked to go, waited for up to 3 s, then killed: a plug-in that blocks a host's own shutdown
     // never leaves it running after the serve.
     const h = warmHost; warmHost = null; void h?.close(true);
@@ -5425,10 +5426,15 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     if (!opts.auto) { try { bundleTime = statSync(bundle).mtimeMs; } catch { /* rebuilding */ } }
   }, 1000).unref();
   const server = createServer((req, res) => {
-    let body = "";
+    if (stopping) { res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve is stopping\n"); return; }
+    let body = "", queued = false;
     busy++; last = lastCommand = Date.now();
     req.on("data", (d) => { body += d; });
+    // A launcher gone before its whole request arrived queues nothing: its count goes back here, once.
+    req.once("close", () => { if (!queued && !req.complete) { queued = true; busy--; last = Date.now(); } });
     req.on("end", () => {
+      if (queued) return;
+      queued = true;
       queue = queue.then(async () => {
         try { return await answer(); } finally {
           busy--; last = lastCommand = Date.now(); dirty = true;
