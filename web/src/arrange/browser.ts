@@ -50,14 +50,17 @@ export type FileItem = {
   by: string;            // who added it, when listed
 };
 
-/** Every file in the project: those clips use first, then unused ones (imported here, or left by deleted clips). */
-export function projectAudio(model: Model, media: Media): FileItem[] {
+/** The doc's part of projectAudio, kept until the doc changes: walking every clip on each panel redraw was 5 ms at 860 clips (panels-bench). */
+const audioRead = new WeakMap<Model, { at: string; files: (FileItem & { docName: string })[] }>();
+function projectFiles(model: Model): (FileItem & { docName: string })[] {
+  const at = model.audioStamp(), kept = audioRead.get(model);
+  if (kept && kept.at === at && !model.doc.getPendingTxnLength()) return kept.files;
   // The shared list (model.files) plus any audio clips use that isn't in it yet (older projects).
   const listed = new Map(model.files().map((f) => [f.hash, f]));
-  const out = new Map<string, FileItem>();
-  const item = (hash: string, name: string, frames: number): FileItem => {
+  const out = new Map<string, FileItem & { docName: string }>();
+  const item = (hash: string, name: string, frames: number): FileItem & { docName: string } => {
     const f = listed.get(hash);
-    return { hash, name: media.name(hash) || f?.name || name || "Audio", frames: f?.frames ?? frames, clips: [], status: "", folder: f?.folder ?? null, by: f?.by ?? "" };
+    return { hash, name: "", docName: f?.name || name || "Audio", frames: f?.frames ?? frames, clips: [], status: "", folder: f?.folder ?? null, by: f?.by ?? "" };
   };
   for (const c of model.clips()) {
     if (!c.blob) continue;
@@ -72,6 +75,15 @@ export function projectAudio(model: Model, media: Media): FileItem[] {
     const blob = c?.get("blob");
     if (c?.get("deleted") && typeof blob === "string" && !out.has(blob) && !listed.get(blob)?.deleted) out.set(blob, item(blob, String(c.get("name") ?? ""), 0));
   }
+  const files = [...out.values()];
+  audioRead.set(model, { at, files });
+  return files;
+}
+
+/** Every file in the project: those clips use first, then unused ones (imported here, or left by deleted clips). */
+export function projectAudio(model: Model, media: Media): FileItem[] {
+  // Copies, with what this browser knows of each file (its name, length and upload state) read fresh.
+  const out = new Map<string, FileItem>(projectFiles(model).map(({ docName, ...f }) => [f.hash, { ...f, name: media.name(f.hash) || docName }]));
   const all = [...out.values()];
   for (const f of all) {
     const a = media.get(f.hash);

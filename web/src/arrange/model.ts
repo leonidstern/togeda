@@ -899,10 +899,11 @@ export class Model {
   private nodeObjs = new Map<string, Track>();
   private heard(b: LoroEventBatch) {
     const n = this.news;
-    let sound = false, tracks = false, session = false;
+    let sound = false, tracks = false, session = false, audio = false;
     for (const e of b.events) {
       const [root, child] = e.path;
       if (!session && !(typeof root === "string" && Model.NOT_SESSION.has(root))) session = true;
+      if (!audio && !(typeof root === "string" && !Model.AUDIO_ROOTS.has(root) && !root.startsWith("dt:"))) audio = true;
       if (!sound && !Model.quiet(e)) sound = true;
       if (!tracks && !(typeof root === "string" && (Model.CLIP_ROOTS.has(root) || root.startsWith("dt:")))) tracks = true;
       if (typeof root !== "string") { n.all = true; continue; }
@@ -924,6 +925,15 @@ export class Model {
     if (sound) this.sounds++;
     if (tracks) this.trackEdits++;
     if (session) this.sessionEdits++;
+    if (audio) this.audioEdits++;
+  }
+  /** Roots the Browser's Project Audio reads (browser.ts projectFiles), with Delete Time's counters. */
+  private static readonly AUDIO_ROOTS = new Set(["clips", "files", "folders"]);
+  private audioEdits = 0;
+  /** Changes whenever clips or Project Audio's list may have, or there are uncommitted writes. */
+  audioStamp(): string {
+    if (this.doc.opCount() !== this.heardOps) return `?${this.stamp()}`;
+    return `${this.audioEdits}+${this.doc.getPendingTxnLength()}`;
   }
   /** Roots Session View's reads (session.ts) don't look at: a track's mute or name keeps its clips as read (panels-bench). */
   private static readonly NOT_SESSION = new Set(["structure", "comments", "notes", "files", "folders", "markers"]);
