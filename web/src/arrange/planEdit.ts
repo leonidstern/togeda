@@ -10,7 +10,7 @@
 import { askText } from "../ui/ask";
 import { PIN, RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
-import { energyBars, LINE_KINDS, LINES, type LineKind, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn, misses, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
+import { energyBars, LINES, type LineKind, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn,  readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 import { C } from "../palette";
 
@@ -106,9 +106,7 @@ export function createPlanEdit(d: PlanDeps) {
     const row = rows.findIndex((r) => r.kind === "plan");
     if (row < 0) return null;
     const p = plan(), n = songBar(p), energy = shownEnergy(p);
-    const { level, build } = energyBars(energy, n);
-    const builds: { s: number; e: number }[] = [];
-    build.forEach((on, i) => { if (!on) return; const last = builds[builds.length - 1]; if (last && last.e === tickOf(i + 1)) last.e = tickOf(i + 2); else builds.push({ s: tickOf(i + 1), e: tickOf(i + 2) }); });
+    const { level } = energyBars(energy, n);
     const line: [number, number][] = [];
     if (energy.length) for (let b = 1; b <= n; b++) {
       const lv = level[b - 1];
@@ -135,12 +133,10 @@ export function createPlanEdit(d: PlanDeps) {
     return {
       row, sections, phraseTicks, heard,
       stale: heardState()?.stale ?? false,
-      look: { color: d.agentColor(), low: LINES[p.line].low, high: LINES[p.line].high, builds },
+      look: { color: d.agentColor() },
       marks: p.marks.map((m) => ({ tick: tickOf(m.bar), text: m.text, miss: p.heard?.marks[String(m.bar)] === false })),
       line, pts: points({ ...p, energy }).map(({ i, e }) => ({ i, tick: tickOf(e.from), level: e.level as number })),
-      misses: misses(energyBars(p.energy, n).level, p.heard).map((m) => ({ s: tickOf(m.from), e: tickOf(m.to + 1) })),
       locks: p.locks.map((l) => ({ s: tickOf(l.from), e: tickOf(l.to + 1) })),
-      examples: p.examples.map((x) => ({ s: tickOf(x.from), e: tickOf(x.to + 1), word: x.word })),
       work, sel: st.planSel ? { s: tickOf(st.planSel.from), e: tickOf(st.planSel.to + 1) } : null,
       hover, drag: drag?.moved ? drag.i : null,
     };
@@ -334,16 +330,11 @@ export function createPlanEdit(d: PlanDeps) {
       "-",
     ];
     if (i !== null) items.push({ id: "plan-point-delete", label: `Delete ${LINES[p.line].label} Point`, edit: true, run: () => removePoint(i) });
-    // On the line: what this line's word means to the person (Leo 2026-11-30, "2" on "words or vibes or tension").
-    if (r && zone(r, y) === "line") items.push({ id: "plan-define-line", label: `Define ${LINES[p.line].label}…`, run: () => d.words(LINES[p.line].label.toLowerCase()) });
     items.push(m ? { id: "plan-mark", label: `Edit "${m.text}"…`, edit: true, run: () => void editMark(m.bar) }
       : { id: "plan-mark", label: `Write What Changes at Bar ${pFloor(bar)}…`, edit: true, run: () => void editMark(bar) });
     if (m) items.push({ id: "plan-mark-delete", label: `Delete "${m.text}"`, edit: true, run: () => writePlan(model, (q) => { q.marks = p.marks.filter((k) => k.bar !== m.bar); }) });
     if (sec) items.push({ id: "plan-vibe", label: `Vibe Words for ${sec.name}…`, edit: true, run: () => void editVibe(sec.id, sec.name) });
     items.push("-",
-      { id: "plan-line", label: "Line", items: LINE_KINDS.map((k) => ({ id: `plan-line-${k}`, label: LINES[k].label, checked: p.line === k, edit: true, run: () => setLine(k) })) },
-      { id: "plan-phrase", label: "Phrase", items: PHRASES.map((n) => ({ id: `plan-phrase-${n}`, label: `${n} Bars`, checked: p.phrase === n, edit: true, run: () => setPhrase(n) })) },
-      { id: "plan-words", label: "Define Words for Claude…", run: d.words },
       { id: "plan-hide", label: "Hide Plan", run: toggle });
     return items;
   }

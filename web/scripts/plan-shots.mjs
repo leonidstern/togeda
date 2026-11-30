@@ -1,6 +1,6 @@
 // Takes the Plan row's pictures (docs/guide/images: plan-row.png, plan-ask.png) on the local stack: the demo song
 // with a plan (sections' vibe words, marks, a tension line, what the mix did, a lock), then the Ask Claude sheet.
-// plan-menu.png: bars 9-16 selected by a drag and the row's right-click menu. plan-line.png: the Line picker.
+// plan-menu.png: bars 9-16 selected by a drag and the row's right-click menu.
 // Usage: node web/scripts/plan-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
 
 import { randomUUID } from "node:crypto";
@@ -66,18 +66,4 @@ await page.waitForTimeout(400);
 await page.screenshot({ path: `${OUT}plan-ask.png` });
 console.log("saved", `${OUT}plan-ask.png`);
 
-// plan-line.png (Leo 2026-11-30, "do recs" 7 with 1-4): the header's Line picker open, then Brightness picked and the
-// info bar on the line.
-await page.keyboard.press("Escape");
-await page.waitForTimeout(300);
-await page.locator("[data-plan-line]").first().click();
-await page.waitForTimeout(400);
-await page.screenshot({ path: `${OUT}plan-line.png`, clip: { x: 0, y: 0, width: 1440, height: 440 } });
-console.log("saved", `${OUT}plan-line.png`);
-await page.getByRole("option", { name: "Brightness" }).click();
-await page.waitForTimeout(400);
-await page.mouse.move(barX(5.5), cv.y + geo.top + 70);
-await page.waitForTimeout(400);
-await page.screenshot({ path: `${OUT}plan-line-brightness.png` });
-console.log("saved", `${OUT}plan-line-brightness.png`, await page.evaluate(() => JSON.stringify(__arrange.model.meta.get("scorePlan").line)));
 await browser.close();

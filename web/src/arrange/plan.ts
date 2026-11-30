@@ -81,8 +81,6 @@ export type PlanExample = { word: string; from: number; to: number };
  */
 export const LINES = {
   tension: { label: "Tension", low: "calm", high: "intense", heard: "loudness and hits" },
-  density: { label: "Density", low: "sparse", high: "busy", heard: "hits a second" },
-  brightness: { label: "Brightness", low: "dark", high: "bright", heard: "brightness" },
 } as const;
 export type LineKind = keyof typeof LINES;
 export const LINE_KINDS = Object.keys(LINES) as LineKind[];

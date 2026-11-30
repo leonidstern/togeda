@@ -75,12 +75,10 @@ export type PlanDraw = { row: number;
   marks: { tick: number; text: string; miss: boolean }[];
   line: [number, number][]; pts: { i: number; tick: number; level: number }[]; heard: [number, number][] | null;
   /** The line's look apart from automation (preview of 1c recs 1-3): Claude's color, the scale's words, builds named. */
-  look: { color: string; low: string; high: string; builds: { s: number; e: number }[] };
+  look: { color: string };
   /** The project changed since the mix was heard (critics' rec 7): the heard line and misses fade. */
   stale: boolean;
-  misses: { s: number; e: number }[]; locks: { s: number; e: number }[];
-  /** Bars kept as what a word means ("This Is What … Means"): a line in the vibe color along the bottom. */
-  examples: { s: number; e: number; word: string }[];
+  locks: { s: number; e: number }[];
   work: { s: number; e: number; color: string; label: string; land: number | null }[];
   phraseTicks: number[]; sel: { s: number; e: number } | null; hover: number | null; drag: number | null };
 /** The Plan row's parts: sections strip, marks strip, then the tension line. */
@@ -1145,16 +1143,16 @@ export class ArrangeCanvas {
     }
     // Selected bars: light blue thin enough that the phrase lines, words and line stay readable through it.
     if (t.sel) { p.setColor(hex(ck, C.selTime, 0.3)); c.drawRect(ck.LTRBRect(X(t.sel.s), r.y, X(t.sel.e), r.y + r.h - 1), p); }
-    for (const m of t.misses) { p.setColor(hex(ck, C.orange, t.stale ? 0.08 : 0.22)); c.drawRect(ck.LTRBRect(X(m.s), b.top - 2, X(m.e), b.bottom + 4), p); }
     // The tension line: filled under, points as squares.
     if (t.line.length) {
       // What the mix did first (dashed, grey), so the planned line stays on top where they agree.
       p.setStyle(ck.PaintStyle.Stroke);
-      if (t.heard && t.heard.length > 1) {
+      // What the mix did, only until the next edit (Leo 2026-11-30, "go b").
+      if (t.heard && t.heard.length > 1 && !t.stale) {
         const hl = new ck.PathBuilder();
         t.heard.forEach(([tk, lv], i) => (i ? hl.lineTo(X(tk), y(lv)) : hl.moveTo(X(tk), y(lv))));
         const hp = hl.detachAndDelete(), dash = ck.PathEffect.MakeDash([3, 2]);
-        p.setPathEffect(dash); p.setStrokeWidth(1); p.setColor(hex(ck, C.text, t.stale ? 0.22 : 0.55)); c.drawPath(hp, p); p.setPathEffect(null);
+        p.setPathEffect(dash); p.setStrokeWidth(1); p.setColor(hex(ck, C.text, 0.55)); c.drawPath(hp, p); p.setPathEffect(null);
         dash.delete(); hp.delete();
       }
       p.setStyle(ck.PaintStyle.Fill);
@@ -1175,12 +1173,6 @@ export class ArrangeCanvas {
         // While dragging, its value beside it (critics' rec 1): "7 / 10".
         if (q.i === t.drag) { p.setColor(hex(ck, C.text)); this.text(c, `${Math.round(q.level * 10) / 10} / 10`, x + 8, y(q.level) - 6, 60, this.smallFont); }
       }
-      // A build says so, along its ramp; the scale's words sit at the row's left edge, always.
-      p.setColor(hex(ck, t.look.color));
-      for (const g of t.look.builds) { const x0 = Math.max(X(g.s), 0) + 4, x1 = X(g.e); if (x1 - x0 > 30) this.text(c, "build", x0, b.bottom - 2, x1 - x0 - 4, this.smallFont); }
-      p.setColor(hex(ck, C.text3));
-      this.text(c, t.look.high, 4, b.top + 9, 80, this.smallFont);
-      this.text(c, t.look.low, 4, b.bottom - 2, 80, this.smallFont);
     }
     // Sections and vibe words, then the marks.
     for (const s of t.sections) {
@@ -1213,13 +1205,6 @@ export class ArrangeCanvas {
       const words = m.miss ? `${m.text} · not heard` : m.text;
       if (this.width(words, this.smallFont) <= next - x - PIN - 10) this.text(c, words, x + PIN + 4, b.marks - 1, next - x - PIN - 8, this.smallFont);
     });
-    // Examples of words: a 2 px line along the bottom with "means <word>" at its start.
-    for (const x of t.examples) {
-      const x0 = X(x.s), x1 = X(x.e);
-      if (x1 < 0 || x0 > w) continue;
-      p.setColor(hex(ck, C.vibe)); c.drawRect(ck.LTRBRect(x0 + 1, r.y + r.h - 3, x1 - 1, r.y + r.h - 1), p);
-      this.text(c, `means "${x.word}"`, Math.max(x0, 0) + 4, r.y + r.h - 6, x1 - Math.max(x0, 0) - 8, this.smallFont);
-    }
     // An agent at work: its color glowing over the asked bars, a dashed line where its edit lands.
     for (const k of t.work) {
       const x0 = X(k.s), x1 = X(k.e);

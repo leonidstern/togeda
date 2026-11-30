@@ -20,7 +20,6 @@ import { inputPair, pairName, MIC } from "../inputs";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 import { REVIEW, reviewTitle } from "../../review/data";
-import { LINE_KINDS, LINES, PHRASES, readPagePlan, type LineKind } from "../plan";
 import { scaleName } from "../midiTools";
 
 export function Headers() {
@@ -168,14 +167,14 @@ function TempoRow({ r }: { r: Row }) {
 }
 
 /**
- * The Plan row's header (../planEdit.ts): Claude's dot and Plan, the key and tempo, and the phrase length the
- * row's sections, marks and asks snap to.
+ * The Plan row's header (../planEdit.ts): Claude's color and Plan, and the key when the project has one. No pickers
+ * (Leo 2026-11-30, "go b" on the simpler row): Tension only, snapping from the sections.
  */
 function PlanRow({ r }: { r: Row }) {
   const app = useApp();
-  const { model, act, canEdit } = app;
-  useShared(app.ui, () => JSON.stringify(model.meta.get("scorePlan") ?? null) + JSON.stringify(model.scale()) + model.bpm() + (model.meta.get("scorePlan") ? JSON.stringify(model.doc.frontiers()) : ""));
-  const p = readPagePlan(model), sc = model.scale(), heard = app.plan.heardState();
+  const { model, act } = app;
+  useShared(app.ui, () => JSON.stringify(model.scale()));
+  const sc = model.scale();
   const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.plan.menu(app.playhead(), -1, -1));
   return (
     <div className={cx(th, "plan border-line bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
@@ -184,16 +183,7 @@ function PlanRow({ r }: { r: Row }) {
       <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-1">
         <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
           <span className="name text-sm font-medium whitespace-nowrap">Plan</span>
-          <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-plan-key>{sc ? `${scaleName(sc)} · ` : ""}{Math.round(model.bpm())} BPM</span>
-        </div>
-        {heard && <div className="text-xs text-text2 whitespace-nowrap tabular-nums" data-plan-heard>
-          Heard {new Date(heard.at).toTimeString().slice(0, 5)}{heard.stale ? " · changed since" : ""}
-        </div>}
-        <div className="flex items-center gap-2 min-w-0">
-          <Select small label="Phrase" value={String(p.phrase)} isDisabled={!canEdit()} data-plan-phrase=""
-            options={PHRASES.map((n) => ({ id: String(n), label: `Phrase ${n}` }))} onChange={(v) => app.plan.setPhrase(Number(v))} />
-          <Select small label="Line" value={p.line} isDisabled={!canEdit()} data-plan-line=""
-            options={LINE_KINDS.map((k) => ({ id: k, label: LINES[k].label }))} onChange={(v) => app.plan.setLine(v as LineKind)} />
+          {sc && <span className="text-xs text-text2 whitespace-nowrap" data-plan-key>{scaleName(sc)}</span>}
         </div>
       </div>
     </div>
