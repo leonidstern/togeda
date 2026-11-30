@@ -339,7 +339,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
         if (win == pick && others > 0 && pv >= 2 * others && settled[w] == SIZE_MAX) settled[w] = pick - lagMin;
         if (dbg) { std::snprintf(line, sizeof line, " -> %.1f", 60 * hopsPerSec / double(win)); dbgLines[w] += line; }
         if (win != pick) settled[w] = win - lagMin;
-        if (win != size_t(std::max_element(base, base + nL) - base) + lagMin) base[win - lagMin] = std::max(base[win - lagMin], 1.25 * top0);
+        if (win != size_t(std::max_element(base, base + nL) - base) + lagMin) base[win - lagMin] = std::max(base[win - lagMin], 2 * top0);
     });
     // The path: log scores, minus a jump's cost (squared log2 change, times 40: 136 to 110 costs 3.6, a 2% drift 0.02).
     std::vector<double> pathScore(nL), next(nL);
@@ -360,6 +360,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
         pathScore.swap(next);
     }
     std::vector<double> windowPeriod(nW), windowSure(nW, 0), windowRival(nW, 0);
+    std::vector<size_t> pathLag(nW, 0);
     {
         size_t l = size_t(std::max_element(pathScore.begin(), pathScore.end()) - pathScore.begin());
         for (size_t w = nW; w-- > 0;) {
@@ -375,8 +376,46 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             // The hits settled it: as sure as a clear margin.
             if (settled[w] == l) windowSure[w] = std::max(windowSure[w], 0.5);
             windowRival[w] = refined[w * nL + rival];
+            pathLag[w] = l;
             if (w) l = prevOf[w * nL + l];
         }
+    }
+    // A stretch at a slip of the take's own tempo (4/5, 2/3, 3/4 and back) while that tempo still fits it well is
+    // the hits thinning out, not the playing moving: a jam read 108.8 for its last minutes at 136, its snares
+    // sparse and 136 still fitting 0.6 of 108.8. A real change leaves the old tempo far behind there.
+    if (nW >= 8) {
+        size_t mainLag = 0, mainCount = 0;
+        for (size_t w = 0; w < nW; ++w) {
+            size_t n = 0;
+            for (size_t k = 0; k < nW; ++k) n += std::abs(std::log2(double(pathLag[k] + lagMin) / double(pathLag[w] + lagMin))) < 0.03;
+            if (n > mainCount) mainCount = n, mainLag = pathLag[w];
+        }
+        if (mainCount * 5 >= nW * 3)
+            for (size_t w0 = 0; w0 < nW;) {
+                size_t w1 = w0 + 1;
+                while (w1 < nW && std::abs(std::log2(double(pathLag[w1] + lagMin) / double(pathLag[w1 - 1] + lagMin))) < 0.03) ++w1;
+                std::vector<size_t> run(pathLag.begin() + long(w0), pathLag.begin() + long(w1));
+                std::nth_element(run.begin(), run.begin() + long(run.size() / 2), run.end());
+                const double r = double(run[run.size() / 2] + lagMin) / double(mainLag + lagMin);
+                bool slip = false;
+                for (const double q : {2.0 / 3, 3.0 / 4, 4.0 / 5, 5.0 / 4, 4.0 / 3, 3.0 / 2}) slip |= std::abs(std::log2(r / q)) < 0.03;
+                if (slip) {
+                    double fit = 0;
+                    std::vector<size_t> at(w1 - w0);
+                    for (size_t w = w0; w < w1; ++w) {
+                        size_t best = mainLag;
+                        for (size_t k = 0; k < nL; ++k)
+                            if (std::abs(std::log2(double(k + lagMin) / double(mainLag + lagMin))) < 0.03 && local[w * nL + k] > local[w * nL + best]) best = k;
+                        at[w - w0] = best;
+                        fit += local[w * nL + best] / std::max(local[w * nL + pathLag[w]], 1e-9);
+                    }
+                    fit /= double(w1 - w0);
+                    if (dbg) std::fprintf(stderr, "slip stretch %zu-%zu at %.1f: the take's %.1f fits %.2f\n", w0, w1 - 1, 60 * hopsPerSec / double(run[run.size() / 2] + lagMin), 60 * hopsPerSec / double(mainLag + lagMin), fit);
+                    if (fit >= 0.4)
+                        for (size_t w = w0; w < w1; ++w) windowPeriod[w] = refined[w * nL + at[w - w0]], windowSure[w] = std::min(windowSure[w], 0.3), windowRival[w] = refined[w * nL + pathLag[w]], pathLag[w] = at[w - w0];
+                }
+                w0 = w1;
+            }
     }
     // A loop file (under 40 s) is almost always a whole number of bars long: a tempo within 1.5% of the one
     // found that makes it 1, 2, 3, 4, 6, 8, 12 or 16 bars is taken exactly (bars of perBar beats).
