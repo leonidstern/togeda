@@ -405,7 +405,7 @@ pub async fn newest_mix(
     .bind(&project)
     .fetch_optional(state.db()?)
     .await?;
-    Ok(Json(json!({ "mix": text.map(|t| parse(t)) })))
+    Ok(Json(json!({ "mix": text.map(parse) })))
 }
 
 pub async fn list(

@@ -14,7 +14,7 @@ import { KNOB_MODES } from "../midi/decode";
 import { TAKEOVERS, type Mapping } from "../midi/control";
 import { useApp } from "./ctx";
 import { BridgeStatus } from "./TrackView";
-import { BRIDGE } from "../bridge/name";
+import { BRIDGE, PLUGINS_HERE } from "../bridge/name";
 
 /** Blocks the controls' own clicks in Map mode: a click picks what to map instead. */
 function useMapClicks() {
@@ -103,7 +103,7 @@ export function MidiPanel() {
       </div>
       <div className="flex-1 overflow-auto px-3 pt-1 pb-4 flex flex-col gap-3 text-sm leading-[1.35] [&>*]:flex-none">
         <p id="midi-status" className={cx("m-0", learning ? "text-text" : "text-text2")}>
-          {bridge.state !== "ready" ? `MIDI controllers come in through ${BRIDGE}. Open it to use yours.`
+          {bridge.state !== "ready" ? (PLUGINS_HERE ? `MIDI controllers come in through ${BRIDGE}. Open it to use yours.` : "MIDI controllers work in the Togeda app.")
             : !ins.length ? "No MIDI controller found. Plug one in and it shows up here by itself."
             : !bridge.midiMine ? "Another Togeda tab has your controllers. Click anywhere in this tab to bring them here."
             : learning ? <>Now move a knob, fader or button on your controller for <b className="font-medium">{learning.label}</b>.</>

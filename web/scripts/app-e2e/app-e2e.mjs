@@ -256,8 +256,8 @@ try {
   const copied = () => { const f = join(songs, activeName, "Audio Files"); return !!activeName && existsSync(f) && readdirSync(f).some((n) => /^sine/i.test(n)); };
   for (let i = 0; i < 80 && !copied(); i++) await sleep(500);
   ok("the sound is copied to the song folder's Audio Files", copied());
-  await page.evaluate(() => __arrange.act.setPlaybackEngine("native"));
-  if (ok("Playback Engine: Native turns on", await until(page, () => __arrange.act.playbackEngine() === "native", null, 15000))) {
+  // The window is always Native (B1): it turns on by itself once paired.
+  if (ok("Native plays by itself", await until(page, () => __arrange.act.playbackEngine() === "native", null, 15000))) {
     const t0 = await page.evaluate(() => __arrange.engine.position());
     await page.evaluate(() => __arrange.play());
     await sleep(1500);
@@ -267,7 +267,6 @@ try {
     ok("and it makes sound (Main's momentary loudness)", await until(page, () => (__arrange.engine.loudness()?.momentary ?? -Infinity) > -30, null, 5000),
       `${await page.evaluate(() => String(__arrange.engine.loudness()?.momentary))} LUFS`);
     await page.evaluate(() => __arrange.stop());
-    await page.evaluate(() => __arrange.act.setPlaybackEngine("browser"));
   }
 } catch (e) {
   ok("the run", false, String(e?.message ?? e).split("\n")[0]);

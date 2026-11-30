@@ -13,11 +13,10 @@ import { useSignal } from "../../ui/store";
 import { Scrub, type ScrubPin } from "../../review/Phone";
 import { LISTEN, openInEditor } from "../listen";
 import { useApp } from "./ctx";
+import { appLink } from "../bridge/name";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-/** The Togeda app opens this project (togeda-bridge://open/p/<id>: bridge/src/mac/App.mm openLink, win/App.cpp handleArgs). */
-export const appLink = (project: string) => `togeda-bridge://open/p/${project}`;
 
 /** Edit in Browser: the full editor, for this project from now on in this browser (Listen in its toolbar comes back). */
 function editInBrowser(project: string) {

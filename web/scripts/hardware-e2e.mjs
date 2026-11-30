@@ -267,11 +267,11 @@ if (SHOTS) {
 }
 await page.click("#loop");
 
-// In Browser, a take from In 1-2 points to Native, where it lands exactly
+// In a browser, a take from In 1-2 says it records only in the Togeda app (B1)
 // (the toast is in textContent: toasts are hidden for the pictures).
 await page.evaluate((id) => __arrange.act.audioFrom(id, "hw:0"), take);
 await page.click("#record");
-ok("in Browser, In 1-2 asks for Playback Engine: Native", await until(() => /In 1-2 records in Playback Engine: Native/.test(document.body.textContent))
+ok("in a browser, In 1-2 says it records only in the Togeda app", await until(() => /In 1-2 records only in the Togeda app/.test(document.body.textContent))
   && !(await page.evaluate(() => __arrange.rec.on)));
 await page.evaluate((id) => __arrange.act.audioFrom(id, null), take);
 await page.click("#record");

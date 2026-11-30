@@ -5,8 +5,20 @@
 // plug-in host" in sentences, and the window never offers to download or open
 // the app it is (./../../app.ts inApp).
 
+import { devUser } from "../../account";
 import { inApp } from "../../app";
 import { isMac } from "../keys";
+
+/**
+ * Plug-ins run only in the Togeda app (B3, Leo 2026-11-30, "browser will be now just for listening mostly or
+ * reviewing"): a page in a browser never reaches the app, so no pairing, no Places through it and no local network
+ * prompt; a project's plug-ins and MIDI controllers work in the app. The local stack's dev users keep the old way, for
+ * the browser e2e tests that drive the headless plug-in host.
+ */
+export const PLUGINS_HERE = inApp || devUser() !== null;
+
+/** The Togeda app opens this project (togeda-bridge://open/p/<id>: bridge/src/mac/App.mm openLink, win/App.cpp handleArgs). */
+export const appLink = (project: string) => `togeda-bridge://open/p/${project}`;
 
 /** In a sentence: "Connect the Togeda app". */
 export const BRIDGE = inApp ? "the plug-in host" : "the Togeda app";
@@ -14,6 +26,10 @@ export const BRIDGE = inApp ? "the plug-in host" : "the Togeda app";
 export const BRIDGE_START = inApp ? "The plug-in host" : "The Togeda app";
 /** On buttons, menus and labels: "Open Togeda App", "Togeda App · 12 plug-ins"; in the window "Plug-ins". */
 export const BRIDGE_TITLE = inApp ? "Plug-ins" : "Togeda App";
+/** "Connect the Togeda app" at a sentence's start; a browser can't (B3), so there the project opens in the app. */
+export const CONNECT_BRIDGE = PLUGINS_HERE ? `Connect ${BRIDGE}` : "Open the project in the Togeda app";
+/** After "… runs in the Togeda app.": how to get there. */
+export const REACH_BRIDGE = PLUGINS_HERE ? "Connect to it in Track View." : "Open the project there with Open in Togeda.";
 /** Where to get it (docs/guide/03-togeda-app.md). The old Togeda-Bridge-*.zip links redirect here. */
 export const BRIDGE_ZIP = `https://bridge.togeda.app/Togeda-${isMac ? "macos" : "windows"}.zip`;
 /** The download link's words. */

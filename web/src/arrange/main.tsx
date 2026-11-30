@@ -128,7 +128,7 @@ import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, QUIET, Undo } from "./undo";
-import { BRIDGE } from "./bridge/name";
+import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
@@ -209,8 +209,12 @@ let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
-// Native playback (Playback Engine) in the Togeda window, on a Mac and on Windows (W2, 2026-11-10).
+// Native playback in the Togeda window, on a Mac and on Windows (W2, 2026-11-10); always on since B1 (2026-11-30).
 const nativeHere = inApp && (isMac || inWinApp) && !REVIEW;
+/** Why Native isn't playing in the Togeda window (it couldn't start); null while it plays or hasn't tried yet. */
+let nativeWhy: string | null = null;
+/** Native handed the output to the browser engine for a microphone take or Calibrate, and comes back after (B1). */
+let handBack = false;
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 // In the Togeda window on a Mac the app makes each file's quick copy from the song's folder (cloud upload pick 5).
 const quickCopies = inApp && isMac && !REVIEW ? {
@@ -1560,6 +1564,7 @@ const ctx: Ctx = {
     },
     setPlaybackEngine: (which) => void setPlaybackEngine(which),
     playbackEngine: () => (nativeHere ? (engine.nativeOn ? "native" : "browser") : null),
+    nativeWhy: () => (nativeHere && !engine.nativeOn && !handBack ? nativeWhy : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
     setNativeBuffer: (frames) => setNativeBuffer(frames),
     nativeExclusive: () => nativeExclusive(),
@@ -3088,9 +3093,10 @@ async function openRecorder(input: boolean): Promise<boolean> {
  */
 let calibration: Calibration = { state: "idle" };
 async function calibrateLatency() {
-  if (!canEdit() || rec.on || rec.saving || calibration.state === "running" || engine.nativeOn) return;
+  if (!canEdit() || rec.on || rec.saving || calibration.state === "running") return;
   if (engine.playing()) stop();
   calibration = { state: "running" };
+  borrowBrowser(); // the microphone's round trip, through the web view's engine (B1)
   ui.bump();
   try {
     if (!(await openRecorder(true))) { calibration = { state: "idle" }; return; }
@@ -3099,6 +3105,7 @@ async function calibrateLatency() {
   } catch (e) {
     calibration = { state: "error", text: e instanceof Error ? e.message : String(e) };
   } finally {
+    giveBackNative();
     ui.bump();
   }
 }
@@ -3108,7 +3115,10 @@ async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || recStarting || !engine.ready) return;
   recStarting = true;
   const origin = project;
-  try { await beginRecording(origin); } finally { recStarting = false; }
+  try { await beginRecording(origin); } finally {
+    recStarting = false;
+    if (!rec.on) giveBackNative(); // the take didn't start
+  }
 }
 async function beginRecording(origin: string) {
   const mt = midiTarget();
@@ -3128,14 +3138,16 @@ async function beginRecording(origin: string) {
   }
   setArmed(track);
   reveal(track, null);
+  // The microphone is the web view's input: the browser engine plays while it records (B1), Native again after.
+  if (input === MIC && from === null) borrowBrowser();
   // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
   if (engine.nativeOn) {
     const src = from === null ? undefined : engine.trackIndexOf(from);
-    if (pair === null && src === undefined) { toast("The microphone records in Playback Engine: Browser. In Native, pick your interface's In 1-2… or another track as the Input."); return; }
+    if (pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
     try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
     if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
   } else if (pair !== null) {
-    toast(`${pairName(pair)} records in Playback Engine: Native (Audio menu), where takes from the interface land exactly.`);
+    toast(nativeHere ? `${pairName(pair)} records through Native, which isn't playing: Audio menu › Try Native.` : `${pairName(pair)} records only in the Togeda app.`);
     return;
   } else if (!(await openRecorder(!from))) return;
   if (project !== origin || !engine.ready) return; // another project opened while the input opened
@@ -3299,6 +3311,7 @@ async function stopRecording() {
     toast(`Recording not saved: ${e instanceof Error ? e.message : e}`);
   } finally {
     rec.saving = false;
+    giveBackNative();
     ui.bump();
     invalidate();
   }
@@ -8390,7 +8403,7 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 if (engine.module()) bridge.attach(engine.module()!);
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && !LISTEN && localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.
@@ -8642,10 +8655,7 @@ const menuBar = (() => {
         cmdItem("loop"), cmdItem("stop-return"),
       ] },
       { title: "Audio", items: [
-        ...(pe ? [sub("audio:engine", "Playback Engine", [
-          act("audio:engine:browser", "Browser", () => void setPlaybackEngine("browser"), { checked: pe === "browser" }),
-          act("audio:engine:native", "Native", () => void setPlaybackEngine("native"), { checked: pe === "native" }),
-        ])] : []),
+        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void setPlaybackEngine("native")), "-" as const] : []),
         ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
           act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max }))),
           ...(nout.canExclusive ? [act("audio:exclusive", "Low Latency (Exclusive)", () => setNativeExclusive(!nativeExclusive()), { checked: nativeExclusive() })] : [])]
@@ -8895,25 +8905,47 @@ if (LISTEN) collab?.showChat(); // the listen view opens on the project's Chat
 if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
 sweepExportFiles();
-// ---------- Playback Engine (./native.ts) ----------
-// The Togeda window can play the song through the app's own engine (Pro
-// Tools' Playback Engine; Leo 2026-11-08 "do 6", phase 1 on a Mac; Windows
-// since W2, 2026-11-10, through WASAPI). Per person, remembered; Browser
-// stays the default.
-const PLAYBACK_KEY = "togeda.playbackEngine";
+// ---------- Native, always (./native.ts) ----------
+// The Togeda window plays the project through the app's own engine (Leo
+// 2026-11-08 "do 6" on a Mac, Windows since W2 through WASAPI). Since B1 (Leo
+// 2026-11-30, "browser will be now just for listening mostly or reviewing",
+// "merge all dont wait for me") it is always Native: no Playback Engine choice.
+// The browser engine plays only when Native can't start (the Audio menu says
+// why and offers Try Native) and for a microphone take or Calibrate, which use
+// the web view's input: Native hands over for them and comes back after.
 async function setPlaybackEngine(which: "browser" | "native") {
   if (which === "native") {
     if (!nativeHere || engine.nativeOn) return;
     exclusiveAsked = inWinApp && nativeExclusive();
-    if (!(await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked))) return;
+    const on = bridge.state === "ready" && await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked).catch(() => false);
+    if (!on) {
+      nativeWhy ??= bridge.state === "ready" ? "the app didn't start its engine" : "the window isn't connected to the app yet";
+      ui.bump();
+      return;
+    }
+    nativeWhy = null;
     engine.setNative(new BridgePlayback(bridge));
   } else {
     if (!engine.nativeOn) return;
     engine.setNative(null);
     bridge.nativeOff();
   }
-  try { localStorage.setItem(PLAYBACK_KEY, which); } catch { /* storage blocked: this visit only */ }
   ui.bump();
+}
+/** A microphone take or Calibrate: the browser engine plays meanwhile (it has the web view's input). */
+function borrowBrowser() {
+  if (!engine.nativeOn) return;
+  if (engine.playing()) stop();
+  engine.setNative(null);
+  bridge.nativeOff();
+  handBack = true;
+  ui.bump();
+}
+/** Native again after a borrow, once the app has let the output go. */
+function giveBackNative() {
+  if (!handBack) return;
+  handBack = false;
+  setTimeout(() => void setPlaybackEngine("native"), 1500);
 }
 // Buffer Size in Native (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): frames per cycle at the Mac's
 // output, 256 to start (5.3 ms), remembered on this Mac. The browser engine can't pick one (Web Audio): Low and Safe there.
@@ -8950,10 +8982,12 @@ bridge.onNativeOut = (out) => {
 bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this project isn't" : `${hashes.length} files of this project aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);
 bridge.onNativeError = (text) => {
   toast(text);
-  if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); ui.bump(); }
+  nativeWhy = text;
+  if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); }
+  ui.bump();
 };
-// Native again on the next visit, once the window is paired with its Bridge.
-if (nativeHere && (() => { try { return localStorage.getItem(PLAYBACK_KEY) === "native"; } catch { return false; } })()) {
+// Native from the start, once the window is paired with its app.
+if (nativeHere) {
   const again = setInterval(() => {
     if (bridge.state !== "ready") return;
     clearInterval(again);

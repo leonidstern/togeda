@@ -14,7 +14,7 @@ import { SILENT } from "./ringout";
 import { RATE, type Media } from "./media";
 import { procAt, type Clip, type ClipProc, type Model, type ProcStep } from "./model";
 import type { Undo } from "./undo";
-import { BRIDGE, BRIDGE_START } from "./bridge/name";
+import { BRIDGE, BRIDGE_START, CONNECT_BRIDGE } from "./bridge/name";
 import { appMakesAudio, processInApp } from "./nativeExport";
 
 /** Audio around the clip processed too, so it can still be trimmed and faded (Pro Tools' handles). */
@@ -53,7 +53,7 @@ export function versionLabel(pv: ClipProc | null): string {
 export function processProblem(bridge: BridgeClient, clips: Clip[]): string | null {
   if (!clips.length) return "Select a clip to render.";
   if (clips.some((c) => !c.blob)) return "That clip has no audio yet.";
-  if (bridge.state !== "ready") return `Connect ${BRIDGE} to render clips: it runs the plug-in.`;
+  if (bridge.state !== "ready") return `${CONNECT_BRIDGE} to render clips: it runs the plug-in.`;
   return null;
 }
 
@@ -259,7 +259,7 @@ export function playVersion(d: Pick<ProcDeps, "model" | "media" | "undo">, clips
 async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSettings | null, drop: boolean, by: string): Promise<void> {
   const pv = clips[0].pv;
   if (!pv || from < 1 || from > pv.steps.length) return;
-  if (d.bridge.state !== "ready" && !(drop && from === pv.steps.length)) throw new Error(`Connect ${BRIDGE}: it renders the versions again.`);
+  if (d.bridge.state !== "ready" && !(drop && from === pv.steps.length)) throw new Error(`${CONNECT_BRIDGE}: it renders the versions again.`);
   const later = pv.steps.slice(drop ? from : from - 1);
   const todo = first && !drop ? later.slice(1) : later;
   const problem = missing(d.bridge, todo);

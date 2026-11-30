@@ -304,8 +304,10 @@ the Mac window's twin:
 
 ## The native engine (Mac)
 
-The Togeda window's Playback Engine switch (Audio menu: Browser, Native; Leo
-2026-11-08 "do 6"). Native plays the song in the app's process with the same
+The Togeda window's engine (Leo 2026-11-08 "do 6"; always on since B1, Leo
+2026-11-30: no Playback Engine switch; the page falls back to its Wasm engine
+only when `nativeOn` fails, and hands the output to it for a microphone take
+or Calibrate, `borrowBrowser` in main.tsx). Native plays the song in the app's process with the same
 C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
 `-ffp-contract=off` as for the engine tests), through Apple's default output
 unit at 48 kHz float (Core Audio converts to the device's rate):

@@ -432,8 +432,13 @@ follow, add one line here in the same PR.
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
   audio loads), Edit in Browser opens the editor (remembered per project, localStorage `togeda.editIn`; Listen in its
   toolbar comes back), Open in Togeda is `togeda-bridge://open/p/<id>`. A dev user (local stack, tests) keeps the
-  editor first; `?listen` shows the view. Still to build: B1 the app always Native (no Playback Engine choice), B3
-  browsers stop running plug-ins (no pairing, no Places through the app, no Chrome local network), B4 the app uploads
+  editor first; `?listen` shows the view. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
+  Playback Engine switch; the Wasm engine plays only when Native can't start (Audio menu: why, Try Native) and while
+  a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
+  reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
+  pairing, Places through the app or Chrome local network prompt; its plug-in and MIDI spots say they work in the
+  Togeda app with Open in Togeda, and the guide's pairing section is gone. The app's own pairing (Settings ›
+  Browsers) goes in the clean-up. Still to build: B4 the app uploads
   a mix with each named version, Put Online and Send for Review; B5: the browser engine gets fixes only, no features.
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
@@ -728,8 +733,8 @@ follow, add one line here in the same PR.
   for Review, New Album, Project Settings, Show in Finder), Edit (with Trim
   Clip ▸, Fades ▸, Time ▸, Select ▸, Automation ▸), Clip, Track, View (panels
   incl. Comments, Notes, Version and Undo History; Zoom, Grid, Position),
-  Transport (sections, comments, cut marks, Loop Playback), Audio (Playback
-  Engine, Latency, plug-ins, MIDI), Window, Help (Send Feedback); no Share
+  Transport (sections, comments, cut marks, Loop Playback), Audio (Buffer
+  Size, plug-ins, MIDI), Window, Help (Send Feedback); no Share
   or Picture menu (a 13" notch fits ten). The page sends it (`setMenus`,
   web/src/app.ts; `MENU_WORDS` in main.tsx) with submenus, check marks and
   what can run now (`canRun`, the keys' checks); the same shape updates in
@@ -759,8 +764,8 @@ follow, add one line here in the same PR.
   crashed disposing the export's copies and took the 11 playing with it). Windows: in process.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
-  "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback
-  Engine (Pro Tools' word) switches between Browser (default) and Native, the
+  "do 6", phase 1): in the Togeda window on a Mac, Native (always on since B1,
+  2026-11-30; it was the Audio menu's Playback Engine switch) plays the song in the
   same C++ engine in the app's process through Core Audio, fed the page's
   snapshot and the song folder's Audio Files (docs/dev/bridge.md). Its
   plug-ins are the window's own Bridge chains, fed in-process (phase 2,
@@ -1255,8 +1260,8 @@ auto-numbered split names, and pencil waveform repair.
   bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
   Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
   domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.
-- Chrome needs Local Network Access ("Apps on device") granted for the page
-  to reach Bridge on 127.0.0.1.
+- Chrome needs Local Network Access ("Apps on device") granted for a page
+  to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
 ## Engineering notes
 

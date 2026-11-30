@@ -7,18 +7,17 @@ their windows open on your desktop as usual.
 It all comes in one free app, **Togeda**, for Mac and Windows.
 
 - **Mac:** open it and your plug-ins are ready, with no pairing code, even
-  offline. See [Togeda on your Mac](#togeda-on-your-mac). The same app runs
-  your plug-ins for Togeda in any browser.
+  offline. See [Togeda on your Mac](#togeda-on-your-mac).
 - **Windows:** the same, in a Windows window. See
-  [Togeda on Windows](#togeda-on-windows). It also runs your plug-ins for
-  Togeda in any browser.
-
-In a browser, Togeda calls it the **Togeda app**.
+  [Togeda on Windows](#togeda-on-windows).
 
 It also brings in your [MIDI controllers](10-midi-controllers.md) and your
-[outboard gear](#outboard-gear), prints plug-ins into [exports](09-export.md)
-and [Commit Track](08-mixing.md#commit-track), and lets Safari and Firefox use
-**Places** (folders on your computer).
+[outboard gear](#outboard-gear), and prints plug-ins into
+[exports](09-export.md) and [Commit Track](08-mixing.md#commit-track).
+
+**Make it in the app, play it anywhere.** Plug-ins and MIDI controllers work
+in the Togeda app only. A project you open in a browser plays without its
+plug-ins, and says so; choose **Open in Togeda** to work on it in the app.
 
 ## Install
 
@@ -201,7 +200,7 @@ them:
   **Position**.
 - **Transport:** play, go to, sections (Go to Section lists them by name),
   comments, cut marks and Loop Playback.
-- **Audio:** Playback Engine, Latency (Buffer Size in Native), Mono, Bypass
+- **Audio:** Buffer Size, Mono, Bypass
   All Plug-ins, Rescan Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
 - **Window:** Togeda (**Cmd+0**), Picture Window and Keep Plug-in Windows in
   Front.
@@ -301,10 +300,9 @@ you share them.
 - **Sign in to share:** **Share** opens Google's sign-in in your browser.
   Once you're signed in there, the browser hands you back to Togeda.
 - **Full Screen:** **F11**, or **View › Full Screen**.
-- **Native playback:** **Audio › Playback Engine › Native** plays through
-  Windows' own audio (WASAPI), shared with other apps, or with **Low Latency
-  (Exclusive)** to Togeda alone. See
-  [Playback Engine](08-mixing.md#playback-engine-togeda-app).
+- **Native playback:** Togeda plays through Windows' own audio (WASAPI),
+  shared with other apps, or with **Low Latency (Exclusive)** to Togeda
+  alone. See [Native playback](08-mixing.md#native-playback-togeda-app).
 
 **Close** (or **Alt+F4**) quits Togeda. Only when a browser uses Togeda's
 plug-ins does it keep running next to the clock, and it says so the first
@@ -333,53 +331,6 @@ your browser. To stop it, choose **Quit Togeda** (Mac) or **Exit**
 
 ![The Togeda menu bar panel with a connected browser](images/bridge-menu.png)
 ![The Togeda panel from the Windows notification area](images/bridge-tray.png)
-
-## Pair it with your browser
-
-**Pair once, play forever.** The Togeda window on a Mac pairs by itself.
-Each browser pairs once.
-
-To pair a browser:
-
-1. In a Togeda project, choose **Open Togeda App**. It's in Track View and in the browser's
-   Plug-ins section. The first time, open the app yourself once. After
-   that, this button starts it.
-2. Your browser asks once whether it may open the app. Choose **Always
-   allow**. Chrome and Edge also ask whether Togeda may find apps on this
-   device. Choose **Allow**: that's how the page reaches the Togeda app.
-3. **Mac:** a notice at the top right names the browser, such as **Chrome
-   wants to use Togeda's plug-ins**. Choose **Show Code**, or at any time
-   **Settings › Browsers › Pair a Browser…**. **Windows:** the Togeda window
-   comes up by itself.
-4. The window shows a six-digit code. When a Togeda page is waiting for it,
-   it says **Togeda is waiting for this code** and names the site, so you
-   only type it where it belongs. Type it in Togeda and choose **Pair**.
-   **Copy Code** puts it on the clipboard.
-
-![A browser asks to use Togeda's plug-ins](images/pair-notice.png)
-![The pairing window with a code](images/bridge-window.png)
-
-If you chose **Block** by mistake, Togeda says so. Click the icon left of
-the address bar, choose **Site settings**, and set **Apps on device** (in
-older versions **Local network access**) to **Allow**. Togeda then connects
-by itself.
-
-After pairing, the page finds the app by itself, also after a reload, and
-plug-ins load without asking. To pair a second browser, choose **Pair
-Another Browser**.
-
-**Safe by design.** A code lasts 5 minutes. The bar under it runs down, and
-in the last minute it turns yellow and counts down to the new code. The old
-code still works for 30 seconds after the change. After three wrong codes,
-the app shows **Pairing paused** and takes no code until you choose **New
-Code** (on Windows also **Ctrl+N**). This stops other programs or pages from
-guessing the code.
-
-Once paired, the menu bar panel (Mac) or the window (Windows) lists each
-connected browser and how many tracks and plug-ins it uses, with three
-lines: **Plug-ins** (found, and how many are running), **MIDI** and **CPU**.
-On a Mac, Safari needs a one-time set-up: **Settings › Browsers › Set Up
-Safari…**.
 
 ## Settings
 
@@ -552,12 +503,9 @@ To use your gear on a track:
 
 - **Send** and **Return** set the level out and back, **Mix** blends the
   gear with the dry track, and **Invert** flips the returning sound's phase.
-- In Playback Engine: Native, the gear plays in your interface's own audio
-  cycle, as in Pro Tools, so its latency is just the round trip: about 7 ms
-  at a 128-sample buffer and 13 ms at 256.
-- In Playback Engine: Browser, the round trip has about 0.1 s more on top.
-  Playback starts that much later than usual, and a knob you turn on the
-  gear is heard about a quarter of a second later.
+- The gear plays in your interface's own audio cycle, as in Pro Tools, so
+  its latency is just the round trip: about 7 ms at a 128-sample buffer and
+  13 ms at 256.
 - Togeda opens the interface while a track has hardware on it. Pick the one
   you use in the **Audio** menu, under **Hardware Interface**.
 

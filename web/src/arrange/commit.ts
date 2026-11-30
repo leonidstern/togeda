@@ -11,7 +11,7 @@ import { fxOff, type Model, type Track } from "./model";
 import { chains, printChains, SILENT, withExportEngine } from "./prints";
 import { bextChunk, withChunk } from "./bwf";
 import type { Undo } from "./undo";
-import { BRIDGE } from "./bridge/name";
+import { CONNECT_BRIDGE } from "./bridge/name";
 import { appMakesAudio, tracksInApp } from "./nativeExport";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
@@ -27,7 +27,7 @@ export function commitProblem(model: Model, t: Track, bridge: BridgeClient): str
     if (!playsHardwareInstrument(t)) return `${t.name} has no clips to commit.`;
     if (model.songEndTick() <= 0) return `Add a clip to any track first: ${t.name}'s print runs as long as the project.`;
   }
-  if (bridge.state !== "ready") return `Connect ${BRIDGE} to commit: it runs the plug-ins.`;
+  if (bridge.state !== "ready") return `${CONNECT_BRIDGE} to commit: it runs the plug-ins.`;
   return null;
 }
 

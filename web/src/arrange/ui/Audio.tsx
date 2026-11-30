@@ -15,7 +15,7 @@ import { missingPlugins, songPluginCount } from "../missingPlugins";
 import { RECORDING } from "../features";
 import { isMac, keyLabel } from "../keys";
 import { dropText } from "../dropouts";
-import { BRIDGE } from "../bridge/name";
+import { BRIDGE, PLUGINS_HERE } from "../bridge/name";
 import { inApp } from "../../app";
 import { BUFFER_SIZES } from "../native";
 import type { NativeOutInfo } from "../bridge/messages";
@@ -49,26 +49,19 @@ export function AudioMenu() {
 }
 
 /**
- * The Togeda window (Mac, Windows): Pro Tools' Playback Engine. Browser is the
- * web view's engine (the default); Native the app's own (../native.ts).
+ * The Togeda window always plays through Native (B1, Leo 2026-11-30): only when
+ * it couldn't start does the browser engine play, and this says why.
  */
-function PlaybackEngine() {
+function NativeProblem() {
   const app = useApp();
-  const pe = app.act.playbackEngine();
-  if (pe === null) return null;
+  const why = app.act.nativeWhy();
+  if (why === null) return null;
   return (
-    <section id="audio-engine" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+    <section id="native-problem" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <div className="flex items-center gap-2">
-        <span className="flex-1 font-medium">Playback Engine</span>
-        <Seg role="group" aria-label="Playback Engine">
-          {(["browser", "native"] as const).map((e) => (
-            <Button key={e} data-engine={e} aria-pressed={pe === e} className={cx(segItem, pe === e && segOn)} onPress={() => app.act.setPlaybackEngine(e)}>
-              <span className="lbl">{e === "browser" ? "Browser" : "Native"}</span>
-            </Button>
-          ))}
-        </Seg>
+        <span className="flex-1 text-yellow">Native couldn't start: {why}</span>
+        <Push small data-try-native onPress={() => app.act.setPlaybackEngine("native")}>Try Native</Push>
       </div>
-      {RECORDING && pe === "native" && <p className="m-0 text-text2">The microphone records in Browser only.</p>}
     </section>
   );
 }
@@ -125,7 +118,7 @@ function AudioBody() {
           ))}
         </Seg>
       </div>
-      <PlaybackEngine />
+      <NativeProblem />
       {a.backedOff !== null && a.mode === "safe" && (
         <p id="audio-backed-off" className="m-0 text-sm text-yellow">
           Switched to Safe at {new Date(a.backedOff).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} after
@@ -213,7 +206,6 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
   const total = outMs(out);
   return (
     <>
-      <PlaybackEngine />
       <section id="audio-buffer" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         <div className="flex items-center gap-2">
           <span className="flex-1 font-medium">Buffer Size</span>
@@ -249,6 +241,8 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
         </p>
       )}
       {RECORDING && <NativeRecording out={out} />}
+      {/* No interface open: Calibrate measures the microphone, which records through the browser engine (B1). */}
+      {RECORDING && !app.bridge.hardware && <RecordLatency />}
       <Plugins />
       <HardwareInterface />
       <MidiPorts />
@@ -320,7 +314,9 @@ function Plugins() {
       <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         {head}
         <p className="m-0 text-text2">
-          {inApp ? "The plug-in host isn't running. Quit and open Togeda again." : `Open ${BRIDGE} to hear this project's ${n === 1 ? "plug-in" : `${n} plug-ins`}.`}
+          {inApp ? "The plug-in host isn't running. Quit and open Togeda again."
+            : PLUGINS_HERE ? `Open ${BRIDGE} to hear this project's ${n === 1 ? "plug-in" : `${n} plug-ins`}.`
+            : `This project's ${n === 1 ? "plug-in plays" : `${n} plug-ins play`} in the Togeda app. Here the tracks play without ${n === 1 ? "it" : "them"}.`}
         </p>
       </section>
     );
@@ -374,7 +370,7 @@ function MidiPorts() {
   return (
     <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <span className="font-medium text-base">MIDI Controllers</span>
-      {bridge.state !== "ready" ? <p className="m-0 text-text2">Open {BRIDGE} to use them.</p>
+      {bridge.state !== "ready" ? <p className="m-0 text-text2">{PLUGINS_HERE ? `Open ${BRIDGE} to use them.` : "They work in the Togeda app."}</p>
         : !names.length ? <p className="m-0 text-text2">None connected.</p>
         : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
             <span className="text-text3">Controller</span><span className="text-text3">Use</span><span className="text-text3">Feedback</span>
