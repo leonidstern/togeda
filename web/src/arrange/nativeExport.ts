@@ -234,10 +234,12 @@ export async function saveToBounced(bridge: BridgeClient, files: { name: string;
       const size = f.data.size;
       for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
         if (signal?.aborted) throw new Error("cancelled");
+        const data = await pieceBase64(f.data.slice(offset, offset + PIECE));
+        if (signal?.aborted) throw new Error("cancelled");
         if (bridge.projectId !== project) throw new Error("Another project was opened during the export.");
         sending = f.name;
         const r = await bridge.exportSave({ project, folder: into || undefined, fresh: !!into && i === 0 && offset === 0,
-          name: f.name, offset, size, data: await pieceBase64(f.data.slice(offset, offset + PIECE)) });
+          name: f.name, offset, size, data });
         if (r.folder) into = r.folder;
         if (r.done) { sending = null; saved.push({ name: r.name ?? f.name, token: r.token ?? "" }); }
         if (bridge.projectId !== project) throw new Error("Another project was opened during the export.");
