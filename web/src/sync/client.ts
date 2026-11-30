@@ -134,6 +134,29 @@ const entries = (recs: LogRecord[]): LogEntry[] => recs.flatMap((r) => ("b" in r
 type Meta = { ackedOwn: number };
 
 /**
+ * A project's doc as this computer's storage holds it, read only (Bring Tracks to Main and Import Tracks from a
+ * project only on this computer, arrange/trackCopy.ts localSong). Null when nothing is stored.
+ */
+export async function readStored(project: string, comments = false): Promise<LoroDoc | null> {
+  const db = await new Promise<IDBDatabase>((ok, err) => {
+    const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => err(r.error);
+  });
+  try {
+    const tx = db.transaction(["kv", "log"], "readonly");
+    const snap: Uint8Array | undefined = await req(tx.objectStore("kv").get("snap"));
+    const log = entries(await req(tx.objectStore("log").getAll()));
+    const blobs = [...(snap ? [snap] : []), ...log.map((e) => e.u)];
+    if (!blobs.length) return null;
+    const doc = new LoroDoc();
+    doc.importBatch(blobs);
+    return doc;
+  } finally { db.close(); }
+}
+
+/**
  * Holds a Web Lock on a peer for as long as this tab has the project open:
  * a function that lets it go, or null if another tab has it. Without Web
  * Locks every tab shares one peer, as before.

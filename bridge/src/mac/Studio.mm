@@ -15,8 +15,17 @@
 // toolbar's empty space moves the window (the page asks: "dragWindow").
 @interface TBWebView : WKWebView
 @property(nonatomic, strong) NSEvent* lastDown;
+// Files dropped from the Finder (rec 17): the app learns where they are, so the project's Audio Files copies them
+// from there (Bridge::seenLocal); the page gets the drop as before.
+@property(nonatomic, copy) void (^dropped)(NSArray<NSURL*>* urls);
 @end
 @implementation TBWebView
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    NSArray<NSURL*>* urls = [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
+                                                                   options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+    if (urls.count && _dropped) _dropped(urls);
+    return [super performDragOperation:info];
+}
 - (void)mouseDown:(NSEvent*)e {
     _lastDown = e;
     [super mouseDown:e];
@@ -251,6 +260,10 @@ bool outsideScheme(NSURL* u) {
     [self addScripts:ucc];
     cfg.userContentController = ucc;
     TBWebView* web = [[TBWebView alloc] initWithFrame:_content.bounds configuration:cfg];
+    __weak id<TBStudioHost> dropHost = _host;
+    web.dropped = ^(NSArray<NSURL*>* urls) {  // files dropped on the page: the app can copy them from disk (rec 17)
+      [dropHost studioPicked:urls];
+    };
     web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     web.navigationDelegate = self;
     web.UIDelegate = self;

@@ -66,6 +66,8 @@ export type ExportOptions = {
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
   /** Files it was printed from as quick copies (Export with Quick Copies): named in Session info.txt. */
   quick?: string[];
+  /** Measure Loudness: only the mix's loudness is wanted, no file (in the window the app measures it, rec 13). */
+  measure?: boolean;
 };
 
 /** To Share for the app (bridge core/ShareVideo.h): as the page's worker gets it (./mp4share.ts packShare). */

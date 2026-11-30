@@ -61,13 +61,11 @@ async function note(p, body, voice = false) {
   await p.click("#review-send");
   return until(p, (n) => document.querySelectorAll("[data-review-thread]").length > n, n, 60000);
 }
-/** The engineer answers a reviewer's comment in the Comments panel (Reviewers), and resolves it if asked. */
+/** The engineer answers a reviewer's comment in the Comments panel's Chat, and resolves it if asked. */
 async function answer(page, text, body, resolve = false) {
   if (!(await page.locator("#chat-list").count())) await page.click("#comments-toggle");
   await page.evaluate(() => __arrange.collab().reloadReviews());
   await until(page, (b) => __arrange.collab().threads().some((t) => t.review && t.body === b), text, 20000);
-  await page.click("[data-cperson]");
-  await page.getByRole("option", { name: "Reviewers", exact: true }).click();
   await page.locator("[data-chat-thread^='rv:']", { hasText: text }).first().click();
   await page.fill("#reply-body", body);
   await page.click("[data-reply^='rv:']");

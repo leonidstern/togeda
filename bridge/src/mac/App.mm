@@ -39,6 +39,7 @@
 #include "PlayableCopy.h"
 #include "M4a.h"
 #include "ReadPictureMac.h"
+#include "AppAudio.h"
 #include "ShareVideoMac.h"
 #import "AppBasics.h"
 
@@ -601,6 +602,11 @@ static NSString* projectPathIn(NSString* link) {
     p.reveal = [](const std::string& path) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:ns(path)] ]];
     };
+    // An alternative deleted for good, what Combine into One Project leaves of a folder: the Mac's Trash (Put Back works).
+    p.trash = [](const fs::path& path) {
+        NSError* error = nil;
+        return bool([NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:ns(path.string())] resultingItemURL:nil error:&error]);
+    };
     p.songFolder = [weakSelf](const std::string& path) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
         if (!path.empty()) [TBAppBasics noteSongFolder:ns(path)];  // File › Open Recent, the Dock menu
@@ -618,6 +624,10 @@ static NSString* projectPathIn(NSString* link) {
     p.shareVideo = macShareVideo;  // Export Video, To Share, made in the app (core/ShareVideo.h)
     p.pictureCells = macPictureCells;  // cut marks and fingerprints read in the app (core/PictureRead.h)
     p.pictureSound = macPictureSound;  // ... and the guide track
+    p.decodeAudio = macDecodeAudio;    // files only Apple's decoders read, converted for import (rec 9)
+    p.voiceStart = macVoiceStart;      // voice notes for comments, recorded by the app (rec 16)
+    p.voiceLevel = macVoiceLevel;
+    p.voiceStop = macVoiceStop;
     _bridge = std::make_unique<Bridge>(o, p);
     // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
     // in Togeda Plug-ins.app, so a crashing one never takes the window and the
@@ -651,6 +661,10 @@ static NSString* projectPathIn(NSString* link) {
         } else {
             _bridge->setHardware(std::make_shared<HardwareHub>(makeSystemDuplex(), makeHardwareMidi(makeSystemMidi()), o.dataDir,
                                                                mac.UTF8String));
+            // The microphone in Native (rec 18): a hub of its own on the Mac's input, its round trip kept apart.
+            std::error_code ec;
+            fs::create_directories(o.dataDir / "mic", ec);
+            _bridge->setMic(std::make_shared<HardwareHub>(makeSystemMic(), nullptr, o.dataDir / "mic", mac.UTF8String));
         }
     }
     gPluginWindowsInFront = _bridge->pluginWindowsInFront();

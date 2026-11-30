@@ -10,7 +10,7 @@
 //   on the track. Threads: replies, 👍, @names, edit and delete own,
 //   resolve (commenters only their own; CD-90 on the relay). What I've read
 //   is kept by the api (comment-reads), for the unread dots; ?comment=<id>
-//   opens one thread. Filters by person and words; export as markers or CSV.
+//   opens one thread. Export as markers or CSV.
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
 // - Reviews (people with "Can review", services/api/src/reviews.rs): their
@@ -37,6 +37,7 @@ import { onBeforeReload } from "../update";
 import { WEB_ORIGIN } from "../app";
 import { isLocalProject, localProjects, localSync } from "../localProjects";
 import { claimComments } from "./claimComments";
+import { AUTO_QUIET_MS, keepLocalVersions, loadLocalVersions, newVersion, onLocalVersions, songAt, vvHex, type LocalVersion } from "./localVersions";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../outbox";
 
 /** The project's name and role from the last time the api answered, for opening offline. */
@@ -55,7 +56,7 @@ import { agentStamp, editPlaces, openAgentEdits, type AgentEdit } from "./agentE
 import { sayEdit } from "./agentSay";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
-import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
+import { sha256, VoiceRecorder, type Take, type Voice } from "./voice";
 import { leaveVoice } from "./ui/VoiceNote";
 
 /**
@@ -109,6 +110,8 @@ export type Thread = {
 export type ChatEntry = { kind: "thread"; t: Thread; at: number } | { kind: "agent"; id: string; by: string; at: number; edits: AgentEdit[]; pins: Thread[] };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; mix?: boolean; waiting?: "network" | "local" };
+/** A version kept on this computer (./localVersions.ts) as History lists it. */
+const asVersion = (v: LocalVersion): Version => ({ id: v.id, kind: v.kind, name: v.name, note: null, summary: "", at: v.at, authors: v.by ? [v.by.replace(/^agent:/, "")] : [] });
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
 
@@ -179,7 +182,7 @@ export async function mountCollab(h: CollabHooks) {
   // Collab.threads and pinTicks as last read, and what they were read from.
   let threadMemo: { key: string; reviews: TeamReview[]; reviewer: ReviewView | null; list: Thread[] } | null = null;
   let pinMemo: { of: Thread[]; ticks: number[] } | null = null;
-  let chatMemo: { of: Thread[]; search: string; person: string; list: ChatEntry[] } | null = null;
+  let chatMemo: { of: Thread[]; list: ChatEntry[] } | null = null;
 
   const c = {
     /** Another project opens in this page: comments, timers and listeners let go. */
@@ -228,9 +231,6 @@ export async function mountCollab(h: CollabHooks) {
     editing: null as string | null,
     /** Resolved pins too, in Next and Previous Comment and in exports (no switch since Chat and Pins became one tab). */
     showDone: false,
-    /** Only this person's threads ("" everyone, "reviewers" the reviewers' comments), and only threads with these words. */
-    person: "",
-    search: "",
     /** What I've read (comment-reads); nothing counts as new until it's loaded. */
     reads: {} as Record<string, number>,
     readsLoaded: false,
@@ -364,37 +364,27 @@ export async function mountCollab(h: CollabHooks) {
     },
     clipGone: (a: Anchor) => a.k === "clip" && (!model.clip(a.clip) || Boolean(model.clip(a.clip)!.get("deleted"))),
 
-    /** People in the project, for @names and the person filter. */
+    /** People in the project, for @names. */
     people(): { id: string; name: string }[] {
       const seen = new Set<string>();
       return (c.info?.people ?? []).filter((p) => p.name && !seen.has(p.id) && seen.add(p.id)).map((p) => ({ id: p.id, name: p.name }));
     },
-    /** The threads the panel shows: its tab, person and words. Export uses the same list. */
+    /** The open threads (resolved ones too with showDone), for Next/Previous Comment and exports. */
     visible(): Thread[] {
-      const me = c.myId();
-      const words = c.search.trim().toLowerCase();
-      return c.threads().filter((t) => {
-        if (t.askedIn) return false; // listed in its Chat entry; its pin shows still (Collab.tsx Pins)
-        const msgs = [t, ...t.replies];
-        if (t.resolved && !c.showDone) return false;
-        if (c.person === "reviewers" ? !t.review : c.person && !msgs.some((m) => m.author === c.person || (c.person === me && m.mentions.includes(me)))) return false;
-        return !words || msgs.some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
-      });
+      // An ask's thread is listed in its Chat entry; its pin shows still.
+      return c.threads().filter((t) => !t.askedIn && (!t.resolved || c.showDone));
     },
 
     /**
      * The Chat, oldest first (rec 1): every comment and ask with its replies, pins included (Leo 2026-11-30, "merge
      * chat and pins": each says where it's pinned), the edits made for an ask (rec 5: one ask, one entry), and an
-     * agent's runs from a terminal, one entry while they keep coming. Find and From apply; resolved ones stay (a chat
-     * keeps its history).
+     * agent's runs from a terminal, one entry while they keep coming. Resolved ones stay (a chat keeps its history);
+     * nothing filters it (Leo 2026-11-30, "remove search for comments and filtrer for people").
      */
     chat(): ChatEntry[] {
       const all = c.threads();
-      if (chatMemo?.of === all && chatMemo.search === c.search && chatMemo.person === c.person) return chatMemo.list;
-      const words = c.search.trim().toLowerCase(), me = c.myId();
-      const from = (t: Thread) => c.person === "reviewers" ? !!t.review : !c.person || [t, ...t.replies].some((m) => m.author === c.person || (c.person === me && m.mentions.includes(me)));
-      const hit = (t: Thread) => !words || [t, ...t.replies].some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
-      const list: ChatEntry[] = all.filter((t) => !t.agent && !t.askedIn && from(t) && hit(t)).map((t) => ({ kind: "thread", t, at: t.at }));
+      if (chatMemo?.of === all) return chatMemo.list;
+      const list: ChatEntry[] = all.filter((t) => !t.agent && !t.askedIn).map((t) => ({ kind: "thread", t, at: t.at }));
       // A terminal's agent: its runs in a row (under 20 minutes apart) are one entry; the pinned ones link to their pins.
       const runs = all.filter((t) => t.agent && !t.askedIn).sort((a, b) => a.agent!.order - b.agent!.order);
       let cur: (ChatEntry & { kind: "agent" }) | null = null;
@@ -404,9 +394,8 @@ export async function mountCollab(h: CollabHooks) {
         cur.edits.push(e);
         if (t.anchor.k !== "song") cur.pins.push(t);
       }
-      const out = list.filter((x) => x.kind === "thread" || (!c.person && (!words || x.edits.some((e) => e.what.toLowerCase().includes(words) || e.by.toLowerCase().includes(words)))))
-        .sort((a, b) => a.at - b.at);
-      chatMemo = { of: all, search: c.search, person: c.person, list: out };
+      const out = list.sort((a, b) => a.at - b.at);
+      chatMemo = { of: all, list: out };
       return out;
     },
 
@@ -484,9 +473,6 @@ export async function mountCollab(h: CollabHooks) {
     setReviewSent(s: { id: string; ids: string[] } | null) { c.reviewSent = s; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    // The Chat's filters hide no reply box: those are in the pins' cards on the tracks.
-    setPerson(id: string) { c.person = id; h.changed(); },
-    setSearch(text: string) { c.search = text; h.changed(); },
     reloadReviews: () => loadReviews(),
     reloadVersions: () => loadVersions(),
     /** Turns one reviewer's link off or on again. */
@@ -569,7 +555,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     /**
      * Shows a thread (PUX-131): its message in the Chat comes into view and lights, and a pin's card opens beside it
-     * on its track. Find and From are cleared.
+     * on its track.
      */
     showThread(id: string) {
       void leaveVoice(() => {
@@ -577,8 +563,6 @@ export async function mountCollab(h: CollabHooks) {
         const pin = !!t && t.anchor.k !== "song" && !t.askedIn;
         c.openThread = id;
         c.openIn = pin ? "pin" : "panel";
-        c.person = "";
-        c.search = "";
         c.panel = "comments";
         c.commentsTab = "chat";
         c.chatShow = { id, n: (c.chatShow?.n ?? 0) + 1 };
@@ -1202,7 +1186,8 @@ export async function mountCollab(h: CollabHooks) {
     await loadInfo();
     let label = "";
     try {
-      const list = (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
+      const list = isLocalProject(project) ? (await loadLocalVersions(project)).map(asVersion)
+        : (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
       const v = list.find((x) => x.id === h.version);
       if (v) label = `Viewing ${v.name ? `“${v.name}”, ` : ""}${new Date(v.at).toLocaleString()}.`;
     } catch { /* label stays empty */ }
@@ -1326,12 +1311,41 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- History (section 11) ----------
 
   async function loadVersions() {
+    // A project on this computer: its own list, kept here and in its .togeda (./localVersions.ts, rec 2). Versions
+    // saved before that wait in the outbox: they join the list once, and still go up when it's shared.
+    if (local()) {
+      const moved = waiting("version", project).map((i) => i.body as { id?: string; name: string; at: number; vv?: string })
+        .filter((b) => typeof b.id === "string" && typeof b.vv === "string")
+        .map((b): LocalVersion => ({ id: b.id!, kind: "named", name: b.name, at: b.at, by: "", vv: b.vv! }));
+      const list = moved.length ? await keepLocalVersions(project, moved) : await loadLocalVersions(project);
+      c.versions = list.filter((v) => !v.deleted).reverse().map(asVersion);
+      h.changed();
+      return;
+    }
     try {
       fetched = (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
     } catch { /* offline: the last list, with what waits on top */ }
     c.versions = [...waitingVersions(), ...fetched];
     h.changed();
   }
+  /** Still only on this computer (Put Online makes the server's list the one). */
+  const local = () => isLocalProject(project);
+  const unlocal = onLocalVersions((p) => { if (p === project && c.panel === "history") void loadVersions(); });
+  life.signal.addEventListener("abort", unlocal);
+  // Auto versions on this computer too (rec 2): after AUTO_QUIET_MS with no edits, when the song changed since the
+  // last version. Online the server makes them.
+  let lastVv = "", quietSince = Date.now(), edited = false;
+  timers.push(window.setInterval(() => {
+    if (!local() || h.version || !c.canEditProject()) return;
+    const vv = vvHex(sync.doc);
+    if (vv !== lastVv) { edited ||= lastVv !== ""; lastVv = vv; quietSince = Date.now(); return; }
+    if (!edited || Date.now() - quietSince < AUTO_QUIET_MS) return;
+    edited = false;
+    void loadLocalVersions(project).then(async (list) => {
+      if ([...list].reverse().find((v) => !v.deleted)?.vv === vv) return;
+      await keepLocalVersions(project, [newVersion(sync.doc, "auto", null, c.nameOf(c.myId()))]);
+    });
+  }, 30_000));
   let fetched: Collab["versions"] = [];
   /** Versions saved here that wait for the network (../outbox.ts), on top of History. */
   const waitingVersions = (): Collab["versions"] => waiting("version", project).reverse().map((i) => {
@@ -1359,9 +1373,16 @@ export async function mountCollab(h: CollabHooks) {
     sync.doc.commit();
     // The mark is the project as it was when Save was pressed: an edit that lands while we wait doesn't count.
     const vv = [...sync.doc.oplogVersion().encode()].map((x) => x.toString(16).padStart(2, "0")).join("");
-    const savedAt = Date.now();
+    const savedAt = Date.now(), id = crypto.randomUUID();
+    if (local()) {
+      // Kept here and in the .togeda at once; it also waits in the outbox, so sharing with history sends it up.
+      await keepLocalVersions(project, [{ id, kind: "named", name, at: savedAt, by: c.nameOf(c.myId()), vv }]);
+      void sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
+        body: { name, kind: "named", id, at: savedAt, vv }, what: `Save version “${name}”` }).catch(() => {});
+      if (!quiet) h.toast(`Saved version “${name}”.`);
+      return id;
+    }
     await settle();
-    const id = crypto.randomUUID();
     let now = false;
     try {
       now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
@@ -1379,6 +1400,8 @@ export async function mountCollab(h: CollabHooks) {
     if (!v) return;
     const name = await askText({ title: "Rename Version", label: "Version name", value: v.name ?? "", ok: "Rename" });
     if (!name?.trim()) return;
+    const lv = local() ? (await loadLocalVersions(project)).find((x) => x.id === id) : null;
+    if (lv) { await keepLocalVersions(project, [{ ...lv, name: name.trim(), kind: lv.kind === "auto" ? "named" : lv.kind, ed: Date.now() }]); h.toast(`Renamed to “${name.trim()}”.`); return; }
     try {
       await api(`/v1/projects/${project}/versions/${id}`, { method: "PATCH", body: { name: name.trim() }, project });
       h.toast(`Renamed to “${name.trim()}”.`);
@@ -1391,7 +1414,9 @@ export async function mountCollab(h: CollabHooks) {
     const v = c.versions.find((x) => x.id === id);
     if (!v) return;
     const label = v.name ? `“${v.name}”` : `the version from ${whenAt(v.at)}`;
-    if (!(await askConfirm({ title: "Delete Version?", message: `Delete ${label} for everyone in the project? This can't be undone. The project itself doesn't change.`, ok: "Delete", danger: true }))) return;
+    const lv = local() ? (await loadLocalVersions(project)).find((x) => x.id === id) : null;
+    if (!(await askConfirm({ title: "Delete Version?", message: `Delete ${label}${lv ? "" : " for everyone in the project"}? This can't be undone. The project itself doesn't change.`, ok: "Delete", danger: true }))) return;
+    if (lv) { await keepLocalVersions(project, [{ ...lv, deleted: true, ed: Date.now() }]); h.toast(`Deleted ${label}.`); return; }
     try {
       await api(`/v1/projects/${project}/versions/${id}`, { method: "DELETE", project });
       h.toast(`Deleted ${label}.`);
@@ -1410,6 +1435,7 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Restore (CD-72, PUX-143) ----------
 
   async function restore(id: string) {
+    if (local()) { await restoreHere(id); return; }
     const v = c.versions.find((x) => x.id === id) ?? (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions.find((x) => x.id === id);
     if (!v || !c.canEditProject()) return;
     const when = new Date(v.at).toLocaleString();
@@ -1446,6 +1472,26 @@ export async function mountCollab(h: CollabHooks) {
     } finally {
       await api(`/v1/projects/${project}/restore-lock`, { method: "DELETE", project }).catch(() => {});
       void loadVersions();
+    }
+  }
+
+  /** Restore on a project only on this computer: the song as it was at the version, as new edits; one Undo step. */
+  async function restoreHere(id: string) {
+    const v = (await loadLocalVersions(project)).find((x) => x.id === id && !x.deleted);
+    if (!v || !c.canEditProject()) return;
+    const when = new Date(v.at).toLocaleString();
+    if (!(await askConfirm({ title: `Restore the version from ${when}?`, message: "The project changes back to it. You can undo it.", ok: "Restore" }))) return;
+    try {
+      // What it was a moment ago stays a version too.
+      const before = newVersion(sync.doc, "restore", `Before restoring ${v.name ? `“${v.name}”` : when}`, c.nameOf(c.myId()));
+      applyState(sync.doc, songAt(sync.doc, v.vv), c.nameOf(c.myId()));
+      sync.doc.setNextCommitMessage(`restore ${id}`);
+      sync.doc.commit();
+      await keepLocalVersions(project, [before]);
+      h.toast(`Restored the version from ${when}. ${keyLabel("Mod+Z")} undoes it.`);
+    } catch (e) {
+      console.warn(e);
+      h.toast("Couldn't restore the version.");
     }
   }
 

@@ -35,6 +35,12 @@ fs.writeFileSync(path.join(agentCopy, "Agent copy.togeda"), "an agent's copy");
 const squareCopy = path.join(songs, "Agent copy (X square)");
 fs.mkdirSync(squareCopy, { recursive: true });
 fs.writeFileSync(path.join(squareCopy, "Agent copy.togeda"), "the same project, another folder");
+// A folder in Places with a sound in it (imports straight from disk, rec 17).
+const place = path.join(tmp, "Samples");
+fs.mkdirSync(place, { recursive: true });
+const placed = Buffer.concat([Buffer.from("RIFF"), crypto.randomBytes(5000)]);
+fs.writeFileSync(path.join(place, "Kick.wav"), placed);
+fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ places: [{ id: "pl1", name: "Samples", path: place }] }));
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
     DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_OFFER: [path.join(squareCopy, "Agent copy.togeda"), path.join(agentCopy, "Agent copy.togeda")].join(",") },
@@ -309,6 +315,89 @@ try {
     ok(tries.every((r) => r.t === "songPictured" && !r.token), "a link out, a path or a hidden name is never offered");
     const sneaky = await ask(browser, { t: "songPicture", project: "p8", name: "cut.mp4" });
     ok(sneaky.t === "error" && sneaky.code === "unsupported", "a browser can't ask for it");
+  }
+  // Imports straight from disk (rec 17): a sound read from Places goes into Audio Files from there, never back
+  // through the page; only that file, by name and size, and only when its bytes are the hash.
+  {
+    const o = await ask(app, { t: "songOpen", project: "p9", name: "Imports" });
+    const unseen = await ask(app, { t: "songAdopt", project: "p9", hash: hash(placed), name: "Kick.wav", size: placed.length });
+    ok(unseen.t === "songAdopted" && unseen.done === false, "a file the app hasn't seen: the page sends it");
+    const read = await ask(app, { t: "read", place: "pl1", path: "Kick.wav", offset: 0 });
+    ok(read.t === "file" && read.size === placed.length, `the window reads the sound from Places`);
+    const wrong = await ask(app, { t: "songAdopt", project: "p9", hash: "a".repeat(64), name: "Kick.wav", size: placed.length });
+    ok(wrong.done === false, "…another hash: not taken");
+    const theirs = await ask(browser, { t: "songAdopt", project: "p9", hash: hash(placed), name: "Kick.wav", size: placed.length });
+    ok(theirs.t === "error", "…a browser can't ask");
+    const got = await ask(app, { t: "songAdopt", project: "p9", hash: hash(placed), name: "Kick.wav", size: placed.length });
+    ok(got.done === true, "…its hash: the app copies it in");
+    const inFolder = path.join(o.folder, "Audio Files", "Kick.wav");
+    ok(fs.existsSync(inFolder) && hash(fs.readFileSync(inFolder)) === hash(placed), "…into Audio Files, the same bytes");
+    ok(!fs.readdirSync(o.folder).some((n) => n.endsWith(".part")), "…nothing left over");
+    const have = await ask(app, { t: "songOpen", project: "p9", name: "Imports" });
+    ok(have.have.includes(hash(placed)), "…and it counts as the project's");
+    const skipped = await put(app, { project: "p9", kind: "audio", hash: hash(placed), name: "Kick.wav" }, placed);
+    ok(skipped.skipped === true, "…so the page's own copy is skipped");
+  }
+  // The .togeda written by the app (rec 21): the page sends the song and comments, and only the plug-in settings
+  // the file here doesn't hold; the app writes the ZIP the page would have.
+  {
+    const o = await ask(app, { t: "songOpen", project: "p10", name: "Parts" });
+    const s1 = Buffer.from("setting one"), s2 = Buffer.from("setting two"), song = crypto.randomBytes(9000), notes = Buffer.from("comments");
+    const need = await ask(app, { t: "songParts", project: "p10", plugins: [hash(s1), hash(s2)] });
+    ok(need.t === "songNeed" && need.need.length === 2, "a new file: every setting is needed");
+    await put(app, { project: "p10", kind: "part", name: `plugins/${hash(s1)}` }, s1);
+    await put(app, { project: "p10", kind: "part", name: `plugins/${hash(s2)}` }, s2);
+    await put(app, { project: "p10", kind: "part", name: "song.loro" }, song, 4000);
+    await put(app, { project: "p10", kind: "part", name: "comments.loro" }, notes);
+    const done = await ask(app, { t: "songAssemble", project: "p10", name: "Parts", comments: true, plugins: [hash(s1), hash(s2)] });
+    ok(done.t === "songWritten" && done.done, "the app writes the file");
+    const file = path.join(o.folder, "Parts.togeda");
+    const unzip = (f) => {
+      const b = fs.readFileSync(f), out = {};
+      const end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+      let p = b.readUInt32LE(end + 16);
+      for (let i = 0; i < b.readUInt16LE(end + 10); i++) {
+        const nl = b.readUInt16LE(p + 28), at = b.readUInt32LE(p + 42), size = b.readUInt32LE(p + 20), crc = b.readUInt32LE(p + 16);
+        const name = b.subarray(p + 46, p + 46 + nl).toString();
+        const start = at + 30 + b.readUInt16LE(at + 26) + b.readUInt16LE(at + 28);
+        out[name] = { data: b.subarray(start, start + size), crc };
+        p += 46 + nl + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32);
+      }
+      return out;
+    };
+    const z = unzip(file);
+    const info = JSON.parse(z["togeda.json"].data.toString());
+    ok(info.format === 1 && info.project === "p10" && info.name === "Parts" && Math.abs(info.at - Date.now()) < 10000, "…with its index");
+    ok(z["song.loro"].data.equals(song) && z["comments.loro"].data.equals(notes), "…the song and comments");
+    ok(z[`plugins/${hash(s1)}`].data.equals(s1) && z[`plugins/${hash(s2)}`].data.equals(s2), "…and the settings");
+    const crc = (buf) => { let c = ~0; for (const x of buf) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; } return ~c >>> 0; };
+    ok(Object.values(z).every((e) => crc(e.data) === e.crc), "…every entry's CRC right");
+    const s3 = Buffer.from("setting three"), song2 = crypto.randomBytes(100);
+    const need2 = await ask(app, { t: "songParts", project: "p10", plugins: [hash(s1), hash(s3)] });
+    ok(need2.need.length === 1 && need2.need[0] === hash(s3), "the next save: only the new setting is sent");
+    await put(app, { project: "p10", kind: "part", name: `plugins/${hash(s3)}` }, s3);
+    await put(app, { project: "p10", kind: "part", name: "song.loro" }, song2);
+    const done2 = await ask(app, { t: "songAssemble", project: "p10", name: "Parts", comments: false, plugins: [hash(s1), hash(s3)] });
+    const z2 = unzip(file);
+    ok(done2.done && z2["song.loro"].data.equals(song2) && z2[`plugins/${hash(s1)}`].data.equals(s1) && z2[`plugins/${hash(s3)}`].data.equals(s3) &&
+       !z2[`plugins/${hash(s2)}`] && !z2["comments.loro"], "…the file has the kept one, the new one, and not the dropped one");
+    ok(fs.readdirSync(path.join(o.folder, "Backups")).length >= 1, "…and a backup, as a written file gets");
+    // Another writer: an agent's file. Its settings are checked before they count.
+    fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file)]));
+    const t = Date.now() / 1000 + 5;
+    fs.utimesSync(file, t, t);
+    const changed = await ask(app, { t: "songParts", project: "p10", plugins: [hash(s1)] });
+    ok(changed.t === "error" && changed.code === "song-changed", "changed outside: the window brings it in first");
+    await ask(app, { t: "songCheck", project: "p10" });
+    const badName = await put(app, { project: "p10", kind: "part", name: "../evil" }, Buffer.from("x"));
+    ok(badName.t === "error", "a part with any other name is refused");
+    const missing = await ask(app, { t: "songParts", project: "p10", plugins: [hash(s1)] });
+    await put(app, { project: "p10", kind: "part", name: "song.loro" }, song2);
+    const noSetting = await ask(app, { t: "songAssemble", project: "p10", name: "Parts", comments: false, plugins: [hash(s1), hash(s2)] });
+    ok(missing.need.length === 0 && noSetting.t === "error", "a setting nobody sent and the file doesn't hold: refused, the file stays");
+    ok(unzip(file)["song.loro"].data.equals(song2), "…as it was");
+    const fromBrowser = await ask(browser, { t: "songParts", project: "p10", plugins: [] });
+    ok(fromBrowser.t === "error", "a browser can't write it");
   }
   app.close();
   browser.close();

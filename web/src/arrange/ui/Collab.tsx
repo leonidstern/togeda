@@ -159,11 +159,10 @@ export function SidePanel() {
 }
 
 /** `fill` takes the room between the title and the buttons (Comments: Find). */
-function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fill?: React.ReactNode; children?: React.ReactNode }) {
+function PanelHead({ c, title, children }: { c: Collab; title: string; children?: React.ReactNode }) {
   return (
-    <div className={cx("ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5", fill ? "pl-2.5" : "pl-3")}>
-      {/* With a fill, the title takes the Show pop-up's width below, so Find lines up with the person pop-up (Leo 2026-10-28). */}
-      <h2 className={cx("m-0 text-base font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
+    <div className="ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
+      <h2 className="m-0 text-base font-medium">{title}</h2><span className="flex-1" />
       {children}
       <Tool dim small data-close aria-label="Close" className="close" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
     </div>
@@ -180,23 +179,14 @@ function Comments({ c }: { c: Collab }) {
   const placing = !!c.draft && c.draft.k !== "song" && !c.newComment;
   return (
     <>
-      <PanelHead c={c} title="Comments" fill={
-        <label className={cx(fieldClass, "flex-1 min-w-0 flex items-center gap-1.5 pl-2")}>
-          <Icon name="search" className="flex-none text-text2" />
-          {/* type="text": a search field brings the browser's own clear button; ours is below. */}
-          <input id="comment-search" type="text" aria-label="Find in comments" placeholder="Find" value={c.search}
-            className="flex-1 w-0 min-w-0 bg-transparent border-0 outline-none text-text p-0" onChange={(e) => c.setSearch(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.setSearch(""); } }} />
-          {c.search && <Button data-clear-search aria-label="Clear Find" className="flex-none size-5 -mr-1 grid place-items-center text-text2 outline-none"
-            onPress={() => c.setSearch("")}><Icon name="clear" /></Button>}
-        </label>
-        }>
+      {/* No Find or From (Leo 2026-11-30, "remove search for comments and filtrer for people"): the Chat shows everything. */}
+      <PanelHead c={c} title="Comments">
         <ButtonMenu label="More for comments" placement="bottom end" className="w-[350px]" items={[
           { id: "prev", label: "Go to Previous Comment", keys: keyLabel(COMMENT_PREV), data: { "comments-prev": "" }, run: () => c.stepThread(-1) },
           { id: "next", label: "Go to Next Comment", keys: keyLabel(COMMENT_NEXT), data: { "comments-next": "" }, run: () => c.stepThread(1) },
           { id: "read", label: `Mark All Read${unread ? ` (${unread} New)` : ""}`, disabled: !unread, data: { "mark-read": "" }, run: () => c.markAllRead() },
           "-",
-          { id: "export", label: list.length === 1 ? "Export the Comment Shown" : `Export the ${list.length} Comments Shown`, header: true, run: () => {} },
+          { id: "export", label: list.length === 1 ? "Export the Open Comment" : `Export the ${list.length} Open Comments`, header: true, run: () => {} },
           { id: "midi", label: "As Markers for Pro Tools, Cubase or Logic (.mid)", disabled: !list.length, data: { export: "midi" }, run: () => c.exportComments("midi") },
           { id: "csv", label: "As a Spreadsheet (.csv)", disabled: !list.length, data: { export: "csv" }, run: () => c.exportComments("csv") },
         ]}>
@@ -204,27 +194,11 @@ function Comments({ c }: { c: Collab }) {
         </ButtonMenu>
       </PanelHead>
       <CommentsTabs c={c} />
-      <ChatFrom c={c} />
       <ChatList c={c} />
       {/* At the foot, as Frame.io's comment box: New Comment…'s box, a pin's being placed, else the Chat's own (rec 1). */}
       {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} />
         : placing ? <Draft c={c} /> : <ChatBox c={c} />)}
     </>
-  );
-}
-
-/** From (rec 4, kept when Chat and Pins became one): a person's messages or the reviewers'; only once others wrote. */
-function ChatFrom({ c }: { c: Collab }) {
-  const all = c.threads();
-  const people = c.people().filter((p) => all.some((t) => [t, ...t.replies].some((m) => m.author === p.id)));
-  const reviewers = !c.reviewer && c.reviews.length > 0;
-  if (!c.person && !people.some((p) => p.id !== c.myId()) && !reviewers) return null;
-  return (
-    <div className="flex items-center gap-1.5 mx-2.5 mb-1.5">
-      <Select label="From" data-cperson="" className="flex-1 min-w-0" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
-        options={[{ id: "", label: "Everyone" }, ...(reviewers ? [{ id: "reviewers", label: "Reviewers" }] : []),
-          ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
-    </div>
   );
 }
 
@@ -273,7 +247,7 @@ function ChatList({ c }: { c: Collab }) {
       {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read the chat. Ask for comment access to write." : "Sign in to write."}</p>}
       <span className="flex-1" />
       {rows.map((r) => r.k === "runs" ? <AgentRuns key={r.x.id} c={c} x={r.x} /> : <ChatMsg key={r.m.id} c={c} t={r.t} m={r.m} end={r.end} fresh={r.m.id === newFrom} app={app} />)}
-      {!rows.length && <p className={cx(small, "my-3")}>{c.search.trim() || c.person ? "Nothing in the chat matches. Choose Everyone, or clear Find." : c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `Talk about the whole project here, or ask the agent. Press ${keyLabel(commentKey(app.keySet()))} and click a clip, a track or some bars to pin a comment there: it shows here too.`}</p>}
+      {!rows.length && <p className={cx(small, "my-3")}>{c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `Talk about the whole project here, or ask the agent. Press ${keyLabel(commentKey(app.keySet()))} and click a clip, a track or some bars to pin a comment there: it shows here too.`}</p>}
     </div>
   );
 }
@@ -372,7 +346,7 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
           <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
           <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
         </div>
-      </> : m.body && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
+      </> : m.body && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)))}</p>}
       {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
     </div>
     {/* The agent's question: its rows under it, the tap is the answer and the next ask (labit's --choice). */}
@@ -731,7 +705,7 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
             <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
             <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
           </div>
-        </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
+        </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)))}</p>}
         {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
       </div>
     </div>
@@ -740,14 +714,12 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Highlights the @Names this message names (longest first, so @Ana Silva wins over @Ana) and the words Find looks for. */
-function withMentions(body: string, names: string[], find = "") {
+/** Highlights the @Names this message names (longest first, so @Ana Silva wins over @Ana). */
+function withMentions(body: string, names: string[]) {
   const list = [...new Set(names)].filter((n) => n && n !== "Someone").sort((a, b) => b.length - a.length);
-  const hits = (text: string, key: number) => !find ? text : text.split(new RegExp(`(${escapeRe(find)})`, "giu")).map((part, i) =>
-    i % 2 ? <mark key={`${key}.${i}`} className="find-hit bg-yellow/35 text-text rounded-1">{part}</mark> : part);
-  if (!list.length) return hits(body, 0);
+  if (!list.length) return body;
   const re = new RegExp(`(@(?:${list.map(escapeRe).join("|")}))`, "giu");
-  return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
+  return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : part);
 }
 
 /**

@@ -77,6 +77,7 @@ export function Toolbar() {
   }, []);
   const shown = n >= AVATARS_AT ? 1 : 5;
   const unread = collab && !collab.preview ? collab.unreadCount() : 0;
+  const alts = app.alternatives();
   // What folds, in order (the last on the bar first). Each is also a More menu entry.
   const all = [
     { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
@@ -103,10 +104,19 @@ export function Toolbar() {
               onChange={(e) => setNaming(e.target.value)} onBlur={() => { if (!cancel.current) void act.renameProject(naming); cancel.current = false; setNaming(null); }}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }}
               className="h-ctl-xs -ml-1 px-1 w-56 max-w-full bg-lane text-text text-base font-medium border-0 outline-none rounded-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
-          : <span id="project-name" data-info={`${app.projectName()}: this project.${renamable ? " Double-click to rename it." : ""}`}
+          : <>
+            {/* An alternative (Leo 2026-11-30, rec 1): its Main's name over its own, "Main › Alternative" as Logic. */}
+            {alts.main && <span id="project-main" className="text-xs text-text2 line-clamp-1 [overflow-wrap:anywhere]">{alts.main} ›</span>}
+            <span id="project-name" data-info={`${app.projectName()}: this ${alts.main ? `alternative of ${alts.main}` : "project"}.${renamable ? " Double-click to rename it." : ""}`}
               onDoubleClick={() => { if (renamable) setNaming(app.projectName()); }}
-              className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{app.projectName()}</span>}
+              className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{app.projectName()}</span>
+          </>}
       </div>
+      {alts.items.length > 0 && naming === null && <Tool dim id="alternatives" aria-label="Alternatives"
+        data-info="Alternatives: other takes on this project, in its folder. Switch between them at the same spot, make a new one, or use one as Main."
+        onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); act.openMenu(r.left, r.bottom + 6, alts.items, e.pointerType === "keyboard"); }}>
+        <Icon name="chevron" className="size-3" />
+      </Tool>}
       <span className="flex-1" />
       <span className="contents max-[699px]:hidden"><LaunchQuantize /></span>
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}

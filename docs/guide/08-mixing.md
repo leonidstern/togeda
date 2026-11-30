@@ -547,8 +547,8 @@ output: Core Audio on a Mac, WASAPI on Windows. There's nothing to set up.
 
 - If Native can't start (no sound output, say), the window plays the project
   in its web engine instead, and the Audio menu says why with **Try Native**.
-- A take from the microphone and its **Calibrate** use the window's web
-  engine for that moment, then Native carries on.
+- The microphone records in Native too: the app takes it straight from your
+  Mac's input, and **Calibrate** beeps out of your speakers into it.
 
 Native plays the audio in the project's folder, Music › Togeda › (project
 name) › Audio Files. A file Togeda hasn't copied there yet plays silent, and
@@ -640,8 +640,9 @@ while you're stopped, playing or recording. Its plug-ins don't run on it
 yet. To hear yourself with no delay at all, turn it off and use your
 interface's direct monitoring.
 
-- The microphone (your computer's own input) records too: Togeda plays that
-  take through the window's web engine, then goes back to Native.
+- The microphone (your computer's own input) records too, in Native, on
+  your Mac's own clock. Its **Calibrate** beeps once out of your speakers and
+  listens for it, so turn them up a little and keep the room quiet.
 
 ![In 1-2 to In 7-8 in a track's Input](images/input-pairs.png)
 

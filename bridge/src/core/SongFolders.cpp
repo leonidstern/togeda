@@ -10,6 +10,9 @@
 #include <set>
 
 #include "Uploads.h"  // sha256File
+#include "Zip.h"
+
+#include <mbedtls/sha256.h>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -93,6 +96,28 @@ std::string storedName(const std::string& name, const std::string& fallback) {
     return ok ? name : safeName(name, fallback);
 }
 
+// A part's file in .togeda-parts: "song.loro", "comments.loro", "versions.json" or "plugins_<sha256>"; "" for any
+// other name.
+std::string partName(const std::string& name) {
+    if (name == "song.loro" || name == "comments.loro" || name == "versions.json") return name;
+    if (name.rfind("plugins/", 0) == 0 && isHash(name.substr(8))) return "plugins_" + name.substr(8);
+    return "";
+}
+
+std::string sha256Of(const std::vector<uint8_t>& b) {
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, 0);
+    mbedtls_sha256_update(&ctx, b.data(), b.size());
+    unsigned char out[32];
+    mbedtls_sha256_finish(&ctx, out);
+    mbedtls_sha256_free(&ctx);
+    static const char* hex = "0123456789abcdef";
+    std::string s;
+    for (unsigned char c : out) s += {hex[c >> 4], hex[c & 15]};
+    return s;
+}
+
 }  // namespace
 
 SongFolders::SongFolders(fs::path root, fs::path index) : root_(std::move(root)), index_(std::move(index)) {
@@ -113,6 +138,9 @@ void SongFolders::load() {
             s.locked = v.value("locked", false);
             s.seenTime = v.value("seenTime", int64_t(0));
             s.seenSize = v.value("seenSize", uint64_t(0));
+            s.alt = storedName(v.value("alt", ""), "");
+            s.altOf = v.value("altOf", "");
+            if (s.alt.empty()) s.altOf.clear();
             // Held in a name: iterating items() of the temporary value() made it dangle,
             // and the whole index failed to load after a restart.
             const json audio = v.value("audio", json::object());
@@ -129,13 +157,15 @@ void SongFolders::save() const {
     for (const auto& [project, s] : songs_)
         j[project] = {{"folder", s.folder}, {"name", s.name}, {"lastBackup", s.lastBackup}, {"audio", s.audio}, {"locked", s.locked},
                       {"seenTime", s.seenTime}, {"seenSize", s.seenSize}};
+    for (const auto& [project, s] : songs_)
+        if (!s.alt.empty()) j[project]["alt"] = s.alt, j[project]["altOf"] = s.altOf;
     writeFile(index_, j.dump(1, ' ', false, json::error_handler_t::replace));
 }
 
 std::string SongFolders::freeFolderName(const std::string& want, const std::string& project) const {
     const auto takenByOther = [&](const std::string& name) {
         for (const auto& [p, s] : songs_)
-            if (p != project && s.folder == name) return true;
+            if (p != project && s.alt.empty() && s.folder == name) return true;
         std::error_code ec;
         return fs::exists(root_ / name, ec);
     };
@@ -147,6 +177,261 @@ std::string SongFolders::freeFolderName(const std::string& want, const std::stri
     return "";
 }
 
+// ---------- Alternatives (Leo 2026-11-30, recs 1-6 on version control) ----------
+
+const std::string& SongFolders::base(const Song& s) const {
+    if (!s.altOf.empty()) {
+        const auto m = songs_.find(s.altOf);
+        if (m != songs_.end() && m->second.alt.empty()) return m->second.folder;
+    }
+    return s.folder;
+}
+
+fs::path SongFolders::dirOf(const Song& s) const {
+    return s.alt.empty() ? root_ / s.folder : root_ / base(s) / "Alternatives" / s.alt;
+}
+
+SongFolders::Song& SongFolders::pool(Song& s) {
+    if (!s.altOf.empty()) {
+        const auto m = songs_.find(s.altOf);
+        if (m != songs_.end() && m->second.alt.empty()) return m->second;
+    }
+    return s;
+}
+const SongFolders::Song& SongFolders::pool(const Song& s) const {
+    if (!s.altOf.empty()) {
+        const auto m = songs_.find(s.altOf);
+        if (m != songs_.end() && m->second.alt.empty()) return m->second;
+    }
+    return s;
+}
+
+std::string SongFolders::altOf(const std::string& project) const {
+    const auto it = songs_.find(project);
+    return it == songs_.end() ? "" : it->second.altOf;
+}
+
+fs::path SongFolders::songDir(const std::string& project) const {
+    const auto it = songs_.find(project);
+    return it == songs_.end() ? fs::path() : dirOf(it->second);
+}
+
+namespace {
+json readAltNote(const fs::path& dir) {
+    try {
+        std::error_code ec;
+        const fs::path f = dir / ".togeda-alt.json";
+        if (fs::is_symlink(fs::symlink_status(f, ec)) || fs::file_size(f, ec) > 4096) return {};
+        json j = json::parse(readFile(f));
+        if (j.is_object() && j.value("project", "").size() && j.value("project", "").size() <= 100) return j;
+    } catch (...) {
+    }
+    return {};
+}
+}  // namespace
+
+void SongFolders::writeAltNote(const Song& s, const std::string& project) const {
+    if (s.alt.empty()) return;
+    const fs::path dir = dirOf(s);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const json j = {{"project", project}, {"altOf", s.altOf}, {"name", s.alt}};
+    if (readAltNote(dir) == j) return;
+    writeFile(dir / ".togeda-alt.json", j.dump(1));
+}
+
+std::string SongFolders::freeAltName(const std::string& folder, const std::string& want, const std::string& project) const {
+    const fs::path alts = root_ / folder / "Alternatives";
+    const auto taken = [&](const std::string& name) {
+        std::error_code ec;
+        if (!fs::exists(alts / name, ec)) return false;
+        return readAltNote(alts / name).value("project", "") != project;
+    };
+    if (!taken(want)) return want;
+    for (int n = 2; n < 1000; n++)
+        if (!taken(want + " " + std::to_string(n))) return want + " " + std::to_string(n);
+    return "";
+}
+
+bool SongFolders::findAlt(const std::string& project) {
+    std::error_code ec;
+    for (const auto& top : fs::directory_iterator(root_, ec)) {
+        std::error_code e2;
+        if (!top.is_directory(e2) || top.path().filename().string()[0] == '.') continue;
+        const fs::path alts = top.path() / "Alternatives";
+        if (!fs::is_directory(alts, e2)) continue;
+        for (const auto& a : fs::directory_iterator(alts, e2)) {
+            std::error_code e3;
+            if (!a.is_directory(e3) || fs::is_symlink(a.symlink_status(e3))) continue;
+            const json note = readAltNote(a.path());
+            if (note.value("project", "") != project) continue;
+            Song s;
+            s.folder = top.path().filename().string();
+            s.alt = a.path().filename().string();
+            s.altOf = note.value("altOf", "");
+            s.name = safeName(note.value("name", s.alt), s.alt);
+            // Its song is the one whose folder this is, whatever the note says.
+            for (const auto& [p, m] : songs_)
+                if (m.alt.empty() && m.folder == s.folder) s.altOf = p;
+            songs_[project] = std::move(s);
+            markSeen(songs_[project]);
+            save();
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<SongFolders::Alt> SongFolders::alternatives(const std::string& project) const {
+    std::vector<Alt> out;
+    const auto it = songs_.find(project);
+    if (it == songs_.end() || !it->second.alt.empty()) return out;
+    std::set<std::string> seen;
+    for (const auto& [p, s] : songs_)
+        if (s.altOf == project && !s.alt.empty()) {
+            std::error_code ec;
+            if (!fs::is_directory(dirOf(s), ec)) continue;
+            out.push_back({p, s.name, songFile(s)});
+            seen.insert(p);
+        }
+    // Made by an agent there (togeda alt, togeda fold): known by its note.
+    std::error_code ec;
+    const fs::path alts = root_ / it->second.folder / "Alternatives";
+    for (const auto& a : fs::directory_iterator(alts, ec)) {
+        std::error_code e2;
+        if (!a.is_directory(e2) || fs::is_symlink(a.symlink_status(e2))) continue;
+        const json note = readAltNote(a.path());
+        const std::string p = note.value("project", "");
+        if (p.empty() || seen.count(p) || p == project) continue;
+        const std::string name = a.path().filename().string();
+        const fs::path file = a.path() / (name + ".togeda");
+        if (!fs::is_regular_file(file, e2)) continue;
+        out.push_back({p, safeName(note.value("name", name), name), file});
+        seen.insert(p);
+    }
+    return out;
+}
+
+bool SongFolders::toTrash(const fs::path& p) {
+    if (trash) return trash(p);
+    std::error_code ec;
+    const fs::path bin = root_ / ".Trash";
+    fs::create_directories(bin, ec);
+    std::string name = p.filename().string();
+    for (int n = 2; fs::exists(bin / name, ec) && n < 10000; n++) name = p.filename().string() + " " + std::to_string(n);
+    fs::rename(p, bin / name, ec);
+    return !ec;
+}
+
+bool SongFolders::forget(const std::string& project, std::string& error) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return true;
+    if (it->second.alt.empty()) return error = "Only an alternative's folder goes with it.", false;
+    std::error_code ec;
+    const fs::path dir = dirOf(it->second);
+    if (fs::exists(dir, ec) && !toTrash(dir)) return error = "Togeda can't move the alternative's folder to the Trash.", false;
+    songs_.erase(it);
+    save();
+    return true;
+}
+
+namespace {
+// Moves every plain file of `from` (not into subfolders) into `to` under a free name.
+void moveFiles(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(from, ec))) return;
+    for (const auto& e : fs::directory_iterator(from, ec)) {
+        std::error_code e2;
+        const std::string name = e.path().filename().string();
+        if (name.empty() || name[0] == '.' || !fs::is_regular_file(e.symlink_status(e2))) continue;
+        fs::create_directories(to, e2);
+        std::string at = name;
+        for (int n = 2; fs::exists(to / at, e2) && n < 10000; n++) at = numbered(name, n);
+        fs::rename(e.path(), to / at, e2);
+    }
+}
+}  // namespace
+
+bool SongFolders::fold(const std::string& project, const std::string& into, const std::string& want, std::string& error) {
+    const auto it = songs_.find(project), main = songs_.find(into);
+    if (it == songs_.end() || main == songs_.end()) return error = "Both projects need their folder on this Mac: open each once.", false;
+    if (project == into) return error = "That's the same project.", false;
+    if (!it->second.alt.empty() || !main->second.alt.empty()) return error = "Only two projects with folders of their own combine.", false;
+    std::error_code ec;
+    Song& m = main->second;
+    const fs::path from = root_ / it->second.folder, to = root_ / m.folder;
+    if (!fs::is_directory(from, ec) || !fs::is_directory(to, ec)) return error = "A project's folder is missing.", false;
+    if (fs::is_symlink(fs::symlink_status(from, ec)) || fs::is_symlink(fs::symlink_status(to, ec))) return error = "A project's folder is a link to somewhere else.", false;
+    const std::string alt = freeAltName(m.folder, safeName(want, "Alternative"), project);
+    if (alt.empty()) return error = "The project has no free name for that alternative.", false;
+    const fs::path dir = to / "Alternatives" / alt;
+    fs::create_directories(dir, ec);
+    if (ec) return error = "Togeda can't make the alternative's folder.", false;
+    // Its song file and its backups.
+    const fs::path file = songFile(it->second);
+    if (fs::is_regular_file(file, ec)) {
+        fs::rename(file, dir / (alt + ".togeda"), ec);
+        if (ec) return error = "Togeda can't move the project file.", false;
+    }
+    if (fs::is_directory(from / "Backups", ec)) fs::rename(from / "Backups", dir / "Backups", ec);
+    ec.clear();
+    // Its sounds: one copy of each in the song's Audio Files.
+    std::map<std::string, std::string> byHash;
+    for (const auto& [h, n] : m.audio) byHash[h] = n;
+    if (fs::is_directory(fs::symlink_status(from / "Audio Files", ec))) {
+        fs::create_directories(to / "Audio Files", ec);
+        for (const auto& e : fs::directory_iterator(from / "Audio Files", ec)) {
+            std::error_code e2;
+            const std::string name = e.path().filename().string();
+            if (name.empty() || name[0] == '.' || !fs::is_regular_file(e.symlink_status(e2))) continue;
+            const std::string hash = sha256File(e.path());
+            if (!isHash(hash)) continue;
+            const auto had = byHash.find(hash);
+            if (had != byHash.end() && fs::is_regular_file(to / "Audio Files" / had->second, e2)) continue;  // there already
+            std::string at = name;
+            for (int n = 2; fs::exists(to / "Audio Files" / at, e2) && n < 10000; n++) at = numbered(name, n);
+            fs::rename(e.path(), to / "Audio Files" / at, e2);
+            if (e2) continue;
+            m.audio[hash] = at;
+            byHash[hash] = at;
+        }
+    }
+    moveFiles(from / "Bounced Files", to / "Bounced Files" / alt);
+    moveFiles(from / "Picture", to / "Picture");
+    // Its own alternatives come along, as the song's.
+    std::vector<std::string> kids;
+    for (const auto& [p, s] : songs_)
+        if (s.altOf == project && !s.alt.empty()) kids.push_back(p);
+    for (const auto& k : kids) {
+        Song& s = songs_.at(k);
+        const fs::path old = from / "Alternatives" / s.alt;
+        const std::string name = freeAltName(m.folder, s.alt, k);
+        if (name.empty() || !fs::is_directory(old, ec)) continue;
+        fs::rename(old, to / "Alternatives" / name, ec);
+        if (ec) { ec.clear(); continue; }
+        if (name != s.alt) fs::rename(to / "Alternatives" / name / (s.alt + ".togeda"), to / "Alternatives" / name / (name + ".togeda"), ec);
+        ec.clear();
+        s.folder = m.folder;
+        s.alt = name;
+        s.altOf = into;
+        writeAltNote(s, k);
+        markSeen(s);
+    }
+    Song& s = it->second;
+    const std::string oldFolder = s.folder;
+    s.folder = m.folder;
+    s.alt = alt;
+    s.altOf = into;
+    s.name = safeName(want, alt);
+    s.audio.clear();
+    writeAltNote(s, project);
+    markSeen(s);
+    save();
+    // What's left of the old folder (events, an empty Audio Files): to the Trash, so it can still be looked at.
+    toTrash(root_ / oldFolder);
+    return true;
+}
+
 bool SongFolders::move(const std::string& from, const std::string& to) {
     if (to.empty() || to.size() > 100 || safeName(to, "") != to || songs_.count(to)) return false;
     const auto it = songs_.find(from);
@@ -154,6 +439,9 @@ bool SongFolders::move(const std::string& from, const std::string& to) {
     Song s = std::move(it->second);
     songs_.erase(it);
     songs_.emplace(to, std::move(s));
+    for (auto& [p, a] : songs_)
+        if (a.altOf == from) a.altOf = to, writeAltNote(a, p);
+    if (!songs_.at(to).alt.empty()) writeAltNote(songs_.at(to), to);
     save();
     return true;
 }
@@ -172,33 +460,34 @@ bool SongFolders::locked(const std::string& project) const {
 
 fs::path SongFolders::folder(const std::string& project) const {
     const auto it = songs_.find(project);
-    return it == songs_.end() ? fs::path() : root_ / it->second.folder;
+    return it == songs_.end() ? fs::path() : root_ / base(it->second);
 }
 
 fs::path SongFolders::audioFile(const std::string& project, const std::string& hash) const {
     const auto it = songs_.find(project);
     if (it == songs_.end()) return {};
-    const auto a = it->second.audio.find(hash);
-    if (a == it->second.audio.end()) return {};
+    const Song& pl = pool(it->second);
+    const auto a = pl.audio.find(hash);
+    if (a == pl.audio.end()) return {};
     std::error_code ec;
-    const fs::path p = root_ / it->second.folder / "Audio Files" / a->second;
+    const fs::path p = root_ / base(it->second) / "Audio Files" / a->second;
     return fs::is_regular_file(p, ec) ? p : fs::path();
 }
 
 // The song's file (web/src/arrange/songFile.ts): the song, its comments and its plug-in settings.
-fs::path SongFolders::songFile(const Song& s) const { return root_ / s.folder / (s.folder + ".togeda"); }
+fs::path SongFolders::songFile(const Song& s) const { return dirOf(s) / ((s.alt.empty() ? s.folder : s.alt) + ".togeda"); }
 
 std::string SongFolders::projectAt(const fs::path& dir) const {
     for (const auto& [project, s] : songs_) {
         std::error_code ec;  // the same folder, however it's spelled (links, /var and /private/var)
-        if (fs::equivalent(root_ / s.folder, dir, ec) && !ec) return project;
+        if (fs::equivalent(dirOf(s), dir, ec) && !ec) return project;
     }
     return "";
 }
 
 bool SongFolders::relink(const std::string& project, const fs::path& dir) {
     const auto it = songs_.find(project);
-    if (it == songs_.end() || !projectAt(dir).empty()) return false;
+    if (it == songs_.end() || !it->second.alt.empty() || !projectAt(dir).empty()) return false;
     const Song keep = it->second;
     songs_.erase(it);
     if (!adopt(project, dir, keep.name)) {
@@ -237,19 +526,67 @@ bool SongFolders::adopt(const std::string& project, const fs::path& dir, const s
     return true;
 }
 
-fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error) {
+fs::path SongFolders::open(const std::string& project, const std::string& name, std::string& error, const std::string& altOfIn) {
     if (project.empty() || project.size() > 100 || safeName(project, "") != project) {
         error = "That isn't a project Togeda knows.";
         return {};
     }
     std::error_code ec;
     fs::create_directories(root_, ec);
-    const std::string want = safeName(name, "Untitled");
     auto it = songs_.find(project);
-    if (it != songs_.end() && !fs::is_directory(root_ / it->second.folder, ec)) {
+    if (it != songs_.end() && !fs::is_directory(dirOf(it->second), ec)) {
         songs_.erase(it);  // moved or deleted in Finder: start a new folder
         it = songs_.end();
     }
+    // Folded into another song by an agent (togeda fold) or made there (togeda alt): that alternative.
+    if (it == songs_.end() && findAlt(project)) it = songs_.find(project);
+    // An alternative (Alternatives/<name>/ in its song's folder); one of an alternative is its song's.
+    std::string altOf = altOfIn;
+    if (it != songs_.end() && !it->second.alt.empty()) altOf = it->second.altOf;
+    if (!altOf.empty() && altOf != project) {
+        auto m = songs_.find(altOf);
+        if (m != songs_.end() && !m->second.alt.empty()) altOf = m->second.altOf, m = songs_.find(altOf);
+        if (m == songs_.end() || !fs::is_directory(root_ / m->second.folder, ec)) {
+            error = "Open the project this is an alternative of first.";
+            return {};
+        }
+        const std::string want = safeName(name, "Alternative");
+        if (it == songs_.end()) {
+            const std::string alt = freeAltName(m->second.folder, want, project);
+            if (alt.empty()) return error = "The project has no free name for that alternative.", fs::path();
+            Song s;
+            s.folder = m->second.folder;
+            s.alt = alt;
+            s.altOf = altOf;
+            s.name = want;
+            it = songs_.emplace(project, std::move(s)).first;
+        } else if (it->second.name != want || it->second.altOf != altOf) {
+            // Renamed: its folder and file follow when the name is free.
+            Song& s = it->second;
+            const std::string alt = freeAltName(base(s), want, project);
+            if (!alt.empty() && alt != s.alt) {
+                const fs::path alts = root_ / base(s) / "Alternatives";
+                fs::rename(alts / s.alt, alts / alt, ec);
+                if (!ec) {
+                    std::error_code e2;
+                    fs::rename(alts / alt / (s.alt + ".togeda"), alts / alt / (alt + ".togeda"), e2);
+                    s.alt = alt;
+                }
+                ec.clear();
+            }
+            s.name = want;
+            s.altOf = altOf;
+        }
+        Song& s = it->second;
+        s.folder = m->second.folder;
+        const fs::path dir = dirOf(s);
+        fs::create_directories(dir / "Backups", ec);
+        for (const char* sub : {"Audio Files", "Bounced Files"}) fs::create_directories(root_ / s.folder / sub, ec);
+        writeAltNote(s, project);
+        save();
+        return root_ / s.folder;
+    }
+    const std::string want = safeName(name, "Untitled");
     if (it == songs_.end()) {
         const std::string folder = freeFolderName(want, project);
         if (folder.empty() || !fs::create_directories(root_ / folder, ec)) {
@@ -300,8 +637,8 @@ std::vector<std::string> SongFolders::have(const std::string& project) const {
     const auto it = songs_.find(project);
     if (it == songs_.end()) return out;
     std::error_code ec;
-    for (const auto& [h, name] : it->second.audio)
-        if (fs::is_regular_file(root_ / it->second.folder / "Audio Files" / name, ec)) out.push_back(h);
+    for (const auto& [h, name] : pool(it->second).audio)
+        if (fs::is_regular_file(root_ / base(it->second) / "Audio Files" / name, ec)) out.push_back(h);
     return out;
 }
 
@@ -309,9 +646,9 @@ void SongFolders::backup(Song& s) {
     const double t = now();
     if (t - s.lastBackup < kBackupEverySec) return;
     std::error_code ec;
-    const fs::path dir = root_ / s.folder / "Backups";
+    const fs::path dir = dirOf(s) / "Backups";
     fs::create_directories(dir, ec);
-    fs::copy_file(songFile(s), dir / (s.folder + " " + stamp(t) + ".togeda"), fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(songFile(s), dir / ((s.alt.empty() ? s.folder : s.alt) + " " + stamp(t) + ".togeda"), fs::copy_options::overwrite_existing, ec);
     if (ec) return;
     s.lastBackup = t;
     // The newest kBackupsKept stay.
@@ -332,11 +669,12 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     Song& s = it->second;
     if (c.size > kMaxSongFile || c.offset > c.size || c.data.size() > c.size - c.offset || c.data.size() > kSongChunk)
         return error = "That piece doesn't fit the file.", false;
-    const fs::path dir = root_ / s.folder;
+    const fs::path dir = root_ / base(s);
     std::error_code ec;
 
     if (c.kind == "song") {
-        const fs::path part = dir / ("." + s.folder + ".togeda.part");
+        fs::create_directories(dirOf(s), ec);
+        const fs::path part = dirOf(s) / ("." + (s.alt.empty() ? s.folder : s.alt) + ".togeda.part");
         if (!appendTo(part, c.offset, c.data)) return error = "Togeda can't write the project file.", false;
         if (c.offset + c.data.size() < c.size) return true;
         fs::rename(part, songFile(s), ec);
@@ -347,11 +685,21 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
         return done = true;
     }
 
+    if (c.kind == "part") {
+        const std::string flat = partName(c.name);
+        if (flat.empty()) return error = "Togeda doesn't know that part of a project file.", false;
+        const fs::path parts = dirOf(s) / ".togeda-parts";  // an alternative's in its own folder
+        fs::create_directories(parts, ec);
+        if (!appendTo(parts / flat, c.offset, c.data)) return error = "Togeda can't write the project file.", false;
+        if (c.offset + c.data.size() == c.size) done = true;
+        return true;
+    }
     if (c.kind != "audio" || !isHash(c.hash)) return error = "Togeda doesn't know that kind of file.", false;
     const fs::path audioDir = dir / "Audio Files";
+    Song& pl = pool(s);  // an alternative's sounds are its song's
     if (c.offset == 0) {
-        const auto had = s.audio.find(c.hash);
-        if (had != s.audio.end() && fs::is_regular_file(audioDir / had->second, ec)) return skipped = done = true;
+        const auto had = pl.audio.find(c.hash);
+        if (had != pl.audio.end() && fs::is_regular_file(audioDir / had->second, ec)) return skipped = done = true;
     }
     const fs::path part = audioDir / ("." + c.hash + ".part");
     fs::create_directories(audioDir, ec);
@@ -368,7 +716,7 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     for (int n = 2; fs::exists(audioDir / name, ec) && n < 10000; n++) name = numbered(base, n);
     fs::rename(part, audioDir / name, ec);
     if (ec) return error = "Togeda can't put that audio file in place.", false;
-    s.audio[c.hash] = name;
+    pl.audio[c.hash] = name;
     save();
     return done = true;
 }
@@ -378,10 +726,10 @@ fs::path SongFolders::placeAudio(const std::string& project, const fs::path& fro
     const auto it = songs_.find(project);
     if (it == songs_.end()) return error = "Open the project's folder first.", fs::path();
     if (!isHash(hash)) return error = "That audio file has no hash.", fs::path();
-    Song& s = it->second;
-    const fs::path audioDir = root_ / s.folder / "Audio Files";
+    Song& s = pool(it->second);
+    const fs::path audioDir = root_ / base(it->second) / "Audio Files";
     std::error_code ec;
-    if (fs::is_symlink(fs::symlink_status(root_ / s.folder, ec)) || fs::is_symlink(fs::symlink_status(audioDir, ec)))
+    if (fs::is_symlink(fs::symlink_status(root_ / base(it->second), ec)) || fs::is_symlink(fs::symlink_status(audioDir, ec)))
         return error = "The project's folder is a link to somewhere else.", fs::path();
     fs::create_directories(audioDir, ec);
     const auto had = s.audio.find(hash);
@@ -407,6 +755,90 @@ fs::path SongFolders::placeAudio(const std::string& project, const fs::path& fro
     s.audio[hash] = name;
     save();
     return audioDir / name;
+}
+
+// ---------- The .togeda written by the app (rec 21) ----------
+
+std::vector<std::string> SongFolders::partsNeed(const std::string& project, const std::vector<std::string>& plugins) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return plugins;
+    Song& s = it->second;
+    std::error_code ec;
+    fs::remove_all(dirOf(s) / ".togeda-parts", ec);
+    const fs::path f = songFile(s);
+    const auto t = fs::last_write_time(f, ec);
+    const int64_t time = ec ? 0 : int64_t(t.time_since_epoch().count());
+    const uint64_t size = ec ? 0 : uint64_t(fs::file_size(f, ec));
+    if (!time || time != s.keptTime || size != s.keptSize) {
+        // Not the file this app last wrote: what's in it, each setting checked against its name.
+        s.kept.clear();
+        std::vector<ZipEntry> entries;
+        if (time && zipList(f, entries))
+            for (const auto& e : entries) {
+                std::vector<uint8_t> b;
+                if (e.name.rfind("plugins/", 0) == 0 && isHash(e.name.substr(8)) && zipRead(f, e, b) && sha256Of(b) == e.name.substr(8))
+                    s.kept.insert(e.name.substr(8));
+            }
+        s.keptTime = time, s.keptSize = size;
+    }
+    std::vector<std::string> need;
+    for (const auto& h : plugins)
+        if (isHash(h) && !s.kept.count(h)) need.push_back(h);
+    return need;
+}
+
+bool SongFolders::assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
+                           std::string& error) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return error = "Open the project's folder first.", false;
+    Song& s = it->second;
+    const fs::path dir = dirOf(s), parts = dir / ".togeda-parts", old = songFile(s),
+                   part = dir / ("." + (s.alt.empty() ? s.folder : s.alt) + ".togeda.part");
+    std::error_code ec;
+    if (!fs::is_regular_file(parts / "song.loro", ec)) return error = "The project file's parts didn't all come.", false;
+    if (comments && !fs::is_regular_file(parts / "comments.loro", ec)) return error = "The project file's parts didn't all come.", false;
+    std::vector<ZipEntry> entries;
+    if (fs::is_regular_file(old, ec)) zipList(old, entries);
+    const auto size = [&](const fs::path& p) { std::error_code e2; return uint64_t(fs::file_size(p, e2)); };
+    bool ok;
+    {
+        ZipWriter zip(part);
+        nlohmann::json info = {{"format", 1}, {"project", project}, {"name", name},
+                               {"at", int64_t(now() * 1000)}};
+        const std::string head = info.dump();
+        ok = zip.add("togeda.json", std::vector<uint8_t>(head.begin(), head.end())) &&
+             zip.addFile("song.loro", parts / "song.loro", 0, size(parts / "song.loro")) &&
+             (!comments || zip.addFile("comments.loro", parts / "comments.loro", 0, size(parts / "comments.loro")));
+        // Its versions (a project on this computer, localVersions.ts): sent with each write when there are any.
+        if (ok && fs::is_regular_file(parts / "versions.json", ec))
+            ok = zip.addFile("versions.json", parts / "versions.json", 0, size(parts / "versions.json"));
+        for (const auto& h : plugins) {
+            if (!ok) break;
+            if (!isHash(h)) continue;
+            const fs::path sent = parts / ("plugins_" + h);
+            if (fs::is_regular_file(sent, ec)) {
+                if (sha256File(sent) != h) return fs::remove(part, ec), error = "A plug-in setting didn't match its hash. Save again.", false;
+                ok = zip.addFile("plugins/" + h, sent, 0, size(sent));
+                continue;
+            }
+            const auto e = std::find_if(entries.begin(), entries.end(), [&](const ZipEntry& x) { return x.name == "plugins/" + h; });
+            if (e == entries.end() || !s.kept.count(h)) return fs::remove(part, ec), error = "A plug-in setting is missing. Save again.", false;
+            ok = zip.addFile("plugins/" + h, old, e->at, e->size);
+        }
+        ok = ok && zip.finish();
+    }
+    if (!ok) return fs::remove(part, ec), error = "Togeda can't write the project file.", false;
+    fs::rename(part, old, ec);
+    if (ec) return fs::remove(part, ec), error = "Togeda can't put the project file in place.", false;
+    fs::remove_all(parts, ec);
+    markSeen(s);
+    s.kept.clear();
+    for (const auto& h : plugins)
+        if (isHash(h)) s.kept.insert(h);
+    s.keptTime = s.seenTime, s.keptSize = s.seenSize;
+    backup(s);
+    save();
+    return true;
 }
 
 // ---------- Edits from outside the window ----------
@@ -452,7 +884,7 @@ bool inboxId(const std::string& id) {
 }  // namespace
 
 void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty) {
-    const fs::path dir = folder(project);
+    const fs::path dir = songDir(project);
     if (dir.empty()) return;
     const double t = now();
     static std::map<std::string, double> last;
@@ -478,7 +910,7 @@ void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty) 
 }
 
 void SongFolders::event(const std::string& project, const std::string& line) {
-    const fs::path dir = folder(project);
+    const fs::path dir = songDir(project);
     if (dir.empty() || line.empty() || line.size() > 16384 || line.find('\n') != std::string::npos) return;
     const fs::path f = dir / ".togeda-events.jsonl";
     std::error_code ec;
@@ -498,14 +930,14 @@ void SongFolders::event(const std::string& project, const std::string& line) {
 size_t SongFolders::inboxWaiting(const std::string& project) const { return inbox(project).size(); }
 
 void SongFolders::heartbeatEnd(const std::string& project) {
-    const fs::path dir = folder(project);
+    const fs::path dir = songDir(project);
     std::error_code ec;
     if (!dir.empty()) fs::remove(dir / ".togeda-window", ec);
 }
 
 std::vector<SongFolders::InboxItem> SongFolders::inbox(const std::string& project) const {
     std::vector<InboxItem> out;
-    const fs::path dir = folder(project);
+    const fs::path dir = songDir(project);
     if (dir.empty()) return out;
     std::error_code ec;
     const fs::path in = dir / ".togeda-inbox";
@@ -530,7 +962,7 @@ std::vector<SongFolders::InboxItem> SongFolders::inbox(const std::string& projec
 }
 
 void SongFolders::inboxDone(const std::string& project, const std::string& id, const std::string& answer) {
-    const fs::path dir = folder(project);
+    const fs::path dir = songDir(project);
     if (dir.empty() || !inboxId(id)) return;
     const fs::path in = dir / ".togeda-inbox";
     std::error_code ec;
@@ -558,11 +990,11 @@ std::vector<std::string> SongFolders::adoptAudio(const std::string& project) {
     std::vector<std::string> out;
     const auto it = songs_.find(project);
     if (it == songs_.end()) return out;
-    Song& s = it->second;
+    Song& s = pool(it->second);
     std::set<std::string> known;
     for (const auto& [h, name] : s.audio) known.insert(name);
     std::error_code ec;
-    const fs::path dir = root_ / s.folder / "Audio Files";
+    const fs::path dir = root_ / base(it->second) / "Audio Files";
     if (!fs::is_directory(fs::symlink_status(dir, ec))) return out;
     for (const auto& e : fs::directory_iterator(dir, ec)) {
         std::error_code e2;

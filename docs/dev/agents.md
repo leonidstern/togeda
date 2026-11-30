@@ -291,6 +291,26 @@ minutes, the newest 10, the CLI keeps to it). The open window saves no version
 for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
 History › Undo, and Edit's Revert Last Agent Edit takes it back.
 
+**Alternatives and versions, not copies** (Leo 2026-11-30, "do recs" on the
+version control page, after 44 look-alike folders in ~/Music/Togeda): a
+variant is an alternative inside the project's folder, never a new project.
+`togeda alt <p> [list | new "<name>" | rename "<a>" "<b>"]` keeps it in
+`Alternatives/<name>/<name>.togeda` with a `.togeda-alt.json` note ({project,
+altOf, name}) the app finds it by; `--alt "<name>"` on any command opens that
+one (`--alt main` the Main): its song file, Backups, heartbeat and inbox are
+its own folder's (`Open.own`), its sounds, bounces and picture the Main's
+(`Open.dir`). `togeda version <p> "<name>"` and `versions <p>` write and read
+the versions kept in the .togeda (`versions.json`, a list of marks in the
+song's history, web/src/arrange/localVersions.ts; the window merges them by
+id, the newer rename or delete winning). `togeda new` refuses a name like an
+existing project's copy ("v2", "(copy)", " 2") unless `--force`. `togeda fold
+<main> <copy>… [--dry]` folds copies in as alternatives: the song file and
+Backups into Alternatives/, each sound into the Main's Audio Files once (by
+SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the rest
+to the Trash (web/scripts/headless/alternatives.ts); the app's Combine into
+One Project is the same through Bridge's `songFold`. Always show `--dry` to
+the person before folding their folders.
+
 **The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
 app): while the Togeda window has a project open, the app writes a heartbeat in
 its folder every second (`.togeda-window`: its process and the time;

@@ -149,6 +149,18 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
+- Alternatives (Leo 2026-11-30, recs 1, 5, 6): `songOpen` with `altOf` keeps
+  a project in its Main's `Alternatives/<name>/` (song file, Backups,
+  heartbeat and inbox there; `.togeda-alt.json` names it), its sounds in the
+  Main's Audio Files; Audio Files, Bounced Files and Picture are the Main's. A
+  project the index doesn't know whose note an agent wrote (`togeda alt`,
+  `togeda fold`) becomes that alternative on open (`findAlt`). `songAlts`
+  lists a Main's alternatives with read tokens, `songFold` is Combine into One
+  Project (sounds once by hash, Bounced Files into `Bounced Files/<name>/`,
+  the rest of the folder to the Trash through `Platform::trash`, else
+  `<root>/.Trash`), `songForget` is Empty Trash on an alternative, and
+  `songLatest` offers the newest project folder to an empty window instead of
+  a new Demo Song. `tests/alternatives-e2e.mjs`.
 - Quick copies and uploads from the folder (cloud upload picks 5 and 6):
   `songQuick` makes a sound's opus-v1 once (kept in `quick/` in Bridge's data
   folder) for the window to send before the originals. The window claims each
@@ -723,6 +735,92 @@ nativeExport.ts `pictureInApp`, `guideInApp`) falls back to its worker when
 the app can't. `DAW_BRIDGE_TEST_PICTURE=1` gives the headless app an ffmpeg
 stand-in for tests (native-export-e2e, app-export-e2e); nothing that ships
 runs ffmpeg.
+
+### More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?")
+
+All window-only (app origin, the project's folder), each with a capability the
+page checks and a fallback to the page's own way:
+
+- **Print cache on disk** (12): `loadPrint` hashes a chain's slots and
+  plug-in versions (printCache.ts `printKey`; `bridge.printKeyOf(id)`), and
+  exportRun's `prints` carry it as `[index, chain, key]`, processRun as `key`.
+  NativeExport.cpp `cachedPrint` hashes the chain's whole input first (its
+  timeline frame, length, tempo, signature, samples and notes, `print-v1`)
+  and keeps the planar print as `<project>/Print Cache/<sha256>.f32`, newest
+  2 GB (`trimPrintCache`; a `.part` left by a crash goes after a day). A
+  linked Print Cache is never used. `togeda.freshPrints` in localStorage
+  sends no keys.
+- **Measure Loudness** (13): `exportRun {…, to: "measure"}` (`exportMeasure`)
+  renders the mix pass only and writes no file (`ExportJob.dir` empty);
+  `exportDone` has the loudness and no files. Before it, the window's
+  Measure Loudness wrote a mix into Bounced Files.
+- **Analysis** (11): `analyze {project, hash, what: beats | hits | levels,
+  ch?}` (`analyze`; core/Analyze.h) decodes the file from Audio Files and runs
+  findBeats / findHits (all cores but one, `setParallelFor`) or the 128-frame
+  levels → `analyzed {frames, at?, bpm?, downbeat?, confidence?, levels?
+  (base64 float32)}`. warp.ts `inApp` (beats, hits: Auto-Warp, At
+  Transients, Quantize Audio, Find Loop's input), main.tsx `diskLevelsOf`
+  (Strip Silence). Find Loop's ranking stays in loops.ts.
+- **Save to Computer** (14): `exportCopy {project, hash, name?}`
+  (`exportCopy`) copies the sound from Audio Files into Bounced Files under a
+  free name → `exportCopied {token, name}`; the page sends `exportReveal`. A
+  clip's WAV (made by the page) goes through `saveToBounced`. Download
+  Originals stays the page's: it needs each original in its own storage for
+  waveforms and its engine, so an app download would still cross the
+  connection once.
+- **AAF linked media** (15): `linkedRead {project, url}` (`linkedRead`) maps
+  a NetworkLocator (`file:///…`, `file://localhost/…`, percent escapes,
+  `/C:/` on Windows) to a path, tries it, then the same name in Audio Files;
+  only a regular file starting RIFF, RF64, BW64, FORM or MXF → `linkedFile
+  {token, name, size}` (offer kind `linked`, read with openRead). aaf/apply.ts
+  `linked`.
+- **Apple's decoders** (9): `audioConvert {project, job, name, offset, size,
+  data}` (`audioConvert`, Mac: `Platform::decodeAudio` = mac/AppAudio.mm
+  `macDecodeAudio`, ExtAudioFile) takes a file the page's decoder refused
+  ("unsupported format": M4A, AAC, ALAC, CAF…) in 4 MB pieces into
+  `export-tmp/convert<job>`, decodes it at its own rate and answers with a
+  24-bit FLAC (`daw::media::FlacEncoder`) as a `temp` offer; the page imports
+  that as `<name>.flac` (media/index.ts `convert`).
+- **Voice notes** (16): `voiceStart {most}`, `voiceLevel`, `voiceStop {keep}`
+  (`voiceRecord`, Mac: `macVoiceStart` etc., AVAudioRecorder, mono AAC 32
+  kbps at 48 kHz, metering) → `voiceStopped {token, secs}`, the .m4a read
+  with openRead and dropped with exportDiscard. voice.ts `VoiceRecorder.app`.
+  No echo cancellation (the page's getUserMedia had it): headphones.
+
+### More in the app, part 3 (Leo 2026-11-30, "17,18,19,21,22")
+
+- **Imports from disk** (17): the app remembers every file the window was
+  handed (Import's picker, a drop on the web view through `TBWebView.dropped`,
+  folders 2 levels and 2000 entries deep, Places reads) by name and size
+  (`seenLocal`, newest 500). `songAdopt {project, hash, name, size}`
+  (`songAdopt`) copies a match into `.adopt-<hex>.part` in the folder,
+  checks its SHA-256 and places it like `songWrite` → `songAdopted {done}`;
+  `done: false` and songFolder.ts `writeAudio` sends the bytes as before. The
+  page still reads and decodes the file for its own storage and waveforms.
+- **The app writes the .togeda** (21): `songParts {project, plugins}`
+  (`songAssemble`) → `songNeed {need}`: the plug-in settings the current file
+  doesn't hold (checked by SHA-256 when the file changed since the app last
+  wrote it). The page sends those, song.loro and comments.loro as `songWrite`
+  kind `part`, then `songAssemble {project, name, comments, plugins}` →
+  `songWritten`. core/Zip.h writes the same stored ZIP as zipwrite.ts, taking
+  kept plug-in entries from the old file without reading them into the page.
+  Both answer "song-changed" when the file changed outside, as `songWrite`.
+- **Microphone in Native** (18): `setMic` gives the Bridge a HardwareHub on
+  the Mac's default input (mac/HardwareMac.cpp `CoreAudioMic`, inputs only,
+  its own `hardware.json` in the data folder's `mic/`; headless
+  `DAW_BRIDGE_MIC=hw` uses the loop hub). `nativeRec {mic: true}` records
+  it as `in` -1 (`nativeMic`); the page keeps one channel. `nativeMicCalibrate`
+  → `nativeMicCalibrated {frames}`: NativeEngine `click` plays a 5 ms 1 kHz
+  beep (`kClickFrames`) at a known host time, the hub's `frameAt` maps it,
+  and the first threshold crossing, refined against the beep, sets
+  `setRoundTrip`.
+- **Share Copy** (19): `pictureRead {read: "copy", w, h, bitrate, fps}`
+  runs ShareVideo with no WAV (`wav` empty: picture only, `count` 0: every
+  frame, `keySecs` 1) into `copy.mp4` → a `temp` offer with `w`, `h`, `size`,
+  `hash`; nativeExport.ts `copyInApp`, video.ts `shareCopy` (the worker's
+  WebCodecs only when the app can't).
+- **Main's meters** (22) were already the app's in Native (`nativeMeters`);
+  engine.ts `peak()` no longer answers 0 while the web engine isn't loaded.
 
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 

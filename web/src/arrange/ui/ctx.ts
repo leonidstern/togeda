@@ -242,6 +242,8 @@ export type Ctx = {
   onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
+  /** Alternatives of the open project (../alternatives.ts): the Main's name when this is one, and the name menu's items (none online). */
+  alternatives: () => { main: string | null; items: MenuEntry[] };
   projectId: () => string;
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };

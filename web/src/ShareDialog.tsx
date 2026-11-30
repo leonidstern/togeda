@@ -22,7 +22,7 @@ import { Avatar, Checkbox, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, 
 import type { SharePlan } from "./arrange/shareCopy";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
-import { isLocalProject, isLocked, localProjectRefused, localProjects, putOnline } from "./localProjects";
+import { ALT_TEXT, isLocalProject, isLocked, localProjectRefused, localProjects, putOnline } from "./localProjects";
 import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./app";
 import { agentLink, agentLinkText } from "./agentLink";
@@ -291,7 +291,9 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
   const [keep, setKeep] = useState<Set<string>>(new Set());
   const [choosing, setChoosing] = useState(false);
   const name = localProjects().find((p) => p.id === project)?.name ?? "This project";
-  const locked = isLocked(project);
+  // An alternative stays on this Mac (rec 1; online later): as a locked project, Put Online isn't offered.
+  const alt = !!localProjects().find((p) => p.id === project)?.altOf;
+  const locked = isLocked(project) || alt;
   useEffect(() => { if (!locked) void copy?.plan().then(setPlan).catch(() => {}); }, [copy, project, locked]);
   const clean = !!copy && !history;
   // No account needed until here (Leo 2026-11-08, "login only on share"): Share signs in first.
@@ -316,7 +318,9 @@ function PutOnline({ project, copy, tabs, close, done }: { project: string; copy
       <h2 className={sheetH2}>Share “{name}”</h2>
       {tabs}
       <p className={muted} data-put-online-text>
-        {locked
+        {alt
+          ? `${ALT_TEXT} Send for Review still works, and sends only the mix.`
+          : locked
           ? "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix."
           : state === "offline"
           ? (clean

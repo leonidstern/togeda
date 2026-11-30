@@ -25,7 +25,9 @@ export type LocalProject = { id: string; name: string; at: number; online?: bool
   /** Its folder's name in ~/Music/Togeda (the app says it on opening); Projects shows it when it isn't the name. */
   folder?: string;
   /** In Projects' Trash since then (Leo 2026-11-30): Restore takes it out, Empty Trash deletes it from this computer. */
-  trashed?: number };
+  trashed?: number;
+  /** An alternative of that project (arrange/alternatives.ts, Leo 2026-11-30): kept in its folder's Alternatives/. */
+  altOf?: string };
 
 /** Locked to this Mac: Put Online, Import Tracks into an online project and the app's uploads refuse it. */
 export function isLocked(id: string): boolean {
@@ -141,11 +143,15 @@ export function publishLocalProject(id: string): Promise<boolean> {
  */
 export async function putOnline(id: string): Promise<boolean> {
   if (isLocked(id)) throw new Error(LOCKED_TEXT);
+  // Alternatives stay on this computer for now (online later, rec 8 of Leo's 2026-11-30 page).
+  if (localProjects().find((p) => p.id === id)?.altOf) throw new Error(ALT_TEXT);
   save(localProjects().map((p) => (p.id === id ? { ...p, online: true } : p)));
   const ok = await publishLocalProject(id);
   if (ok) window.dispatchEvent(new CustomEvent("togeda:online", { detail: id }));
   return ok;
 }
+
+export const ALT_TEXT = "Alternatives stay on this Mac. Use it as Main to share it.";
 
 const refused = new Map<string, string>();
 /** Why the server turned the song away, if it did ("waitlist"). */

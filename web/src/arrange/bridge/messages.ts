@@ -89,7 +89,15 @@ const message = z.discriminatedUnion("t", [
     have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
     /** Lock to This Mac (cloud upload pick 8); an older app says nothing. */
     locked: z.optional(z.boolean()),
+    /** The song this project is an alternative of (Alternatives/<name>/ in its folder), "" for none. */
+    altOf: z.optional(z.string().check(z.maxLength(100))),
   }),
+  // A song's alternatives, each with a token that reads its file (openRead); Combine into One Project; an
+  // alternative's folder to the Trash; the newest project offered to an empty window.
+  z.object({ t: z.literal("songAlts"), req: z.int(), alts: z.array(z.object({ project: id, name: str, token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)) })).check(z.maxLength(1000)) }),
+  z.object({ t: z.literal("songFolded"), req: z.int() }),
+  z.object({ t: z.literal("songForgot"), req: z.int() }),
+  z.object({ t: z.literal("songLatest"), req: z.int(), offered: z.boolean() }),
   // Stop Sharing's project took the folder; Lock to This Mac as it is now.
   z.object({ t: z.literal("songMoved"), req: z.int() }),
   z.object({ t: z.literal("songLocked"), req: z.int(), locked: z.boolean() }),
@@ -124,6 +132,8 @@ const message = z.discriminatedUnion("t", [
       channels: z.int(), peakDb: z.nullable(z.number()), overs: num, size: num,
       // Made for the project's Audio Files (Commit Track, Consolidate, Render with Plug-in in the app).
       hash: z.optional(z.string().check(z.regex(/^[0-9a-f]{64}$/))), frames: z.optional(num),
+      // Share Copy made in the app (pictureRead "copy"): its picture size.
+      w: z.optional(z.int()), h: z.optional(z.int()),
     })).check(z.maxLength(600)),
     loudness: z.optional(z.object({ lufs: z.nullable(z.number()), truePeak: z.nullable(z.number()), lra: num, samplePeak: z.nullable(z.number()) })),
     missing: z.optional(z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(5000))),
@@ -134,6 +144,22 @@ const message = z.discriminatedUnion("t", [
     cuts: z.optional(z.array(num).check(z.maxLength(200_000))),
   }),
   z.object({ t: z.literal("exportNoted"), req: z.int() }),
+  // Voice notes recorded by the app (rec 16).
+  z.object({ t: z.literal("voiceStarted"), req: z.int() }),
+  z.object({ t: z.literal("voiceLevel"), req: z.int(), level: num, secs: num }),
+  z.object({ t: z.literal("voiceStopped"), req: z.int(), secs: num, token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
+  // A file converted with Apple's decoders (rec 9): each piece taken (job), the last answers with the FLAC's token.
+  z.object({ t: z.literal("audioConverted"), req: z.int(), job: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
+  // Save to Computer in the window (rec 14): the sound copied into Bounced Files.
+  z.object({ t: z.literal("nativeMicCalibrated"), req: z.int(), ok: z.boolean(), frames: z.int(), error: z.optional(z.string().check(z.maxLength(400))) }),
+  z.object({ t: z.literal("songNeed"), req: z.int(), need: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(10000)) }),
+  z.object({ t: z.literal("songAdopted"), req: z.int(), done: z.boolean() }),
+  z.object({ t: z.literal("exportCopied"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)) }),
+  // An AAF's linked media found on disk (rec 15): read with openRead.
+  z.object({ t: z.literal("linkedFile"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)), size: num }),
+  // Audio analysis made in the app (bridge core/Analyze.h, rec 11): beats or hits in frames, or levels (base64 float32).
+  z.object({ t: z.literal("analyzed"), req: z.int(), frames: num, at: z.optional(z.array(z.int()).check(z.maxLength(20_000_000))),
+    bpm: z.optional(num), downbeat: z.optional(num), confidence: z.optional(num), levels: z.optional(z.string()) }),
   z.object({ t: z.literal("exportSaved"), req: z.int(), offset: num, folder: z.optional(z.string().check(z.maxLength(500))), done: z.optional(z.boolean()),
     name: z.optional(z.string().check(z.maxLength(500))), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))) }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.

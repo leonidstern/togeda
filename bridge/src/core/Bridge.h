@@ -49,6 +49,9 @@ struct Platform {
     // Bounced Files the window's save sheet starts in.
     std::function<void(const std::string& path)> reveal;
     std::function<void(const std::string& path)> songFolder;
+    // Moves a file or folder to the system's Trash, main thread; true when it went (an alternative deleted for
+    // good, what Combine into One Project leaves of a folder). Unset: <songs>/.Trash (SongFolders::trash).
+    std::function<bool(const fs::path& path)> trash;
     // A file was opened (offerFile) with no Togeda window connected to tell:
     // the window opens and asks for it ("opens") once its page is up.
     std::function<void()> opened;
@@ -76,6 +79,17 @@ struct Platform {
     // thread. The Mac app's AVFoundation (mac/ReadPicture.mm); unset: the page reads them with WebCodecs.
     PictureCells pictureCells;
     PictureSound pictureSound;
+    // A sound file decoded with Apple's decoders (rec 9: M4A, AAC, ALAC, CAF, MP3, 3GP…), interleaved floats at the
+    // file's own rate, on the calling thread: "" when read, else why not. The Mac app's AudioToolbox (mac/AppAudio.h);
+    // unset: not offered (the page says it can't read the file).
+    std::function<std::string(const std::string& path, std::vector<float>& interleaved, int& rate, int& channels)> decodeAudio;
+    // Voice notes recorded by the app (rec 16): records the Mac's default input into `m4a` (mono AAC, at most `most`
+    // seconds), `done` on the main thread with "" once it records, else why not (no microphone, not allowed);
+    // voiceLevel(): the level now (0..1) and the seconds so far; voiceStop(): ends it, the seconds recorded
+    // (< 0: nothing). The Mac app's AVFoundation (mac/AppAudio.h); unset: the page records.
+    std::function<void(const std::string& m4a, double most, std::function<void(std::string)> done)> voiceStart;
+    std::function<std::pair<float, double>()> voiceLevel;
+    std::function<double()> voiceStop;
 };
 
 struct BridgeOptions {
@@ -138,9 +152,16 @@ public:
     // rec 7): a video among them can be read by name as the window's picture (songPicture), so To Share is made
     // here from any linked original, not only one in the project folder's Picture. Kept across launches.
     void picked(const std::vector<fs::path>& files);
+    // Files the window got from the disk (dropped from the Finder, picked in File › Import, read from Places; rec 17):
+    // where each one is, by name and size, so the project's Audio Files gets its copy straight from there
+    // (songAdopt) instead of the page sending the bytes back. In memory only, the newest 500.
+    void seenLocal(const fs::path& file);
     // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
     // the Audio menu's Hardware Interface. Before start().
     void setHardware(std::shared_ptr<HardwareHub> hub);
+    // The microphone in Native (Leo 2026-11-30, rec 18): the Mac's own input (its default input device, inputs
+    // only), recorded by the app like an interface pair, on the host clock. Before start().
+    void setMic(std::shared_ptr<HardwareHub> mic) { mic_ = std::move(mic); }
     bool start();
     void stop();
 
@@ -276,6 +297,16 @@ private:
     };
     std::vector<std::string> offersWaiting_;
     std::map<std::string, Offer> offers_;
+    // Files on their way in for Apple's decoders (rec 9), by job: who sends it, where, how much came.
+    struct Convert {
+        int conn = 0;
+        fs::path dir, file;
+        uint64_t size = 0, got = 0;
+    };
+    std::map<int, Convert> converts_;
+    // The voice note the app records (rec 16): who asked, and where (empty: none).
+    int voiceConn_ = 0;
+    fs::path voiceFile_;
     bool handleOpens(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Quick copies of a song's sounds (cloud upload pick 5): who waits for one being made.
     std::map<std::string, std::vector<std::pair<int, nlohmann::json>>> quickWaiting_;
@@ -297,7 +328,9 @@ private:
         bool read = false;  // a picture read (pictureRead): runs beside an export
     };
     std::map<int, ExportRun> exports_;
+    std::shared_ptr<HardwareHub> mic_;  // setMic
     std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())
+    std::vector<std::pair<std::string, fs::path>> local_;  // "<file name>\n<size>" -> where it is (seenLocal), oldest first
     std::map<int, std::set<fs::path>> parts_;  // a connection's exportSave files still coming (.part)
     void loadPicked();
     int nextExport_ = 1;

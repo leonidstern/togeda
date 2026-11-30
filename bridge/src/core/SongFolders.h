@@ -10,6 +10,12 @@
 //   Bounced Files/       where the window's exports offer to save
 //   Backups/             <Song name> <date time>.togeda, at most one per 5
 //                        minutes, the newest 10
+//   Alternatives/<Alt>/  each alternative of the song (Leo 2026-11-30, "need
+//                        better version control to avoid this spam", recs 1-6):
+//                        <Alt>.togeda, its own Backups/ and a .togeda-alt.json
+//                        ({project, altOf, name}) that tells which song it is;
+//                        it shares the song's Audio Files, Bounced Files and
+//                        Picture, so one song stays one folder in the Finder
 //
 // It's a copy: the window's browser storage stays the working copy and every
 // edit still goes to the server. Only the window's own connection may write
@@ -24,6 +30,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -47,7 +54,36 @@ public:
 
     // The song's folder, made the first time and renamed with the song (when
     // the new name is free). Empty, with `error`, when it can't be made.
-    fs::path open(const std::string& project, const std::string& name, std::string& error);
+    // `altOf`: the project is an alternative of that song, kept in its folder's
+    // Alternatives/<name>/ (the song must have a folder here). A project this
+    // index doesn't know, or whose folder is gone, that a .togeda-alt.json names
+    // (an agent's `togeda alt` or `togeda fold`) becomes that alternative.
+    // The song's folder is returned either way: Audio Files, Bounced Files and
+    // Picture are the song's.
+    fs::path open(const std::string& project, const std::string& name, std::string& error, const std::string& altOf = "");
+    // The song this project is an alternative of, "" for none.
+    std::string altOf(const std::string& project) const;
+    // The folder its song file, Backups and agents' files (.togeda-window,
+    // .togeda-inbox) are in: the song's folder, or an alternative's own.
+    fs::path songDir(const std::string& project) const;
+    // A song's alternatives: those this index keeps and those an agent made
+    // there (found by their .togeda-alt.json), with their song files.
+    struct Alt { std::string project, name; fs::path file; };
+    std::vector<Alt> alternatives(const std::string& project) const;
+    // Combine into One Project (rec 5): `project` (a song of its own here)
+    // becomes the alternative `name` of `into`. Its song file and Backups go to
+    // into's Alternatives/<name>/, its sounds into into's Audio Files (the same
+    // sound once), Bounced Files into Bounced Files/<name>/, Picture into
+    // Picture, its own alternatives go along; what's left of its folder goes to
+    // the Trash (`trash`). False, with `error`, when it can't.
+    bool fold(const std::string& project, const std::string& into, const std::string& name, std::string& error);
+    // An alternative deleted for good (Empty Trash): its folder goes to the
+    // Trash and the index forgets it. False, with `error`, for a song with a
+    // folder of its own (those keep it, as before).
+    bool forget(const std::string& project, std::string& error);
+    // Moves a file or folder to the system's Trash: the app sets it (the Mac's
+    // and Windows' own); unset, it goes to <root>/.Trash/ (headless, tests).
+    std::function<bool(const fs::path&)> trash;
     // Hashes of the song's audio already in Audio Files (and still there).
     std::vector<std::string> have(const std::string& project) const;
     fs::path folder(const std::string& project) const;
@@ -83,7 +119,18 @@ public:
         uint64_t offset = 0, size = 0;
         std::vector<uint8_t> data;
     };
+    // Kind "part" (rec 21, the .togeda written by the app): a piece of what the next song file holds, by its name in
+    // it ("song.loro", "comments.loro", "plugins/<sha256>"), kept aside until assemble().
     bool write(const Chunk& c, bool& done, bool& skipped, std::string& error);
+
+    // The .togeda written by the app (Leo 2026-11-30, rec 21): the window sends only the song and its comments, and
+    // the plug-in settings the song file here doesn't hold yet, instead of the whole file each time.
+    // partsNeed: which of `plugins` (sha256s) the window must send (the rest are in the song file now, checked);
+    // it starts a new set of parts. assemble: the new song file from the parts and the old file's settings, put in
+    // place as a written song file is (seen, a backup). False with `error` when a part or a setting is missing.
+    std::vector<std::string> partsNeed(const std::string& project, const std::vector<std::string>& plugins);
+    bool assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
+                  std::string& error);
     // A sound the app made itself (Commit Track, Consolidate, Render with Plug-in in the app, NativeExport.h):
     // the whole file `from` (with its sha256) moved into Audio Files under a free name like `name`, and kept as the
     // song's, so the window's own copy of it is skipped. Its place, or empty with `error`.
@@ -134,9 +181,27 @@ private:
         bool locked = false;
         int64_t seenTime = 0;   // the song file's modification time (file clock ticks) when last written or seen
         uint64_t seenSize = 0;
+        // An alternative (Alternatives/<alt>/ in the song's folder): `folder` is then the song's folder as it was
+        // last seen, the song's own entry wins while there is one; its sounds are kept in the song's `audio`.
+        std::string alt, altOf;
+        // Plug-in settings known to be in the song file as it was at keptTime and keptSize (in memory: checked once
+        // after a launch or another writer's change, then trusted while the file stays as this app wrote it).
+        std::set<std::string> kept;
+        int64_t keptTime = 0;
+        uint64_t keptSize = 0;
     };
     void load();
     void save() const;
+    // The song's folder name (an alternative's song's), the folder its file is in, and whose audio list is shared.
+    const std::string& base(const Song& s) const;
+    fs::path dirOf(const Song& s) const;
+    Song& pool(Song& s);
+    const Song& pool(const Song& s) const;
+    std::string freeAltName(const std::string& folder, const std::string& want, const std::string& project) const;
+    void writeAltNote(const Song& s, const std::string& project) const;
+    // A .togeda-alt.json in some song's Alternatives/ naming this project: becomes its entry. False when none.
+    bool findAlt(const std::string& project);
+    bool toTrash(const fs::path& p);
     fs::path songFile(const Song& s) const;
     void backup(Song& s);
     void markSeen(Song& s) const;

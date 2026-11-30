@@ -716,7 +716,9 @@ or on its strip in Session View, is one of:
 2. Click **Calibrate**. Togeda plays a short sound and listens for it.
 
 Takes from the microphone are moved back by what it measured. Until you
-calibrate, Togeda uses the browser's estimate, and the Audio menu says so.
+calibrate, Togeda uses an estimate, and the Audio menu says so. In the Togeda
+app the microphone needs no cable: the app beeps out of your speakers and
+hears it through the mic.
 
 ![Calibrate in the Audio menu](images/calibrate.png)
 

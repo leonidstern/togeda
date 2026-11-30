@@ -197,10 +197,7 @@ await anna.click("#ask [data-other]");
 ok("Throw Away closes it", await until(anna, () => !document.querySelector("#panel") && !document.querySelector("#ask"), null, 3000));
 await anna.click("#comments-toggle");
 
-// Find and the CSV read the notes.
-await anna.fill("#comment-search", "voice note");
-ok("Find finds voice notes", await until(anna, () => document.querySelectorAll("#chat-list [data-chat-thread]").length === 1));
-await anna.fill("#comment-search", "");
+// The CSV reads the notes.
 await anna.click("[data-comments-more]");
 const [csv] = await Promise.all([anna.waitForEvent("download"), anna.click("[data-export=csv]")]);
 const csvText = await readFile(await csv.path(), "utf8");
