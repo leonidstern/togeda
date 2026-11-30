@@ -1,0 +1,42 @@
+# togeda-project
+
+Reads a `.togeda` project (the zip of `songFile.ts`, or a bare Loro snapshot) into plain Rust data
+(`Song`, `src/types.rs`) the way `web/src/arrange/model.ts`, `session.ts` and `collab.ts` read it.
+Values the page validates (`peer.ts`) are validated here too (`schema.rs`, `peer.rs`), so bad data
+falls back to the same defaults. Keys the reader does not model stay in each entity's `extra` map
+(raw JSON), and root containers and `meta` keys it does not know in `Song::roots_extra` and
+`meta_extra`, so a writer never drops them.
+
+Modeled: track tree (groups, returns, Main, VCAs, mix groups, protect, off, timebase, in/out, sends,
+routes), fx slots, racks, macros, `p:` values; clips (span, fades, gain, warp, take lanes, comp
+pieces, MIDI notes with ops, chance, velocity range, lock, alias, CC lanes); automation including
+`fx:<slot>:<param>`; tempo map and signatures; sections, markers, scale, grooves; Session View
+scenes and slots; the comments doc; `versions.json`; plug-in settings (hash and size).
+Kept as validated JSON, not typed: presets, `was`, `offers`, `info`, `pv`, `scorePlan`.
+
+## Build and test
+
+    cargo build --release
+    cargo test --release
+    target/release/dump file.togeda     # canonical JSON of the whole Song
+
+## Parity with the TypeScript model
+
+`parity/` loads the page's own code (vite SSR, loro Wasm) and compares its canonical dump with
+`dump`'s. Numbers match within 1e-9 relative, everything else exactly.
+
+    pnpm install                        # at the repo root (web/ dependencies, vite)
+    npm install                         # in editor/project (loro-crdt for the bench)
+    cargo build --release
+    node parity/make-projects.mjs       # writes ../fixtures/parity/*.togeda (git-ignored)
+    node parity/compare.mjs ../fixtures/parity/*.togeda ../fixtures/big.togeda
+
+It prints PASS or FAIL per file and the first differences; the exit code is 1 on any FAIL. The feature
+projects (demo, midi, mix, tempo, automation, takes-session, comments, hostile, bare) are built with
+the page's Model and Session. `parity/dump-ts.mjs` holds the TS side and its known-key lists, which
+must match the `*_KEYS` constants in `src/read.rs`.
+
+## Bench
+
+    cargo run --release --bin bench -- ../fixtures/big.togeda 5
+    node bench-js.mjs ../fixtures/big.togeda
