@@ -213,6 +213,14 @@ async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
     return null;
   }
 }
+/**
+ * Where exportFile(name) is, as folder names from the storage root, for a
+ * worker to open itself: Safari and the Mac app can't send a worker a file
+ * handle ("The object can not be cloned"). Null: no export folder.
+ */
+export function exportFilePath(name: string): string[] | null {
+  return current && currentDir ? [EXPORT_DIR, current, name] : null;
+}
 /** A new file in the folder of the export just rendered, or null to keep it in memory. */
 export async function exportFile(name: string): Promise<FileSystemFileHandle | null> {
   if (!current || !currentDir) return null;

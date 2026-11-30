@@ -171,7 +171,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const span = !video || !picture ? null : toShare ? (shareRange ? frameSpan(picture, shareRange.first, shareRange.count) : [0, 0] as [number, number])
     : pictureSpan(picture, src?.dur || picture.dur);
   const shareDims = shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
-  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h) : 0;
+  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h, { size: picture?.shareFile?.size ?? 0, ...shareSrc! }) : 0;
   const frames = span ? span[1] - span[0] : range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
   const seconds = frames / RATE;
   const bytes = formatBytes(opts.format) * (rate / RATE); // per engine frame

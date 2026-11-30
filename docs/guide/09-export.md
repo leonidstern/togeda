@@ -191,7 +191,8 @@ it. **For** picks who it's for:
 
 - **The picture is made on your computer**: H.264 at **1080p** or **720p**,
   never bigger than the picture you have. That's about 8 Mbps at 1080p and 4
-  Mbps at 720p. It works from your linked original or the shared 720p copy,
+  Mbps at 720p, or less when your picture uses less, so the copy is never
+  much bigger than the file it comes from. It works from your linked original or the shared 720p copy,
   so collaborators without the original can make it too. A 20-minute cut
   takes several minutes. The bar shows how far along it is, and **Cancel**
   stops it.
