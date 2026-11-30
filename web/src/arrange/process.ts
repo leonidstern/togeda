@@ -132,7 +132,7 @@ async function runInApp(d: ProcDeps, src: Src, at: number, s: ProcSettings, shar
     chain: { name: s.plugin.name, slots: [{ key: "p", plugin: s.plugin.id, state: s.state, params: s.params, by: "" }] } },
     (p) => d.progress?.(share[0] + p * (share[1] - share[0])), d.signal);
   if (!made) return null;
-  const info = await d.media.importFile(made.file);
+  const info = await d.media.takeMade(made);
   return { saved: { b: info.hash, stamp }, n: info.frames };
 }
 

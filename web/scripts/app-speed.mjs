@@ -172,14 +172,22 @@ try {
     out.mixDry = await both(() => a.exportRender(opts({ kind: "mix", plugins: "off" })));
     const one = m.clips()[0];
     out.commit = await both(() => a.tools.commit(one.span.t), true);
+    out.commitAll = await both(() => a.tools.commitMany(tracks), true);
+    // The committed file is the page's own soon after (rec 1: its copy comes in behind the commit).
+    const nid = await a.tools.commit(one.span.t), hash = m.clips().find((c) => c.span.t === nid)?.blob;
+    const t0 = performance.now();
+    while (a.media.get(hash)?.app && performance.now() - t0 < 60_000) await new Promise((r) => setTimeout(r, 100));
+    out.copied = { app: performance.now() - t0, page: !!a.media.get(hash) && !a.media.get(hash).app };
+    a.undo.undo();
     out.process = await both(() => a.tools.process([one.id], { id: "Test:Bridge:Gain:1", name: "Test Gain" }, { gain: 0.5 }), true);
     return out;
   }, RUNS);
 
   const rows = [
     ["Mix, plug-ins printed (first)", results.mixFirst], ["Mix, plug-ins printed (again)", results.mix], ["Mix, no plug-ins", results.mixDry],
-    [`Stems (${TRACKS})`, results.stems], ["Measure Loudness", results.measure], ["Commit Track (one)", results.commit], ["Render with Plug-in (one clip)", results.process],
+    [`Stems (${TRACKS})`, results.stems], ["Measure Loudness", results.measure], ["Commit Track (one)", results.commit], [`Commit Track (all ${TRACKS})`, results.commitAll], ["Render with Plug-in (one clip)", results.process],
   ];
+  ok(results.copied.page, "a committed file is the window's own soon after", `${Math.round(results.copied.app)} ms after the commit`);
   const s = (ms) => `${(ms / 1000).toFixed(2)} s`;
   console.log(`\n${TRACKS} tracks of ${SECONDS} s, each through a plug-in; medians of ${RUNS}\n`);
   console.log("what                              page      app       faster");

@@ -55,7 +55,7 @@ import { INSERT_LINE } from "./ui/Inserts";
 import { units } from "./ui/TrackView";
 import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/client";
 import { DropoutLog, LinkDropWatch } from "./dropouts";
-import { commitProblem, commitTrack } from "./commit";
+import { commitProblem, commitTrack, commitTracks } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from "./kitMake";
@@ -6631,8 +6631,10 @@ commands.push(
     menuLabel: () => (trackIs((t) => !!t.off) ? "Make Active" : "Make Inactive"), enabled: () => trackIs((t) => !t.vca) },
   { id: "protect-track", label: "Protect Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) protectTracks(st.selectedTrack); },
     checked: () => !!st.selectedTrack && !!model.protectedBy(st.selectedTrack), enabled: () => trackIs((t) => !t.group && !t.vca) },
-  { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void commit(st.selectedTrack); },
-    enabled: () => trackIs((t) => !t.group && chains(model).some((x) => x.id === t.id) && !committing.has(t.id)) },
+  // Several selected tracks commit together (Leo 2026-11-30, rec 3): the selected ones with plug-ins on.
+  { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => void commit(commitPicks()),
+    menuLabel: () => (commitPicks().length > 1 ? `Commit ${commitPicks().length} Tracks` : "Commit Track"),
+    enabled: () => commitPicks().length > 0 && !commitPicks().some((id) => committing.has(id)) },
   { id: "combine-kit", label: "Combine into Kit", group: "Tracks", keys: [], run: () => void combineKit(kitPicks()),
     menuLabel: () => (kitPicks().length > 1 ? `Combine ${kitPicks().length} Tracks into Kit` : "Combine into Kit"),
     enabled: () => inApp && isMac && kitPicks().length > 1 && !kitPicks().some((id) => kitBusy.has(id)) },
@@ -7554,29 +7556,42 @@ function trackColors(n = 1): MenuEntry {
   return { id: "color", label: n > 1 ? `Color of ${n} Tracks` : "Track Color",
     items: TRACK.map((hex, i) => cmd(`track-color-${i}`, { swatch: hex })) };
 }
-// Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it.
+// Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it; several selected
+// tracks print together (rec 3), one Undo step.
 const committing = new Set<string>();
-async function commit(id: string) {
-  const t = model.track(id);
-  if (!t || !canEdit() || committing.has(id)) return;
-  const problem = commitProblem(model, t, bridge);
-  if (problem) { toast(problem); return; }
-  committing.add(id);
-  if (!await originalsFirst(media, model.clips().filter((c) => c.span.t === id).map((c) => c.blob), "Commit Track", "Commit")) { committing.delete(id); return; }
+/** The selected tracks Commit Track takes: audio tracks with plug-ins on (the selected one alone when only it is). */
+function commitPicks(): string[] {
+  const withFx = new Set(chains(model).map((x) => x.id));
+  return selTracks().filter((id) => { const t = model.track(id); return !!t && !t.group && withFx.has(id); });
+}
+async function commit(ids: string[]) {
+  ids = ids.filter((id) => !committing.has(id));
+  const tracks = ids.map((id) => model.track(id)).filter((t): t is NonNullable<typeof t> => !!t);
+  if (!tracks.length || !canEdit()) return;
+  for (const t of tracks) {
+    const problem = commitProblem(model, t, bridge);
+    if (problem) { toast(problem); return; }
+  }
+  const what = tracks.length > 1 ? `${tracks.length} tracks` : tracks[0].name;
+  for (const t of tracks) committing.add(t.id);
+  const done = () => { for (const t of tracks) committing.delete(t.id); };
+  if (!await originalsFirst(media, model.clips().filter((c) => ids.includes(c.span.t)).map((c) => c.blob), "Commit Track", "Commit")) { done(); return; }
   const release = holdReload("Commit Track"); // Reload (the update bar) asks first
   let shown = -1;
-  toast(`Committing ${t.name}…`);
+  toast(`Committing ${what}…`);
   try {
-    const nid = await commitTrack({ model, media, engine, bridge, undo, progress: (d) => {
+    const nids = await commitTracks({ model, media, engine, bridge, undo, progress: (d) => {
       const pct = Math.floor(d * 10) * 10;
-      if (pct !== shown) { shown = pct; toast(`Committing ${t.name}… ${pct}%`); }
-    } }, id);
-    st.selectedTrack = nid;
-    reveal(nid, null);
-    toast(`Committed ${t.name} to a new track. The original is muted with its plug-ins off; ${keyLabel("Mod+Z")} undoes it.`);
+      if (pct !== shown) { shown = pct; toast(`Committing ${what}… ${pct}%`); }
+    } }, tracks.map((t) => t.id));
+    st.selectedTrack = nids[0];
+    reveal(nids[0], null);
+    toast(tracks.length > 1
+      ? `Committed ${tracks.length} tracks to new tracks. The originals are muted with their plug-ins off; ${keyLabel("Mod+Z")} undoes it.`
+      : `Committed ${what} to a new track. The original is muted with its plug-ins off; ${keyLabel("Mod+Z")} undoes it.`);
   } catch (e) {
-    toast(`Couldn't commit ${t.name}: ${(e as Error).message}`);
-  } finally { committing.delete(id); release(); }
+    toast(`Couldn't commit ${what}: ${(e as Error).message}`);
+  } finally { done(); release(); }
 }
 // Right-clicking anywhere else while a menu is open just closes it.
 addEventListener("contextmenu", (ev) => {
@@ -9173,6 +9188,7 @@ function browserMenus(inWin = false): MenuEntry[] {
   /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
   tools: {
     commit: (id: string) => commitTrack({ model, media, engine, bridge, undo }, id),
+    commitMany: (ids: string[]) => commitTracks({ model, media, engine, bridge, undo }, ids),
     consolidate: (tracks: string[], s: number, e: number) => consolidate(toolDeps, tracks, s, e),
     process: (ids: string[], plugin: { id: string; name: string }, params: Record<string, number>) =>
       processClips({ model, media, bridge, project, undo }, model.clips().filter((c) => ids.includes(c.id)),

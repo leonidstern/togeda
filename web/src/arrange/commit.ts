@@ -6,13 +6,13 @@
 
 import type { BridgeClient } from "./bridge/client";
 import type { Engine } from "./engine";
-import { RATE, type Media } from "./media";
+import { RATE, type Media, type MediaInfo } from "./media";
 import { fxOff, type Model, type Track } from "./model";
 import { chains, printChains, SILENT, withExportEngine } from "./prints";
 import { bextChunk, withChunk } from "./bwf";
 import type { Undo } from "./undo";
 import { CONNECT_BRIDGE } from "./bridge/name";
-import { appMakesAudio, tracksInApp } from "./nativeExport";
+import { appMakesAudio, tracksInApp, type MadeFile } from "./nativeExport";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
 const TAIL = 6 * RATE;
@@ -78,74 +78,106 @@ function signature(model: Model, trackId: string): string {
 }
 
 /** Commits a track; returns the new track's id. Throws with a message for the person. */
-export function commitTrack(d: CommitDeps, trackId: string): Promise<string> {
-  return withExportEngine("Commit Track", () => commit(d, trackId));
+export async function commitTrack(d: CommitDeps, trackId: string): Promise<string> {
+  return (await commitTracks(d, [trackId]))[0];
 }
 
-async function commit(d: CommitDeps, trackId: string): Promise<string> {
+/**
+ * Commits several tracks at once (Leo 2026-11-30, rec 3): in the Togeda window the app prints them side by side,
+ * 4 at a time, as an export's chains; one Undo step. Returns the new tracks' ids, in the order given. Throws with
+ * a message for the person (the first track that can't be committed, or the first that fails).
+ */
+export function commitTracks(d: CommitDeps, trackIds: string[]): Promise<string[]> {
+  return withExportEngine("Commit Track", () => commit(d, trackIds));
+}
+
+/** Prints running side by side in the app: an export's PRINT_AT_ONCE (prints.ts, bridge NativeExport kPrintAtOnce). */
+const AT_ONCE = 4;
+
+async function commit(d: CommitDeps, trackIds: string[]): Promise<string[]> {
   const { model, engine } = d;
-  const t = model.track(trackId);
-  if (!t) throw new Error("That track is gone.");
-  const problem = commitProblem(model, t, d.bridge);
-  if (problem) throw new Error(problem);
+  const ids = [...new Set(trackIds)];
+  for (const id of ids) {
+    const t = model.track(id);
+    if (!t) throw new Error("That track is gone.");
+    const problem = commitProblem(model, t, d.bridge);
+    if (problem) throw new Error(problem);
+  }
   await engine.warps.idle();
-  const before = signature(model, trackId);
+  const jobs = ids.map((id) => {
+    const t = model.track(id)!;
+    const [s, e] = extent(model, t);
+    const start = model.ticksToFrames(s), end = model.ticksToFrames(e);
+    return {
+      id, s, start, end, before: signature(model, id), name: `${t.name} Committed`.slice(0, 64),
+      // Stamped at the first clip's time, so Spot to Original Time Stamp (here or in Pro Tools) finds its place.
+      stamp: model.startSeconds() + start / RATE, index: engine.exportIndexOf(id),
+      // Outboard gear plays in real time, in the page.
+      gear: t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x)),
+    };
+  });
   const m = engine.prepareExport(model, d.media);
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
-  const [s, e] = extent(model, t);
-  const start = model.ticksToFrames(s), end = model.ticksToFrames(e);
-  const name = `${t.name} Committed`.slice(0, 64);
-  // Stamped at the first clip's time, so Spot to Original Time Stamp (here or in Pro Tools) finds its place.
-  const stamp = model.startSeconds() + start / RATE;
-  // In the Togeda window the app prints it, straight into Audio Files (./nativeExport.ts); outboard gear plays in real time, in the page.
-  let made: File | null = null;
-  const index = engine.exportIndexOf(t.id);
-  if (appMakesAudio(d.bridge) && index !== undefined && !t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x))) {
-    try {
-      made = (await tracksInApp({ bridge: d.bridge, engine, model }, { start, end, tail: TAIL, prints: [t.id], stampAt: stamp,
-        passes: [{ key: t.id, name: `${name}.wav`, track: index, channels: 2 }] }, (p) => d.progress?.(p), d.signal))?.[0]?.file ?? null;
-    } catch (e) {
-      m._daw_export_end();
-      throw e;
+  const done = new Map<string, MadeFile | { l: Float32Array; r: Float32Array }>();
+  const shares = new Map<string, number>();
+  const tell = (id: string, p: number) => { shares.set(id, p); let sum = 0; for (const v of shares.values()) sum += v; d.progress?.(sum / jobs.length); };
+  try {
+    // In the Togeda window the app prints them, straight into Audio Files (./nativeExport.ts).
+    const inApp = appMakesAudio(d.bridge) ? jobs.filter((j) => j.index !== undefined && !j.gear) : [];
+    let next = 0, failed = false;
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, inApp.length) }, async () => {
+      for (let j; !failed && (j = inApp[next++]);) {
+        const made = (await tracksInApp({ bridge: d.bridge, engine, model }, { start: j.start, end: j.end, tail: TAIL, prints: [j.id],
+          stampAt: j.stamp, passes: [{ key: j.id, name: `${j.name}.wav`, track: j.index!, channels: 2 }] }, (p) => tell(j.id, p), d.signal)
+          .catch((e) => { failed = true; throw e; }))?.[0];
+        if (made) done.set(j.id, made);
+      }
+    }));
+    // The rest in the page, one after another (they share its export engine).
+    for (const j of jobs) {
+      if (done.has(j.id)) continue;
+      const { set, feed } = await printChains({ model, bridge: d.bridge, engine, m, start: j.start, end: j.end, tail: TAIL, only: [j.id], main: false,
+        signal: d.signal, progress: (p) => tell(j.id, p) });
+      feed.free();
+      const p = set.prints.get(engine.exportIndexOf(j.id)!)!, k = j.start - set.at;
+      // From the first clip to where the tail falls silent (ringout.ts: nothing past the end when it's silent there).
+      let last = set.frames - 1;
+      while (last >= j.end - set.at && Math.abs(p[last]) < SILENT && Math.abs(p[set.frames + last]) < SILENT) last--;
+      done.set(j.id, { l: p.slice(k, last + 1), r: p.slice(set.frames + k, set.frames + last + 1) });
     }
-  }
-  let audio: { l: Float32Array; r: Float32Array } | null = null;
-  if (made) m._daw_export_end();
-  else try {
-    const { set, feed } = await printChains({ model, bridge: d.bridge, engine, m, start, end, tail: TAIL, only: [t.id], main: false,
-      signal: d.signal, progress: d.progress });
-    feed.free();
-    const p = set.prints.get(engine.exportIndexOf(t.id)!)!, k = start - set.at;
-    // From the first clip to where the tail falls silent (ringout.ts: nothing past the end when it's silent there).
-    let last = set.frames - 1;
-    while (last >= end - set.at && Math.abs(p[last]) < SILENT && Math.abs(p[set.frames + last]) < SILENT) last--;
-    audio = { l: p.slice(k, last + 1), r: p.slice(set.frames + k, set.frames + last + 1) };
   } finally {
     m._daw_export_end();
   }
 
-  const info = await d.media.importFile(made ?? wav([audio!.l, audio!.r], `${name}.wav`, stamp));
-  const now = model.track(trackId);
-  if (!now) throw new Error("That track was deleted while it committed.");
-  if (signature(model, trackId) !== before) throw new Error(`${now.name} changed while it committed. Commit it again.`);
+  const infos = new Map<string, MediaInfo>();
+  for (const j of jobs) {
+    const r = done.get(j.id)!;
+    infos.set(j.id, "l" in r ? await d.media.importFile(wav([r.l, r.r], `${j.name}.wav`, j.stamp)) : await d.media.takeMade(r));
+  }
+  for (const j of jobs) {
+    const now = model.track(j.id);
+    if (!now) throw new Error("That track was deleted while it committed.");
+    if (signature(model, j.id) !== j.before) throw new Error(`${now.name} changed while it committed. Commit it again.`);
+  }
 
-  return d.undo.step("Commit Track", () => {
-    const id = model.addTrack(name, now.color);
-    const after = model.tracks()[model.tracks().findIndex((x) => x.id === trackId) + 1]?.id ?? null;
+  return d.undo.step(jobs.length > 1 ? `Commit ${jobs.length} Tracks` : "Commit Track", () => jobs.map((j) => {
+    const now = model.track(j.id)!, info = infos.get(j.id)!;
+    const id = model.addTrack(j.name, now.color);
+    const after = model.tracks()[model.tracks().findIndex((x) => x.id === j.id) + 1]?.id ?? null;
     model.moveTrack(id, after === id ? null : after);
     model.setTrack(id, { volumeDb: now.volumeDb, pan: now.pan });
     for (const [ret, [db, pre]] of Object.entries(now.sends)) model.setSend(id, ret, db, pre);
     if (now.out) model.setAudioTo(id, now.out);
     for (const target of ["vol", "pan"]) {
-      const lane = model.autoLane(trackId, target);
+      const lane = model.autoLane(j.id, target);
       if (!lane) continue;
       if (lane.pts.length) model.editAuto(id, target, { put: lane.pts.map((p) => ({ tick: p.tick, v: p.v, sub: p.sub })) });
       if (!lane.read) model.setAutoRead(id, target, false);
     }
-    model.addClip({ track: id, tick: s, blob: info.hash, frames: info.frames, name });
-    model.setFileStamp(info.hash, stamp, false);
-    model.setTrack(trackId, { mute: true });
-    for (const slot of now.fx) if (!fxOff(now, slot)) model.setFxBypass(trackId, slot.key, true);
+    model.addClip({ track: id, tick: j.s, blob: info.hash, frames: info.frames, name: j.name });
+    model.setFileStamp(info.hash, j.stamp, false);
+    model.setTrack(j.id, { mute: true });
+    for (const slot of now.fx) if (!fxOff(now, slot)) model.setFxBypass(j.id, slot.key, true);
     return id;
-  });
+  }));
 }

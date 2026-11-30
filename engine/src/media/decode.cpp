@@ -81,6 +81,7 @@ public:
     size_t read(float* out, size_t frames) override {
         return size_t(drwav_read_pcm_frames_f32(&wav_, frames, out));
     }
+    bool seekFrame(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame) == DRWAV_TRUE; }
 
 private:
     drwav wav_{};
@@ -105,6 +106,7 @@ public:
     size_t read(float* out, size_t frames) override {
         return size_t(drflac_read_pcm_frames_f32(flac_, frames, out));
     }
+    bool seekFrame(uint64_t frame) override { return drflac_seek_to_pcm_frame(flac_, frame) == DRFLAC_TRUE; }
 
 private:
     drflac* flac_ = nullptr;

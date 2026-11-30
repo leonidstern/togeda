@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "Decode.h"
 #include "Library.h"
 #include "NativeExport.h"
 #include "Analyze.h"
@@ -3000,12 +3001,22 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }).detach();
         return true;
     }
-    if (std::any_of(exports_.begin(), exports_.end(), [](const auto& e) { return !e.second.read; }))
-        return fail("busy", "An export is still running. Try again when it's done.");
-    if (t == "processRun") return processRun(sp, msg, req, project);
     // `to` "audio": Commit Track and Consolidate, into the project's Audio Files as its own sounds; "measure":
     // Measure Loudness, the mix measured and nothing written.
-    const bool toAudio = str(msg, "to", 10) == "audio", measureOnly = str(msg, "to", 10) == "measure";
+    const bool toAudio = t == "exportRun" && str(msg, "to", 10) == "audio", measureOnly = str(msg, "to", 10) == "measure";
+    {
+        // One export at a time; prints into Audio Files (several tracks committed at once) run beside each other.
+        int audio = 0;
+        bool other = false;
+        for (const auto& [id, e] : exports_) {
+            if (e.read) continue;
+            if (e.audio) audio++;
+            else other = true;
+        }
+        if (other || (audio && !toAudio) || audio >= kAudioAtOnce)
+            return fail("busy", "An export is still running. Try again when it's done.");
+    }
+    if (t == "processRun") return processRun(sp, msg, req, project);
     auto job = std::make_shared<ExportJob>();
     if (!base64Decode(str(msg, "snap", 64u << 20), job->snapshot) || job->snapshot.empty())
         return fail("native", "The project didn't arrive whole.");
@@ -3159,7 +3170,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
-    exports_[id] = {s.conn->id, cancel};
+    exports_[id] = {s.conn->id, cancel, false, toAudio};
     send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}, {"dir", u8(job->dir)}});
     auto onMain = onMain_;
     const int conn = s.conn->id;
@@ -3187,7 +3198,11 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         for (const auto& f : out.files) {
             files.push_back({{"key", f.key}, {"name", f.name}, {"path", u8(f.path)}, {"channels", f.channels},
                              {"peakDb", dbJson(f.peakDb)}, {"overs", f.overs}, {"size", f.size}});
-            if (toAudio && out.error.empty()) files.back()["hash"] = sha256File(f.path, cancel.get());
+            if (toAudio && out.error.empty()) {
+                files.back()["hash"] = sha256File(f.path, cancel.get());
+                // Its waveform, so the window takes the file without reading it back (rec 1).
+                if (const auto pk = peaksOf(f.path); !pk.empty()) files.back()["peaks"] = base64Encode(pk);
+            }
         }
         done["files"] = measureOnly ? json::array() : files;  // measured only: no file was written
         done["loudness"] = {{"lufs", dbJson(out.lufs)}, {"truePeak", dbJson(out.truePeak)}, {"lra", out.lra}, {"samplePeak", dbJson(out.samplePeak)}};
@@ -3337,10 +3352,13 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
         };
         const ProcessOut out = runProcess(*job, progress, *cancel);
         json done = {{"t", "exportDone"}, {"job", id}, {"files", json::array()}};
-        std::string hash;
+        std::string hash, peaks;
         if (!out.error.empty()) done["error"] = out.error;
-        else hash = sha256File(job->out, cancel.get());
-        onMain([this, conn, id, done, project, dir, hash, out, cancel, job = std::move(job)]() mutable {
+        else {
+            hash = sha256File(job->out, cancel.get());
+            if (const auto pk = peaksOf(job->out); !pk.empty()) peaks = base64Encode(pk);  // rec 1: no read-back for the waveform
+        }
+        onMain([this, conn, id, done, project, dir, hash, peaks, out, cancel, job = std::move(job)]() mutable {
             exports_.erase(id);
             if (!done.contains("error") && cancel->load()) done["error"] = "cancelled";
             if (!done.contains("error")) {
@@ -3353,6 +3371,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
                     offers_[o.token] = o;
                     done["files"].push_back({{"key", "process"}, {"name", o.name}, {"token", o.token}, {"hash", hash}, {"channels", out.channels},
                                              {"frames", out.frames}, {"size", out.size}, {"peakDb", nullptr}, {"overs", 0}});
+                    if (!peaks.empty()) done["files"].back()["peaks"] = peaks;
                 }
             }
             std::error_code ec;

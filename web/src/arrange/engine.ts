@@ -383,6 +383,7 @@ export class Engine {
     if (!this.mod || !hash) return -1;
     const m = media.get(hash);
     if (!m || !(m.frames > 0)) return -1;
+    if (m.app) return this.standIn(hash, m.version, m.frames, m.count);
     if (m.disk) return this.paged(media, hash, m.version, m.frames, m.count);
     if (!m.channels?.length) return -1;
     const a = { version: m.version, frames: m.frames, channels: m.channels };
@@ -412,6 +413,21 @@ export class Engine {
     const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
     a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
     this.adopt(media, hash, a, id);
+    return id;
+  }
+
+  /**
+   * A file the Togeda app made that this page has no samples of yet (media.ts takeMade, rec 1): a source with no
+   * pages, so the song names it and Native plays it from the project's folder; the browser engine hears silence
+   * until the page's own copy replaces it (as a proxy's original does).
+   */
+  private standIn(hash: string, version: number, frames: number, channels: number): number {
+    const known = this.sources.get(hash);
+    if (known?.version === version) return known.id;
+    if (known) return known.id;
+    const id = this.mod!._daw_source_paged(frames, channels);
+    if (id < 0) return -1;
+    this.sources.set(hash, { version, id });
     return id;
   }
 

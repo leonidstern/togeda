@@ -333,7 +333,9 @@ private:
         int conn = 0;
         std::shared_ptr<std::atomic<bool>> cancel;
         bool read = false;  // a picture read (pictureRead): runs beside an export
+        bool audio = false;  // a Commit's print into Audio Files: up to kAudioAtOnce run side by side
     };
+    static constexpr int kAudioAtOnce = 4;  // the page's commit.ts AT_ONCE
     std::map<int, ExportRun> exports_;
     std::shared_ptr<HardwareHub> mic_;  // setMic
     std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())

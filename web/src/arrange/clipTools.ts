@@ -16,7 +16,7 @@ import type { Clip, GainPt, Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 import type { Undo } from "./undo";
 import type { BridgeClient } from "./bridge/client";
-import { appMakesAudio, tracksInApp } from "./nativeExport";
+import { appMakesAudio, tracksInApp, type MadeFile } from "./nativeExport";
 
 export type ClipToolDeps = {
   model: Model; media: Media; engine: Engine;
@@ -85,7 +85,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   const m = engine.prepareExport(model, d.media);
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
   const start = model.ticksToFrames(s), end = model.ticksToFrames(e);
-  const rendered = new Map<string, Float32Array[] | File>();
+  const rendered = new Map<string, Float32Array[] | MadeFile>();
   const nameOf = (t: string) => {
     const inside = model.clips().filter((c) => c.span.t === t && !c.lane && !c.mute && c.span.s < e && c.span.s + model.lengthTicks(c) > s)
       .sort((a, b) => a.span.s - b.span.s);
@@ -99,7 +99,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
     });
     try {
       const made = await tracksInApp({ bridge: d.bridge, engine, model }, { start, end, tail: 0, prints: [], passes, stampAt: model.startSeconds() + start / RATE }, () => {});
-      for (const f of made ?? []) rendered.set(f.key, f.file);
+      for (const f of made ?? []) rendered.set(f.key, f);
     } catch (err) {
       m._daw_export_end();
       throw err;
@@ -132,7 +132,8 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   const placed: { t: string; hash: string; frames: number; name: string; color?: number }[] = [];
   for (const [t, chs] of rendered) {
     const { inside, name } = nameOf(t);
-    const info = await d.media.importFile(chs instanceof File ? chs : wav(chs, `${name.slice(0, 50)} Consolidated.wav`, model.startSeconds() + start / RATE)); // stamped at s (bwf.ts)
+    const info = Array.isArray(chs) ? await d.media.importFile(wav(chs, `${name.slice(0, 50)} Consolidated.wav`, model.startSeconds() + start / RATE)) // stamped at s (bwf.ts)
+      : await d.media.takeMade(chs);
     const colors = new Set(inside.map((c) => c.color));
     placed.push({ t, hash: info.hash, frames: info.frames, name, ...(colors.size === 1 && inside[0]?.color !== undefined ? { color: inside[0].color } : {}) });
   }

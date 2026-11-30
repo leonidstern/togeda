@@ -85,6 +85,8 @@ public:
     const AudioInfo& info() const { return info_; }
     // Reads up to `frames` interleaved float frames; returns frames read (0 at the end).
     virtual size_t read(float* interleaved, size_t frames) = 0;
+    // Moves to source frame `frame`, so the next read starts there; false when it can't (read up to it instead).
+    virtual bool seekFrame(uint64_t frame) { (void)frame; return false; }
 
 protected:
     AudioInfo info_;

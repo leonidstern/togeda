@@ -709,8 +709,23 @@ the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
   prints): 32-bit float, stamped, written to `export-tmp/<job>`, hashed and
   moved into the project's Audio Files (`SongFolders::placeAudio`: a free
   name, or the file already there with that sha256). `exportDone` files carry
-  `hash` and `frames`; the page reads them back (`openRead`) and imports them
-  as usual (songWrite skips them). commit.ts, clipTools.ts.
+  `hash`, `frames` and `peaks` (peaks-v1, base64, `peaksOf` in Decode.h).
+  The page doesn't wait to read them back (Leo 2026-11-30, recs 1, 3, 5, 6,
+  7 on Commit and Render): `media.takeMade` keeps the peaks, marks the file
+  `app` (the engine's stand-in source with no pages, so Native plays it from
+  Audio Files by its sha) and copies it into the page behind
+  (`openRead`, `importKnown`, then `loadPcm`). songWrite skips them.
+  commit.ts (`commitTracks`: several tracks, 4 at a time, one Undo step),
+  clipTools.ts, process.ts.
+- What a print decodes (`runExport`): only the files on clips of tracks a
+  pass hears (the track and what plays into it; every track for the mix),
+  and only from the start's preroll to the end plus tail (`decodeRange`:
+  WAV and FLAC seek, a zeroed buffer elsewhere; warp sources whole).
+  `runProcess` decodes only the selection. togeda-render skips sources no
+  `--print-input(s)` target plays (its decode cache keeps whole files).
+- Render with Plug-in keeps its print chain loaded 60 s while the settings
+  are the same (`keptRender` in nativeExport.ts; a fresh load once if the
+  kept one fails).
 - `processRun {project, chain (render:…), hash, ch?, from, to, tail, name,
   description, stampAt, bpm, num, den}`: Render with Plug-in
   (`NativeExport.h runProcess`, process.ts): a stretch of one file through a

@@ -1256,6 +1256,10 @@ follow, add one line here in the same PR.
   window was handed go into Audio Files from disk (`songAdopt`), the app writes the .togeda from parts
   (`songAssemble`, core/Zip.h), the Mac's microphone records and calibrates in Native (`nativeMic`, a beep out of
   the speakers), Share Copy is made with AVFoundation (`pictureRead` copy); Main's meters were already Native's.
+  Commit and Render speed (Leo 2026-11-30, "do recs" 1, 3, 5, 6, 7; not 2 binary read-back, 4 background commit):
+  the page uses an app-made file at once (peaks sent, played from Audio Files, its own copy read behind), prints
+  decode only the files and stretch they play, Commit Track takes several selected tracks (4 at a time, one Undo
+  step), Render with Plug-in keeps its chain loaded 60 s (docs/dev/bridge.md).
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

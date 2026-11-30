@@ -397,6 +397,9 @@ same plug-ins, or to save CPU.
   automation. Reverb and delay tails ring out after the last clip.
 - The original stays, muted and with its plug-ins off, so you can go back.
 - **Cmd+Z** undoes the whole Commit in one step.
+- To commit several tracks at once, select them and choose **Commit N
+  Tracks**. In the Togeda app they print side by side, four at a time, and
+  **Cmd+Z** undoes them all in one step.
 - It needs the Togeda app connected. A track that other tracks play into
   through their Output can't be committed. Commit those tracks first.
 - Commit Track and Export take turns: while one runs, the other asks you to
