@@ -51,12 +51,6 @@ std::string browserOf(const std::string& ua) {
     return "";
 }
 
-std::string waitingBrowser(const BridgeStatus& st) {
-    for (const auto& c : st.clients)
-        if (!c.app && !c.authed && !c.browser.empty()) return c.browser;
-    return "A browser";
-}
-
 std::string skippedReport(const BridgeStatus& st) {
     std::string out;
     for (const auto& s : st.skipped) {
@@ -73,7 +67,7 @@ PanelView makePanel(const PanelInput& in) {
     const int paired = pairedCount(st);
     // What the app is called here: Togeda, on a Mac and on Windows (Leo 2026-11-09).
     const std::string app = "Togeda";
-    const std::string togeda = "In Togeda in the browser, choose Open Togeda App, then type this code.";
+    const PanelButton open{PanelAction::OpenTogeda, "Open Togeda", true};
 
     if (!st.listening) {
         v.dot = PanelDot::Problem;
@@ -81,7 +75,7 @@ PanelView makePanel(const PanelInput& in) {
         v.hero = PanelHero::Message;
         v.message = st.error.empty() ? app + " couldn't start." : st.error;
         v.buttons = {{PanelAction::TryAgain, "Try Again", true}, {PanelAction::Help, "Help"}};
-        v.instruction = "Browsers can't use your plug-ins until it starts.";
+        v.instruction = "Your plug-ins can't play until it starts.";
     } else if (st.pairingPaused) {
         v.dot = PanelDot::Problem;
         v.status = "Pairing paused";
@@ -89,21 +83,13 @@ PanelView makePanel(const PanelInput& in) {
         v.message = "Pairing stopped";
         v.buttons = {{PanelAction::NewCode, "New Code", true}};
         v.instruction = "3 wrong codes were typed. Make a new code, then type it in Togeda.";
-    } else if (!paired || in.pairAnother) {
-        v.instruction = togeda;
-        if (tabWaiting(st)) {
-            // The site that asks is named, so a code is only typed where it belongs.
-            v.dot = PanelDot::Attention;
-            v.status = "Togeda is waiting for this code";
-            for (const auto& c : st.clients)
-                if (!c.authed && !c.app) v.instruction = "Type it in Togeda at " + hostOf(c.origin) + " to connect.";
-        } else if (paired) {
-            v.dot = PanelDot::Ok;
-            v.status = "Pair another browser";
-        } else {
-            v.dot = PanelDot::Idle;
-            v.status = "Waiting for Togeda";
-        }
+    } else if (tabWaiting(st)) {
+        // Only a page that may still pair asks (a dev user's, B3). The site that
+        // asks is named, so a code is only typed where it belongs.
+        v.dot = PanelDot::Attention;
+        v.status = "Togeda is waiting for this code";
+        for (const auto& c : st.clients)
+            if (!c.authed && !c.app) v.instruction = "Type it in Togeda at " + hostOf(c.origin) + " to connect.";
         v.hero = PanelHero::Code;
         v.code = spacedCode(st.code);
         if (st.codeLeftMs >= 0) {
@@ -116,10 +102,8 @@ PanelView makePanel(const PanelInput& in) {
                 v.codeNote = buf;
             }
         }
-        v.buttons = {{PanelAction::CopyCode, "Copy Code", true}};
-        v.buttons.push_back(in.pairAnother && paired ? PanelButton{PanelAction::Done, "Done"}
-                                                     : PanelButton{PanelAction::NewCode, "New Code"});
-    } else {
+        v.buttons = {{PanelAction::CopyCode, "Copy Code", true}, {PanelAction::NewCode, "New Code"}};
+    } else if (paired) {
         v.dot = PanelDot::Ok;
         v.status = paired == 1 ? "Connected" : std::to_string(paired) + " browsers connected";
         v.hero = PanelHero::Browsers;
@@ -131,8 +115,15 @@ PanelView makePanel(const PanelInput& in) {
                                   browserDetail(c)});
         }
         if (paired > 2) v.moreBrowsers = "+" + plural(paired - 2, "more browser", "more browsers");
-        v.buttons = {{PanelAction::PairAnother, "Pair Another Browser"}};
+        v.buttons = {open};
         v.instruction = in.menu ? "" : "Plug-ins keep running when this window is closed.";
+    } else {
+        v.dot = PanelDot::Ok;
+        v.status = "Ready";
+        v.hero = PanelHero::Message;
+        v.message = "Plug-ins ready";
+        v.buttons = {open};
+        v.instruction = "Your projects play them in the Togeda window.";
     }
 
     // Plug-ins
@@ -160,19 +151,10 @@ PanelView makePanel(const PanelInput& in) {
     if (st.midiOpen.size() > 1) midi += " and " + std::to_string(st.midiOpen.size() - 1) + " more";
     v.rows.push_back({"MIDI", midi});
 
-    // Safari (Mac, until set up), else CPU
-    if (in.mac && st.listening && !st.certError.empty()) {
-        v.rows.push_back({"Safari", "Can't connect: " + st.certError});
-    } else if (in.mac && st.listening && st.tls && !in.safariTrusted) {
-        PanelRow safari{"Safari", "Not set up"};
-        safari.hasLink = true;
-        safari.link = {PanelAction::SetUpSafari, "Set Up\xE2\x80\xA6"};
-        v.rows.push_back(safari);
-    } else {
-        char buf[48];
-        std::snprintf(buf, sizeof buf, "%.0f%% of one core", st.cpu);
-        v.rows.push_back({"CPU", buf});
-    }
+    // CPU
+    char cpu[48];
+    std::snprintf(cpu, sizeof cpu, "%.0f%% of one core", st.cpu);
+    v.rows.push_back({"CPU", cpu});
 
     // Footer
     const PanelButton settings{PanelAction::Settings, "Settings\xE2\x80\xA6"};
@@ -180,7 +162,7 @@ PanelView makePanel(const PanelInput& in) {
     if (in.installing) {
         v.footer = "Installing " + in.update + "\xE2\x80\xA6";
     } else if (!in.update.empty()) {
-        v.footer = "Update " + in.update + " installs when no browser is connected.";
+        v.footer = "Update " + in.update + " is ready to install.";
         v.footerButtons.push_back({PanelAction::InstallUpdate, "Install Now", true});
     } else {
         v.footer = "Version " + in.version;
@@ -201,7 +183,6 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     st.cpu = 4;
     st.midiOpen = {"Launchkey Mini 37"};
     in.version = "0.1.130";
-    in.safariTrusted = true;
     BridgeStatus::Client chrome;
     chrome.origin = "https://studio.togeda.app";
     chrome.name = "Chrome";
@@ -209,15 +190,15 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     chrome.tracks = 3;
     chrome.instances = 5;
     chrome.ageMs = 60000;
-    if (state == "waiting") {
+    BridgeStatus::Client tab;  // a page waiting for the code
+    tab.origin = "http://localhost:5173";
+    tab.ageMs = 4000;
+    if (state == "ready") {
         st.midiOpen.clear();
-        in.safariTrusted = false;
     } else if (state == "tab") {
-        BridgeStatus::Client tab;
-        tab.origin = "https://studio.togeda.app";
-        tab.ageMs = 4000;
         st.clients = {tab};
     } else if (state == "ending") {
+        st.clients = {tab};
         st.code = "946433";
         st.codeLeftMs = 42 * 1000;
     } else if (state == "paused") {
@@ -234,9 +215,6 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
         firefox.name = "Firefox";
         st.clients = {chrome, safari, firefox};
         st.running = 12;
-    } else if (state == "another") {
-        st.clients = {chrome};
-        in.pairAnother = true;
     } else if (state == "scanning") {
         st.plugins = 140;
         st.scanning = true;
