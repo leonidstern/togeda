@@ -326,6 +326,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e automation-e2e "$R"
   run_e2e bitwig-recs-e2e "$R"
   run_e2e scenes-arrange-e2e "$R"
+  # Sample cutting (Leo 2026-11-30): Quantize Audio's hits fixed by hand and Separate, Separate Clip at Transients
+  # and on Grid, Find Loop's list and Make Loop (silent, about 15 s).
+  run_e2e cutting-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-e2e "$R"
   run_e2e picture-pins-e2e "$R"
@@ -426,6 +429,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # Loops from recordings (Leo 2026-11-29): a made-up jam's bars and seams, a picked loop bounced and its seams
   # checked (never played), copy keeping warp, sounds hearing a loop's tempo over its name (about 6 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e loop-test
+  # Sample cutting for agents (Leo 2026-11-30): split --hits/--every/--at, hits, trim and slip, heal, cut, normalize,
+  # reverse, consolidate where togeda-render is built (about 8 s, silent).
+  run_e2e cutting-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).

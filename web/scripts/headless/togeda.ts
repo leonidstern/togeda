@@ -17,7 +17,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { presetName } from "../../src/arrange/presetName";
-import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole, type WarpMode } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { bextChunk } from "../../src/arrange/bwf";
@@ -29,6 +29,7 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
+import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
 import { editHits, gridLines, normalGains, peakDb, piecesAt, PRE_HIT, reversedPlace } from "../../src/arrange/cutting";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
@@ -2096,12 +2097,6 @@ function loopLine(x: LoopFound, n: number, where?: string): string {
   return `${n}  ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} (${x.bars} bar${x.bars === 1 ? "" : "s"})  ${clock(x.s)}-${clock(x.e)}  ${x.bpm} BPM  score ${x.score}  repeats ${x.repeats}${where ? `  ${where}` : ""}\n` +
     `   seam${x.shift ? ` (end moved ${r1((x.shift / RATE) * 1000)} ms to line up, ${Math.round(x.match * 100)}% alike)` : ""}: tail ${s.cutTailDb} dB, carry-in ${s.carryInDb} dB, level ${s.levelDb > 0 ? "+" : ""}${s.levelDb} dB, tone ${s.toneDb} dB, drift ${x.driftMs} ms  ${x.notes.length ? x.notes.join("; ") : "clean"}`;
 }
-/** The list shown (and what --pick counts in): the best of each length first, so a 4 or 8 bar phrase isn't hidden under 1 bar loops, then the rest; by score. */
-const bestLoops = (loops: LoopFound[], max: number) => {
-  // The same order whatever --max is (--pick n is the n-th line of any list): each length's best by score, then the rest by score.
-  const lead = [...new Set(loops.map((x) => x.bars))].map((L) => loops.find((x) => x.bars === L)!).sort((x, y) => y.score - x.score || y.bars - x.bars);
-  return [...lead, ...loops.filter((x) => !lead.includes(x))].slice(0, max);
-};
 /** A warning when most loops' bar lines miss the playing (the tempo found is wrong, or it changes). */
 const offGridWarning = (loops: LoopFound[]) => {
   const off = loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks drift"))).length;
@@ -4384,61 +4379,22 @@ export const OPS: Record<string, Op> = {
       }
       const pick = top[num(a.flags.pick, "pick") - 1];
       if (!pick) throw new Error(`--pick ${a.flags.pick}: 1 to ${top.length}`);
-      const [n, d] = m.sig(), barTicks = (PPQ * 4 * n) / d;
-      const at = a.flags.at !== undefined ? tick(o, String(a.flags.at)) : Math.round((c.span.s + m.srcToTicks(c, pick.s - c.span.o)) / barTicks) * barTicks;
-      const t = a.flags.track && a.flags.track !== "new" ? track(o, String(a.flags.track)).id : m.addTrack(`${c.name} Loop`);
-      if (!m.fitsAt(c.id, t, true)) throw new Error(kindClash(c, m.track(t)));
-      const id = m.copyClip(c.id, { t, s: at, o: pick.s, n: pick.e - pick.s });
-      if (!id) throw new Error(`${m.track(t)?.name} is protected`);
-      // No crossfade or fades carried over from the recording's clip.
-      m.setFades([{ id, fades: [0, 0, "eqp", "eqp"], xf: null }]);
-      m.setClip(id, { name: `${c.name} Loop` });
-      const lines = [`${c.name} ${pick.bars === 1 ? `bar ${pick.bar + 1}` : `bars ${pick.bar + 1}-${pick.bar + pick.bars}`} → ${m.track(t)?.name} at ${bar(o, at)}  #${id}`];
-      // Exactly its bars at the project's tempo: Warp at its own tempo, a marker on each of its bar lines (a jam's
-      // bars aren't all the same length), unless it already fits to a millisecond.
-      const beats = pick.bars * n * (4 / d), proj = m.bpmAt(at);
-      const fits = Math.abs((pick.e - pick.s) - (beats * 60 * RATE) / proj) < RATE * 0.001;
-      if (!a.flags["no-warp"] && !fits) {
-        const mode = String(a.flags.mode ?? "complex");
-        if (!["complex", "repitch", "beats"].includes(mode)) throw new Error("--mode complex, repitch or beats");
-        // Its tempo to the last digit (the list's is rounded): a length a part of a tick off whole bars left the first
-        // repeat's start 12 frames before the loop's end, too far apart for the engine to crossfade them (Mac test 2026-11-29).
-        m.setWarp(id, { on: true, mode: mode as "complex", transpose: c.warp?.transpose ?? 0, formants: !!c.warp?.formants }, (beats * 60 * RATE) / (pick.e - pick.s));
-        const w0 = m.clipById(id)!, map = m.warpMap(w0);
-        if (map && pick.driftMs > 1) {
-          const b0 = map.beat(pick.s), per = beats / pick.bars;
-          m.setWarpMarkers(id, pick.lines.map((f, k) => ({ f, b: b0 + k * per })));
-        }
-        lines.push(`  warped (${mode}) from its own ${pick.bpm} BPM to ${r1(proj)}${pick.driftMs > 1 ? `, its ${pick.bars + 1} bar lines on the grid` : ""}`);
-      }
-      // Repeats end to end, each crossfaded in from the audio before the loop (what the player led into it with), or
-      // with --wrap (rec 2) the take playing on past each seam (its ringing tail with it) into the repeat over a beat.
-      // --times counts the clip's own length (a warped length can be a part of a tick off whole bars).
-      const end = a.flags.to !== undefined ? tick(o, String(a.flags.to)) : at + (a.flags.times !== undefined ? num(a.flags.times, "times") : 4) * m.lengthTicks(m.clipById(id)!);
-      const reps = m.loopClip(id, end);
+      const mode = String(a.flags.mode ?? "complex");
+      if (!["complex", "repitch", "beats"].includes(mode)) throw new Error("--mode complex, repitch or beats");
+      const t = a.flags.track && a.flags.track !== "new" ? track(o, String(a.flags.track)).id : undefined;
+      if (t && !m.fitsAt(c.id, t, true)) throw new Error(kindClash(c, m.track(t)));
       const wrap = a.flags.wrap !== undefined;
-      if (reps.length && wrap) {
-        const src = m.clipById(id)!, beat = Math.round((pick.e - pick.s) / (pick.bars * beatsOf(a, m.sig())));
-        const post = Math.min(a.flags.wrap === true ? beat : Math.round((num(a.flags.wrap, "wrap") / 1000) * RATE * m.warpSpeed(src)), Math.floor((pick.e - pick.s) / 2));
-        // Equal gain when what plays on past the end is what the start plays (they add up to one), equal power when
-        // it's other playing (a chord change: equal gain would dip 3 dB in the middle).
-        let alike = 0;
-        try {
-          const ch = pcmOf(path), mid = (i: number) => ch.reduce((t, c) => t + (c[i] ?? 0), 0);
-          let xy = 0, xx = 0, yy = 0;
-          for (let i = 0; i < post; i++) { const x = mid(pick.e + i), y = mid(pick.s + i); xy += x * y; xx += x * x; yy += y * y; }
-          alike = xy / Math.sqrt(xx * yy + 1e-20);
-        } catch { /* equal power */ }
-        const shape = alike >= 0.9 ? "lin" as const : "eqp" as const;
-        if (post > 0) m.setFades(reps.map((r) => ({ id: r, fades: [post, 0, shape, "eqp"] as Fades, xf: 0, xs: shape })));
-      } else if (reps.length && xfMs > 0) {
-        const src = m.clipById(id)!, pre = Math.min(Math.round((xfMs / 1000) * RATE * m.warpSpeed(src)), pick.s, Math.floor((pick.e - pick.s) / 4));
-        if (pre > 0) m.setFades(reps.map((r) => ({ id: r, fades: [0, 0, "eqp", "eqp"] as Fades, xf: pre })));
-      }
-      // The first starts on a 2 ms fade-in (it has no repeat before it to cross from), the last ends on a 10 ms fade-out.
-      if (reps.length) { const fc = m.clipById(id)!; m.setFades([{ id, fades: [Math.min(Math.round(0.002 * RATE), Math.floor(fc.span.n / 4)), 0, "eqp", "eqp"], xf: null }]); }
-      const last = reps.length ? reps[reps.length - 1] : id, lc = m.clipById(last)!;
-      m.setFades([{ id: last, fades: [last === id ? Math.min(Math.round(0.002 * RATE), Math.floor(lc.span.n / 4)) : lc.fades?.[0] ?? 0, Math.min(Math.round(0.01 * RATE), Math.floor(lc.span.n / 4)), lc.fades?.[2] ?? "eqp", "eqp"], xf: lc.xf }]);
+      const placed = placeLoop(m, c, pick, {
+        at: a.flags.at !== undefined ? tick(o, String(a.flags.at)) : undefined, track: t,
+        times: a.flags.times !== undefined ? num(a.flags.times, "times") : undefined, to: a.flags.to !== undefined ? tick(o, String(a.flags.to)) : undefined,
+        xfMs, wrap: !wrap ? undefined : a.flags.wrap === true ? true : (num(a.flags.wrap, "wrap") / 1000) * RATE,
+        alike: wrap ? (s0, e0, n0) => { try { return alikeIn(pcmOf(path))(s0, e0, n0); } catch { return 0; } } : undefined, // equal power when unread
+        mode: mode as WarpMode, noWarp: !!a.flags["no-warp"], beatsPerBar: beatsOf(a, m.sig()), rate: RATE,
+      });
+      const { id, reps } = placed, at = m.clipById(id)!.span.s, proj = m.bpmAt(at);
+      const lines = [`${c.name} ${pick.bars === 1 ? `bar ${pick.bar + 1}` : `bars ${pick.bar + 1}-${pick.bar + pick.bars}`} → ${m.track(placed.track)?.name} at ${bar(o, at)}  #${id}`];
+      if (placed.warped) lines.push(`  warped (${mode}) from its own ${pick.bpm} BPM to ${r1(proj)}${pick.driftMs > 1 ? `, its ${pick.bars + 1} bar lines on the grid` : ""}`);
+      const last = reps.length ? reps[reps.length - 1] : id;
       const endAt = bar(o, Math.round(m.clipEnd(m.clipById(last)!)));
       lines.push(`  ${reps.length + 1} time${reps.length ? "s" : ""} to ${endAt}${reps.length ? wrap ? ", the take playing on over each seam into the repeat" : xfMs > 0 ? `, ${xfMs} ms crossfade into each repeat` : "" : ""}`);
       if (!wrap && pick.notes.some((x) => x.startsWith("cuts a tail"))) lines.push("  it cuts a tail: --wrap lets the take ring on over each seam");

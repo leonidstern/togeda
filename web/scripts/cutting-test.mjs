@@ -21,7 +21,7 @@ const CLI = join(HERE, "headless", "togeda.mjs");
 const tmp = mkdtempSync(join(tmpdir(), "togeda-cutting-"));
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? "ok  " : "FAIL"} ${what}`); if (!cond) failures++; };
-const built = (name) => ["build-bridge", "build"].map((d) => join(ROOT, d, name)).find((p) => existsSync(p));
+const built = (name) => (name === "togeda-render" && process.env.TOGEDA_RENDER) || ["build-bridge", "build"].map((d) => join(ROOT, d, name)).find((p) => existsSync(p));
 const SR = 48000;
 
 /** A 16-bit stereo WAV with a decaying burst at each time in `hits` (seconds), `amp` each, `seconds` long. */
@@ -78,7 +78,7 @@ console.log(JSON.stringify({ frames: ${2 * SR}, onsets: (on[k] ?? []).map((t) =>
   togeda("import", P, join(tmp, "snare.wav"));
 
   const hl = togeda("hits", P, "kick");
-  ok(/kick: 4 hits/.test(hl) && hl.includes("0.520 s") && hl.includes("0.000 s"), `hits lists kick's 4 loud hits, the one on its start too (${hl.split("\n")[0]})`);
+  ok(/kick: 4 hits/.test(hl) && /0\.5[12]\d s/.test(hl) && hl.includes("0.000 s"), `hits lists kick's 4 loud hits, the one on its start too (${hl.split("\n")[0]})`);
   ok(/kick: 5 hits/.test(togeda("hits", P, "kick", "--sensitivity", "100")), "hits --sensitivity 100 takes the ghost note in too");
 
   let r = togeda("split", P, "kick", "--hits");

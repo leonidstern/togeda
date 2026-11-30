@@ -272,6 +272,8 @@ export type Ctx = {
   };
   /** Quantize Audio (ui/QuantizeSheet.tsx, ../quantize.ts). */
   quantize: QuantizeApi;
+  /** Find Loop (ui/LoopSheet.tsx, ../loops.ts). */
+  loops: LoopApi;
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
@@ -478,6 +480,17 @@ export function useApp(): Ctx {
 }
 
 /** What the Quantize Audio sheet asks of the page (main.tsx). */
+export type LoopApi = {
+  /** Open with: the clip's name, how far finding got, and the loops found, best first. */
+  info(): { name: string; status: "finding" | "ready" | "error"; text: string;
+    rows: { n: number; bars: number; where: string; time: string; bpm: number; score: number; notes: string[]; tail: boolean }[] } | null;
+  /** Loops that stretch on the timeline and plays it. */
+  listen(n: number): void;
+  /** Makes loop n on a new track, `times` times (one undo step); `ring`: the take plays on over each seam. */
+  make(n: number, o: { times: number; ring: boolean }): { ok: boolean; text: string };
+  close(): void;
+};
+
 export type QuantizeApi = {
   /** Open with: the tracks, where, and the settings to start from. */
   info(): { tracks: { id: string; name: string }[]; where: string; start: QuantizeSettings; edits: { added: number; removed: number }; alt: string } | null;

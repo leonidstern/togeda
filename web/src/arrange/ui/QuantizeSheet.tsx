@@ -55,7 +55,7 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
   const slices = v.method === "slices";
   const count = shown.waiting ? `Finding the hits in “${shown.waiting}”…`
     : !shown.cuts ? "No hits found with these settings."
-    : `${shown.cuts} hit${shown.cuts === 1 ? "" : "s"}, ${shown.moving} to move.`;
+    : `${shown.cuts} hit${shown.cuts === 1 ? "" : "s"} found, ${shown.moving} to move.`;
   const byHand = [info.edits.added && `${info.edits.added} added`, info.edits.removed && `${info.edits.removed} taken out`].filter(Boolean).join(", ");
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); const r = quantize.apply(v); if (!r.ok) setError(r.text); }}>

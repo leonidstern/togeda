@@ -70,7 +70,7 @@ import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
 import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
-import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
+import type { Calibration, Ctx, LocalState, LoopApi, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { keepRollPrefs, rollPrefs } from "./rollPrefs";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -106,6 +106,8 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
+import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
+import type { LoopFound } from "./loops";
 import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
@@ -1028,6 +1030,98 @@ function openQuantize() {
   ui.bump();
 }
 
+// ---------- Find Loop (./loops.ts, ./loopPlace.ts, ui/LoopSheet.tsx; sample cutting pick 4) ----------
+
+/** What Find Loop shows: the clip, how far it got, and the loops found (best of each length first). */
+let loopState: { clip: string; name: string; status: "finding" | "ready" | "error"; text: string; loops: LoopFound[]; ch: Float32Array[]; bpb: number } | null = null;
+let loopWorker: Worker | null = null, loopAsk = 0;
+const LOOP_MAX = 8;
+/** The bars and hits of the selected clip's take, then its loops, found in a worker. */
+async function openFindLoop() {
+  if (!canEdit()) return;
+  const c = selectedClips().find((x) => !x.lane && !!x.blob && !x.notes);
+  if (!c) { toast("Select an audio clip of a long take first: Find Loop finds the cleanest 1 to 16 bar loops in it."); return; }
+  const sig = model.sig(), bpb = Math.max(2, Math.round((sig[0] * 4) / sig[1]));
+  const me = ++loopAsk;
+  loopState = { clip: c.id, name: c.name, status: "finding", text: `Finding the bars in “${c.name}”…`, loops: [], ch: [], bpb };
+  if (stripOpen) stripApi.close();
+  if (quantOpen) quantizeApi.close();
+  ui.bump();
+  const fail = (text: string) => { if (me === loopAsk && loopState) { loopState = { ...loopState, status: "error", text }; ui.bump(); } };
+  try {
+    await media.ensure(c.blob!);
+    const all = await media.pcm(c.blob!);
+    if (!all?.length) return fail(`The audio of “${c.name}” isn't loaded yet. Try again in a moment.`);
+    const ch = c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2);
+    const grid = await engine.warps.beats(media, c.blob!);
+    let on = engine.warps.onsets(media, c.blob!);
+    for (let i = 0; !on && i < 150 && me === loopAsk; i++) { await new Promise((r) => setTimeout(r, 200)); on = engine.warps.onsets(media, c.blob!); }
+    if (me !== loopAsk) return;
+    if (!grid || grid.beats.length < bpb * 2) return fail(`No steady beat in “${c.name}”, so there are no bars to loop.`);
+    const beats = Array.from(grid.beats), bars: number[] = [];
+    for (let j = grid.downbeat % bpb; j < beats.length; j += bpb) bars.push(beats[j]);
+    loopWorker ??= new Worker(new URL("./loops-worker.ts", import.meta.url), { type: "module" });
+    const found = await new Promise<{ loops?: LoopFound[]; error?: string }>((done) => {
+      const w = loopWorker!;
+      w.onmessage = (e: MessageEvent<{ id: number; loops?: LoopFound[]; error?: string }>) => { if (e.data.id === me) done(e.data); };
+      w.onerror = () => done({ error: "Find Loop stopped working. Try again." });
+      w.postMessage({ id: me, input: { ch, rate: RATE, bars, beats, downbeat: grid.downbeat, onsets: on ? Array.from(on) : [], beatsPerBar: bpb, from: c.span.o, to: c.span.o + c.span.n, xfMs: 15 } });
+    });
+    if (me !== loopAsk || !loopState) return;
+    if (found.error) return fail(found.error);
+    const loops = bestLoops(found.loops ?? [], LOOP_MAX);
+    if (!loops.length) return fail(`No loop found in “${c.name}”: it's shorter than a whole bar, or quiet.`);
+    loopState = { ...loopState, status: "ready", text: "", loops, ch };
+    ui.bump();
+  } catch (e) { fail((e as Error).message); }
+}
+/** A loop's place on the timeline now (it's found in the clip's audio). */
+function loopTicks(x: LoopFound): { s: number; e: number } | null {
+  const c = loopState && model.clipById(loopState.clip);
+  if (!c) return null;
+  return { s: c.span.s + model.srcToTicks(c, x.s - c.span.o), e: c.span.s + model.srcToTicks(c, x.e - c.span.o) };
+}
+const loopApi: LoopApi = {
+  info() {
+    if (!loopState) return null;
+    const clock = (f: number) => { const t = f / RATE, m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(1).padStart(4, "0")}`; };
+    return {
+      name: loopState.name, status: loopState.status, text: loopState.text,
+      rows: loopState.loops.map((x, i) => ({
+        n: i + 1, bars: x.bars, where: x.bars === 1 ? `Bar ${x.bar + 1}` : `Bars ${x.bar + 1}–${x.bar + x.bars}`,
+        time: `${clock(x.s)}–${clock(x.e)}`, bpm: Math.round(x.bpm * 10) / 10, score: Math.round(x.score), notes: x.notes, tail: x.notes.some((t) => t.startsWith("cuts a tail")),
+      })),
+    };
+  },
+  listen(n) {
+    const x = loopState?.loops[n - 1], t = x && loopTicks(x);
+    if (!t) return;
+    st.loop = { on: true, s: t.s, e: t.e };
+    applyLoop();
+    locate(t.s);
+    if (!engine.playing()) play();
+    ui.bump();
+  },
+  make(n, o) {
+    const x = loopState?.loops[n - 1], c = loopState && model.clipById(loopState.clip);
+    if (!x || !c || !loopState || !canEdit()) return { ok: false, text: "The clip isn't there any more." };
+    const ch = loopState.ch, bpb = loopState.bpb;
+    let got: ReturnType<typeof placeLoop> | null = null;
+    try {
+      undo.step("Make Loop", () => { got = placeLoop(model, c, x, { times: o.times, wrap: o.ring ? true : undefined, alike: alikeIn(ch), beatsPerBar: bpb, rate: RATE }); });
+    } catch (e) { return { ok: false, text: (e as Error).message }; }
+    const made = got as ReturnType<typeof placeLoop> | null;
+    if (!made) return { ok: false, text: "Couldn't make the loop." };
+    loopApi.close();
+    select([made.id, ...made.reps]);
+    reveal(made.track, model.clipById(made.id)?.span.s ?? null);
+    const text = `Made a ${plural(x.bars, "bar")} loop of “${c.name}” on ${model.track(made.track)?.name ?? "a new track"}, ${plural(made.reps.length + 1, "time")}. ${keyLabel("Mod+Z")} undoes it.`;
+    toast(text);
+    return { ok: true, text };
+  },
+  close() { loopAsk++; loopState = null; ui.bump(); },
+};
+
 /**
  * Pro Tools' Edit › Separate Clip › At Transients and On Grid (sample cutting pick 1): the selected
  * clips, or the range, cut at every hit in each track's own audio (Quantize Audio's sensitivity) or
@@ -1107,6 +1201,7 @@ const ctx: Ctx = {
   fades: fadesApi,
   strip: stripApi,
   quantize: quantizeApi,
+  loops: loopApi,
   session: newSession(),
   browse: {
     preview,
@@ -5979,6 +6074,7 @@ commands.push(
   { id: "trim-start", label: "Trim Start to Insert Line", group: "Edit", keys: ["Alt+Shift+["], run: () => trimToEdit("start"), enabled: () => hasClips() || !!mark },
   { id: "trim-end", label: "Trim End to Insert Line", group: "Edit", keys: ["Alt+Shift+]"], run: () => trimToEdit("end"), enabled: () => hasClips() || !!mark },
   // Pro Tools' Cmd+H hides the browser on a Mac.
+  { id: "find-loop", label: "Find Loop…", group: "Edit", keys: [], run: () => void openFindLoop(), enabled: hasSel },
   { id: "separate-hits", label: "Separate Clip at Transients", group: "Edit", keys: [], run: () => separateAt("transients"), enabled: hasSel },
   { id: "separate-grid", label: "Separate Clip on Grid", group: "Edit", keys: [], run: () => separateAt("grid"), enabled: hasSel },
   { id: "heal", label: "Heal", group: "Edit", keys: isMac ? ["Mod+J"] : ["Mod+H", "Mod+J"], run: heal, enabled: hasSel },
@@ -6598,6 +6694,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       ...takeItems,
       { id: "split-here", label: "Split Here", edit: true, disabled: !one, run: () => { if (one) splitKeep([one], at); } },
       { id: "separate-menu", label: "Separate Clip", items: [cmd("separate-hits"), cmd("separate-grid")] },
+      cmd("find-loop"),
       { id: "trim", label: "Trim", items: [
         { id: "trim-start-here", label: "Trim Start to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
         { id: "trim-end-here", label: "Trim End to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
@@ -8227,7 +8324,7 @@ const menuBar = (() => {
         cmdItem("normalize"), "-",
         cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("start-to-playhead"), cmdItem("end-to-playhead"), cmdItem("quantize-starts"), cmdItem("quantize-audio"),
         sub("clip:nudge", "Nudge", [cmdItem("nudge-left"), cmdItem("nudge-right"), cmdItem("nudge-frame-left"), cmdItem("nudge-frame-right")]), "-",
-        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), "-",
+        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), cmdItem("find-loop"), "-",
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
         // Pick 52: MIDI clips as a .mid (a part per track).
         act("clip:save-mid", "Save as MIDI File…", () => {
@@ -8426,6 +8523,8 @@ function browserMenus(inWin = false): MenuEntry[] {
   /** Tests: the toolbar's More menu tree in a browser (the menu bar's menus). */
   menuTree: () => browserMenus(),
   menus: () => menuReport(),
+  /** Tests: selects clips (by id), as a click would. */
+  select: (ids: string[]) => select(ids),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => { const c = commands.find((x) => x.id === id); if (c) { cmdFrom = "panel"; c.run(); } },
   rulerH: RULER_H,
