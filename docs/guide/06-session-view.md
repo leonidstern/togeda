@@ -4,10 +4,8 @@
 while the project plays, as in Ableton Live. Try out arrangements, play
 over the parts of a song, or audition ideas without touching the timeline.
 
-Press **Cmd+=** to open it, as Pro Tools' Mix window, or click the view icon
-at the bottom right. With
-[Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)
-press **Tab**, and with Logic keys **Option+V** or **X**.
+Press **Tab** to open it, as in Live, or **Cmd+=**, as Pro Tools' Mix
+window, or click the view icon at the bottom right.
 
 Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With
@@ -21,6 +19,8 @@ column stay on the right.
 **Load up your ideas.**
 
 - Drop audio from the browser, or a clip from the arrangement, on a slot.
+  A MIDI track's slots hold MIDI clips, with their notes drawn in the slot;
+  audio goes on audio tracks.
 - **Make Scenes from Sections** builds one scene per section of the
   arrangement, so you can jam over the parts of your song.
 - **Add Scene** adds an empty row. Double-click a scene or clip name to rename
@@ -47,6 +47,30 @@ column stay on the right.
   to Arrangement** puts it back. It shows under Main's name here, and on its
   own line above the track headers in the arrangement.
 
+## Scenes beside the timeline
+
+**Audition versions without leaving the arrangement.** Once a project has
+scenes, the clip launcher sits between the track headers and the timeline,
+as in Bitwig: one column per scene, a small strip per track at the top of its row.
+When an agent posts several versions of a part as scenes, you play each one
+against the song and keep the one you like.
+
+![The clip launcher beside the timeline, a scene playing](images/clip-launcher.png)
+
+- Click a scene's **Launch** to play its clips on their tracks. Click a
+  cell's triangle, or double-click the cell, to play just that one. Those
+  tracks' arrangement clips grey out while the scene plays over them.
+- **Back to Arrangement**, above the track headers, brings the arrangement
+  back.
+- Drag a scene's head onto the timeline to put all its clips there, each on
+  its own track, at the bar you drop it on. Drag one cell to put just that
+  clip there. Each is one loop long and replaces what was under it. One
+  **Undo** takes it back.
+- **Copy Scene to Arrangement at Playhead**, in a scene's right-click menu,
+  does the same without dragging.
+- **View › Hide Clip Launcher** hides it for you; **Show Clip Launcher**
+  brings it back, also in a project with no scenes yet.
+
 **Jam on your own, in a shared project.** What you launch plays only for
 you, so each person can jam on their own. Changes to the clips and scenes themselves are
 shared like everything else.
@@ -54,4 +78,4 @@ shared like everything else.
 Scenes and their clips travel with **DAWproject** files. An import adds the
 other DAW's clip launcher scenes after yours, and an export writes yours.
 
-**Cmd+=** (Live keys: **Tab**, Logic keys: **Option+V** or **X**) goes back to the arrangement.
+**Tab** or **Cmd+=** goes back to the arrangement.

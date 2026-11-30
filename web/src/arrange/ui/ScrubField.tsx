@@ -13,7 +13,7 @@ import { fineKey } from "./wheel";
 
 const PAUSE_MS = 500;
 
-export function ScrubField({ id, midi, label, info, value, reset, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
+export function ScrubField({ id, midi, label, info, value, reset, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive, onType, mixed }: {
   id: string; label: string; value: number; digits: number; min: number; max: number;
   /** What MIDI Map mode maps it to (../midi/targets.ts). */
   midi?: string;
@@ -30,13 +30,17 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
   disabled?: boolean; className: string; onSet: (v: number) => void;
   /** Each value shown during a drag, wheel or arrow run, for settings that apply at once (no undo step), such as the loop. */
   onLive?: (v: number) => void;
+  /** A typed value, when it means something else than a drag's (the piano roll's fields: typed sets every note, a drag moves them all by as much). */
+  onType?: (v: number) => void;
+  /** Shows "Mixed" (several notes with different values) until it's dragged or typed. */
+  mixed?: boolean;
 }) {
   const [text, setText] = useState<string | null>(null);
   const [live, setLive] = useState<number | null>(null);
   const ref = useRef<HTMLInputElement>(null);
   const timer = useRef(0);
-  const cur = useRef({ value, live, text, onSet, onLive });
-  cur.current = { value, live, text, onSet, onLive };
+  const cur = useRef({ value, live, text, onSet, onLive, onType });
+  cur.current = { value, live, text, onSet, onLive, onType };
   useEffect(() => { if (document.activeElement !== ref.current) setText(null); }, [value]);
 
   const clamp = (n: number, g = fine) => Math.min(max, Math.max(min, Math.round(n / g) * g));
@@ -64,6 +68,8 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
     orig.current = null;
     if (n !== before) cur.current.onSet(n);
   };
+  /** A typed value: onType if there is one, else as any other. */
+  const typed = (n: number) => { if (cur.current.onType) { clearTimeout(timer.current); setLive(null); orig.current = null; cur.current.onType(n); } else commit(n); };
   const flush = () => { const l = cur.current.live; if (l !== null) commit(clamp(l)); };
 
   /** One wheel notch or arrow press: shown now, written once the run pauses. */
@@ -94,7 +100,7 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
 
   return (
     <input id={id} ref={ref} data-midi={midi} aria-label={label} data-info={info} disabled={disabled} inputMode="decimal" className={className}
-      value={text ?? fmt(live ?? value)}
+      value={text ?? (mixed && live === null ? "Mixed" : fmt(live ?? value))}
       style={{ cursor: document.activeElement === ref.current ? "text" : "ns-resize" }}
       onPointerDown={(ev) => {
         const el = ev.currentTarget;
@@ -134,16 +140,17 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
         // From the ref: Esc clears it just before it blurs.
         const c = cur.current, n = parse(c.text);
         if (c.live !== null) flush();
-        else if (n !== null && c.text !== fmt(c.value) && n >= min && n <= max) commit(clamp(n));
+        // Typed over Mixed, even the lead's own value sets every note (onType); else only a change counts.
+        else if (n !== null && c.text !== null && (onType ? mixed || c.text !== fmt(c.value) : c.text !== fmt(c.value)) && n >= min && n <= max) typed(clamp(n));
         setText(null);
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
         const el = e.currentTarget;
         if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); nudge(e.key === "ArrowUp" ? 1 : -1, e.shiftKey); return; }
-        if (e.key === "Enter") {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
           const n = live ?? parse(text);
-          if (n !== null && n >= min && n <= max) commit(clamp(n));
+          if (n !== null && n >= min && n <= max) { if (live === null) typed(clamp(n)); else commit(clamp(n)); }
           setText(null); // shows the value; typing starts a new text
           cur.current.text = null;
           requestAnimationFrame(() => el.select());

@@ -22,12 +22,18 @@ void check(bool ok, const char* what) {
 // The worker and the bridge in one: takes every sent block of the current
 // epoch, scales it (halves by default) and writes it back at the same stream
 // position.
+// The instrument's events the fake bridge took, at their stream position.
+struct Heard { int32_t at; uint8_t status, pitch; };
+std::vector<Heard>* gHeard = nullptr;
+
 void fakeBridge(daw::BridgeLink& b, float gain = 0.5f, int most = 1 << 30) {
     int32_t r = b.sendR.load();
     const int32_t w = std::min(b.sendW.load(), r + most);
     for (; r < w; ++r) {
         const daw::BridgeSendSlot& s = b.send[uint32_t(r) % daw::kBridgeSlots];
         if (s.epoch != b.epoch.load()) continue;
+        if (gHeard)
+            for (int e = 0; e < s.events; ++e) gHeard->push_back({s.pos + s.event[e].frame, uint8_t(s.event[e].status & 0xF0), s.event[e].data1});
         for (int i = 0; i < s.frames; ++i) {
             const uint32_t at = uint32_t(s.pos + i) % daw::kBridgeRet;
             b.retLeft[at] = s.left[i] * gain;
@@ -90,7 +96,91 @@ struct Rig {
 
 }  // namespace
 
+// Checks that every note on of `pitch` has its note off before the next on, and returns how many ons.
+int pairs(const std::vector<Heard>& h, int pitch, bool& ok, bool& endsHeld) {
+    bool held = false;
+    int ons = 0;
+    for (const Heard& e : h) {
+        if (e.pitch != pitch) continue;
+        if (e.status == 0x90) {
+            if (held) ok = false;
+            held = true;
+            ++ons;
+        } else if (e.status == 0x80) held = false;
+    }
+    endsHeld = held;
+    return ons;
+}
+
 int main() {
+    {  // Instruments (Leo 2026-11-29, live edits): a note sounding where play starts is chased, a note an edit
+       // takes away gets its note off, and a note across the loop's end lets go at the wrap.
+        std::vector<Heard> heard;
+        gHeard = &heard;
+        Rig rig;
+        rig.snap.notes.push_back({.track = 0, .start = 0, .length = 96000, .pitch = 60, .velocity = 100, .out = true});
+        rig.snap.prepare();
+        rig.t.playing = true;
+        rig.t.position = 48000;  // a second into the two-second note
+        rig.play(100, 1, true);
+        check(!heard.empty() && heard.front().status == 0x90 && heard.front().pitch == 60,
+              "a note already sounding at play is chased (note on at the stream's start)");
+        heard.clear();
+        rig.snap.notes.clear();  // the note deleted while it sounds
+        rig.snap.prepare();
+        rig.play(100, 1, false);
+        check(heard.size() == 1 && heard[0].status == 0x80 && heard[0].pitch == 60, "a note an edit takes away gets its note off");
+
+        heard.clear();
+        Rig loop;
+        loop.snap.notes.push_back({.track = 0, .start = 4000, .length = 20000, .pitch = 62, .velocity = 100, .out = true});
+        loop.snap.notes.push_back({.track = 0, .start = 0, .length = 9000, .pitch = 64, .velocity = 100, .out = true});
+        loop.snap.prepare();
+        loop.t.playing = true;
+        loop.t.position = 0;
+        loop.t.loop = true;
+        loop.t.loopStart = 0;
+        loop.t.loopEnd = 9000;
+        loop.play(600, 1, true);
+        bool ok = true, held62 = false, held64 = false;
+        const int on62 = pairs(heard, 62, ok, held62), on64 = pairs(heard, 64, ok, held64);
+        check(ok && on62 >= 5 && on64 >= 5, "across the loop's end: each pass lets go before it plays the note again");
+        gHeard = nullptr;
+    }
+    {  // Jumps and loop changes while playing (Leo 2026-11-29, live edits 6 and 9): the stream starts again soft
+       // (flag 4, the chain keeps its plug-ins' state), with a one-block pre-roll, without holding the output.
+        std::vector<Heard> heard;
+        gHeard = &heard;
+        Rig rig;
+        rig.snap.notes.push_back({.track = 0, .start = 0, .length = 180000, .pitch = 60, .velocity = 100, .out = true});
+        rig.snap.prepare();
+        rig.t.playing = true;
+        rig.t.position = 24000;
+        rig.play(100, 1, true);
+        auto lastFlags = [&] { return rig.link->send[uint32_t(rig.link->sendW.load() - 1) % daw::kBridgeSlots].flags; };
+        check(!(lastFlags() & 4), "a play's stream isn't soft");
+        heard.clear();
+        int cue = 0;
+        rig.t.position = 96000;  // a jump while playing, still inside the note
+        const auto out = rig.play(100, 1, true, &cue);
+        check(cue == 0 && out.size() == 100 * 128, "a jump while playing (no plug-in on Main) doesn't hold the output");
+        check(lastFlags() & 4, "its stream is soft: the plug-ins keep their state");
+        check(heard.size() >= 2 && heard[0].status == 0x80 && heard[1].status == 0x90 && heard[1].pitch == 60,
+              "the instrument lets go of its notes and the new place's are chased");
+        check(rig.link->sendPos.load() > 0 && rig.link->dropouts == 0, "and the stream goes on");
+        // A loop change the stream can't follow: the sustained note holds on, not played again.
+        heard.clear();
+        const int32_t e = rig.link->epoch;
+        rig.t.loop = true;
+        rig.t.loopStart = rig.t.position - 1000;
+        rig.t.loopEnd = rig.t.position + 6000;  // inside what was sent
+        rig.play(5, 1, false);
+        check(rig.link->epoch == e + 1 && (lastFlags() & 4), "a loop change starts the stream again, soft");
+        bool again = false;
+        for (const Heard& h : heard) again = again || (h.pitch == 60 && h.at < 1024 + 6000);  // before the first wrap
+        check(!again, "a note sounding through the loop change holds on (no note off and on again)");
+        gHeard = nullptr;
+    }
     {
         Rig rig;
         rig.t.playing = true;
@@ -532,14 +622,16 @@ int main() {
         for (std::size_t i = 0; i < out.size(); ++i)
             if (std::fabs(out[i] - 0.25f * kTracks * audio[48000 + i]) > 1e-4f) good = false;
         check(good && link->dropouts == 0 && link->warmup == 0, "and Main plays processed, aligned, from its first sample");
-        // A locate while playing: the same.
+        // A locate while playing: the same, sooner (the plug-ins keep their state, so the pre-roll is a block).
+        const int firstCue = cue;
         t.position = 96000;
         cue = 0;
         maxFrames = 0;
         out.clear();
         run(400, true, cue, maxFrames, maxUs, &out);
-        check(maxFrames <= perQuantum + daw::kBridgeBlock && cue > 5 && link->dropouts == 0,
-              "a locate while playing cues the same way, no dropout");
+        std::fprintf(stderr, "  locate while playing: cue %d quanta (play %d)\n", cue, firstCue);
+        check(maxFrames <= perQuantum + daw::kBridgeBlock && cue > 0 && cue < firstCue && link->dropouts == 0,
+              "a locate while playing cues the same way, sooner, no dropout");
     }
     {
         // Loop changes while playing (option 10): a toggle or a new end the

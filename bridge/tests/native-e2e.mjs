@@ -34,7 +34,7 @@ const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
 fs.mkdirSync(data, { recursive: true });
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test" },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_MIDI: "test" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -166,6 +166,30 @@ try {
   }
   ok(fxFirst && fxLast.playing && fxLast.pos > 24000, "it plays with the plug-in track", `at ${fxLast?.pos}`);
   ok(Math.abs(fxPeak - 0.25) < 0.01, "the track plays through its chain (Test Gain halves the sine: 0.25)", fxPeak.toFixed(4));
+  // Live edits (Leo 2026-11-29): new settings go into the plug-in that plays (setState), no new copy, and the
+  // track being touched (nativeFocus) leads by little, so they're heard much sooner than with the safe lead.
+  app.send({ t: "nativeLoop", on: true, start: 0, end: 96000 });
+  await new Promise((r) => setTimeout(r, 400));
+  const gainTo = async (v, heard) => {
+    const st = Buffer.alloc(5); st.writeFloatLE(v, 0);
+    const sentAt = Date.now();
+    let reloaded = false;
+    app.send({ t: "setState", track: "t1", key: "b", data: st.toString("base64") });
+    while (Date.now() < sentAt + 1500) {
+      const m = await app.next((x) => x.t === "nativeState" || x.t === "chain", false, 2000);
+      if (m.t === "chain") reloaded = true;
+      else if (heard(m.peaks[0] ?? 0)) return { ms: Date.now() - sentAt, reloaded };
+    }
+    return { ms: -1, reloaded };
+  };
+  const safe = await gainTo(0.5, (p) => p > 0.45);  // x1: the sine's 0.5
+  app.send({ t: "nativeFocus", tracks: ["t1"] });
+  await new Promise((r) => setTimeout(r, 400));
+  const live = await gainTo(0.25, (p) => p > 0 && p < 0.3);  // back to x0.5
+  ok(safe.ms > 0 && live.ms > 0 && !safe.reloaded && !live.reloaded, "new settings go into the playing plug-in (Test Gain heard changing, no chain reload)");
+  ok(live.ms < safe.ms && live.ms < 250, "a track being touched hears them sooner", `${safe.ms} ms with the safe lead, ${live.ms} ms touched`);
+  app.send({ t: "nativeLoop", on: false, start: 0, end: 96000 });
+  app.send({ t: "nativeFocus", tracks: [] });
   app.send({ t: "nativeStop" });
   await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
 
@@ -187,6 +211,54 @@ try {
   ok(synthLast?.playing && Math.abs(synthPeak - 0.25) < 0.01, "a note plays through the track's instrument (Test Synth's square: 0.25, not the tone's 0.14 sine)", synthPeak.toFixed(4));
   app.send({ t: "nativeStop" });
   await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
+
+  // Live edits (Leo 2026-11-29): play from inside a long note and it sounds at once (note chasing); a new
+  // instrument in its place while it plays (another plug-in's preset, Reload) gets the held note too.
+  app.send({ t: "nativeSong", snap: snapshot([], 0, [[0, 48000 * 10, 60, 60, true]]).toString("base64"), sources: [], links: { t1: 0 } });
+  await new Promise((r) => setTimeout(r, 200));
+  app.send({ t: "nativePlay", from: 48000 * 2, bpm: 120, num: 4, den: 4 });
+  const playedAt = Date.now();
+  let chased = 0;
+  for (const until = Date.now() + 1000; Date.now() < until;) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    if (s.playing && s.pos > 48000 * 2 + 4800) chased = Math.max(chased, s.peaks[0] ?? 0);
+  }
+  ok(Math.abs(chased - 0.25) < 0.01, "playing from inside a long note sounds it (note chasing)", chased.toFixed(4));
+  app.send({ t: "chain", track: "t1", project: "p1", projectName: "Native Song", rate: 48000, slots: [{ key: "s2", plugin: "Test:Bridge:Synth:1" }] });
+  chain = await app.msg("chain");
+  while (chain.slots?.some((x) => x.status !== "ok")) chain = await app.msg("chain");
+  // Only what plays a lead past the swap counts (queued readings from before are the old instrument's).
+  const readyAt = 48000 * 2 + ((Date.now() - playedAt) / 1000) * 48000;  // where it plays now, by the clock
+  let after = Infinity, counted = 0;
+  for (const until = Date.now() + 1200; Date.now() < until;) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    if (s.pos < readyAt + 48000 * 0.5) continue;
+    after = Math.min(after, s.peaks[0] ?? 0);
+    counted++;
+  }
+  if (!counted) after = 0;
+  ok(Math.abs(after - 0.25) < 0.01, "a new instrument in the slot plays the note already held", after.toFixed(4));
+  app.send({ t: "nativeStop" });
+  await app.next((m) => m.t === "nativeState" && !m.playing, false, 2000);
+
+  // Stopped, the track the controllers play runs its instrument live (live edits 5): a note from the
+  // controller sounds at once, at the output's own pace, and stops with its note-off.
+  app.send({ t: "midiOn" });
+  await app.next((m) => m.t === "midiPorts", false, 3000);
+  app.send({ t: "midiThru", track: "t1" });
+  await new Promise((r) => setTimeout(r, 300));
+  const sentAt = Date.now();
+  app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x90, 64, 100] });
+  let heardIn = -1, stoppedPeak = 0;
+  for (const until = Date.now() + 1000; Date.now() < until;) {
+    const s = await app.next((m) => m.t === "nativeState", false, 2000);
+    if (!s.playing && (s.peaks[0] ?? 0) > 0.2) { stoppedPeak = s.peaks[0]; if (heardIn < 0) heardIn = Date.now() - sentAt; }
+  }
+  ok(Math.abs(stoppedPeak - 0.25) < 0.01, "stopped, a controller's note plays the track's instrument", `${stoppedPeak.toFixed(4)}, meter first moved after ${heardIn} ms`);
+  app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x80, 64, 0] });
+  const quietNow = await app.next((m) => m.t === "nativeState" && (m.peaks[0] ?? 0) < 0.01, false, 2000).catch(() => null);
+  ok(!!quietNow, "and its note-off stops it");
+  app.send({ t: "midiThru", track: null });
 
   app.send({ t: "nativeOff" });
   const off = await app.msg("native");

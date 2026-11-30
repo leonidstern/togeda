@@ -79,13 +79,25 @@ local-tests' performance stage records togeda's times in perf.json (a
 command, batch and one by one, serve, bounce dry and printed, stems, analyze,
 compare, music; 12 tracks of 60 s), so perf-compare flags a slowdown.
 
+**Code pictures** (Leo 2026-11-29, recs 14-17): `togeda picture <file.svg|.html>
+--to <p> --attach` puts an animation's text in the project (model.ts `videoCode`, a
+LoroText per cut in the root map `pictureCode`; meta `video.code`), reads its length,
+size, rate and cuts with `codePicture.ts readCode`, and a file of the same name
+updates that cut in place (the window reloads it on the same frame). The window
+plays it in a sandboxed iframe (`CodeFrame`, `public/picture-frame.js`, no network).
+
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
 them (16-bin histograms at 32x18, a cut where the change is far above the
 last 8 frames', half a second apart) and a still per shot. `--to` gives each
 cut's bar; `--attach` sets the project's picture (meta `video`, its cut
-marks; the window shows Link Video… to play it); `--markers` adds a section
+marks) and puts the video in the project's folder, `Picture/<name>`
+(copied whole; a file of the same name and size stays); the Togeda window
+links it from there by itself (Bridge `songPicture`, then `openRead`;
+`PictureTrack.fromFolder`), keeps its copy as for a linked file, and
+plays it with no Link Video… click (Leo 2026-11-28, "build it"). Test:
+`web/scripts/agent-picture-e2e.mjs`. `--markers` adds a section
 per shot. VP9 doesn't decode on a Mac: it says so.
 
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
@@ -125,6 +137,12 @@ into the project. `togeda auto <p> <track> "<plug-in>/<parameter>" 1=0.2
 or `auto` on a plug-in with no names yet, load it once in the headless
 plug-in host (`learnParams`) and save its settings and parameter names into
 the project as the app does, so agents and the app's lane names have them.
+`fx param` sets through the host and prints the plug-in's own text ("Compression
+Threshold  -16 dB  (0.7)"); a value in its units (`-16dB`, `4:1`, `30ms`, or a
+word like `Ext.`) is found on the plug-in's scale (21 points, then halving),
+set to the nearest it has, saying so when it's between steps or out of range.
+`fx show` reads the texts from the plug-in each time (Leo 2026-11-28, from
+mastering a score: "Threshold 0.6 dB" said nothing about what was set).
 Touch and Latch record plug-in lanes (`fxAutoMove` in main.tsx, the panel's
 `autoMove`; the held parameter's lane is left out of what Bridge gets,
 `BridgeClient.holdFx`). Checked: headless-e2e (printed
@@ -142,9 +160,58 @@ edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;
 `togeda history` lists them. Before each run the file is copied to
 `Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
-minutes, the newest 10, the CLI keeps to it). The open window saves a version
-before each run it brings in, named after it ("Before Claude: tempo 98"), so
-History › Versions goes back to just before any agent's edit. Edit's Revert
+minutes, the newest 10, the CLI keeps to it). The open window saves no version
+for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
+History › Undo, and Edit's Revert Last Agent Edit takes it back.
+
+**The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
+app): while the Togeda window has a project open, the app writes a heartbeat in
+its folder every second (`.togeda-window`: its process and the time;
+`SongFolders::heartbeat`, Bridge `tick`). `togeda` then never writes the song
+file itself: before reading it puts `<id>.flush` in `.togeda-inbox/` (the
+window writes the song now, unsaved edits included; up to 3 s, then the file
+as it is), and instead of saving it puts its song file there as `<id>.togeda`
+(the window brings it in as an outside edit, with its version, then writes;
+up to 60 s, else the run fails and nothing is saved). The window answers each
+with `<id>.done` (Bridge `songCheck` lists the asks, `songInboxDone`
+answers; songFolder.ts `check`). `TOGEDA_NO_WINDOW=1` skips it. Settings
+changed inside a plug-in's window are read when it closes and every 3 s while
+it's open (bridge/client.ts), so a patch picked in Omnisphere counts; a preset
+whose name changed is a named commit ("Rhodes: Omnisphere preset → Humble
+Rhodes", `presetName` in presetName.ts, also in `diff`, `info` and `fx`). A
+.togeda opened from a folder under the songs root that no project keeps stays
+there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
+"<name> 2". Checked: headless-e2e with TOGEDA_APP, song-folders-e2e.
+
+**Speed with the window open** (Leo 2026-11-29, "do recs" 1-5): the app tells the
+window the moment an ask lands (`songInboxWaiting`, looked at every 100 ms in
+the app; the window's 0.5 s look stays as a fallback); the window says whether
+it has unsaved edits (`songDirty`, in the heartbeat as `dirty`; an open plug-in
+window counts) and agents skip the save request when it hasn't; an edit is
+answered once it's in, and the file written right after. Measured on a hidden
+app: an edit 1.3-2.1 s → 0.2-0.4 s, a read 1.0-1.3 s → 0.07 s (0.3 s with
+unsaved edits). `fx show` keeps each plug-in's value texts by its plug-in,
+settings and values (~/.togeda/cache/fx-texts): Omnisphere 1.9 s → 0.2 s the
+second time. Under `serve`, printed chains stay loaded between bounces: one
+chain id per track, each plug-in's key carries a hash of its settings and
+values (an unchanged plug-in stays loaded, a changed one loads afresh), a new
+epoch per print so plug-ins start clean. Kept plug-ins may hold a quarter of
+the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
+after each bounce the least recently used chains go until the host fits (11
+Omnispheres held 6.2 GB). labit demo score 8: one track changed 3.9 → 1.2 s,
+a tempo change (every chain) 13.3 → 4.2 s, loudness per 2 s within 0.2 dB of
+a fresh print.
+
+**Agents and the window talk** (Leo 2026-11-29, "do recs and 5"): asks
+(`<id>.ask`, a JSON body inline in `songCheck`; the answer in `<id>.done`, up to
+256 KB): `togeda selection` (tracks, range, clips, selected notes, playhead)
+and `togeda show <bars> [--track] [--play]` (selects, reveals, locates, plays;
+main.tsx `onAgentAsk`). `togeda watch --window` tails the folder's
+`.togeda-events.jsonl` (Bridge `songEvent`, the newest 1 MB): `edit` (Undo's
+name, one per burst), `comment`, `play`/`stop`/`position` (bar), `select`.
+Agent cursor: after the window brings a run in, the start of the newest agent
+edit's places is drawn as a playhead in the agent's color (`placeAgent`,
+`agentsNow`) while it's at work (2 quiet minutes). Edit's Revert
 Agent Edit (the window's smart undo) reads the same names. Plug-in ids in a
 command are written as the plug-in's name ("fx Bass add Omnisphere"). A project
 `togeda new` made carries meta `madeBy`. Until a person's first edit (any commit
@@ -175,10 +242,29 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
-`togeda takes <project> <comment id> '#<clip>' --a '<notes>' --b '<notes>'
-[--c …] [--words …]` answers with A/B/C versions of the comment's bars on that
-MIDI clip (notes as in `notes`, beats from the clip's start); they ride on
-the reply (`takes`) and change nothing until the person keeps one.
+Comments on pieces (Leo 2026-11-29, recs 1-4 of the comment menu page): a comment
+made from a right-click (Add Comment… or Ask Agent… on notes, a track header, a
+plug-in, an automation lane, a launcher slot or scene; `askItems` in main.tsx) has
+an anchor `piece` (collab.ts `Piece`: `notes` {ids} on a clip anchor, `track`, `fx`
+{slot, name}, `lane` {target, name} on a time anchor, `slot`/`scene` on a song
+anchor; older pages drop it, peer.ts). `togeda comments` lists it as `piece` and
+`read` (the command that reads just that: `notes . #<clip> --ids …`, `fx . <t> show
+<n>`, `auto . <t> <lane>`); a notes comment's place is its notes' own and follows
+them. Every comment keeps `heard`, the project's frontiers when it was written:
+`togeda diff . --comment <id>` diffs from there. Pins on the picture (Leo 2026-11-29, recs 1-6 of the
+picture pins page): a time anchor's `piece` {k: "spot", x, y, w, h} in parts of the
+picture (w and h 0 for a point); `togeda comments` lists `spot` (frame, video
+seconds, timecode, box), `--frames <dir>` saves each pinned frame as a JPEG with the
+box drawn (`togeda-picture --pin`, the video in Picture/ or `TOGEDA_PICTURE_FILE`),
+and `togeda comment … --spot x,y[,w,h] --at <bar>` pins one. Reviewers' pins are
+`review_comments.spot` (migration 0028). `togeda comment … --notes
+#<clip>[:ids]` or `--fx <n> --track <t>` points an agent's own comment. Ask Agent's
+run gets `TOGEDA_THREAD`: each commit's name ends " (re: comment <id>)"
+(agentEdits.ts `threadOf`), so the window shows that edit's Revert and Keep in the
+asking thread instead of a thread of its own. Test: scripts/comment-pieces-test.mjs.
+To offer versions, make variant scenes (`togeda scene`) the person launches
+and drags onto the timeline; A/B/C takes on replies, clip alternatives and
+Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.
 Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an
 edit leaves them as they are (said on stderr), a clip with Lock for Agents
 refuses `notes` and `takes`, and `delete` keeps clips and tracks with locked
@@ -186,9 +272,11 @@ notes.
 `togeda scale <project> "A minor"` sets the project's scale (`none` clears
 it; `info` and `json` show it). `togeda transform <project> '#<clip>' <tool>`
 runs the piano roll's note tools: quantize (`--grid 1/16 --strength 0.8
---swing 0.3 --ends`), strum (`--amount` beats, below 0 down), arpeggiate
-(`--grid --style up|down|updown|random`), ornament (`--kind flam|grace
---amount`), connect, velocity (`--from --to`); `--ids a,b` for some notes.
+--swing 0.3 --ends`), velocity (`--from --to`), spread (`--of velocity|chance
+--width --shift --scatter`), feel, and Pitch and Time's fit, humanize, reverse,
+invert, stretch (`--factor`) and length (`--length` beats); `--ids a,b` for
+some notes. Arpeggios, strums, grace notes and legato are written as notes
+(Leo 2026-11-29: the agent writes them, no tool makes them).
 Notes take `chance` (0-1) and `range` (0-126) too, and Bitwig's operators:
 `repeats` (2-16 hits inside the note), `curve` (-1 slowing down to 1 speeding
 up) and `plays` (which loop passes: `all`, `first`, `later`, `1of2`, `2of2`,
@@ -224,15 +312,10 @@ More for agents (picks 56-62): `togeda comments --for Claude` lists the
 comments that @mention the agent; `togeda role <project> <track> drums|bass|
 chords|lead|pad|none` (and `midi-track --role`, else from the name) sets a
 part's role; on drum tracks pitches are drum names (`kick`, `snare`, `hat`,
-`open hat`, `crash`…, General MIDI) in and out; `togeda alternatives
-<project> '#<clip>' [--bars 5-8 --label L --add json | --use L]` keeps other
-versions of some bars on the clip; `togeda check <project>` checks the
+`open hat`, `crash`…, General MIDI) in and out; `togeda check <project>` checks the
 brief's rules (in scale · <part> below/above <note> · no <part> in bars a-b ·
 max n notes a beat); `togeda match-groove <project> <reference> [--at bar]` scores
-drums and bass against the groove and bassline `music` hears; `togeda propose
-<project> on|off` (Project Settings › Agents propose changes): with it on,
-notes/bars/transform/copy-bars leave the song as it was and add a comment
-with their change as take A.
+drums and bass against the groove and bassline `music` hears.
 `togeda music <file> --groove-to <project> [--groove-name n]` keeps the
 reference's groove (per 16th: timing against the grid and accent, from
 togeda-render's `grooveTemplate`); `togeda transform … quantize --groove <n>
@@ -280,7 +363,7 @@ in Finder). The app remembers the song file as it last wrote it
 (`SongFolders::seenTime`/`seenSize`); every 0.5 s the page asks `songCheck`
 and, when the file changed outside, reads it with the token and brings the
 edits in, in about a second (`songMerge.ts takeOutside`: no question for a
-project only on this Mac, a version before each run; an online project asks
+project only on this Mac, no version (each run is a step in History); an online project asks
 as Open does, CD-55). Sounds an agent put
 in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)
@@ -385,6 +468,71 @@ tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
 and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
 
+**CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route
+<t> --output <track|group|return|main>` (Output, Model.setAudioTo), `group
+<name> <tracks>` and `--ungroup` (summing groups), `vca <name> <tracks>`,
+`mix-group <name> <tracks>` and `--delete`; `tempo` takes the map: `9=128` a
+step, `17=~90` a ramp into bar 17, `--sig 13=7/8`, `--clear`, no words lists
+it (a lone number still sets the tempo); `time insert --at <bar> --bars n |
+--seconds s` and `time delete --from <bar> --to <bar>` (Insert Silence and
+Delete Time on every track, comments on a time move with them); `commit <t>`
+(Commit Track: the track bounced through its plug-ins, tail until silent, onto
+"<name> Committed" under it with its fader, pan, sends, Output and automation;
+the original muted, its plug-ins off; audio tracks only); `conform <project>
+<new cut> [--from <old cut>] [--dry-run]` (Add New Cut and Conform:
+`togeda-picture --prints` gives each frame's 16×9 brightness, compared as the
+window does (conform.ts `compareCuts`, `applyConform`, one named step), the new
+cut copied into Picture/). `TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
+Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
+
+**UI trim round 2** (Leo 2026-11-29, "do recs" 8-12 on the UI trim page): the
+window's editing tools agents now run too. `comments <p> --csv <file> | --mid
+<file>` (Export Comments, comment-export.ts: a spreadsheet, or markers for Pro
+Tools' memory locations, Logic and Cubase, with the picture's start timecode);
+`strip <p> <#clip|track…> [--db --silence --min --pre --post] [--separate]`
+(Strip Silence, strip.ts on the clip's audio: a 48 kHz WAV read in Node, else
+decoded by togeda-render); `quantize-audio <p> <track…> [--from --to] [--lead]
+[--grid 1/16] [--strength --swing --sensitivity] [--warp] [--no-fill]`
+(Beat Detective, quantize.ts and Model.sliceAudio; the hits from `togeda-render
+onsets`, the warp worker's findOnsets); `fade … --shape lin|eqp|fast|slow`,
+`--in-shape`/`--out-shape` and `--xf ms --place before|center|after --link
+auto|eqp|lin` (the Fades dialog's crossfades); `auto … 9=-6!` (a Hold: the
+value stays until the next point, automation.ts toggleHold); `fx <t> rack
+<n…> [--name]` and `fx <t> macro <rack> <1-8> [value] [--map <plug-in>/<param>
+[--min --max]] [--unmap …] [--name …]` (Live's Map mode); `process <p>
+<#clip…> <plug-in> [--param id=v] | --like <track>/<n>` (Render with Plug-in:
+the clips and others from the same recording through one plug-in in the
+headless host, 2 s handles, a ring-out at the file's end, a float WAV with its
+bext stamp in Audio Files, a Clip FX step on top, as process.ts writes it).
+Checked by `web/scripts/cli-gaps-test.mjs` (process only with the host built).
+
+**Speed and hearing recs** (Leo 2026-11-29, "do recs except 8" on the speed page,
+then "test it after if we should keep it all"):
+1. The window's prints are kept (`web/src/arrange/bridge/printCache.ts`):
+   BridgeClient.render reads a chain's dry input and notes first, keys them
+   with the chain as it plays now (settings read from the plug-in, kept
+   values, automation, bypass, plug-in versions), the start, tempo,
+   signature and length, and takes a kept print from OPFS `print-cache/`
+   without loading a plug-in. Newest 2 GB; outboard gear and prints over
+   about 11 minutes aren't kept; `localStorage togeda.freshPrints = "1"`
+   prints afresh (as `TOGEDA_FRESH_PRINTS`).
+2. Export, Commit Track and Render with Plug-in all render through it, and
+   `togeda process` keeps its prints in Bounced Files/.render/print-cache as
+   bounces do (the host starts only on a miss). An Export and a Commit of
+   the same track share a print only when their ranges and tails match.
+6. `analyze --at <track>/<plug-in>`: the track's input (with the prints
+   that feed a bus or Main), through the chain up to the plug-in and with
+   it (later ones bypassed), both read by `analyze-wav`; `heard` says the
+   difference in words (`heardDiff`: loudness, peak, loudness range, crest,
+   punch, low/mid/high, bands against the overall change, width, mono).
+7. `analyze --vs [last|<runs>|<age>|<backup.togeda>]`: the analysis before
+   (Loro `forkAt`, as diff) and now, `heard` per section and track, and the
+   edits.
+10. `agent-brief` is slim by default (43.6 → 11.5 KB: the rules, notation,
+    the guide's section names, every usage); `help <command>` and `guide
+    <section>` give the rest, `agent-brief --full` (`TOGEDA_BRIEF=full`) the
+    old one.
+
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends
@@ -458,87 +606,95 @@ project's Notes and Credits.txt. Other installed plug-ins mapped on this Mac
 VST3 "ProgramChan" placeholders are dropped); readers for Omnisphere's
 library, Arturia's preset database (SQLite) and FabFilter's .ffp files.
 
-**Patterns** (Leo 2026-11-28, "groove midi plus rules", "yes"):
-`web/scripts/headless/patterns.ts`. Rules: drums by genre on 16-step grids
-in General MIDI (fill: toms into the next bar; build: a snare roll that
-doubles each bar; drop: a crash; break: no kick), basslines and chords from
-a 4-bar progression in the key (minor i VI III VII, major I V vi IV).
-Groove MIDI (Magenta, CC BY 4.0) is fetched to ~/.togeda/patterns only on
-`patterns fetch` (3 MB zip, the system's unzip/tar) and indexed from its
-info.csv (4/4 takes: 1,138); its Roland TD-11 notes are mapped to General
-MIDI. `--feel` takes a take's median per-16th timing and relative velocity
-and lays them on any pattern. Credits go to the project's Notes and
-Credits.txt once per take.
-Expanded Groove MIDI (Leo 2026-11-28, "use expanded as side connector",
-"no audio just midi"): `patterns fetch --expanded` takes its MIDI set
-(107 MB); of each take's 43 kit files only the distinct ones are kept
-(4,473 of 45,537, about 55 MB), tagged with the kits that use them (808
-Simple, 909 Simple, Acoustic Kit…), credited as E-GMD (CC BY 4.0).
-Repeats (Leo 2026-11-28, "check for repetitive patterns somehow safely"):
-`markRepeats` fingerprints every bar of every take (kick, snare, hats on the
-16th grid, ghost notes under velocity 40 left out), finds each take's main
-1- or 2-bar loop (non-overlapping repeats) and groups takes sharing one
-(only loops with a kick or snare count). Nothing is deleted: the index gets
-`loop` and `group`; `patterns` shows one take per group (`--all` every
-one); `pattern … --loop` places the main loop, repeated. Runs after every
-fetch, or `patterns repeats`.
-Rhythm algorithms (Leo 2026-11-28, "which algos like euclidean", "do recs
-and all other"): `pattern … algo` with a spec per drum (patterns.ts
-algoRows: Euclidean with the first hit on step 0, additive groups of 2/3/4,
-every n, deep rhythms, complements, elementary cellular automata, a seeded
-shift-register "Turing machine", per-style probability grids and beat-cell
-Markov chains learned from the fetched loops). Measured on the 493 distinct
-loops (exact matches, every bar): Euclidean kick 197 / snare 270 / hats
-322 (whole loop 61), additive 70 / 28 / 161, every n 86 / 191 / 125,
-complements 4 / 6 / 5, deep 88 / 26 / 66, cellular automata 237 / 291 /
-376 (whole 103, mostly the simple rows the others make too); every drum of
-a loop made by some rule: 145 (112 without cellular automata), so 348 loops
-are the drummers' own; necklaces 474; style probability grids 35; beat-cell
-Markov moves seen in other loops 436.
-`algo --style <style>` (Leo 2026-11-28, "yes"): styleRules counts, per
-drum, which rule specs make the style's loop bars (Euclidean, every n,
-additive) and how many bars no rule makes; styleSpecs draws a spec by
-those shares (common ones only), else that style's Markov chain as often as
-its bars aren't rule-made (funk and hip-hop kicks: nearly always). Togeda's
-own electronic styles are their rule rows. The choice goes into Credits.
+**The agent composes** (Leo 2026-11-28, "yes" to "the agent is the composer,
+the generators are helpers", then "generators version suck probably lets
+deprecate them", "remove recs"): Togeda's own generators are gone: the
+genre rules (drums with fill/build/drop/break, basslines, pads, stabs, arps,
+gate), the pitched generators (bass on the kick, Euclidean arps, motif
+melodies), the rhythm algorithms (`algo`, styles), `arrange <genre>` and
+`arrange --like`. On the labit demo score a generated take lost twice to a
+hand-written one: an agent writes the parts, and Togeda keeps sounds, mix,
+render, check, listen, takes and scenes. What's left of the generative side
+is material people played and helpers.
 
-**The generative side as one package** (Leo 2026-11-28, "add algos and
-midi patterns too, we need to add it all as generative side thing so easy
-to fill or clean"): `web/generative/` (README there): a registry of sources
-(rules, algos, groove-midi, e-gmd), each with its licence and credit;
-`togeda patterns sources | fill <source> | clean <source> | repeats`
-(`fetch` still works). Out of the page's build (Node parts: files and
-downloads); its own paths are in optimize.yml's filters.
-The lean source (Leo 2026-11-28, "keep lean source as we done here"):
-`patterns fill lean` distills whatever drummers' sets are here into
-lean.json: the distinct loops no rule makes on every drum (Euclidean, every
-n, additive, deep, complement; 381 of 493) and the distinct fills (1,262),
-each with its notes inside (timing and velocity of the first take playing
-it) and its own credit, 1.2 MB. It works with groove-midi and e-gmd
-cleaned.
+**Score files**: `togeda score <p> --file score.json` renders what an
+agent writes as a composer into MIDI clips, one per part's track (what was
+there goes; `--keep` leaves it). The file (scripts/headless/scoreFile.ts,
+example docs/dev/examples/labit-score.json, take 4 of the labit demo score
+note for note): `swing` (and per part), `cues` by name (seconds `4.25s`,
+`bar.beat`, beats; a list), `chords` (one a bar, or `"1=Fmaj9 3=Bbmaj9"`;
+7ths, 9ths, 11ths, 13ths, sus, add, altered, slash), `voicings` (sets of
+chord name to notes; else voiced in close position, led to the nearest
+inversion), `sections` (name, bars, energy: they become the plan and
+markers), and `parts`: each with `track` (and `role`), `bars` and a bar
+`pattern` (`at` beats in the bar, `pitch`: a note, `root`, `fifth`,
+`third`, `seventh`, `ninth` in the bass's register E1-D#2, `chord`,
+`chord+12`; `length`, `velocity`; lists take turns), `at` (other patterns
+for some bars, `"12,18"`; null for none), `notes` (at beats, seconds,
+bar.beat or a cue's name; `chord` voices it there), `rest` (`"8.3-9.1"`, a
+breath), `velocity` (a percent), `voicing` (the set to use), and the
+helpers: `vary` (ghosts, busier, accents… bar by bar, so no two bars are
+the same), `feel` (a drummer's or a saved part's timing and accents),
+`generate` (a drummer's take or fill, a lean loop or a saved part at a
+place; drums go onto the kit's own tracks).
 
-**Arrange, vary, pitched, reference drums** (Leo 2026-11-28, "do recs"):
-web/generative/arrange.ts (a genre's form: sections with energy low, build,
-high, break, filled part by part), vary.ts (busier, sparser, ghosts,
-accents, rotate, swing, one bar), pitched.ts (bass on the kick or in its
-gaps, Euclidean arps on chord tones, motif melodies: again, a step up,
-inverted, an answer home, beats on chord tones) and nearestLoop in index.ts
-(togeda music --drums-to: the reference's main groove against every loop,
-kick and snare steps counting double, placed when 12 or fewer differ, else
-its own rows as an algo pattern). Commands: `arrange`, `vary`, `pattern
-bass-on-kick|bass-in-gaps|arp-euclid|melody`, `music … --drums-to`.
+**The score plan and check**: `togeda score <p> --chords "1=Fmaj9 3=Bbmaj9"
+--energy "1=2 3=4 7-8=build 9=8 12=9 22=2" --cues 4.25s=land,16.25s=wide`
+(or `--cues picture` for the picture's cuts; `--cue-track` puts them on a
+muted Cues track) keeps the plan in meta `scorePlan` (generative/score.ts,
+scripts/headless/score.ts); a score file's chords, sections and cues fill
+it too. `togeda check` tests the project against it: each bar's pitched
+notes on the plan's chord tones (three in four), a hit (at least its
+track's middle velocity) within 30 ms of each cue, each section's energy
+(MIDI: velocity, part weight, length; a riser counts as a build) and, with
+`--mix <wav>`, the sound's (loudness, hits a second, brightness): a change
+of a level or more moves the same way, a build climbs, the section planned
+highest is the fullest. It also reports each section's notes a bar per part
+(kick, snare, hat, shaker, bass, chords, pad, lead), the swing, the register
+(and how much sits in one octave), bars a track plays exactly the same
+(`--repeats 8`), what happens at each bar the plan marks (parts in or out,
+a crash, the energy's step) and where the biggest change lands. `--against
+<project>` sets each next to a reference project's (a part playing under 0.6
+of the reference's density, swing 5 points off, a register more crowded).
 
-**Free time** (Leo 2026-11-28, "make it time independent idk feels to
-restricted"): patterns follow the project's signature and tempo
-(common.ts Time: beats a bar, steps a bar; `--steps`). Algorithms make
-their rows at any number of steps (Euclidean, additive, every n, deep and
-the rest; learned grids and Markov resampled); everything written in 4/4
-16ths is fitted (fitTime: a shorter bar keeps its first beats, a longer
-one plays its start again, another grid moves notes to the nearest step,
-16ths keep human timing). `arrange` never changes the tempo without
-`--bpm`, takes `--sig`, `--bars` (form scaled, parts in 2-bar steps) and
-`--form "name bars [low|build|high|break]"`; `--style a+b` mixes styles
-per drum.
+**Material and helpers**: Groove MIDI (Magenta, CC BY 4.0) is fetched to
+~/.togeda/patterns only on `patterns fill groove-midi` (3 MB zip, the
+system's unzip/tar) and indexed from its info.csv (4/4 takes: 1,138); its
+Roland TD-11 notes are mapped to General MIDI. Expanded Groove MIDI
+(`patterns fill e-gmd`, MIDI only, 107 MB; of each take's 43 kit files only
+the distinct ones, 4,473, about 55 MB, tagged with their kits). Repeats:
+`markRepeats` fingerprints every bar of every take and finds each take's
+main loop and the takes sharing it; `patterns` shows one take per group
+(`--all` every one); `pattern … --loop` places the main loop. The lean
+source (`patterns fill lean`) keeps every distinct loop and fill with its
+notes inside, and works with the full sets cleaned. Saved parts: `togeda
+groove <p> save <name> --tracks Kick,Snare --bars 12-15` keeps a part
+written by hand in ~/.togeda/patterns/saved (pitched parts with each bar's
+chord root, so they move with other chords). `togeda pattern` places any of
+these (onto the project's own one-sound drum tracks when it has them, toms
+with no track on the Snare and said; a saved pitched part follows the
+plan's chords or `--chords`), `--feel` lays a drummer's or a saved part's
+timing and accents on it. `vary` (busier, sparser, ghosts, accents,
+rotate, swing, one bar) changes any clip; `--ghosts` works on a one-sound
+Snare, `--accents shift` moves the accent to the next place that plays.
+`music … --drums-to` places the reference's groove as the nearest drummer
+loop (kick and snare steps counting double, 12 or fewer differing), else
+its own rows as a score file's drum parts. All of it lives in
+`web/generative/` (a source registry: `togeda patterns sources | fill
+<source> | clean <source> | repeats`), out of the page's build, and follows
+the project's signature (common.ts Time, fitTime; `--steps`).
+
+**Scenes** (Leo 2026-11-28, "ok do it", "this way agents can upload more
+scenes to pick variants"): `togeda scene <p> list | from-sections | add
+<name> | rename <scene> <name> | delete <scene>`, `scene <p> <scene> --track
+<t> --clip <#clip> [--loop off]` (a copy of an arrangement or Session clip in
+a slot, `--clear` empties it) and `scene <p> <scene> --to-arrangement --at
+<bar>` (the scene's clips onto their tracks from that bar, each as long as
+its slot's loop): agents write variant scenes, the person launches them to
+pick, the pick is committed. Through `arrange/session.ts` (Session), the
+same data as Session View and the launcher beside the timeline (#355): MIDI
+clips in MIDI tracks' slots, audio in audio tracks'; `--to-arrangement` is
+Session.toArrangement (one loop long, what lay under goes, as Paste does).
 
 **Find similar** (Leo 2026-11-28, "what algos there to find similar
 music", "do recs"): `togeda-render features <file>` (13 MFCCs' mean and
@@ -600,9 +756,10 @@ against its own mean and averaged, cuts at peaks over the mean plus half the spr
 moved a bar onto the 4-bar phrase grid when that bar is nearly as strong, 4 bars
 apart; and `music` numbers bars from the song's start (2 or 3 beats before the first
 bar line it found are a bar of their own). `web/scripts/section-bench.mjs`
-(local-tests): ear-bench's song and Togeda's own house, techno, trance, garage, dnb
-and dubstep arrangements, bounced, their markers the truth: cuts within a bar
-recall 0.47 → 0.80, precision 0.90 → 0.78, exact 0.23 → 0.70. `compare --deep` adds
+(local-tests): ear-bench's song and six electronic forms (house, techno, trance,
+garage, dnb, dubstep) written as score files, bounced, their sections the truth: cuts
+within a bar recall 0.47 → 0.80, precision 0.90 → 0.78, exact 0.23 → 0.70 (on the
+score-file songs since the generators went: recall 0.85, precision 0.74, exact 0.82). `compare --deep` adds
 `ear` (listen, monotony and transitions next to the reference's) with fills
 and gaps to try. Speed (rec 5 of the second round): `music` is about 1.4 s a song since togeda-render
 went to all cores (#307, #326; it was 8 s), and `taste add` reads 6 files at once
@@ -640,24 +797,115 @@ where a song is outside them ("your intro is 24 bars, longer than 9 of the 10
 songs…") with commands to try, never run. Files are read through `music`
 (cached in ~/.togeda/taste/music-1 by path, size, time).
 
-A draft like a profile (Leo 2026-11-28, "ok", "why not drums/melody?"; named
-`--like`): `arrange <p> --like <profile> [--bars n] [--bpm n] [--key …] [--seed n]`
-(web/generative/like.ts) writes a whole draft whose numbers fall inside the
-profile's ranges, from statistics only, never a song's notes or loop. Profiles keep
-each song's shape (taste.ts `shapeOf`: section lengths and levels, each drum step's
-chance, swing, feel, the chord loop as numerals, the top line's range, steps,
-density and repetition). The draft takes the median form (sections, intro, the bar
-of full energy, contrast, builds, fills, gaps, impacts, a break as long as the
-songs' break share), a new numeral loop from the songs' chord moves (never one of
-their loops, rotations included), drums from the step chances, a bass and a chord
-ostinato as busy as the songs' hits a second per band (in every section, so the low
-end never drops out; a break is quieter, not emptier) and a legato top line with
-their range, steps and notes a bar. The fresh draft against Viatrium (17 songs):
-8 measures outside before the density fix, 4 after (2 of them test tones: the top
-band and width). headless-e2e checks a fresh draft against a profile of three
-arranged songs: at most half outside, and density, breaks, low end and top line
-near the profile. `taste check` on a project prints its instruments when a MIDI
-track has one (a dry bounce would mute them).
+The vibe read (Leo 2026-11-28, "do recs" on the vibe measures 1, 3, 5, 9, 10, 11,
+12; plain DSP, local only). togeda-render's ear adds, per song:
+- `space`, per band (low, mids, top):
+  - dip: dB the band falls between one hit and the next
+  - decay: ms to 12 dB under a hit
+  - sustain: ms to 6 dB under
+  - attack: ms from 10% to the peak
+  - pre-delay: a rise 10-120 ms after the peak
+  - early reflections: 10-50 ms after the peak against it
+  - width: side against mid per band
+  - wet: 1 − mids' dip / 24
+  - each with how sure it is: how many hits, and how many fall within a factor of 2 of the median
+- `character`: flatness (tonal 0 … noise 1), centroid, 2-5 kHz share, partial density (saturation), the voicing's height.
+- `texture`: the noise floor, the top band's floor (hiss, dB), the loud frames' top flatness (grit).
+- `pulse`: the onset envelope's autocorrelation peaks; `pulseCurve` holds 40-200 BPM.
+
+`web/scripts/headless/vibe.ts` reads them:
+- **felt tempo:** candidates are the reading, its half and double, and the curve's peaks with strong half/double families. Each is scored on hits a beat (8ths most likely), kicks a beat, chord changes a bar (one), phrases of 4 bars in the novelty, and nearness to 60-110 BPM. A near tie goes to the slower; `unsure` under 0.5.
+- **layers:** kick, percussion, bass, pad, pluck, drone, from register and envelope.
+- **harmony colour:**
+  - mode: from the chords against the tonic (the first chord when it's among the two most played), so A Dorian isn't read as D major
+  - a pedal: one bass pitch class under 45% or more of the bass
+  - the voicing's height
+- **vibe line:** the browser's own mood, timbre and genre words (Dark, Mysterious, Warm, Ambient, Reverberant, Soft, Percussive, Film…), each from one rule on a sure reading.
+
+Taste profiles keep the numbers (`feltBpm`, `decayMs`, `wet`, `predelayMs`, `earlyDb`, `widthLow|Mid|High`, `attackMs`, `sustainMs`, `noisy`, `centroidHz`, `harsh`, `saturation`, `floorDb`, `hiss`) and each song's words, layers, tempo and harmony. `taste check` prints the vibe, yours and theirs, and the words yours lacks.
+
+`fx <p> <track> patch 1 --like <profile> [--role chords|pad|bass|lead|drums] [--list n] [--seed n]` ranks the patches in the part's categories by the profile's words.
+
+Motion (Leo 2026-11-28, "add 6"), from the ear's bars:
+- filter sweeps: the bar's centroid moving half an octave or more over 2-8 bars while the level holds
+- swells and fades: 6 dB or more over 1-8 bars
+- width and pan moves: per-bar width, and balance (`pan`)
+- throws: a bar whose mids fall 6 dB less between hits than usual, alone
+- tremolo and wobble: togeda-render's `mod`, the mids' level repeating at 1-12 Hz, 6 dB deep, not on the beat's grid
+- how much moves at all: static under 10% of the bars, drift under 35%, else busy
+
+It adds the words Evolving, Pulsing, Wobble, Sweep and Swell. `auto <p> <track> --like <profile>` writes moves shaped by those numbers, without copying anything:
+- swells into sections at their rate
+- a pan drift when they move in pan
+- a tremolo at their rate
+
+The story (Leo 2026-11-28, "do recs" on story 1 and 6; motif development held): vibe.ts `storyOf` reads the song as curves over 4-bar windows (8 for long songs), each normalized within the song: loudness, brightness, low-end weight, density, width, wetness and register. From them:
+- an energy curve, and acts cut where it moves most
+- the peak's place (% of the song)
+- whether the end thins (quieter, darker, sparser, narrower than the peak)
+- whether the opening returns (a late window like the first)
+- a line such as "a slow open (full by 40%), 3 acts, peak at 70%, a long thinning end"
+
+vibe-bench has arcs with a known shape: one that builds to the end, an early peak that thins, and an opening that returns.
+
+`taste check` prints yours and theirs and compares the shapes, not the levels (`storyGaps`): "peak 30% earlier", "layers all in by 10%", "no thinning end", "the opening never returns", "the energy's shape differs".
+
+Choosing sounds by measuring them (Leo 2026-11-28, "u dont measure patches after?", "map patches by primitives then map fx to vibes", "do 2"):
+- `fx <p> <track> patch 1 --like <profile> --audition 40 [--dry]` takes the top 40 patches by the profile's words. Each plays this track's busiest 8 bars, silently, as heard (stereo), with `--dry` its own effects off (a primitive). Music's vibe read of it is kept in `~/.togeda/libraries/sounds` per patch, pitch range and role. The patch nearest the profile's numbers for the part wins: tone in octaves (a bass about 1.5 under the mix, a lead 1 over), wet (not for bass), width in the part's band, and the layer kind heard. About 2.5 s a patch the first time, 0 after.
+- `library fx-vibes Omnisphere [--only "ambient spaces,tape"] [--sources pad,pluck,drum,bass]` runs each FX rack and effect preset over dry test sources and keeps its change to the vibe numbers in `~/.togeda/libraries/fx-vibes`: wet, decay, pre-delay, width per band, tone, harshness, motion, grit, level. Each item plays on its fitting probes (a compressor or gate on drums and a pad, an EQ or filter on a sweep over five octaves and a pad, the rest on a pad, a pluck and a drum), 2 bars each, six items a print on one warm plug-in host: about 1.5 s a reading. Measured knob names (`omni-units`) stay guesses ("Level?") unless confirmed in `truth.json`: Omnisphere's files don't name the knobs.
+- The sound map (Leo 2026-11-28, "we need to map it for better access"): `library sound-map Omnisphere [--first] [--only words] [--max n]` plays every patch once through one standard take (a low C2, a soft and a loud C4-E4-G4, a high C6, a held C4: 120 BPM, about 8 s), with its own effects on, on one warm host that keeps eight Omnisphere copies open and only swaps their patch between prints (the host's `setState`; about 0.5 s a patch, it was 1.4 s with a new copy each print; `--fresh` makes new ones, `sound-map-test` in local-tests checks both read alike), and keeps per patch in `~/.togeda/libraries/sound-map` (and `sound-map.jsonl` for lookups): attack, tail, hold, velocity response, level per register, best range, tone, wet, width (mono/some/wide), noise, harshness, saturation, roughness, mud, motion, wobble, the ear's layers and words, the worst second's problems, a 29-band curve, its share under 160 Hz, loudness at default (LUFS), and roles from those numbers (pad, bass, pluck, keys, lead, percussion, kick, texture). Identical patches (the same engine) are measured once, the copies pointing at it. `--first` maps pads and strings, keys, bass and percussion only; without it those come first, then the rest. Resumable: what's kept is skipped. `--long` (Leo 2026-11-29, "long/atmo presets") gives the slow sounds already mapped (roles pad or texture, atmospheres, soundscapes, drones and pads by name, or a first take that ended before its tail) a second take: 2 s of silence (a swapped patch finishes loading), C4-E4-G4 held 20 s, then up to 10 s of release; their row gets `long`: the true attack, the tail after the key is let go (`tailCapped` when it rang past 10 s), brightness, level, width and movement in each third of the hold, a pulse's rate (`lfoHz`) and a word (static, slow swell, evolving, pulsing, fades). It also keeps (Leo 2026-11-29, "add there more data"), all from the same audio: brightness, level, width, pan and noise (flatness, 0 tone to 1 noise) every 2 s (`every2s`), the 29 bands in each third (`bands`), the pitch's drift and vibrato (`pitch`), rhythm inside the hold (onsets a second, how regular, "pulse" or "arpeggio or gate", `rhythm`) and the tail's shape (time to −20 and −40 dB, its brightness against the hold's end, "clean fade", "fade", "smear", "dark smear", `tailShape`). About 1.2 s a patch. `library sounds` reads it: "evolving", "slow swell", "pulsing", "static", "long tail".
+- `--extra` gives every mapped patch one more take (about 18 s at 120 BPM: a soft and a loud chord, a four-note chord, C3, a short C4 and its release, a chord without and with the mod wheel up through CC1, a held chord printed again at 90 BPM when it pulses); its row gets `extra`: tone against velocity (`velTone`: octaves, dB, "brighter when harder" / "only louder" / "even"), mono or poly and chord clarity (C4, E4, G4, B4 sit in the 250, 315, 400 and 500 Hz bands), pitch (pitched, octave and cents off from C3; YIN can read an octave low on some sounds), release (to −20 and −40 dB after note-off, capped at 1.5 s), the mod wheel's change (tone, level, movement, vibrato, as words), tempo sync (a pulse that moves with 120 → 90 BPM), mono loss (dB summed to mono, "mono-safe", "some loss", "cancels in mono") (no CPU, memory or load time: Leo 2026-11-29, "no need cpu and memory"). About 1 s a patch.
+- `library sounds Omnisphere clean dark pad slow no mud [--role pad] [--max 5]` reads the map: words for tone (dark, bright, warm), dirt (clean, no mud), attack (slow, fast), width (wide, mono), motion (still, moving) and space (dry, wet); a role word or --role keeps to that role. Milliseconds, no rendering. Drums (Leo 2026-11-29): kick, snare, clap, hat, cymbal, tom and shaker find hits by the patch's name and folder first (Omnisphere names them: "Distant Kick", "HiHats"), else by their numbers (a short hit: low is a kick, very bright a hat, a noisy middle a snare); punchy, tight, snappy and closed want a short tail, open and long a long one, deep a low one, and closed, open, 808 or vinyl in the name count. Any other word in a patch's name or folder counts too ("glass", "vinyl"). `fx <p> <track> patch 1 --map "clean dark pad, slow"` loads the map's best into the insert.
+- `library map-all Omnisphere` runs FX, then the priority patches, then the rest, meant as a plain background process (`nohup node web/scripts/headless/togeda.mjs library map-all Omnisphere &`): no agent watching. One host only: a song's bounce marks that it wants the host (`~/.togeda/host-wanted/<pid>`); the map closes its host after the current print and waits. The patches go in rounds of 1,500, a new process each (one long run grew to 3.4 GB and slowed by half), and the host starts afresh every 400 patches (kept copies slow down). Five failures in a row stop it (a licence or plug-in window would show as failures; never retried). Progress and failures: `~/.togeda/libraries/sound-map.log`.
+- A private copy (Leo 2026-11-30, pick 1): `library export Omnisphere --private [--out dir]` writes `omnisphere-sound-map.jsonl.gz` (every pass's numbers) and `omnisphere-fx-map.jsonl.gz`: measurements with the patch's or effect's name, folder, sound source and settings fingerprint, no tags, descriptions or other text from the library's files, no audio. `library import <file>… [--replace]` merges them into this computer's map, so another Mac or an agent in the cloud runs `library sounds` without Omnisphere. For Leo's own agents only, never public.
+- `library fx-sounds Omnisphere longer tail, wider [--max 5]` reads the FX map by words (its change on the pad: decay, width, tone, grit, level; dirt and level jumps count against unless asked for), no rendering.
+- `fx <p> <track> map <n>` nudges each control of an insert to 0.15 and 0.85 on this track's 8 bars and measures what changed: Omnisphere's layer A filter, amp envelope and unison width (by its XML names), and the P-numbers of each unit in the part's and the Master's racks; an AU's named parameters. Each control is named by its strongest effect. It's kept per plug-in and sound in `~/.togeda/libraries/params`.
+- `fx … tweak <n> --more wetter|brighter|wider|…` or `--toward <profile>` makes one move with the strongest control that way.
+
+Omnisphere's controls by name (Leo 2026-11-28, "1-2" on its FX control):
+- **Host automation names.** Omnisphere's AU calls its 512 parameters "Param n". Its saved state says what each one is: `<ML ID="n" Ch="-1" Kind="16" PID="…">`. The defaults are Param 0-7 for the part levels, then 23 per part: `p0_gpfltc` filter cutoff, `gpaea/d/s/r/v` amp envelope, `gpfea…` filter envelope, vibrato, unison, ambience, tone EQ and limiter. MIDI learn uses the same ids, with `Kind="176"` and ID = the CC number. The plug-in host names them from the state (AuHost `omniNames`: "Part 1 Filter Cutoff"), so Togeda's lanes and knobs show the names.
+- **FX units in host automation.** A knob Leo assigned in Omnisphere's window showed the form for a part's own FX: `PID="p0_E1_P13"`, part 1, its rack's unit 1, setting P13 (Super Verb's Mix). `fx <p> <track> omni 1 link` links every unit in the part's rack to the free parameters from 192. The host names them "Part 1 Super Verb Mix", with a measured name marked as a guess ("Level?") until a knob assigned in Omnisphere confirms it. Confirmed names are kept for every project in `~/.togeda/libraries/omni-units/truth.json`. Layer, Aux and Master units use id forms not seen yet; a knob of each, assigned once in Omnisphere, would show them.
+- **FX-Omnisphere** (the effect plug-in, AU `aumf:AmFX:GOSW`; VST3 too) has one rack, the Master's. Its state has no synth and no default links. Leo's knob showed its form: `PID="FX_MSTR0_0_P6"`, the Master rack's unit in slot 0 (from 0), setting P6, linked from Param 0 up. On it, `fxrack`, `effect`, `omni show/set/link` default to the Master rack. Checked silently on an audio clip: Majestic Hall took the mids' width from 33 to 112, and a ramp on "Master Super Verb Mix" moved the sound. Only the AU's state is edited; a VST3 state isn't a property list, so the VST3 is used as it is.
+- **`library omni-units [--units "Super Verb,…"]`** measures each unit type's P0-P14 alone on a dry pluck, each set to 0.15 and 0.85. It names them by the change: Mix, Decay, Pre-delay, Width, Tone, Drive, Level, Rate. About 2 min a unit. Measuring alone is unreliable: it named Super Verb's P13 "Level", because a mix change moves the level too.
+- **`fx … omni 1 show`** lists layer A's synth and every unit with named settings. **`omni 1 set "Part > Super Verb > Mix" 0.3`** or `"Layer A > Filter Cutoff" 0.6` sets one in the saved state.
+
+Auditions (Leo 2026-11-28, item 3 of "do other stuff like 2,3,5"; roles and motifs went with the generators):
+- **Audition vetoes (3).** `fx … patch 1 --like <profile> --audition n` (or `--candidates "a|b"`) vetoes before it ranks (web/scripts/headless/spectrum.ts):
+  - the part's own bars: a second 12 dB over its loudest quarter (a spike), harshness as heard (2-5 kHz holding over 40% of the loudness heard and 6 dB over the mids' line; not for hits, nor a part whose tone is 1.5 kHz or over), roughness over 0.5 asper, 0.3 for a Pure profile (held parts only; see Hearing below);
+  - a probe: three registers (an octave apart; ±5 semitones for drums) at velocities 50, 90 and 120, a bar each, plus a 6-bar held note for parts that hold: clipping, a held note's pitch wobbling over 40 cents (autocorrelation), louder with velocity and even across registers (penalties when not);
+  - the role's gate: a drone's held note holds (within 6 dB after 5 bars) and it barely moves; a texture is noisy; an impact is sharp (60 ms to its loudest) with a tail of 400 ms or more (a held probe note); a sub holds 60% of itself under 160 Hz; a kick is a kick or percussion, sharp, short and 30% low; a rim sharp, short and over 700 Hz; a shaker sharp, short and over 2.5 kHz;
+  - in context, for the best six left: the track's bars with every other part that has an instrument, as stems: how much of it is buried and how much of the others it hides (1/3-octave masking), and a veto when it takes the mix's worst second over the mud ceilings (200-500 Hz holding over 30% of the loudness heard and 8 dB over the mids' line; 15% lower for Pure) that the others were under.
+  - `--avoid <hz>` ranks away from a band (a clash's fix).
+- **Frequencies.** togeda-render's ear has a 1/3-octave spectrum (`third`: the ISO bands 25 Hz-16 kHz, dB under the whole, 8192-point frames), so kept numbers of a link have it once it plays again (`taste add <name> <link> --on-request --refresh`).
+  - `spectrum <p> [--like <profile>]` prints the mix's bands, its share under 160 Hz, and the bands most off a profile's (one per region).
+  - `masking <p> [--from --to] [--like <profile>] [--deltas]` reads every track as a stem: its spectrum and worst second, which parts share each band, which part hides which and by how many dB (a part buried 3 dB or more in a band holding 5% of it, by the loudest other there, ranked by how much of it goes). It gives fixes as commands: a cut on the masker (`match <p> --track <t> --cut <hz> --db -4`: a bell on the track's AUNBandEQ, added the first time), a register move (`transform <p> <track> transpose --semitones 12`) or another patch (`--avoid`). The part that enters later gives way. `--deltas` reads the mix without each track (the stems' sum less it: Main must have no plug-ins) for level, low share, hits a second by band and the band it changes most.
+
+Hearing (Leo 2026-11-29, "do recs" 1, 2, 3 and 5 on the music perception page): the frequency measures as the ear weighs them, plain DSP from published formulas (`web/scripts/headless/hearing.ts`, `web/src/arrange/consonance.ts`). The old shares and the 20-90 Hz flutter stay in each row for comparing.
+- **Bands as heard (1).** Each 1/3-octave band in sones at a listening level: ISO 226:2003 equal-loudness contours, the bands under 400 Hz joined into critical bands as ISO 532-1 does. The whole plays at 80 dB SPL, and again at 60 dB for `quietLowDb` (how much weaker the low end sounds played quietly). Shares of the loudness heard: low (under 160 Hz), mud (200-500 Hz), harsh (2-5 kHz), air (over 8 kHz). At one level 3 kHz counts about 5 times 100 Hz.
+- **Tilt and bumps (2).** The slope in dB per octave over 500 Hz-10 kHz without 2-5 kHz (pink noise 0, white +3). Mud and harshness are bumps in dB over the mids' own line (500 Hz-2 kHz carried on), so neither a louder kick nor softer hats move them (a line fitted from 100 Hz moved 2 dB an octave with the kick; one fitted to 10 kHz moved 4 dB with the hats). A bump in a range holding under 2% of what's heard prints as "next to nothing heard".
+- **Roughness in asper (3).** 1-ERB-wide channels from 50 Hz to 12 kHz (gammatone-shaped, from one FFT per second), each channel's envelope weighted by modulation rate (a peak at 70 Hz from 1 kHz up, lower in low channels, little under 15 or over 300 Hz), counted where neighbouring channels move together (beating and buzz, not noise) and only within 30 dB of the loudest channel. Calibrated so 1 kHz 100% AM at 70 Hz reads 1. A clean triad of saws reads about 0.05, two sines a semitone apart 0.13, a fifth of saws at C2 0.2-0.3, a major third of saws at C0 1.4. About 25 ms a second of audio. Not ECMA-418-2's own code, so its numbers are close to asper, not the standard's.
+- **Consonance from the notes (5).** `harmony` adds per bar: roughness (Sethares' Plomp-Levelt fit over 6 harmonics per note; a minor second at middle C is 1), periodicity (Stolzenburg: log2 of the periods of the lowest note until the notes line up; one note or octaves 0, major 2, minor 3.3, diminished 5.9) and close low voicings (two notes under middle C nearer than 3/4 of an ERB: a major third under about A1, a minor third under about E2). `check` prints the roughest bars and the close low voicings, and the brief rule `no low voicings` fails on each.
+- Where they show: `spectrum` (tilt, balance as heard, roughness of the mix, and the tilt against a profile's), `masking` (each part's and the mix's worst second as heard, the mix's tilt), the vibe read (`tilt`, `harshDb`, `mudDb`, `heardHarsh`, `quietLowDb`; Aggressive now needs 33% heard at 2-5 kHz and a 6 dB bump), taste profiles' measures (the same five), audition reads (`asper`, kept with new reads; reads kept from before keep the flutter for the Pure dirt score).
+- `web/scripts/hearing-bench.mjs` (local-tests, about 5 s, no togeda-render) checks them on sounds with known answers.
+- Ceilings were set on synthetic sounds (hearing-bench, vibe-bench); run the Omnisphere auditions on the Mac once (`OMNI=1` vibe-bench, a `patch --audition`) to check them on real patches.
+
+Repetitive electronic music (Leo 2026-11-29, "do recs" 9-12 on the music perception page): repetition is the pleasure there (Garcia 2005), but a loop lives on change at the right rate, on the lines a dancer counts; the drop is a track's peak (Solberg and Dibben 2019); timing is heard in the low end (Hove et al. 2014). All in `listen` (the song as a whole) and taste profiles' measures, so `taste check` says too static and too busy alike.
+- **Club level and very low bass (9).** `heardOf` also plays the whole at 100 dB SPL (`clubLow`: under 160 Hz's share of what's heard there, about half again what it is at 80 dB) and reads `subDb`: the 25 and 31.5 Hz bands (22-36 Hz) against 50-100 Hz, in dB of power (a 30 Hz sub with a 70 Hz bass reads about 0, a 70 Hz bass alone under -30; null with no bass). `spectrum` prints both; `masking` gives each kick and bass track's own `subDb` and which one owns 25-63 Hz (within 3 dB: they share it). Profiles keep `clubLow` and `subDb`.
+- **Change rate by phrase (10).** `phrases`: a bar changes from the one before when a band moves 6 dB (a layer in or out), the top 3 dB (a filter), 4 hits of the 16-step pattern, or a project's parts. A change that goes on into the next bar counts once; the bar before an 8-bar line is a lead-in (a fill) and counts for neither; lines are every 4 bars from the first bar with sound. Measures `changeEvery` (bars a change), `onPhrase` (share on a 4-bar line), `longestNoChange`.
+- **Break routine (11).** `breakRoutine`: a breakdown is 2 bars or more with the low end 12 dB under its usual level; its drop the bar where it comes back within 4 dB; the build its last 4 bars getting brighter (3 dB), noisier (1.3x), busier (1.5x) or louder (3 dB). Each drop: how far the low end and the whole come back (dB), built or not, on an 8-bar line or not. Measures `drops`, `dropLowDb`, `dropBuilt`, `dropOnPhrase`.
+- **Kick and bass timing (12).** togeda-render's band feel adds `jitter`: how far each onset lands from the onset on the same beat a bar before, against the grid (the median step over √2, ms). A sequenced part repeats its own offsets bar after bar, so a bass note with a slower attack on one beat, or a low end that sits 25 ms later after the drop (a second kick, a sidechained bass), still reads tight. On the grid a band reads under about 2 ms; Leo's two Hypnotic techno mixes read 1.4 and 2.6. (Distance from the median, tried first, called both loose at 5 and 18.7 ms; the step from the hit before called a sequenced acid line loose at 9.1.) Loose when the low end wanders 3 ms or more and 1 ms more than the top (the bench's 12 ms loose kick and bass read 3.8): `listen` says to quantize. Measure `lowJitterMs`. A cached music read from before has no jitter (MUSIC_V 5 reads again).
+- `web/scripts/techno-bench.mjs` (local-tests, about 30 s) checks them on synthetic 64-bar techno: changes on and off the lines, a built drop on the line at bar 41 and one off the line at bar 44, a loop with no change, a kick and bass 12 ms loose.
+
+`web/scripts/vibe-bench.mjs` (local-tests) synthesizes songs with known answers:
+- tempos 60-140 with drums and soft drums
+- plucks dry, wet, and wet with pre-delay
+- pads, percussion, kick and bass
+- bright saws, hiss
+- Aeolian, Dorian and Ionian progressions
+- pedal and moving bass
+
+With `OMNI=1`, the same notes also go through Omnisphere: dry and in Majestic Hall, and as a pad, a pluck and a percussion patch. It prints each measure's hit rate and fails under the floors.
+
 
 Links (Leo 2026-11-28: "need on request", "muted players, 5 at once", "listen full
 tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts):
@@ -666,6 +914,7 @@ download path in Togeda.
 
 - **Only on request**: an agent plays a link only when the person asked for it;
   `taste add` refuses links without `--on-request`. Files and folders need nothing.
+  A link straight to an audio file (a store's preview .mp3, .m4a, .wav…) plays in an audio element of the player's own page, under the same rules (Leo 2026-11-29: Envato previews had come back as empty songs). A track that played nothing or only silence, or under 15 s, is an error ("no audio captured"), never a ✓, and a profile nothing was measured into isn't saved. A store listing (Envato Elements' music search) is read for preview files in the page; Envato loads them only when a play button is pressed, so such a page says "nothing played": pass the preview links themselves.
 - **Polite**: each track once ever (its address in
   ~/.togeda/taste/links/links.json; `--refresh` plays it again) and at most 50
   tracks a day per site (`--limit n`), then it says when it continues.
@@ -712,22 +961,22 @@ download path in Togeda.
   The tap comes in about 17 dB under the file (measures are relative).
 
 Learning from Keep and Revert: the window keeps each Keep, Revert (Comments
-panel, Edit › Revert Last Agent Edit) and Keep Take in the song
+panel, Edit › Revert Last Agent Edit) in the song
 (`agentDecisions`, agentEdits.ts `noteDecision`; a revert's record is in its
 Undo step); `taste decide <p> keep|revert` does the same from a terminal. `taste
 learn [<project>…]` (default: every folder in ~/Music/Togeda) measures each new
 one: the edit's bars (one either side) before and after (Loro forks at the
-edit's first and last change), or the kept take against each other take,
-bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
+edit's first and last change), bounced dry and heard, in ten features (loudness, brightness, onsets, low end,
 width, novelty, copies, transition events, the mix's LUFS, notes changed), into
 ~/.togeda/taste/decisions.jsonl. A logistic fit in plain TypeScript (features
 scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
 round, no bias) says the weights in words; `taste rank` scores candidates by
-it. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
+it (versions of some bars, `#clip --a … --b …`, or other .togeda files); Keep
+Take rows learned before 2026-11-29 still count as Bradley-Terry pairs. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
 app (2026-11-28, `web/scripts/taste-app-e2e.mjs`, local-tests, the hidden app with no
 sound): Keep on an agent's run, Revert on another (taken back with Edit › Undo: its
-record goes too), Revert again and Keep Take B are all saved in the song, and `taste
-learn` reads 3 decisions (1 kept, 1 reverted, 1 take pair). Checked: 13
+record goes too) and Revert again are saved in the song, and `taste
+learn` reads them. Checked: 13
 decisions on an arranged house project (busier kept, sparser reverted) learned
 "clearly keeps edits that make it busier".
 
@@ -814,6 +1063,40 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
   checkout that's gone (`TOGEDA_SHIM=1` forces it).
 - daw-bridge-headless is dead-stripped and symbol-stripped like
   togeda-render: 3.8 → 2.7 MB.
+
+**Round 3** (Leo 2026-11-29, "recs" then "add" on the headless speed outline, options 1-4; `web/scripts/headless-speed-test.mjs` in local-tests):
+1. Serve starts by itself (`client.mjs` `startServe`): a command that finds no serve of its bundle starts one
+   in the background (`serve --auto --idle 30`, its log in `~/.togeda/serve-<bundle hash>.log`, one launcher at a
+   time through `.starting`) and runs here meanwhile; the next ones go through it (`info` 116 → 43 ms in a cloud
+   container). An auto serve ends once no launcher can reach it: after 30 minutes without a command (`TOGEDA_SERVE_IDLE`;
+   a warm-up doesn't count), once its bundle is rebuilt, or once its note is gone or names another serve (a test's
+   throwaway HOME deleted: Leo's Mac had 8 such serves, hours old, 2026-11-30). Only a running command holds it, and no
+   plug-in host outlives it. On
+   47870 being taken it takes any free port (`serve.json` says which). A launcher hands over only to a serve with
+   its own `TOGEDA_*`/`DAW_*` settings (`envKey`; the agent's name, debug and log settings don't count), so a test's
+   TOGEDA_FRESH_PRINTS or folders never go to the person's serve; with another serve's settings it runs here and
+   starts none. `TOGEDA_AUTOSERVE=0` starts none (local-tests sets it); `TOGEDA_NO_SERVE=1` as before.
+2. Warm-up: a project serve opens for the first time has its plug-in chains printed in the background once serve
+   is idle (300 ms), over the same range as a plain `bounce` (Tail Until Silent), so the chains stay loaded and
+   their prints are in the print cache: the first bounce costs what one after an edit does, or nothing. One print at
+   a time in serve (`printPlugins` queues), so a bounce that comes meanwhile waits for it; edits and reads don't.
+   It warms again only when the plug-ins that play change (an `fx add` through serve), not for a setting.
+   `togeda warm <p>` does it now (outside serve it fills only the print cache); `TOGEDA_NO_WARM=1` leaves it out.
+   Memory (measured on Leo's Mac Studio): an idle serve is about 100 MB and 0% CPU; a print's audio is garbage
+   once done but an idle Node never collects it (8 tracks of 4 minutes held 2.8 GB), so serve runs a full
+   collection 2 s after its last command or warm-up.
+   The window opening a project doesn't start it: the agent's first command does.
+3. One Omnisphere host (`hostQueue.ts`): a host that loads a Spectrasonics plug-in takes the turn first
+   (`~/.togeda/host.busy`, its pid), saying it wants the host in the sound map's `host-wanted/<pid>` (PR 341: the
+   map closes its host after its current patch) and waiting while `host-map.busy` or another togeda has it ("waiting
+   for the plug-in host: the sound map (pid …) has Omnisphere", up to 15 minutes). Other makers' plug-ins don't take
+   turns. Under serve the warm host gives the turn back when another togeda wants it, or after 5 idle minutes (the
+   map waits for it); a short host (fx show, presets) that needs it closes the warm one first; a warm-up never
+   waits for the turn. When PR 341 lands, its `askForHost`/`hostDone` go and its `mapTurn` should wait on
+   `host.busy` too (`hostQueue.ts` holds the files).
+4. `music <file> --bars`: tempo, bars, chords, sections, tempo and key over time only (togeda-render `music <f>
+   --bars` skips the groove, bass and top lines, feel, energy and ear; `barsOnly` in the JSON); a full read already
+   kept answers it. `--build` and `--groove-to` need the full read.
 
 **togeda tui** (Leo 2026-11-28, "build it" on the TUI mockup): `togeda tui
 <project>` (`web/scripts/headless/tui.ts`), the project in a terminal over the

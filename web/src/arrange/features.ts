@@ -6,3 +6,4 @@ export const RECORDING = new URLSearchParams(location.search).get("record") !== 
 // Long files play from disk (./streamer.ts) instead of being held in memory;
 // ?stream=0 holds them all in memory as before.
 export const STREAMING = new URLSearchParams(location.search).get("stream") !== "0";
+

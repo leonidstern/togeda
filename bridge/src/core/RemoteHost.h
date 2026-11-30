@@ -62,6 +62,8 @@ struct HelperHooks {
     std::function<void(const std::function<void(std::function<void()> quit)>& setQuit)> runMain;
     // A setting from the bridge ("front": keep plug-in windows in front). Main thread.
     std::function<void(const std::string& name, bool on)> setting;
+    // True on the main thread (`post`'s); unset: never assumed.
+    std::function<bool()> onMain;
 };
 bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHooks& hooks);
 // True in a plug-in helper process (runPluginHelper ran): the plug-in is already apart from the app or host.

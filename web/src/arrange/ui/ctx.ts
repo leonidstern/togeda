@@ -2,6 +2,8 @@
 // engine and the canvas; it builds one Ctx and bumps `ui` when the panels
 // should re-render.
 
+import type { OpenProgress } from "../openWait";
+import type { Anchor } from "../collab";
 import type { PickState, SaveState } from "../trackCopy";
 import type { FadesApi } from "../fadePresets";
 import type { StripSettings } from "../strip";
@@ -70,17 +72,18 @@ export type LocalState = {
   heights: Map<string, number>;
   detailHidden: boolean;                     // Detail View folded away (Alt+D, N9)              // this browser's track heights (C5)
   loop: { on: boolean; s: number; e: number };
-  /** A take tried in place (ui/Takes.tsx): heard and drawn instead of the clip's notes in its bars, never saved. Its key: reply id and take. */
-  tryTake: { clip: string; s: number; e: number; notes: import("../model").Note[]; key: string } | null;
   /** The piano roll (Live ideas, Leo 2026-11-28): fold to the notes' rows or the scale's, Draw mode (B), the lane under the grid, the selected notes. */
   rollFold: "off" | "notes" | "scale";
   rollDraw: boolean;
   /** The clip selection when a track's header was last clicked: while it's still the selection, the Clip View follows that track. */
   trackClick: string[] | null;
   /** A drum track's clip in the Clip View: the step sequencer (pick 4) or the piano roll. */
-  drumView: "steps" | "roll";
-  /** The roll's bottom lane: velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts). */
-  rollLane: "vel" | "chance" | `cc:${string}`;
+  /** The lanes under the roll, top first (at most two, Leo 2026-11-29 pick 74): velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts); none hides them. */
+  rollLanes: RollLane[];
+  /** Each lane's height in px (pick 74), the roll's row height (pick 71) and Expand (pick 72): per person, kept in localStorage. */
+  rollLaneH: number;
+  rollRow: number;
+  rollExpanded: boolean;
   noteSel: { clip: string; ids: string[] };
   /** Multi-clip editing (Leo 2026-11-28, pick 14, Live's): the selected MIDI clip the piano roll edits; the others show. */
   rollFocus: string | null;
@@ -111,6 +114,7 @@ export type LocalState = {
   dropRow: number | null;
   trackDrop: number | null;                  // moving a track: the y of the line where it will go (headers and lanes)
   loading: boolean;                          // canvas and engine still starting
+  opening: OpenProgress | null;              // in the Mac app: the project's plug-ins loading under the loader (../openWait.ts)
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)
   renaming: string | null;                   // track whose name field is open
@@ -119,6 +123,8 @@ export type LocalState = {
   slot: { track: string; scene: string } | null; // the Session View's focused slot; track "main" is the scene's own cell
   sessionMixerH: number;                     // the Session View's mixer height, this browser's
   sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
+  /** The clip launcher beside the timeline (ui/Launcher.tsx), this person's: null shows it while there are scenes. */
+  launcher: boolean | null;
   mono: boolean;                             // Main folded to mono, for me only (a mono check)
   bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
   autoShow: boolean;                         // automation shown on the tracks (A, as in Live), more lanes under them
@@ -289,6 +295,10 @@ export type Ctx = {
     resetPeak(id: string): void;
     deleteSelected(): void;
     fromSections(): void;
+    /** A Session clip or a scene dropped on the timeline (SESSION_DRAG): arrangement clips at `tick`; false when the drop carried neither. */
+    dropOnTimeline(dt: DataTransfer, track: string | null, tick: number): boolean;
+    /** A scene's clips onto the timeline at `tick`, each on its track. */
+    sceneToArrangement(scene: string, tick: number): void;
     setLaunchQ(v: string): void;
     slotMenu(track: string, scene: string, x: number, y: number): void;
     sceneMenu(scene: string | null, x: number, y: number): void;
@@ -455,6 +465,8 @@ export type Ctx = {
     closeMenu(): void;
     /** Our right-click menu at x, y; keyboard: opened with Shift+F10 or the Menu key (its first item is lit). */
     openMenu(x: number, y: number, items: MenuEntry[], keyboard?: boolean): void;
+    /** Add Comment… (with `comment`) and Ask Agent… on a piece, for a menu (rec 1 of the comment menu page). */
+    pieceItems(anchor: Anchor, o?: { comment?: boolean }): MenuEntry[];
     setShortcuts(open: boolean): void;
     /** Switches the keys to Pro Tools' or Live's and saves the choice to the account. */
     setKeySet(set: KeySet): void;
@@ -481,3 +493,5 @@ export type QuantizeApi = {
   /** Quantizes (one undo step); returns what it did, or why it couldn't. */
   apply(v: QuantizeSettings): { ok: boolean; text: string };
 };
+
+export type RollLane = "vel" | "chance" | `cc:${string}`;

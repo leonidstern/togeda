@@ -351,7 +351,9 @@ void AppServer::serve(Sock fd) {
                           "\r\nContent-Length: " + std::to_string(out.size()) +
                           "\r\nCross-Origin-Opener-Policy: same-origin"
                           "\r\nCross-Origin-Embedder-Policy: require-corp"
-                          "\r\nCross-Origin-Resource-Policy: same-origin"
+                          // The picture's code frame (web/src/arrange/codePicture.ts) is sandboxed, so another origin:
+                          // its one script must say it may be read there.
+                          "\r\nCross-Origin-Resource-Policy: " + std::string(path == "/picture-frame.js" ? "cross-origin" : "same-origin") +
                           "\r\nX-Content-Type-Options: nosniff"
                           "\r\nReferrer-Policy: strict-origin-when-cross-origin" +
                           (policy.empty() ? std::string() : "\r\nContent-Security-Policy: " + policy) +

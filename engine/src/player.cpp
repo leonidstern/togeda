@@ -58,16 +58,40 @@ int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out
         const int64_t off = it->start + it->length;
         if (off >= pos && off < end && n < max) out[n++] = {int32_t(off - pos), uint8_t(0x80), it->pitch, uint8_t(0), 0};
         if (it->start >= pos && n < max) out[n++] = {int32_t(it->start - pos), uint8_t(0x90), it->pitch, std::max<uint8_t>(1, it->velocity), 0};
+        // A jump chases the notes sounding there too (Leo 2026-11-29, as Live, Logic and Pro Tools): a pad that
+        // started a bar earlier plays from the middle instead of waiting for its next hit.
+        else if (chase && off > pos && n < max) out[n++] = {0, uint8_t(0x90), it->pitch, std::max<uint8_t>(1, it->velocity), 0};
     }
     // In time order; at one frame offs, then controllers, then ons, so a repeated note sounds again and a note
     // starts with its bend and controllers already set.
     auto rank = [](uint8_t st) { const int k = st & 0xF0; return k == 0x80 ? 0 : k == 0x90 ? 2 : 1; };
-    std::stable_sort(out, out + n, [&](const NoteEvent& a, const NoteEvent& b) {
+    // An insertion sort: stable, nearly sorted already, and std::stable_sort asks for a buffer (no allocating
+    // on the audio thread).
+    const auto before = [&](const NoteEvent& a, const NoteEvent& b) {
         return a.frame != b.frame ? a.frame < b.frame : rank(a.status) < rank(b.status);
-    });
+    };
+    for (int i = 1; i < n; ++i) {
+        const NoteEvent e = out[i];
+        int j = i;
+        for (; j > 0 && before(e, out[j - 1]); --j) out[j] = out[j - 1];
+        out[j] = e;
+    }
     return n;
 }
 
+
+void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) {
+    bits[0] = bits[1] = 0;
+    if (s.notes.empty()) return;
+    auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& n, int track) { return n.track < track; });
+    if (s.noteEndMax.size() == s.notes.size()) {
+        const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& n) { return track < n.track; });
+        const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+        it = s.notes.begin() + (std::upper_bound(e0, e1, pos - 1) - s.noteEndMax.begin());
+    }
+    for (; it != s.notes.end() && it->track == t && it->start < pos; ++it)
+        if (it->out && it->start + it->length >= pos) bits[it->pitch >> 6 & 1] |= uint64_t(1) << (it->pitch & 63);
+}
 
 float GainEnv::dbAt(int64_t f) const {
     if (at.empty()) return 0.0f;
@@ -620,7 +644,6 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
                    int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
                    float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv) {
     const bool mix = target < 0;
-    if (!mix) sm = nullptr;
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
     auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
@@ -759,7 +782,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
     } else {
         renderClips(s, target, firstClip(s, target), pos, frames, outL, outR);
     }
-    if (s.receives[std::size_t(target)])
+    if (buffered(target))  // a return a send dragged up from zero reaches it too (live)
         for (int i = 0; i < frames; ++i) {
             outL[i] += rb.left(target)[i];
             outR[i] += rb.right(target)[i];
@@ -767,20 +790,20 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
 }
 
 void Player::renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
-                         RouteBuffers& rb, const float* const* ext) {
+                         RouteBuffers& rb, const float* const* ext, TrackSmooth* sm, const LiveControls* lv) {
     frames = std::clamp(frames, 0, kMaxBlock);
-    route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr);
+    route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr, sm, lv);
 }
 
 void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                       const float* const* ext, float* trackPeaks) {
+                       const float* const* ext, float* trackPeaks, TrackSmooth* sm, const LiveControls* lv) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
     float peaks[kMaxTracks];
     float* pk = trackPeaks ? trackPeaks : peaks;
     std::fill(pk, pk + std::min(s.tracks.size(), std::size_t(kMaxTracks)), 0.0f);
-    route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr);
+    route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr, sm, lv);
 }
 
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
@@ -833,6 +856,46 @@ void Player::renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, 
     } else {
         for (int i = 0; i < frames; ++i) { oldL[i] *= master_; oldR[i] *= master_; }
     }
+}
+
+namespace {
+// The clips that play in [lo, hi) are the same in both songs (in the same order: prepare sorts them).
+bool sameUnder(const Snapshot& a, const Snapshot& b, int64_t lo, int64_t hi) {
+    std::size_t i = 0, j = 0;
+    const auto next = [&](const Snapshot& s, std::size_t& k) -> const ClipPlay* {
+        for (; k < s.clips.size(); ++k)
+            if (s.clips[k].start < hi && s.clips[k].start + s.clips[k].length > lo) return &s.clips[k++];
+        return nullptr;
+    };
+    const auto sameEnv = [&](int x, int y) {  // a clip gain line's points, not only whether there is one
+        const bool hx = x >= 0 && std::size_t(x) < a.envs.size(), hy = y >= 0 && std::size_t(y) < b.envs.size();
+        if (!hx || !hy) return hx == hy;
+        return a.envs[std::size_t(x)].at == b.envs[std::size_t(y)].at && a.envs[std::size_t(x)].db == b.envs[std::size_t(y)].db;
+    };
+    for (int seen = 0; seen < 256; ++seen) {
+        const ClipPlay* x = next(a, i);
+        const ClipPlay* y = next(b, j);
+        if (!x || !y) return !x && !y;
+        if (x->track != y->track || x->start != y->start || x->length != y->length || x->source != y->source ||
+            x->offset != y->offset || x->channel != y->channel || x->gain != y->gain || x->fadeIn != y->fadeIn ||
+            x->fadeOut != y->fadeOut || x->inShape != y->inShape || x->outShape != y->outShape ||
+            x->inCurve != y->inCurve || x->outCurve != y->outCurve || x->order != y->order ||
+            x->xfadeIn != y->xfadeIn || x->xfadeOut != y->xfadeOut || x->stream != y->stream ||
+            x->streamAt != y->streamAt || !sameEnv(x->env, y->env))
+            return false;
+    }
+    return false;  // too many to tell: crossfade
+}
+}  // namespace
+
+void Player::swapped(const Snapshot& old, const Snapshot& now) {
+    xfSnap_ = nullptr;
+    if (!declick || !was_ || old.tracks.size() != now.tracks.size()) return;  // other tracks: other plug-in audio
+    for (std::size_t i = 0; i < now.tracks.size(); ++i)
+        if (old.tracks[i].link != now.tracks[i].link || old.tracks[i].ret != now.tracks[i].ret) return;
+    if (sameUnder(old, now, next_, next_ + kMaxBlock + kDeclick)) return;
+    xfSnap_ = &old;
+    xfLeft_ = kDeclick;
 }
 
 void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) {
@@ -912,6 +975,9 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         const bool inside = looping && t.position < t.loopEnd;
         int n = frames - done;
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
+        // The song before an edit fades out from the same fader ramps (a copy: the ramps advance once).
+        const bool xf = xfSnap_ && xfLeft_ > 0 && !mixed;
+        if (xf && sm) std::copy(smooth_, smooth_ + kMaxTracks, xfSmooth_);
         if (!mixed)
             route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
                   tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live);
@@ -926,6 +992,20 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
                 outL[done + i] *= m0 + dm * float(i);
                 outR[done + i] *= m0 + dm * float(i);
             }
+        if (xf) {
+            // An edit under the playhead: the song before it fades into this one (plug-in tracks' audio is the
+            // same in both).
+            const int m = std::min(n, xfLeft_);
+            float oL[kMaxBlock] = {}, oR[kMaxBlock] = {}, pk[kMaxTracks] = {};
+            route(*xfSnap_, t.position, m, ext, done, -1, rb_, oL, oR, pk, -1, nullptr, nullptr, sm ? xfSmooth_ : nullptr);
+            for (int i = 0; i < m; ++i) {
+                const float g = m0 + dm * float(i);
+                const float x = float(kDeclick - xfLeft_ + i + 1) / float(kDeclick);
+                outL[done + i] = outL[done + i] * x + oL[i] * g * (1.0f - x);
+                outR[done + i] = outR[done + i] * x + oR[i] * g * (1.0f - x);
+            }
+            xfLeft_ -= m;
+        }
         if (declick) fade(s, outL + done, outR + done, n);
         t.position += n;
         done += n;

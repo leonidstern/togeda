@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Protocol.h"
@@ -130,6 +131,11 @@ public:
     virtual bool hasEditor() = 0;
     virtual void openEditor(const std::string& title) = 0;
     virtual void closeEditor() = 0;
+    // A plug-in in its own process (RemoteHost) can be set up from any thread: its saved
+    // settings and parameters go to the helper and back. A new one is then set up off the
+    // main thread, so a slow setState (an instrument loading its samples) never holds the
+    // window (Leo 2026-11-28, the demo score's 11 Omnisphere). In-process ones stay on main.
+    virtual bool setUpAnyThread() const { return false; }
 
     // Outboard gear (Hardware.h) runs in real time. The chain calls pace()
     // before each block, outside its locks, with the block's epoch, stream
@@ -205,6 +211,28 @@ public:
     // Main thread. `done` may run on any thread, with a plug-in or an error.
     virtual void create(const std::string& id, double rate, int maxFrames,
                         std::function<void(std::unique_ptr<Plugin>, std::string error)> done) = 0;
+    // A new plug-in with its saved settings (`state`, may be empty) and the project's values by
+    // parameter id on top. A host that can set it up where it's made does (RemoteHost: in the helper,
+    // right after making it, so 11 Omnisphere come ready one by one instead of all at the end; Leo
+    // 2026-11-28 "do recs" 4) and gives `done` what came of it; others give null and the caller sets
+    // it up (Bridge.cpp setUpPlugin). Settings before an AU is initialised were tried (pick 5): 2.7 s
+    // faster on the demo score, but Omnisphere dropped two layers' waveforms, so they go in after.
+    struct Start {
+        std::vector<uint8_t> state;
+        std::vector<std::pair<std::string, float>> values;
+        // Plug-ins of one group share a helper process apart from the others' (RemoteHost): "print" for an
+        // export's or render's own copies, so their teardown can't take the playing ones with it.
+        std::string group;
+    };
+    struct Started {
+        bool stateOk = true;
+        std::vector<ParamInfo> params;
+    };
+    using StartedDone = std::function<void(std::unique_ptr<Plugin>, std::string error, std::shared_ptr<const Started>)>;
+    virtual void createStarted(const std::string& id, double rate, int maxFrames, Start start, StartedDone done) {
+        (void)start;
+        create(id, rate, maxFrames, [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e) { done(std::move(p), std::move(e), nullptr); });
+    }
     // Plug-ins in their own process (RemoteHost.h): what a helper needs to
     // make `id` without scanning (VST3: bundle, vendor and name; CLAP: the
     // file), as one line of text; and the helper's side, which takes it
@@ -223,5 +251,19 @@ public:
 // Built-in test format: "Test Delay" (latency 1000, output = input delayed
 // by exactly its latency times Gain) and "Test Gain" (no latency).
 std::unique_ptr<Host> makeTestHost();
+
+// Sets a new plug-in up from `s` where it is (any thread its host allows): saved settings, then the
+// values by id on top. Its parameter list comes back for the slot.
+inline std::shared_ptr<Host::Started> startPlugin(Plugin& p, const Host::Start& s) {
+    auto out = std::make_shared<Host::Started>();
+    if (!s.state.empty() && !p.setState(s.state)) out->stateOk = false;  // default settings; the page is told
+    out->params = p.params();
+    for (const auto& [id, v] : s.values) {
+        if (id.empty()) continue;
+        for (const auto& pi : out->params)
+            if (pi.id == id) { p.setParam(pi.index, v < 0 ? 0.0f : v > 1 ? 1.0f : v); break; }
+    }
+    return out;
+}
 
 }  // namespace bridge

@@ -16,7 +16,7 @@
 // what the edit takes out of the comp first becomes the track's own clips,
 // and a copy whose lane is "" plays no take there (keepComp).
 
-import { LoroDoc, LoroMap, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
+import { LoroDoc, LoroMap, LoroText, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
@@ -185,6 +185,30 @@ export type FxParamInfo = { id: string; name: string; unit: string; text: string
 export const MAX_FX_STATE = 240_000;
 export const MAX_FX_INFO = 512;        // parameters kept with names
 /** What `info` keeps of a plug-in's parameters. */
+/**
+ * A slot's kept parameter values (`p:<id>`, which Togeda Bridge sets on top of
+ * the settings blob) to what the plug-in reported with the settings just read.
+ * A patch or preset loaded in the plug-in's own window moves no parameter, so
+ * values kept from before it would undo part of it in every print, bounce and
+ * reopen (Leo 2026-11-28, "its not what in togeda"). A parameter its lane plays
+ * keeps its value (the reply has the lane's), and so does one changed after the
+ * settings were read (`kept`: the values when the reply came). Returns whether any changed.
+ */
+function syncParams(m: LoroMap, params: (FxParamInfo & { v: number })[], laned: Set<string>, kept?: Record<string, number>): boolean {
+  if (!params.length) return false;
+  const now = new Map(params.filter((p) => !laned.has(p.id)).map((p) => [p.id, p.v]));
+  let changed = false;
+  for (const k of m.keys()) {
+    if (!k.startsWith("p:")) continue;
+    const v = now.get(k.slice(2));
+    // Changed since the settings were read (`kept`: the values then): the newer value stays.
+    if (kept && Math.abs((kept[k.slice(2)] ?? -1) - ((m.get(k) as number) ?? -1)) > 1e-6) continue;
+    if (v === undefined || !Number.isFinite(v) || Math.abs(((m.get(k) as number) ?? -1) - v) < 1e-6) continue;
+    m.set(k, Math.min(1, Math.max(0, v)));
+    changed = true;
+  }
+  return changed;
+}
 const fxInfo = (params: (FxParamInfo & { v: number })[]) =>
   params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text, steps }) => (steps && steps > 1 ? { id, name, unit, text, steps } : { id, name, unit, text }));
 /**
@@ -325,17 +349,11 @@ export type Clip = {
   ml?: [number, number];
   /** Lock for Agents on the whole clip (pick 15): agents can't touch any of its notes. */
   nl?: boolean;
-  /**
-   * Alternatives (Leo 2026-11-28, pick 58, like Logic's take folders): other versions of some of its bars
-   * (source ticks [s, e)), kept on the clip; using one swaps it with what plays there.
-   */
-  alts?: Alt[];
   /** Clip Aliases (pick 69, Bitwig 6's): clips with the same id play the same notes; an edit to one is an edit to all. */
   alias?: string;
   /** Controller lanes (pick 2, ccLanes.ts): pitch bend, pressure and CCs by lane id, points in source ticks. */
   cc?: CcLanes;
 };
-export type Alt = { id: string; label: string; by: string; s: number; e: number; notes: [number, number, number, number][] };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
 /** `lk`: locked for agents (Leo 2026-11-28, pick 15): an agent can't change, move or delete it; you still can. */
 /**
@@ -370,18 +388,12 @@ export const noteValue = (n: Omit<Note, "id">) => {
   return c !== null || r !== null ? [n.p, n.t, n.d, n.v, n.lk ? 1 : 0, c ?? 1, r ?? 0] : n.lk ? [n.p, n.t, n.d, n.v, 1] : [n.p, n.t, n.d, n.v];
 };
 /**
- * A/B/C versions of some bars (Leo 2026-11-28, piano roll stage 3): an agent
- * answers a comment with takes of a MIDI clip's source ticks [s, e); each
- * take's notes are [pitch, tick, length, velocity] in the clip's source ticks.
- * They ride on the agent's reply in the comments, so nothing in the song
- * changes until someone keeps one.
+ * Versions of some bars of a MIDI clip, source ticks [s, e); each take's notes
+ * are [pitch, tick, length, velocity] in the clip's source ticks. Only `togeda
+ * taste rank` makes them now, to rank an agent's ideas before it writes one
+ * (A/B/C takes on replies were removed 2026-11-29: agents offer versions as scenes).
  */
 export type Takes = { clip: string; s: number; e: number; list: { label: string; notes: [number, number, number, number][] }[] };
-/** A clip's notes with a take tried in place (heard and drawn, not saved): its notes replace those starting in [s, e). */
-export function withTake<T extends Pick<Clip, "id" | "notes">>(c: T, take: { clip: string; s: number; e: number; notes: Note[] } | null | undefined): T {
-  if (!take || take.clip !== c.id || !c.notes) return c;
-  return { ...c, notes: [...c.notes.filter((n) => n.t < take.s || n.t >= take.e || n.lk), ...take.notes] };
-}
 export const takeNotes = (t: Takes, i: number): Note[] => (t.list[i]?.notes ?? []).flatMap(([p, tk, d, v], k) => {
   const n = readNote(`take${i}-${k}`, [p, tk, d, v]);
   return n ? [n] : [];
@@ -620,7 +632,14 @@ export type Section = { key: string; start: number; end: number; name: string };
  * in seconds of the song, so a tempo change doesn't move the picture), and
  * `videoCuts` (where the picture cuts, found by whoever linked it first).
  */
-export type Video = { id: string; name: string; size: number; dur: number; w: number; h: number; tc: number; by: string };
+export type Video = { id: string; name: string; size: number; dur: number; w: number; h: number; tc: number; by: string;
+  /**
+   * A code picture (Leo 2026-11-29, recs 14-17 of the picture pins page): an animated SVG or an HTML page whose
+   * text is in the project (`pictureCode`, ./codePicture.ts), so there's no file to link.
+   */
+  code?: "svg" | "html";
+  /** A video linked from an address (rec 12): every computer downloads it from there once. */
+  src?: string };
 /**
  * The 720p copy of the video that collaborators play (video design, section
  * B), uploaded only when someone with the file chose Share Copy. `id` is the
@@ -1242,7 +1261,7 @@ export class Model {
       ...(c.get("midi") === true ? this.readNotes(c) : {}),
     };
   }
-  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alts" | "alias" | "cc"> {
+  private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alias" | "cc"> {
     const notes: Note[] = [];
     let cc: CcLanes | null = null;
     for (const k of c.keys()) {
@@ -1258,8 +1277,7 @@ export class Model {
     notes.sort((a, b) => a.t - b.t || a.p - b.p || (a.id < b.id ? -1 : 1));
     const ml = c.get("ml");
     const loop = Array.isArray(ml) && ml.length === 2 && ml.every(Number.isFinite) && ml[0] >= 0 && ml[1] > 0 ? { ml: [ml[0], ml[1]] as [number, number] } : {};
-    const alts = Array.isArray(c.get("alts")) ? (c.get("alts") as Alt[]).filter((x) => x && typeof x.id === "string" && Array.isArray(x.notes) && x.e > x.s) : [];
-    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}), ...(alts.length ? { alts } : {}), ...(typeof c.get("alias") === "string" ? { alias: c.get("alias") as string } : {}), ...(cc ? { cc } : {}) };
+    return { notes, ...loop, ...(c.get("nl") === true ? { nl: true } : {}), ...(typeof c.get("alias") === "string" ? { alias: c.get("alias") as string } : {}), ...(cc ? { cc } : {}) };
   }
 
   // ---------- Time shifts (Delete Time, Insert Silence) ----------
@@ -2088,6 +2106,28 @@ export class Model {
     if (!data || !body.slots.length) return null;
     const gone = { by: this.user, at: Date.now() };
     let fx = readFx(data);
+    const stored = ref && { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } };
+    // A preset of the same plug-in goes into the slot that plays (Leo 2026-11-29, live edits: as Live, Logic and
+    // Pro Tools): same key, new settings, so the plug-in takes them in place (Bridge setState) with no new copy,
+    // no gap and no lost notes. Its place, rack, macros and lanes stay.
+    const same = replace && !replace.startsWith("rack:") && !body.rack && body.slots.length === 1 ? fx.find((s) => s.key === replace) : null;
+    const m0 = same && data.get(`fx:${same.key}`);
+    // A preset with no settings of its own needs the plug-in's defaults: a new copy (below).
+    if (same && m0 instanceof LoroMap && same.plugin === body.slots[0].plugin && (body.slots[0].sh || inline[0])) {
+      const p = body.slots[0];
+      m0.set("bypass", p.bypass);
+      if (p.sh) { m0.set("sh", p.sh); m0.delete("state"); }
+      else if (inline[0]) { m0.set("state", inline[0]); m0.delete("sh"); }
+      if (p.info) m0.set("info", p.info.slice(0, MAX_FX_INFO));
+      for (const k of m0.keys()) if (k.startsWith("p:") && !(k.slice(2) in p.params)) m0.delete(k);
+      for (const [id, v] of Object.entries(p.params)) m0.set(`p:${id}`, v);
+      if (p.look.kind !== null) m0.set("kind", p.look.kind);
+      if (p.look.knobs) m0.set("knobs", p.look.knobs.slice(0, 16));
+      if (stored) m0.set("preset", stored as never);
+      else m0.delete("preset");
+      this.doc.commit();
+      return same.key;
+    }
     const keys = body.slots.map(() => newId());
     let joins: string | null = null;
     if (replace) {
@@ -2115,7 +2155,6 @@ export class Model {
     const pos = (i: number) => (before !== undefined && after !== undefined ? before + ((after - before) * (i + 1)) / (n + 1)
       : before !== undefined ? before + 1 + i : after !== undefined ? after - n + i : i);
     const rackId = body.rack ? newId() : joins;
-    const stored = ref && { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } };
     body.slots.forEach((p, i) => {
       const m = data.setContainer(`fx:${keys[i]}`, new LoroMap());
       for (const [k, v] of Object.entries({ plugin: p.plugin, name: p.name, vendor: p.vendor, format: p.format, bypass: p.bypass, pos: pos(i), by: this.user }))
@@ -2169,18 +2208,29 @@ export class Model {
    * A blob over MAX_FX_STATE isn't saved (the last one that fit stays);
    * parameter values still are. Returns false then, so the page can say so.
    */
-  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]): boolean {
+  /** Parameters of a slot that a lane in Read plays (targets fx:<slot>:<param>, automation.ts parseFxTarget). */
+  lanedParams(trackId: string, key: string): Set<string> {
+    const out = new Set<string>(), pre = `fx:${key}:`;
+    for (const l of this.autoLanes().values())
+      if (l.node === trackId && l.read && l.pts.length && l.target.startsWith(pre))
+        out.add(l.target.slice(pre.length).replace(/%2F/g, "/").replace(/%25/g, "%"));
+    return out;
+  }
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>, lanedThen?: Set<string>): boolean {
     if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
     const fits = state.length <= MAX_FX_STATE;
     const blob = fits ? state : ((m.get("state") as string) ?? null);
     const info = fxInfo(params);
-    if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
+    const synced = syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
+    if (!synced && m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
+    const was = m.get("state");
     m.set("state", blob);
     if (fits && m.get("sh") != null) m.set("sh", null);
     m.set("info", info);
     m.set("by", this.user);
+    if (message && was !== blob) (this.doc as unknown as { setNextCommitMessage?: (x: string) => void }).setNextCommitMessage?.(message);
     this.doc.commit();
     return fits;
   }
@@ -2188,16 +2238,20 @@ export class Model {
    * The same, for settings already stored in the bucket under `hash`: only
    * the hash goes into the project, and an older inline blob is dropped.
    */
-  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[]) {
+  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[], message?: string, kept?: Record<string, number>, lanedThen?: Set<string>) {
     if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return;
     const info = fxInfo(params);
-    if (m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
-    if (m.get("sh") !== hash) m.set("sh", hash);
+    const synced = syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
+    if (!synced && m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
+    const changed = m.get("sh") !== hash;
+    if (changed) m.set("sh", hash);
     if (m.get("state") != null) m.set("state", null);
     m.set("info", info);
     m.set("by", this.user);
+    // Settings changed inside a plug-in's window (a patch, a preset) are a named edit: history and diff say so.
+    if (message && changed) (this.doc as unknown as { setNextCommitMessage?: (x: string) => void }).setNextCommitMessage?.(message);
     this.doc.commit();
   }
   /** Moves a track before another one, or after the last one when `before` is null. */
@@ -2883,31 +2937,13 @@ export class Model {
     if (!m || m.get("midi") !== true || !this.free([clipId]).length) return;
     if (on) m.set("nl", true); else if (m.get("nl") !== undefined) m.delete("nl");
   }
-  /** Keeps take `i` of `t`: the clip's notes that start in [s, e) give way to the take's (no commit); the others and what played stay as alternatives (pick 58). */
-  keepTake(t: Takes, i: number, by = "agent"): string[] | null {
+  /** Keeps take `i` of `t`: the clip's notes that start in [s, e) give way to the take's (no commit). */
+  keepTake(t: Takes, i: number): string[] | null {
     const c = this.clipById(t.clip);
     if (!c?.notes || !t.list[i]) return null;
     const was = c.notes.filter((n) => n.t >= t.s && n.t < t.e && !n.lk);
     const out = this.editNotes(c.id, { remove: was.map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
-    this.addAlts(c.id, [{ label: "Original", by: "", s: t.s, e: t.e, notes: was.map((n) => [n.p, n.t, n.d, n.v]) },
-      ...t.list.flatMap((x, k) => (k === i ? [] : [{ label: `Take ${x.label}`, by, s: t.s, e: t.e, notes: x.notes }]))]);
     return out;
-  }
-  /** Adds alternatives to a MIDI clip (no commit), the newest 16 kept. */
-  addAlts(clipId: string, list: Omit<Alt, "id">[]) {
-    const m = this.clip(clipId), c = this.clipById(clipId);
-    if (!m || !c?.notes || !list.length) return;
-    m.set("alts", [...(c.alts ?? []), ...list.map((a) => ({ ...a, id: newId() }))].slice(-16));
-  }
-  /** Plays an alternative (no commit): its notes in its bars, and what played there becomes an alternative ("Before …"). */
-  useAlt(clipId: string, altId: string, by = "") {
-    const m = this.clip(clipId), c = this.clipById(clipId), a = c?.alts?.find((x) => x.id === altId);
-    if (!m || !c?.notes || !a) return null;
-    const was = c.notes.filter((n) => n.t >= a.s && n.t < a.e && !n.lk);
-    const ids = this.editNotes(clipId, { remove: was.map((n) => n.id), put: a.notes.map(([p, t, d, v]) => ({ p, t, d, v })) }, false, by ? "agent" : "person");
-    if (ids === null) return null; // refused (locked for agents, or a MIDI clip on an audio track): the alternative stays
-    m.set("alts", [...(c.alts ?? []).filter((x) => x.id !== altId), { id: newId(), label: `Before ${a.label}`, by, s: a.s, e: a.e, notes: was.map((n) => [n.p, n.t, n.d, n.v] as [number, number, number, number]) }].slice(-16));
-    return ids;
   }
   /** A MIDI clip's loop (source ticks), or null for none. */
   setMidiLoop(clipId: string, loop: [number, number] | null, commit = true) {
@@ -2964,7 +3000,6 @@ export class Model {
       for (const n of src.notes) m.set(`n:${n.id}`, noteValue(n));
       if (src.ml) m.set("ml", src.ml);
       if (src.nl) m.set("nl", true);
-      if (src.alts?.length) m.set("alts", src.alts);
       if (src.alias) m.set("alias", src.alias); // a copy or a piece of an alias stays linked
       for (const [lane, pts] of Object.entries(src.cc ?? {})) m.set(`cc:${lane}`, pts);
     }
@@ -4022,6 +4057,27 @@ export class Model {
       if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
       for (const k of ["videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k);
     }
+    this.doc.commit();
+  }
+  /** The same cut with new numbers (a code picture's length or size after an edit): its marks and copy stay. */
+  updateVideo(v: Video) {
+    if (this.video()?.id !== v.id) return;
+    this.meta.set("video", v);
+    this.doc.commit();
+  }
+  /** A code picture's text (./codePicture.ts), one per cut, kept in the project. */
+  videoCodeText(id: string): LoroText | null {
+    const t = this.doc.getMap("pictureCode").get(id);
+    return t instanceof LoroText ? t : null;
+  }
+  videoCode(id: string): string | null { return this.videoCodeText(id)?.toString() ?? null; }
+  /** Writes a code picture's text as the smallest edit from what's there, so the history keeps only what changed. */
+  setVideoCode(id: string, text: string, quiet = false) {
+    const t = this.doc.getMap("pictureCode").getOrCreateContainer(id, new LoroText());
+    if (t.toString() === text) return;
+    t.update(text, { timeoutMs: 2000 });
+    // A save in an editor reloading it isn't a step to undo (undo.ts skips "found").
+    if (quiet) this.doc.setNextCommitOrigin("found");
     this.doc.commit();
   }
   /** The shared copy of the project's video, if someone shared one. */

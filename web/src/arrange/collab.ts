@@ -50,20 +50,38 @@ function keptInfo(project: string): { name: string; role: z.output<typeof projec
   } catch { return null; }
 }
 import type { Row, View } from "./canvas";
-import { Model, type Takes } from "./model";
+import { Model } from "./model";
 import { agentStamp, editPlaces, openAgentEdits, type AgentEdit } from "./agentEdits";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
 import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
 import { leaveVoice } from "./ui/VoiceNote";
 
+/**
+ * What a comment points at, beyond its place (Leo 2026-11-29, rec 2 of the comment menu page): some notes of a MIDI
+ * clip (on a clip anchor), a whole track, a plug-in, an automation lane (on a time anchor with its track), a launcher
+ * slot or scene (on a song anchor). Agents read it (`togeda comments`) and edit just that; older pages drop it and
+ * keep the pin where it is.
+ */
+export type Piece =
+  | { k: "notes"; ids: string[] }
+  | { k: "track" }
+  | { k: "fx"; slot: string; name: string }
+  | { k: "lane"; target: string; name: string }
+  | { k: "slot"; track: string; scene: string; name: string }
+  | { k: "scene"; scene: string; name: string }
+  /**
+   * A spot on the picture (Leo 2026-11-29, "pins like from labit" on the picture): x, y, w and h are parts of the
+   * picture's width and height (0 to 1, from the top left), so a pin sits on the same place at any window size;
+   * w and h are 0 for a point. Always on a time anchor: the frame is the anchor's time.
+   */
+  | { k: "spot"; x: number; y: number; w: number; h: number };
+export type Spot2D = Extract<Piece, { k: "spot" }>;
 /** dl and e make a range; "song" is a comment on the whole song. */
-export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
+export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null; piece?: Piece } | { k: "time"; s: number; e: number | null; track: string | null; piece?: Piece } | { k: "song"; piece?: Piece };
 /** Who wrote a clean copy's comment, when it wasn't the sharer (cleanCopy.ts). */
 export type Orig = { id: string; name: string | null };
 export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; orig?: Orig; deleted: unknown;
-  /** An agent's A/B/C versions of some bars (model.ts Takes, ui/Takes.tsx). */
-  takes?: Takes;
   /** An agent's question as choices to tap (agentAsk.ts), with the one it recommends. */
   choices?: { label: string; hint?: string }[]; recommend?: number };
 export type Thread = {
@@ -76,6 +94,10 @@ export type Thread = {
   /** What an agent is on now in this thread, and whether the thread is an agent's suggestion (agentAsk.ts). */
   progress?: { by: string; text: string; at: number } | null;
   suggest?: boolean;
+  /** The project's version when it was written (rec 3): what the person heard, for `togeda diff --comment`. */
+  heard?: { peer: string; counter: number }[];
+  /** Edits an agent made when asked in this thread (rec 4): Revert and Keep show here, not as threads of their own. */
+  edits?: AgentEdit[];
 };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: "network" | "local" };
@@ -126,7 +148,7 @@ export type Here = {
 };
 
 /** A spot the New Comment box offers. */
-export type Spot = { id: "selection" | "playhead" | "song"; anchor: Anchor; label: string };
+export type Spot = { id: "piece" | "selection" | "playhead" | "song"; anchor: Anchor; label: string };
 
 export type Collab = Awaited<ReturnType<typeof mountCollab>>;
 
@@ -174,6 +196,10 @@ export async function mountCollab(h: CollabHooks) {
     draft: null as Anchor | null,
     /** The New Comment box at the panel's foot, with the spots it offers; `draft` is the one picked. */
     newComment: null as Spot[] | null,
+    /** The New Comment box came from Ask Agent…: asking is its main button (in a browser, an @Claude comment). */
+    asking: false,
+    /** Bumped for each box opened, so a new one starts with its own words. */
+    newBox: 0,
     newSpot: "playhead" as Spot["id"],
     /** A comment or reply with a voice note is uploading ("new" or the thread id). */
     sending: null as string | null,
@@ -254,23 +280,44 @@ export async function mountCollab(h: CollabHooks) {
       if (pinMemo?.of !== all) pinMemo = { of: all, ticks: all.filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => c.tickOf(t.anchor)) };
       return pinMemo.ticks;
     },
-    /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). Whole song: bar 1. */
+    /** Clip anchors follow the clip, and a comment on notes follows the notes; a deleted clip keeps its last span (CD-19). Whole song: bar 1. */
     tickOf(a: Anchor): number {
       if (a.k === "song") return 0;
       if (a.k === "time") return a.s;
+      const n = notesSpan(a);
+      if (n) return n.s;
       return (model.spanOf(a.clip)?.s ?? 0) + a.dt;
     },
     /** A range's end, or null for a moment. */
     endOf(a: Anchor): number | null {
       if (a.k === "time") return a.e;
-      if (a.k === "clip") return a.dl ? c.tickOf(a) + a.dl : null;
+      if (a.k === "clip") { const n = notesSpan(a); return n ? n.e : a.dl ? c.tickOf(a) + a.dl : null; }
       return null;
     },
-    /** "9.1.1", "9.1.1 to 11.1.1" or "Whole song". */
+    /** "9.1.1", "9.1.1 to 11.1.1" or "Whole song"; with what it points at first ("3 notes, 5.1.1 to 6.1.1"). */
     whereOf(a: Anchor): string {
-      if (a.k === "song") return "Whole project";
+      const p = c.pieceText(a);
+      if (a.k === "song") return p ?? "Whole project";
+      if (a.piece?.k === "track") return p!;
       const e = c.endOf(a);
-      return e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
+      const at = e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
+      return p ? `${p}, ${at}` : at;
+    },
+    /** What a comment points at in words ("3 notes", "Pro-Q 3", "Volume automation", "Scene Drop"), or null. */
+    pieceText(a: Anchor): string | null {
+      const p = a.piece;
+      if (!p) return null;
+      if (p.k === "notes") {
+        const clip = a.k === "clip" ? model.clipById(a.clip) : undefined, ids = new Set(p.ids);
+        const n = clip?.notes ? clip.notes.filter((x) => ids.has(x.id)).length : p.ids.length;
+        return n ? `${n} note${n === 1 ? "" : "s"}` : "Notes deleted";
+      }
+      if (p.k === "track") return "Whole track";
+      if (p.k === "spot") return p.w || p.h ? "Box on the picture" : "Spot on the picture";
+      if (p.k === "fx") return p.name;
+      if (p.k === "lane") return `${p.name} automation`;
+      if (p.k === "slot") return `Clip slot${p.name ? ` in ${p.name}` : ""}`;
+      return `Scene${p.name ? ` ${p.name}` : ""}`;
     },
     /** The album a reviewer's comment came through (Leo 2026-11-08, album reviews), or "". */
     albumOf(review: { id: string; comment: string }): string {
@@ -285,7 +332,7 @@ export async function mountCollab(h: CollabHooks) {
       return sec?.name ?? "";
     },
     trackOf(a: Anchor): string | null {
-      if (a.k === "song") return null;
+      if (a.k === "song") return a.piece?.k === "slot" ? a.piece.track : null;
       if (a.k === "time") return a.track;
       return model.spanOf(a.clip)?.t ?? null;
     },
@@ -384,9 +431,42 @@ export async function mountCollab(h: CollabHooks) {
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { void leaveVoice(() => { c.draft = null; h.changed(); }, (o) => o === "draft"); },
     /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
-    openNewComment() {
+    openNewComment(o: { ask?: boolean } = {}) {
       if (!c.canComment()) return;
-      void leaveVoice(newComment, (o) => o !== "new");
+      void leaveVoice(() => newComment(null, !!o.ask), (x) => x !== "new");
+    },
+    /**
+     * Add Comment… or Ask Agent… from a right-click (Leo 2026-11-29, recs 1 and 2 of the comment menu page): the
+     * New Comment box on exactly that piece (notes, a track, a plug-in, a lane, a slot), Ask Agent its main button.
+     */
+    commentOn(anchor: Anchor, o: { ask?: boolean } = {}) {
+      if (!c.canComment()) return;
+      void leaveVoice(() => newComment(anchor, !!o.ask), (x) => x !== "new");
+    },
+    /** A pin on the picture at `tick` (its frame): the New Comment box on that spot, Ask Agent its main button with `ask`. */
+    commentOnPicture(tick: number, spot: Spot2D, o: { ask?: boolean } = {}) {
+      c.commentOn({ k: "time", s: Math.max(0, Math.round(tick)), e: null, track: mixTrack(), piece: spot }, o);
+    },
+    /** Whether this person may move or size a thread's pin: their own, or any in the project's doc for an editor. */
+    canMoveSpot(t: Thread): boolean {
+      if (t.anchor.piece?.k !== "spot" || t.agent) return false;
+      if (t.review) return false; // a reviewer's pin is on the server with their comment: it stays where they put it
+      // Only its author, as with the comment's words (the relay takes an anchor change from no one else).
+      return !c.reviewer && t.author === c.myId();
+    },
+    /** Moves or sizes a pin (a drag on the picture); the draft's pin while writing moves too. */
+    moveSpot(id: string | null, spot: Spot2D) {
+      if (id === null) {
+        if (c.draft?.k === "time" && c.draft.piece?.k === "spot") { c.draft = { ...c.draft, piece: spot }; if (c.newComment) c.newComment = c.newComment.map((s) => (s.id === "piece" ? { ...s, anchor: c.draft! } : s)); h.changed(); }
+        return;
+      }
+      const t = c.threads().find((x) => x.id === id), m = thread(id);
+      if (!t || !m || !c.canMoveSpot(t)) return;
+      const a = m.get("anchor") as Anchor | undefined;
+      if (a?.k !== "time") return;
+      m.set("anchor", { ...a, piece: { k: "spot", x: spot.x, y: spot.y, w: spot.w, h: spot.h } });
+      comments!.doc.commit();
+      h.changed();
     },
     pickSpot(id: Spot["id"]) {
       const s = c.newComment?.find((x) => x.id === id);
@@ -395,7 +475,7 @@ export async function mountCollab(h: CollabHooks) {
       c.draft = s.anchor;
       h.changed();
     },
-    closeNewComment() { void leaveVoice(() => { c.newComment = null; c.draft = null; h.changed(); }, (o) => o === "new"); },
+    closeNewComment() { void leaveVoice(() => { c.newComment = null; c.draft = null; c.asking = false; h.changed(); }, (o) => o === "new"); },
     /** From the box: place the comment on the timeline instead (C). */
     pickOnTimeline() { void leaveVoice(() => { c.newComment = null; c.draft = null; c.setCommentMode(true); }, (o) => o === "new"); },
     reloadInfo: () => void loadInfo(),
@@ -424,6 +504,9 @@ export async function mountCollab(h: CollabHooks) {
         c.search = "";
         c.panel = "comments";
         if (t) markRead([id], [t]);
+        // A comment on the picture: its frame shows with its pin (the ruler's marker, a faded pin, an agent's new
+        // one), as a click on its card does; while playing the playhead stays (Leo 2026-11-29, "do it").
+        if (t?.anchor.piece?.k === "spot") h.reveal(c.tickOf(t.anchor), { keepPlaying: true });
         h.changed();
       }, (o) => o === `t:${c.openThread}` && id !== c.openThread);
     },
@@ -515,6 +598,8 @@ export async function mountCollab(h: CollabHooks) {
       m.set("body", text);
       m.set("mentions", mentionsIn(text));
       m.set("anchor", c.draft);
+      // What the person heard as they wrote it (rec 3): `togeda diff --comment <id>` diffs from here.
+      m.set("heard", model.doc.frontiers().map((f) => ({ peer: String(f.peer), counter: f.counter })));
       if (voice) m.set("voice", voice);
       m.set("resolved", null);
       m.set("editedAt", null);
@@ -524,6 +609,7 @@ export async function mountCollab(h: CollabHooks) {
       c.openThread = id;
       c.draft = null;
       c.newComment = null;
+      c.asking = false;
       h.changed();
       return true;
     },
@@ -674,12 +760,17 @@ export async function mountCollab(h: CollabHooks) {
       return gone;
     };
   }
-  /** New Comment…'s box, with the spots it offers. */
-  function newComment() {
+  /** New Comment…'s box, with the spots it offers: the piece right-clicked first, when there is one. */
+  function newComment(piece: Anchor | null = null, ask = false) {
     const here = h.here();
     const on = (track: string | null) => c.trackName(track);
     const spots: Spot[] = [];
-    if (here.range) {
+    if (piece) {
+      const t = c.trackOf(piece), what = c.pieceText(piece);
+      // A clip or selection from its own menu: named as the Where list names it.
+      const label = what ? c.whereOf(piece) : piece.k === "clip" ? `Clip: ${c.whereOf(piece)}` : piece.k === "time" && piece.e !== null ? `Selection: ${c.whereOf(piece)}` : c.whereOf(piece);
+      spots.push({ id: "piece", anchor: piece, label: `${label}${on(t)}` });
+    } else if (here.range) {
       const a: Anchor = { k: "time", s: here.range.s, e: here.range.e, track: here.range.track };
       spots.push({ id: "selection", anchor: a, label: `Selection: ${c.whereOf(a)}${on(here.range.track)}` });
     } else if (here.clip) {
@@ -691,6 +782,9 @@ export async function mountCollab(h: CollabHooks) {
     spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Project" });
     c.setCommentMode(false);
     c.newComment = spots;
+    c.asking = ask;
+    c.newBox++;
+    c.panel = "comments"; c.commentsTab = "comments";
     c.newSpot = spots[0].id;
     // The pin shows on the timeline while you write.
     c.draft = spots[0].anchor;
@@ -726,6 +820,17 @@ export async function mountCollab(h: CollabHooks) {
     }
   }
 
+  /** A comment on notes: from the first note's start to the last one's end, where they are now (null when none are left). */
+  function notesSpan(a: Anchor & { k: "clip" }): { s: number; e: number } | null {
+    if (a.piece?.k !== "notes") return null;
+    const clip = model.clipById(a.clip);
+    if (!clip?.notes) return null;
+    const ids = new Set(a.piece.ids);
+    let s = Infinity, e = -Infinity;
+    for (const n of clip.notes) if (ids.has(n.id)) { s = Math.min(s, n.t); e = Math.max(e, n.t + n.d); }
+    return s < e ? { s: model.midiTickOnTimeline(clip, s), e: model.midiTickOnTimeline(clip, e) } : null;
+  }
+
   // ---------- Reading the threads (Collab.threads keeps the result) ----------
 
   /**
@@ -733,9 +838,15 @@ export async function mountCollab(h: CollabHooks) {
    * reverted here, under the agent's name, on the bars it changed, with Revert and Keep (ui/Collab.tsx).
    */
   const firstSeen = new Map<string, number>();
+  /** An open thread an agent's edit answers (Ask Agent in that thread, rec 4). */
+  const askedIn = (e: AgentEdit) => {
+    if (!e.thread || !cmap) return null;
+    const m = cmap.get(e.thread);
+    return m instanceof LoroMap && !m.get("deleted") ? e.thread : null;
+  };
   function agentThreads(): Thread[] {
     if (c.reviewer || h.version) return [];
-    return openAgentEdits(model.doc, project).map((e) => {
+    return openAgentEdits(model.doc, project).filter((e) => !askedIn(e)).map((e) => {
       const places = editPlaces(model.doc, model, e);
       const map = model.tempoMap(), p0 = places[0];
       const where = places.slice(0, 3).map((x) => {
@@ -760,6 +871,9 @@ export async function mountCollab(h: CollabHooks) {
 
   function readThreads(): Thread[] {
     const out: Thread[] = [...reviewThreads(), ...agentThreads()];
+    // Edits an agent made when asked in a thread show in that thread (rec 4), oldest first.
+    const linked = new Map<string, AgentEdit[]>();
+    if (!c.reviewer && !h.version) for (const e of openAgentEdits(model.doc, project)) { const t = askedIn(e); if (t) linked.set(t, [e, ...(linked.get(t) ?? [])]); }
     if (cmap) for (const id of cmap.keys()) {
       const m = cmap.get(id);
       if (!(m instanceof LoroMap)) continue;
@@ -772,7 +886,7 @@ export async function mountCollab(h: CollabHooks) {
       // A comment on a time moves with Delete Time, Insert Silence and tempo changes (Model.timeComments).
       const d = v.anchor.k === "time" ? model.commentShift(id) : 0;
       const anchor: Anchor = d && v.anchor.k === "time" ? { ...v.anchor, s: v.anchor.s + d, e: v.anchor.e === null ? null : v.anchor.e + d } : v.anchor;
-      out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies });
+      out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, ...(linked.has(id) ? { edits: linked.get(id) } : {}) });
     }
     // Whole-song comments first, then in timeline order (each place read once, not per comparison).
     const tick = new Map(out.map((t) => [t, t.anchor.k === "song" ? -1 : c.tickOf(t.anchor)]));
@@ -788,10 +902,10 @@ export async function mountCollab(h: CollabHooks) {
 
   function reviewThreads(): Thread[] {
     type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; who: string;
-      voice?: Voice | null };
+      voice?: Voice | null; spot?: Spot2D | null };
     const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
       id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
-      anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
+      anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack(), ...(x.spot && x.at !== null ? { piece: x.spot } : {}) },
       resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: x.voice ?? null,
       replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: y.voice ?? null, deleted: null })),
       review: { id: review.id, n: review.n, comment: x.id },
@@ -853,7 +967,8 @@ export async function mountCollab(h: CollabHooks) {
     if (take && !voice) return false;
     try {
       // Whole song: a comment with no time.
-      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000), voice });
+      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000), voice,
+        ...(a.k !== "song" && a.piece?.k === "spot" ? { spot: a.piece } : {}) });
       c.draft = null;
       c.newComment = null;
       await refreshReview();

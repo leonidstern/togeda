@@ -6,12 +6,13 @@
 //   a mute is silence; a range is its length; stems; a warped clip's length;
 // - analyze, compare, level, serve, watch;
 // - with TOGEDA_APP (the Mac app, a local build): the open window brings an
-//   agent's edit in, with a version named after it, and shows the agent.
+//   agent's edit in and shows the agent.
 //
 //   node web/scripts/headless-e2e.mjs        (togeda-render built in build-bridge/ or build/)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -99,6 +100,69 @@ try {
   const err = JSON.parse(spawnSync(process.execPath, [CLI, "move", P, "#nope", "--json"], { encoding: "utf8" }).stdout.trim() || "{}");
   ok(err.ok === false && /no clip/.test(err.error), "--json errors: {ok: false, error}");
 
+  // transform strokes: a shaker played as a player moves (push strong, pull soft, the pull's lean the same every
+  // beat, a breath at the phrase end, pulls with a chance, a ruff into what comes next).
+  {
+    const Sh = join(tmp, "Strokes");
+    togeda("new", Sh);
+    togeda("midi-track", Sh, "Shaker");
+    togeda("midi", Sh, "Shaker", "--at", "1", "--bars", "4", "--notes", JSON.stringify(Array.from({ length: 64 }, (_, i) => ({ pitch: "C4", at: i / 4, length: 0.2, velocity: 100 }))));
+    togeda("transform", Sh, "Shaker", "strokes", "--grid", "1/16", "--push", "100", "--pull", "70", "--lean", "0,8,0,8", "--breathe", "2", "--rest", "2", "--ghost", "0.8", "--fill");
+    const ns = json("bars", Sh, "Shaker", "1-4").result.sort((x, y) => x.at - y.at);
+    const pushV = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 0).map((x) => x.velocity), pullV = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.velocity);
+    const avg = (a) => a.reduce((p, q) => p + q, 0) / a.length;
+    ok(avg(pushV) - avg(pullV) > 20 && pullV.length > 20, `strokes: pushes louder than pulls (${Math.round(avg(pushV))} / ${Math.round(avg(pullV))})`);
+    // 8 ms at 120 BPM is 0.016 beats: every pull leans late by about that (±1 ms), pushes stay put.
+    const lean = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.at - Math.round(x.at * 4) / 4);
+    ok(lean.every((d) => d > 0.012 && d < 0.02), `strokes: the pulls lean the same every beat (${Math.min(...lean).toFixed(3)}-${Math.max(...lean).toFixed(3)} beats)`);
+    ok(ns.filter((x) => x.chance !== undefined).every((x) => Math.round(x.at * 4) % 2 === 1 && x.chance === 0.8) && ns.some((x) => x.chance === 0.8), "strokes: the pulls play at the --ghost chance");
+    ok(!ns.some((x) => x.at >= 7.45 && x.at < 7.99) && ns.some((x) => x.at >= 7 && x.at < 7.45), "strokes: a breath at the phrase's end (bar 2's last two 16ths rest)");
+    const last = ns.filter((x) => x.at >= 15.45);
+    ok(last.length === 4 && last.every((x, i) => i === 0 || x.velocity > last[i - 1].velocity), `strokes: a rising ruff of 32nds into the next bar (${last.map((x) => x.velocity).join(" ")})`);
+  }
+
+  // library sounds: the sound map read as a lookup (no rendering), from a map's kept numbers.
+  {
+    const LD = join(tmp, "libs"), MD = join(LD, "sound-map");
+    mkdirSync(MD, { recursive: true });
+    const rec = (name, x) => ({ product: "Omnisphere", name, folder: "Test/Pads", attackMs: 600, tailMs: 400, holdDb: 0, cen: 300, width: "wide", rough: "0.4/0.8/0.9", mud: 0.1, rich: 0.05, motion: 0.1, wet: 0.5, problems: "", roles: "pad", range: "mid", ...x });
+    const rows = [rec("Dark Clean"), rec("Bright Clean", { cen: 3000 }), rec("Dark Muddy", { mud: 0.8 }), rec("Dark Dirty", { rough: "0.4/3/3", rich: 0.4 }), rec("Fast Pluck", { attackMs: 5, holdDb: -20, roles: "pluck" }), { product: "Omnisphere", name: "Copy", folder: "Test/Pads", copyOf: "x" }];
+    rows.forEach((r, i) => writeFileSync(join(MD, `${i}.json`), JSON.stringify(r)));
+    const look = (...w) => JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", ...w, "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
+    const got = look("clean", "dark", "pad", "slow", "no", "mud");
+    ok(got.top[0].name === "Dark Clean" && got.of === 5 && got.ms < 1000, `library sounds: the clean dark slow pad first, copies left out (${got.top.map((x) => x.name).join(", ")}, ${got.ms} ms)`);
+    ok(look("bright", "pad").top[0].name === "Bright Clean" && look("fast", "pluck").top[0].name === "Fast Pluck", "library sounds: bright and fast pluck find their own");
+    // Drum hits (Leo 2026-11-29: kick, clap and hat queries found nothing): by name first, else by their numbers.
+    const hit = (name, x) => ({ product: "Omnisphere", name, folder: "Test/Drums", attackMs: 5, tailMs: 90, holdDb: -40, cen: 1500, lowShare: 0.1, noisy: 0.2, width: "mono", rough: "0/0/0", mud: 0, roles: "percussion", ...x });
+    [hit("Boom Kick", { cen: 200, lowShare: 0.8, tailMs: 400 }), hit("Snappy Kick", { cen: 300, lowShare: 0.7, tailMs: 80 }), hit("Wide Clap", { tailMs: 120 }), hit("Tin HiHat Closed", { cen: 8000, tailMs: 40 }),
+      hit("Tin HiHat Open", { cen: 8000, tailMs: 500 }), hit("Untitled Thump", { cen: 150, lowShare: 0.9 }), hit("TR-808 Snare Light", { cen: 250, lowShare: 0.6, tailMs: 60 })].forEach((r, i) => writeFileSync(join(MD, `d${i}.json`), JSON.stringify(r)));
+    const top = (...q) => look(...q).top.map((x) => x.name);
+    ok(top("punchy", "kick")[0] === "Snappy Kick" && top("closed", "hat")[0] === "Tin HiHat Closed" && top("open", "hat")[0] === "Tin HiHat Open" && top("tight", "clap")[0] === "Wide Clap",
+      `library sounds: kick, hat and clap find hits by name (${top("punchy", "kick").slice(0, 2).join(", ")}; ${top("closed", "hat")[0]}; ${top("tight", "clap")[0]})`);
+    ok(top("kick").includes("Untitled Thump") && !top("kick").slice(0, 3).includes("Clean"), "library sounds: an unnamed low short hit reads as a kick");
+    ok(!top("punchy", "kick", "808").slice(0, 3).includes("TR-808 Snare Light") && top("808", "snare")[0] === "TR-808 Snare Light", "library sounds: a snare named so is never a kick, 808 or not");
+    // library fx-sounds: the FX map by words: a long clean tail, not the dirty or loud one.
+    const FD = join(LD, "fx-vibes");
+    mkdirSync(FD, { recursive: true });
+    const fx = (name, delta) => ({ product: "Omnisphere", kind: "rack", name, folder: "Racks/Test", source: "pad", delta: { wet: 0, decay: 0, wm: 0, cen: 0, grit: 0, harsh: 0, level: 0, motion: 0, ...delta } });
+    [fx("Long Clean", { decay: 900, wet: 0.05 }), fx("Long Dirty", { decay: 950, grit: 0.4 }), fx("Long Loud", { decay: 1000, level: 9 }), fx("Short", { decay: 50 }), { ...fx("Drum one", { decay: 2000 }), source: "drum" }]
+      .forEach((r, i) => writeFileSync(join(FD, `${i}.json`), JSON.stringify(r)));
+    const fxTop = JSON.parse(execFileSync(process.execPath, [CLI, "library", "fx-sounds", "Omnisphere", "longer", "tail", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
+    ok(fxTop[0]?.name === "Long Clean" && !fxTop.some((r) => r.name === "Drum one"), `library fx-sounds: a long clean tail first, read on the pad (${fxTop.map((r) => r.name).join(", ")})`);
+    // library export --private / import (Leo 2026-11-30, pick 1): the map moves to another computer without its tags.
+    const cli = (env, ...x) => spawnSync(process.execPath, [CLI, "library", ...x], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: env } });
+    writeFileSync(join(MD, "tagged.json"), JSON.stringify({ ...rec("Tagged One"), tags: { Mood: ["Dark"] }, description: "from the library's files" }));
+    writeFileSync(join(LD, "sound-map.jsonl"), readdirSync(MD).map((f) => readFileSync(join(MD, f), "utf8")).join("\n") + "\n");
+    const XD = join(tmp, "export"), LD2 = join(tmp, "libs2");
+    ok(cli(LD, "export", "Omnisphere", "--out", XD).status !== 0, "library export: refuses without --private");
+    const ex = cli(LD, "export", "Omnisphere", "--private", "--out", XD);
+    const exRows = gunzipSync(readFileSync(join(XD, "omnisphere-sound-map.jsonl.gz"))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    ok(ex.status === 0 && exRows.some((r) => r.name === "Tagged One") && exRows.every((r) => !("tags" in r) && !("description" in r)), `library export: sounds and FX, no tags or descriptions (${exRows.length} rows)`);
+    const im = cli(LD2, "import", join(XD, "omnisphere-sound-map.jsonl.gz"), join(XD, "omnisphere-fx-map.jsonl.gz"));
+    const after = JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", "closed", "hat", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD2 } }));
+    ok(im.status === 0 && after.top[0]?.name === "Tin HiHat Closed" && /added/.test(im.stdout), `library import: another computer's map answers lookups (${im.stdout.trim().split("\n")[0]})`);
+  }
+
   // Batch: one save, one name; history, diff, backups.
   writeFileSync(join(tmp, "bad.txt"), "tempo 90\nnot-a-command x\n");
   ok(fails("batch", P, join(tmp, "bad.txt")) && json("info", P).result.bpm === 120, "a batch with a bad line saves nothing");
@@ -123,37 +187,103 @@ try {
   const stems = json("bounce", P, "--stems").result.files;
   ok(stems.length === 3 && stems.every((f) => existsSync(f.file)), "stems: one file per track");
 
-  // Patterns (Leo 2026-11-28, "groove midi plus rules"): a rule pattern in the project's key, a fill, a bassline.
+  // Patterns (Leo 2026-11-28, "remove recs": Togeda's own generators are gone): what's left is material (drummers' takes,
+  // lean, saved parts); asking for a rule pattern says to write the part.
   {
     const Y = join(tmp, "Patterns");
     togeda("new", Y);
-    togeda("scale", Y, "F minor");
-    ok(/techno on Drums at 1\.1\.1, 4 bars, 104 notes/.test(togeda("pattern", Y, "techno", "--bars", "4")), "pattern: 4 bars of techno drums on a new Drums track");
-    const bass = json("pattern", Y, "bass-offbeat", "--bars", "1").result;
-    const notes = json("info", Y).result.tracks.find((t) => t.name === "Bass").clips[0].notes;
-    ok(/4 notes/.test(bass) && notes === 4, "pattern bass-offbeat: four offbeat roots in F minor");
-    ok(/arp-up/.test(togeda("patterns", "arp")) && fails("pattern", Y, "no-such-pattern"), "patterns lists them; an unknown one fails");
-    // Rhythm algorithms: Euclidean 4 on the kick, E(2,16) moved to the backbeat, every 2nd step on the hats: 4 + 2 + 8 notes a bar.
-    ok(/1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--kick", "e4", "--snare", "e2+4", "--hats", "n2", "--bars", "1", "--at", "3")), "pattern algo: Euclidean, rotated and every-n parts");
+    ok(/lean .*groove-midi .*e-gmd/s.test(togeda("patterns", "sources")) && !/Togeda rules|Rhythm algorithms/.test(togeda("patterns", "sources")), "patterns sources: drummers and saved parts, no rules or algorithms");
+    let said = ""; try { togeda("pattern", Y, "techno"); } catch (e) { said = String(e.stderr ?? e.message); }
+    ok(/score --file/.test(said) && fails("arrange", Y, "house"), "a rule pattern or arrange: gone, it says to write the part");
     // The lean source, when this computer has built it (togeda patterns fill lean): a loop with its own notes.
     if (/lean\s+here/.test(togeda("patterns", "sources"))) { const lf = togeda("patterns", "--source", "lean", "--max", "1").split("\n")[0].split(/\s+/)[0]; ok(/notes/.test(togeda("pattern", Y, lf, "--bars", "2", "--at", "5", "--track", "Lean")), `pattern from the lean source (${lf})`); }
-    // A whole song, variations, pitched generators (Leo 2026-11-28, "do recs").
-    const Z = join(tmp, "Arranged");
-    togeda("new", Z);
-    const arr = togeda("arrange", Z, "house", "--key", "A minor", "--bpm");
-    const zi = json("info", Z).result;
-    ok(/house at 124 BPM, 4\/4, 88 bars/.test(arr) && zi.bpm === 124 && zi.sections.length === 7 && ["Drums", "Bass", "Chords", "Arp"].every((n) => zi.tracks.some((t) => t.name === n)), "arrange house: 7 sections, 88 bars, drums, bass, chords, arps");
-    // Free time (Leo 2026-11-28, "make it time independent"): the project's tempo kept, 7/8, a written form.
-    const W = join(tmp, "Free");
-    togeda("new", W); togeda("tempo", W, "97");
-    const fr = togeda("arrange", W, "techno", "--sig", "7/8", "--form", "intro 4, groove 8, break 2, drop 8 high, outro 4");
-    ok(/at 97 BPM .*7\/8, 26 bars/.test(fr) && json("info", W).result.bpm === 97, "arrange keeps the project's tempo, takes 7/8 and a written form");
-    ok(/1 bar, 14 notes/.test(togeda("pattern", W, "algo", "--kick", "e5", "--snare", "e2+3", "--hats", "n2", "--bars", "1", "--at", "30", "--track", "X")), "algo in 7/8: 14 steps a bar");
-    const dropDrums = zi.tracks.find((t) => t.name === "Drums").clips[2];
-    ok(/notes → \d+/.test(togeda("vary", Z, `#${dropDrums.id}`, "--busier", "0.3", "--bar", "4")), "vary: a clip made busier in one bar");
-    ok(/bass-in-gaps on Bass 2 at 25\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "bass-in-gaps", "--at", "25", "--bars", "4", "--track", "Bass 2")), "pattern bass-in-gaps: a bass in the kick's gaps from the Drums track");
-    ok(/melody on Lead at 1\.1\.1, 4 bars, \d+ notes/.test(togeda("pattern", Z, "melody", "--bars", "4", "--track", "Lead")), "pattern melody: a motif tune in the key");
-    ok(/algo on Drums at 4\.1\.1, 1 bar, 14 notes/.test(togeda("pattern", Y, "algo", "--style", "house", "--bars", "1", "--at", "4")), "pattern algo --style house: Togeda's own house rows");
+  }
+
+
+  // The score plan (Leo 2026-11-28, "fix" and "do recs" 1 and 4): chords, energy and cues kept in the project, check
+  // against them; a saved part played again onto the project's own drum tracks (toms with no track on the Snare).
+  {
+    const Q = join(tmp, "Score");
+    togeda("new", Q); togeda("scale", Q, "F major");
+    ok(/chords: 1=Fmaj9 2=Bbmaj9 3=Gsus4 4=A7/.test(togeda("score", Q, "--chords", "Fmaj9 Bbmaj9 Gsus4 A7", "--energy", "1=4 5-6=build 7=9", "--cues", "2.25s=hit")), "score: chords a bar, energy, a cue kept in the project");
+    const keys = join(tmp, "keys.json");
+    writeFileSync(keys, JSON.stringify({ parts: {
+      Keys: { bars: "1-4", pattern: { at: [0.5, 1.5, 2.5, 3.5], pitch: "chord", length: 0.3, velocity: 80 }, notes: [{ at: "2.25s", pitch: "chord", velocity: 120 }] },
+      Drums: { role: "drums", at: { "1-4": { at: [0, 1, 2, 3], pitch: 36, velocity: 100 }, "5-6": { at: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], pitch: 38, velocity: [80, 100] },
+        "7": { at: [0, 1, 2, 3, 0.5, 1.5, 2.5, 3.5, 0, 2], pitch: [36, 36, 36, 36, 42, 42, 42, 42, 49, 45], velocity: 120 } } } } }));
+    togeda("score", Q, "--file", keys, "--keep");
+    const ck = json("check", Q).result.plan;
+    ok(ck.lines.some((l) => /chords: 4 of 4/.test(l)) && ck.lines.some((l) => /cues: 1 of 1/.test(l)), `check: the chords and the cue (${ck.lines.slice(0, 2).join(" | ")})`);
+    togeda("score", Q, "--energy", "1=9 7=2");
+    ok(json("check", Q).result.plan.broken.some((b) => /plan goes down/.test(b)), "check: a drop the plan doesn't want is off the plan");
+    process.env.TOGEDA_PATTERNS = join(tmp, "patterns");
+    ok(/kept/.test(togeda("groove", Q, "save", "my drums", "--tracks", "Drums", "--bars", "7")), "groove save: a part written by hand kept");
+    for (const n of ["Kick", "Snare", "Hat"]) togeda("midi-track", Q, n, "--role", "drums");
+    togeda("delete", Q, "Drums");
+    const placed = togeda("pattern", Q, "my drums", "--at", "9");
+    ok(/toms on Snare/.test(placed) && /my drums on Kick/.test(placed) && /crash/.test(placed), `a saved part onto the kit's own tracks: toms on the Snare, no crash track said (${placed.split("\n").slice(-2).join(" | ")})`);
+    // A feel on written parts (Leo 2026-11-28, "take 8 i like more"): a part played late on its offbeats, saved, laid on the Hat.
+    togeda("midi-track", Q, "Played", "--role", "drums");
+    togeda("midi", Q, "Played", "--at", "13", "--bars", "1", "--notes", JSON.stringify([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((x) => ({ pitch: 42, at: x % 1 ? x + 0.04 : x, length: 0.1, velocity: x % 1 ? 60 : 100 }))));
+    togeda("groove", Q, "save", "late hats", "--tracks", "Played", "--bars", "13");
+    const hat = json("info", Q).result.tracks.find((t) => t.name === "Hat").clips[0].id;
+    const fl = togeda("transform", Q, `#${hat}`, "feel", "--take", "late hats", "--amount", "1");
+    const hn = json("bars", Q, "Hat", "9").result;
+    ok(/feel of late hats \(its hat\)/.test(fl) && hn.some((n) => Math.abs(n.at * 4 - Math.round(n.at * 4)) > 0.04), `transform feel: a saved part's feel on a written Hat, re-centred (${hn.map((n) => n.at).slice(0, 4).join(", ")})`);
+    delete process.env.TOGEDA_PATTERNS;
+  }
+
+
+  // Score files (Leo 2026-11-28, "yes": the agent composes, generators help): parts with bar patterns, notes at cue names
+  // and seconds, chords voiced by name, rests, swing; helpers inside (vary).
+  {
+    const F = join(tmp, "ScoreFile");
+    togeda("new", F); togeda("scale", F, "F major");
+    for (const n of ["Kick", "Snare", "Hat"]) togeda("midi-track", F, n, "--role", "drums");
+    const sf = join(tmp, "score.json");
+    writeFileSync(sf, JSON.stringify({
+      swing: 62, cues: { land: "4.25s", hits: ["6.25s", "7.25s"] }, chords: ["Fmaj9", "Bbmaj9", "A7b13", "Dm9"],
+      voicings: { keys: { Fmaj9: ["E3", "G3", "A3", "C4"] } },
+      sections: [{ name: "In", bars: "1-2", energy: 4 }, { name: "Up", bars: "3-4", energy: 9 }],
+      parts: {
+        Kick: { bars: "1-4", rest: ["2.3-3.1"], pattern: { at: [0, 0.75, 2.5], length: 0.5, velocity: [110, 90, 90] } },
+        Snare: { bars: "1-4", pattern: { at: [1, 3], velocity: 100 }, vary: [{ bars: "3-4", ghosts: 1 }] },
+        Bass: { bars: "1-4", pattern: { at: [0, 0.75, 2.5, 3.5], pitch: ["root", "root", "root", "fifth"], length: 0.4 } },
+        Keys: { voicing: "keys", bars: "1-4", pattern: { at: [0, 1.5], pitch: "chord", length: 0.4 }, notes: [{ at: "hits", pitch: "chord", velocity: 110 }] },
+        Lead: { notes: [{ at: "land", pitch: "C5", length: 0.8, velocity: 90 }] },
+      },
+    }));
+    const r = togeda("score", F, "--file", sf);
+    const bars = (t, b) => json("bars", F, t, b).result;
+    const k1 = bars("Kick", "1").map((n) => n.at), k2 = bars("Kick", "2").map((n) => n.at);
+    ok(/5 bars?, \d+ tracks/.test(r) || /bars, \d+ tracks/.test(r), `score --file renders the parts (${r.split("\n")[0]})`);
+    ok(k1.length === 3 && Math.abs(k1[1] - 0.81) < 0.001 && k2.length === 2, `bar patterns swung 62% (${k1.join(",")}), the rest before the drop (${k2.join(",")})`);
+    ok(JSON.stringify(bars("Keys", "1").filter((n) => n.at === 0).map((n) => n.pitch)) === JSON.stringify(["E3", "G3", "A3", "C4"]), "a chord voiced by name");
+    ok(bars("Bass", "1").map((n) => n.pitch).join(" ") === "F1 F1 F1 C2", `the bass on the root with a fifth leading on (${bars("Bass", "1").map((n) => n.pitch).join(" ")})`);
+    ok(bars("Keys", "4").some((n) => Math.abs(n.at - 0.5) < 0.01 && n.velocity === 110) && bars("Lead", "3").some((n) => Math.abs(n.at - 0.5) < 0.01 && n.pitch === "C5"), "notes on named cues in seconds (hits, land)");
+    ok(bars("Snare", "3").some((n) => n.velocity === 35) && /chords: 1=Fmaj9/.test(togeda("score", F)), "helpers: ghosts on a one-sound Snare; the chords became the plan");
+  }
+
+  // Session View scenes headless (Leo 2026-11-28, "ok do it"): from sections, add, a clip in a slot, rename, delete.
+  {
+    const V = join(tmp, "Scenes");
+    togeda("new", V); togeda("import", V, join(tmp, "tone.wav")); togeda("section", V, "1", "Intro"); togeda("section", V, "2", "Drop");
+    ok(/made 2 scenes/.test(togeda("scene", V, "from-sections")) && /^1 Intro .*#/.test(togeda("scene", V, "list")), "scene from-sections: a scene per section with the audio there");
+    togeda("scene", V, "add", "Extra");
+    const cid = json("info", V).result.tracks.find((t) => t.clips.length).clips[0].id;
+    ok(/in Extra: /.test(togeda("scene", V, "Extra", "--track", "1", "--clip", `#${cid}`)) && /3 Extra .*#/.test(togeda("scene", V, "list")), "scene: an arrangement clip copied into a slot");
+    const before = json("info", V).result.tracks.reduce((n, t) => n + t.clips.length, 0);
+    ok(/Drop at 5\.1\.1: 1 clip on the timeline/.test(togeda("scene", V, "Drop", "--to-arrangement", "--at", "5")) && json("info", V).result.tracks.reduce((n, t) => n + t.clips.length, 0) === before + 1, "scene --to-arrangement: the scene's clip committed at bar 5");
+    // MIDI in slots (#355): a MIDI track's notes in its section's scene, and back onto the timeline.
+    togeda("midi-track", V, "Keys");
+    togeda("midi", V, "Keys", "--at", "2", "--bars", "1", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]');
+    togeda("scene", V, "add", "Keys only");
+    const kid = json("info", V).result.tracks.find((t) => t.name === "Keys").clips[0].id;
+    ok(/Keys in Keys only: /.test(togeda("scene", V, "Keys only", "--track", "Keys", "--clip", `#${kid}`)) && /1 clip on the timeline/.test(togeda("scene", V, "Keys only", "--to-arrangement", "--at", "9")) && json("bars", V, "Keys", "9").result.length === 2,
+      "scene: a MIDI clip in a MIDI track's slot, committed to bar 9 with its notes");
+    togeda("scene", V, "delete", "Keys only");
+    togeda("scene", V, "rename", "Extra", "Ending"); togeda("scene", V, "delete", "Ending");
+    ok(json("scene", V, "list").result.length === 2, "scene rename and delete");
   }
 
   // Comments with labit's pin manners (Ask Agent): progress, choices with a recommendation, done, suggestions.
@@ -184,8 +314,11 @@ try {
     process.env.TOGEDA_TASTE_DIR = TD;
     togeda("new", E, "--name", "Ear");
     togeda("section", E, "1", "Intro"); togeda("section", E, "9", "Drop");
-    togeda("pattern", E, "techno", "--bars", "16", "--agent", "Claude");
-    togeda("pattern", E, "techno-fill", "--at", "16", "--bars", "1", "--track", "Drums 2", "--agent", "Claude");
+    const loop = JSON.stringify(Array.from({ length: 16 }, (_, b) => [0, 1, 2, 3].flatMap((q) => [{ pitch: 36, at: b * 4 + q, length: 0.25 }, { pitch: 42, at: b * 4 + q + 0.5, length: 0.25 }, ...(q % 2 ? [{ pitch: 38, at: b * 4 + q, length: 0.25 }] : [])])).flat());
+    togeda("midi-track", E, "Drums", "--role", "drums", "--agent", "Claude");
+    togeda("midi", E, "Drums", "--at", "1", "--bars", "16", "--notes", loop, "--agent", "Claude");
+    togeda("midi-track", E, "Drums 2", "--role", "drums", "--agent", "Claude");
+    togeda("midi", E, "Drums 2", "--at", "16", "--bars", "1", "--notes", JSON.stringify([3, 3.25, 3.5, 3.75].map((at) => ({ pitch: 38, at, length: 0.2 }))), "--agent", "Claude");
     const ls = json("listen", E, "--every", "4").result;
     ok(ls.notes.length === 4 && /^1-4 /.test(ls.notes[0]) && ls.sections.length === 2 && ls.transitions.changes === 1 && ls.monotony.repeats.some((r) => r.track === "Drums" && r.toBar - r.fromBar >= 7),
       `listen: a line per 4 bars, the project's sections, its one change, the drums repeated note for note (${ls.monotony.said.slice(0, 1)})`);
@@ -194,41 +327,25 @@ try {
     for (const [n, bpm] of [["r1", 120], ["r2", 126], ["r3", 132]]) clicks(join(tmp, `${n}.wav`), 32, bpm);
     ok(/3 added, 3 songs/.test(togeda("taste", "add", "Clicks", join(tmp, "r1.wav"), join(tmp, "r2.wav"), join(tmp, "r3.wav"))) && existsSync(join(TD, "Clicks.json")), "taste add: three files into a profile (~/.togeda/taste)");
     ok(/introBars/.test(togeda("taste", "show", "Clicks")) && /Clicks\s+3 songs/.test(togeda("taste", "list")), "taste show and list");
+    // A link whose player made no sound (Leo 2026-11-29, Envato previews): an error, never a ✓, and no empty song saved.
+    {
+      const fake = join(tmp, "fake-listen.mjs");
+      writeFileSync(fake, `import { writeFileSync } from "node:fs"; const a = process.argv, out = a[a.indexOf("--out") + 1], n = 48000 * 30, b = Buffer.alloc(44 + n * 4);
+b.write("RIFF", 0); b.writeUInt32LE(36 + n * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(48000, 24); b.writeUInt32LE(192000, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 4, 40);
+writeFileSync(out, b); console.log(JSON.stringify({ title: "Silent", seconds: 30 }));`);
+      const bin = join(tmp, "fake-listen"); writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`); spawnSync("chmod", ["+x", bin]);
+      const r = spawnSync(process.execPath, [CLI, "taste", "add", "Silent", "https://example.com/preview.mp3", "--on-request"], { encoding: "utf8", env: { ...process.env, TOGEDA_AGENT: "test", TOGEDA_LISTEN_BIN: bin, TOGEDA_TASTE_DIR: TD } });
+      const said = r.stdout + r.stderr;
+      ok(/no audio captured/.test(said) && !/sound ✓/.test(said) && !existsSync(join(TD, "Silent.json")), `taste add: a link that played silence says so and saves nothing (${said.trim().split("\n").pop()})`);
+    }
     const tc = json("taste", "check", E, "Clicks").result;
     ok(tc.profile === "Clicks" && Array.isArray(tc.outside) && typeof tc.measures === "object", `taste check: where the project falls outside the profile (${tc.outside[0]})`);
     ok(json("compare", E, "--taste", "Clicks").result.taste?.profile === "Clicks", "compare --taste");
-    ok(/kept Claude: pattern/.test(togeda("taste", "decide", E, "keep")) && /reverted Claude: pattern/.test(togeda("taste", "decide", E, "revert")), "taste decide: keep one agent edit, revert another");
+    ok(/kept Claude: midi/.test(togeda("taste", "decide", E, "keep")) && /reverted Claude: midi/.test(togeda("taste", "decide", E, "revert")), "taste decide: keep one agent edit, revert another");
     const ln = togeda("taste", "learn", E);
     ok(/2 new decisions measured/.test(ln) && /too few to learn from/.test(ln) && readFileSync(join(TD, "decisions.jsonl"), "utf8").trim().split("\n").length === 2, "taste learn: both measured and logged, nothing learned under 10");
     ok(/too few to rank/.test(togeda("taste", "rank", E, E)), "taste rank: in the order given under 10 decisions");
     ok(fails("taste", "check", E, "Nobody"), "taste check: an unknown profile is an error");
-    // arrange --like (Leo 2026-11-28): a profile of three arranged songs (bounced), then a fresh draft from it; its
-    // taste check should find it inside the profile on most measures.
-    {
-      const refs = [];
-      for (const [g, seed] of [["house", 1], ["house", 2], ["trance", 3]]) {
-        const R = join(tmp, `Ref-${g}-${seed}`);
-        togeda("new", R, "--name", `Ref ${seed}`);
-        togeda("arrange", R, g, "--bpm", "--seed", String(seed), "--melody");
-        togeda("bounce", R, join(tmp, `ref-${seed}.wav`), "--dry");
-        refs.push(join(tmp, `ref-${seed}.wav`));
-      }
-      togeda("taste", "add", "Arranged", ...refs);
-      const D = join(tmp, "Draft");
-      togeda("new", D, "--name", "Draft");
-      const made = togeda("arrange", D, "--like", "Arranged", "--seed", "4");
-      const tc = json("taste", "check", D, "Arranged").result;
-      // (Three songs make narrow ranges: most measures inside is the bar, not all.)
-      const compared = Object.keys(tc.measures).length, outside = tc.outside.filter((l) => !/^inside|^(the start|the first|before|after|the last|the end)/.test(l)).length;
-      ok(/like Arranged \(3 songs\)/.test(made) && /chords: /.test(made) && json("info", D).result.tracks.some((t) => t.name === "Melody") && outside <= compared / 2,
-        `arrange --like: a draft from a profile, ${compared - outside} of ${compared} measures inside its ranges`);
-      // The ones the first drafts missed (density per band, breaks, the low end, the top line): each within a loose
-      // margin of the profile's own range (three songs: a range can be a single value).
-      const near = (k, by) => { const r = tc.measures[k]; return !r || (r.yours >= Math.min(r.p10, r.median) - by(r) && r.yours <= Math.max(r.p90, r.median) + by(r)); };
-      const loose = (r) => Math.max(0.5, Math.abs(r.median) * 0.4);
-      const missed = ["busyLow", "busyMid", "breakShare", "dropoutShare", "hookRange", "hookNotes"].filter((k) => !near(k, k.endsWith("Share") ? () => 0.15 : loose));
-      ok(!missed.length, `arrange --like: density, breaks, low end and top line near the profile${missed.length ? ` (outside: ${missed.map((k) => `${k} ${tc.measures[k].yours} vs ${tc.measures[k].p10}-${tc.measures[k].p90}`).join(", ")})` : ""}`);
-    }
     {
       // Links only ever played (muted players): a stand-in player (no sound at all) that logs when each slot starts and ends.
       const player = join(tmp, "togeda-listen"), log = join(tmp, "players.log");
@@ -248,7 +365,7 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
       let now = 0, most = 0;
       for (const l of lines) { now += l.startsWith("start") ? 1 : -1; most = Math.max(most, now); }
       ok(/Track a: played silently, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
-      ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever");
+      ok(/measured before .*not played again|measured again from its kept numbers/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever (measured again from its kept numbers)");
       ok(fails("taste", "add", "Played", "https://x.bandcamp.com/track/z"), "links: only on request (--on-request)");
       delete process.env.TOGEDA_LISTEN_BIN;
     }
@@ -480,6 +597,11 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
       ok(bpm === 101, "the open window brings an agent's edit in");
       const shown = JSON.parse(agent("eval", "!!document.querySelector('#agent-Claude')"));
       ok(shown, "…and shows the agent in the toolbar");
+      // Through the inbox (one writer): the window wrote the file itself.
+      ok(!existsSync(join(W, ".togeda-inbox")) || readdirSync(join(W, ".togeda-inbox")).length === 0, "…through the window's inbox, nothing left in it");
+      // An edit in the window an agent reads at once, before the window's own save (4 s after edits stop).
+      agent("eval", "(__arrange.model.setTempo(97), __arrange.model.doc.commit(), true)");
+      ok(/\b97 BPM\b/.test(togeda("info", W)), "an agent reads the window's unsaved edit");
     } finally { try { agent("quit"); } catch { /* gone */ } rmSync(join((await import("node:os")).homedir(), ".togeda-agents", name), { recursive: true, force: true }); }
   } else console.log("skip the open window (no TOGEDA_APP)");
 } catch (e) {

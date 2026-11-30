@@ -1,7 +1,7 @@
 // Section bench (Leo 2026-11-28, taste ear rec 1: "section and transition finding in dense mixes"): songs with a
 // known form, heard as files (`togeda listen <file>`: sections from the sound alone), the cuts it finds against the
-// true ones. The songs: ear-bench's 72-bar electronic song, and Togeda's own arrangements (house, techno, trance,
-// garage, dnb, dubstep) bounced with their markers as the truth. Scores precision and recall of
+// true ones. The songs: ear-bench's 72-bar electronic song, and six electronic forms (house, techno, trance,
+// garage, dnb, dubstep) written as score files and bounced, their sections the truth. Scores precision and recall of
 // cuts within a bar (and exactly), and fails under the floors below.
 //   node web/scripts/section-bench.mjs      (SHOW=1 prints each song's cuts)
 import { execFileSync } from "node:child_process";
@@ -29,16 +29,52 @@ const songs = [];
   const kept = /kept (\S+)/.exec(out)?.[1];
   if (kept) songs.push({ name: "ear-bench", file: join(kept, "song.wav"), cuts: [9, 29, 41, 49, 57, 65], bars: 72, cleanup: kept });
 }
-// Togeda's own arrangements, bounced: their markers are the truth.
-for (const genre of ["house", "techno", "trance", "garage", "dnb", "dubstep"]) {
+// Songs written as score files (Togeda's own arrangements were removed with its generators, Leo 2026-11-28), bounced:
+// their sections are the truth. Each section has its own parts, drums and density, as an arrangement's would.
+const KINDS = {
+  low: { drums: { 42: [0.5, 1.5, 2.5, 3.5] }, parts: ["Pad"] },
+  build: { drums: { 38: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.25, 3.5, 3.75], 42: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5] }, parts: ["Pad", "Arp"] },
+  high: { drums: { 36: [0, 1, 2, 3], 38: [1, 3], 42: [0.5, 1.5, 2.5, 3.5], 46: [0.5, 2.5] }, parts: ["Bass", "Chords", "Lead"] },
+  break: { drums: {}, parts: ["Pad", "Lead"] },
+  verse: { drums: { 36: [0, 2.5], 38: [1, 3], 42: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5] }, parts: ["Bass", "Pad"] },
+};
+const FORMS = {
+  house: [["Intro", 16, "low"], ["Build", 8, "build"], ["Drop", 16, "high"], ["Break", 8, "break"], ["Build", 8, "build"], ["Drop", 16, "high"], ["Outro", 16, "low"]],
+  techno: [["Intro", 16, "low"], ["Groove", 16, "verse"], ["Break", 8, "break"], ["Build", 8, "build"], ["Peak", 32, "high"], ["Outro", 16, "low"]],
+  trance: [["Intro", 16, "low"], ["Build", 16, "build"], ["Drop", 16, "high"], ["Breakdown", 16, "break"], ["Build", 8, "build"], ["Drop", 16, "high"], ["Outro", 16, "low"]],
+  garage: [["Intro", 8, "low"], ["Verse", 16, "verse"], ["Drop", 16, "high"], ["Break", 8, "break"], ["Drop", 16, "high"], ["Outro", 8, "low"]],
+  dnb: [["Intro", 16, "low"], ["Build", 8, "build"], ["Drop", 32, "high"], ["Break", 16, "break"], ["Build", 8, "build"], ["Drop", 32, "high"], ["Outro", 16, "low"]],
+  dubstep: [["Intro", 16, "low"], ["Build", 8, "build"], ["Drop", 16, "high"], ["Break", 8, "break"], ["Build", 8, "build"], ["Drop", 16, "high"], ["Outro", 8, "low"]],
+};
+const BPM = { house: 124, techno: 130, trance: 138, garage: 132, dnb: 174, dubstep: 140 };
+const PITCHED = {
+  Pad: { pattern: { at: [0], pitch: "chord", length: 3.9, velocity: 70 } },
+  Arp: { pattern: { at: [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75], pitch: ["chord+12"], length: 0.2, velocity: 80 } },
+  Bass: { pattern: { at: [0, 0.5, 1.5, 2, 2.5, 3.5], pitch: "root", length: 0.4, velocity: 105 } },
+  Chords: { pattern: { at: [0.5, 1.5, 2.5, 3.5], pitch: "chord", length: 0.3, velocity: 95 } },
+  Lead: { pattern: { at: [0, 0.75, 1.5, 2, 3], pitch: ["C5", "D5", "F5", "D5", "C5"], length: 0.4, velocity: 90 } },
+};
+for (const [genre, form] of Object.entries(FORMS)) {
   const P = join(DIR, genre);
   togeda("new", P, "--name", genre);
-  togeda("arrange", P, genre, "--bpm", "--seed", "3");
-  const info = JSON.parse(togeda("json", P));
-  const marks = (info.sections ?? info.markers ?? []).map((m) => Number(String(m.at ?? m.bar ?? m.tick).split(".")[0])).filter((b) => b > 1);
+  togeda("tempo", P, String(BPM[genre]));
+  togeda("scale", P, "A minor");
+  togeda("midi-track", P, "Drums", "--role", "drums");
+  const parts = {}, sections = [];
+  let bar = 1;
+  for (const [name, bars, kind] of form) {
+    const range = `${bar}-${bar + bars - 1}`;
+    sections.push({ name, bars: range });
+    for (const [pitch, at] of Object.entries(KINDS[kind].drums)) ((parts[`D${pitch}`] ??= { track: "Drums", at: {} }).at[range] = { at, pitch: Number(pitch), length: 0.2, velocity: kind === "high" ? 110 : 85 });
+    for (const part of KINDS[kind].parts) ((parts[part] ??= { at: {} }).at[range] = PITCHED[part].pattern);
+    bar += bars;
+  }
+  const f = join(DIR, `${genre}.json`);
+  writeFileSync(f, JSON.stringify({ chords: Array.from({ length: bar - 1 }, (_, i) => ["Am", "F", "C", "G"][Math.floor(i / 2) % 4]), sections, parts }));
+  togeda("score", P, "--file", f);
+  const marks = sections.map((x) => Number(x.bars.split("-")[0])).filter((b) => b > 1);
   togeda("bounce", P, join(DIR, `${genre}.wav`), "--dry");
-  const bars = Number(String(info.end ?? "").split(".")[0]) - 1 || undefined;
-  songs.push({ name: genre, file: join(DIR, `${genre}.wav`), cuts: marks, bars });
+  songs.push({ name: genre, file: join(DIR, `${genre}.wav`), cuts: marks, bars: bar - 1 });
 }
 const kinds = { hit: 0, exact: 0, found: 0, truth: 0 };
 for (const s of songs) {

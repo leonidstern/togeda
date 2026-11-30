@@ -52,16 +52,27 @@ if (!(await fresh())) {
     if (now !== text && (!now || !target || !existsSync(target) || process.env.TOGEDA_SHIM === "1")) { mkdirSync(bin, { recursive: true }); fs.writeFileSync(shim, text, { mode: 0o755 }); }
   } catch { /* read-only home: Ask Agent says so */ }
 }
+// Exit once stdout and stderr have drained: process.exit right after a write cut piped output at 64 KB (a pipe's
+// buffer; files and terminals write at once).
+const drained = (code) => {
+  let left = 2;
+  const done = () => { if (--left === 0) process.exit(code); };
+  process.stdout.write("", done);
+  process.stderr.write("", done);
+};
 // A running `togeda serve` on this same bundle takes the command: no start, projects already open (client.mjs).
 {
-  const { viaServe } = await import("./client.mjs");
+  const { viaServe, startServe } = await import("./client.mjs");
   const r = await viaServe(process.argv.slice(2), out);
-  if (r) { (r.code ? process.stderr : process.stdout).write(r.out); process.exit(r.code); }
+  // (--json errors are JSON on stdout, as when the command runs here.)
+  if (r) { (r.code && !process.argv.includes("--json") ? process.stderr : process.stdout).write(r.out); drained(r.code); await new Promise(() => {}); }
+  // None yet: one starts in the background for the next commands, this one runs here.
+  await startServe(process.argv.slice(2), out, fileURLToPath(import.meta.url));
 }
 // loro-crdt resolves from web/node_modules: the bundle sits under web/.
 const { main } = await import(pathToFileURL(out).href);
 try {
   await main(process.argv.slice(2));
   // Done (serve and watch never return): timers left by a plug-in host's socket don't hold the command up.
-  process.exit(process.exitCode ?? 0);
-} catch (e) { process.stderr.write(`${e?.message ?? e}\n`); process.exit(1); }
+  drained(process.exitCode ?? 0);
+} catch (e) { process.stderr.write(`${e?.message ?? e}\n`); drained(1); }

@@ -110,9 +110,12 @@ inside a MIDI clip, it goes into that clip with its notes.
 you played it. Played while stopped, it starts on the playhead's bar at the
 project's tempo.
 
-For now the instrument sounds while the song plays, a moment behind your
-keys: plug-ins work a little ahead of what you hear. The take is still placed
-where you played it.
+**Play anytime.** In Playback Engine: Native the instrument also plays while
+the project is stopped, at your interface's buffer size. While the project
+plays, it sounds a moment behind your keys, because plug-ins work a little
+ahead of what you hear: about 0.1 s for the track you play. In Browser it
+plays only while the project plays. The take is still placed where you
+played it.
 
 ## Coming next
 

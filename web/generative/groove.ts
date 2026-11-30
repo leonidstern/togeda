@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readSmf } from "../src/arrange/smf";
-import { CH, CLAP, CRASH, K, OH, PH, RIDE, RIM, S, TH, TL, TM, type LoopBars, type NoteIn, type Pattern } from "./common";
+import { CH, CLAP, CRASH, K, OH, PH, RIDE, RIM, S, TH, TL, TM, type NoteIn, type Pattern } from "./common";
 
 export const DATA_DIR = process.env.TOGEDA_PATTERNS ?? join(homedir(), ".togeda", "patterns");
 const GMD_URL = "https://storage.googleapis.com/magentadata/datasets/groove/groove-v1.0.0-midionly.zip";
@@ -91,23 +91,34 @@ export function grooveNotes(p: Pattern, bars: number, from = 1): NoteIn[] {
   return takeNotes(p).filter((x) => x.t >= s && x.t < e)
     .map((x) => ({ pitch: TD11[x.p] ?? x.p, at: Math.round((x.t - s) * 1000) / 1000, length: Math.max(0.05, Math.min(0.5, x.d)), velocity: x.v }));
 }
-/** A drummer's feel from a take: per 16th of the bar, the median timing (in beats, against the grid) and the mean velocity. */
-export function feelOf(p: Pattern): { offset: number[]; velocity: number[] } {
+/**
+ * A feel from any notes (a take's, a lean loop's, a saved part's), for one piece or all (Leo 2026-11-28, "take 8 i
+ * like more": take 4's parts with a drummer's feel): per 16th, the median timing and the loudness against the
+ * mean, re-centred so the part as a whole stays on the grid (only how the 16ths sit against each other moves).
+ */
+export function feelFrom(notes: { pitch: number | string; at: number; velocity?: number }[], piece?: (p: number) => boolean): { offset: number[]; velocity: number[]; notes: number } {
   const off: number[][] = Array.from({ length: 16 }, () => []), vel: number[][] = Array.from({ length: 16 }, () => []);
-  for (const x of takeNotes(p)) {
-    const sixteenth = Math.round(x.t * 4), slot = ((sixteenth % 16) + 16) % 16;
-    off[slot].push(x.t - sixteenth / 4);
-    vel[slot].push(x.v);
+  let n = 0;
+  for (const x of notes) {
+    if (piece && !piece(Number(x.pitch))) continue;
+    const sixteenth = Math.round(x.at * 4), slot = ((sixteenth % 16) + 16) % 16;
+    off[slot].push(x.at - sixteenth / 4);
+    vel[slot].push(x.velocity ?? 100);
+    n++;
   }
   const median = (v: number[]) => (v.length ? [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] : 0);
   const all = vel.flat(), mean = all.length ? all.reduce((a, b) => a + b, 0) / all.length : 100;
-  return { offset: off.map(median), velocity: vel.map((v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length / mean : 1)) };
+  const offset = off.map(median), used = off.map((v) => v.length);
+  const centre = used.reduce((a, c, i) => a + c * offset[i], 0) / Math.max(1, n);
+  return { offset: offset.map((x, i) => (used[i] ? Math.round((x - centre) * 1000) / 1000 : 0)), velocity: vel.map((v) => (v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length / mean) * 100) / 100 : 1)), notes: n };
 }
-/** Lays a feel onto notes: each note on a 16th moves by that 16th's timing and its velocity scales by that 16th's weight. */
+/** A take's notes in General MIDI (for feelFrom). */
+export const takeGm = (p: Pattern) => takeNotes(p).map((x) => ({ pitch: TD11[x.p] ?? x.p, at: x.t, velocity: x.v }));
+/** Lays a feel onto notes: each note near a 16th (swung ones too) moves by that 16th's timing and its velocity scales by that 16th's weight. */
 export function applyFeel(notes: NoteIn[], feel: { offset: number[]; velocity: number[] }, amount = 1): NoteIn[] {
   return notes.map((x) => {
     const s = Math.round(x.at * 4);
-    if (Math.abs(x.at * 4 - s) > 0.05) return x;  // off the 16th grid (rolls, triplets): left as written
+    if (Math.abs(x.at * 4 - s) > 0.3) return x;  // off the 16th grid (rolls, triplets): left as written
     const slot = ((s % 16) + 16) % 16;
     return { ...x, at: Math.max(0, x.at + feel.offset[slot] * amount), velocity: Math.max(1, Math.min(127, Math.round((x.velocity ?? 100) * (1 + (feel.velocity[slot] - 1) * amount)))) };
   });
@@ -187,12 +198,6 @@ export function indexRepeats(): string {
 }
 
 
-/** The fetched loops' bars, by drum, with their styles (one per distinct loop). */
-export function loopBars(): LoopBars[] {
-  const seen = new Set<string>(), out: LoopBars[] = [];
-  for (const p of groovePatterns()) if (p.loop && !p.fill && !seen.has(p.loop.key)) { seen.add(p.loop.key); out.push({ style: p.style, rows: p.loop.key.split("/").map((b) => b.split("|")) }); }
-  return out;
-}
 /** A set's data on disk: removed (togeda patterns clean). */
 export function cleanSet(id: "groove-midi" | "e-gmd"): string {
   const dir = join(DATA_DIR, id), idx = join(DATA_DIR, `${id}.json`);

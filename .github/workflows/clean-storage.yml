@@ -1,0 +1,55 @@
+# Frees Actions storage (Leo 2026-11-29, "clean actions storage"): deletes
+# every artifact but the newest optimize-<part> on main (the optimize check's
+# baselines), and every cache but the most recently used one of each kind on
+# main (engine builds, togeda-render, Rust, pnpm, emsdk). Pull requests' caches
+# serve only their own branch, so they all go. Started by hand only
+# (Actions › Clean storage › Run workflow): about one minute.
+name: Clean storage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | [.id, .name, (.workflow_run.head_branch // ""), .created_at, .size_in_bytes, .expired] | @tsv' \
+            | sort -t$'\t' -k4,4r > artifacts.tsv
+          keep=$(awk -F'\t' '$2 ~ /^optimize-/ && $3 == "main" && $6 == "false" && !seen[$2]++ {print $1}' artifacts.tsv)
+          freed=0; n=0; failed=0
+          while IFS=$'\t' read -r id name branch created size expired; do
+            if grep -qx "$id" <<< "$keep"; then echo "keep $name ($created)"; continue; fi
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" >/dev/null; then
+              n=$((n+1)); freed=$((freed+size))
+            else failed=$((failed+1)); fi
+          done < artifacts.tsv
+          echo "Deleted $n artifacts, $((freed/1048576)) MB; $failed failed"
+          [ "$failed" -eq 0 ]
+      - name: Caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&sort=last_accessed_at&direction=desc" \
+            --jq '.actions_caches[] | [.id, .ref, .key, .size_in_bytes] | @tsv' > caches.tsv
+          freed=0; n=0; failed=0
+          # A cache's kind is its key without the hashes in it (runs of 8 or more hex digits).
+          while IFS=$'\t' read -r id ref key size; do
+            kind=$(sed -E 's/[0-9a-f]{8,}//g' <<< "$key")
+            if [ "$ref" = refs/heads/main ] && ! grep -qxF "$kind" kinds.txt 2>/dev/null; then
+              echo "$kind" >> kinds.txt; echo "keep $key"; continue
+            fi
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null; then
+              n=$((n+1)); freed=$((freed+size))
+            else failed=$((failed+1)); fi
+          done < caches.tsv
+          echo "Deleted $n caches, $((freed/1048576)) MB; $failed failed"
+          [ "$failed" -eq 0 ]

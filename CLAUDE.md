@@ -85,6 +85,15 @@ follow, add one line here in the same PR.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and
   similar). Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
+- Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
+  clean actions storage"): open pull requests as **drafts** (they run
+  nothing), push freely, mark ready once when done; nothing of Bridge runs
+  on main: the Mac and Windows app release is a manual Bridge run on main
+  (start it when Leo wants a Bridge change out); Deploy staging redeploys
+  only the Railway services whose code changed (a manual run deploys all);
+  the engine jobs run only when engine/ changed (smoke reads the cache);
+  artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
+  deletes old artifacts and caches.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
@@ -126,7 +135,7 @@ follow, add one line here in the same PR.
   PR, or by hand from Actions), never on every push.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
-  keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
+  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
@@ -134,6 +143,10 @@ follow, add one line here in the same PR.
   for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
   the playhead to where play started (Control+N toggles; other sets don't).
   Point edits (split, paste, fades, trims) use the insert line while stopped.
+- Tab switches Arrangement and Session View in every key set (Leo
+  2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
+  on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps
+  Tab for focus, text fields keep it.
 - Ardour edit picks (Leo 2026-10-29): Lock Clips is Pro Tools' Time Lock
   (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
   shared (Cmd-click S), section edits (duplicate, move, delete with time, the
@@ -206,6 +219,17 @@ follow, add one line here in the same PR.
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
   Stop row and mixer (Leo 2026-10-29).
+- Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
+  auditioning agents' variant scenes): the clip launcher sits between the
+  track headers and the timeline on the same rows (ui/Launcher.tsx), shown
+  while the project has scenes unless the person hides it (View, localStorage
+  `togeda.launcher`); launching overrides those tracks (their clips grey,
+  Back to Arrangement); a scene's head or a cell dragged onto the timeline
+  becomes arrangement clips one loop long at the drop (`Session.toArrangement`,
+  one undo). MIDI tracks' slots hold MIDI clips (kind "session" + `midi`,
+  notes `n:<id>`, `ml`, as on the timeline; `Session.addMidiClip`), played by
+  the launcher through the engine's note path; DAWproject export still skips
+  them.
 - **Recording is back** (Leo 2026-11-10, "add it back", for outboard gear;
   hidden 2026-10-27 to 2026-11-10): Record, Record Enable, R/F9 and a
   track's Input show by default, `?record=0` hides them
@@ -248,14 +272,17 @@ follow, add one line here in the same PR.
   Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
   (`editPlaces`), agents read and answer comments (`togeda comments`,
   `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
-  or type (`untilFree`). Stage 3 ("do 3"): A/B/C takes on an agent's reply
-  (`togeda takes`, reply field `takes`, model.ts Takes): tried in place
-  through `st.tryTake` (engine, timeline, roll; never saved), Keep writes it.
+  or type (`untilFree`). Stage 3 (A/B/C takes on replies), clip `alts` and
+  `agentsPropose` were removed (Leo 2026-11-29, "1,2" on the trim page): agents
+  offer versions as variant scenes and ask with reply choices; model.ts Takes
+  stays only for `taste rank #clip --a … --b …`.
   Live ideas (Leo 2026-11-28, "do recs and quantize"): project scale (meta
   `scale` {root, mode}), note chance `c` and velocity range `r` (note values
   6 and 7, rolled per play by `Engine.noteSeed`), note tools in
-  `arrange/midiTools.ts` (Quantize, Strum, Arpeggiate, Ornament, Connect,
-  Velocity Shaper; ui/NoteTools.tsx, `togeda transform`), Fold
+  `arrange/midiTools.ts` (Quantize, Velocity Shaper, Spread; Strum,
+  Arpeggiate, Ornament and Connect removed 2026-11-29: agents write those
+  notes; `togeda transform`; the roll's Tools tab keeps only Quantize since
+  2026-11-29, ui/NoteTools.tsx), Fold
   (off/notes/scale) and Draw mode (B in the roll, keysTaken keeps it from
   Split).
   Groove quantize (pick 55): togeda-render's `music` gives `grooveTemplate`
@@ -263,10 +290,8 @@ follow, add one line here in the same PR.
   `groove` + `feel` follow it.
   Agents, picks 56-62 (Leo 2026-11-28): track `role` (drums/bass/chords/
   lead/pad, from the name when not given), GM drum names on drum tracks,
-  clip `alts` (kept takes and what Use replaced), `togeda check` on the
-  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`,
-  meta `agentsPropose` (Project Settings; note commands become take A on a
-  comment instead).
+  `togeda check` on the
+  brief's rule lines, `togeda match-groove` against `music` (`match` is the EQ match), `comments --for`.
   Bitwig recs (Leo 2026-11-28, "do recs" 63, 64, 66, 69, 70): note ops
   (value 8 `op`: repeats `rp`/`rc`, occurrence `oc`, recurrence `rec`,
   model.ts `playedIn` for the engine and drawing), Snap to Key in the roll
@@ -338,6 +363,13 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
+  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
+  or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
+  (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
+  Velocity, Chance, Pitch Bend, Mod Wheel and More (at most two lanes; its free part sizes them), the selected
+  notes' Pitch, Start, Length, Velocity and Chance typed or dragged in the Notes tab (Bitwig's Inspector), and
+  Expand (Option+Shift+E, View › Expand Clip View): the Clip View takes the tracks' room. Row height, lanes and
+  Expand are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts).
   MIDI recording and Capture (pick 1): controllers through the app reach the
   armed MIDI track (else the selected one) twice: the app hands them to its
   chain's first plug-in with the next block (`midiThru`, Chain::liveMidi),
@@ -347,7 +379,26 @@ follow, add one line here in the same PR.
   Live's key) takes the last phrase (10 s gaps) of the last 10 minutes.
   Chains run only while playing and ahead of the output (BridgeStreams, in
   Browser and Native), so the instrument sounds only while playing and late
-  by the cue; playing it while stopped and with low latency is not built.
+  by the cue; stopped, in Native only, the controller's track plays live at
+  the interface's buffer (live edits 5); in Browser it plays only while playing.
+  Live edits (Leo 2026-11-29, "do recs" 1-4 on the live edits page): notes
+  are chased at every jump (play, locate, loop; exports too) and a lane lets
+  go of notes an edit took away or the loop left (`BridgeStreams` `held`);
+  a preset of the same plug-in goes into the playing slot (same key,
+  `placePreset`; page `pushStates` → app `setState`, older apps Reload);
+  another plug-in's preset or a rack keeps the old slot playing until the
+  new one is ready, and a new first slot gets the held notes (Chain
+  `held_`); in Native the tracks being touched (selected, the controller's,
+  plug-in window open: `nativeFocus`) lead by their latency + 2.5 blocks +
+  what downstream lanes need instead of 300 ms, back to safe after a dropout.
+  Live edits 2 (Leo 2026-11-29, "do recs" 1-9 on the second page): the
+  focus takes in every track a touched one plays or sends into, in Browser
+  too (the worker's lead from measured round trips); Main's and returns'
+  plug-in inputs ramp mixer moves; a jump or loop change while playing
+  keeps plug-in state and held notes (block flag kSoft) and, without a
+  plug-in on Main, doesn't hold the output; plug-ins fade in and out; edits
+  under the playhead crossfade; a tempo change while playing relocates to
+  the same beat. Docs: docs/dev/bridge.md.
   Lock for agents (pick 15): a note's 5th value 1 (`lk`) or the clip's `nl`;
   `editNotes(…, "agent")` leaves them, the person still edits them. Leo
   2026-11-28: don't offer instruments again; if sound is wanted, ready-made
@@ -357,10 +408,11 @@ follow, add one line here in the same PR.
   on MIDI tracks, audio clips only on audio tracks (`fitsTrack`; placeClips,
   setSpan and pasteClips skip the other kind, editNotes refuses a MIDI clip
   left on an audio track, audio dropped on a MIDI track gets its own track);
-  MIDI tracks have no Input or Session View slots (Record Enable came
+  MIDI tracks have no Input (their Session View slots hold MIDI clips since 2026-11-28; Record Enable came
   back for MIDI recording, pick 1); + Audio,
-  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T, none in
-  REAPER's set), a MIDI chip on MIDI headers; `togeda` refuses the same.
+  + MIDI and + Video (was Add Video…, to fit 260 px) above the headers (New MIDI Track Cmd+Option+Shift+T), a MIDI chip on MIDI headers; `togeda` refuses the same.
+  The drum step sequencer was removed (Leo 2026-11-28, "remove drum midi
+  for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -411,7 +463,7 @@ follow, add one line here in the same PR.
   Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
   rack's name doesn't open presets (double-click still renames).
 - Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
-  column (Macros, Devices, Map, Rand) down the left edge, plug-ins and racks
+  column (Macros, Devices, Map; Rand removed 2026-11-29) down the left edge, plug-ins and racks
   fold to 22 px strips with the name written bottom to top (a folded rack is
   46 px with its view column), the rack's preset line sits in its title bar,
   and only the macros in use show, in one column, plus "+ Macro".
@@ -498,7 +550,24 @@ follow, add one line here in the same PR.
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
 - Project loader (Leo 2026-10-29, pick 19 of the loader page; R2 of the
   moving logo page 2026-10-30): the Slab over "Opening the project", no
-  progress line or made-up steps (`ui/ProjectLoader.tsx`). While it's open the
+  progress line or made-up steps (`ui/ProjectLoader.tsx`). In the Mac app it
+  waits for the project's plug-ins and counts them ("Loading plug-ins: 7 of
+  17 (Omnisphere)", a 1 px bar; Leo 2026-11-28, "finish loading plug-ins
+  first, loading state with progress, then the full responsive UI";
+  `arrange/openWait.ts`, at most 60 s, browsers don't wait), and the app
+  sets new plug-ins up (saved settings, parameters) off its main thread,
+  4 at a time (`Bridge.cpp` SetUps; in-process plug-ins stay on main).
+  Opening faster (Leo 2026-11-28, "do recs" 1-4 and 6, "why reloading project
+  when changing, cant be in place?"): a project file from the Finder, Open
+  Recent or the Dock, Stop Sharing and renaming the open project all change
+  the project in the page, no reload (`switchProject`); the loader shows as
+  soon as a file is opened; a Finder open's server check waits at most
+  1.5 s; a plug-in in its own process is set up in its helper right after
+  it's made and comes back at once (`Host::createStarted`), and the page's
+  asks of it (parameters, settings, changed values) wait on its own queue,
+  never on the main thread. Pick 5 (settings before an AU starts) was 2.7 s
+  faster but Omnisphere lost two layers' waveforms: not done, don't retry.
+  Save as New Project still loads the page (it imports through `?from=`). While it's open the
   logo's four motions take turns back to back: Together, Playhead, the stereo
   meter with peak marks that hold and fall (one round), Speaker, again. The
   browser's Web Animations play them, no animation library (Leo 2026-10-29:
@@ -519,6 +588,20 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
+  14-17, 20 on the picture pins page): Pin in the picture window comments on a
+  point or box of a frame (anchor piece `spot`, parts of the picture; only its
+  author moves it, as the relay allows), shown on its frame, faded in its shot,
+  a dot while playing; the card shows the frame; reviewers pin
+  (`review_comments.spot`); `togeda comments --frames`, `comment --spot`; CSV
+  box columns. WebM/MKV (own EBML reader, `mkv.ts`); Make Playable Copy… in the
+  Mac app (AVFoundation H.264 into Picture/); Video from Link… (the app downloads
+  any https file link, a browser only with CORS; YouTube/Vimeo refused, no
+  players). An animated .svg or .html page is the picture (text in the project,
+  sandboxed iframe, Togeda drives its clock, cuts from the code, live reload);
+  no pop-out or filmstrip for it. The window sizes from any edge or corner and
+  a title-bar double-click fills the screen. Not taken: tracking (7), stills
+  (10), YouTube/Vimeo players (13), rendering code to video (18), Lottie (19).
 - Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
   11, 12): a review with no picture opens a music page on a computer too
   (`review/Phone.tsx` wide: cover, name, waveform, sections, comments beside
@@ -642,7 +725,10 @@ follow, add one line here in the same PR.
   Bridge" (Mac or Windows, since 2026-11-09). Plug-ins run in their own process (rec 8,
   `core/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper
   per plug-in by default; a crash stops only that plug-in's card ("Stopped
-  working · Reload"), never the window or the song. Windows: in process.
+  working · Reload"), never the window or the song. An export's or render's own
+  copies (`render:` chains, Host::Start `group` "print") get helpers apart
+  from the playing ones (Leo 2026-11-28, "no audio" after Export: Omnisphere
+  crashed disposing the export's copies and took the 11 playing with it). Windows: in process.
 - Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
   load meters, safe mode, disk streaming). The native engine (Leo 2026-11-08
   "do 6", phase 1): in the Togeda window on a Mac, the Audio menu's Playback
@@ -702,7 +788,7 @@ follow, add one line here in the same PR.
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
-  (Leo 2026-10-28).
+  (Leo 2026-10-28); Expand (pick 72, 2026-11-29) is the one exception.
 - The plug-in picker keeps favorites only: no Recent or By Type lists
   (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
@@ -802,18 +888,39 @@ follow, add one line here in the same PR.
   checks (Leo "keep 2"). The open window brings in agents' edits to its
   project folder live, without asking for a project only on this Mac
   (Leo "do 1"). Every CLI commit is named "<agent>: <what>", a backup goes to
-  Backups/Agents before each run and the window saves a version before each
-  run it brings in (Leo "backups with agent edits too, versioning, smart
-  undo"); Revert of an agent's run is built in the MIDI thread on those names.
+  Backups/Agents before each run; the window saves no version for agents'
+  runs (Leo 2026-11-28, "drop": each run is a named step in History, which
+  Revert Last Agent Edit undoes; was one per run, then one per 10 minutes)
+  (Leo "backups with agent edits too, versioning, smart undo"); Revert of an agent's run is built in the MIDI thread on those names.
+  Sync with the open window (Leo 2026-11-28, "do recs" 1-3): while the window
+  has a project open, the app keeps a heartbeat in its folder
+  (`.togeda-window`) and `togeda` asks the window through `.togeda-inbox/`:
+  to save first (so agents read unsaved edits) and to take its edits (the
+  window is the song file's only writer). Settings changed in a plug-in's own
+  window count (read on close and every 3 s while open); a preset picked there
+  is a named edit ("Rhodes: Omnisphere preset → Humble Rhodes") and diff, info
+  and fx name the loaded preset. A .togeda opened from a folder no project
+  keeps stays in that folder (no "name 2" copies); the same project opened
+  from a copy of its folder moves to that folder (Leo 2026-11-28, "it should
+  not open tons of scores projects": one project, one folder), and Projects
+  names a project's folder when it isn't named like the project.
+  Agent comms (Leo 2026-11-29, "do recs and 5"): `togeda selection` (what the
+  person selected), `togeda show <bars> [--track] [--play]`, `togeda watch
+  --window` (their edits, comments, play, selection live) and an agent cursor
+  in its color where it last changed something.
   docs/dev/agents.md.
+  An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
+  picture --attach` copies the video into the project folder's Picture/ and
+  the window links it from there (Bridge `songPicture`), no Link Video…;
+  edits brought in from a file are kept in the window's storage (`take`).
   Live agent edits (Leo 2026-11-28, "do recs" on live agent edits 1, 2, 3): the window never writes its folder
   copy over history its doc doesn't hold (the file's oplog version not <= the doc's): it imports the file's new
   changes first, else (unreadable, another project's: no shared start, `sameProject`) keeps the file, says so and
   stops writing (songFolder.ts `held`); the app counts a never-seen file as changed; a .togeda opened as a new
   project is listed only once its history is stored (`seeded`, never a fresh start). Folder edits import as
   updates, while playing at the next bar line (tempo, sections, tracks, clip places: the next section), info bar
-  "Claude: Bass −6 dB, from bar 17"; Before / After on an agent's thread is take A / B for the engine
-  (`st.tryEdit`, any edit, while playing). Test: web/scripts/live-agent-e2e.mjs.
+  "Claude: Bass −6 dB, from bar 17"; Before / After on an agent's thread plays the edit or the song without it
+  (`st.tryEdit`, any edit, while playing; not the removed A/B/C takes). Test: web/scripts/live-agent-e2e.mjs.
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio
@@ -838,12 +945,43 @@ follow, add one line here in the same PR.
   Genre targets (compare 8) not built: no measured references.
 - Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
   (listening notes, monotony, transitions), taste profiles in
-  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert/Keep Take that ranks agents' ideas
+  ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert (and Keep Take rows from before 2026-11-29) that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
-  `arrange --like <profile>` (Leo 2026-11-28, "ok", named `--like` not
-  `--taste`): a whole draft inside a profile's ranges (form, energy, drums,
-  a new chord loop, bass, top line) from the songs' statistics only, never
-  their notes or loops.
+  The vibe read (Leo 2026-11-28, "do recs" on vibe measures 1, 3, 5, 9, 10,
+  11, 12; not 2, 4, 6, 7, 8): plain DSP in togeda-render's ear plus
+  `web/scripts/headless/vibe.ts` (space, sound character, felt tempo, layers,
+  texture, harmony colour) and a vibe line in Omnisphere's browser words built
+  only from sure readings (each measure carries how sure it is); `fx … patch
+  --like <profile>` picks by the words; vibe-bench in local-tests gives each measure's hit rate. Then
+  "add 6": motion (sweeps, swells, width and pan moves, throws, tremolo) and
+  `auto --like`. Choosing sounds by measuring (Leo 2026-11-28, "map patches
+  by primitives then map fx to vibes", "do 2"): patches auditioned dry as
+  primitives (`patch --audition`), FX mapped to vibe deltas (`library
+  fx-vibes`), and a parameter map under them (`fx … map`, `tweak`); all kept
+  in ~/.togeda/libraries on the computer, plus a private copy for Leo's own agents (Leo 2026-11-30, pick 1: `library export --private` / `import`; numbers, names and folders, no tags or descriptions; never public). Omnisphere FX control (Leo
+  2026-11-28, "1-2", not 3 the panel): its host automation named from its
+  state's `<ML … Kind="16" PID>` entries; a part's FX units linked to free
+  AU parameters (`PID="p<part>_E<unit>_P<n>"`, `fx … omni link`) so lanes,
+  knobs, Touch/Latch and prints use them; measured setting names are
+  guesses ("?") until a knob assigned in Omnisphere confirms them.
+  Story (Leo 2026-11-28, "do recs" on story 1, 2, 3, 6; 3 held, an
+  independent review: story in ambient lives in timbre, density, register):
+  curves per 4-8 bars, acts, peak, ending, returns; `taste check` compares
+  the shapes. Bass balance by the low band's share of the mix.
+  FX-Omnisphere (the effect plug-in, Leo "i mean fx-omnisphere vst") the
+  same on its one rack, the Master's (`PID="FX_MSTR0_<slot>_P<n>"`).
+  Hearing (Leo 2026-11-29, "do recs" 1, 2, 3, 5 on the music perception page): mud and harshness as
+  heard (sones on ISO 226 contours, bumps over the mids' line), tilt in dB an octave, roughness in asper and
+  consonance from MIDI notes (`harmony`, `check`, `no low voicings`); the vetoes judge these
+  (hearing.ts, consonance.ts, docs/dev/agents.md "Hearing").
+  Techno (Leo 2026-11-29, "do recs" 9-12): club level (100 dB) and very low bass (`subDb`, kick or bass
+  owns the sub), change rate on 4-bar lines, breakdown-build-drop, the low end's timing jitter (togeda-render
+  feel `jitter`), in `listen` and profiles (taste.ts `phrases`, `breakRoutine`, `lowTiming`; techno-bench).
+  Audition vetoes (Leo 2026-11-28, item 3 of "2, 3, 5"; the roles and motifs of
+  that pick went with the generators, A/B/C takes with the trim of 2026-11-29).
+  Agents decide musically with their own reasoning and make every change
+  through togeda commands (missing abilities get added to the CLI first);
+  measures check the decisions (Leo 2026-11-28, "tools + your reasoning").
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files are names, tags
@@ -854,14 +992,44 @@ follow, add one line here in the same PR.
   into Omnisphere's saved state (`fx … patch|fxrack|effect`, filters from
   `library filters`), locally only, never uploaded or shared outside the
   project.
-  Patterns (Leo 2026-11-28, "groove midi plus rules"): Togeda's own rules
-  for electronic drums, bass and chords, plus Groove MIDI (CC BY) fetched
-  to the computer on request and credited; no other MIDI pattern sources.
-  All of it is the generative side, web/generative/ (a source registry;
-  `togeda patterns fill|clean <source>`), outside the page's build.
+  The agent composes (Leo 2026-11-28, "yes", then "generators version suck probably lets deprecate
+  them", "remove recs"): Togeda has no generators (its rules, rhythm algorithms, `arrange` and
+  `arrange --like` were removed after generated takes lost to hand-written ones twice). An agent
+  writes a score file (`togeda score <p> --file`: parts, bar patterns, cue-timed notes, voicings,
+  swing) and keeps a plan (`togeda score`: chords, energy 0-10, cues; meta `scorePlan`) that
+  `togeda check` tests against, `--against` a reference project too. Material and helpers stay:
+  Groove MIDI drummers' takes (CC BY, fetched on request, credited; no other MIDI pattern
+  sources), parts saved by hand (`togeda groove save`), `vary`, `--feel`; in web/generative/ (a
+  source registry, `togeda patterns fill|clean <source>`), outside the page's build. Drums go onto
+  a project's own one-sound drum tracks, never toms it has no track for (they play on the Snare
+  and the command says so).
+  Scenes headless (Leo 2026-11-28, "ok do it"): `togeda scene` makes, fills and commits Session
+  View scenes through arrange/session.ts, so agents offer variant scenes to launch and pick.
   Freesound is the one third-party sound service allowed (Leo 2026-11-28,
   "use freesound for now"): the person's API key, every sound's license
   shown, credits kept in the project's Notes and Credits.txt.
+- CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
+  does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
+  signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
+  cut (`togeda-picture --prints`).
+- UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
+  page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
+  and the roll's Velocity Shaper and Spread are gone (a saved set reads as
+  Pro Tools; both tools stay in `togeda transform`); `togeda` gained comments
+  --csv/--mid, strip, quantize-audio (`togeda-render onsets`), fade shapes and
+  --xf, auto holds (`9=-6!`), fx rack/macro, and process (Render with
+  Plug-in). Fade presets, the ±dB buttons, Close Gaps and the trace's canvas
+  senses stay (the critics split).
+- Speed and hearing recs (Leo 2026-11-29, "do recs except 8" on the speed
+  page, "test it after if we should keep it all"): the window keeps plug-in
+  prints (OPFS, `bridge/printCache.ts`) for Export, Commit Track and Render
+  with Plug-in; `togeda process` uses the print cache; `analyze --at
+  <track>/<plug-in>` and `analyze --vs`; a slim `agent-brief` (`--full`
+  keeps the old). Live meters in `watch --window` (8) not taken.
+- Headless speed round 3 (Leo 2026-11-29, "recs" then "add", options 1-4): `togeda` starts its own serve
+  (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
+  first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
+  host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
@@ -871,6 +1039,13 @@ follow, add one line here in the same PR.
   the project's folder, only `togeda` commands allowed, one run per ask,
   a thread's next ask resumes its session (docs/dev/agents.md). Browsers
   can't (no programs from a page). Local projects take comments offline.
+  Comment menu (Leo 2026-11-29, "do recs" 1-4): Ask Agent… under Add
+  Comment… in every right-click menu (notes, track headers, plug-ins, lanes,
+  slots, scenes too), opening the box on that piece with Ask Agent its main
+  button (a browser starts the comment with @Claude); comments point at the
+  exact piece (anchor `piece`) and keep the version heard (`heard`, `togeda
+  diff --comment`); an asked agent's Revert/Keep shows in the asking thread
+  (TOGEDA_THREAD). Quick-word chips and several pieces in one ask: later.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
@@ -883,6 +1058,13 @@ follow, add one line here in the same PR.
   the headless host and tests never open a plug-in the app already read;
   `daw-bridge-headless` defaults to the test plug-ins; helpers end with their
   bridge. Agents and tests keep to existing plug-ins, no extra tools.
+- Export from the window (Leo 2026-11-28, "export there seems long", "its not what in togeda"): a
+  routing level's chains print side by side, 4 at a time, loading one after another (`daw_export_levels`, prints.ts; outboard
+  gear alone); each print takes the plug-in's settings from the playing chain (kept parameter values
+  left out), and a window's settings read also brings the slot's kept `p:` values to what the plug-in
+  reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
+  bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
+  an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
@@ -890,7 +1072,8 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
+Capture/BPM-detect-when-stopped (dropped), Togeda's own pattern generators, rhythm algorithms, `arrange`
+and `arrange --like` (removed 2026-11-28: the agent writes the parts), the Strum, Arpeggiate, Ornament and Connect note tools, A/B/C takes on replies, clip Alternatives and Agents Propose (removed 2026-11-29, same reason), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
 tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
 renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
@@ -907,7 +1090,7 @@ the review reply's `likes` fields stay for pages from before; claimComments
 still rewrites old offline `reactions` keys so the relay takes them),
 new comments in Togeda Bridge (banners, an inbox that works with the browser
 closed, reply from a banner; Leo 2026-10-29 "no"),
-and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
+the patch nudge and mix commands (`fx … nudge`, `fx … mix`, and a faster nudge by predicting knob effects or a warm patch; Leo 2026-11-29, "drop it": removed; `library fx-sounds` and the sound map stay), and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
 no clashes, no rudiments"): Samples/Feet+Frames/Timecode 2 scales, Current
 Timecode Position, interleaved multichannel stems, 48.048 kHz pull-down,
 Shuffle mode, Clip Groups, the Separation Grabber, Cut/Paste Time,

@@ -397,6 +397,32 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   there; until then it's listed as missing, as any file).
 - Limits: recording (the page refuses it in Native). Not on Windows (CMake
   leaves it out there).
+- Live edits (Leo 2026-11-29): the page's `nativeFocus {tracks}` names the
+  tracks the person is touching (selected, the MIDI controller's, plug-in
+  window open). Their links lead by `latency + kLiveHorizon` (2.5 blocks)
+  plus, for each lane that takes their audio (`below_`, from the song's
+  routing), its latency and two blocks, instead of `kBaseHorizon` (300 ms):
+  a knob, preset or note there is heard about 0.1 s later. A focused link
+  that counts a dropout goes back to the safe lead until it's focused again.
+  `setState {track, key, data, params}` gives new settings to the playing
+  plug-in (Load Preset of the same plug-in, Compare, Undo); the hello's
+  `can` lists it and `liveTrack` for the page to check.
+- Live edits 2 (Leo 2026-11-29, "do recs" 1-9 on the second page): the
+  page's focus adds every track a touched one plays or sends into
+  (`Engine.downstream`), and the Browser worker leads focused links by
+  latency + a block + max(1536, round trip p99 x 1.5 + 4 ms + 2 quanta) plus
+  the lanes below (`focus` to the worker, back to 300 ms on a dropout).
+  Main's and returns' input mixes in the send path ramp fader, pan, send and
+  mute moves and take live drags (`BridgeStreams::smooth`, `live`; exports
+  leave them off). A jump or a loop change while playing starts a lane
+  soft: block flag `kSoft` (4), the chain skips plug-in resets, the stream
+  keeps the held notes (a loop change keeps the ones still sounding), a
+  one-block pre-roll (gear keeps its own), and without a plug-in on Main a
+  jump doesn't hold the output (plug-in tracks play dry until back). New
+  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
+  Stopped in Native, the `midiThru` track's chain plays live through
+  `Chain::playLive` each output block (epoch `kLiveEpoch`); live MIDI older
+  than 250 ms without blocks is dropped.
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track
@@ -555,6 +581,10 @@ wraps each format's Host: listing and scanning stay as they were, but
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no
   setting in the UI.
+  Prints (export, Render, Commit: `render:` chains) pass `Host::Start::group`
+  "print", so their copies sit in helpers of their own (`<key>#print`) that
+  end when the print's chain goes: a plug-in crashing in its own teardown
+  (Omnisphere, 2026-11-28) then can't take the playing instances with it.
 - A helper needs to make a plug-in without scanning: `Host::recipe()` gives
   one line (VST3: bundle, vendor, name; CLAP: the file) and the helper's
   host `learn()`s it before `create()`. AU and Test make it from the id.
@@ -696,10 +726,12 @@ paths.
 
 ## CI and releases
 
-The `Bridge` workflow runs only when `bridge/` changes. Pull requests get the
-Linux job (end-to-end test with the VST3 SDK's sample delay and our test
-CLAP). On `main` the macOS and Windows jobs also run, and the publish job.
-A manual run with **windows_only** builds and checks just the Windows app
+The `Bridge` workflow runs on pull requests that change `bridge/` and are
+ready (not drafts): the Linux job (end-to-end test with the VST3 SDK's sample
+delay and our test CLAP). Nothing runs on a push to `main`. A release is a
+manual run on `main` (Actions › Bridge › Run workflow): the macOS and Windows
+jobs, then the publish job (Leo 2026-11-29: macOS minutes count 10x, and a
+build on every merge was most of the repo's Actions use). A manual run with **windows_only** builds and checks just the Windows app
 (its window's screenshot is in the `Togeda-windows-screens` artifact):
 
 - **Mac:** signed with Developer ID, notarized and stapled when the secrets

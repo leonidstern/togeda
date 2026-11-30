@@ -182,6 +182,9 @@ function native(out, renderBin) {
   // The headless togeda on a fixed project: 8 tracks × 20 s, then a few edits and a bounce, each counted.
   const togeda = join(ROOT, "web/scripts/headless/togeda.mjs");
   if (existsSync(togeda)) {
+    // Each command counted in its own process: no serve started by itself to hand them to (client.mjs).
+    process.env.TOGEDA_AUTOSERVE = "0";
+    process.env.TOGEDA_NO_SERVE = "1";
     const work = mkdtempSync(join(tmpdir(), "togeda-bench-"));
     const proj = join(work, "Bench");
     const sounds = [];
@@ -303,7 +306,7 @@ function cpp(out) {
 
 // ---------- baseline: main's last run of a part ----------
 
-// The newest successful run on main that kept optimize-<part> (artifacts stay 90 days). A job runs on
+// The newest successful run on main that kept optimize-<part> (artifacts stay 30 days). A job runs on
 // main only when its part changed, so that is main's latest build of the part.
 function baseline(part, out) {
   const repo = process.env.GITHUB_REPOSITORY;

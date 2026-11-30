@@ -107,17 +107,13 @@ await test("a file's new edits are counted by author; the same song has none", a
   assert.equal(newEdits(here.oplogVersion(), there.export({ mode: "snapshot" })).total, 0);
 });
 
-const { versionName } = await vite.ssrLoadModule("/src/arrange/songMerge.ts");
-test("an agent's run comes with its name, for the version saved before it", () => {
+test("an agent's run comes with its name (its step in History)", () => {
   const here = new LoroDoc(); here.import(doc.export({ mode: "snapshot" }));
   const there = new LoroDoc(); there.import(doc.export({ mode: "snapshot" })); there.setPeerId(88n);
   there.setNextCommitMessage("Claude: tempo 90"); there.getMap("meta").set("bpm", 90); there.commit();
   there.setNextCommitMessage("Claude: section 9 Bridge"); there.getMap("meta").set("notes", "x"); there.commit();
   const n = newEdits(here.oplogVersion(), there.export({ mode: "snapshot" }));
   assert.deepEqual(n.messages, ["Claude: tempo 90", "Claude: section 9 Bridge"]);
-  assert.equal(versionName(n.messages), "Before Claude: tempo 90 and 1 more");
-  assert.equal(versionName(["Claude: tempo 90"]), "Before Claude: tempo 90");
-  assert.equal(versionName([]), "Before edits to the project file");
 });
 
 // ---------- The window never writes over history it doesn't have (Leo 2026-11-28, "do recs" 0) ----------
@@ -146,12 +142,13 @@ globalThis.FileReader ??= class {
 const fileOf = (d, name = "Song") => songFileBlob({ project: "p1", name, song: d.export({ mode: "snapshot" }), comments: null, plugins: new Map() });
 /** The app's song folder for one project: the file, and whether it changed since the window last wrote or read it. */
 function folderApp(file) {
-  const app = { file, changed: false, writes: 0, state: "ready" };
+  const app = { file, changed: false, writes: 0, state: "ready", editors: new Set() };
   Object.assign(app, {
     songOpen: async () => ({ have: [], locked: false }),
-    songCheck: async () => { const r = { changed: app.changed, audio: [], token: app.changed ? "t" : undefined }; app.changed = false; return r; },
+    songCheck: async () => { const r = { changed: app.changed, audio: [], inbox: [], token: app.changed ? "t" : undefined }; app.changed = false; return r; },
     openRead: async () => bytesOf(app.file),
     songLock: async () => {},
+    songDirty: () => {},
     songWrite: async (c) => {
       if (c.kind === "song" && c.offset === 0 && app.changed) throw Object.assign(new Error("changed"), { code: "song-changed" });
       app.file = new Blob([Buffer.from(c.data, "base64")]); app.writes++;
@@ -161,7 +158,7 @@ function folderApp(file) {
   return app;
 }
 const host = (d, said) => ({
-  project: "p1", local: true, owners: async () => new Map(), song: { doc: d, ownPeers: () => [], adoptPeers: async () => {} }, comments: null,
+  project: "p1", local: true, owners: async () => new Map(), song: { doc: d, ownPeers: () => [], adoptPeers: async () => {}, take: (b) => { d.import(b); } }, comments: null,
   saveVersion: async () => {}, storeSetting: async () => {}, importSounds: async () => 0, openAsNew: async () => {}, ask: async () => true, say: (t) => said.push(t),
 });
 /** The agent's song: a project made headless, its tempo and a Bass track, then one run on the Bass fader. */

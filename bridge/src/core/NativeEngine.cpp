@@ -1,6 +1,7 @@
 #include "NativeEngine.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -53,6 +54,8 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
     for (int k = 0; k < daw::kBridgeLinks; ++k) links_[k].minAhead.store(0x7fffffff, std::memory_order_relaxed);
     streams_ = std::make_unique<daw::BridgeStreams>(links_.get());
+    streams_->smooth = true;  // as the output: moves ramp, live drags count
+    streams_->live = &liveControls_;
     monNow_ = std::make_unique<MonCfg>(nullptr, -1, -1, ++monGen_);  // monitoring off
     monCfg_.store(monNow_.get(), std::memory_order_release);
     // A thread that can't start leaves the ones already running joinable, and the destructor of a half-made
@@ -102,6 +105,7 @@ NativeEngine::~NativeEngine() {
     // The output is stopped before this (NativeOut), so nothing renders any more.
     delete pending_.exchange(nullptr);
     delete current_;
+    delete replaced_;
     for (auto& r : retired_) delete r.exchange(nullptr);
 }
 
@@ -188,6 +192,21 @@ void NativeEngine::publish() {
     song->snapshot.seq = ++seq_;
     song->snapshot.pageFades = true;  // a page late: fade, don't cut (as the page's playback)
     song->snapshot.prepare();
+    {  // which lanes take each link's processed audio (a short lead for it must leave them room)
+        const daw::Snapshot& sn = song->snapshot;
+        uint64_t below[daw::kBridgeLinks] = {};
+        const int n = int(std::min<std::size_t>(sn.tracks.size(), daw::kMaxTracks));
+        for (int from = 0; from < n; ++from) {
+            const int k = sn.tracks[std::size_t(from)].link;
+            if (k < 0 || k >= daw::kBridgeLinks) continue;
+            for (int to = 0; to < n; ++to) {
+                const int d = sn.tracks[std::size_t(to)].link;
+                if (to != from && d >= 0 && d < daw::kBridgeLinks && sn.feeds(from, to)) below[k] |= uint64_t(1) << d;
+            }
+            if (sn.masterLink >= 0 && sn.masterLink < daw::kBridgeLinks) below[k] |= uint64_t(1) << sn.masterLink;
+        }
+        for (int k = 0; k < daw::kBridgeLinks; ++k) below_[k].store(below[k], std::memory_order_relaxed);
+    }
     delete pending_.exchange(song, std::memory_order_acq_rel);
 }
 
@@ -808,6 +827,8 @@ void NativeEngine::setTempo(double bpm, int num, int den) {
 namespace {
 constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
 constexpr int kMaxHorizon = daw::kBridgeRet - 4 * daw::kBridgeBlock;
+// A lane the person is touching (setFocus): two blocks and a half on top of its latency, about 53 ms at 48 kHz.
+constexpr int kLiveHorizon = 2 * daw::kBridgeBlock + daw::kBridgeBlock / 2;
 }  // namespace
 
 void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links) {
@@ -863,10 +884,12 @@ void NativeEngine::unwire() {
 
 void NativeEngine::linkThread() {
     AudioHelper rt(0.25);  // feeds the plug-in chains for the output: its priority and workgroup
+    std::fill(std::begin(liveDrops_), std::end(liveDrops_), -1);
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         rt.refresh();
         {
             std::lock_guard<std::mutex> l(wiresMutex_);
+            const uint64_t focus = focus_.load(std::memory_order_relaxed);
             for (auto& [k, w] : wires_) {
                 // A latency change: Togeda Bridge realigns the running stream itself
                 // (Chain::refreshLatency), so only the horizon follows; no restart.
@@ -874,8 +897,30 @@ void NativeEngine::linkThread() {
                 if (latency != w.latency) {
                     w.latency = latency;
                     links_[k].latency.store(latency, std::memory_order_relaxed);
-                    links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
                 }
+                // A lane being touched leads by little, so an edit there is heard almost at once; the lanes that take
+                // its audio wait for it, so it leads by their latency and blocks too. One that drops out goes back
+                // to the safe lead until the focus moves away and comes back.
+                const int drops = links_[k].dropouts.load(std::memory_order_relaxed);
+                if (!(focus >> k & 1)) {
+                    liveDrops_[k] = -1;
+                    liveOff_[k] = false;
+                } else if (liveDrops_[k] < 0 || drops < liveDrops_[k]) {
+                    liveDrops_[k] = drops;  // from now (a new play counts from 0 again)
+                } else if (drops > liveDrops_[k]) {
+                    liveOff_[k] = true;
+                }
+                const bool live = (focus >> k & 1) && !liveOff_[k];
+                int horizon = kBaseHorizon + latency;
+                if (live) {
+                    int lead = latency + kLiveHorizon;
+                    for (uint64_t b = below_[k].load(std::memory_order_relaxed); b; b &= b - 1) {
+                        const int d = std::countr_zero(b);
+                        lead += std::max(0, links_[d].latency.load(std::memory_order_relaxed)) + 2 * daw::kBridgeBlock;
+                    }
+                    horizon = std::min(horizon, lead);
+                }
+                links_[k].horizon.store(std::min(kMaxHorizon, horizon), std::memory_order_relaxed);
                 links_[k].cue.store(w.chain->lead(), std::memory_order_relaxed);
                 pump(k, *w.chain);
             }
@@ -1006,12 +1051,20 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         // The next song is taken only when there's a retirement slot for the one it replaces; with the ring full it
         // stays pending (a newer one may replace it) and the current one plays on.
         {
+            // The song an edit replaced played one more block (the player crossfades from it): retired now.
+            if (replaced_) {
+                const uint32_t w = retireW_.load(std::memory_order_relaxed);
+                retired_[w % kRetired].store(replaced_, std::memory_order_relaxed);
+                retireW_.store(w + 1, std::memory_order_release);
+                replaced_ = nullptr;
+                player_.swapped(nullptr);
+            }
             const uint32_t w = retireW_.load(std::memory_order_relaxed);
             if (!current_ || w - retireR_.load(std::memory_order_acquire) < kRetired) {
                 if (Song* next = pending_.exchange(nullptr, std::memory_order_acq_rel)) {
                     if (current_) {
-                        retired_[w % kRetired].store(current_, std::memory_order_relaxed);
-                        retireW_.store(w + 1, std::memory_order_release);
+                        replaced_ = current_;  // its retirement slot is free: nothing else retires before it
+                        player_.swapped(current_->snapshot, next->snapshot);
                     }
                     current_ = next;
                     // The meters' layout is this song's, from this block on; peaks of another song's tracks aren't carried over.
@@ -1114,6 +1167,41 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             player_.hold(s, outL, outR, B);  // fades out what played before the locate
             std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
         }
+        // Stopped, the track the controllers play runs its instrument live, block by block (Logic's live track,
+        // Live's armed track): heard at the output's buffer, at the track's fader and pan, past Main's plug-ins.
+        if (!transport_.playing) {
+            Chain* c = thru_.load(std::memory_order_acquire);
+            const int k = thruLink_.load(std::memory_order_relaxed);
+            const daw::TrackPlay* tp = nullptr;
+            for (const auto& x : s.tracks)
+                if (x.link == k && k >= 0) tp = &x;
+            float il[B], ir[B];
+            if (c && tp && c->playLive(il, ir, B)) {
+                // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
+                const int ti0 = int(tp - s.tracks.data());
+                auto live = [&](const std::atomic<float>& x, int t, float v) {
+                    if (t < 0 || liveControls_.seq[t].load(std::memory_order_acquire) != s.seq) return v;
+                    const float o = x.load(std::memory_order_relaxed);
+                    return std::isnan(o) ? v : o;
+                };
+                const bool own = ti0 < daw::kMaxTracks;
+                const float gain = own ? live(liveControls_.gain[ti0], ti0, tp->gain) : tp->gain;
+                const float pan = own ? live(liveControls_.pan[ti0], ti0, tp->pan) : tp->pan;
+                const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
+                const float g = tp->mute ? 0.0f : gain * tp->vca * main;
+                const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f), gr = g * (pan < 0 ? 1.0f + pan : 1.0f);
+                float pk = 0.0f;
+                for (int i = 0; i < B; ++i) {
+                    outL[i] += il[i] * gl;
+                    outR[i] += ir[i] * gr;
+                    pk = std::max(pk, std::max(std::fabs(il[i] * gl), std::fabs(ir[i] * gr)));
+                    master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+                }
+                const std::size_t ti = std::size_t(tp - s.tracks.data());
+                if (ti < std::size_t(daw::kMaxTracks)) peaks[ti] = std::max(peaks[ti], pk);
+            }
+        }
+        thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)
         // Input monitoring: the newest frames from the interface, at the track's fader and pan.
         if (mon && mon->hub) {
             HardwareHub* hub = mon->hub.get();
@@ -1275,6 +1363,23 @@ void NativeEngine::reapMon(bool wait) {
     for (int i = 0; wait && i < 100 && monAck_.load(std::memory_order_acquire) < monNow_->gen; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (monAck_.load(std::memory_order_acquire) >= monNow_->gen) monOld_.clear();  // each releases its hub
+}
+
+void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
+    thru_.store(nullptr, std::memory_order_release);
+    thruLink_.store(link, std::memory_order_relaxed);
+    thru_.store(chain.get(), std::memory_order_release);
+    // The audio thread reads thru_ once a block and counts each block it finished (thruBlocks_): a chain it no
+    // longer points at is let go once two blocks have finished since (one may have started before the switch).
+    const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
+    constexpr uint64_t kHeld = UINT64_MAX;
+    for (auto& [c, since] : thruKept_)
+        if (c != chain && since == kHeld) since = now;
+    std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2; });
+    bool kept = false;
+    for (auto& [c, since] : thruKept_)
+        if (c == chain) kept = true, since = kHeld;
+    if (chain && !kept) thruKept_.emplace_back(chain, kHeld);
 }
 
 void NativeEngine::monitor(int track, int pair, std::shared_ptr<HardwareHub> hub) {

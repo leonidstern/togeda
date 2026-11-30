@@ -21,7 +21,9 @@ import { createdReply } from "./replies";
  *   (Send for Review still sends the mix only); the app keeps the lock too
  *   and uploads nothing of it (bridge core/SongFolders.h).
  */
-export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean; locked?: boolean; seeded?: boolean };
+export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean; locked?: boolean; seeded?: boolean;
+  /** Its folder's name in ~/Music/Togeda (the app says it on opening); Projects shows it when it isn't the name. */
+  folder?: string };
 
 /** Locked to this Mac: Put Online, Import Tracks into an online project and the app's uploads refuse it. */
 export function isLocked(id: string): boolean {

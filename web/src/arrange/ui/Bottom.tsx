@@ -16,7 +16,6 @@ import { LAUNCH_Q, type SessionClip } from "../session";
 import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { PianoRoll } from "./PianoRoll";
-import { StepSeq } from "./StepSeq";
 import { NoteTools } from "./NoteTools";
 import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
@@ -32,13 +31,16 @@ const head = "text-xs font-medium text-text2";
 // One height, not resizable (Leo 2026-10-28): room for a plug-in card's
 // picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
 const DETAIL_H = 304;
+// Expanded (Leo 2026-11-29, pick 72, Bitwig's Edit view): the Clip View takes the tracks' room, a strip of them stays.
+const EXPANDED_H = `max(${DETAIL_H}px, calc(100vh - 280px))`;
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
   if (st.detailHidden) return null;
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: DETAIL_H }}>
+    <section id="bottom" data-expanded={st.rollExpanded && !st.fx ? 1 : 0} className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden"
+      style={{ height: st.rollExpanded && !st.fx ? EXPANDED_H : DETAIL_H }}>
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />
@@ -83,7 +85,8 @@ function Detail() {
   const { st, act, model, trackColor, commands, bridge, session, canEdit, ui } = app;
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
-  const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
+  // In the arrangement, a cell picked in the clip launcher (ui/Launcher.tsx) while no timeline clip is selected.
+  const sclip = (st.view === "session" || !st.selection.length) && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
   // Several MIDI clips selected (on up to 8 tracks, Live's Multi-Clip Editing, pick 14): one piano roll shows them all
   // and edits the focused one.
@@ -163,22 +166,25 @@ function Detail() {
             <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
           </>
         )}
+        {/* Expand (pick 72): the Clip View takes the tracks' room; the shortcut is on the button, as Hide's. */}
+        {view === "clip" && <ToggleButton id="detail-expand" isSelected={st.rollExpanded} onChange={() => run("detail-expand")}
+          data-info="Expand: the Clip View takes the tracks' room, so the piano roll shows more rows"
+          className={cx("lbl h-ctl-sm px-2.5 border-0 rounded-2 text-sm whitespace-nowrap flex-none ml-auto", st.rollExpanded ? "bg-accent text-white" : "bg-ctl text-text")}>
+          {st.rollExpanded ? "Collapse" : "Expand"} {keyLabel("Alt+Shift+E")}</ToggleButton>}
         {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}
-        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-white/6 flex-none ml-auto"
+        <Button id="detail-hide" className={cx("lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-white/6 flex-none", view !== "clip" && "ml-auto")}
           onPress={() => commands.find((c) => c.id === "detail-view")?.run()}>Hide {keyLabel("Alt+D")}</Button>
       </div>
       {view === "track"
         ? st.selectedTrack === "master" ? <MasterView />
         : track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
-        : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
-          : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
+        : sclip ? <SessionClipProps key={sclip.id} c={sclip} />
+        : st.view === "session" ? <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
         : pts ? <PointProps sel={pts} />
         // MIDI and audio stay apart (Leo 2026-11-28): a MIDI clip left on an audio track from before gets no piano roll there.
         : clip?.notes && !model.track(clip.span.t)?.midi ? <div className={emptyCls}>This MIDI clip is on an audio track. Drag it onto a MIDI track to edit its notes.</div>
         : clip?.notes ? <div className="flex-1 min-h-0 flex"><MidiProps key={clip.id} c={clip} />
-            {/* A drum track's clip opens in the step sequencer (pick 4); Notes › View switches to the roll. */}
-            {model.track(clip.span.t)?.role === "drums" && st.drumView === "steps" ? <StepSeq clip={clip} color={color} />
-            : <PianoRoll clip={clip} color={color} others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} />}</div>
+            <PianoRoll clip={clip} color={color} others={multi?.filter((c) => c.id !== clip.id)} onFocus={(cid) => { st.rollFocus = cid; ui.bump(); }} /></div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : followed ? `${model.track(followed)?.name ?? "This track"} has no clips yet.` : "Select a clip or a track to see its details."}</div>}
     </>
@@ -477,17 +483,6 @@ function MidiProps({ c }: { c: Clip }) {
           <span className="min-w-0 flex-1 text-text2 text-xs leading-[1.35]">{(() => { const n = model.aliasesOf(c.id).length; return n ? `Alias: edits also change ${n === 1 ? "1 other clip" : `${n} other clips`}` : "Alias: no other clips linked"; })()}</span>
           <Button className={setBtn} data-alias-unlink isDisabled={!edit} onPress={() => undo.step("Unlink Alias", () => { model.unlinkAliases([c.id]); model.doc.commit(); })}>Unlink</Button>
         </span>}
-        {/* Alternatives (pick 58): other versions of some bars kept on the clip; Use swaps one in. */}
-        {!!c.alts?.length && <div className="flex flex-col gap-1" role="group" aria-label="Alternatives">
-          <span className={rowLabel}>Alternatives</span>
-          {c.alts.slice().reverse().map((a) => {
-            const map = model.tempoMap(), b0 = Math.round(map.barAt(model.midiTickOnTimeline(c, a.s))) + 1, b1 = Math.round(map.barAt(model.midiTickOnTimeline(c, a.e)));
-            return <span key={a.id} className="flex items-center gap-1.5 min-w-0">
-              <span className="min-w-0 flex-1 text-text2 text-xs leading-[1.35]">{a.label}{a.by ? ` · ${a.by}` : ""} · {b1 > b0 ? `bars ${b0}–${b1}` : `bar ${b0}`}</span>
-              <Button className={setBtn} data-alt-use={a.label} isDisabled={!edit} onPress={() => undo.step(`Use ${a.label}`, () => { model.useAlt(c.id, a.id); model.doc.commit(); })}>Use</Button>
-            </span>;
-          })}
-        </div>}
         <span id="midi-count" className="text-text2 text-xs leading-[1.35]">{notes.length === 0 ? "No notes yet: double-click the grid to add one." : `${notes.length} note${notes.length === 1 ? "" : "s"}${notes.some((n) => n.lk) ? `, ${notes.filter((n) => n.lk).length} locked for agents` : ""}`} · plays a test tone</span>
       </div>}
     </div>
@@ -537,10 +532,15 @@ function SessionClipProps({ c }: { c: SessionClip }) {
             <input id="sclip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-sm px-2 rounded-2")}
               onChange={(e) => setName(e.target.value)} onBlur={commitName}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
-            <span className={label}>Audio</span>
-            <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
-            <span className={label}>Source</span>
-            <span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            {c.notes ? <>
+              <span className={label}>Notes</span>
+              <span>{c.notes.length} in {fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars</span>
+            </> : <>
+              <span className={label}>Audio</span>
+              <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
+              <span className={label}>Source</span>
+              <span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            </>}
             <span className={label}>By</span><span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.by || "?"}</span>
           </div>
         </div>

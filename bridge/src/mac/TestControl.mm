@@ -1,6 +1,7 @@
 #import "TestControl.h"
 
 #import <WebKit/WebKit.h>
+#import <objc/message.h>
 
 #include <functional>
 #include <map>
@@ -388,6 +389,11 @@ const std::map<std::string, std::pair<NSEventModifierFlags, uint16_t>>& modifier
     auto fail = [self, rid](const std::string& e) { [self send:{{"id", rid}, {"ok", false}, {"error", e}}]; };
     const std::string op = j.value("op", "");
     WKWebView* web = _studio.webView;
+    // A test window under other windows still draws and runs its animation
+    // frames (WebKit stops them for an occluded window), so tests run while
+    // the person works in other apps, without bringing it to the front.
+    static SEL occlusion = NSSelectorFromString(@"_setWindowOcclusionDetectionEnabled:");
+    if (web && [web respondsToSelector:occlusion]) ((void (*)(id, SEL, BOOL))objc_msgSend)(web, occlusion, NO);
     // Input reaches the page's process after the call returns: answer once
     // the page has handled it (a script after it runs after it).
     // A typed key comes back once more (AppKit's text input), so two round trips.

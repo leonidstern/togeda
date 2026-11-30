@@ -2,7 +2,7 @@
 // no two commands share a key on the Mac or on Windows, the Mac's Control key
 // is its own key (Pro Tools' Control+E doesn't split), keypad keys are not
 // the main row's, and the labels read as each platform writes them. All six key
-// sets (Pro Tools, Live, Logic, Cubase, Studio One, REAPER) are checked.
+// sets (Pro Tools, Live, Logic) are checked.
 // Usage: node web/scripts/keys-test.mjs
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -87,7 +87,7 @@ for (const isMac of [true, false]) {
     else if (line.includes("keys:")) ok(`${os}: the keys of ${id} can be read`, false, line.trim());
   }
   const sets = [["Pro Tools", pt]];
-  for (const [set, name] of [["Live", "LIVE_KEYS"], ["Logic", "LOGIC_KEYS"], ["Cubase", "CUBASE_KEYS"], ["Studio One", "S1_KEYS"], ["REAPER", "REAPER_KEYS"]]) {
+  for (const [set, name] of [["Live", "LIVE_KEYS"], ["Logic", "LOGIC_KEYS"]]) {
     const over = setMap(name, isMac);
     for (const id of over.keys()) if (!pt.has(id)) ok(`${set} set: ${id} is a command`, false);
     sets.push([set, new Map([...pt].map(([id, k]) => [id, over.get(id) ?? k]))]);
