@@ -12,7 +12,7 @@
 // sampler gets it, and refuses the slot while a file isn't on that Mac yet. What the sampler hands back is never
 // kept (model.ts `kit`).
 
-import { parsePlist, plistXml, textToB64, b64ToText, type PlistDict, type PlistValue } from "./plist";
+import { plistXml, textToB64, b64ToText, type PlistDict } from "./plist";
 
 export const SAMPLER = { id: "AU:aumu:samp:appl", name: "AUSampler", vendor: "Apple", format: "AU" } as const;
 /** The first pad's key (C1 in Live's naming, GM's kick) and the highest key that plays in tune. */
@@ -102,23 +102,6 @@ export function kitState(zones: KitZone[]): string {
   return textToB64(plistXml(samplerPlist(zones)));
 }
 
-/** A kit state's zones back (key, file, gain), or null when it isn't one. */
-export function kitZones(state: string): KitZone[] | null {
-  let p: PlistValue;
-  try { p = parsePlist(b64ToText(state)); } catch { return null; }
-  const d = p as PlistDict, refs = d["file-references"] as PlistDict | undefined;
-  const zones = ((d.Instrument as PlistDict | undefined)?.Layers as PlistDict[] | undefined)?.[0]?.Zones as PlistDict[] | undefined;
-  if (!refs || !zones) return null;
-  const out: KitZone[] = [];
-  for (const z of zones) {
-    const ref = refs[`Sample:${z.waveform}`];
-    if (typeof ref !== "string" || !ref.startsWith(AUDIO_REF)) continue;
-    const g = z.gain as { real: number } | number | undefined, db = Math.round(((g === undefined ? KIT_GAIN_DB : typeof g === "number" ? g : g.real) - KIT_GAIN_DB) * 10) / 10;
-    out.push({ key: Number(z["root key"]), hash: ref.slice(AUDIO_REF.length), ...(db ? { gainDb: db } : {}) });
-  }
-  return out;
-}
-
 /** The files a kit's state points at (sha256), from its text: what has to be on a Mac before it plays. */
 export function kitFiles(xml: string): string[] {
   return [...new Set([...xml.matchAll(new RegExp(`<string>${AUDIO_REF}([0-9a-f]{64})</string>`, "g"))].map((m) => m[1]))];
@@ -141,11 +124,6 @@ export function localKit(state: string, pathOf: (hash: string) => string | null)
 
 /** Whether a slot plays a Togeda kit (AUSampler with Togeda's state). */
 export const isKit = (s: { plugin: string; kit?: boolean }) => s.plugin === SAMPLER.id && !!s.kit;
-
-/** A slice file's name: "<clip> Slice 01", "<clip> Slice 02". */
-export function sliceName(base: string, n: number): string {
-  return `${base.slice(0, 40)} Slice ${String(n).padStart(2, "0")}`;
-}
 
 /**
  * A pad's file: a 24-bit PCM WAV at 48 kHz. Not 32-bit float: AUSampler streams float WAVs with gaps from about

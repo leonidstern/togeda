@@ -31,7 +31,6 @@ ok(layer.Zones.length === 3 && layer.Zones.map((z) => z["root key"]).join() === 
 ok(layer.Zones.map((z) => z.waveform).join() === "268435457,268435458,268435459" && p["file-references"]["Sample:268435459"] === `togeda-audio:${h(3)}`, "each zone's waveform is its file-references entry");
 ok(layer.Envelopes[0].Stages.find((s) => s.stage === 5).time.real === 60, "the release is 60 s, so a slice plays to its end");
 ok(!/\/(Users|home|tmp)\//.test(xml), "no paths of any computer in what the project keeps");
-ok(JSON.stringify(S.kitZones(state)) === JSON.stringify([{ key: 36, hash: h(1) }, { key: 38, hash: h(2) }, { key: 42, hash: h(3), gainDb: 3 }]), "kitZones reads the pads back");
 ok(layer.Zones[0].gain.real === S.KIT_GAIN_DB && layer.Zones[2].gain.real === S.KIT_GAIN_DB + 3, `each pad gets AUSampler's ${S.KIT_GAIN_DB} dB back, plus its own`);
 ok(S.kitFiles(xml).join() === [h(1), h(2), h(3)].join(), "kitFiles names its 3 files");
 
@@ -44,7 +43,6 @@ ok(S.parsePlist(local)["file-references"]["Sample:268435457"] === "/Users/a b/Mu
 // The writer gives back what the reader read (AUSampler's own default as the Mac wrote it, data and reals too).
 const again = S.plistXml(S.parsePlist(xml));
 ok(again === xml, "plist written, read and written again is the same text");
-ok(S.isXmlPlist(state) && !S.isXmlPlist(Buffer.from("bplist00xyz").toString("base64")), "isXmlPlist tells XML from binary");
 
 const pw = Buffer.from(S.padWav([Float32Array.from([0, 0.5, -1, 1]), Float32Array.from([0.25, -0.5, 0, 0])]));
 ok(pw.readUInt16LE(20) === 1 && pw.readUInt16LE(34) === 24 && pw.readUInt16LE(22) === 2 && pw.readUInt32LE(40) === 4 * 2 * 3, "a pad is a 24-bit PCM WAV (AUSampler streams float ones with gaps)");

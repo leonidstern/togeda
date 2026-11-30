@@ -107,5 +107,3 @@ export function plistXml(v: PlistValue): string {
 /** UTF-8 text to base64 and back (plug-in states travel as base64). */
 export function textToB64(s: string): string { return b64encode(new TextEncoder().encode(s)); }
 export function b64ToText(s: string): string { return new TextDecoder().decode(b64decode(s)); }
-/** Whether a base64 state is an XML plist (a binary one starts "bplist"). */
-export function isXmlPlist(b64: string): boolean { return /^\s*<\?xml|^\s*<plist/.test(b64ToText(b64.slice(0, 64)).replace(/^﻿/, "")); }
