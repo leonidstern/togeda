@@ -677,6 +677,48 @@ mix is the page's export sample for sample (app-export-e2e checks it).
   (local-tests: the window's Export, the page's samples, stems, To Share).
   The AVFoundation code is only built on a Mac (the Bridge workflow).
 
+### Commit, Consolidate, Render with Plug-in, straight to disk, picked pictures (recs 4, 5, 7)
+
+- `exportRun {…, to: "audio"}` (`exportAudio`): Commit Track (one track, its
+  chain printed, the tail cut where it falls silent) and Consolidate (no
+  prints): 32-bit float, stamped, written to `export-tmp/<job>`, hashed and
+  moved into the project's Audio Files (`SongFolders::placeAudio`: a free
+  name, or the file already there with that sha256). `exportDone` files carry
+  `hash` and `frames`; the page reads them back (`openRead`) and imports them
+  as usual (songWrite skips them). commit.ts, clipTools.ts.
+- `processRun {project, chain (render:…), hash, ch?, from, to, tail, name,
+  description, stampAt, bpm, num, den}`: Render with Plug-in
+  (`NativeExport.h runProcess`, process.ts): a stretch of one file through a
+  chain loaded for it, the page's length and tail rules, mono in mono out.
+- `exportSave {project, folder?, fresh?, name, offset, size, data}`
+  (`exportSave`): what the page still makes (AAF, DAWproject, M4A, gear
+  prints, video) into Bounced Files a piece at a time (`.<name>.<conn>.part`,
+  then a free name); `exportSaved {offset, folder?, done, name, token}`.
+  nativeExport.ts saveToBounced, ExportDialog `deliver`.
+- A video picked in the window's open panel (Link Video, Add Video) is kept by
+  name (`Bridge::picked`, `picked-pictures.json`, 500 at most), so
+  `songPicture` finds it outside Picture/ and To Share and picture reading
+  work for it. `DAW_BRIDGE_TEST_PICKED` does the same in the headless app.
+
+### Picture reading (rec 6)
+
+`pictureRead {project, picture (songPicture's token), read: cuts | prints |
+sound, from?, to?, name?}` (`pictureRead`; `core/PictureRead.h`,
+`mac/ReadPicture.mm`): AVAssetReader decodes the frames (asked at 256×144,
+each frame's 32×18 cell means) and the first sound track (float, its own
+rate and channels, at most 8), at play times. `scanPicture` finds cuts and
+fingerprints exactly as video-worker.ts `cuts` and `printer` (and
+togeda-picture); `readGuide` writes the 24-bit guide WAV with silence before
+a late start. Cuts and prints answer `exportDone {cuts?, files [{key
+"prints", token, frames}]}` with togeda-picture's prints file (per frame a
+float64 second, 144 bytes), read with `openRead` and dropped with
+`exportDiscard`; sound goes into Audio Files like Commit (`error "none"`: no
+sound). Reads run beside an export. The page (video.ts `appRead`, main.tsx,
+nativeExport.ts `pictureInApp`, `guideInApp`) falls back to its worker when
+the app can't. `DAW_BRIDGE_TEST_PICTURE=1` gives the headless app an ffmpeg
+stand-in for tests (native-export-e2e, app-export-e2e); nothing that ships
+runs ffmpeg.
+
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 
 A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML

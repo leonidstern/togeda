@@ -401,6 +401,10 @@ same plug-ins, or to save CPU.
   **Commit When Ready** waits for the original.
 - If someone edits the track while it commits, the Commit stops and asks you
   to commit it again, so the new track always sounds like the track now.
+- In the Togeda app, Commit Track, Render with Plug-in and Consolidate are
+  made by the app itself, straight into the project's **Audio Files**, the
+  same sample for sample as in a browser. Outboard gear still prints in real
+  time.
 
 ### Render a plug-in onto a clip
 

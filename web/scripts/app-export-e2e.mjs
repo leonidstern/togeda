@@ -78,6 +78,7 @@ const run = (cmd, args, env = {}, cwd = ROOT) => {
 const bridge = run(BIN, [], {
   DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(BRIDGE_PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_APP_ORIGIN: WINDOW,
   DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1", // To Share's stand-in: the job as text
+  DAW_BRIDGE_TEST_PICTURE: "1", // picture reading's stand-in: ffmpeg decodes instead of AVFoundation
   DAW_BRIDGE_TEST_PICKED: cut, // as if Add Video's file was picked in the app's own panel (rec 7)
 });
 run(join(ROOT, "web", "node_modules", ".bin", "vite"), ["preview", "--host", "127.0.0.1", "--port", String(PAGE_PORT), "--strictPort"], {}, join(ROOT, "web"));
@@ -262,9 +263,48 @@ try {
   // picture in the folder's Picture works the same: bridge/tests/native-export-e2e.mjs). The headless app's
   // stand-in writes the job it was given.
   ok(!existsSync(join(folder, "Picture", "Cut.mp4")), "the picture isn't in the project's folder");
+  await A.evaluate(() => {
+    const b = __arrange.bridge, run0 = b.exportRun.bind(b);
+    window.__reads = [];
+    b.exportRun = (body, ...rest) => { if (body.t === "pictureRead") window.__reads.push(body.read); return run0(body, ...rest); };
+  });
   const [fc] = await Promise.all([A.waitForEvent("filechooser"), A.click("#add-video")]);
   await fc.setFiles(cut);
   await A.waitForFunction(() => !!__arrange.model.video() && __arrange.pic.state === "linked", null, { timeout: 20_000 });
+
+  // ---------- The picture read by the app (rec 6): cut marks, fingerprints, the guide track ----------
+  // The headless app's stand-in decodes with ffmpeg (the Mac's is AVFoundation, mac/ReadPicture.mm).
+  const found = await A.waitForFunction(() => __arrange.model.videoCuts().length > 0 && __arrange.pic.cutsDone === null, null, { timeout: 30_000 }).catch(() => null);
+  if (!found) console.log("cuts not found", await A.evaluate(() => JSON.stringify({ reads: window.__reads, cutsDone: __arrange.pic.cutsDone,
+    cuts: __arrange.model.videoCuts(), can: [...__arrange.bridge.can], appRead: !!__arrange.pic.appRead, source: __arrange.pic.source,
+    linked: __arrange.pic.linked, id: __arrange.model.video()?.id, cutsFor: [...__arrange.pic.cutsFor] })));
+  const read = await A.evaluate(async () => {
+    const a = __arrange, p = a.pic, m = a.model, v = m.video();
+    const app = { reads: [...window.__reads], cuts: [...m.videoCuts()], prints: p.prints.get(v.id) };
+    const guide = await p.readSound();
+    const guideReads = window.__reads.slice(app.reads.length);
+    // The page's own reading of the same file, to compare.
+    window.__pageExport = true;
+    p.cutsFor.delete(v.id);
+    m.setVideoCuts(v.id, []);
+    p.findCuts(true);
+    const t0 = Date.now();
+    while ((p.cutsDone !== null || !m.videoCuts().length) && Date.now() - t0 < 30_000) await new Promise((r) => setTimeout(r, 100));
+    delete window.__pageExport;
+    const page = { cuts: [...m.videoCuts()], prints: p.prints.get(v.id) };
+    let d = 0;
+    const n = Math.min(app.prints?.data.length ?? 0, page.prints?.data.length ?? 0);
+    for (let i = 0; i < n; i++) d += Math.abs(app.prints.data[i] - page.prints.data[i]);
+    const fps = m.videoRate().fps, fr = (c) => c.map((t) => Math.round(t * fps));
+    return { reads: app.reads, guideReads, guide: guide === null ? null : String(guide), app: fr(app.cuts), page: fr(page.cuts),
+      frames: [app.prints?.at.length, page.prints?.at.length], at: [app.prints?.at[10], page.prints?.at[10]], meanDiff: n ? d / n : -1 };
+  });
+  ok(read.reads.includes("cuts") && read.app.length > 0, "the cut marks are read by the app", JSON.stringify(read.reads));
+  ok(read.app.length === read.page.length && read.app.every((f, i) => Math.abs(f - read.page[i]) <= 1), "the same cuts as the page's, to the frame",
+    `${JSON.stringify(read.app)} vs ${JSON.stringify(read.page)}`);
+  ok(read.frames[0] === read.frames[1] && Math.abs(read.at[0] - read.at[1]) < 1e-3 && read.meanDiff >= 0 && read.meanDiff < 3,
+    "and every frame's fingerprint, as the page's", JSON.stringify({ frames: read.frames, at: read.at, meanDiff: read.meanDiff }));
+  ok(read.guideReads.includes("sound") && read.guide === null, "the guide track is asked of the app (this picture has no sound)", JSON.stringify(read));
   await A.evaluate(() => {
     const m = __arrange.model, at = m.videoAt(), t = (s) => m.framesToTicks(Math.round((at + s) * m.rate()));
     __arrange.act.setLoop(t(1), t(3));

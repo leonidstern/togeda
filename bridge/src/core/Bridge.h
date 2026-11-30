@@ -28,6 +28,7 @@
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #endif
+#include "PictureRead.h"
 #include "ShareVideo.h"
 #include "SongFolders.h"
 #include "Uploads.h"
@@ -71,6 +72,10 @@ struct Platform {
     // The Mac app's AVFoundation (mac/ShareVideo.mm); unset: the page makes it with WebCodecs.
     std::function<std::string(const ShareVideoJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel)>
         shareVideo;
+    // The picture's cut marks, fingerprints and guide track read in the app (PictureRead.h, rec 6), on the calling
+    // thread. The Mac app's AVFoundation (mac/ReadPicture.mm); unset: the page reads them with WebCodecs.
+    PictureCells pictureCells;
+    PictureSound pictureSound;
 };
 
 struct BridgeOptions {
@@ -282,6 +287,7 @@ private:
     struct ExportRun {
         int conn = 0;
         std::shared_ptr<std::atomic<bool>> cancel;
+        bool read = false;  // a picture read (pictureRead): runs beside an export
     };
     std::map<int, ExportRun> exports_;
     std::map<std::string, fs::path> picked_;  // file name -> where it is (picked())
@@ -289,6 +295,7 @@ private:
     int nextExport_ = 1;
     bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     bool processRun(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
+    bool pictureRead(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

@@ -1142,6 +1142,11 @@ follow, add one line here in the same PR.
   code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
   AVFoundation on a Mac when the original is in the folder's Picture (docs/dev/bridge.md); outboard gear, audio
   not in the folder yet and browsers keep the page's path.
+  More in the app (Leo 2026-11-30, "recs" 4-7): Commit Track, Consolidate and Render with Plug-in render in the app
+  into Audio Files (same samples); what the window still makes (AAF, DAWproject, M4A, gear prints) saves straight
+  into Bounced Files, no download; a video picked in the app's panel is remembered, so To Share works for it
+  anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
+  core/PictureRead.h), the page's worker only when it can't.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

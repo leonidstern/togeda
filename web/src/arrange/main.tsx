@@ -101,6 +101,8 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { appReadsPictures, guideInApp, pictureInApp } from "./nativeExport";
+import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
@@ -421,6 +423,19 @@ function newPic() {
     if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
     return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
   };
+  // The picture read by the app (rec 6, ./nativeExport.ts): the cut in Picture/ or picked in Link Video, this very file.
+  if (inApp && !REVIEW) {
+    const token = async (v: Video) => {
+      if (v.code || !appReadsPictures(bridge) || !songFolderShown(project)) return null;
+      const f = await bridge.songPicture(project, v.name);
+      return f && (!v.size || f.size === v.size) ? f.token : null;
+    };
+    p.appRead = {
+      cuts: async (v, progress) => { const t = await token(v); return t ? pictureInApp(bridge, project, t, "cuts", undefined, progress) : undefined; },
+      prints: async (v, range, progress) => { const t = await token(v); return t ? (await pictureInApp(bridge, project, t, "prints", range, progress)).prints : undefined; },
+      sound: async (v, name, progress) => { const t = await token(v); return t ? guideInApp(bridge, project, t, name, progress) : undefined; },
+    };
+  }
   // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
   if (inApp && !REVIEW) {
     const read = async (token: string, name: string) => new File([await bridge.openRead(token) as BlobPart], name, { type: /\.webm$/i.test(name) ? "video/webm" : /\.mkv$/i.test(name) ? "video/x-matroska" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4" });

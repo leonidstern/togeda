@@ -33,6 +33,11 @@ download, nothing to save. Stems get a folder of their own with
 opens the folder. The files are the same,
 sample for sample, as the ones a browser makes.
 
+What the window still makes itself, such as an AAF, a DAWproject, an M4A
+copy or a print through outboard gear, goes into **Bounced Files** too, with
+**Show in Finder**, instead of a download. A **To Share** video works with any
+picture you linked in the app, wherever the file is.
+
 ![An export made in the Togeda app](images/export-in-app.png)
 
 **Export**, at the top left, gives these choices. **Video** shows only when

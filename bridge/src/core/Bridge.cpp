@@ -749,6 +749,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
                    if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
+                   if (songs_ && platform_.pictureCells) can.push_back("pictureRead");  // cuts, prints, guide (PictureRead.h)
                    return can;
                }()}});
     if (platform_.changed) platform_.changed();
@@ -2348,7 +2349,7 @@ double finite(double v, double def) { return std::isfinite(v) ? v : def; }
 
 bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal" && t != "exportDiscard" && t != "processRun" &&
-        t != "exportSave")
+        t != "exportSave" && t != "pictureRead")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -2370,10 +2371,15 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             for (const auto& tok : msg["tokens"]) {
                 if (!tok.is_string()) continue;
                 const auto it = offers_.find(tok.get<std::string>());
-                if (it == offers_.end() || it->second.kind != "bounce") continue;
+                if (it == offers_.end() || (it->second.kind != "bounce" && it->second.kind != "temp")) continue;
                 std::error_code ec;
                 const fs::path file = it->second.file, dir = file.parent_path();
+                const bool temp = it->second.kind == "temp";
                 offers_.erase(it);
+                if (temp) {  // a picture read's fingerprints, read by now: its folder in export-tmp goes too
+                    fs::remove_all(dir, ec);
+                    continue;
+                }
                 if (!fs::is_regular_file(fs::symlink_status(file, ec))) continue;
                 fs::remove(file, ec);
                 if (dir.filename() != "Bounced Files") {
@@ -2452,7 +2458,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (!f) return fail("write", "Couldn't write " + name + ".");
         return send(s, {{"t", "exportNoted"}, {"req", req}}), true;
     }
-    if (!exports_.empty()) return fail("busy", "An export is still running. Try again when it's done.");
+    if (t == "pictureRead") return pictureRead(sp, msg, req, project);
+    if (std::any_of(exports_.begin(), exports_.end(), [](const auto& e) { return !e.second.read; }))
+        return fail("busy", "An export is still running. Try again when it's done.");
     if (t == "processRun") return processRun(sp, msg, req, project);
     // `to` "audio": Commit Track and Consolidate, into the project's Audio Files as its own sounds.
     const bool toAudio = str(msg, "to", 10) == "audio";
@@ -2767,6 +2775,113 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
             fs::remove_all(dir, ec);
             job.reset();  // the render chain's last hold here, on the main thread
             if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, done);
+        });
+    }).detach();
+    return true;
+}
+
+// The picture's cut marks, fingerprints and guide track read here (PictureRead.h, rec 6):
+//   pictureRead {project, picture (songPicture's token), read: "cuts" | "prints" | "sound", from?, to? (seconds of
+//                the picture, prints only), name? (sound: the WAV's name)}
+//     -> exportStarted {job}, exportProgress {job, p}, exportDone {job, files, cuts?, error?}: cuts and prints give
+//        [{key "prints", name, token, size, frames}] (togeda-picture --prints' file, read with openRead, then
+//        exportDiscard); sound puts the guide into the project's Audio Files: [{key "sound", name, token, hash,
+//        channels, rate, frames, size}], or error "none" when the picture has no sound. Runs beside an export.
+bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req, const std::string& project) {
+    Session& s = *sp;
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", "pictureRead"}, {"message", text}, {"req", req}});
+        return true;
+    };
+    if (!platform_.pictureCells) return fail("unsupported", "This version of the app can't read pictures.");
+    const auto pic = offers_.find(str(msg, "picture", 64));
+    if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
+    const std::string what = str(msg, "read", 10);
+    if (what != "cuts" && what != "prints" && what != "sound") return fail("bad-request", "Read what?");
+    if (what == "sound" && !platform_.pictureSound) return fail("unsupported", "This version of the app can't read a picture's sound.");
+    std::string name;
+    if (what == "sound") {
+        name = str(msg, "name", 250);
+        if (!plainName(name) || fs::u8path(name).extension() != ".wav") return fail("bad-request", "That file name can't be used.");
+    }
+    const double from = what == "prints" ? std::max(0.0, finite(num(msg, "from", 0), 0)) : 0;
+    const double to = what == "prints" ? finite(num(msg, "to", 0), 0) : 0;
+    if (to > 0 && to <= from) return fail("bad-request", "The stretch of picture is empty.");
+    const int id = nextExport_++;
+    const fs::path dir = options_.dataDir / "export-tmp" / std::to_string(id);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    if (ec) return fail("write", "Couldn't make a place for the picture's readings.");
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    exports_[id] = {s.conn->id, cancel, true};
+    send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}});
+    auto onMain = onMain_;
+    const int conn = s.conn->id;
+    const std::string movie = u8(pic->second.file);
+    std::thread([this, onMain, cancel, id, conn, project, dir, movie, what, name, from, to, cells = platform_.pictureCells,
+                 sound = platform_.pictureSound]() {
+        audio_priority::utility();  // never takes time from sound (AudioPriority.h)
+        auto last = std::make_shared<std::atomic<double>>(0);
+        const auto progress = [&, last](double p) {
+            const double now = double(nowMs());
+            if (now - last->load() < 250 && p < 1) return;
+            last->store(now);
+            onMain([this, conn, id, p] {
+                if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, {{"t", "exportProgress"}, {"job", id}, {"p", p}});
+            });
+        };
+        json done = {{"t", "exportDone"}, {"job", id}, {"files", json::array()}};
+        fs::path file;
+        std::string hash;
+        if (what == "sound") {
+            file = dir / fs::u8path(name);
+            const GuideOut g = readGuide(sound, movie, file, progress, *cancel);
+            if (!g.error.empty()) done["error"] = g.error;
+            else {
+                hash = sha256File(file, cancel.get());
+                std::error_code fec;
+                done["files"].push_back({{"key", "sound"}, {"channels", g.channels}, {"rate", g.rate}, {"frames", g.frames},
+                                         {"size", uint64_t(fs::file_size(file, fec))}, {"peakDb", nullptr}, {"overs", 0}});
+            }
+        } else {
+            PictureScan scan;
+            const std::string error = scanPicture(cells, movie, what == "cuts", from, to, scan, progress, *cancel);
+            file = dir / "prints.bin";
+            if (!error.empty()) done["error"] = error;
+            else if (!writePrints(scan, file)) done["error"] = "couldn't write the picture's fingerprints";
+            else {
+                if (what == "cuts") done["cuts"] = scan.cuts;
+                std::error_code fec;
+                done["files"].push_back({{"key", "prints"}, {"frames", scan.at.size()}, {"size", uint64_t(fs::file_size(file, fec))}, {"channels", 0},
+                                         {"peakDb", nullptr}, {"overs", 0}});
+            }
+        }
+        onMain([this, conn, id, done, project, dir, file, hash, what]() mutable {
+            exports_.erase(id);
+            std::error_code ec;
+            if (!done.contains("error")) {
+                json& f = done["files"][0];
+                if (what == "sound") {
+                    std::string error;
+                    const fs::path at = songs_ ? songs_->placeAudio(project, file, hash, u8(file.filename()), error) : fs::path();
+                    if (at.empty()) {
+                        done["error"] = error.empty() ? "the project's folder is closed" : error;
+                        done["files"] = json::array();
+                    } else {
+                        Offer o{randomHex(12), "made", u8(at.filename()), at};
+                        offers_[o.token] = o;
+                        f["name"] = o.name, f["token"] = o.token, f["hash"] = hash;
+                    }
+                } else {
+                    Offer o{randomHex(12), "temp", "prints.bin", file};
+                    offers_[o.token] = o;
+                    f["name"] = o.name, f["token"] = o.token;
+                }
+            }
+            if (what == "sound" || done.contains("error")) fs::remove_all(dir, ec);  // prints stay until read (exportDiscard)
+            if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, done);
+            else if (what != "sound") fs::remove_all(dir, ec);
         });
     }).detach();
     return true;

@@ -136,6 +136,62 @@ void runHelperMain(const std::function<void(std::function<void()>)>& setQuit) {
 #endif
 }
 
+#ifndef _WIN32
+// Picture reading's stand-in for tests (DAW_BRIDGE_TEST_PICTURE, tests/native-export-e2e.mjs and the window's
+// app-export-e2e): ffmpeg on the test computer decodes what the Mac's AVFoundation would (mac/ReadPicture.mm).
+// Tests only: nothing that ships runs ffmpeg.
+std::string quoted(const std::string& s) {
+    std::string o = "'";
+    for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    return o + "'";
+}
+std::string testCells(const std::string& movie, double from, double to, const std::function<void(double, const uint8_t*)>& frame,
+                      const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
+    std::vector<double> times;
+    if (FILE* p = popen(("ffprobe -v error -select_streams v:0 -show_entries frame=pts_time -of csv=p=0 " + quoted(movie)).c_str(), "r")) {
+        double t;
+        while (std::fscanf(p, "%lf%*[^\n]", &t) == 1) times.push_back(t);
+        pclose(p);
+    }
+    if (times.empty()) return "no picture the computer can read";
+    FILE* p = popen(("ffmpeg -v error -i " + quoted(movie) + " -map 0:v:0 -vf scale=32:18:flags=area -fps_mode passthrough -f rawvideo -pix_fmt rgb24 pipe:1").c_str(), "r");
+    if (!p) return "can't run ffmpeg";
+    uint8_t rgb[bridge::kCellsW * bridge::kCellsH * 3];
+    size_t i = 0;
+    while (!cancel.load() && std::fread(rgb, 1, sizeof rgb, p) == sizeof rgb) {
+        const double t = i < times.size() ? times[i] : times.back();
+        ++i;
+        if (t < from - 1e-6 || (to > 0 && t >= to)) continue;
+        frame(t, rgb);
+        progress(double(i) / double(times.size()));
+    }
+    pclose(p);
+    return cancel.load() ? "cancelled" : "";
+}
+std::string testSound(const std::string& movie, const std::function<void(int, int)>& format, const std::function<void(double, const float*, int64_t)>& sound,
+                      const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
+    int rate = 0, ch = 0;
+    if (FILE* p = popen(("ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,channels -of csv=p=0 " + quoted(movie)).c_str(), "r")) {
+        if (std::fscanf(p, "%d,%d", &rate, &ch) != 2) rate = ch = 0;
+        pclose(p);
+    }
+    if (rate <= 0 || ch <= 0) return "none";
+    format(rate, ch);
+    FILE* p = popen(("ffmpeg -v error -i " + quoted(movie) + " -map 0:a:0 -f f32le pipe:1").c_str(), "r");
+    if (!p) return "can't run ffmpeg";
+    std::vector<float> buf(size_t(4096 * ch));
+    int64_t at = 0;
+    size_t n;
+    while (!cancel.load() && (n = std::fread(buf.data(), sizeof(float) * size_t(ch), 4096, p)) > 0) {
+        sound(double(at) / rate, buf.data(), int64_t(n));
+        at += int64_t(n);
+    }
+    pclose(p);
+    progress(1);
+    return cancel.load() ? "cancelled" : "";
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -180,6 +236,9 @@ int main(int argc, char** argv) {
             progress(1);
             return std::string();
         };
+#ifndef _WIN32
+    if (!env("DAW_BRIDGE_TEST_PICTURE").empty()) p.pictureCells = testCells, p.pictureSound = testSound;
+#endif
     if (const std::string pick = env("DAW_BRIDGE_PICK"); !pick.empty())
         p.pickFolder = [pick](std::function<void(std::string)> done) { post([done, pick] { done(pick); }); };
 

@@ -15,6 +15,7 @@ import { RATE } from "./media";
 import { fxOff, type Model } from "./model";
 import { chains } from "./prints";
 import { BRIDGE_START } from "./bridge/name";
+import type { Prints } from "./video-worker";
 
 /** Audio fed before a range starts so reverbs and compressors are going (./prints.ts PREROLL). */
 const PREROLL = 2 * RATE;
@@ -231,4 +232,48 @@ export async function saveToBounced(bridge: BridgeClient, files: { name: string;
     }
   }
   return { folder: into || null, saved };
+}
+
+// ---------- The picture read in the app (rec 6) ----------
+// In the Togeda window the app reads the linked picture with the Mac's own decoders (bridge core/PictureRead.h,
+// mac/ReadPicture.mm): cut marks, every frame's fingerprint (Conform) and the guide track, for any file the Mac
+// plays (an editor's ProRes .mov, HEVC), at the hardware decoder's speed. The page's worker reads it otherwise.
+
+/** The app reads pictures: the Togeda window and an app that does. */
+export function appReadsPictures(bridge: BridgeClient | null | undefined): bridge is BridgeClient {
+  if (!inApp || (globalThis as { __pageExport?: boolean }).__pageExport) return false;
+  return !!bridge && bridge.state === "ready" && bridge.can.has("pictureRead");
+}
+
+const PRINT = 16 * 9, PRINT_BYTES = 8 + PRINT; // a frame: its second, then ./video-worker.ts PRINT bytes
+
+/**
+ * Cut marks (with every frame's fingerprint) or a stretch's fingerprints (`range`, seconds of the picture) of the
+ * picture behind `picture` (songPicture's token). Throws "cancelled" or the app's sentence.
+ */
+export async function pictureInApp(bridge: BridgeClient, project: string, picture: string, read: "cuts" | "prints", range: [number, number] | undefined,
+  progress: (p: number) => void): Promise<{ cuts: number[]; prints: Prints }> {
+  const done = await bridge.exportRun({ t: "pictureRead", project, picture, read, ...(range ? { from: range[0], to: range[1] } : {}) }, progress);
+  if (done.error) throw new Error(done.error);
+  const f = done.files[0];
+  if (!f) throw new Error("the app sent no fingerprints");
+  try {
+    const b = await bridge.openRead(f.token), n = Math.floor(b.length / PRINT_BYTES), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const at = new Float64Array(n), data = new Uint8Array(n * PRINT);
+    for (let i = 0; i < n; i++) {
+      at[i] = dv.getFloat64(i * PRINT_BYTES, true);
+      data.set(b.subarray(i * PRINT_BYTES + 8, (i + 1) * PRINT_BYTES), i * PRINT);
+    }
+    return { cuts: done.cuts ?? [], prints: { at, data } };
+  } finally {
+    bridge.send({ t: "exportDiscard", tokens: [f.token] });
+  }
+}
+
+/** The picture's guide track, made by the app in the project's Audio Files; null when it has no sound. */
+export async function guideInApp(bridge: BridgeClient, project: string, picture: string, name: string, progress: (p: number) => void): Promise<File | null> {
+  const done = await bridge.exportRun({ t: "pictureRead", project, picture, read: "sound", name }, progress);
+  if (done.error === "none") return null;
+  if (done.error) throw new Error(done.error);
+  return (await readMade(bridge, done, 0))[0]?.file ?? null;
 }

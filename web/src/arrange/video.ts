@@ -201,6 +201,17 @@ export class PictureTrack {
    * window. Elsewhere the browser fetches the link itself, which works only where the site allows it (CORS).
    */
   appDownload: ((url: string, name: string) => Promise<File | { error: string }>) | null = null;
+  /**
+   * The Togeda app reads the picture with the Mac's own decoders (rec 6, ./nativeExport.ts pictureInApp): cut
+   * marks, fingerprints and the guide track, for any file the Mac plays. main.tsx sets it in the window. Each
+   * answers undefined when the app can't read this cut (not in the project's folder or picked, an older app) and
+   * throws when reading failed: the page's worker reads it then.
+   */
+  appRead: {
+    cuts: (v: Video, progress: (p: number) => void) => Promise<{ cuts: number[]; prints: Prints } | undefined>;
+    prints: (v: Video, range: [number, number] | undefined, progress: (p: number) => void) => Promise<Prints | undefined>;
+    sound: (v: Video, name: string, progress: (p: number) => void) => Promise<File | null | undefined>;
+  } | null = null;
 
   constructor(private project: string, private model: Model) {
     this.el = document.createElement("video");
@@ -411,7 +422,15 @@ export class PictureTrack {
     if (!v || !file || this.source !== "original" || this.guiding !== null) return null;
     this.guiding = 0;
     this.onChange();
+    const name = `${v.name.replace(/\.[^.]+$/, "")} Guide.wav`;
     try {
+      const made = await this.appRead?.sound(v, name, (p) => { this.guiding = p; this.onChange(); }).catch((e) => {
+        console.warn("the app couldn't read the picture's sound", e); // the page reads it then
+        return undefined;
+      });
+      if (made === null) { this.notify(`${v.name} has no sound to make a guide track from.`); return null; }
+      if (made) return made;
+      this.guiding = 0;
       const wav = await new Promise<Blob | null>((ok, err) => {
         const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
         w.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -424,7 +443,7 @@ export class PictureTrack {
         w.postMessage({ kind: "audio", file });
       });
       if (!wav) { this.notify(`${v.name} has no sound to make a guide track from.`); return null; }
-      return new File([wav], `${v.name.replace(/\.[^.]+$/, "")} Guide.wav`, { type: "audio/wav" });
+      return new File([wav], name, { type: "audio/wav" });
     } catch (e) {
       this.notify(`Couldn't read the video's sound: ${e instanceof Error ? e.message : String(e)}.`);
       return null;
@@ -715,8 +734,25 @@ export class PictureTrack {
   findCuts(canEdit: boolean) {
     const v = this.model.video();
     if (!v || !canEdit || !this.file || this.source !== "original" || this.linked !== v.id || this.cutsFor.has(v.id) || this.model.videoCuts().length) return;
-    if (typeof VideoDecoder === "undefined") return;
+    if (!this.appRead && typeof VideoDecoder === "undefined") return;
     this.cutsFor.add(v.id);
+    if (!this.appRead) { this.workerCuts(v); return; }
+    this.cutsDone = 0;
+    this.onChange();
+    void this.appRead.cuts(v, (p) => { this.cutsDone = p; this.onChange(); }).catch((e) => {
+      console.warn("the app couldn't read the picture", e); // the page reads it then
+      return undefined;
+    }).then((r) => {
+      if (!r) { this.cutsDone = null; this.workerCuts(v); return; }
+      this.cutsDone = null;
+      void this.keepPrints(v.id, r.prints);
+      if (this.model.video()?.id === v.id) this.model.setVideoCuts(v.id, r.cuts);
+      this.onChange();
+    });
+  }
+  /** Cut marks found by the page's worker (WebCodecs). */
+  private workerCuts(v: Video) {
+    if (typeof VideoDecoder === "undefined" || !this.file || this.linked !== v.id) { this.onChange(); return; }
     const w = this.worker = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
     this.cutsDone = 0;
     w.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -772,6 +808,18 @@ export class PictureTrack {
   async printsFor(v: Video, copy: VideoCopy | null, range?: [number, number]): Promise<Prints | null> {
     const have = this.prints.get(v.id) ?? await idb<Prints>((s) => s.get(v.id), false, "prints");
     if (have) { this.prints.set(v.id, have); return have; }
+    if (this.appRead) {
+      this.reading = 0;
+      this.onChange();
+      const got = await this.appRead.prints(v, range, (p) => { this.reading = p; this.onChange(); }).catch((e) => {
+        console.warn("the app couldn't read the picture", e); // the page reads it then
+        return undefined;
+      }).finally(() => { this.reading = null; this.onChange(); });
+      if (got) {
+        if (!range) await this.keepPrints(v.id, got);
+        return got;
+      }
+    }
     const file = await this.fileOf(v, copy);
     if (!file || typeof VideoDecoder === "undefined") return null;
     this.reading = 0;

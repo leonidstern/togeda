@@ -130,6 +130,8 @@ const message = z.discriminatedUnion("t", [
     m4a: z.optional(z.object({ name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), size: num })),
     m4aError: z.optional(z.string().check(z.maxLength(400))),
     video: z.optional(z.object({ name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), size: num })),
+    // A picture read in the app (pictureRead): its cut marks, in seconds.
+    cuts: z.optional(z.array(num).check(z.maxLength(200_000))),
   }),
   z.object({ t: z.literal("exportNoted"), req: z.int() }),
   z.object({ t: z.literal("exportSaved"), req: z.int(), offset: num, folder: z.optional(z.string().check(z.maxLength(500))), done: z.optional(z.boolean()),

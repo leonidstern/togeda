@@ -32,7 +32,7 @@ const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
 fs.mkdirSync(data, { recursive: true });
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1" },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1", DAW_BRIDGE_TEST_PICTURE: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -273,6 +273,47 @@ try {
   const pd = await app.next((m) => m.t === "exportDone" && m.job === plain.job, false, 30000);
   ok(pd.video?.name === "Export Test - Cut 3 2.mp4" && /burn=0/.test(fs.readFileSync(path.join(folder, "Bounced Files", pd.video.name), "utf8")),
     "no burn-in when not asked, and nothing replaced");
+
+  // Picture reading (PictureRead.h, rec 6): cut marks, fingerprints and the guide track read by the app. The
+  // headless app's stand-in decodes with ffmpeg (the Mac's is mac/ReadPicture.mm).
+  ok(hello.can?.includes("pictureRead"), "the app says it reads pictures");
+  const fixtures = new URL("../../web/scripts/fixtures/", import.meta.url);
+  fs.copyFileSync(new URL("conform-v1.mp4", fixtures), path.join(folder, "Picture", "Cut 1.mp4"));
+  fs.copyFileSync(new URL("picture-h264-pcm.mov", fixtures), path.join(folder, "Picture", "Cut 2.mov"));
+  const pic1 = await ask(app, { t: "songPicture", project: "px", name: "Cut 1.mp4" });
+  const pic2 = await ask(app, { t: "songPicture", project: "px", name: "Cut 2.mov" });
+  const read = async (m) => {
+    const st = await ask(app, { t: "pictureRead", project: "px", ...m });
+    if (st.t !== "exportStarted") return st;
+    return app.next((x) => x.t === "exportDone" && x.job === st.job, false, 60000);
+  };
+  const prints = async (token) => {
+    const r = await ask(app, { t: "openRead", token, offset: 0 });
+    const b = Buffer.from(r.data ?? "", "base64"), n = b.length / 152;
+    return { n, at: Array.from({ length: n }, (_, i) => b.readDoubleLE(i * 152)), size: r.size };
+  };
+  const c1 = await read({ picture: pic1.token, read: "cuts" });
+  const fr = (c1.cuts ?? []).map((t) => Math.round(t * 24000 / 1001));
+  ok(!c1.error && [72, 120, 192, 240, 288].every((f) => fr.some((c) => Math.abs(c - f) <= 1)), `its cuts are found (${JSON.stringify(fr)})`);
+  const pr = await prints(c1.files?.[0]?.token);
+  ok(pr.n === c1.files?.[0]?.frames && pr.n === 360 && Math.abs(pr.at[24] - 24 * 1001 / 24000) < 1e-3, `with every frame's fingerprint (${pr.n} frames)`);
+  // Beside an export: a picture read never makes one wait, and an export doesn't refuse for it.
+  app.send({ t: "exportDiscard", tokens: [c1.files?.[0]?.token] });
+  await new Promise((r) => setTimeout(r, 200));
+  ok(!fs.existsSync(path.join(data, "export-tmp", String(c1.job))), "the fingerprints are gone once read");
+  const part = await read({ picture: pic1.token, read: "prints", from: 3, to: 5 });
+  const pp = await prints(part.files?.[0]?.token);
+  ok(!part.error && pp.n === 48 && Math.abs(pp.at[0] - 72 * 1001 / 24000) < 1e-3 && part.cuts === undefined, `a stretch's fingerprints only (${pp.n}, from ${pp.at[0]?.toFixed(3)})`);
+  const g = await read({ picture: pic2.token, read: "sound", name: "Cut 2 Guide.wav" });
+  const gf = g.files?.[0], gpath = path.join(folder, "Audio Files", gf?.name ?? "-");
+  const gw = fs.existsSync(gpath) ? readWav(gpath) : null;
+  ok(!g.error && gf?.name === "Cut 2 Guide.wav" && gf.rate === 8000 && gf.channels === 2 && gw && Math.abs(gw.frames - 7.007 * 8000) < 80,
+    `the guide track goes into Audio Files (${g.error ?? JSON.stringify(gf)})`);
+  ok(gf?.hash === crypto.createHash("sha256").update(fs.readFileSync(gpath)).digest("hex"), "with its hash");
+  const none = await read({ picture: pic1.token, read: "sound", name: "Cut 1 Guide.wav" });
+  ok(none.error === "none" && !fs.existsSync(path.join(folder, "Audio Files", "Cut 1 Guide.wav")), "a picture with no sound says so");
+  const odd = await ask(app, { t: "pictureRead", project: "px", picture: "f".repeat(24), read: "cuts" });
+  ok(odd.t === "error", "a picture not offered is refused");
 
   // Cancel: a long range, stopped at once; nothing half written stays.
   const before = fs.readdirSync(path.join(folder, "Bounced Files")).length;
