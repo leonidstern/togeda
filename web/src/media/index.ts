@@ -93,6 +93,12 @@ export interface MediaOptions {
    * (./app.ts, bridge core/MediaStore.h) instead of the media worker and its media.wasm.
    */
   backend?: { call<T>(req: RequestBody, project: string): Promise<T> };
+  /**
+   * No media worker and no media.wasm (Leo 2026-11-30, "1,2" on the Wasm picks): the listen view and anything else in
+   * a browser that only streams and downloads. Tokens, streamUrl, fetchBlob and blob status work; every call that
+   * decodes, reads a local file, makes peaks or imports rejects with "This needs the Togeda app".
+   */
+  noWorker?: boolean;
 }
 
 /** A claimed original the Mac app sends (bridge core/Uploads.h). */
@@ -168,11 +174,12 @@ export class MediaPipeline extends EventTarget {
 
   constructor(private opts: MediaOptions) {
     super();
-    if (opts.backend) this.ready = Promise.resolve();
+    // The window's backend (the app) and the listen view (noWorker) have no media worker.
+    if (opts.backend || opts.noWorker) this.ready = Promise.resolve();
     else this.ready = this.startWorker();
     addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
     addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === this.opts.project) void this.resumePending(); }, { signal: this.life.signal });
-    void this.ready.then(() => this.resumePending());
+    if (!opts.noWorker) void this.ready.then(() => this.resumePending());
     opts.app?.on((items) => this.fromApp(items));
   }
 
@@ -212,10 +219,12 @@ export class MediaPipeline extends EventTarget {
   private async call<T>(req: RequestBody, transfer: Transferable[] = [], progress?: (p: { phase: string; done: number }) => void): Promise<T> {
     await this.ready;
     if (this.opts.backend) return this.opts.backend.call<T>(req, this.opts.project);
+    const worker = this.worker;
+    if (!worker) throw new Error("This needs the Togeda app: a browser only listens.");
     const id = this.nextId++;
     return new Promise<T>((ok, err) => {
       this.calls.set(id, { ok: ok as (v: unknown) => void, err, progress });
-      this.worker!.postMessage({ ...req, id }, transfer);
+      worker.postMessage({ ...req, id }, transfer);
     });
   }
 
@@ -547,6 +556,10 @@ export class MediaPipeline extends EventTarget {
    * (security review 2026-11-09).
    */
   private async checked(hash: string, blob: Blob): Promise<Blob | null> {
+    if (!this.worker) { // no worker: the browser's own SHA-256 (the same hex as the worker's)
+      const d = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+      return [...d].map((b) => b.toString(16).padStart(2, "0")).join("") === hash ? blob : null;
+    }
     return (await this.call<string>({ op: "hash", blob }).catch(() => null)) === hash ? blob : null;
   }
 

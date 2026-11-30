@@ -271,8 +271,10 @@ function downloadOriginals() {
   try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
   media.releaseOriginals();
 }
+// The listen view never decodes: its pipeline has no media worker and loads no media.wasm (./listen.ts).
+const listening = listenFirst(project, { review: !!REVIEW, version, dev: !!devUser });
 const newPipe = () => {
-  const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
+  const p = new MediaPipeline({ noWorker: listening, api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
     ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}),
     ...(appMedia ? { backend: appMedia } : {}) });
   p.addEventListener("originals", () => ui.bump());
@@ -288,7 +290,7 @@ function newMedia() {
 }
 let media = newMedia();
 // The listen view in a browser (./listen.ts, Leo 2026-11-30 B2): the newest mix plays; the tracks' audio doesn't load.
-if (listenFirst(project, { review: !!REVIEW, version, dev: !!devUser })) {
+if (listening) {
   setListen(new ListenPlayer(project, pipe));
   void LISTEN!.load();
 }
