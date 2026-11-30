@@ -12,6 +12,7 @@ pub mod undo;
 mod clips;
 mod collab;
 mod time;
+pub mod script;
 mod tracks;
 
 use crate::read::{read_song, Inputs};
