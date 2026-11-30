@@ -42,6 +42,9 @@ struct BlockTime {
     bool playing = false;
     bool looping = false;
     double rate = 48000;
+    // Played on the output's own thread (Chain::playLive): a plug-in in another process waits for its answer only
+    // until this steady_clock time (ns since its epoch), then plays silence for the block. 0: no deadline.
+    int64_t deadlineNs = 0;
 };
 
 struct ParamInfo {

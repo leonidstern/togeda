@@ -453,7 +453,15 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
   Stopped in Native, the `midiThru` track's chain plays live through
   `Chain::playLive` each output block (epoch `kLiveEpoch`); live MIDI older
-  than 250 ms without blocks is dropped.
+  than 250 ms without blocks is dropped. Only while it's of use (speed fix,
+  2026-11-30): from a controller's event until 3 s after the last one
+  (`kLiveIdleMs`), and on while a note is held or the output still sounds;
+  idle, the plug-ins aren't run at all (no reset on waking: the live position
+  just waits). On the output's thread a plug-in in a helper process waits at
+  most half the output cycle (`BlockTime::deadlineNs`): a block not back by
+  then plays silence for that slot and its late answer is dropped before the
+  next block goes; MIDI and automation wait in `RemotePlugin` and go with the
+  next block sent.
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track

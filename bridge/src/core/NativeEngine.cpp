@@ -1040,6 +1040,13 @@ NativeEngine::State NativeEngine::take() {
 void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
     constexpr int B = daw::Player::kMaxBlock;
     int done = 0;
+    // Plug-ins played live while stopped (playLive) wait for their helper process at most half this cycle's time;
+    // past it they play silence for the block rather than make the whole output late.
+    int64_t liveDeadline = 0;
+    {
+        const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / kRate));
+        liveDeadline = std::chrono::duration_cast<std::chrono::nanoseconds>((std::chrono::steady_clock::now() + half).time_since_epoch()).count();
+    }
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
         l[done] = leftL_[leftAt_];
@@ -1176,7 +1183,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             for (const auto& x : s.tracks)
                 if (x.link == k && k >= 0) tp = &x;
             float il[B], ir[B];
-            if (c && tp && c->playLive(il, ir, B)) {
+            if (c && tp && c->playLive(il, ir, B, liveDeadline)) {
                 // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
                 const int ti0 = int(tp - s.tracks.data());
                 auto live = [&](const std::atomic<float>& x, int t, float v) {

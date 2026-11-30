@@ -322,7 +322,9 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     // note it never got does nothing).
     std::lock_guard<std::mutex> lock(liveMutex_);
     const auto off = [](uint8_t st, uint8_t vel) { return (st & 0xF0) == 0x80 || ((st & 0xF0) == 0x90 && vel == 0); };
-    if (nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) {
+    const double now = nowMs();
+    liveMidiAt_.store(now, std::memory_order_relaxed);  // wakes playLive
+    if (now - liveFresh() > 250) {
         int w = 0;
         for (int i = 0; i < nLive_; ++i)
             if (off(liveQ_[i].status, liveQ_[i].data2)) liveQ_[w++] = liveQ_[i];
@@ -333,8 +335,15 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
-bool Chain::playLive(float* left, float* right, int frames) {
+bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) {
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
+    // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
+    // while a note is held or the output still sounds (a release, a reverb's tail). Idle, the plug-ins aren't run
+    // at all; the chain's position stays, so waking up isn't a jump (no reset).
+    const double now = nowMs();
+    liveTick_.store(now, std::memory_order_relaxed);  // still played live: liveMidi keeps what comes in
+    if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && liveQuiet_ >= kLiveQuietFrames)
+        return false;
     std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);  // never waits in the audio thread
     if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
     BlockHeader h{};
@@ -346,9 +355,18 @@ bool Chain::playLive(float* left, float* right, int frames) {
     std::fill(left, left + frames, 0.0f);
     std::fill(right, right + frames, 0.0f);
     monitorBlock_ = true;
+    liveDeadline_ = deadlineNs;
     processBlock(h, left, right, true);
+    liveDeadline_ = 0;
     monitorBlock_ = false;
     livePos_ += frames;
+    // After this block (its epoch is the live one, so held_ is only what was played live).
+    bool held = false;
+    for (int c = 0; c < 16 && !held; ++c)
+        for (int p = 0; p < 128; ++p)
+            if (held_[c][p]) { held = true; break; }
+    liveHeld_ = held;
+    liveQuiet_ = peak(left, right, frames) < kSilence ? std::min(liveQuiet_ + frames, kLiveQuietFrames) : 0;
     return true;
 }
 
@@ -358,7 +376,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
-        if (live.owns_lock() && nLive_ > 0 && nowMs() - lastBlock_.load(std::memory_order_relaxed) > 250) {
+        if (live.owns_lock() && nLive_ > 0 && nowMs() - liveFresh() > 250) {
             int w = 0;  // note offs stay
             for (int i = 0; i < nLive_; ++i) {
                 const int st = liveQ_[i].status & 0xF0;
@@ -394,6 +412,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     {
         std::unique_lock<std::mutex> lock(slotsMutex_, std::defer_lock);
         if (!locked) lock.lock();
+        time.deadlineNs = liveDeadline_;  // set only for playLive's block, which holds the lock throughout
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
             // and line output up with this position again.
