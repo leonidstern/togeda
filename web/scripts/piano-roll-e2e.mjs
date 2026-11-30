@@ -192,8 +192,6 @@ await sleep(500);
 const agentCard = page.locator('[data-open-thread^="ag:"]').first();
 const barText = await agentCard.innerText().catch(() => "");
 ok("the Comments panel shows the agent's edit as a thread: who, what and where", barText.includes("Claude") && barText.includes("Add Notes on MIDI 1") && barText.includes("MIDI 1, bar 2"), barText.replace(/\n/g, " | "));
-const tints = await page.evaluate(() => __arrange.scene().tints ?? []);
-ok("the bar it changed is tinted on the timeline", tints.length === 1 && tints[0].s === bar && tints[0].e === 2 * bar, JSON.stringify(tints));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "agent-bar.png") });
 // Listen loops the bars it changed; Before plays (and draws) them as they were, After as they are, nothing saved.
 await page.locator("[data-agent-listen]").first().click();

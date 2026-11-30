@@ -277,8 +277,8 @@ follow, add one line here in the same PR.
   and Edit › Revert Last Agent Edit revert it
   from `doc.diff(deps → change)`, keeping values changed since, as one Undo
   step; the headless thread owns backups and versions on the file side.
-  Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
-  (`editPlaces`), agents read and answer comments (`togeda comments`,
+  Stage 2 ("do 2"): bars an open agent edit changed (`editPlaces`; their tint
+  was removed 2026-11-30), agents read and answer comments (`togeda comments`,
   `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
   or type (`untilFree`). Stage 3 (A/B/C takes on replies), clip `alts` and
   `agentsPropose` were removed (Leo 2026-11-29, "1,2" on the trim page): agents
@@ -1122,8 +1122,8 @@ follow, add one line here in the same PR.
   (`arrange/agentSay.ts`: "Whoosh volume −9 dB", "Whoosh AUFilter: Cutoff, Resonance"), the commands behind
   Show Steps; a track's fader or plug-in edit places the card on its clips' bars, so Listen plays them; Before
   plays the plug-ins' old settings too (main.tsx `heardModel` feeds the engine and Bridge); a fader or plug-in edit
-  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). A track an agent added has no tint either (Leo 2026-11-30, "why
-  its all green": every clip on its new tracks came out in Claude's green). New from an agent (Leo 2026-11-30, "do
+  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). No agent tint on the timeline at all (Leo 2026-11-30, "why its all
+  green", then "no need this"): an agent's changes show in the Chat and as pins, clips keep their track's color. New from an agent (Leo 2026-11-30, "do
   recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
   Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
